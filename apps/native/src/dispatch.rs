@@ -1,14 +1,33 @@
 //! Workspace selection and configuration must preserve order. Interrupt and
 //! human responses cannot wait behind a filesystem read in another session.
-use crate::connection;
+use crate::connection::{self, CommandOutcome};
 use async_channel::{Receiver, Sender, bounded};
-use bytebite_code_contracts::{Command, CommandReceipt};
+use bytebite_code_contracts::Command;
 use bytebite_code_engine::{Engine, LocalTarget};
 use std::future::Future;
 
-type ResultMessage = (String, Result<(CommandReceipt, u32), String>);
+type ResultMessage = (String, Result<CommandOutcome, String>);
 
-type Submission = (Command, Option<LocalTarget>);
+type CheckResult = Result<Option<CommandOutcome>, String>;
+
+pub struct DeliveryCheck(tokio::sync::oneshot::Receiver<CheckResult>);
+
+impl DeliveryCheck {
+    pub async fn wait(self, limit: std::time::Duration) -> CheckResult {
+        match tokio::time::timeout(limit, self.0).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("Could not check delivery. Check again.".into()),
+            Err(_) => Err("The check timed out. Delivery is still unconfirmed.".into()),
+        }
+    }
+}
+
+enum Submission {
+    #[cfg(feature = "driver")]
+    Hold(tokio::sync::oneshot::Receiver<()>),
+    Deliver(Command, Option<LocalTarget>),
+    CheckAttachment(Command, tokio::sync::oneshot::Sender<CheckResult>),
+}
 
 #[derive(Clone)]
 pub struct Dispatch {
@@ -18,25 +37,64 @@ pub struct Dispatch {
 
 impl Dispatch {
     pub fn start(engine: Engine) -> (Self, Receiver<ResultMessage>) {
-        Self::with(move |(command, target)| connection::dispatch(engine.clone(), command, target))
+        let reader = engine.clone();
+        Self::with(
+            move |command, target| connection::dispatch(engine.clone(), command, target),
+            move |command| {
+                reader
+                    .check_attachment_delivery(command)?
+                    .map(|receipt| {
+                        CommandOutcome::resolve(
+                            &reader,
+                            receipt,
+                            0,
+                            CommandOutcome::starts_session(command),
+                        )
+                    })
+                    .transpose()
+            },
+        )
     }
 
-    fn with<F, T>(dispatch: F) -> (Self, Receiver<ResultMessage>)
+    fn with<F, T, R>(dispatch: F, read: R) -> (Self, Receiver<ResultMessage>)
     where
-        F: Fn(Submission) -> T + Clone + Send + 'static,
-        T: Future<Output = Result<(CommandReceipt, u32), String>> + Send + 'static,
+        F: Fn(Command, Option<LocalTarget>) -> T + Clone + Send + 'static,
+        R: Fn(&Command) -> CheckResult + Clone + Send + 'static,
+        T: Future<Output = Result<CommandOutcome, String>> + Send + 'static,
     {
         let (receipts, results) = bounded(64);
         let lane = || {
             let (sender, inbox) = bounded::<Submission>(32);
             let results = receipts.clone();
             let dispatch = dispatch.clone();
+            let read = read.clone();
             tokio::spawn(async move {
                 while let Ok(submission) = inbox.recv().await {
-                    let token = submission.0.id().to_owned();
-                    let result = dispatch(submission).await;
-                    if results.send((token, result)).await.is_err() {
-                        break;
+                    match submission {
+                        #[cfg(feature = "driver")]
+                        Submission::Hold(release) => {
+                            let _ =
+                                tokio::time::timeout(std::time::Duration::from_secs(30), release)
+                                    .await;
+                        }
+                        Submission::Deliver(command, target) => {
+                            let token = command.id().to_owned();
+                            let result = dispatch(command, target).await;
+                            if results.send((token, result)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Submission::CheckAttachment(command, reply) => {
+                            if reply.is_closed() {
+                                continue;
+                            }
+                            let check = read.clone();
+                            if let Ok(result) =
+                                tokio::task::spawn_blocking(move || check(&command)).await
+                            {
+                                let _ = reply.send(result);
+                            }
+                        }
                     }
                 }
             });
@@ -64,16 +122,40 @@ impl Dispatch {
         }
     }
 
+    /// The acceptance driver can delay ordinary work without synthesizing
+    /// a receipt or intercepting an interrupt. Dropping the sender also releases it.
+    #[cfg(feature = "driver")]
+    pub fn hold_ordinary(&self) -> Option<tokio::sync::oneshot::Sender<()>> {
+        let (release, wait) = tokio::sync::oneshot::channel();
+        self.ordinary.try_send(Submission::Hold(wait)).ok()?;
+        Some(release)
+    }
+
     pub fn send(&self, command: Command) -> bool {
         self.submit(command, None)
     }
 
     pub fn submit(&self, command: Command, target: Option<LocalTarget>) -> bool {
-        self.lane(&command).try_send((command, target)).is_ok()
+        self.lane(&command)
+            .try_send(Submission::Deliver(command, target))
+            .is_ok()
+    }
+
+    /// The engine can release its lock while inspecting a workspace. Waiting
+    /// in the same lane proves that prior deliveries finished admission.
+    pub fn check_attachment(&self, command: Command) -> Result<DeliveryCheck, String> {
+        let (reply, receive) = tokio::sync::oneshot::channel();
+        self.ordinary
+            .try_send(Submission::CheckAttachment(command, reply))
+            .map_err(|_| "The engine is busy. Check delivery again.".to_owned())?;
+        Ok(DeliveryCheck(receive))
     }
 
     pub(crate) async fn send_wait(&self, command: Command) {
-        let _ = self.lane(&command).send((command, None)).await;
+        let _ = self
+            .lane(&command)
+            .send(Submission::Deliver(command, None))
+            .await;
     }
 }
 
@@ -85,25 +167,52 @@ mod tests {
     async fn a_blocked_folder_read_does_not_delay_another_sessions_stop() {
         let (gate, release) = bounded(1);
         let (began, started) = bounded(1);
-        let (dispatch, replies) = Dispatch::with(move |(command, target)| {
-            let release = release.clone();
-            let began = began.clone();
-            async move {
-                if matches!(command, Command::Interrupt { .. }) {
-                    assert_eq!(target, Some(LocalTarget::stop("engine")));
+        let (reads, mut checked) = tokio::sync::mpsc::unbounded_channel();
+        let (dispatch, replies) = Dispatch::with(
+            move |command, target| {
+                let release = release.clone();
+                let began = began.clone();
+                async move {
+                    if matches!(command, Command::Interrupt { .. }) {
+                        assert_eq!(target, Some(LocalTarget::stop("engine")));
+                    }
+                    if matches!(command, Command::AddProject { .. }) {
+                        began.send(()).await.unwrap();
+                        release.recv().await.unwrap();
+                    }
+                    Err("test dispatch complete".into())
                 }
-                if matches!(command, Command::AddProject { .. }) {
-                    began.send(()).await.unwrap();
-                    release.recv().await.unwrap();
-                }
-                Err("test dispatch complete".into())
-            }
-        });
+            },
+            move |command| {
+                reads.send(command.id().to_owned()).unwrap();
+                Ok(None)
+            },
+        );
         assert!(dispatch.send(Command::AddProject {
             command_id: "folder".into(),
             folder: "/blocked".into()
         }));
         started.recv().await.unwrap();
+        let request = |id: &str| {
+            dispatch
+                .check_attachment(Command::SubmitAttachedMessage {
+                    command_id: id.into(),
+                    target: bytebite_code_contracts::AttachedMessageTarget::Draft {
+                        expected_draft_revision: None,
+                    },
+                    text: "earlier".into(),
+                    attachment_ids: vec!["file".into()],
+                    skills: None,
+                })
+                .unwrap()
+        };
+        assert!(
+            request("expired")
+                .wait(Duration::from_millis(10))
+                .await
+                .is_err()
+        );
+        let check = request("earlier");
         assert!(dispatch.submit(
             Command::Interrupt {
                 command_id: "stop".into(),
@@ -117,7 +226,11 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(first, "stop");
+        assert!(checked.try_recv().is_err());
         gate.send(()).await.unwrap();
         assert_eq!(replies.recv().await.unwrap().0, "folder");
+        assert!(check.wait(Duration::from_secs(2)).await.unwrap().is_none());
+        assert_eq!(checked.try_recv().unwrap(), "earlier");
+        assert!(replies.is_empty());
     }
 }

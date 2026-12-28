@@ -232,7 +232,7 @@ impl Desktop {
             return false;
         };
         let Some(row) = self.model.session(&session) else {
-            self.finish_delivery(key, token, Err(UNKNOWN.into()), window, cx);
+            self.finish_delivery(key, token, Err(UNKNOWN.into()), false, window, cx);
             return true;
         };
         let Some(lineage) = row.fork.clone() else {
@@ -269,7 +269,7 @@ impl Desktop {
         let opening = match opening {
             Ok(opening) => opening,
             Err(error) => {
-                self.finish_delivery(key, token, Err(error), window, cx);
+                self.finish_delivery(key, token, Err(error), false, window, cx);
                 return true;
             }
         };
@@ -327,7 +327,7 @@ impl Desktop {
                     }
                     Err(error) => Err(error),
                 };
-                this.finish_delivery(key, &token, resolved, window, cx);
+                this.finish_delivery(key, &token, resolved, false, window, cx);
             });
         })
         .detach();
@@ -358,10 +358,11 @@ impl Desktop {
         let tab = self.tabs.get_mut(&key).unwrap();
         copies.transfer(tab, draft);
         tab.sending = None;
-        tab.uncertain = self
+        let uncertain = self
             .store
             .pending(LOCAL, &target)
             .map_or(true, |ops| !ops.is_empty());
+        tab.set_uncertain(uncertain, &self.store);
         tab.fault = Some("The fork did not connect. Review the draft before sending again.".into());
         cx.notify();
         Ok(())

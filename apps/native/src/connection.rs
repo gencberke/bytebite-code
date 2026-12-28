@@ -301,24 +301,67 @@ impl Model {
     }
 }
 
+pub struct CommandOutcome {
+    pub receipt: CommandReceipt,
+    pub through: u32,
+    pub destination_unavailable: bool,
+}
+
+impl CommandOutcome {
+    pub(crate) fn starts_session(command: &Command) -> bool {
+        matches!(
+            command,
+            Command::StartSession { .. }
+                | Command::SubmitAttachedMessage {
+                    target: AttachedMessageTarget::Draft { .. },
+                    ..
+                }
+        )
+    }
+
+    pub(crate) fn resolve(
+        engine: &Engine,
+        receipt: CommandReceipt,
+        through: u32,
+        first: bool,
+    ) -> Result<Self, String> {
+        // A replay can return an accepted receipt for an archived session.
+        // Query the engine on this worker, before the UI settles its draft.
+        let destination_unavailable = first
+            && receipt.accepted
+            && !engine.session_is_active(
+                receipt
+                    .session_id
+                    .as_deref()
+                    .ok_or("Missing first message destination.")?,
+            )?;
+        Ok(Self {
+            receipt,
+            through,
+            destination_unavailable,
+        })
+    }
+}
+
 /// Admission and completion are different. A join failure cannot establish
 /// rejection; the sender must keep its pending identity for reconciliation.
 pub(crate) async fn dispatch(
     engine: Engine,
     command: Command,
     target: Option<LocalTarget>,
-) -> Result<(CommandReceipt, u32), String> {
+) -> Result<CommandOutcome, String> {
     match command {
         Command::DeleteSession {
             command_id,
             session_id,
             remove_worktree,
-        } if target.is_none() => Ok((
-            engine
+        } if target.is_none() => Ok(CommandOutcome {
+            receipt: engine
                 .dispatch_delete(command_id, session_id, remove_worktree)
                 .await,
-            0,
-        )),
+            through: 0,
+            destination_unavailable: false,
+        }),
         other => tokio::task::spawn_blocking(move || {
             let synchronize = matches!(
                 &other,
@@ -329,6 +372,7 @@ pub(crate) async fn dispatch(
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
             );
+            let first = CommandOutcome::starts_session(&other);
             let receipt = match target {
                 Some(target) => engine.dispatch_current(other, &target),
                 None => engine.dispatch(other),
@@ -338,7 +382,7 @@ pub(crate) async fn dispatch(
             } else {
                 0
             };
-            Ok((receipt, through))
+            CommandOutcome::resolve(&engine, receipt, through, first)
         })
         .await
         .map_err(|_| {

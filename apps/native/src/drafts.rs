@@ -41,11 +41,19 @@ fn error(e: impl std::fmt::Display) -> String {
     e.to_string()
 }
 
+/// A corrected first message belongs to the original editor even when
+/// the engine accepted its predecessor into a new Session.
+pub struct Settlement {
+    pub draft: Draft,
+    pub uncertain: bool,
+    pub keep_editor: bool,
+}
+
 pub struct DraftStore {
     db: Connection,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Attempt {
     command: Command,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -60,12 +68,22 @@ struct Attempt {
 pub struct Outgoing {
     pub command: Command,
     pub observed: Option<LocalTarget>,
+    pub admission: Option<Admission>,
+}
+
+/// Only a newly prepared message may undo its write on a definite refusal
+/// before dispatch. A retry may already have reached the provider.
+#[derive(Debug)]
+pub struct Admission {
+    displaced: Vec<(usize, Attempt)>,
+    side: bool,
 }
 
 impl Attempt {
     fn outgoing(self, session: bool) -> Outgoing {
         Outgoing {
             command: self.command,
+            admission: None,
             observed: self
                 .observed
                 .or_else(|| session.then(LocalTarget::receipt_only)),
@@ -194,6 +212,31 @@ impl DraftStore {
             .map(|a| a.outgoing(session)))
     }
 
+    /// Prefer unresolved files still on screen. Removing the last chip must
+    /// not hide a pending receipt, including a beta import with host-side ids.
+    pub fn attachment_to_check(&self, key: &str) -> Result<Command, String> {
+        let Entry { draft, attempts } = self.entry(LOCAL, key)?;
+        attempts.into_iter()
+            .filter(|a| matches!(&a.command, Command::SubmitAttachedMessage { attachment_ids, .. } if !attachment_ids.is_empty()))
+            .max_by_key(|a| a.sent.attachment_ids.iter().any(|id| draft.attachment_ids.contains(id)))
+            .map(|a| a.command)
+            .ok_or_else(|| "No attachment delivery is pending.".into())
+    }
+
+    /// A storage check proved that every handle is still unclaimed by the
+    /// engine. Remove only this attempt. The user decides whether to send.
+    pub fn release_unclaimed(&self, key: &str, token: &str) -> Result<bool, String> {
+        let tx = self.transaction()?;
+        let mut attempts = self.entry(LOCAL, key)?.attempts;
+        let index = attempts.iter().position(|a| a.command.id() == token && matches!(
+            &a.command, Command::SubmitAttachedMessage { attachment_ids, .. } if !attachment_ids.is_empty()
+        )).ok_or("The pending delivery changed. Check it again.")?;
+        attempts.remove(index);
+        self.save_attempts(LOCAL, key, &attempts)?;
+        tx.commit().map_err(error)?;
+        Ok(!attempts.is_empty())
+    }
+
     /// All unresolved receipts, including ones whose draft has since changed.
     pub fn pending(&self, scope: &str, key: &str) -> Result<Vec<Command>, String> {
         Ok(self
@@ -294,11 +337,13 @@ impl DraftStore {
                 return Ok(attempts.remove(index).outgoing(observed.is_some()));
             }
             if !previous.files.is_empty()
-                && (scope != LOCAL || draft.attachment_ids == attempt.sent.attachment_ids)
+                && (scope != LOCAL
+                    || draft
+                        .attachment_ids
+                        .iter()
+                        .any(|id| attempt.sent.attachment_ids.contains(id)))
             {
-                return Err(
-                    "Resolve the previous attachment delivery before sending again.".into(),
-                );
+                return Err("Check the previous attachment delivery before sending again.".into());
             }
         }
         if proposed.text != draft.outgoing_text()
@@ -313,9 +358,12 @@ impl DraftStore {
         {
             return Err("The draft is empty.".into());
         }
-        attempts.retain(|a| {
-            Submission::inspect(key, &a.command).is_ok_and(|s| s.mode != proposed.mode)
-        });
+        let mut displaced = Vec::new();
+        for index in (0..attempts.len()).rev() {
+            if Submission::inspect(key, &attempts[index].command)?.mode == proposed.mode {
+                displaced.push((index, attempts.remove(index)));
+            }
+        }
         attempts.push(Attempt {
             command,
             observed,
@@ -328,7 +376,43 @@ impl DraftStore {
         Ok(Outgoing {
             command: saved.command,
             observed: saved.observed,
+            admission: Some(Admission {
+                displaced,
+                side: side.is_some(),
+            }),
         })
+    }
+
+    /// Restore the earlier unresolved action if the ordinary lane was full.
+    /// This does not run after admission, even when no reply ever arrives.
+    pub fn not_dispatched(
+        &self,
+        key: &str,
+        token: &str,
+        admission: Option<Admission>,
+    ) -> Result<bool, String> {
+        let Some(admission) = admission else {
+            return Ok(true);
+        };
+        let tx = self.transaction()?;
+        let mut attempts = self.entry(LOCAL, key)?.attempts;
+        if attempts.last().is_none_or(|a| a.command.id() != token) {
+            return Err("The pending delivery changed. Check it before sending.".into());
+        }
+        attempts.pop();
+        for (index, previous) in admission.displaced.into_iter().rev() {
+            if index > attempts.len() {
+                return Err("The previous delivery changed. Check it before sending.".into());
+            }
+            attempts.insert(index, previous);
+        }
+        if admission.side && attempts.is_empty() {
+            self.discard_session(LOCAL, &target(key)?[1])?;
+        } else {
+            self.save_attempts(LOCAL, key, &attempts)?;
+        }
+        tx.commit().map_err(error)?;
+        Ok(!attempts.is_empty())
     }
 
     /// The provider failed to bind the first fork turn after the engine had
@@ -414,7 +498,30 @@ impl DraftStore {
         scope: &str,
         key: &str,
         receipt: &CommandReceipt,
-    ) -> Result<(Draft, bool), String> {
+    ) -> Result<Settlement, String> {
+        self.settle_editor(scope, key, receipt, false)
+    }
+
+    /// Recovery may find an accepted first message after its Session left
+    /// the active list. Keep later edits out of a closed or archived editor.
+    pub fn settle_unavailable(
+        &self,
+        key: &str,
+        receipt: &CommandReceipt,
+    ) -> Result<Settlement, String> {
+        if target(key)?[0] != "draft" || !receipt.accepted {
+            return Err("Expected an accepted first message.".into());
+        }
+        self.settle_editor(LOCAL, key, receipt, true)
+    }
+
+    fn settle_editor(
+        &self,
+        scope: &str,
+        key: &str,
+        receipt: &CommandReceipt,
+        unavailable: bool,
+    ) -> Result<Settlement, String> {
         let tx = self.transaction()?;
         let destination = if receipt.accepted && target(key)?[0] == "draft" {
             Some(session_key(
@@ -427,7 +534,11 @@ impl DraftStore {
         } else {
             None
         };
-        let destination = destination.as_deref().unwrap_or(key);
+        let destination = destination
+            .as_deref()
+            .filter(|_| !unavailable)
+            .unwrap_or(key);
+        let mut keep_editor = unavailable;
         let Entry {
             draft,
             mut attempts,
@@ -437,7 +548,12 @@ impl DraftStore {
             .position(|a| a.command.id() == receipt.command_id)
         else {
             // A duplicate receipt does not subtract the submitted text twice.
-            return self.composer(scope, destination);
+            let (draft, uncertain) = self.composer(scope, destination)?;
+            return Ok(Settlement {
+                draft,
+                uncertain,
+                keep_editor,
+            });
         };
         let resolved = attempts.remove(index);
         if receipt.accepted {
@@ -448,6 +564,7 @@ impl DraftStore {
             if let Some(mut rest) = draft.after_acceptance(&resolved.sent) {
                 attempts.retain(|a| !draft.continues(&a.sent));
                 if kind == "draft"
+                    && !unavailable
                     && let Some(session) = receipt.session_id.as_deref()
                     && !(rest.text.is_empty() && rest.comments.is_empty() && rest.skills.is_empty())
                 {
@@ -457,21 +574,29 @@ impl DraftStore {
                     self.save(scope, &destination, &existing)?;
                 }
                 self.save(scope, key, &rest)?;
-            } else if !resolved.sent.attachment_ids.is_empty() {
-                // The engine took ownership of these handles even when the
-                // text was corrected or the remaining files were reordered.
-                let mut corrected = draft;
-                corrected
-                    .attachment_ids
-                    .retain(|id| !resolved.sent.attachment_ids.contains(id));
-                self.save(scope, key, &corrected)?;
+            } else {
+                keep_editor = kind == "draft" && scope == LOCAL;
+                if !resolved.sent.attachment_ids.is_empty() {
+                    // The engine took ownership of these handles even when the
+                    // text was corrected or the remaining files were reordered.
+                    let mut corrected = draft;
+                    corrected
+                        .attachment_ids
+                        .retain(|id| !resolved.sent.attachment_ids.contains(id));
+                    self.save(scope, key, &corrected)?;
+                }
             }
         }
         self.save_attempts(scope, key, &attempts)?;
         // Never retire the retry identity before the UI can install its result.
         // A failed destination read rolls back the entire settlement.
-        let editor = self.composer(scope, destination)?;
+        let (draft, uncertain) =
+            self.composer(scope, if keep_editor { key } else { destination })?;
         tx.commit().map_err(error)?;
-        Ok(editor)
+        Ok(Settlement {
+            draft,
+            uncertain,
+            keep_editor,
+        })
     }
 }

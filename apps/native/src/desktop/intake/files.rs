@@ -41,18 +41,74 @@ impl Desktop {
         .detach();
     }
 
-    pub(in crate::desktop) fn detach_file(&mut self, key: TabId, file: &str, cx: &mut Cx) {
-        let Some(tab) = self
-            .tabs
-            .get_mut(&key)
-            .filter(|t| t.sending.is_none() && !t.uncertain)
-        else {
+    fn removable_file(&self, key: TabId, file: &str) -> Option<&Tab> {
+        if self.closing()
+            || self.covered()
+            || self.pages.is_expanded()
+            || self.attachment_open()
+            || self.popover.is_some()
+            || !self.visible_conversation(key)
+            || self.is_side(key)
+        {
+            return None;
+        }
+        self.tabs.get(&key).filter(|tab| {
+            tab.sending.is_none()
+                && !tab.intake.busy()
+                && tab.archive.is_none()
+                && tab.draft.attachment_ids.iter().any(|id| id == file)
+        })
+    }
+
+    pub(in crate::desktop) fn detach_file(
+        &mut self,
+        key: TabId,
+        file: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(tab) = self.removable_file(key, file) else {
+            return;
+        };
+        if !tab.uncertain {
+            self.remove_chip(key, file, cx);
+            return;
+        }
+        let target = tab.key();
+        let draft = tab.draft.clone();
+        let file = file.to_owned();
+        let answer = w.prompt(
+            PromptLevel::Warning,
+            "Remove this attachment from the draft?",
+            Some("The earlier delivery is unconfirmed. Removing the attachment won’t cancel or resend that message."),
+            &[PromptButton::cancel("Keep"), PromptButton::new("Remove from draft")],
+            cx,
+        );
+        cx.spawn_in(w, async move |this, cx| {
+            if answer.await != Ok(1) {
+                return;
+            }
+            let _ = this.update_in(cx, |this, _, cx| {
+                if this
+                    .removable_file(key, &file)
+                    .is_some_and(|tab| tab.uncertain && tab.key() == target && tab.draft == draft)
+                {
+                    this.remove_chip(key, &file, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn remove_chip(&mut self, key: TabId, file: &str, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
         let Some(index) = tab.draft.attachment_ids.iter().position(|id| id == file) else {
             return;
         };
         let session = tab.session.clone();
+        let unresolved = tab.uncertain;
         let removed = tab.draft.attachment_ids.remove(index);
         if !self.persist(key) {
             self.tabs
@@ -63,10 +119,14 @@ impl Desktop {
                 .insert(index, removed);
         } else {
             self.tabs.get_mut(&key).unwrap().file_names.remove(&removed);
-            let engine = self.host.engine.clone();
-            tokio::task::spawn_blocking(move || {
-                engine.remove_draft_attachment(session.as_deref(), &removed)
-            });
+            // An unresolved command may still own this handle. Keep its
+            // original ids durable until the engine confirms the outcome.
+            if !unresolved {
+                let engine = self.host.engine.clone();
+                tokio::task::spawn_blocking(move || {
+                    engine.remove_draft_attachment(session.as_deref(), &removed)
+                });
+            }
         }
         cx.notify();
     }

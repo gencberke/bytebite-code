@@ -259,7 +259,12 @@ fn later_context_follows_the_first_receipt_without_transferring_file_ownership()
     let retry = store.retry(LOCAL, &key, false).unwrap();
     assert_eq!(retry, Some(start.clone()));
     for _ in 0..2 {
-        let (after, uncertain) = store.settle(LOCAL, &key, &receipt(&start, true)).unwrap();
+        let Settlement {
+            draft: after,
+            uncertain,
+            keep_editor,
+        } = store.settle(LOCAL, &key, &receipt(&start, true)).unwrap();
+        assert!(!keep_editor);
         assert!(!uncertain);
         assert_eq!(after.text, "keep");
         assert_eq!(after.skills, edited.skills);
@@ -273,6 +278,42 @@ fn later_context_follows_the_first_receipt_without_transferring_file_ownership()
             attachment_ids: edited.attachment_ids,
             ..Draft::default()
         }
+    );
+}
+
+#[test]
+fn an_archived_first_delivery_leaves_later_text_in_the_visible_editor() {
+    let dir = tempdir().unwrap();
+    let store = DraftStore::open(dir.path()).unwrap();
+    let key = draft_key("new");
+    let destination = session_key("one");
+    store
+        .save(LOCAL, &destination, &draft("Archived notes"))
+        .unwrap();
+    store.save(LOCAL, &key, &draft("Run tests")).unwrap();
+    let op = store
+        .prepare(
+            LOCAL,
+            &key,
+            Command::StartSession {
+                command_id: "first".into(),
+                text: "Run tests".into(),
+                expected_draft_revision: None,
+            },
+        )
+        .unwrap();
+    store
+        .save(LOCAL, &key, &draft("Run tests\nKeep these notes"))
+        .unwrap();
+    let result = store.settle_unavailable(&key, &receipt(&op, true)).unwrap();
+    assert!(result.keep_editor && !result.uncertain);
+    assert_eq!(result.draft, draft("Keep these notes"));
+    drop(store);
+    let store = DraftStore::open(dir.path()).unwrap();
+    assert_eq!(store.composer(LOCAL, &key).unwrap(), (result.draft, false));
+    assert_eq!(
+        store.load(LOCAL, &destination).unwrap(),
+        draft("Archived notes")
     );
 }
 
@@ -314,7 +355,8 @@ fn unreadable_destination_keeps_the_exact_retry_until_editor_state_can_be_return
         Some(&send)
     );
     let result = store.settle(LOCAL, &key, &receipt(&send, true)).unwrap();
-    assert_eq!(result, (draft("Separate notes"), false));
+    assert_eq!(result.draft, draft("Separate notes"));
+    assert!(!result.uncertain && !result.keep_editor);
     assert_eq!(
         store.composer(LOCAL, &key).unwrap(),
         (Draft::default(), false)
@@ -607,6 +649,35 @@ fn corrected_draft_never_replays_unconfirmed_text_and_consumed_files_stay_consum
 }
 
 #[test]
+fn removing_a_chip_preserves_the_pending_host_receipt_after_restart() {
+    let dir = tempdir().unwrap();
+    let key = session_key("one");
+    let export = json!({
+        (format!("sphyrna.composerDraft.v2:{key}")):"Review",
+        (format!("sphyrna.composerPending.v1:{key}")):json!([{
+            "commandId":"op","mode":"send","text":"Review","attachmentIds":["client"],
+            "consumeIds":["client"],"command":{"kind":"submitAttachedMessage","commandId":"op",
+            "text":"Review","target":{"kind":"session","sessionId":"one"},"attachmentIds":["host"]}
+        }]).to_string()
+    });
+    let store = DraftStore::open(dir.path()).unwrap();
+    store.import_beta(&export.to_string()).unwrap();
+    store.save(LOCAL, &key, &draft("Corrected")).unwrap();
+    drop(store);
+    let retained = attachments::retained(dir.path()).unwrap();
+    assert!(retained.contains(&(Some("one".into()), "host".into())));
+    let store = DraftStore::open(dir.path()).unwrap();
+    assert!(store.retry_local(&key, false).unwrap().is_none());
+    let original = store.attachment_to_check(&key).unwrap();
+    assert_eq!(original.id(), "op");
+    let result = store
+        .settle(LOCAL, &key, &receipt(&original, true))
+        .unwrap();
+    assert_eq!(result.draft, draft("Corrected"));
+    assert!(!result.uncertain);
+}
+
+#[test]
 fn imported_fork_maps_host_copies_to_client_handles() {
     let dir = tempdir().unwrap();
     let key = session_key("one");
@@ -680,5 +751,110 @@ fn interrupted_sqlite_write_recovers_the_last_committed_composer_before_cleanup(
         let store = DraftStore::open(dir.path()).unwrap();
         assert_eq!(store.load(LOCAL, &key).unwrap(), saved);
         assert_eq!(store.pending(LOCAL, &session).unwrap(), [op.clone()]);
+    }
+}
+
+#[test]
+fn failed_admission_restores_older_actions_and_never_forgets_a_retry() {
+    let dir = tempdir().unwrap();
+    let key = session_key("one");
+    let store = DraftStore::open(dir.path()).unwrap();
+    let prepare = |op| {
+        store
+            .prepare_local(&key, op, false, None, Some(LocalTarget::receipt_only()))
+            .unwrap()
+    };
+    store.save(LOCAL, &key, &draft("A")).unwrap();
+    let first = prepare(send("a", "A"));
+    assert!(!store.not_dispatched(&key, "a", first.admission).unwrap());
+    assert_eq!(store.composer(LOCAL, &key).unwrap(), (draft("A"), false));
+    let prior = prepare(send("prior", "A"));
+    store.save(LOCAL, &key, &draft("B")).unwrap();
+    let next = prepare(send("next", "B"));
+    assert!(store.not_dispatched(&key, "next", next.admission).unwrap());
+    assert_eq!(store.pending(LOCAL, &key).unwrap(), [prior.command.clone()]);
+    assert_eq!(store.load(LOCAL, &key).unwrap(), draft("B"));
+    store.save(LOCAL, &key, &draft("A")).unwrap();
+    let retry = prepare(send("retry", "A"));
+    assert_eq!(retry.command, prior.command);
+    assert!(
+        store
+            .not_dispatched(&key, retry.command.id(), retry.admission)
+            .unwrap()
+    );
+    drop(store);
+    assert_eq!(
+        DraftStore::open(dir.path())
+            .unwrap()
+            .pending(LOCAL, &key)
+            .unwrap(),
+        [prior.command]
+    );
+}
+
+#[test]
+fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
+    use bytebite_code_contracts::AttachedMessageTarget;
+    for accepted in [true, false] {
+        let dir = tempdir().unwrap();
+        let key = draft_key("new");
+        let store = DraftStore::open(dir.path()).unwrap();
+        let mut original = draft("Send A");
+        original.attachment_ids = vec!["file".into()];
+        let attached = |id: &str, text: &str, attachment_ids| Command::SubmitAttachedMessage {
+            command_id: id.into(),
+            target: AttachedMessageTarget::Draft {
+                expected_draft_revision: None,
+            },
+            text: text.into(),
+            attachment_ids,
+            skills: None,
+        };
+        let op = attached("pending", &original.text, original.attachment_ids.clone());
+        store.save(LOCAL, &key, &original).unwrap();
+        store
+            .prepare_local(&key, op.clone(), false, None, None)
+            .unwrap();
+        let mut corrected = draft("Corrected B");
+        corrected.attachment_ids = vec!["second".into(), "file".into()];
+        store.save(LOCAL, &key, &corrected).unwrap();
+        store
+            .save(LOCAL, &session_key("one"), &draft("Separate"))
+            .unwrap();
+        drop(store);
+        let store = DraftStore::open(dir.path()).unwrap();
+        assert!(store.retry_local(&key, false).unwrap().is_none());
+        let proposal = attached("new", &corrected.text, corrected.attachment_ids.clone());
+        assert!(
+            store
+                .prepare_local(&key, proposal.clone(), false, None, None)
+                .is_err()
+        );
+        assert_eq!(store.attachment_to_check(&key).unwrap(), op);
+        if accepted {
+            let editor = store.settle(LOCAL, &key, &receipt(&op, true)).unwrap();
+            corrected.attachment_ids.pop();
+            assert!(editor.keep_editor && !editor.uncertain);
+            assert_eq!(editor.draft, corrected);
+        } else {
+            assert!(store.release_unclaimed(&key, "wrong").is_err());
+            assert!(!store.release_unclaimed(&key, op.id()).unwrap());
+            assert_eq!(
+                store.composer(LOCAL, &key).unwrap(),
+                (corrected.clone(), false)
+            );
+            assert_eq!(
+                store
+                    .prepare_local(&key, proposal.clone(), false, None, None)
+                    .unwrap()
+                    .command,
+                proposal
+            );
+        }
+        assert_eq!(
+            store.load(LOCAL, &session_key("one")).unwrap(),
+            draft("Separate")
+        );
+        assert_eq!(store.load(LOCAL, &key).unwrap(), corrected);
     }
 }

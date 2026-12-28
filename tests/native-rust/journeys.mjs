@@ -366,6 +366,49 @@ export const journeys = {
       capture
     ]
   },
+  'history-race': {
+    reply: 'Completed',
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ sessions: 1, status: 'completed', turns: 1, draft_bytes: 0, can_go_back: true }),
+      capture,
+      click(530, 18),
+      wait({ session: false, tabs: 2, editor: true, can_go_back: true, target_blocked: false }),
+      // A later edit cancels the pending selection without moving the cursor.
+      { op: 'hold_ordinary' },
+      click(228, 18),
+      wait({ session: false, can_go_back: false }),
+      click(580, 518),
+      wait({ editor: true }),
+      { op: 'text', text: 'Second task' },
+      { op: 'release_ordinary' },
+      wait({ session: false, can_go_back: true, draft_bytes: 11, fault: false }),
+      { op: 'check_draft', text: 'Second task', new_session: true },
+      // An earlier first send must not overwrite a later Back.
+      { op: 'hold_ordinary' },
+      press('enter'),
+      wait({ sending: true, session: false, can_go_back: true }),
+      click(228, 18),
+      wait({ sending: true, session: false, can_go_back: false }),
+      { op: 'release_ordinary' },
+      wait({ session: true, sessions: 2, tabs: 2, can_go_forward: true, status: 'completed', editor: true }),
+      capture,
+      click(258, 18),
+      wait({
+        session: true,
+        sessions: 2,
+        status: 'completed',
+        draft_bytes: 0,
+        can_go_back: true,
+        can_go_forward: false
+      }),
+      capture
+    ]
+  },
   'queue-remove': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -383,8 +426,29 @@ export const journeys = {
       wait({ status: 'working', turns: 1, queued: 0, fault: false }),
       capture,
       { op: 'click_stop' },
-      wait({ status: 'interrupted', turns: 1, queued: 0, fault: false }),
-      capture
+      wait({ status: 'interrupted', turns: 1, queued: 0, fault: false, can_go_back: true }),
+      capture,
+      click(228, 18),
+      wait({ session: false, sessions: 1, editor: true, draft_bytes: 0, can_go_back: false, can_go_forward: true }),
+      capture,
+      click(258, 18),
+      wait({
+        session: true,
+        sessions: 1,
+        status: 'interrupted',
+        turns: 1,
+        queued: 0,
+        fault: false,
+        can_go_forward: false
+      }),
+      capture,
+      // Switching tabs also visits a place, even when neither tab is replaced.
+      click(530, 18),
+      wait({ session: false, tabs: 2, can_go_back: true }),
+      click(380, 18),
+      wait({ session: true, tabs: 2, can_go_back: true, can_go_forward: false }),
+      click(228, 18),
+      wait({ session: false, tabs: 2, can_go_forward: true, fault: false })
     ]
   },
   'main-stop': {
@@ -476,6 +540,20 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(completed.turn_id, working.turn_id)
     return starts.length
   }
+  if (name === 'history-race') {
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [question, 'Second task']
+    )
+    assert.ok(ids.every(Boolean) && new Set(ids).size === 2, 'wrong provider conversation')
+    assert.deepEqual(interrupts, [])
+    assert.equal(params('turn/steer').length, 0)
+    const [before, returned, next] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(before.session_id && next.session_id && next.session_id !== before.session_id)
+    assert.equal(returned.session_id, before.session_id, 'earlier send replaced Back')
+    assert.equal(returned.turn_id, before.turn_id, 'earlier send changed the first turn')
+    return starts.length
+  }
   if (name === 'launch-menus' || name === 'draft-branch') {
     assert.equal(starts.length, 0, 'a workspace or permissions choice must not send a turn')
     assert.equal(interrupts.length, 0)
@@ -513,10 +591,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(starts[0].input.length, 1, 'unexpected provider input')
       assert.equal(params('turn/steer').length, 0, 'queued message steered the running turn')
       const frames = events.filter((e) => e.capture).map((e) => e.state)
-      assert.equal(frames.length, 4)
-      const [running] = frames
+      assert.equal(frames.length, 6)
+      const [running, queued, removed, stopped, draft, returned] = frames
       assert.ok(running.session_id && running.turn_id)
-      for (const frame of frames.slice(1)) {
+      assert.equal(draft.session, false, 'Back did not restore the new session draft')
+      for (const frame of [queued, removed, stopped, returned]) {
         assert.equal(frame.session_id, running.session_id, 'session changed')
         assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
       }

@@ -118,16 +118,18 @@ impl Desktop {
         }
         navigation
             .child(
-                icon("back", "Back", "arrow-left", p, cx, |s, w, cx| {
-                    s.navigate(true, w, cx)
-                })
-                .when(self.back.is_empty(), |el| el.opacity(0.43)),
+                icon("back", "Back", "arrow-left", p, cx, Self::navigate_back)
+                    .when(!self.can_go_back(), |el| {
+                        el.tab_stop(false).cursor_default().opacity(0.43)
+                    }),
             )
             .child(
-                icon("forward", "Forward", "arrow-right", p, cx, |s, w, cx| {
-                    s.navigate(false, w, cx)
+                icon("forward", "Forward", "arrow-right", p, cx, |s, _, cx| {
+                    s.navigate(false, cx)
                 })
-                .when(self.forward.is_empty(), |el| el.opacity(0.43)),
+                .when(self.navigation_target(false).is_none(), |el| {
+                    el.tab_stop(false).cursor_default().opacity(0.43)
+                }),
             )
     }
 
@@ -988,6 +990,21 @@ impl Desktop {
         !self.covered() && !self.attachment_open() && self.dismiss(cx)
     }
 
+    pub(super) fn can_go_back(&self) -> bool {
+        self.settings
+            || self.library
+            || self.search.is_some()
+            || self.navigation_target(true).is_some()
+    }
+
+    fn navigate_back(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self.settings || self.library || self.search.is_some() {
+            self.close_surface(window, cx);
+        } else {
+            self.navigate(true, cx);
+        }
+    }
+
     fn close_surface(&mut self, window: &mut Window, cx: &mut Cx) {
         if self
             .peer
@@ -1104,16 +1121,8 @@ impl Render for Desktop {
             .on_action(cx.listener(|s, _: &Waiting, w, cx| s.step_session(0, w, cx)))
             .on_action(cx.listener(|s, _: &NextSession, w, cx| s.step_session(1, w, cx)))
             .on_action(cx.listener(|s, _: &PreviousSession, w, cx| s.step_session(-1, w, cx)))
-            .on_action(cx.listener(|s, _: &Back, w, cx| {
-                if s.can_select_tab(cx) {
-                    s.navigate(true, w, cx);
-                }
-            }))
-            .on_action(cx.listener(|s, _: &Forward, w, cx| {
-                if s.can_select_tab(cx) {
-                    s.navigate(false, w, cx);
-                }
-            }))
+            .on_action(cx.listener(|s, _: &Back, w, cx| s.navigate_back(w, cx)))
+            .on_action(cx.listener(|s, _: &Forward, _, cx| s.navigate(false, cx)))
             .on_action(cx.listener(|s, _: &ProjectsView, _, cx| {
                 if s.can_select_tab(cx) {
                     s.sidebar_setting(false, None, cx);

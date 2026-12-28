@@ -341,15 +341,7 @@ impl Desktop {
             } else if open {
                 self.open(op.destination, true, window, cx);
             } else {
-                let session_id = self
-                    .selection_target(self.tabs.get(&self.active).and_then(|t| t.session.clone()));
-                self.send(
-                    Command::SelectSession {
-                        command_id: id(),
-                        session_id,
-                    },
-                    cx,
-                );
+                self.session_started(cx);
             }
         }
     }

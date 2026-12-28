@@ -83,7 +83,9 @@ impl Desktop {
             || tab.opening.is_some()
             || tab.sending.is_some()
             || tab.intake.busy()
-            || tab.uncertain
+            // A removed attachment may no longer have a recoverable receipt.
+            // New handles are distinct. Admission still forbids reusing old ids.
+            || (tab.uncertain && tab.attachment_check.is_none())
             || tab.media.read(cx).gallery_open()
             || tab.session.is_some() && self.summary(key).is_none_or(|s| s.archive.is_some())
         {
@@ -198,6 +200,7 @@ impl Desktop {
         let Some(target) = self.intake_target(key, window, cx) else {
             return;
         };
+        self.edit_in_place(key);
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -246,6 +249,7 @@ impl Desktop {
         if sources.is_empty() || self.intake_target(key, window, cx).as_ref() != Some(&target) {
             return;
         }
+        self.edit_in_place(key);
         let tab = self.tabs.get_mut(&key).unwrap();
         if sources.len() + tab.draft.attachment_ids.len() > 100 {
             tab.fault = Some("Attach up to 100 files per message.".into());

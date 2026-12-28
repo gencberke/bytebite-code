@@ -131,7 +131,7 @@ impl Desktop {
                                         "x",
                                         p,
                                         cx,
-                                        move |this, _, cx| this.detach_file(key, &file, cx),
+                                        move |this, w, cx| this.detach_file(key, &file, w, cx),
                                     )
                                     .size(px(20.))
                                     .rounded_full(),
@@ -424,7 +424,9 @@ impl Desktop {
                 && !tab.intake.waiting()
                 && (!tab.intake.busy() || tab.intake.preparing())
                 && tab.opening.is_none();
-            let label = if tab.sending.is_some() {
+            let label = if tab.attachment_check == Some(delivery::AttachmentCheck::Checking) {
+                "Checking…"
+            } else if tab.sending.is_some() {
                 "Sending"
             } else {
                 match self.mode(key, false) {
@@ -486,8 +488,35 @@ impl Desktop {
                     )),
             );
         }
-        if tab.uncertain && tab.sending.is_none() {
-            outer=outer.child(caption("Delivery is unconfirmed. Sending the original again retries it. A corrected message starts a new request.",p).px(px(8.)).text_color(p.warning));
+        if tab.attachment_check == Some(delivery::AttachmentCheck::Checking) {
+            outer = outer.child(caption("Checking delivery…", p).px(px(8.)));
+        } else if tab.uncertain && tab.sending.is_none() {
+            if tab.attachment_check.is_some() {
+                outer = outer.child(
+                    row()
+                        .flex_wrap()
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .child(
+                            caption(
+                                "Attachment delivery is unconfirmed. Checking won’t resend the message.",
+                                p,
+                            )
+                            .text_color(p.warning),
+                        )
+                        .child(button(
+                            format!("check-attachment-delivery-{key}"),
+                            "Check delivery",
+                            p,
+                            cx,
+                            move |this, window, cx| {
+                                this.check_attachment_delivery(key, window, cx);
+                            },
+                        )),
+                );
+            } else {
+                outer = outer.child(caption("Delivery is unconfirmed. Sending the original again retries it. A corrected message starts a new request.",p).px(px(8.)).text_color(p.warning));
+            }
         }
         if tab.intake.waiting() {
             outer = outer.child(

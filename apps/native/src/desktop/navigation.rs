@@ -18,6 +18,23 @@ pub(super) enum TabDrag {
     Sidebar(String),
 }
 
+// A draft is a place in its own right. Keep the cursor on the last confirmed
+// place until the engine accepts the request, even when tabs change quickly.
+#[derive(Default)]
+pub(super) struct Navigation {
+    places: Vec<Option<String>>,
+    index: usize,
+    // SelectSession command id and, for Back/Forward only, the requested index.
+    pending: Option<(String, Option<Traversal>)>,
+}
+
+#[derive(Clone, Copy)]
+struct Traversal {
+    origin: TabId,
+    index: usize,
+    superseded: bool,
+}
+
 impl Desktop {
     pub(super) fn visible_tabs(&self) -> impl Iterator<Item = TabId> {
         self.layout.panes.iter().map(|p| p.current)
@@ -83,6 +100,7 @@ impl Desktop {
                                     editor.set_value(visible.to_owned(), window, cx)
                                 });
                             }
+                            this.edit_in_place(key);
                             if !this.is_side(key) {
                                 this.schedule_save(key, window, cx);
                             }
@@ -163,6 +181,11 @@ impl Desktop {
                 intake: Default::default(),
                 file_names: HashMap::new(),
                 uncertain,
+                attachment_check: delivery::AttachmentCheck::for_target(
+                    uncertain,
+                    &target,
+                    &self.store,
+                ),
                 fault: None,
                 history: None,
                 fallback_control: None,
@@ -246,7 +269,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        self.select(session, self.active, new_tab, true, window, cx);
+        self.select(session, self.active, new_tab, None, window, cx);
     }
 
     fn select(
@@ -254,7 +277,7 @@ impl Desktop {
         session: Option<String>,
         anchor: TabId,
         new_tab: bool,
-        record: bool,
+        destination: Option<usize>,
         window: &mut Window,
         cx: &mut Cx,
     ) {
@@ -272,7 +295,14 @@ impl Desktop {
                 .session(&parent)
                 .is_some_and(|s| s.side_chat_parent_id.is_none() && s.archive.is_none())
             {
-                self.select(Some(parent.clone()), anchor, new_tab, record, window, cx);
+                self.select(
+                    Some(parent.clone()),
+                    anchor,
+                    new_tab,
+                    destination,
+                    window,
+                    cx,
+                );
                 if self.summary(self.active).is_some_and(|s| s.id == parent) {
                     self.open_side(self.active, window, cx);
                 }
@@ -286,11 +316,11 @@ impl Desktop {
         {
             return;
         }
-        let old = self.tabs.get(&self.active).map(|tab| tab.session.clone());
-        if session
-            .as_ref()
-            .is_some_and(|s| self.model.session(s).is_none())
-        {
+        if session.as_ref().is_some_and(|s| {
+            self.model
+                .session(s)
+                .is_none_or(|row| row.archive.is_some())
+        }) {
             self.notice = Some("This session is no longer available.".into());
             cx.notify();
             return;
@@ -300,6 +330,9 @@ impl Desktop {
             .iter()
             .find_map(|(&key, tab)| (tab.session == session).then_some(key));
         let key = if let Some(key) = existing {
+            if self.layout.pane(key).is_none() || self.tabs[&key].archive.is_some() {
+                return;
+            }
             key
         } else {
             let Some(key) = self.make_tab(session.clone(), window, cx) else {
@@ -316,24 +349,24 @@ impl Desktop {
             }
             key
         };
-        if record
-            && let Some(old) = old
-            && old != session
-        {
-            if self.back.len() >= 100 {
-                self.back.remove(0);
-            }
-            self.back.push(old);
-            self.forward.clear();
-        }
         self.settings = false;
         self.library = false;
         self.search = None;
-        self.activate(key, window, cx);
+        self.activate_place(key, destination, window, cx);
         self.focus_editor(window, cx);
     }
 
     pub(super) fn activate(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        self.activate_place(key, None, window, cx);
+    }
+
+    fn activate_place(
+        &mut self,
+        key: TabId,
+        destination: Option<usize>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
         let Some(target) = self.tabs.get(&key) else {
             return;
         };
@@ -358,39 +391,208 @@ impl Desktop {
                 // Explicit project buttons choose their target in this same turn.
                 self.restore_when_returning(key, window, cx);
             }
-            self.send(
-                Command::SelectSession {
-                    command_id: id(),
-                    session_id: self.selection_target(session_id),
-                },
-                cx,
-            );
+            if let Some(index) = destination {
+                // History traversal already sent SelectSession.
+                self.navigation.index = index;
+            } else {
+                if !returning && self.navigation.places.is_empty() {
+                    self.record_active_place();
+                }
+                self.request_selection(self.selection_target(session_id), None, cx);
+            }
         }
         self.dismiss(cx);
         self.sync_surface(window, cx);
     }
 
-    pub(super) fn navigate(&mut self, back: bool, window: &mut Window, cx: &mut Cx) {
-        let current = self.tabs.get(&self.active).map(|tab| tab.session.clone());
-        let (from, to) = if back {
-            (&mut self.back, &mut self.forward)
-        } else {
-            (&mut self.forward, &mut self.back)
-        };
-        while let Some(session) = from.pop() {
-            if session
-                .as_ref()
-                .is_some_and(|s| self.model.session(s).is_none())
+    // A fresh launch selects the session, a replayed receipt does not.
+    // A newer Back or Forward is already in the FIFO and takes precedence.
+    pub(super) fn session_started(&mut self, cx: &mut Cx) {
+        let nav = &mut self.navigation;
+        if let Some((_, Some(traversal))) = &nav.pending {
+            // The draft in this tab became a Session while Back was in flight.
+            // Preserve the requested index and update the place we are leaving,
+            // so Forward can return to the actual conversation.
+            if traversal.origin == self.active
+                && let Some(place @ None) = nav.places.get_mut(nav.index)
+                && let Some(session) = self
+                    .tabs
+                    .get(&self.active)
+                    .and_then(|tab| tab.session.as_ref())
             {
-                continue;
+                *place = Some(session.clone());
             }
-            if let Some(current) = current {
-                to.push(current);
-            }
-            self.select(session, self.active, false, false, window, cx);
+        } else {
+            self.reselect_active(cx);
+        }
+    }
+
+    // Typing after clicking Back must not move later keystrokes to a
+    // different editor. Reconcile only once, when the old selection settles.
+    pub(super) fn edit_in_place(&mut self, key: TabId) {
+        if self.active_conversation(key)
+            && let Some((_, Some(traversal))) = &mut self.navigation.pending
+        {
+            traversal.superseded = true;
+        }
+    }
+
+    fn reselect_active(&mut self, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get(&self.active) else {
+            return;
+        };
+        self.request_selection(self.selection_target(tab.session.clone()), None, cx);
+    }
+
+    fn record_active_place(&mut self) {
+        let Some(tab) = self
+            .tabs
+            .get(&self.active)
+            .filter(|tab| tab.archive.is_none())
+        else {
+            return;
+        };
+        let nav = &mut self.navigation;
+        if nav.places.get(nav.index) == Some(&tab.session) {
             return;
         }
-        cx.notify();
+        nav.places.truncate(nav.index + 1);
+        nav.places.push(tab.session.clone());
+        if nav.places.len() > 100 {
+            nav.places.remove(0);
+        }
+        nav.index = nav.places.len() - 1;
+    }
+
+    fn request_selection(
+        &mut self,
+        session_id: Option<String>,
+        destination: Option<usize>,
+        cx: &mut Cx,
+    ) {
+        let token = id();
+        let sent = self.send(
+            Command::SelectSession {
+                command_id: token.clone(),
+                session_id,
+            },
+            cx,
+        );
+        let traversal = destination.map(|index| Traversal {
+            origin: self.active,
+            index,
+            superseded: false,
+        });
+        self.navigation.pending = sent.then_some((token, traversal));
+    }
+
+    pub(super) fn selection_receipt(
+        &mut self,
+        token: &str,
+        result: &Result<CommandReceipt, String>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some((pending, destination)) = &self.navigation.pending else {
+            return;
+        };
+        if pending != token {
+            return;
+        }
+        let destination = *destination;
+        self.navigation.pending = None;
+        let accepted = result
+            .as_ref()
+            .ok()
+            .filter(|r| r.command_id == token && r.accepted);
+        if self.closing() {
+            return;
+        }
+        if let Some(Traversal {
+            origin,
+            index,
+            superseded,
+        }) = destination
+        {
+            if let Some(receipt) = accepted
+                && origin == self.active
+                && !superseded
+                && !self.covered()
+                && self.popover.is_none()
+                && !self.pages.is_expanded()
+                && self.can_select_tab(cx)
+                && self.available_place(index)
+                && receipt.session_id == self.navigation.places[index]
+            {
+                self.select(
+                    receipt.session_id.clone(),
+                    self.active,
+                    false,
+                    Some(index),
+                    w,
+                    cx,
+                );
+                if self.navigation.index == index
+                    && self
+                        .tabs
+                        .get(&self.active)
+                        .is_some_and(|t| t.session == receipt.session_id)
+                {
+                    return;
+                }
+            }
+            // The target may have vanished, or opening it may have failed.
+            // Reconcile once with the editor that actually stayed visible.
+            self.reselect_active(cx);
+        } else if let Some(receipt) = accepted
+            && self
+                .tabs
+                .get(&self.active)
+                .is_some_and(|t| t.session == receipt.session_id)
+        {
+            self.record_active_place();
+        }
+    }
+
+    fn available_place(&self, index: usize) -> bool {
+        let place = &self.navigation.places[index];
+        if place.as_deref().is_some_and(|id| {
+            self.model
+                .session(id)
+                .is_none_or(|row| row.archive.is_some() || row.side_chat_parent_id.is_some())
+        }) {
+            return false;
+        }
+        !self.tabs.iter().any(|(&key, tab)| {
+            tab.session == *place && (tab.archive.is_some() || self.layout.pane(key).is_none())
+        })
+    }
+
+    pub(super) fn navigation_target(&self, back: bool) -> Option<usize> {
+        let nav = &self.navigation;
+        let current = self.tabs.get(&self.active)?;
+        if nav.pending.is_some() || self.closing() || self.covered() {
+            return None;
+        }
+        let eligible =
+            |&index: &usize| nav.places[index] != current.session && self.available_place(index);
+        // An archived tab has no place of its own. Back returns to the last live place.
+        if back {
+            (0..nav.places.len().min(nav.index + 1))
+                .rev()
+                .find(eligible)
+        } else {
+            (nav.index + 1..nav.places.len()).find(eligible)
+        }
+    }
+
+    pub(super) fn navigate(&mut self, back: bool, cx: &mut Cx) {
+        let Some(index) = self.navigation_target(back) else {
+            return;
+        };
+        if self.can_select_tab(cx) && self.dismiss(cx) {
+            self.request_selection(self.navigation.places[index].clone(), Some(index), cx);
+        }
     }
 
     pub(super) fn cycle(&mut self, reverse: bool, window: &mut Window, cx: &mut Cx) {
@@ -408,7 +610,7 @@ impl Desktop {
 
     pub(super) fn draft_beside(&mut self, anchor: TabId, w: &mut Window, cx: &mut Cx) {
         if self.visible_tabs().any(|id| id == anchor) {
-            self.select(None, anchor, true, true, w, cx);
+            self.select(None, anchor, true, None, w, cx);
         }
     }
 

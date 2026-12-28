@@ -87,6 +87,7 @@ struct Tab {
     intake: intake::Intake,
     file_names: HashMap<String, String>,
     uncertain: bool,
+    attachment_check: Option<delivery::AttachmentCheck>,
     fault: Option<String>,
     history: Option<History>,
     // Control reads outlive transcript failures but never a connection gap.
@@ -220,8 +221,7 @@ pub struct Desktop {
     active: TabId,
     other_panel: Option<navigation::OtherPanel>,
     next_tab: TabId,
-    back: Vec<Option<String>>,
-    forward: Vec<Option<String>>,
+    navigation: navigation::Navigation,
     sidebar: bool,
     sidebar_width: f32,
     panel_width: f32,
@@ -357,11 +357,7 @@ impl Desktop {
             while let Ok((token, result)) = results.recv().await {
                 if this
                     .update_in(cx, |this, window, cx| {
-                        let through = result.as_ref().map_or(0, |(_, seq)| *seq);
-                        let receipt = result.map(|(receipt, _)| receipt);
-                        this.configuration.receipt(&token, &receipt, through);
-                        this.sync_configuration(cx);
-                        this.received(&token, receipt, window, cx)
+                        this.received(&token, result, window, cx)
                     })
                     .is_err()
                 {
@@ -474,8 +470,7 @@ impl Desktop {
             active: 0,
             other_panel: None,
             next_tab: 1,
-            back: vec![],
-            forward: vec![],
+            navigation: navigation::Navigation::default(),
             sidebar: true,
             sidebar_width: 280.,
             panel_width: 480.,

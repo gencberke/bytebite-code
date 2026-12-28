@@ -87,6 +87,8 @@ enum Step {
         #[serde(default)]
         new_session: bool,
     },
+    HoldOrdinary,
+    ReleaseOrdinary,
     ClickStop,
     ClickRemoveQueued,
     ClickRetry,
@@ -260,6 +262,7 @@ impl Plan {
             Ok(())
         })??;
         let mut files = files::Samples::default();
+        let mut held = None;
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
             let deadline =
@@ -295,6 +298,19 @@ impl Plan {
             let mut capture = None;
             let mut retry_offset = None;
             match step {
+                Step::HoldOrdinary => {
+                    ensure!(held.is_none(), "ordinary lane already held");
+                    held = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| d.dispatch.hold_ordinary())
+                    })??;
+                    ensure!(held.is_some(), "could not hold ordinary lane");
+                }
+                Step::ReleaseOrdinary => {
+                    held.take()
+                        .context("ordinary lane not held")?
+                        .send(())
+                        .map_err(|_| anyhow::anyhow!("ordinary hold expired"))?;
+                }
                 Step::Mark { name } => ensure!(valid_marker(name), "invalid marker"),
                 Step::Sleep { ms } => {
                     ensure!(
@@ -784,6 +800,15 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     if let Some(values) = state.as_object_mut() {
         values.extend([
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
+            (
+                "sending".into(),
+                json!(tab.is_some_and(|t| t.sending.is_some())),
+            ),
+            ("can_go_back".into(), json!(d.can_go_back())),
+            (
+                "can_go_forward".into(),
+                json!(d.navigation_target(false).is_some()),
+            ),
             (
                 "queued".into(),
                 json!(d.summary(d.active).map(|s| s.queue.entries.len())),
