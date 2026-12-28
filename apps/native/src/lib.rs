@@ -14,6 +14,7 @@ pub mod theme;
 pub mod answers;
 pub mod awake;
 pub mod checkout;
+pub mod clipboard;
 pub mod commands;
 pub mod dispatch;
 pub mod extensions;

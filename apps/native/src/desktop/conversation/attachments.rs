@@ -362,7 +362,7 @@ impl Desktop {
             "retry" => self.load_attachment(tab, view.target.clone(), w, cx),
             "copy" => {
                 if let Content::Text(text) = &view.sample.read(cx).content {
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.to_string()));
+                    crate::clipboard::write(text.to_string(), cx);
                     if let Some(view) = self
                         .tabs
                         .get_mut(&tab)

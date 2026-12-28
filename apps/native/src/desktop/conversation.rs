@@ -766,7 +766,7 @@ impl Desktop {
             } else {
                 format!("{skills}\n{}", item.text.preview)
             };
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(text, cx);
             let at = Instant::now();
             tab.conversation.copied = Some((name.clone(), at));
             cx.notify();

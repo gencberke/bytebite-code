@@ -7,8 +7,8 @@ mod worker;
 
 use crate::theme::Palette;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, ObjectFit, RenderImage, SharedString, StyledImage,
-    Subscription, Task, Window, div, img, prelude::*, px, relative,
+    AnyElement, App, Context, ObjectFit, RenderImage, SharedString, StyledImage, Subscription,
+    Task, Window, div, img, prelude::*, px, relative,
 };
 use gpui_component::{
     Sizable, WindowExt,
@@ -176,7 +176,7 @@ pub(super) fn render(
                     IconName::Copy
                 })
                 .on_click(move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(original.to_string()));
+                    crate::clipboard::write(original.to_string(), cx);
                     copy.update(cx, |state, cx| {
                         state.copied = true;
                         cx.notify();

@@ -757,9 +757,7 @@ impl Inspector {
             Action::Task(action) => self.task_action(action, window, cx),
             Action::Open(location) => self.open(location, window, cx),
             Action::Session(id) => cx.emit(InspectorEvent::OpenSession(id)),
-            Action::Copy => {
-                cx.write_to_clipboard(gpui::ClipboardItem::new_string(row.text.clone()))
-            }
+            Action::Copy => crate::clipboard::write(row.text.clone(), cx),
             Action::Folder { path, expanded } => {
                 self.folder(index, path, expanded, None, window, cx)
             }

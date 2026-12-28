@@ -215,7 +215,7 @@ impl Preferences {
                 |this, _, cx| {
                     let folder = this.scene.read(cx).folder().to_string_lossy();
                     let prompt = include_str!("scene-prompt.md").replace("$\u{7B}folder}", &folder);
-                    cx.write_to_clipboard(ClipboardItem::new_string(prompt));
+                    crate::clipboard::write(prompt, cx);
                     this.look.copied = true;
                     cx.notify();
                     cx.spawn(async move |this, cx| {

@@ -296,7 +296,7 @@ impl Preferences {
             let copy = server.clone();
             let address = actions().child(self.note(server.clone()).truncate()).child(
                 button("copy-server", "Copy address", cx, move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy.clone()));
+                    crate::clipboard::write(copy.clone(), cx);
                 })
                 .ghost(),
             );

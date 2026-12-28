@@ -12,9 +12,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::dispatch::Dispatch;
 use bytebite_code_contracts::{Command, ProviderUpdateState};
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, FontWeight, Hsla,
-    InteractiveElement, IntoElement, ParentElement, Pixels, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, Window, div, px, relative,
+    AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
+    ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
+    Window, div, px, relative,
 };
 use gpui_component::{Icon, IconName, Sizable};
 
@@ -862,7 +862,7 @@ fn update_entry(index: usize, entry: &UpdateEntry, p: Palette) -> Div {
                 false,
                 p,
                 move |_, _, cx| {
-                    cx.write_to_clipboard(ClipboardItem::new_string(copy_text.clone()));
+                    crate::clipboard::write(copy_text.clone(), cx);
                 },
             );
             item = item.child(

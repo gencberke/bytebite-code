@@ -545,7 +545,7 @@ impl Desktop {
             if let Some(value) = value.filter(|id| !id.is_empty()).cloned() {
                 menu = menu.child(
                     menu_item(key, label, "copy", p, cx, move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(value.clone()))
+                        crate::clipboard::write(value.clone(), cx)
                     })
                     .h(px(28.)),
                 );

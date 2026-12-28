@@ -74,7 +74,7 @@ impl Terminal {
             screen.contents()
         };
         if !text.is_empty() {
-            cx.write_to_clipboard(ClipboardItem::new_string(text));
+            crate::clipboard::write(text, cx);
         }
     }
 }

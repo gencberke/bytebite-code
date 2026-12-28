@@ -892,7 +892,7 @@ impl Preferences {
                         actions()
                             .child(button("copy-code", "Copy code", cx, |this, _, cx| {
                                 if let Some(code) = &this.account.recovery {
-                                    cx.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                                    crate::clipboard::write(code.clone(), cx);
                                 }
                             }))
                             .child(

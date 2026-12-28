@@ -180,7 +180,7 @@ impl Desktop {
         let read = if cfg!(feature = "driver") {
             Task::ready(Ok(None))
         } else {
-            cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+            crate::clipboard::write(text.to_owned(), cx);
             cx.read_from_clipboard_async()
         };
         let target = expected.clone();

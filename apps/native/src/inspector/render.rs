@@ -339,9 +339,7 @@ impl Inspector {
                                 let label = text.chars().take(512).collect::<String>();
                                 move |window, cx| Tooltip::new(label.clone()).build(window, cx)
                             })
-                            .on_click(move |_, _, cx| {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.clone()))
-                            })
+                            .on_click(move |_, _, cx| crate::clipboard::write(text.clone(), cx))
                             .child(
                                 value[..value.floor_char_boundary(4096)].replace(['\n', '\r'], " "),
                             ),
@@ -495,9 +493,7 @@ impl Render for Inspector {
                     icon_button("copy-file-path", IconName::Copy, "Copy path").on_click(
                         cx.listener(move |this, _, _, cx| {
                             if this.generation == generation {
-                                cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                                    this.screen.page.title.clone(),
-                                ));
+                                crate::clipboard::write(this.screen.page.title.clone(), cx);
                             }
                         }),
                     ),

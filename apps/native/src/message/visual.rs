@@ -9,8 +9,8 @@ mod tests;
 use crate::theme::Palette;
 use fragment::Fragment;
 use gpui::{
-    AnyElement, App, ClipboardItem, Context, Entity, SharedString, Subscription, Window, div,
-    prelude::*, px, relative,
+    AnyElement, App, Context, Entity, SharedString, Subscription, Window, div, prelude::*, px,
+    relative,
 };
 use gpui_component::{
     Sizable, WindowExt,
@@ -200,7 +200,7 @@ pub(super) fn render(
                 })
                 .on_click(move |_, _, cx| {
                     let source = copy.read(cx).source.to_string();
-                    cx.write_to_clipboard(ClipboardItem::new_string(source));
+                    crate::clipboard::write(source, cx);
                     change(&copy, cx, |v, _| v.copied = true);
                     let weak = copy.downgrade();
                     cx.spawn(async move |cx| {

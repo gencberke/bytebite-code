@@ -209,11 +209,11 @@ impl Desktop {
                             cx,
                         );
                     }
-                    CopySession => cx.write_to_clipboard(ClipboardItem::new_string(session_id)),
+                    CopySession => crate::clipboard::write(session_id, cx),
                     CopyThread(thread)
                         if s.provider_conversation_reference.as_ref() == Some(thread) =>
                     {
-                        cx.write_to_clipboard(ClipboardItem::new_string(thread.clone()))
+                        crate::clipboard::write(thread.clone(), cx)
                     }
                     Rename | Delete | Archive => {
                         self.toggle(Popover::Session(session_id.clone()), window, cx);

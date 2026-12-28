@@ -11,8 +11,8 @@ mod preview;
 #[cfg(not(feature = "driver"))]
 mod startup;
 use bytebite_code_native::{
-    activity, awake, checkout, commands, connection, drafts, extensions, history, host, inspector,
-    links, media, message, peer, preferences, remote, scene, search, theme, usage,
+    activity, awake, checkout, clipboard, commands, connection, drafts, extensions, history, host,
+    inspector, links, media, message, peer, preferences, remote, scene, search, theme, usage,
 };
 
 use connection::Connection;
@@ -187,6 +187,7 @@ fn main() -> anyhow::Result<()> {
             std::process::exit(2);
         }
         gpui_component::init(cx);
+        clipboard::watch_shortcuts(cx);
         keybindings(cx);
         // OS quit can bypass the menu or arrive before a window opens.
         // Flush the live editor first, in the same synchronous callback:

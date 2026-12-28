@@ -28,10 +28,10 @@ use std::{
 };
 
 use gpui::{
-    AnyElement, App, ClickEvent, ClipboardItem, ElementId, Entity, FontWeight, HighlightStyle,
-    Hsla, ImageSource, InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, WhiteSpace, Window, div,
-    prelude::FluentBuilder as _, px, relative, rems,
+    AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, Hsla, ImageSource,
+    InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement, SharedString,
+    StatefulInteractiveElement, Styled, WhiteSpace, Window, div, prelude::FluentBuilder as _, px,
+    relative, rems,
 };
 use gpui_base::{
     Easing,
@@ -481,7 +481,7 @@ fn copy_button(
             if state.read(cx).copied {
                 return;
             }
-            cx.write_to_clipboard(ClipboardItem::new_string(value_for_click.clone()));
+            crate::clipboard::write(value_for_click.clone(), cx);
             state.update(cx, |feedback, cx| {
                 feedback.copied = true;
                 cx.notify();
