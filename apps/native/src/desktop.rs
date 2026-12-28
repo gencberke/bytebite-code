@@ -541,7 +541,7 @@ impl Desktop {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
-                crate::clipboard::cancel(cx);
+                this.cancel_copy_on_blur(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
                 if this.pages.close_files() || disarmed {

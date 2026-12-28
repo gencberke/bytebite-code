@@ -39,7 +39,8 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  attachments|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+  activity-idle|attachments|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+    if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
     reply=Completed
@@ -48,6 +49,7 @@ case "$journey" in
     touch "$root/control/continue"
     ;;
   stream-reply) scenario=$journey ;;
+  delta-reply) scenario=stream-reply; touch "$root/control/stream-deltas" ;;
   large-diff) scenario=$journey; touch "$root/control/continue" ;;
   long-reply)
     scenario=large-content
@@ -136,7 +138,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $journey == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
+if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $scenario == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -158,7 +160,11 @@ if [[ $journey == main-stop || $journey == side-stop || $journey == offline-hist
         await_marker control/peer.jsonl '"stage":"streamed-more"' "$streams"
         touch control/provider-streaming
         ;;
-      large-output|archive-session|stream-reply)
+      large-output|archive-session|stream-reply|delta-reply)
+        if [[ $journey == delta-reply ]]; then
+          await_marker evidence/events.jsonl '"name":"delta-prefix-ready"'
+          touch control/delta-prefix-ready
+        fi
         for marker in append-output-1 append-output-2; do
           await_marker evidence/events.jsonl "\"name\":\"$marker\""
           touch "control/$marker"
@@ -202,7 +208,7 @@ fi
 case "$journey" in
   large-output|archive-session) captures=6 ;;
   question-receipt) captures=3 ;;
-  stream-reply) captures=5 ;;
+  stream-reply|delta-reply) captures=5 ;;
   long-reply|large-diff) captures=4 ;;
   *) captures=0 ;;
 esac
@@ -221,13 +227,17 @@ if (( captures > 0 )); then
     [[ $(wc -l <<<"$ids") == "$captures" && $(sort -u <<<"$ids" | wc -l) == 1 ]]
   done
 fi
-if [[ $scenario == large-output || $journey == stream-reply ]]; then
+if [[ $scenario == large-output || $scenario == stream-reply ]]; then
   # Compare the peer's own thread/turn payloads for both appends and Stop.
   payload() {
     grep -F "\"stage\":\"$1\"" control/peer.jsonl | sed 's/^.*"value"://'
   }
   target=$(payload append-output-1)
   [[ -n $target && $target == *'"turnId":'* && $target == *'"threadId":'* ]]
+  if [[ $journey == delta-reply ]]; then
+    [[ $(payload delta-prefix-ready) == "$target" ]]
+    [[ $(grep -Fc '"method":"item/agentMessage/delta"' trace/codex.jsonl) == 42 ]]
+  fi
   [[ $(payload append-output-2) == "$target" ]]
   if [[ $journey != large-output ]]; then
     [[ -f control/continue && $(grep -Fc '"stage":"terminal"' control/peer.jsonl) == 1 ]]

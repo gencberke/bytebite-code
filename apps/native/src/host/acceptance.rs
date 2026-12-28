@@ -60,6 +60,18 @@ impl Launch {
     }
 
     pub(super) fn providers(self, directory: &Path) -> Result<(ProviderRegistry, PathBuf), String> {
+        // Let the host acquire its private store first, including its Windows ACL.
+        #[cfg(feature = "driver")]
+        if directory
+            .with_file_name("control")
+            .join("idle-filter")
+            .is_file()
+        {
+            use std::io::Write as _;
+            std::fs::File::create_new(directory.join("activity-filters.json"))
+                .and_then(|mut file| file.write_all(br#"{"filters":{"status":["idle"]}}"#))
+                .map_err(|error| error.to_string())?;
+        }
         let home = directory.join("codex-home");
         store::private_directory(&home)?;
         let mut codex = CodexProvider::new(self.peer).with_home(home);

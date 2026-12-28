@@ -9,6 +9,7 @@ mod attachments;
 pub(super) use attachments::size_label;
 mod history_page;
 mod line;
+mod message_copy;
 pub(super) mod navigator;
 mod outcome;
 mod queue;
@@ -33,7 +34,8 @@ pub(super) struct ConversationState {
     queue: queue::Tray,
     retry: retry::State,
     recall: Option<recall::Copying>,
-    copied: Option<(String, Instant)>,
+    copying: Option<message_copy::Pending>,
+    copied: Option<(String, Instant, Result<(), String>)>,
 }
 
 // GPUI visits a virtual list in layout order. Image navigation instead follows
@@ -651,9 +653,13 @@ impl Desktop {
                 .gap(px(4.))
                 .text_size(px((p.ui_size - 2.).max(10.)))
                 .text_color(faint(p));
-            if last.text.complete {
-                actions = actions.child(self.message_copy(key, last, "Copy reply", "", cx));
-            }
+            let copy = self.message_copy(key, last, "Copy reply", String::new(), window, cx);
+            #[cfg(feature = "driver")]
+            let copy = copy.relative().child(acceptance::control_target(
+                key,
+                acceptance::Control::Output(acceptance::OutputControl::ReplyCopy),
+            ));
+            actions = actions.child(copy);
             let actions = actions.child(timestamp(last.created_at_ms));
             let actions = actions.when_some(self.quote_reply(key, last, cx), |row, button| {
                 row.child(button)
@@ -723,88 +729,6 @@ impl Desktop {
             .into_any_element()
     }
 
-    fn message_copy(
-        &self,
-        key: TabId,
-        item: &HistoryItem,
-        label: &'static str,
-        skills: &str,
-        cx: &Cx,
-    ) -> Stateful<Div> {
-        let p = transcript(self.palette);
-        let name = format!("copy-{key}-{}", item.id);
-        let copied = self.tabs[&key]
-            .conversation
-            .copied
-            .as_ref()
-            .is_some_and(|(id, _)| id == &name);
-        let turn_id = item.turn_id.clone();
-        let item_id = item.id.clone();
-        let revision = item.text.text_ref.clone();
-        let skills = skills.to_owned();
-        let color = if copied { p.success } else { faint(p) };
-        action(name.clone(), label, p, cx, move |this, _, cx| {
-            let Some(tab) = this.tabs.get_mut(&key) else {
-                return;
-            };
-            // Copy only the still-mounted revision, without retaining a
-            // second copy of every potentially long reply in a listener.
-            let Some(history) = tab.history.as_ref() else {
-                return;
-            };
-            let Some(turn) = history.turns.iter().find(|t| t.id == turn_id) else {
-                return;
-            };
-            let Some(item) = history
-                .items
-                .get(&turn_id)
-                .into_iter()
-                .flatten()
-                .chain(&turn.user_message)
-                .chain(&turn.final_assistant_message)
-                .find(|i| i.id == item_id && i.text.complete && i.text.text_ref == revision)
-            else {
-                return;
-            };
-            let text = if skills.is_empty() {
-                item.text.preview.clone()
-            } else if item.text.preview.is_empty() {
-                skills.clone()
-            } else {
-                format!("{skills}\n{}", item.text.preview)
-            };
-            crate::clipboard::write(text, cx);
-            let at = Instant::now();
-            tab.conversation.copied = Some((name.clone(), at));
-            cx.notify();
-            cx.spawn(async move |this, cx| {
-                cx.background_executor()
-                    .timer(Duration::from_millis(1200))
-                    .await;
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(tab) = this.tabs.get_mut(&key)
-                        && tab
-                            .conversation
-                            .copied
-                            .as_ref()
-                            .is_some_and(|(_, stamp)| *stamp == at)
-                    {
-                        tab.conversation.copied = None;
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-        })
-        .size(px(24.))
-        .justify_center()
-        .child(mark(if copied { "check" } else { "copy" }, 14., color))
-        .tooltip(move |w, cx| {
-            gpui_component::tooltip::Tooltip::new(if copied { "Copied" } else { label })
-                .build(w, cx)
-        })
-    }
-
     fn user_bubble(
         &self,
         key: TabId,
@@ -825,13 +749,7 @@ impl Desktop {
         if let Some(files) = self.sent_attachments(key, item, p, window, cx) {
             root = root.child(files);
         }
-        let skills = item
-            .skills
-            .iter()
-            .flatten()
-            .map(|s| format!("/{}", s.name))
-            .collect::<Vec<_>>()
-            .join(" ");
+        let skills = message_copy::skill_line(item);
         let mut inner = column()
             .px(px(12.))
             .py(px(8.))
@@ -852,7 +770,7 @@ impl Desktop {
         }
         let text = &item.text.preview;
         if !item.text.complete {
-            let preview = column().child(message::assistant(&uid, text, true, p, window, cx));
+            let preview = column().child(text.clone());
             inner = inner.child(self.more_text(key, item, &item.text, preview, window, cx));
         } else if !text.is_empty() {
             let content = div().when(collapsed, |el| el.max_h(px(176.)).overflow_hidden());
@@ -887,9 +805,9 @@ impl Desktop {
             .gap(px(4.))
             .text_size(px((p.ui_size - 2.).max(10.)))
             .text_color(faint(p));
-        if item.text.complete && (!skills.is_empty() || !text.is_empty()) {
+        if !skills.is_empty() || !text.is_empty() || !item.text.complete {
             actions = actions.child(
-                self.message_copy(key, item, "Copy message", &skills, cx)
+                self.message_copy(key, item, "Copy message", skills, window, cx)
                     .opacity(0.)
                     .group_hover("user-message", |s| s.opacity(1.))
                     .focus(|s| s.opacity(1.)),
@@ -944,11 +862,15 @@ impl Desktop {
                                 .summary(key)
                                 .is_some_and(|s| s.workspace == h.control.summary.workspace)
                     });
+                if !item.text.complete {
+                    // A bounded preview may cut through a code fence or table.
+                    // It must not offer actions on an incomplete document.
+                    let preview = body.child(text.clone());
+                    body = self.more_text(key, item, &item.text, preview, window, cx);
+                    return Some(body.into_any_element());
+                }
                 if !rich {
                     body = body.child(message::assistant(&id, text, item.completed, p, window, cx));
-                    if !item.text.complete {
-                        body = self.more_text(key, item, &item.text, body, window, cx);
-                    }
                     return Some(body.into_any_element());
                 }
                 let selection = self.passage_handler(key, item, cx);

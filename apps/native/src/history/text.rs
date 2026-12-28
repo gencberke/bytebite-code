@@ -157,6 +157,14 @@ impl History {
             .is_ok_and(|bytes| index < bytes / TOOL_PAGE)
     }
 
+    /// Include the skill line in the same allowance as the full message.
+    pub fn check_clipboard_bytes(bytes: usize) -> Result<(), String> {
+        if bytes > super::BYTE_LIMIT {
+            return Err("Text exceeds the 16 MiB clipboard limit.".into());
+        }
+        Ok(())
+    }
+
     /// Only explicit clipboard requests assemble a whole large field. The
     /// returned text never enters the resident history or the layout cache.
     pub fn read_tool_text(
@@ -168,12 +176,9 @@ impl History {
         cancelled: impl Fn() -> bool,
     ) -> Result<String, String> {
         if page.is_none()
-            && value
-                .byte_length
-                .parse::<usize>()
-                .is_ok_and(|n| n > super::BYTE_LIMIT)
+            && let Ok(bytes) = value.byte_length.parse()
         {
-            return Err("Output exceeds the 16 MiB clipboard limit.".into());
+            Self::check_clipboard_bytes(bytes)?;
         }
         read_span(epoch, session, value, page, super::BYTE_LIMIT, |start| {
             chunk(engine, session, value, start, &cancelled)

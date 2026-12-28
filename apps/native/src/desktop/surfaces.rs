@@ -19,13 +19,32 @@ impl Desktop {
         true
     }
 
-    pub(super) fn covered(&self) -> bool {
+    fn conversation_replaced(&self) -> bool {
         self.external.is_some()
             || self.settings
             || self.onboarding()
             || self.library
-            || self.search.is_some()
             || self.peer.is_some()
+    }
+
+    pub(super) fn visible_find(&self, cx: &App) -> bool {
+        !self.conversation_replaced() && self.search.as_ref().is_some_and(|s| s.read(cx).is_find())
+    }
+
+    pub(super) fn covered(&self) -> bool {
+        self.conversation_replaced() || self.search.is_some()
+    }
+
+    // Find is a small non-modal bar. The palette covers the conversation.
+    // Side chats can be visible even though they are not top-level tabs.
+    pub(super) fn can_copy_conversation(&self, key: TabId, cx: &App) -> bool {
+        !self.closing()
+            && !self.conversation_replaced()
+            && self
+                .search
+                .as_ref()
+                .is_none_or(|search| search.read(cx).is_find())
+            && self.visible_conversation(key)
     }
 
     pub(super) fn dismiss(&mut self, cx: &mut Cx) -> bool {

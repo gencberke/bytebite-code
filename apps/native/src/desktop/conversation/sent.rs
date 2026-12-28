@@ -20,10 +20,20 @@ impl CopyJob {
         copy: impl FnOnce(&dyn Fn() -> bool) -> Result<Prepared, String> + Send + 'static,
         complete: impl FnOnce(&mut Desktop, Result<Prepared, String>, &mut Window, &mut Cx) + 'static,
     ) -> Self {
+        Self::start_with(&COPIES, window, cx, copy, complete)
+    }
+
+    pub(super) fn start_with<T: Send + 'static>(
+        reads: &'static tokio::sync::Semaphore,
+        window: &mut Window,
+        cx: &mut Cx,
+        copy: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+        complete: impl FnOnce(&mut Desktop, Result<T, String>, &mut Window, &mut Cx) + 'static,
+    ) -> Self {
         let lease = Arc::new(());
         let owner = Arc::downgrade(&lease);
         let job = cx.spawn_in(window, async move |this, cx| {
-            let Ok(permit) = COPIES.acquire().await else {
+            let Ok(permit) = reads.acquire().await else {
                 return;
             };
             let weak = owner.clone();
@@ -53,6 +63,7 @@ impl CopyJob {
 
 impl Tab {
     pub(in crate::desktop) fn cancel_message_copies(&mut self) {
+        self.conversation.copying = None;
         self.cancel_recall();
         self.conversation.retry.preparing = None;
     }

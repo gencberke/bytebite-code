@@ -139,8 +139,7 @@ fn item(id: &str, kind: &str, workspace: &std::path::Path, status: &str) -> Valu
         }
     }
 }
-// A whole live Item projects a preview. Deltas from an empty Item can
-// instead leave the native history holding all the text.
+// The whole Item and the incremental delivery converge on the same reply.
 fn stream_reply(done: bool) -> Value {
     let page = |letter: &str| format!("{}\n", letter.repeat(63)).repeat(256);
     let mut text = page("A") + &page("B") + &page("C").repeat(38);
@@ -612,6 +611,7 @@ struct ScriptedThread {
     pressure_tail_emitted: bool,
     pressure_more_emitted: bool,
     output_appends: usize,
+    reply_tail: Option<String>,
     streamed_more: bool,
     measure: Option<MeasureStream>,
     measure_emitted: bool,
@@ -1098,6 +1098,7 @@ async fn serve() {
                         thread_state.answered = None;
                         thread_state.interrupted = false;
                         thread_state.output_appends = 0;
+                        thread_state.reply_tail = None;
                         thread_state.streamed_more = false;
                         thread_state.held_steer = None;
                         let turn = thread_state.turn.as_str();
@@ -1339,7 +1340,17 @@ async fn serve() {
                             thread_state.active=false;continue;
                         }
                         if scenario == "stream-reply" {
-                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":stream_reply(false)})).await;
+                            let mut reply = stream_reply(false);
+                            let deltas = dir.join("stream-deltas").exists().then(|| reply["text"].take());
+                            if deltas.is_some() {
+                                reply["text"] = json!("");
+                            }
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":reply})).await;
+                            if let Some(Value::String(mut delta)) = deltas {
+                                // Wait for the desktop to retain page one before crossing its layout budget.
+                                thread_state.reply_tail = Some(delta.split_off(16 * 1024));
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
+                            }
                             continue;
                         }
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"inProgress")})).await;
@@ -1956,6 +1967,15 @@ async fn serve() {
                             thread_state.active=false;journal(&dir,"terminal",json!("completed"));
                         }
                         continue;
+                    }
+                    if let Some(tail) = &thread_state.reply_tail {
+                        if !dir.join("delta-prefix-ready").is_file() { continue; }
+                        for chunk in tail.as_bytes().chunks(16 * 1024) {
+                            let delta = std::str::from_utf8(chunk).expect("ASCII pages");
+                            notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
+                        }
+                        thread_state.reply_tail = None;
+                        journal(&dir, "delta-prefix-ready", json!({"threadId":thread,"turnId":turn}));
                     }
                     if matches!(scenario.as_str(), "large-output" | "stream-reply") && thread_state.output_appends < 2 {
                         let marker = format!("append-output-{}", thread_state.output_appends + 1);

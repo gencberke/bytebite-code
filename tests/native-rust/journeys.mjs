@@ -34,6 +34,12 @@ const liveReply = (pages) =>
 // remain readable without mounting a web preview.
 const replyHead = '[Report](report.html)'.padEnd(62) + '\n\n' + outputText('A').slice(64)
 const replyBytes = 2 * 1024 * 1024 + 4
+const longReply = () => replyHead + outputPages[1] + outputPages[2].repeat(126) + '🦈'
+const copyReply = (parts) => {
+  const hash = createHash('sha256')
+  for (const part of parts) hash.update(part)
+  return [wait({ copy_sha256: null }), hitOutput('reply_copy'), wait({ copy_sha256: hash.digest('hex') })]
+}
 const hitArchive = (control) => ({ op: 'click_archive', control })
 const archivedCommand = 'sh scripts/read-fixture.sh --write'
 const question = 'Acceptance flow'
@@ -340,7 +346,31 @@ function answerPair() {
   ]
 }
 
+const idleActivity = {
+  visible: true,
+  sidebar: true,
+  activity: true,
+  idle_only: true,
+  sessions: 1,
+  session_read: true,
+  status: 'completed',
+  turns: 1
+}
+
 export const journeys = {
+  'activity-idle': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ visible: true, activity: false, sidebar: true, session_read: true, idle_only: true }),
+      click(98, 168),
+      wait({ ...idleActivity, sidebar_rows: 0, activity_current: false, activity_kept: false }),
+      capture,
+      // Let the read mark expire without sending another input event.
+      { ...wait({ ...idleActivity, activity_current: true, activity_kept: true }), timeout_ms: 35000 },
+      capture
+    ]
+  },
   screens,
   'question-pair': { steps: answerPair() },
   'question-receipt': { steps: reviewReceipt() },
@@ -688,6 +718,10 @@ export const journeys = {
       { op: 'text', text: question },
       press('enter'),
       wait({ sessions: 1, status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true }),
+      { op: 'action', action: 'find' },
+      wait({ search: true, search_field: true, stop_armed: false }),
+      press('escape_repeat'),
+      wait({ search: false, editor: true, stop_armed: false, status: 'working' }),
       press('escape'),
       wait({ stop_armed: true }),
       { op: 'action', action: 'toggle_sidebar' },
@@ -900,6 +934,19 @@ export const journeys = {
       ]
     }
   },
+  'delta-reply': {
+    get steps() {
+      // A late initial history read could otherwise open the 40-page preview
+      // directly and skip the transition from a fully retained live reply.
+      const steps = journeys['stream-reply'].steps
+      return [
+        ...steps.slice(0, 5),
+        wait({ history: true, status: 'working', turns: 1, reply_bytes: 16384, live_reply_bytes: null }),
+        { op: 'mark', name: 'delta-prefix-ready' },
+        ...steps.slice(5)
+      ]
+    }
+  },
   'stream-reply': {
     steps: [
       ...completedSession().slice(0, 5),
@@ -919,6 +966,13 @@ export const journeys = {
       { op: 'mark', name: 'continue' },
       wait({ status: 'completed', final_reply_bytes: String(42 * 16384), turns: 1, fault: false, draft_bytes: 0 }),
       outputPage(2, 42),
+      ...copyReply([
+        outputText('A'),
+        outputText('B'),
+        ...Array(38).fill(outputText('C')),
+        outputText('E'),
+        outputText('F')
+      ]),
       capture,
       hitOutput('message_less'),
       { op: 'check_message_collapsed' },
@@ -928,7 +982,7 @@ export const journeys = {
   },
   'long-reply': {
     // Materialize only in the isolated peer's workspace, never inside the steps.
-    source: () => replyHead + outputPages[1] + outputPages[2].repeat(126) + '🦈',
+    source: longReply,
     steps: [
       ...completedSession().slice(0, -1),
       wait({ final_reply_bytes: String(replyBytes), status: 'completed', history: true }),
@@ -938,7 +992,12 @@ export const journeys = {
       capture,
       hitOutput('message_next'),
       outputPage(2, 129, outputPages[1]),
+      { op: 'action', action: 'find' },
+      wait({ search: true, search_field: true }),
+      ...copyReply([replyHead, outputPages[1], ...Array(126).fill(outputPages[2]), '🦈']),
       capture,
+      press('escape'),
+      wait({ search: false }),
       hitOutput('message_less'),
       { op: 'check_message_collapsed' },
       wait({ status: 'completed', sessions: 1, turns: 1, draft_bytes: 0, fault: false }),
@@ -1086,6 +1145,7 @@ const singleTurnCaptures = new Map([
   ['question-receipt', 3],
   ['archive-session', 6],
   ['stream-reply', 5],
+  ['delta-reply', 5],
   ['large-diff', 4],
   ['long-reply', 4]
 ])
@@ -1220,7 +1280,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
     const single = singleTurnCaptures.has(name) ? checkSingleTurn(name, trace, events, params, ids[0]) : null
-    if (name === 'stream-reply') {
+    if (name === 'stream-reply' || name === 'delta-reply') {
       const incoming = (method) =>
         trace.filter((e) => e.direction === 'in' && e.message.method === method).map((e) => e.message.params)
       const started = incoming('item/started').filter((p) => p.item.type === 'agentMessage')
@@ -1230,17 +1290,29 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(replies.length, 1)
       const [{ item, threadId, turnId }] = started
       assert.ok(turnId && threadId === ids[0] && item.id)
-      assert.equal(item.text, outputText('A') + outputText('B') + outputText('C').repeat(38))
+      const prefix = outputText('A') + outputText('B') + outputText('C').repeat(38)
+      assert.ok(item.text === (name === 'delta-reply' ? '' : prefix), 'wrong starting text')
+      if (name === 'delta-reply') {
+        const gates = events.filter((e) => e.op === 'mark' && e.name === 'delta-prefix-ready')
+        assert.equal(gates.length, 1)
+        const { state } = gates[0]
+        assert.equal(state.session_id, single.frames[0].session_id)
+        assert.equal(state.turn_id, single.frames[0].turn_id)
+        assert.equal(state.status, 'working')
+        assert.equal(state.history, true)
+        assert.equal(state.reply_bytes, 16384)
+        assert.equal(state.live_reply_bytes, null)
+      }
       // The adapter deliberately omits live text from its trace. Check the
       // routes here, each painted length above and the exact settled text.
-      assert.equal(deltas.length, 2)
+      assert.equal(deltas.length, name === 'delta-reply' ? 42 : 2)
       assert.ok(deltas.every((p) => !Object.hasOwn(p, 'delta')))
       for (const p of [...deltas, ...replies]) {
         assert.equal(p.threadId, threadId)
         assert.equal(p.turnId, turnId)
         assert.equal(p.itemId ?? p.item.id, item.id)
       }
-      assert.ok(replies[0].item.text === item.text + outputText('E') + outputText('F'), 'wrong settled text')
+      assert.ok(replies[0].item.text === prefix + outputText('E') + outputText('F'), 'wrong settled text')
       assert.equal(turnId, single.providerTurn)
       assert.deepEqual(
         single.frames.slice(0, 4).map((f) => [f.reply_bytes, f.live_reply_bytes]),
@@ -1323,6 +1395,26 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(image.type, 'image')
       assert.match(image.url, /^data:image\/png;base64,/)
       if (name === 'attachments') assert.match(paste.text, /"pasted-text\.txt"/)
+    }
+    if (name === 'activity-idle') {
+      const frames = events.filter((e) => e.capture)
+      assert.equal(frames.length, 2)
+      const [empty, listed] = frames
+      const { session_id, turn_id, last_activity_ms } = empty.state
+      assert.ok(session_id && turn_id && Number.isFinite(last_activity_ms))
+      assert.equal(empty.state.sidebar_rows, 0)
+      for (const { state } of frames) {
+        for (const [key, value] of Object.entries(idleActivity)) assert.equal(state[key], value, key)
+        assert.equal(state.session_id, session_id)
+        assert.equal(state.turn_id, turn_id)
+        assert.equal(state.last_activity_ms, last_activity_ms)
+      }
+      assert.ok(empty.at < last_activity_ms + 30000, 'missed the read grace period')
+      assert.ok(listed.at >= last_activity_ms + 30000, 'listed as Idle before the grace period')
+      // A second periodic poll would leave the row hidden for up to a minute.
+      // Allow for dispatch and capture after the observed unread -> read change.
+      assert.ok(listed.at <= empty.at + 33000, 'missed the 30 second read deadline')
+      assert.equal(listed.state.activity_current, true)
     }
     if (name === 'recall-message' || name === 'recall-text') {
       assert.equal(params('turn/steer').length, 0, 'recalling a message must not steer')
@@ -1438,7 +1530,9 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       }
     }
     if (name === 'escape-stop') {
-      assert.equal(events.find((e) => e.op === 'action').state.stop_armed, false, 'menu command retained Stop')
+      const commands = events.filter((e) => e.op === 'action')
+      assert.equal(commands.length, 2)
+      assert.equal(commands[1].state.stop_armed, false, 'menu command retained Stop')
       const keys = events.filter((e) => e.op === 'key')
       assert.equal(keys.at(-2).state.stop_armed, true, 'a repeated keydown confirmed Stop before keyup')
     }

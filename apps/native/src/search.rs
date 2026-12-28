@@ -243,14 +243,26 @@ impl SearchView {
         view
     }
 
-    /// Returns keyboard focus to the view's input, for a host that moved focus
-    /// while mounting or revealing the modal.
     #[cfg(feature = "driver")]
     pub fn driver_focused(&self, window: &Window, cx: &gpui::App) -> bool {
         use gpui::Focusable as _;
         self.input.focus_handle(cx).is_focused(window)
     }
 
+    pub fn composing(&self, cx: &App) -> bool {
+        self.input.read(cx).is_composing()
+    }
+
+    pub fn select_query(&self, window: &mut Window, cx: &mut App) {
+        self.input.update(cx, |state, cx| {
+            if !state.is_composing() {
+                state.focus(window, cx);
+                state.select_all(window, cx);
+            }
+        });
+    }
+
+    /// Restore focus after revealing a result without changing the selection.
     pub fn focus(&self, window: &mut Window, cx: &mut App) {
         self.input.update(cx, |state, cx| state.focus(window, cx));
     }

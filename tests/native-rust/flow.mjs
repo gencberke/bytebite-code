@@ -29,9 +29,24 @@ assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run'
 const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
+if (name === 'activity-idle') assert.ok(!values.occluded, 'Activity needs a visible window')
 const reply = journey.reply ?? values.reply
 const questionPair = name === 'question-pair' || name === 'question-receipt'
 const largeOutput = name === 'large-output' || name === 'archive-session'
+const streamReply = name === 'stream-reply' || name === 'delta-reply'
+
+function peerScenario() {
+  if (journey.retry) return 'usage-limit-superseded'
+  if (reply) return 'measure-reply'
+  if (journey.stream) return 'measure-stream'
+  if (questionPair) return 'question-pair'
+  if (largeOutput) return 'large-output'
+  if (streamReply) return 'stream-reply'
+  if (name === 'long-reply') return 'large-content'
+  if (name === 'large-diff') return name
+  return 'streamed'
+}
+
 const program =
   journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
 const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : tmpdir()
@@ -81,21 +96,7 @@ Object.assign(env, {
   BYTEBITE_CODE_CODEX_EXECUTABLE: peer,
   BYTEBITE_CODE_CODEX_CONTROL_DIR: control,
   BYTEBITE_CODE_CODEX_TRACE_DIR: trace,
-  BYTEBITE_CODE_CODEX_SCENARIO: journey.retry
-    ? 'usage-limit-superseded'
-    : reply
-      ? 'measure-reply'
-      : journey.stream
-        ? 'measure-stream'
-        : questionPair
-          ? 'question-pair'
-          : largeOutput
-            ? 'large-output'
-            : name === 'long-reply'
-              ? 'large-content'
-              : name === 'large-diff' || name === 'stream-reply'
-                ? name
-                : 'streamed',
+  BYTEBITE_CODE_CODEX_SCENARIO: peerScenario(),
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
@@ -126,6 +127,8 @@ if (name === 'draft-branch') {
   ).join('')
   execFileSync('git', ['-C', workspace, 'update-ref', '--stdin'], { input, env, cwd: root, windowsHide: true })
 }
+if (name === 'activity-idle') await writeFile(join(control, 'idle-filter'), '')
+if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
 if (journey.html) await writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
 await writeFile(steps, JSON.stringify(program))
@@ -186,8 +189,9 @@ try {
   if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
   }
-  if (largeOutput || name === 'stream-reply') {
+  if (largeOutput || streamReply) {
     const markers = ['append-output-1', 'append-output-2']
+    if (name === 'delta-reply') markers.unshift('delta-prefix-ready')
     if (name !== 'large-output') markers.push('continue')
     for (const marker of markers) {
       if (!(await observed(eventsFile, '"name":"' + marker + '"'))) break

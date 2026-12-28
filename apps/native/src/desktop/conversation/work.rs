@@ -470,8 +470,7 @@ impl Desktop {
                         if let Some(intent) = intent
                             && window.is_visible()
                             && window.is_window_active()
-                            && !this.covered()
-                            && this.visible_tabs().any(|k| k == key)
+                            && this.can_copy_conversation(key, cx)
                             && intent.write(text, cx)
                         {
                             None
@@ -925,8 +924,7 @@ impl Desktop {
                 cx,
                 move |s, w, cx| {
                     if w.is_visible()
-                        && !s.covered()
-                        && s.visible_tabs().any(|k| k == key)
+                        && s.can_copy_conversation(key, cx)
                         && s.tabs.get(&key).is_some_and(|t| t.generation == generation)
                     {
                         s.start_tool_read(
@@ -972,7 +970,7 @@ impl Desktop {
         };
         let name = format!("copy-tool-{key}-{id}-{}", field.id);
         icon(name, label, "copy", self.palette, cx, move |s, _, cx| {
-            if s.covered() || !s.visible_tabs().any(|k| k == key) {
+            if !s.can_copy_conversation(key, cx) {
                 return;
             }
             let Some(tab) = s.tabs.get(&key).filter(|t| {

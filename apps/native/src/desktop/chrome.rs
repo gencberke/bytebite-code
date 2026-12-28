@@ -7,6 +7,7 @@ use crate::{
     Split, TogglePanel, ToggleSidebar, Waiting,
 };
 
+use gpui_component::WindowExt;
 use navigation::{Pane, Placement, TabDrag};
 
 pub(super) enum EscapePress {
@@ -1056,6 +1057,23 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        // A click on a transcript control moves focus out of Find. Escape
+        // still belongs to the bar, ahead of queue edits and the Stop shortcut.
+        if key == "escape"
+            && !event.keystroke.modifiers.modified()
+            && self.visible_find(cx)
+            && !window.has_active_dialog(cx)
+            && !self.suggestions.read(cx).is_open()
+            && !self
+                .search
+                .as_ref()
+                .is_some_and(|search| search.read(cx).composing(cx))
+            && !self.conversation_composing(window, cx)
+        {
+            self.close_surface(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.covered() || event.keystroke.modifiers.modified() {
             return;
         }
@@ -1362,7 +1380,15 @@ impl Render for Desktop {
                 }
             }))
             .on_action(frame_action(cx, |s, _: &Find, w, cx| {
-                if s.ready_for_navigation(cx) {
+                if s.visible_find(cx)
+                    && !s.attachment_open()
+                    && s.popover.is_none()
+                    && !w.has_active_dialog(cx)
+                    && !s.conversation_composing(w, cx)
+                    && let Some(search) = &s.search
+                {
+                    search.update(cx, |search, cx| search.select_query(w, cx));
+                } else if s.ready_for_navigation(cx) {
                     s.show_search(true, w, cx);
                 }
             }))

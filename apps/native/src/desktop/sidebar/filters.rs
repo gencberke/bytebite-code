@@ -149,6 +149,18 @@ impl Field {
 }
 
 impl State {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_idle_only(&self) -> bool {
+        self.filters.status == ["idle"]
+            && self.filters.environment.is_empty()
+            && self.filter_count() == 1
+    }
+
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_kept(&self, session: &str) -> bool {
+        self.opened.as_deref() == Some(session)
+    }
+
     pub(super) fn filter_count(&self) -> usize {
         FIELDS
             .iter()

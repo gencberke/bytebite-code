@@ -37,6 +37,8 @@ const PROTOCOL: &str = if cfg!(debug_assertions) {
 enum Step {
     Wait {
         state: serde_json::Map<String, Value>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_ms: Option<u64>,
     },
     Resize {
         width: u16,
@@ -303,8 +305,17 @@ impl Plan {
         let mut copy_permit = None;
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
-            let deadline =
-                (Instant::now() + Duration::from_secs(15)).min(start + Duration::from_secs(240));
+            let timeout = match step {
+                Step::Wait {
+                    timeout_ms: Some(ms),
+                    ..
+                } => {
+                    ensure!((1..=35000).contains(ms), "invalid wait timeout");
+                    Duration::from_millis(*ms)
+                }
+                _ => Duration::from_secs(15),
+            };
+            let deadline = (Instant::now() + timeout).min(start + Duration::from_secs(240));
             let op = serde_json::to_value(step)?["op"].clone();
             ensure!(
                 Instant::now() < deadline,
@@ -474,7 +485,7 @@ impl Plan {
                         pause(cx).await;
                     }
                 }
-                Step::Wait { state } => {
+                Step::Wait { state, timeout_ms } => {
                     ensure!(!state.is_empty(), "empty wait");
                     loop {
                         let actual =
@@ -486,7 +497,13 @@ impl Plan {
                             Instant::now() < deadline,
                             "step {index} timed out waiting for {state:?}, observed {actual}"
                         );
-                        pause(cx).await;
+                        if timeout_ms.is_some_and(|ms| ms > 15_000) {
+                            cx.background_executor()
+                                .timer(Duration::from_millis(250))
+                                .await;
+                        } else {
+                            pause(cx).await;
+                        }
                     }
                 }
                 Step::Resize { width, height } => {
@@ -621,13 +638,14 @@ impl Plan {
                                 .remove_global::<ControlTarget>()
                                 .center
                                 .with_context(|| format!("{control:?} was not painted"))?;
-                            let enabled = desktop.read_with(cx, |d, _| {
+                            let enabled = desktop.read_with(cx, |d, cx| {
                                 d.active == key
                                     && d.settings
                                         == (control == Control::Archive(ArchiveControl::Open))
                                     && !d.onboarding()
-                                    && d.search.is_none()
-                                    && control.enabled(d)
+                                    && (d.search.is_none()
+                                        || control == Control::Output(OutputControl::ReplyCopy))
+                                    && control.enabled(d, cx)
                             })?;
                             ensure!(enabled, "{control:?} unavailable");
                             Ok(point)
@@ -946,6 +964,7 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             t.session.as_ref() == Some(&control.session_id) && turn.session_id == control.session_id
         })
     });
+    let session = turn.and_then(|t| d.model.session(&t.session_id));
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -1034,6 +1053,19 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
                 ),
             ),
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
+            ("session_read".into(), json!(session.map(|s| !s.unread))),
+            ("idle_only".into(), json!(d.sidebar_state.driver_idle_only())),
+            ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar_state.driver_kept(&s.id)))),
+            (
+                "activity_current".into(),
+                json!(d.activity && session.is_some_and(|s| d.sidebar_rows.iter().any(|row| {
+                    matches!(row, super::sidebar::Row::Session { source: 0, session, .. } if session == &s.id)
+                }))),
+            ),
+            (
+                "last_activity_ms".into(),
+                json!(session.map(|s| s.last_activity_at_ms)),
+            ),
             (
                 "archive_tab".into(),
                 json!(tab.is_some_and(|t| t.archive.is_some())),
@@ -1078,7 +1110,7 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             ),
             (
                 "queue_waiting".into(),
-                json!(Control::RemoveQueued.enabled(d)),
+                json!(Control::RemoveQueued.enabled(d, cx)),
             ),
             (
                 "runtime_present".into(),
@@ -1212,6 +1244,7 @@ pub(super) enum OutputControl {
     Message,
     MessageNext,
     MessageLess,
+    ReplyCopy,
     Activity,
     Diff,
     DiffNext,
@@ -1331,7 +1364,7 @@ pub(super) enum Control {
 }
 
 impl Control {
-    fn enabled(self, d: &Desktop) -> bool {
+    fn enabled(self, d: &Desktop, cx: &App) -> bool {
         let Some(tab) = d.tabs.get(&d.active) else {
             return false;
         };
@@ -1361,10 +1394,11 @@ impl Control {
                 | OutputControl::Diff
                 | OutputControl::DiffNext
                 | OutputControl::DiffLess
+                | OutputControl::ReplyCopy
                 | OutputControl::DiffCopy,
             ) => {
                 d.popover.is_none()
-                    && !d.covered()
+                    && d.can_copy_conversation(d.active, cx)
                     && d.visible_tabs().count() == 1
                     && tab.archive.is_none()
                     && tab
