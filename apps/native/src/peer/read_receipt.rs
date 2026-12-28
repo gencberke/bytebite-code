@@ -64,18 +64,13 @@ impl Receipt {
         let Some(seen) = &mut self.seen else {
             return false;
         };
-        if !self.shown
-            || view.activity != token
-            || view.control.sequence != sequence
-            || seen.activity != token
-            || !seen.same_position(&view.control)
-        {
+        if view.activity != token || seen.activity != token || !seen.same_position(&view.control) {
             return false;
         }
-        // Only a later adoption of this same token can retry. An ordinary
-        // repaint or a fresh token for the same position is not a retry.
+        // Unrelated sequence changes or a lost route must not consume a
+        // failed token's single retry. Success still needs the exact revision.
         seen.retry = !accepted && !seen.retried;
-        accepted
+        accepted && self.shown && view.control.sequence == sequence
     }
 
     fn present(&mut self, view: &SessionView) -> Option<Call> {
@@ -190,22 +185,23 @@ impl PeerView {
             .await;
             let _ = this.update(cx, |this, cx| {
                 this.receipt.task = None;
-                if !this.conversation_visible() || !this.remote.readable(&this.peer) {
+                if !this.session.as_ref().is_some_and(|view| {
+                    this.receipt
+                        .accepted(view, &token, sequence, matches!(result, Ok(true)))
+                }) || !this.conversation_visible()
+                    || !this.remote.readable(&this.peer)
+                {
                     return;
                 }
                 let (Some(view), Some(snapshot)) = (&mut this.session, &mut this.snapshot) else {
                     return;
                 };
-                if this
-                    .receipt
-                    .accepted(view, &token, sequence, matches!(result, Ok(true)))
-                    && apply_receipt(
-                        view,
-                        snapshot,
-                        &mut this.reads,
-                        chrono::Utc::now().timestamp_millis(),
-                    )
-                {
+                if apply_receipt(
+                    view,
+                    snapshot,
+                    &mut this.reads,
+                    chrono::Utc::now().timestamp_millis(),
+                ) {
                     cx.notify();
                 }
             });
@@ -510,6 +506,22 @@ mod tests {
         assert!(
             matches!(reselected.present(&view), Some(Call::MarkRead { activity, .. }) if activity == "question")
         );
+    }
+
+    #[test]
+    fn a_failed_read_can_retry_after_an_unrelated_sequence_advance() {
+        let mut receipt = Receipt::default();
+        let mut view = conversation();
+        assert!(receipt.present(&view).is_some());
+        view.control.sequence += 1;
+        assert!(!receipt.accepted(&view, "first", 11, false));
+        assert!(receipt.present(&view).is_none());
+        receipt.adopt();
+        assert!(receipt.present(&view).is_some());
+        view.control.sequence += 1;
+        assert!(!receipt.accepted(&view, "first", 12, true));
+        receipt.adopt();
+        assert!(receipt.present(&view).is_none());
     }
 
     #[test]
