@@ -686,3 +686,90 @@ async fn local_target_stop_follows_only_the_same_runtime_and_replays_after_settl
     );
     fx.engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_target_only_stop_follows_consecutive_late_steers_until_an_independent_send() {
+    let fx = Fixture::working("late").await;
+    let control = || fx.engine.read_session_control(&fx.session).unwrap();
+    let first = control();
+    let target = LocalTarget::stop(&first.epoch);
+    let message =
+        LocalTarget::message(&first.epoch, &first.summary, first.latest_turn.as_ref()).unwrap();
+    let old_stop = |id: &str| Command::Interrupt {
+        command_id: id.into(),
+        session_id: fx.session.clone(),
+        turn_id: fx.turn.clone(),
+    };
+
+    for id in ["first-steer", "second-steer"] {
+        let turn = control().latest_turn.unwrap();
+        let receipt = fx.engine.dispatch(Command::SteerTurn {
+            command_id: id.into(),
+            session_id: fx.session.clone(),
+            expected_turn_id: turn.id.clone(),
+            expected_provider_instance: first.summary.provider_instance.clone(),
+            text: id.into(),
+            skills: None,
+        });
+        assert!(receipt.accepted, "{receipt:?}");
+        fx.peer.0.reads.add_permits(1);
+        wait(|| control().latest_turn.unwrap().id != turn.id).await;
+    }
+    let third = control().latest_turn.unwrap();
+    assert_eq!(third.position, 2);
+    assert!(
+        !fx.engine
+            .dispatch_current(fx.steer("stale-steer"), &message)
+            .accepted
+    );
+    let queue = Command::QueueMessage {
+        command_id: "stale-queue".into(),
+        session_id: fx.session.clone(),
+        stopping_turn_id: None,
+        text: "do not enqueue".into(),
+        model_selection: first.summary.latest_model_selection,
+    };
+    assert!(!fx.engine.dispatch_current(queue, &message).accepted);
+    assert!(control().summary.queue.entries.is_empty());
+
+    let stopped = fx.engine.dispatch_current(old_stop("stop-chain"), &target);
+    assert!(stopped.accepted, "{stopped:?}");
+    assert_eq!(stopped.turn_id.as_ref(), Some(&third.id));
+    fx.peer.0.reads.add_permits(1);
+    wait(|| {
+        let view = control();
+        !view.runtime_present && view.summary.latest_turn_status == TurnStatus::Interrupted
+    })
+    .await;
+
+    let independent = fx.engine.dispatch(Command::SendMessage {
+        command_id: "independent".into(),
+        session_id: fx.session.clone(),
+        text: "independent".into(),
+    });
+    assert!(independent.accepted, "{independent:?}");
+    let current = independent.turn_id.unwrap();
+    wait(|| control().summary.steerable_turn_id.as_deref() == Some(current.as_str())).await;
+    assert!(
+        !fx.engine
+            .dispatch_current(old_stop("stale-stop"), &target)
+            .accepted
+    );
+    assert_eq!(control().summary.latest_turn_status, TurnStatus::Working);
+    assert_eq!(
+        fx.engine.dispatch_current(old_stop("stop-chain"), &target),
+        stopped
+    );
+    let cleanup = fx.engine.dispatch_current(
+        Command::Interrupt {
+            command_id: "stop-independent".into(),
+            session_id: fx.session.clone(),
+            turn_id: current,
+        },
+        &target,
+    );
+    assert!(cleanup.accepted, "{cleanup:?}");
+    fx.peer.0.reads.add_permits(1);
+    wait(|| control().summary.latest_turn_status == TurnStatus::Interrupted).await;
+    fx.engine.shutdown().await;
+}

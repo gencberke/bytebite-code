@@ -94,7 +94,7 @@ impl LocalTarget {
                     turn_id: expected, ..
                 },
             ) => {
-                turn_id == Some(session.interrupt_target(expected))
+                turn_id == Some(expected.as_str())
                     && (status.is_active() || (!row.queue.paused && !row.queue.entries.is_empty()))
             }
             (

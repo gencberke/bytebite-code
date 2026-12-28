@@ -27,9 +27,9 @@ pub(super) struct SessionState {
     pub implicit_receipts: HashMap<String, String>,
     /// First input from this Session in the Turn, including a pending steer.
     pub self_input_item: Option<Box<str>>,
-    /// A Stop from the previous view follows a late steer, even if it just
-    /// finished. An independent Send clears this link.
-    pub previous_steer_turn: Option<Box<str>>,
+    /// First Turn in a continuous chain of late steers on one control channel.
+    /// Only advance_steer carries this across a Turn boundary.
+    pub steer_chain_start: Option<u32>,
     completed_assistant_position: Option<u32>,
     pub live_headers: HashMap<String, HistoryItem>,
     pub live_revisions: HashMap<String, LiveRevisions>,
@@ -147,7 +147,7 @@ impl SessionState {
             latest_stop_requested: false,
             implicit_receipts: HashMap::new(),
             self_input_item: None,
-            previous_steer_turn: None,
+            steer_chain_start: None,
             completed_assistant_position: None,
             live_headers: HashMap::new(),
             live_revisions: HashMap::new(),
@@ -165,16 +165,33 @@ impl SessionState {
         state.next_item = next_item;
         state
     }
-    /// A provider may start accepted guidance as a second Turn on the same
-    /// runtime before the preceding view's Stop reaches the engine.
-    pub fn interrupt_target<'a>(&'a self, requested: &'a str) -> &'a str {
-        if self.previous_steer_turn.as_deref() == Some(requested)
-            && let Some(latest) = self.detail.turns.last()
-        {
-            &latest.id
-        } else {
-            requested
+    /// Only a delayed Stop needs history. Verify its exact Turn id in this
+    /// Session's uninterrupted range before following the shared channel.
+    pub fn resolve_interrupt(
+        &self,
+        requested: &mut String,
+        store: Option<&super::HistoryStore>,
+    ) -> Result<(), String> {
+        let (Some(first), Some(latest)) = (self.steer_chain_start, self.detail.turns.last()) else {
+            return Ok(());
+        };
+        if *requested == latest.id {
+            return Ok(());
         }
+        let store = store.ok_or("History is unavailable")?;
+        let follows = store
+            .connection
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM paging_turns
+                WHERE id=?1 AND session_id=?2 AND position>=?3 AND position<?4)",
+                rusqlite::params![requested.as_str(), self.summary.id, first, latest.position],
+                |row| row.get::<_, bool>(0),
+            )
+            .map_err(|error| error.to_string())?;
+        if follows {
+            requested.clone_from(&latest.id);
+        }
+        Ok(())
     }
 
     pub fn turn(&mut self, turn: Turn) {
@@ -189,7 +206,7 @@ impl SessionState {
             self.latest_stop_requested = false;
             self.self_input_item = None;
             self.implicit_receipts.clear();
-            self.previous_steer_turn = None;
+            self.steer_chain_start = None;
         }
         if !turn.status.is_active() {
             self.implicit_receipts = HashMap::new();

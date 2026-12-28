@@ -2402,7 +2402,7 @@ impl Engine {
     fn dispatch_locked(
         &self,
         mut state: impl std::ops::DerefMut<Target = State>,
-        command: Command,
+        mut command: Command,
         prepared: Option<PreparedVersion>,
         managed_workspace: &mut Option<ManagedWorkspace>,
         restart_ticket: Option<String>,
@@ -2428,6 +2428,23 @@ impl Engine {
                 self.fail_storage_read(&mut state, &error);
             }
             _ => {}
+        }
+        // Resolve Stop once under the admission lock. The local guard and
+        // the interrupt effect must address the same Turn.
+        if let Command::Interrupt {
+            session_id,
+            turn_id,
+            ..
+        } = &mut command
+            && !Self::storage_failed(&state)
+            && let Some(session) = state.sessions.get(session_id)
+            && let Err(error) = session.resolve_interrupt(turn_id, state.store.as_ref())
+        {
+            self.fail_storage_read(&mut state, &error);
+            return Self::refused(
+                command.id().into(),
+                "History is unavailable; no command was accepted",
+            );
         }
         let (operation, attached) = attachments::message_operation(&command);
         let mut receipt = CommandReceipt {
@@ -3654,7 +3671,6 @@ impl Engine {
                     ..
                 } => {
                     if let Some(session) = state.sessions.get(&session_id) {
-                        let turn_id = session.interrupt_target(&turn_id).to_owned();
                         if let Some(turn) = session
                             .turns
                             .get(&turn_id)

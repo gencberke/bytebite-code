@@ -505,6 +505,7 @@ impl Engine {
         }
         let session = state.sessions.get(session_id)?;
         let mut previous = session.detail.turns.last()?.clone();
+        let chain_start = session.steer_chain_start.unwrap_or(previous.position);
         if previous.id != turn_id
             || !previous.status.is_active()
             || pending(&session.summary, turn_id)?.command_id != command_id
@@ -615,7 +616,7 @@ impl Engine {
         super::subagents::forget_settled(&mut state, session_id, &settled);
         super::revoke(&mut state, session_id);
         state.update_live(session_id, |live| live.steer_permit = None);
-        state.sessions.get_mut(session_id)?.previous_steer_turn = Some(turn_id.into());
+        state.sessions.get_mut(session_id)?.steer_chain_start = Some(chain_start);
         state.turn_changes.advance_steer(turn_id, &next_id);
         let runtime = state.runtime_mut(session_id)?;
         let active = runtime.turn.as_mut()?;
