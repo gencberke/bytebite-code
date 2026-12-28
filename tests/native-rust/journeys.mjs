@@ -409,7 +409,8 @@ function onboarding(blockFinish = false) {
       click(84, 500),
       wait({ setup_step: 'Agents', setup_focused: true, model_ready: true, default_removed: false }),
       capture,
-      click(462, 450),
+      // The Linux system font wraps the introductory text one line earlier.
+      click(462, 456),
       wait({ setup_step: 'Agents', default_removed: true }),
       capture,
       click(65, 796),
