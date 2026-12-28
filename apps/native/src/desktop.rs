@@ -748,6 +748,7 @@ impl Desktop {
     }
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
+        self.update_detail_agents(&events, cx);
         let mut sidebar = false;
         let mut refresh = false;
         let mut retry = HashSet::new();

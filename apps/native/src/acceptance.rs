@@ -84,6 +84,8 @@ enum Step {
     },
     ClickStop,
     ClickRetry,
+    ClickExport,
+    ClickRefresh,
     Click {
         x: u16,
         y: u16,
@@ -383,7 +385,11 @@ impl Plan {
                         pause(cx).await;
                     }
                 }
-                Step::ClickStop | Step::ClickRetry | Step::Click { .. } => {
+                Step::ClickStop
+                | Step::ClickRetry
+                | Step::ClickExport
+                | Step::ClickRefresh
+                | Step::Click { .. } => {
                     let point = if let Step::Click { x, y } = step {
                         let point = gpui::point(px(*x as f32), px(*y as f32));
                         let viewport = cx.update(|w, _| w.viewport_size())?;
@@ -393,10 +399,12 @@ impl Plan {
                         );
                         point
                     } else {
-                        let control = if matches!(step, Step::ClickRetry) {
-                            Control::Retry
-                        } else {
-                            Control::Stop
+                        let control = match step {
+                            Step::ClickStop => Control::Stop,
+                            Step::ClickRetry => Control::Retry,
+                            Step::ClickExport => Control::ExportCommand,
+                            Step::ClickRefresh => Control::HistoryCheck,
+                            _ => unreachable!(),
                         };
                         let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
                         cx.update(|window, cx| {
@@ -418,18 +426,7 @@ impl Plan {
                                     && !d.settings
                                     && !d.onboarding()
                                     && d.search.is_none()
-                                    && d.popover.is_none()
-                                    && d.tabs.get(&key).is_some_and(|tab| match control {
-                                        Control::Stop => tab.active_turn().is_some_and(|turn| {
-                                            turn.status == super::TurnStatus::Working
-                                        }),
-                                        Control::Retry => tab
-                                            .control()
-                                            .and_then(|c| c.latest_turn.as_ref())
-                                            .is_some_and(|turn| {
-                                                turn.status == super::TurnStatus::Failed
-                                            }),
-                                    })
+                                    && control.enabled(d)
                             })?;
                             ensure!(enabled, "{control:?} unavailable");
                             Ok(point)
@@ -752,6 +749,7 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             ("read_only".into(), json!(d.composer_read_only(d.active))),
             ("file_drag".into(), json!(d.file_drag_over(d.active))),
             ("details_files".into(), json!(d.details_files())),
+            ("export".into(), json!(d.export_state())),
             ("attachment_content".into(), json!(d.attachment_content(cx))),
         ]);
     }
@@ -784,9 +782,40 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
 // Measure only the requested control in the active tab during this frame.
 // This absolute canvas has no hitbox, layout contribution or visible content.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Control {
+pub(super) enum Control {
     Stop,
     Retry,
+    ExportCommand,
+    HistoryCheck,
+}
+
+impl Control {
+    fn enabled(self, d: &Desktop) -> bool {
+        let Some(tab) = d.tabs.get(&d.active) else {
+            return false;
+        };
+        match self {
+            Self::Stop => {
+                d.popover.is_none()
+                    && tab
+                        .active_turn()
+                        .is_some_and(|turn| turn.status == super::TurnStatus::Working)
+            }
+            Self::Retry => {
+                d.popover.is_none()
+                    && tab
+                        .control()
+                        .and_then(|c| c.latest_turn.as_ref())
+                        .is_some_and(|turn| turn.status == super::TurnStatus::Failed)
+            }
+            Self::ExportCommand | Self::HistoryCheck => {
+                d.popover == Some(super::Popover::Detail)
+                    && d.export_state().is_some_and(|(can_refresh, _, _)| {
+                        self == Self::ExportCommand || can_refresh
+                    })
+            }
+        }
+    }
 }
 
 struct ControlTarget {
@@ -805,7 +834,7 @@ pub(super) fn retry_target(key: TabId) -> impl IntoElement {
     control_target(key, Control::Retry)
 }
 
-fn control_target(key: TabId, control: Control) -> impl IntoElement {
+pub(super) fn control_target(key: TabId, control: Control) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {

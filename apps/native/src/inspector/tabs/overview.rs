@@ -8,46 +8,60 @@ pub(super) struct Overview {
     pub deletions: u64,
 }
 
-fn agents(engine: Engine, id: String) -> Result<String, String> {
-    let items = engine
+fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool), String> {
+    let mut items = engine
         .read_session_subagent_list(&id, HistoryWindow::Latest)
         .map_err(|e| e.message)?;
     let mut seen = std::collections::HashSet::new();
     let (mut active, mut done) = (0, 0);
-    for child in items
-        .entries
-        .into_iter()
-        .rev()
-        .filter_map(|item| item.subagent)
-    {
-        if child.origin == Some(SubagentOrigin::Delegated)
-            && let Some(session) = child.child_session_id
-            && !seen.insert(session)
+    loop {
+        for child in items
+            .entries
+            .into_iter()
+            .rev()
+            .filter_map(|item| item.subagent)
         {
-            continue;
+            if child.origin == Some(SubagentOrigin::Delegated)
+                && let Some(session) = child.child_session_id
+                && !seen.insert(session)
+            {
+                continue;
+            }
+            if child.state.is_terminal() {
+                done += 1
+            } else {
+                active += 1
+            }
         }
-        if child.state.is_terminal() {
-            done += 1
-        } else {
-            active += 1
+        // The engine bounds the priority list to 500 children. An older page
+        // can still contain a running child that blocks a CLI handoff.
+        if !all || !items.has_older {
+            break;
         }
+        let cursor = items.before_cursor.ok_or("Subagents unavailable")?;
+        items = engine
+            .read_session_subagent_list(&id, HistoryWindow::Before { cursor })
+            .map_err(|e| e.message)?;
     }
     let counts = match (active, done) {
-        (0, 0) => return Ok(String::new()),
+        (0, 0) => return Ok((String::new(), false)),
         (0, done) => format!("{done} done"),
         (active, 0) => format!("{active} active"),
         _ => format!("{active} active · {done} done"),
     };
-    Ok(if items.has_older {
-        format!("Recent: {counts}")
-    } else {
-        counts
-    })
+    Ok((
+        if items.has_older {
+            format!("Recent: {counts}")
+        } else {
+            counts
+        },
+        active > 0,
+    ))
 }
 
 impl Inspector {
-    pub fn agent_summary(engine: Engine, session: String) -> Result<String, String> {
-        agents(engine, session)
+    pub fn agent_summary(engine: Engine, session: String) -> Result<(String, bool), String> {
+        agents(engine, session, true)
     }
 
     pub async fn workspace_summary(
@@ -115,8 +129,11 @@ impl Inspector {
                     changes::Read::Summary,
                 );
                 let files = files::root(engine.clone(), id.clone(), Default::default());
-                let (counts, files, children) =
-                    tokio::join!(counts, files, worker(move || agents(engine, id)));
+                let (counts, files, children) = tokio::join!(
+                    counts,
+                    files,
+                    worker(move || agents(engine, id, false).map(|(label, _)| label))
+                );
                 Ok((counts, files, children))
             },
             |this, (counts, files, children)| {

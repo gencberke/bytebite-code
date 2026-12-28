@@ -1,5 +1,6 @@
 //! Read the overview only while its popover is open. The view owns its
 //! pending reads, so closing it also retires the callbacks for that session.
+mod export;
 use super::*;
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTasksSnapshot, MessageAttachment, MessageAttachmentKind,
@@ -83,16 +84,21 @@ impl Tasks {
 }
 
 pub(super) struct State {
+    panel: Uuid,
     key: TabId,
     epoch: String,
     session: String,
     workspace: String,
     changes: Option<String>,
     agents: String,
+    agents_idle: bool,
+    export: export::Feedback,
     tasks: Tasks,
     files: Files,
     _counts: Option<Task<()>>,
     _status: Option<Task<()>>,
+    agent_read: Option<Task<()>>,
+    agents_changed: bool,
     _attachments: Option<Task<()>>,
 }
 
@@ -172,8 +178,9 @@ enum Destination {
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(super) fn details_ready(&self) -> bool {
-        self.valid_details()
-            .is_some_and(|s| s.changes.is_some() && s.tasks.ready && !s.files.busy)
+        self.valid_details().is_some_and(|s| {
+            s.changes.is_some() && s.tasks.ready && s.agent_read.is_none() && !s.files.busy
+        })
     }
 
     #[cfg(feature = "driver")]
@@ -196,22 +203,14 @@ impl Desktop {
         let workspace = summary.workspace.clone();
         let engine = self.host.engine.clone();
         let id = session.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            let tasks = engine.read_background_tasks(&id).ok();
-            let agents = Inspector::agent_summary(engine, id)
-                .unwrap_or_else(|_| "Subagents unavailable".into());
-            (tasks, agents)
-        });
+        let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
         let status = cx.spawn(async move |this, cx| {
-            let (tasks, agents) = job
-                .await
-                .unwrap_or_else(|_| (None, "Subagents unavailable".into()));
+            let tasks = job.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 if this.valid_details().is_none() {
                     return;
                 }
                 if let Some(state) = &mut this.details {
-                    state.agents = agents;
                     state.tasks.accept(
                         tasks.filter(|s| s.epoch == state.epoch && s.session_id == state.session),
                     );
@@ -246,19 +245,74 @@ impl Desktop {
             }))
         };
         self.details = Some(State {
+            panel: Uuid::new_v4(),
             key,
             session,
             workspace,
             epoch: self.model.snapshot.epoch.clone(),
             changes,
             agents: String::new(),
+            agents_idle: false,
+            export: Default::default(),
+            agent_read: None,
+            agents_changed: false,
             tasks: Tasks::default(),
             files: Files::default(),
             _counts: counts,
             _status: Some(status),
             _attachments: None,
         });
+        self.read_detail_agents(cx);
         self.read_detail_files(cx);
+    }
+
+    pub(super) fn update_detail_agents(&mut self, events: &[EngineEvent], cx: &mut Cx) {
+        let Some(state) = self.valid_details() else {
+            return;
+        };
+        if events.iter().any(|event| {
+            matches!(&event.update, EngineUpdate::ItemChanged { session_id, item }
+            if session_id == &state.session && item.kind == ItemKind::Subagent)
+        }) {
+            self.read_detail_agents(cx);
+        }
+    }
+
+    fn read_detail_agents(&mut self, cx: &mut Cx) {
+        let Some(state) = &mut self.details else {
+            return;
+        };
+        state.agents_idle = false;
+        if state.agent_read.is_some() {
+            state.agents_changed = true;
+            return;
+        }
+        state.agents_changed = false;
+        let id = state.session.clone();
+        let engine = self.host.engine.clone();
+        state.agent_read = Some(cx.spawn(async move |this, cx| {
+            let (label, active) =
+                tokio::task::spawn_blocking(move || Inspector::agent_summary(engine, id))
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_else(|| ("Subagents unavailable".into(), true));
+            let _ = this.update(cx, |this, cx| {
+                if this.valid_details().is_none() {
+                    return;
+                }
+                if let Some(state) = &mut this.details {
+                    state.agent_read = None;
+                    if state.agents_changed {
+                        this.read_detail_agents(cx);
+                        return;
+                    }
+                    state.agents = label;
+                    state.agents_idle = !active;
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     fn read_detail_files(&mut self, cx: &mut Cx) {
@@ -567,7 +621,8 @@ impl Desktop {
             .child(context_row(usage, p));
         menu.child(
             list.children(self.detail_activity(state, p, cx))
-                .child(model.child(self.branch_actions(key, p, cx))),
+                .child(model.child(self.branch_actions(key, p, cx)))
+                .children(self.detail_export(state, p, cx)),
         )
     }
 }

@@ -6,6 +6,33 @@ use bytebite_code_native::external::{Action as Input, Choice, Dialog, Effect, So
 const HISTORY_WAIT: Duration = Duration::from_secs(18);
 static HISTORY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+/// Only a live panel can authorize a write. A blocked filesystem call may
+/// outlive the panel or its deadline, so keep the permit in the worker and
+/// the only strong reference to the approval in this future.
+pub(super) async fn update_history<T: Send + 'static>(
+    current: impl FnOnce() -> bool,
+    write: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+    unconfirmed: &'static str,
+) -> Result<T, String> {
+    let deadline = tokio::time::Instant::now() + HISTORY_WAIT;
+    let permit = tokio::time::timeout_at(deadline, HISTORY.lock())
+        .await
+        .map_err(|_| "Another history check is running. Nothing was changed.")?;
+    if !current() {
+        return Err("The history target changed. Review the project again.".into());
+    }
+    let approval = Arc::new(());
+    let active = Arc::downgrade(&approval);
+    let job = tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        write(&|| active.strong_count() == 0 || tokio::time::Instant::now() >= deadline)
+    });
+    tokio::time::timeout_at(deadline, job)
+        .await
+        .map_err(|_| unconfirmed)?
+        .map_err(|_| unconfirmed)?
+}
+
 #[derive(Clone, PartialEq)]
 struct Target {
     key: TabId,
@@ -260,31 +287,14 @@ impl Desktop {
                 let engine = self.host.engine.clone();
                 let project = state.target.project.clone();
                 state.job = Some(cx.spawn_in(w, async move |this, cx| {
-                    // The scan deadline cannot interrupt a blocked filesystem call.
-                    // Stop waiting without claiming failure or dispatching a retry.
                     let reviewed = choice.clone();
-                    let deadline = tokio::time::Instant::now() + HISTORY_WAIT;
-                    let read = async {
-                        // Only this future owns the review. Dropping it invalidates
-                        // a blocking worker even if a slow drive returns much later.
-                        let review = Arc::new(());
-                        let active = Arc::downgrade(&review);
-                        let permit = HISTORY.lock().await;
-                        if !this.update(cx, |s, _| s.current_import(generation)).unwrap_or(false) {
-                            return Err("The import target changed. Review the project again.".into());
-                        }
-                        tokio::task::spawn_blocking(move || {
-                            let _permit = permit;
-                            engine.import_external_session_until_cancelled(
-                                &project, &reviewed.instance, &reviewed.revision,
-                                &|| active.strong_count() == 0 || tokio::time::Instant::now() >= deadline,
-                            )
-                        })
-                        .await
-                        .unwrap_or_else(|_| Err("Could not confirm the import. Check the project before trying again.".into()))
-                    };
-                    let result = tokio::time::timeout_at(deadline, read).await
-                        .unwrap_or_else(|_| Err("Import unconfirmed. Check the original project before trying again.".into()));
+                    let result = update_history(
+                        || this.update(cx, |s, _| s.current_import(generation)).unwrap_or(false),
+                        move |cancelled| engine.import_external_session_until_cancelled(
+                            &project, &reviewed.instance, &reviewed.revision, cancelled,
+                        ),
+                        "Import unconfirmed. Check the original project before trying again.",
+                    ).await;
                     let waiting = this.update_in(cx, |s, w, cx| {
                         let Some(state) = s.external.as_mut().filter(|v| v.generation == generation) else {
                             return false;
