@@ -50,7 +50,74 @@ async function settleAnimations() {
   await sleep(130)
 }
 
-async function capture(name) {
+// A dismissed Radix portal may remain mounted with zero opacity in hidden
+// WebKit. Count both open and still-painted layers, including submenus.
+async function overlayState(name) {
+  return app.browser.execute((name) => {
+    const painted = (el) => {
+      const box = el.getBoundingClientRect()
+      if (
+        !box.width ||
+        !box.height ||
+        box.right <= 0 ||
+        box.bottom <= 0 ||
+        box.left >= innerWidth ||
+        box.top >= innerHeight
+      )
+        return false
+      for (let node = el; node; node = node.parentElement) {
+        const style = getComputedStyle(node)
+        if (style.visibility !== 'visible' || Number(style.opacity) === 0) return false
+      }
+      return true
+    }
+    const layers = Array.from(document.querySelectorAll('[role="dialog"],[role="menu"],[role="tooltip"]')).filter(
+      (el) => el.dataset.state === 'open' || painted(el)
+    )
+    const panel = layers[0]
+    const count = layers.length
+    if (
+      !name ||
+      count !== 1 ||
+      !painted(panel) ||
+      panel.dataset.state !== 'open' ||
+      Number(getComputedStyle(panel).opacity) !== 1
+    )
+      return { count }
+    const { x, y, width, height } = panel.getBoundingClientRect()
+    if (!panel.contains(document.elementFromPoint(x + width / 2, y + height / 2))) return { count }
+    const has = (query) => Array.from(panel.querySelectorAll(query)).some(painted)
+    const text = panel.innerText
+    const matches = {
+      'menu-permissions': text.includes('Ask') && has('[role="menuitemradio"][aria-checked="true"]'),
+      'menu-workspace': text.includes('Current checkout') && text.includes('main'),
+      'menu-awake':
+        text.includes('Keep computer awake') &&
+        text.includes('Allow normal system sleep behavior') &&
+        has('[role="menuitemradio"][aria-checked="true"]'),
+      'menu-model':
+        has('input[placeholder="Search models"],button[aria-label^="Change model, "]') && text.includes('Codex'),
+      'menu-environment': text.includes('This computer') && text.includes('Devices'),
+      'menu-updates': text.includes('Provider updates') && has('button[aria-label="Refresh provider updates"]'),
+      'menu-usage': text.includes('Lowest remaining') && text.includes('Codex'),
+      'menu-resources': text.includes('Resources'),
+      'menu-search': has('input[placeholder^="Search sessions"]') && text.includes('New session'),
+      'session-detail': panel.getAttribute('aria-label') === 'Session details' && text.includes('Environment'),
+      'session-actions': text.includes('Rename') && text.includes('Copy session ID')
+    }
+    if (!matches[name]) return { count }
+    // Never run a network update check to populate an isolated reference.
+    let blocked = null
+    if (name === 'menu-updates' && !text.includes('Codex'))
+      blocked = 'No provider rows in initial view; refresh not requested'
+    if (name === 'menu-resources' && !has('li') && !text.includes('No session is running a provider process.'))
+      blocked = text.includes('Could not read') ? 'Resource read failed' : 'No resource sample'
+    return { count, matched: true, blocked }
+  }, name)
+}
+
+let welcome
+async function capture(name, menu = false) {
   await sleep(background ? 1000 : 480)
   const browser = app.browser
   await settleAnimations()
@@ -93,9 +160,17 @@ async function capture(name) {
       text: document.body.innerText.slice(0, 8192)
     }
   })
+  const image = await browser.takeScreenshot()
+  if (name === 'welcome') welcome = image
+  if (menu) {
+    page.overlay = await overlayState(name)
+    assert.ok(page.overlay.matched, name + ' lost its visible content during capture')
+    assert.ok(image !== welcome, name + ' screenshot duplicates welcome')
+    if (page.overlay.blocked) console.warn(name, 'blocked:', page.overlay.blocked)
+  }
+  await writeFile(join(output, name + '.png'), Buffer.from(image, 'base64'))
   await save(name, page)
   console.log(name, page.width, page.height, page.active, page.visible)
-  await browser.saveScreenshot(join(output, name + '.png'))
 }
 
 try {
@@ -122,25 +197,49 @@ try {
   await editor.waitForExist({ timeout: 15000 })
   await capture('welcome')
   const openMenu = async (prefix, snapshot) => {
-    const target = browser.$('button[aria-label^="' + prefix + '"]')
+    assert.equal((await overlayState(null)).count, 0, 'unexpected layer before ' + snapshot)
+    const selector = 'button[aria-label^="' + prefix + '"]'
+    const target = browser.$(selector)
+    await target.waitForExist({ timeout: 8000 })
     if (prefix === 'Session actions:') {
-      // The tab's menu trigger is normally revealed on hover. Activate it
-      // directly and verify that the application mounted a menu.
-      await browser.execute(() => {
-        const triggers = document.querySelectorAll('button[aria-label^="Session actions:"]')
-        triggers[triggers.length - 1].dispatchEvent(
+      // The tab trigger appears on hover. Retain its keyboard activation path.
+      await browser.execute((selector) => {
+        const triggers = document.querySelectorAll(selector)
+        const trigger = triggers[triggers.length - 1]
+        trigger.dispatchEvent(
           new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true, cancelable: true })
         )
-      })
-      await browser.$('[role="menu"]').waitForExist({ timeout: 4000 })
+      }, selector)
     } else {
       await target.waitForDisplayed({ timeout: 8000 })
+      const dropdown = (await target.getAttribute('aria-haspopup')) === 'menu'
       await target.click()
+      // WebKit can focus a dropdown without opening it. Follow the pinned
+      // native work-modes and keep-awake tests using real driver input.
+      if (dropdown && !(await browser.$('[role="menu"][data-state="open"]').isExisting())) {
+        await browser.keys('ArrowDown')
+      }
     }
-    await capture(snapshot)
-    await browser.keys('Escape')
-    await sleep(250)
-    await settleAnimations()
+    const deadline = Date.now() + 4500
+    await until(
+      async () => {
+        await settleAnimations()
+        const state = await overlayState(snapshot)
+        return state.matched && (!state.blocked || snapshot !== 'menu-resources' || Date.now() >= deadline)
+      },
+      snapshot + ' alone with visible target content',
+      8000
+    )
+    await capture(snapshot, true)
+    // A tooltip can consume the first Escape. Never send an extra Escape
+    // to the editor once all layers have closed.
+    for (let i = 0; i < 3; i++) {
+      if (!(await overlayState(null)).count) break
+      await browser.keys('Escape')
+      await sleep(250)
+      await settleAnimations()
+    }
+    assert.equal((await overlayState(null)).count, 0, snapshot + ' did not close')
   }
   if (overlays) {
     for (const [prefix, id] of [
