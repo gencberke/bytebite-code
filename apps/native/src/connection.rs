@@ -21,6 +21,8 @@ pub enum Delivery {
 
 pub struct Connection {
     task: JoinHandle<()>,
+    #[cfg(feature = "driver")]
+    gaps: Sender<()>,
 }
 
 impl Drop for Connection {
@@ -33,8 +35,31 @@ impl Connection {
     pub fn start(engine: Engine) -> Result<(Self, Model, Receiver<Delivery>), String> {
         let (model, live) = subscribe(&engine)?;
         let (tx, rx) = async_channel::bounded(8);
-        let task = tokio::spawn(forward(engine, live, model.snapshot.sequence, tx));
-        Ok((Self { task }, model, rx))
+        #[cfg(feature = "driver")]
+        let (gaps, inject) = async_channel::bounded(3);
+        let task = tokio::spawn(forward(
+            engine,
+            live,
+            model.snapshot.sequence,
+            tx,
+            #[cfg(feature = "driver")]
+            inject,
+        ));
+        Ok((
+            Self {
+                task,
+                #[cfg(feature = "driver")]
+                gaps,
+            },
+            model,
+            rx,
+        ))
+    }
+
+    /// Exercise both recovery subscriptions and then the offline path.
+    #[cfg(feature = "driver")]
+    pub fn lose_events(&self) -> bool {
+        (0..3).all(|_| self.gaps.try_send(()).is_ok())
     }
 }
 
@@ -69,10 +94,23 @@ fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
     ))
 }
 
-async fn forward(engine: Engine, mut live: Live, mut sequence: u32, tx: Sender<Delivery>) {
+async fn forward(
+    engine: Engine,
+    mut live: Live,
+    mut sequence: u32,
+    tx: Sender<Delivery>,
+    #[cfg(feature = "driver")] gaps: Receiver<()>,
+) {
     let mut recoveries = 0;
     loop {
+        #[cfg(not(feature = "driver"))]
         let first = live.recv().await;
+        #[cfg(feature = "driver")]
+        let first = tokio::select! {
+            biased;
+            Ok(()) = gaps.recv() => Err(RecvError::Lagged(1)),
+            event = live.recv() => event,
+        };
         match first {
             Err(RecvError::Closed) => break,
             Ok(event) if sequence.checked_add(1) == Some(event.sequence) => {

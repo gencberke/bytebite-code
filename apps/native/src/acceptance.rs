@@ -88,7 +88,9 @@ enum Step {
         new_session: bool,
     },
     HoldOrdinary,
-    ReleaseOrdinary,
+    HoldControl,
+    ReleaseDispatch,
+    SubscriptionGaps,
     ClickStop,
     ClickRemoveQueued,
     ClickRetry,
@@ -298,18 +300,26 @@ impl Plan {
             let mut capture = None;
             let mut retry_offset = None;
             match step {
-                Step::HoldOrdinary => {
-                    ensure!(held.is_none(), "ordinary lane already held");
-                    held = cx.update(|_, cx| {
-                        desktop.read_with(cx, |d, _| d.dispatch.hold_ordinary())
+                Step::SubscriptionGaps => {
+                    let injected = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| d._connection.lose_events())
                     })??;
-                    ensure!(held.is_some(), "could not hold ordinary lane");
+                    ensure!(injected, "could not interrupt subscription");
                 }
-                Step::ReleaseOrdinary => {
+                Step::HoldOrdinary | Step::HoldControl => {
+                    ensure!(held.is_none(), "dispatch already held");
+                    held = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| {
+                            d.dispatch.hold_lane(matches!(step, Step::HoldControl))
+                        })
+                    })??;
+                    ensure!(held.is_some(), "could not hold dispatch");
+                }
+                Step::ReleaseDispatch => {
                     held.take()
-                        .context("ordinary lane not held")?
+                        .context("dispatch not held")?
                         .send(())
-                        .map_err(|_| anyhow::anyhow!("ordinary hold expired"))?;
+                        .map_err(|_| anyhow::anyhow!("dispatch hold expired"))?;
                 }
                 Step::Mark { name } => ensure!(valid_marker(name), "invalid marker"),
                 Step::Sleep { ms } => {
@@ -800,6 +810,13 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     if let Some(values) = state.as_object_mut() {
         values.extend([
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
+            (
+                "stop_pending".into(),
+                json!(
+                    tab.and_then(|t| t.active_turn())
+                        .is_some_and(|t| d.stops.stopping_turn_id(&t.session_id, t).is_some())
+                ),
+            ),
             (
                 "sending".into(),
                 json!(tab.is_some_and(|t| t.sending.is_some())),

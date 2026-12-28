@@ -122,12 +122,17 @@ impl Dispatch {
         }
     }
 
-    /// The acceptance driver can delay ordinary work without synthesizing
-    /// a receipt or intercepting an interrupt. Dropping the sender also releases it.
+    /// Delay a real action without synthesizing its receipt. Dropping the
+    /// sender also releases the lane when the acceptance run fails.
     #[cfg(feature = "driver")]
-    pub fn hold_ordinary(&self) -> Option<tokio::sync::oneshot::Sender<()>> {
+    pub fn hold_lane(&self, control: bool) -> Option<tokio::sync::oneshot::Sender<()>> {
         let (release, wait) = tokio::sync::oneshot::channel();
-        self.ordinary.try_send(Submission::Hold(wait)).ok()?;
+        let lane = if control {
+            &self.control
+        } else {
+            &self.ordinary
+        };
+        lane.try_send(Submission::Hold(wait)).ok()?;
         Some(release)
     }
 

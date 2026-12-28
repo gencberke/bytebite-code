@@ -385,7 +385,7 @@ export const journeys = {
       click(580, 518),
       wait({ editor: true }),
       { op: 'text', text: 'Second task' },
-      { op: 'release_ordinary' },
+      { op: 'release_dispatch' },
       wait({ session: false, can_go_back: true, draft_bytes: 11, fault: false }),
       { op: 'check_draft', text: 'Second task', new_session: true },
       // An earlier first send must not overwrite a later Back.
@@ -394,7 +394,7 @@ export const journeys = {
       wait({ sending: true, session: false, can_go_back: true }),
       click(228, 18),
       wait({ sending: true, session: false, can_go_back: false }),
-      { op: 'release_ordinary' },
+      { op: 'release_dispatch' },
       wait({ session: true, sessions: 2, tabs: 2, can_go_forward: true, status: 'completed', editor: true }),
       capture,
       click(258, 18),
@@ -449,6 +449,27 @@ export const journeys = {
       wait({ session: true, tabs: 2, can_go_back: true, can_go_forward: false }),
       click(228, 18),
       wait({ session: false, tabs: 2, can_go_forward: true, fault: false })
+    ]
+  },
+  'offline-stop': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ sessions: 1, status: 'working', history: true, reply_bytes: 67, draft_bytes: 0 }),
+      capture,
+      { op: 'hold_control' },
+      { op: 'click_stop' },
+      wait({ stop_pending: true }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, history: true, status: 'working', stop_pending: true, reply_bytes: 67 }),
+      capture,
+      { op: 'release_dispatch' },
+      click(1206, 809),
+      wait({ online: true, history: true, status: 'interrupted', turns: 1, stop_pending: false }),
+      capture
     ]
   },
   'main-stop': {
@@ -600,7 +621,15 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
       }
     }
-    if (name === 'main-stop' || name === 'queue-remove') {
+    if (name === 'offline-stop') {
+      const [before, disconnected, after] = events.filter((e) => e.capture).map((e) => e.state)
+      assert.ok(before.session_id && before.turn_id)
+      for (const frame of [disconnected, after]) {
+        assert.equal(frame.session_id, before.session_id)
+        assert.equal(frame.turn_id, before.turn_id)
+      }
+    }
+    if (name === 'main-stop' || name === 'offline-stop' || name === 'queue-remove') {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -612,7 +641,9 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     assert.deepEqual(
       interrupts,
-      ['side-stop', 'main-stop', 'queue-remove', 'main', 'screens'].includes(name) ? [...ids].reverse() : [],
+      ['side-stop', 'main-stop', 'offline-stop', 'queue-remove', 'main', 'screens'].includes(name)
+        ? [...ids].reverse()
+        : [],
       'wrong interrupt target or duplicate'
     )
   }

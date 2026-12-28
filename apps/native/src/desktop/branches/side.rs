@@ -235,10 +235,14 @@ impl Desktop {
                 move |this, w, cx| this.submit(key, false, w, cx),
             ));
         }
-        if let Some(turn) = self
-            .side_stop_turn(key)
-            .filter(|t| t.status == TurnStatus::Working)
-        {
+        let active = self.side_stop_turn(key);
+        if active.is_some_and(|turn| {
+            self.stops
+                .stopping_turn_id(&turn.session_id, turn)
+                .is_some()
+        }) {
+            controls = controls.child(caption("Stopping…", p));
+        } else if let Some(turn) = active.filter(|t| t.status == TurnStatus::Working) {
             let turn = turn.id.clone();
             controls = controls.child(button(
                 format!("side-stop-{key}"),

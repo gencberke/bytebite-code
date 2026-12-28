@@ -72,6 +72,12 @@ fn id() -> String {
     Uuid::new_v4().to_string()
 }
 
+struct RetainedStop {
+    epoch: String,
+    parent: Option<String>,
+    turn: TurnOverview,
+}
+
 struct Tab {
     // Archive membership never enters the active session snapshot.
     archive: Option<bytebite_code_contracts::ArchivedSession>,
@@ -94,7 +100,7 @@ struct Tab {
     fallback_control: Option<Box<bytebite_code_contracts::SessionControl>>,
     control_reading: bool,
     control_floor: u32,
-    retained_stop: Option<Box<TurnOverview>>,
+    retained_stop: Option<Box<RetainedStop>>,
     generation: u64,
     // Explicit navigation blocks conflicting actions. Recovery reads do not.
     opening: Option<u64>,
@@ -149,7 +155,7 @@ impl Tab {
     fn active_turn(&self) -> Option<&TurnOverview> {
         self.control()
             .and_then(|control| control.latest_turn.as_ref())
-            .or(self.retained_stop.as_deref())
+            .or_else(|| self.retained_stop.as_ref().map(|stop| &stop.turn))
             .filter(|turn| {
                 turn.status.is_active() && Some(&turn.session_id) == self.session.as_ref()
             })
@@ -645,7 +651,6 @@ impl Desktop {
                             this.retain_inherited();
                             this.inspector.update(cx, |view, cx| view.hide(cx));
                             this.sync_other_panel(true, window, cx);
-                            this.stops.clear();
                             this.notifications.disconnected();
                             this.notice = Some(error);
                             cx.notify();
@@ -681,6 +686,11 @@ impl Desktop {
     }
 
     fn replace_snapshot(&mut self, model: Model, window: &mut Window, cx: &mut Cx) {
+        // A subscription gap does not cancel an interrupt in the local
+        // engine. Hold duplicate clicks until its normal deadline or rejection.
+        if self.model.snapshot.epoch != model.snapshot.epoch {
+            self.stops.clear();
+        }
         self.responses.reconnect(&model.snapshot.epoch);
 
         self.notifications.connected(&model);

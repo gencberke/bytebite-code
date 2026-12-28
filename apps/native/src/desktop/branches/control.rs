@@ -65,6 +65,38 @@ fn reconnect_turn<'a>(
     }
 }
 
+impl RetainedStop {
+    fn matches(&self, row: &SessionSummary, epoch: &str) -> bool {
+        self.epoch == epoch
+            && self.parent == row.side_chat_parent_id
+            && row.archive.is_none()
+            && row.side_chat_expires_at_ms.is_none()
+            && row.latest_turn_status.is_active()
+            && row.latest_turn_started_at_ms.is_some()
+            && matches_turn(&self.turn, row)
+    }
+
+    fn reconnect(
+        control: Option<&SessionControl>,
+        previous: Option<Box<Self>>,
+        row: Option<&SessionSummary>,
+        epoch: &str,
+    ) -> Option<Box<Self>> {
+        let row = row?;
+        // A second gap can precede both recovery reads. Only a verified Stop
+        // target survives, and a newer control always supersedes it.
+        let Some(control) = control else {
+            return previous.filter(|stop| stop.matches(row, epoch));
+        };
+        let turn = reconnect_turn(control, row, epoch)?;
+        Some(Box::new(Self {
+            epoch: control.epoch.clone(),
+            parent: control.summary.side_chat_parent_id.clone(),
+            turn: turn.clone(),
+        }))
+    }
+}
+
 impl Tab {
     pub(in crate::desktop) fn current_fallback(&self) -> Option<&SessionControl> {
         let control = self.fallback_control.as_deref()?;
@@ -94,11 +126,8 @@ impl Tab {
         epoch: &str,
         sequence: u32,
     ) {
-        self.retained_stop = self
-            .control()
-            .and_then(|control| reconnect_turn(control, row?, epoch))
-            .cloned()
-            .map(Box::new);
+        let previous = self.retained_stop.take();
+        self.retained_stop = RetainedStop::reconnect(self.control(), previous, row, epoch);
         self.control_floor = sequence;
         self.history = None;
         self.fallback_control = None;
@@ -137,9 +166,7 @@ impl Tab {
                 if self
                     .retained_stop
                     .as_deref()
-                    .is_some_and(|t| !matches_turn(t, session))
-                    || session.side_chat_expires_at_ms.is_some()
-                    || session.archive.is_some()
+                    .is_some_and(|stop| !stop.matches(session, &model.snapshot.epoch))
                 {
                     self.retained_stop = None;
                 }
@@ -161,11 +188,19 @@ impl Tab {
                     })
             }
             TurnChanged { turn, .. } => {
-                if let Some(current) = &self.retained_stop
-                    && current.position <= turn.position
+                if let Some(stop) = &mut self.retained_stop
+                    && stop.turn.position <= turn.position
                 {
-                    self.retained_stop =
-                        (current.id == turn.id && turn.status.is_active()).then(|| turn.clone());
+                    if stop.turn.id == turn.id
+                        && stop.turn.session_id == turn.session_id
+                        && stop.turn.started_at_ms == turn.started_at_ms
+                        && stop.turn.position == turn.position
+                        && turn.status.is_active()
+                    {
+                        stop.turn.clone_from(turn);
+                    } else {
+                        self.retained_stop = None;
+                    }
                 }
                 false
             }
@@ -195,7 +230,8 @@ impl Desktop {
         }
         tab.retained_stop
             .as_deref()
-            .filter(|t| matches_turn(t, row))
+            .filter(|stop| stop.matches(row, &self.model.snapshot.epoch))
+            .map(|stop| &stop.turn)
     }
 
     pub(in crate::desktop) fn read_fallback_control(
@@ -227,7 +263,7 @@ impl Desktop {
         tab.control_reading = true;
         let generation = tab.generation;
         let engine = self.host.engine.clone();
-        let read = tokio::task::spawn_blocking(move || engine.read_session_control(&session));
+        let read = tokio::task::spawn_blocking(move || engine.read_session_activity(&session));
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;
             let _ = this.update_in(cx, |this, w, cx| {
@@ -287,7 +323,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{SessionControl, matches_control, preserve_newer, reconnect_turn};
+    use super::{RetainedStop, SessionControl, matches_control, preserve_newer, reconnect_turn};
     use serde_json::json;
     fn side_control() -> SessionControl {
         let text = json!({"preview":"test", "complete":true, "byteLength":"4", "textRef":{"id":"field","revision":"1"}});
@@ -345,6 +381,55 @@ mod tests {
         row.latest_turn_started_at_ms = None;
         control.summary.latest_turn_started_at_ms = None;
         assert!(reconnect_turn(&control, &row, "engine").is_none());
+    }
+
+    #[test]
+    fn main_and_side_stop_survive_repeated_gaps_before_reads_return() {
+        for parent in [None, Some("parent".into())] {
+            let mut control = side_control();
+            control.summary.side_chat_parent_id = parent;
+            let row = Some(&control.summary);
+            let first = RetainedStop::reconnect(Some(&control), None, row, "engine");
+            let second = RetainedStop::reconnect(None, first, row, "engine");
+            let third = RetainedStop::reconnect(None, second, row, "engine").unwrap();
+            assert_eq!(third.turn.id, "turn");
+            assert!(RetainedStop::reconnect(None, Some(third), row, "new engine").is_none());
+        }
+    }
+
+    #[test]
+    fn repeated_gap_revokes_stop_when_identity_or_availability_changes() {
+        let control = side_control();
+        let row = &control.summary;
+        let revoked = |next: Option<&super::SessionSummary>| {
+            let first = RetainedStop::reconnect(Some(&control), None, Some(row), "engine").unwrap();
+            assert!(RetainedStop::reconnect(None, Some(first), next, "engine").is_none());
+        };
+        revoked(None);
+        let mut next = row.clone();
+        next.id = "other".into();
+        revoked(Some(&next));
+        let mut next = row.clone();
+        next.side_chat_parent_id = None;
+        revoked(Some(&next));
+        let mut next = row.clone();
+        next.latest_turn_started_at_ms = None;
+        revoked(Some(&next));
+        next.latest_turn_started_at_ms = Some(2.);
+        revoked(Some(&next));
+        let mut next = row.clone();
+        next.steerable_turn_id = Some("later".into());
+        revoked(Some(&next));
+        let mut next = row.clone();
+        next.latest_turn_status = super::TurnStatus::Interrupted;
+        revoked(Some(&next));
+        let mut next = row.clone();
+        next.side_chat_expires_at_ms = Some(5.);
+        revoked(Some(&next));
+        let mut next = row.clone();
+        next.archive =
+            Some(serde_json::from_value(json!({"archivedAtMs":5, "reason":"manual"})).unwrap());
+        revoked(Some(&next));
     }
 
     #[test]

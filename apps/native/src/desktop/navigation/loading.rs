@@ -234,7 +234,9 @@ impl Desktop {
         window: &Window,
         cx: &mut Cx,
     ) {
-        let valid = self.online && self.model.snapshot.epoch == intent.epoch;
+        // An event subscription failure does not invalidate a bounded read
+        // from this same local engine. Admission and answers remain offline.
+        let valid = self.model.snapshot.epoch == intent.epoch;
         let destination_valid = intent
             .destination
             .as_ref()
