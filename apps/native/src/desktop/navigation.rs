@@ -125,6 +125,12 @@ impl Desktop {
                             this.submit(key, *secondary && !this.is_side(key), window, cx);
                         }
                     }
+                    InputEvent::Blur
+                        if this.escape.as_ref().is_some_and(|(id, _, _)| *id == key) =>
+                    {
+                        this.escape = None;
+                        cx.notify();
+                    }
                     InputEvent::Focus if this.is_side(key) => {
                         this.suggestions.update(cx, |list, cx| list.hide(cx))
                     }

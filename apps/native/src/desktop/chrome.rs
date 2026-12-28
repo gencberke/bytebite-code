@@ -920,6 +920,18 @@ impl Desktop {
     }
 
     fn capture(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
+        let key = event.keystroke.key.as_str();
+        // Consume a pending confirmation even when a menu or another editor
+        // handles this keystroke. Holding Escape is not a second press.
+        let armed = if key == "escape" && event.is_held {
+            None
+        } else {
+            let armed = self.escape.take();
+            if armed.is_some() {
+                cx.notify();
+            }
+            armed
+        };
         if self.import_key(event, window, cx) || self.attachment_key(event, window, cx) {
             return;
         }
@@ -946,7 +958,6 @@ impl Desktop {
         if self.covered() || event.keystroke.modifiers.modified() {
             return;
         }
-        let key = event.keystroke.key.as_str();
         let target = if self.side_replaces(self.active) || self.side_focused(window, cx) {
             let Some(side) = self.side_of(self.active) else {
                 return;
@@ -955,6 +966,9 @@ impl Desktop {
         } else {
             self.active
         };
+        if key == "escape" && !event.is_held && self.escape_queue_edit(target, window, cx) {
+            return;
+        }
         if let Some(tab) = self.tabs.get(&target)
             && tab.input.read(cx).is_composing()
         {
@@ -978,13 +992,17 @@ impl Desktop {
         } else if target == self.active && self.escape_passage(window, cx) {
             cx.stop_propagation();
             return;
-        } else if let Some(turn) = self
-            .tabs
-            .get(&target)
-            .and_then(Tab::active_turn)
-            .map(|t| t.id.clone())
+        } else if let Some(tab) = self.tabs.get(&target)
+            && tab.input.focus_handle(cx).is_focused(window)
+            && let Some(turn) = (if self.is_side(target) {
+                self.side_stop_turn(target)
+            } else {
+                tab.active_turn()
+            })
+            .filter(|turn| turn.status == TurnStatus::Working)
+            .map(|turn| turn.id.clone())
         {
-            if self.escape.take().is_some_and(|(tab, expected, at)| {
+            if armed.is_some_and(|(tab, expected, at)| {
                 tab == target && expected == turn && at.elapsed() < Duration::from_secs(2)
             }) {
                 self.interrupt(target, &turn, cx);
@@ -1228,6 +1246,11 @@ impl Render for Desktop {
                 }
             }))
             .capture_key_down(cx.listener(Self::capture))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if this.escape.take().is_some() {
+                    cx.notify();
+                }
+            }))
             .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, _, cx| {
                 if !event.dragging() {
                     s.drag = None;

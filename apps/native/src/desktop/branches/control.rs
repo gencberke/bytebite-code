@@ -218,7 +218,7 @@ impl Desktop {
         self.side_stop_turn(key)
     }
 
-    pub(super) fn side_stop_turn(&self, key: TabId) -> Option<&TurnOverview> {
+    pub(in crate::desktop) fn side_stop_turn(&self, key: TabId) -> Option<&TurnOverview> {
         let row = self.summary(key)?;
         let parent = row.side_chat_parent_id.as_deref()?;
         let tab = self.tabs.get(&key)?;

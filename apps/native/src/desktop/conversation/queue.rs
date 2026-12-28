@@ -236,8 +236,10 @@ impl Desktop {
                             .is_some_and(|e| e.input.read(cx).value().as_ref() != text.as_str())
                         {
                             self.keep_queue_edit(key, false, window, cx);
-                        } else {
-                            tray.edit = None;
+                        } else if let Some(edit) = tray.edit.take()
+                            && edit.input.focus_handle(cx).is_focused(window)
+                        {
+                            self.focus_conversation(key, window, cx);
                         }
                     }
                 } else if editing
@@ -287,7 +289,7 @@ impl Desktop {
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .auto_grow(2, 5)
-                .submit_on_enter(false)
+                .submit_on_enter(true)
                 .default_value(original.text.clone())
         });
         tray.edit = Some(Edit {
@@ -306,8 +308,22 @@ impl Desktop {
         cx.subscribe_in(
             &input,
             window,
-            move |this, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Focus) {
+            move |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::PressEnter { shift: false, .. })
+                    && !this.covered()
+                    && this.popover.is_none()
+                    && !this.pages.is_expanded()
+                    && this.active_conversation(key)
+                    && this
+                        .tabs
+                        .get(&key)
+                        .and_then(|t| t.conversation.queue.edit.as_ref())
+                        .is_some_and(|edit| &edit.input == input && !edit.uncertain)
+                    && input.focus_handle(cx).is_focused(window)
+                    && !input.read(cx).is_composing()
+                {
+                    this.save_queue_edit(key, cx);
+                } else if matches!(event, InputEvent::Focus) {
                     if this.other_tab() == Some(key) {
                         this.activate(key, window, cx);
                     }
@@ -319,6 +335,55 @@ impl Desktop {
         .detach();
         input.update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
+    }
+
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn queue_edit_focused(
+        &self,
+        key: TabId,
+        window: &Window,
+        cx: &App,
+    ) -> bool {
+        self.tabs
+            .get(&key)
+            .and_then(|tab| tab.conversation.queue.edit.as_ref())
+            .is_some_and(|edit| edit.input.focus_handle(cx).is_focused(window))
+    }
+
+    pub(in crate::desktop) fn escape_queue_edit(
+        &mut self,
+        key: TabId,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(edit) = self
+            .tabs
+            .get(&key)
+            .and_then(|tab| tab.conversation.queue.edit.as_ref())
+            .filter(|edit| edit.input.focus_handle(cx).is_focused(window))
+        else {
+            return false;
+        };
+        if edit.input.read(cx).is_composing() {
+            return true;
+        }
+        cx.stop_propagation();
+        // A failed acknowledgement leaves this as the only visible copy.
+        // Require an explicit choice between Keep in draft and Cancel.
+        if !edit.uncertain {
+            self.cancel_queue_edit(key, window, cx);
+        }
+        true
+    }
+
+    fn cancel_queue_edit(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        if let Some(tab) = self.tabs.get_mut(&key)
+            && tab.conversation.queue.pending.is_none()
+            && tab.conversation.queue.edit.take().is_some()
+        {
+            self.focus_conversation(key, window, cx);
+            cx.notify();
+        }
     }
 
     fn save_queue_edit(&mut self, key: TabId, cx: &mut Cx) {
@@ -636,14 +701,20 @@ impl Desktop {
                     }
                     if waiting(entry) {
                         let message = entry.id.clone();
-                        line = line.child(icon(
+                        let edit = icon(
                             format!("edit-queue-{uid}"),
                             "Edit queued message",
                             "file-pen",
                             p,
                             cx,
                             move |this, w, cx| this.start_queue_edit(key, &message, w, cx),
+                        );
+                        #[cfg(feature = "driver")]
+                        let edit = edit.relative().child(acceptance::control_target(
+                            key,
+                            acceptance::Control::EditQueued,
                         ));
+                        line = line.child(edit);
                     }
                     let observed = observed.clone();
                     let command = Command::RemoveQueuedMessage {
@@ -723,9 +794,13 @@ impl Desktop {
             .w_full()
             .child(caption("Editing queued message", p))
             .child(
-                Textarea::new(&edit.input)
-                    .aria_label("Edit queued message")
-                    .disabled(busy),
+                div()
+                    .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+                    .child(
+                        Textarea::new(&edit.input)
+                            .aria_label("Edit queued message")
+                            .disabled(busy),
+                    ),
             );
         for f in edit
             .original
@@ -811,14 +886,7 @@ impl Desktop {
                 "Cancel",
                 p,
                 cx,
-                move |this, _, cx| {
-                    if let Some(tab) = this.tabs.get_mut(&key)
-                        && tab.conversation.queue.pending.is_none()
-                    {
-                        tab.conversation.queue.edit = None;
-                        cx.notify();
-                    }
-                },
+                move |this, w, cx| this.cancel_queue_edit(key, w, cx),
             ))
             .child(button(
                 format!("keep-edit-{key}"),

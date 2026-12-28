@@ -537,8 +537,11 @@ impl Desktop {
         cx.observe_window_activation(window, |this, window, cx| {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
-            if !window.is_window_active() && this.pages.close_files() {
-                cx.notify();
+            if !window.is_window_active() {
+                let disarmed = this.escape.take().is_some();
+                if this.pages.close_files() || disarmed {
+                    cx.notify();
+                }
             }
             if window.is_window_active() && !cfg!(feature = "acceptance") {
                 this.preferences

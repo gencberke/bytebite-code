@@ -92,6 +92,7 @@ enum Step {
     ReleaseDispatch,
     SubscriptionGaps,
     ClickStop,
+    ClickEditQueued,
     ClickRemoveQueued,
     ClickRetry,
     ClickExport,
@@ -108,6 +109,7 @@ enum Step {
 #[serde(rename_all = "snake_case")]
 enum InputTarget {
     Side,
+    Queue,
     Search,
 }
 
@@ -430,6 +432,7 @@ impl Plan {
                     }
                 }
                 Step::ClickStop
+                | Step::ClickEditQueued
                 | Step::ClickRemoveQueued
                 | Step::ClickRetry
                 | Step::ClickExport
@@ -447,6 +450,7 @@ impl Plan {
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
+                            Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
                             Step::ClickRetry => Control::Retry,
                             Step::ClickExport => Control::ExportCommand,
@@ -557,6 +561,7 @@ impl Plan {
                         desktop
                             .read_with(cx, |d, cx| match target {
                                 InputTarget::Side => d.driver_side_editor(w, cx),
+                                InputTarget::Queue => d.queue_edit_focused(d.active, w, cx),
                                 InputTarget::Search => d
                                     .search
                                     .as_ref()
@@ -831,6 +836,20 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
                 json!(d.summary(d.active).map(|s| s.queue.entries.len())),
             ),
             (
+                "queue_editor".into(),
+                json!(d.queue_edit_focused(d.active, w, cx)),
+            ),
+            ("editing_queue".into(), json!(d.editing_queue(d.active))),
+            ("stop_armed".into(), json!(d.escape.is_some())),
+            (
+                "queued_bytes".into(),
+                json!(
+                    d.summary(d.active)
+                        .and_then(|s| s.queue.entries.first())
+                        .map(|m| m.text.len())
+                ),
+            ),
+            (
                 "queue_waiting".into(),
                 json!(Control::RemoveQueued.enabled(d)),
             ),
@@ -929,6 +948,7 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
     Stop,
+    EditQueued,
     RemoveQueued,
     Retry,
     ExportCommand,
@@ -949,7 +969,7 @@ impl Control {
                         .active_turn()
                         .is_some_and(|turn| turn.status == super::TurnStatus::Working)
             }
-            Self::RemoveQueued => {
+            Self::EditQueued | Self::RemoveQueued => {
                 d.popover.is_none()
                     && tab.sending.is_none()
                     && d.summary(d.active).is_some_and(|s| {
