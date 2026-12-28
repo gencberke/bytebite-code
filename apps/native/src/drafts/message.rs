@@ -140,7 +140,10 @@ impl Draft {
     }
 
     pub(super) fn continues(&self, sent: &Self) -> bool {
-        self.after_acceptance(sent).is_some()
+        // First sends with unresolved files can acquire a second, distinct
+        // file. Reusing the old command would silently omit the addition.
+        (sent.attachment_ids.is_empty() || self.attachment_ids == sent.attachment_ids)
+            && self.after_acceptance(sent).is_some()
     }
 
     /// Only consume a sent prefix when there is a word boundary and none of

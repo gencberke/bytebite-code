@@ -649,6 +649,46 @@ fn corrected_draft_never_replays_unconfirmed_text_and_consumed_files_stay_consum
 }
 
 #[test]
+fn a_new_file_added_after_an_unconfirmed_send_stays_visible_with_later_words() {
+    let dir = tempdir().unwrap();
+    let key = draft_key("new");
+    let store = DraftStore::open(dir.path()).unwrap();
+    let mut draft_a = draft("Review");
+    draft_a.attachment_ids.push("first".into());
+    store.save(LOCAL, &key, &draft_a).unwrap();
+    let sent = store
+        .prepare(
+            LOCAL,
+            &key,
+            Command::SubmitAttachedMessage {
+                command_id: "original".into(),
+                target: bytebite_code_contracts::AttachedMessageTarget::Draft {
+                    expected_draft_revision: None,
+                },
+                text: draft_a.text.clone(),
+                attachment_ids: draft_a.attachment_ids.clone(),
+                skills: None,
+            },
+        )
+        .unwrap();
+    draft_a.text.push_str("\nFollow up");
+    draft_a.attachment_ids.push("later".into());
+    store.save(LOCAL, &key, &draft_a).unwrap();
+    drop(store);
+    let store = DraftStore::open(dir.path()).unwrap();
+    assert!(store.retry_local(&key, false).unwrap().is_none());
+    let editor = store.settle(LOCAL, &key, &receipt(&sent, true)).unwrap();
+    assert!(editor.keep_editor && !editor.uncertain);
+    assert_eq!(editor.draft.text, "Follow up");
+    assert_eq!(editor.draft.attachment_ids, ["later"]);
+    assert_eq!(store.load(LOCAL, &key).unwrap(), editor.draft);
+    assert_eq!(
+        store.load(LOCAL, &session_key("one")).unwrap(),
+        Draft::default()
+    );
+}
+
+#[test]
 fn removing_a_chip_preserves_the_pending_host_receipt_after_restart() {
     let dir = tempdir().unwrap();
     let key = session_key("one");

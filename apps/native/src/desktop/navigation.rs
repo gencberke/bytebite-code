@@ -418,6 +418,7 @@ impl Desktop {
                 && let Some(session) = self
                     .tabs
                     .get(&self.active)
+                    .filter(|tab| tab.archive.is_none())
                     .and_then(|tab| tab.session.as_ref())
             {
                 *place = Some(session.clone());
