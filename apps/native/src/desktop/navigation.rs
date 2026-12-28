@@ -394,8 +394,13 @@ impl Desktop {
         self.pages
             .retain_tabs(&self.visible_tabs().collect::<Vec<_>>());
         if self.active != key {
-            if let Some(tab) = self.tabs.get_mut(&self.active) {
-                tab.cancel_message_copies();
+            self.search = None;
+            if self
+                .tabs
+                .get_mut(&self.active)
+                .is_some_and(Tab::cancel_message_copies)
+            {
+                self.copy_cancelled(cx);
             }
             self.clear_selection_bar(self.active, cx);
             self.branches.navigated();

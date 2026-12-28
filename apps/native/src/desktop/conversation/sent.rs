@@ -62,10 +62,15 @@ impl CopyJob {
 }
 
 impl Tab {
-    pub(in crate::desktop) fn cancel_message_copies(&mut self) {
-        self.conversation.copying = None;
+    pub(in crate::desktop) fn cancel_message_copies(&mut self) -> bool {
+        let interrupted = self
+            .conversation
+            .copying
+            .take()
+            .is_some_and(|p| p.is_current());
         self.cancel_recall();
         self.conversation.retry.preparing = None;
+        interrupted
     }
 }
 

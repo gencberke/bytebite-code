@@ -68,7 +68,7 @@ impl gpui::Global for KeysBound {}
 const KEY_CONTEXT: &str = "ByteBiteSearchView";
 
 /// What the host does after the view reports a choice.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum SearchEvent {
     /// Escape or the Find bar's close button.
     Close,
@@ -77,6 +77,8 @@ pub enum SearchEvent {
     Open {
         session_id: String,
         turn_position: Option<u32>,
+        /// The palette stays a palette until the host admits this result.
+        hit: Option<Box<bytebite_code_contracts::SessionFindResults>>,
     },
     Run(PaletteAction),
 }
@@ -246,18 +248,6 @@ impl SearchView {
     pub fn focused(&self, window: &Window, cx: &gpui::App) -> bool {
         use gpui::Focusable as _;
         self.input.focus_handle(cx).is_focused(window)
-    }
-
-    #[cfg(feature = "driver")]
-    pub fn driver_preedit(&self, window: &mut Window, cx: &mut App) {
-        use gpui::EntityInputHandler as _;
-        self.input.update(cx, |state, cx| {
-            state.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx);
-        });
-    }
-
-    pub fn composing(&self, cx: &App) -> bool {
-        self.input.read(cx).is_composing()
     }
 
     pub fn select_query(&self, window: &mut Window, cx: &mut App) {
@@ -511,19 +501,10 @@ impl SearchView {
                         turn_position,
                         hit,
                     }) => {
-                        view.session = Some(session_id.clone());
-                        view.find_selected = hit.target.as_ref().map(|t| t.position.clone());
-                        view.find_status = FindStatus::Ready {
-                            current: hit.target.as_ref().map_or(0, |t| t.index.saturating_add(1)),
-                            total: hit.total_matches,
-                        };
-                        view.query = hit.query;
-                        view.input.update(cx, |input, cx| {
-                            input.set_value(view.query.clone(), window, cx)
-                        });
                         cx.emit(SearchEvent::Open {
                             session_id,
                             turn_position: Some(turn_position),
+                            hit: Some(Box::new(hit)),
                         });
                         cx.notify();
                     }
@@ -541,6 +522,31 @@ impl SearchView {
             });
         });
         self.open_task = Some(task);
+    }
+
+    pub fn reveal_hit(
+        &mut self,
+        hit: &bytebite_code_contracts::SessionFindResults,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.session = Some(hit.session_id.clone());
+        self.find_selected = hit.target.as_ref().map(|t| t.position.clone());
+        self.find_status = FindStatus::Ready {
+            current: hit.target.as_ref().map_or(0, |t| t.index.saturating_add(1)),
+            total: hit.total_matches,
+        };
+        self.query.clone_from(&hit.query);
+        self.input.update(cx, |input, cx| {
+            input.set_value(self.query.clone(), window, cx);
+            input.focus(window, cx);
+        });
+        cx.notify();
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_match(&self) -> bool {
+        matches!(self.find_status, FindStatus::Ready { current, .. } if current > 0)
     }
 
     pub fn unavailable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -636,6 +642,7 @@ impl SearchView {
                             cx.emit(SearchEvent::Open {
                                 session_id,
                                 turn_position: position,
+                                hit: None,
                             });
                         } else {
                             view.find_selected = None;
@@ -749,6 +756,7 @@ impl SearchView {
                     cx.emit(SearchEvent::Open {
                         session_id,
                         turn_position: None,
+                        hit: None,
                     });
                 }
             }

@@ -79,6 +79,7 @@ impl Desktop {
                     SearchEvent::Open {
                         session_id,
                         turn_position,
+                        hit,
                     } => {
                         if !SearchContext::available(&this.model.snapshot, session_id)
                             || (finding && active.as_ref() != Some(session_id))
@@ -102,7 +103,12 @@ impl Desktop {
                             finding = true;
                             this.search = Some(source.clone());
                             this.load(this.active, Some(*position), window, cx);
-                            source.update(cx, |view, cx| view.focus(window, cx));
+                            // An ordinary Find result can arrive after the user
+                            // moved to another editor. Only the transition
+                            // from the modal palette owns keyboard focus.
+                            if let Some(hit) = hit {
+                                source.update(cx, |view, cx| view.reveal_hit(hit, window, cx));
+                            }
                         }
                     }
                     SearchEvent::Run(action) => {

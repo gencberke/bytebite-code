@@ -10,6 +10,18 @@ use crate::{
 use gpui_component::WindowExt;
 use navigation::{Pane, Placement, TabDrag};
 
+/// The focused input can also be a question, quote, search or a side chat.
+/// Let GPUI resolve ownership and discard registrations from removed views.
+pub(super) fn composing(window: &mut Window, cx: &mut App) -> bool {
+    use gpui_component::input::AnyInputState;
+    match window.focused_input(cx) {
+        Some(AnyInputState::Input(input)) => input.read(cx).is_composing(),
+        Some(AnyInputState::Textarea(input)) => input.read(cx).is_composing(),
+        Some(AnyInputState::Editor(input)) => input.read(cx).is_composing(),
+        Some(AnyInputState::Otp(_)) | None => false,
+    }
+}
+
 pub(super) enum EscapePress {
     Up,
     Down,
@@ -36,13 +48,7 @@ impl Desktop {
                     // GPUI's input Escape action clears marked text and
                     // propagates. Sample it before dispatch, while it exists.
                     this.escape_press = match this.escape_press {
-                        EscapePress::Up
-                            if this.conversation_composing(window, cx)
-                                || this.search.as_ref().is_some_and(|v| {
-                                    let search = v.read(cx);
-                                    search.focused(window, cx) && search.composing(cx)
-                                }) =>
-                        {
+                        EscapePress::Up if composing(window, cx) => {
                             this.disarm_stop(cx);
                             EscapePress::Preedit
                         }
@@ -1004,7 +1010,12 @@ impl Desktop {
                             .child(search.clone()),
                     );
             }
-        } else if let Some(menu) = self.menu(window, cx) {
+        }
+        // Find is non-modal. A menu opened from the still-visible workspace
+        // must paint above it, including its outside-click dismissal layer.
+        if (self.search.is_none() || self.visible_find(cx))
+            && let Some(menu) = self.menu(window, cx)
+        {
             area = area
                 .child(div().absolute().inset_0().occlude().on_mouse_down(
                     MouseButton::Left,
@@ -1086,11 +1097,6 @@ impl Desktop {
             && !event.keystroke.modifiers.modified()
             && self.visible_find(cx)
             && !self.suggestions.read(cx).is_open()
-            && !self
-                .search
-                .as_ref()
-                .is_some_and(|search| search.read(cx).composing(cx))
-            && !self.conversation_composing(window, cx)
         {
             self.close_search(window, cx);
             cx.stop_propagation();
@@ -1400,15 +1406,17 @@ impl Render for Desktop {
                 }
             }))
             .on_action(frame_action(cx, |s, _: &Search, w, cx| {
-                if s.ready_for_navigation(cx) {
+                if !composing(w, cx) && s.ready_for_navigation(cx) {
                     s.show_search(false, w, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &Find, w, cx| {
+                if composing(w, cx) {
+                    return;
+                }
                 if s.visible_find(cx)
                     && !s.attachment_open()
                     && s.popover.is_none()
-                    && !s.conversation_composing(w, cx)
                     && let Some(search) = &s.search
                 {
                     search.update(cx, |search, cx| search.select_query(w, cx));

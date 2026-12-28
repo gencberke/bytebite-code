@@ -471,9 +471,8 @@ impl Desktop {
                             && window.is_visible()
                             && window.is_window_active()
                             && this.can_copy_conversation(key, cx)
-                            && intent.write(text, cx)
                         {
-                            None
+                            intent.write(text, cx).err()
                         } else {
                             Some("Copy cancelled.".into())
                         }
@@ -923,7 +922,9 @@ impl Desktop {
                 transcript(self.palette),
                 cx,
                 move |s, w, cx| {
+                    crate::clipboard::cancel(cx);
                     if w.is_visible()
+                        && w.is_window_active()
                         && s.can_copy_conversation(key, cx)
                         && s.tabs.get(&key).is_some_and(|t| t.generation == generation)
                     {
@@ -969,8 +970,9 @@ impl Desktop {
             "Copy output"
         };
         let name = format!("copy-tool-{key}-{id}-{}", field.id);
-        icon(name, label, "copy", self.palette, cx, move |s, _, cx| {
-            if !s.can_copy_conversation(key, cx) {
+        icon(name, label, "copy", self.palette, cx, move |s, w, cx| {
+            let intent = crate::clipboard::CopyIntent::begin(cx);
+            if !w.is_window_active() || !w.is_visible() || !s.can_copy_conversation(key, cx) {
                 return;
             }
             let Some(tab) = s.tabs.get(&key).filter(|t| {
@@ -1016,7 +1018,10 @@ impl Desktop {
                 };
                 tools::output_prefix(dropped) + &value.preview
             };
-            crate::clipboard::write(literal, cx);
+            if let Err(error) = intent.write(literal, cx) {
+                s.notice.get_or_insert(error);
+                cx.notify();
+            }
         })
         .size(px(22.))
     }

@@ -350,20 +350,6 @@ impl Desktop {
             .is_some_and(|edit| edit.input.focus_handle(cx).is_focused(window))
     }
 
-    pub(in crate::desktop) fn conversation_composing(&self, window: &Window, cx: &App) -> bool {
-        self.visible_tabs()
-            .flat_map(|key| [Some(key), self.side_of(key)])
-            .flatten()
-            .filter_map(|key| self.tabs.get(&key))
-            .any(|tab| {
-                (tab.input.focus_handle(cx).is_focused(window) && tab.input.read(cx).is_composing())
-                    || tab.conversation.queue.edit.as_ref().is_some_and(|edit| {
-                        edit.input.focus_handle(cx).is_focused(window)
-                            && edit.input.read(cx).is_composing()
-                    })
-            })
-    }
-
     pub(in crate::desktop) fn escape_queue_edit(
         &mut self,
         key: TabId,

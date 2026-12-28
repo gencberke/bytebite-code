@@ -163,7 +163,7 @@ enum Key {
     ChooseBranch,
     Escape,
     EscapeRepeat,
-    SearchPreedit,
+    Preedit,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -492,8 +492,7 @@ impl Plan {
                 Step::Wait { state, timeout_ms } => {
                     ensure!(!state.is_empty(), "empty wait");
                     loop {
-                        let actual =
-                            cx.update(|w, cx| desktop.read_with(cx, |d, cx| snapshot(d, w, cx)))??;
+                        let actual = cx.update(|w, cx| snapshot(desktop, w, cx))??;
                         if state.iter().all(|(key, val)| actual.get(key) == Some(val)) {
                             break;
                         }
@@ -855,12 +854,18 @@ impl Plan {
                             require_branch_search(desktop, w, cx)?;
                             "enter"
                         }
-                        Key::SearchPreedit => {
-                            let search = desktop
-                                .read_with(cx, |d, _| d.search.clone())?
-                                .context("expected open search")?;
-                            ensure!(search.read(cx).focused(w, cx), "expected focused search");
-                            search.update(cx, |s, cx| s.driver_preedit(w, cx));
+                        Key::Preedit => {
+                            use gpui::EntityInputHandler as _;
+                            use gpui_component::{WindowExt as _, input::AnyInputState};
+                            match w.focused_input(cx).context("no focused input")? {
+                                AnyInputState::Input(input) => input.update(cx, |s, cx| {
+                                    s.replace_and_mark_text_in_range(None, "に", Some(1..1), w, cx)
+                                }),
+                                AnyInputState::Textarea(input) => input.update(cx, |s, cx| {
+                                    s.replace_and_mark_text_in_range(None, "に", Some(1..1), w, cx)
+                                }),
+                                _ => anyhow::bail!("expected a text field"),
+                            }
                             return Ok(());
                         }
                         Key::Backspace => "backspace",
@@ -902,8 +907,7 @@ impl Plan {
                     w.dispatch_action(action, cx);
                 })?,
             }
-            let mut state =
-                cx.update(|window, cx| desktop.read_with(cx, |d, cx| snapshot(d, window, cx)))??;
+            let mut state = cx.update(|window, cx| snapshot(desktop, window, cx))??;
             if let Some(output) = painted_output {
                 state["painted_output"] = output;
             }
@@ -977,7 +981,12 @@ fn editor_focused(d: &Desktop, w: &Window, cx: &App) -> bool {
             .is_some_and(|t| t.input.focus_handle(cx).is_focused(w))
 }
 
-fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
+fn snapshot(desktop: &WeakEntity<Desktop>, w: &mut Window, cx: &mut App) -> Result<Value> {
+    let composing = super::chrome::composing(w, cx);
+    desktop.read_with(cx, |d, cx| inspect(d, w, cx, composing))
+}
+
+fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let tab = d.tabs.get(&d.active);
     let history = tab.and_then(|t| t.history.as_ref());
     let side = d.side_of(d.active).and_then(|key| d.tabs.get(&key));
@@ -1219,7 +1228,8 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
         "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),
         "panel":panel, "panel_kind":panel["kind"], "panel_loaded":panel["loaded"],
         "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
-        "search_composing":d.search.as_ref().is_some_and(|s|s.read(cx).composing(cx)),
+        "composing":composing,
+        "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),
         "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).focused(w,cx)),
         "inspector":d.show_inspector,"side_chat":d.side_shown(d.active),
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,

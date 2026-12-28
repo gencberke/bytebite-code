@@ -23,12 +23,19 @@ impl CopyIntent {
         self.0.strong_count() != 0
     }
 
-    pub fn write(self, text: String, cx: &mut App) -> bool {
+    pub fn write(self, text: String, cx: &mut App) -> Result<(), String> {
         if !self.is_current() {
-            return false;
+            return Err("Copy cancelled.".into());
+        }
+        // Match the beta's Windows and GTK text contract. Do not replace
+        // the previous clipboard with a prefix of a binary payload.
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        if text.as_bytes().contains(&0) {
+            cancel(cx);
+            return Err("Cannot copy text containing a null character.".into());
         }
         write(text, cx);
-        true
+        Ok(())
     }
 }
 
@@ -88,12 +95,27 @@ mod tests {
         let second = cx.update(CopyIntent::begin);
         assert!(!worker.is_current());
         assert!(second.is_current());
-        cx.update(|cx| first.write("first".into(), cx));
+        cx.update(|cx| first.write("first".into(), cx)).unwrap_err();
         assert!(cx.read_from_clipboard().is_none());
-        cx.update(|cx| second.write("second".into(), cx));
+        cx.update(|cx| second.write("second".into(), cx)).unwrap();
         assert_eq!(
             cx.read_from_clipboard().unwrap().text().as_deref(),
             Some("second")
+        );
+    }
+
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    #[gpui::test]
+    fn null_character_never_replaces_the_previous_text(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            write("previous".into(), cx);
+            CopyIntent::begin(cx)
+                .write("partial\0suffix".into(), cx)
+                .unwrap_err();
+        });
+        assert_eq!(
+            cx.read_from_clipboard().unwrap().text().as_deref(),
+            Some("previous")
         );
     }
 
@@ -105,9 +127,9 @@ mod tests {
                 if immediate {
                     write("short".into(), cx);
                 } else {
-                    CopyIntent::begin(cx).write("long".into(), cx);
+                    CopyIntent::begin(cx).write("long".into(), cx).unwrap();
                 }
-                first.write("late".into(), cx);
+                first.write("late".into(), cx).unwrap_err();
             });
             let expected = if immediate { "short" } else { "long" };
             assert_eq!(
@@ -151,7 +173,8 @@ mod tests {
             } else {
                 cx.dispatch_action(input::Copy);
             }
-            cx.update(|_, cx| pending.write("late".into(), cx));
+            cx.update(|_, cx| pending.write("late".into(), cx))
+                .unwrap_err();
             assert_eq!(
                 cx.cx.read_from_clipboard().unwrap().text().as_deref(),
                 Some("draft")
@@ -179,7 +202,8 @@ mod tests {
                 Some(key) => cx.simulate_keystrokes(key),
                 None => cx.update(|_, cx| cancel(cx)),
             }
-            cx.update(|_, cx| copy.write("late".into(), cx));
+            cx.update(|_, cx| copy.write("late".into(), cx))
+                .unwrap_err();
             assert!(cx.cx.read_from_clipboard().is_none(), "{key:?}");
         }
     }

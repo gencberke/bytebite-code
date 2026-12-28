@@ -23,6 +23,12 @@ pub(super) struct Pending {
     _job: sent::CopyJob,
 }
 
+impl Pending {
+    pub(super) fn is_current(&self) -> bool {
+        self.intent.is_current()
+    }
+}
+
 #[derive(Clone)]
 struct Source {
     key: TabId,
@@ -84,10 +90,13 @@ impl Source {
     }
 }
 
+fn check_size(prefix: &str, bytes: usize) -> Result<(), String> {
+    let extra = prefix.len() + usize::from(!prefix.is_empty() && bytes > 0);
+    History::check_clipboard_bytes(bytes.saturating_add(extra))
+}
+
 fn with_skills(prefix: &str, text: String) -> Result<String, String> {
-    History::check_clipboard_bytes(
-        prefix.len() + text.len() + usize::from(!prefix.is_empty() && !text.is_empty()),
-    )?;
+    check_size(prefix, text.len())?;
     Ok(if prefix.is_empty() {
         text
     } else if text.is_empty() {
@@ -107,10 +116,14 @@ impl Desktop {
         }
         crate::clipboard::cancel(cx);
         if interrupted {
-            self.notice
-                .get_or_insert_with(|| "Copy cancelled. Try again.".into());
-            cx.notify();
+            self.copy_cancelled(cx);
         }
+    }
+
+    pub(in crate::desktop) fn copy_cancelled(&mut self, cx: &mut Cx) {
+        self.notice
+            .get_or_insert_with(|| "Copy cancelled. Try again.".into());
+        cx.notify();
     }
 
     pub(super) fn message_copy(
@@ -166,10 +179,13 @@ impl Desktop {
             ("copy", faint(p), label.to_owned())
         };
         action(name.clone(), label, p, cx, move |this, w, cx| {
+            // Even a stale button is a newer request than a read still
+            // in flight in another pane. Never let that read win the race.
+            let intent = crate::clipboard::CopyIntent::begin(cx);
             let Some(value) = source.resolve(this, w, cx).cloned() else {
+                this.copy_cancelled(cx);
                 return;
             };
-            let intent = crate::clipboard::CopyIntent::begin(cx);
             let state = &mut this.tabs.get_mut(&key).unwrap().conversation;
             state.copying = None;
             state.copied = None;
@@ -184,7 +200,14 @@ impl Desktop {
                 );
                 return;
             }
+            if let Ok(bytes) = value.byte_length.parse()
+                && let Err(error) = check_size(&source.skills, bytes)
+            {
+                this.finish_message_copy(key, name, intent, Err(error), cx);
+                return;
+            }
             let Some(visible) = lease.clone().filter(|lease| lease.upgrade().is_some()) else {
+                this.copy_cancelled(cx);
                 return;
             };
             let ticket = intent.clone();
@@ -247,19 +270,13 @@ impl Desktop {
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
-        let result = match result {
-            Ok(text) => {
-                if !intent.write(text, cx) {
-                    return;
-                }
-                Ok(())
-            }
-            Err(error) if intent.is_current() => {
-                self.notice.get_or_insert_with(|| error.clone());
-                Err(error)
-            }
-            Err(_) => return,
-        };
+        if !intent.is_current() {
+            return;
+        }
+        let result = result.and_then(|text| intent.write(text, cx));
+        if let Err(error) = &result {
+            self.notice.get_or_insert_with(|| error.clone());
+        }
         let at = Instant::now();
         tab.conversation.copied = Some((name, at, result));
         cx.notify();

@@ -82,8 +82,12 @@ impl Desktop {
                         Delivery::Offline => {
                             this.online = false;
                             this.responses.cancel_question_advances();
+                            let mut interrupted = false;
                             for tab in this.tabs.values_mut() {
-                                tab.cancel_message_copies();
+                                interrupted |= tab.cancel_message_copies();
+                            }
+                            if interrupted {
+                                this.copy_cancelled(cx);
                             }
                             this.recovery.backoff.gap(Instant::now());
                             this.disconnect_import();
@@ -139,6 +143,7 @@ impl Desktop {
         // engine. Hold duplicate clicks until its normal deadline or rejection.
         if self.model.snapshot.epoch != model.snapshot.epoch {
             self.stops.clear();
+            self.search = None;
         }
         let reload_history = self.model.snapshot.epoch != model.snapshot.epoch
             || self.model.snapshot.sequence != model.snapshot.sequence;
