@@ -86,6 +86,8 @@ enum Step {
     },
     CheckDraft {
         text: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        queued_text: Option<String>,
         #[serde(default)]
         new_session: bool,
         #[serde(default)]
@@ -99,6 +101,7 @@ enum Step {
     SubscriptionGaps,
     ClickStop,
     ClickEditQueued,
+    ClickQueueEditor,
     ClickRemoveQueued,
     ClickQuestion {
         control: QuestionControl,
@@ -160,6 +163,7 @@ enum Key {
     ChooseBranch,
     Escape,
     EscapeRepeat,
+    SearchPreedit,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -534,6 +538,7 @@ impl Plan {
                 }
                 Step::CheckDraft {
                     text,
+                    queued_text,
                     new_session,
                     recalled_files,
                 } => loop {
@@ -541,6 +546,14 @@ impl Plan {
                         desktop.read_with(cx, |d, cx| -> Result<bool> {
                             let tab = d.tabs.get(&d.active).context("missing active tab")?;
                             ensure!(tab.session.is_none() == *new_session, "wrong draft target");
+                            if let Some(queued) = queued_text {
+                                let session = d.summary(d.active).context("missing queue owner")?;
+                                ensure!(
+                                    matches!(session.queue.entries.as_slice(), [entry]
+                                        if entry.delivery_turn_id.is_none() && &entry.text == queued),
+                                    "unexpected queued message"
+                                );
+                            }
                             let mut expected = super::Draft {
                                 text: text.clone(),
                                 ..Default::default()
@@ -578,6 +591,7 @@ impl Plan {
                 },
                 Step::ClickStop
                 | Step::ClickEditQueued
+                | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
                 | Step::ClickQuestion { .. }
                 | Step::ClickArchive { .. }
@@ -599,6 +613,7 @@ impl Plan {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
                             Step::ClickEditQueued => Control::EditQueued,
+                            Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
                             Step::ClickQuestion { control } => Control::Question(*control),
                             Step::ClickArchive { control } => Control::Archive(*control),
@@ -644,6 +659,7 @@ impl Plan {
                                         == (control == Control::Archive(ArchiveControl::Open))
                                     && !d.onboarding()
                                     && (d.search.is_none()
+                                        || control == Control::QueueEditor
                                         || control == Control::Output(OutputControl::ReplyCopy))
                                     && control.enabled(d, cx)
                             })?;
@@ -732,10 +748,9 @@ impl Plan {
                                 }
                                 InputTarget::Side => d.driver_side_editor(w, cx),
                                 InputTarget::Queue => d.queue_edit_focused(d.active, w, cx),
-                                InputTarget::Search => d
-                                    .search
-                                    .as_ref()
-                                    .is_some_and(|s| s.read(cx).driver_focused(w, cx)),
+                                InputTarget::Search => {
+                                    d.search.as_ref().is_some_and(|s| s.read(cx).focused(w, cx))
+                                }
                             })
                             .unwrap_or(false)
                     };
@@ -839,6 +854,14 @@ impl Plan {
                         Key::ChooseBranch => {
                             require_branch_search(desktop, w, cx)?;
                             "enter"
+                        }
+                        Key::SearchPreedit => {
+                            let search = desktop
+                                .read_with(cx, |d, _| d.search.clone())?
+                                .context("expected open search")?;
+                            ensure!(search.read(cx).focused(w, cx), "expected focused search");
+                            search.update(cx, |s, cx| s.driver_preedit(w, cx));
+                            return Ok(());
                         }
                         Key::Backspace => "backspace",
                         Key::Up => "up",
@@ -1101,6 +1124,10 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             ("editing_queue".into(), json!(d.editing_queue(d.active))),
             ("stop_armed".into(), json!(d.escape.is_some())),
             (
+                "queued_id".into(),
+                json!(d.summary(d.active).and_then(|s| s.queue.entries.first()).map(|m| &m.id)),
+            ),
+            (
                 "queued_bytes".into(),
                 json!(
                     d.summary(d.active)
@@ -1192,7 +1219,8 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
         "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),
         "panel":panel, "panel_kind":panel["kind"], "panel_loaded":panel["loaded"],
         "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
-        "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).driver_focused(w,cx)),
+        "search_composing":d.search.as_ref().is_some_and(|s|s.read(cx).composing(cx)),
+        "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).focused(w,cx)),
         "inspector":d.show_inspector,"side_chat":d.side_shown(d.active),
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
         "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
@@ -1356,6 +1384,7 @@ pub(super) enum Control {
     Archive(ArchiveControl),
     Stop,
     EditQueued,
+    QueueEditor,
     RemoveQueued,
     Retry,
     ExportCommand,
@@ -1429,6 +1458,9 @@ impl Control {
                     && tab
                         .active_turn()
                         .is_some_and(|turn| turn.status == super::TurnStatus::Working)
+            }
+            Self::QueueEditor => {
+                d.visible_find(cx) && d.editing_queue(d.active) && Self::EditQueued.enabled(d, cx)
             }
             Self::EditQueued | Self::RemoveQueued => {
                 d.popover.is_none()

@@ -46,6 +46,8 @@ const question = 'Acceptance flow'
 // A normal send settlement would consume this shared prefix.
 const unsent = question + ' keep this unsent note'
 const followUp = 'One more'
+const queueText = 'Remove this follow up'
+const savedQueueText = queueText + ' saved'
 
 function completedSession() {
   return [
@@ -720,6 +722,10 @@ export const journeys = {
       wait({ sessions: 1, status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true }),
       { op: 'action', action: 'find' },
       wait({ search: true, search_field: true, stop_armed: false }),
+      press('search_preedit'),
+      wait({ search_composing: true }),
+      press('escape_repeat'),
+      wait({ search: true, search_field: true, search_composing: false, status: 'working', stop_armed: false }),
       press('escape_repeat'),
       wait({ search: false, editor: true, stop_armed: false, status: 'working' }),
       press('escape'),
@@ -758,7 +764,7 @@ export const journeys = {
       wait({ stop_armed: true, status: 'working', draft_bytes: question.length }),
       ...Array.from(question, () => press('backspace')),
       wait({ stop_armed: false, status: 'working', draft_bytes: 0 }),
-      { op: 'text', text: 'Remove this follow up' },
+      { op: 'text', text: queueText },
       press('enter'),
       wait({ status: 'working', turns: 1, queued: 1, queue_waiting: true, draft_bytes: 0, fault: false }),
       capture,
@@ -766,15 +772,48 @@ export const journeys = {
       wait({ queue_editor: true, stop_armed: false }),
       { op: 'input', target: 'queue', text: ' discard' },
       press('escape_repeat'),
-      wait({ editing_queue: false, stop_armed: false, queued_bytes: 21, editor: true }),
+      wait({ editing_queue: false, stop_armed: false, queued_bytes: queueText.length, editor: true }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent, queued_text: queueText },
       press('escape'),
       wait({ stop_armed: true, status: 'working' }),
       { op: 'click_edit_queued' },
       wait({ queue_editor: true, stop_armed: false }),
-      { op: 'input', target: 'queue', text: ' saved', submit: true },
-      wait({ editing_queue: false, status: 'working', queued_bytes: 27, stop_armed: false }),
+      press('end'),
+      { op: 'input', target: 'queue', text: ' saved' },
+      { op: 'action', action: 'find' },
+      wait({ search: true, search_field: true, editing_queue: true, queue_editor: false }),
+      { op: 'click_queue_editor' },
+      wait({ search: true, search_field: false, editing_queue: true, queue_editor: true }),
+      press('escape_repeat'),
+      wait({
+        search: false,
+        editor: false,
+        editing_queue: true,
+        queue_editor: true,
+        stop_armed: false,
+        queued_bytes: queueText.length,
+        draft_bytes: unsent.length
+      }),
+      capture,
+      // Send only Enter to the still-focused queue field. No refocus or retyping.
+      { op: 'input', target: 'queue', text: '', submit: true },
+      wait({
+        editing_queue: false,
+        queue_editor: false,
+        status: 'working',
+        turns: 1,
+        queued: 1,
+        queued_bytes: savedQueueText.length,
+        queue_waiting: true,
+        stop_armed: false,
+        draft_bytes: unsent.length
+      }),
+      { op: 'check_draft', text: unsent, queued_text: savedQueueText },
+      capture,
       { op: 'click_remove_queued' },
       wait({ status: 'working', turns: 1, queued: 0, fault: false }),
+      { op: 'check_draft', text: unsent },
       capture,
       { op: 'click_stop' },
       wait({ status: 'interrupted', turns: 1, queued: 0, fault: false, can_go_back: true }),
@@ -792,6 +831,7 @@ export const journeys = {
         fault: false,
         can_go_forward: false
       }),
+      { op: 'check_draft', text: unsent },
       capture,
       // Switching tabs also visits a place, even when neither tab is replaced.
       click(530, 18),
@@ -1454,12 +1494,36 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.ok(edit >= 0 && cancel && !cancel.state.stop_armed, 'closing the queue editor armed Stop')
       assert.equal(starts[0].input.length, 1, 'unexpected provider input')
       assert.equal(params('turn/steer').length, 0, 'queued message steered the running turn')
+      assert.equal(params('thread/inject_items').length, 0, 'unexpected input while editing the queue')
       const frames = events.filter((e) => e.capture).map((e) => e.state)
-      assert.equal(frames.length, 6)
-      const [running, queued, removed, stopped, draft, returned] = frames
+      assert.equal(frames.length, 8)
+      const [running, queued, focused, saved, removed, stopped, draft, returned] = frames
       assert.ok(running.session_id && running.turn_id)
+      const clicks = events.filter((e) => e.op === 'click_queue_editor')
+      assert.equal(clicks.length, 1)
+      const click = events.indexOf(clicks[0])
+      assert.ok(events[click - 1].state.search_field && !events[click - 1].state.queue_editor)
+      const refocused = events[click + 1].state
+      assert.ok(refocused.search && !refocused.search_field && refocused.queue_editor)
+      assert.ok(queued.queued_id, 'missing queued message')
+      for (const frame of [focused, saved]) {
+        assert.equal(frame.queued_id, queued.queued_id, 'edit replaced the queued message')
+        assert.equal(frame.queued, 1)
+        assert.equal(frame.status, 'working')
+        assert.equal(frame.turns, 1)
+        assert.equal(frame.search, false)
+        assert.equal(frame.stop_armed, false)
+        assert.equal(frame.sending, false)
+      }
+      assert.ok(focused.editing_queue && focused.queue_editor && !focused.editor)
+      assert.equal(focused.queued_bytes, queueText.length)
+      assert.ok(!saved.editing_queue && !saved.queue_editor && saved.queue_waiting)
+      assert.equal(saved.queued_bytes, savedQueueText.length)
+      for (const frame of [focused, saved, removed, stopped, returned]) {
+        assert.equal(frame.draft_bytes, unsent.length, 'main draft changed during queue edit')
+      }
       assert.equal(draft.session, false, 'Back did not restore the new session draft')
-      for (const frame of [queued, removed, stopped, returned]) {
+      for (const frame of [queued, focused, saved, removed, stopped, returned]) {
         assert.equal(frame.session_id, running.session_id, 'session changed')
         assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
       }

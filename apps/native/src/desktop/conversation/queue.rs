@@ -810,6 +810,14 @@ impl Desktop {
             .child(
                 div()
                     .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+                    .map(|field| {
+                        #[cfg(feature = "driver")]
+                        let field = field.relative().child(acceptance::control_target(
+                            key,
+                            acceptance::Control::QueueEditor,
+                        ));
+                        field
+                    })
                     .child(
                         Textarea::new(&edit.input)
                             .aria_label("Edit queued message")

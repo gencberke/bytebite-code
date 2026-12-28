@@ -13,6 +13,7 @@ use navigation::{Pane, Placement, TabDrag};
 pub(super) enum EscapePress {
     Up,
     Down,
+    Preedit,
     Repeated,
 }
 
@@ -31,8 +32,20 @@ impl Desktop {
                 return;
             };
             if event.keystroke.key == "escape" {
-                desktop.update(cx, |this, _| {
+                desktop.update(cx, |this, cx| {
+                    // GPUI's input Escape action clears marked text and
+                    // propagates. Sample it before dispatch, while it exists.
                     this.escape_press = match this.escape_press {
+                        EscapePress::Up
+                            if this.conversation_composing(window, cx)
+                                || this.search.as_ref().is_some_and(|v| {
+                                    let search = v.read(cx);
+                                    search.focused(window, cx) && search.composing(cx)
+                                }) =>
+                        {
+                            this.disarm_stop(cx);
+                            EscapePress::Preedit
+                        }
                         EscapePress::Up => EscapePress::Down,
                         _ => EscapePress::Repeated,
                     };
@@ -1026,13 +1039,23 @@ impl Desktop {
         let key = event.keystroke.key.as_str();
         // Replayed downs can lack the repeat flag. Ignore them for Stop but
         // let the focused control (for example the terminal) handle them.
-        if key == "escape" && (event.is_held || matches!(self.escape_press, EscapePress::Repeated))
+        if key == "escape"
+            && (event.is_held
+                || matches!(
+                    self.escape_press,
+                    EscapePress::Preedit | EscapePress::Repeated
+                ))
         {
             return;
         }
         let armed = self.escape.take();
         if armed.is_some() {
             cx.notify();
+        }
+        // The prompt or dialog owns keys until it closes. In particular,
+        // Escape must not cancel an edit or arm Stop behind it.
+        if window.has_active_prompt() || window.has_active_dialog(cx) {
+            return;
         }
         if self.import_key(event, window, cx) || self.attachment_key(event, window, cx) {
             return;
@@ -1062,7 +1085,6 @@ impl Desktop {
         if key == "escape"
             && !event.keystroke.modifiers.modified()
             && self.visible_find(cx)
-            && !window.has_active_dialog(cx)
             && !self.suggestions.read(cx).is_open()
             && !self
                 .search
@@ -1070,7 +1092,7 @@ impl Desktop {
                 .is_some_and(|search| search.read(cx).composing(cx))
             && !self.conversation_composing(window, cx)
         {
-            self.close_surface(window, cx);
+            self.close_search(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -1212,7 +1234,8 @@ impl Desktop {
             return;
         }
         if self.search.is_some() {
-            self.search = None;
+            self.close_search(window, cx);
+            return;
         } else if self.library {
             self.close_section(Section::Extensions, window, cx);
             return;
@@ -1243,7 +1266,9 @@ fn frame_action<A: gpui::Action>(
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |this, action, window, cx| {
         this.disarm_stop(cx);
-        handle(this, action, window, cx);
+        if !window.has_active_prompt() && !window.has_active_dialog(cx) {
+            handle(this, action, window, cx);
+        }
     })
 }
 
@@ -1383,13 +1408,20 @@ impl Render for Desktop {
                 if s.visible_find(cx)
                     && !s.attachment_open()
                     && s.popover.is_none()
-                    && !w.has_active_dialog(cx)
                     && !s.conversation_composing(w, cx)
                     && let Some(search) = &s.search
                 {
                     search.update(cx, |search, cx| search.select_query(w, cx));
                 } else if s.ready_for_navigation(cx) {
                     s.show_search(true, w, cx);
+                }
+            }))
+            .capture_action(cx.listener(|this, _: &crate::search::Dismiss, _, cx| {
+                if matches!(
+                    this.escape_press,
+                    EscapePress::Preedit | EscapePress::Repeated
+                ) {
+                    cx.stop_propagation();
                 }
             }))
             .capture_key_down(cx.listener(Self::capture))

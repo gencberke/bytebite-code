@@ -3,6 +3,19 @@ use super::*;
 use crate::search::{PaletteAction, SearchContext};
 
 impl Desktop {
+    /// Find shares the workspace with editable fields. A click outside the
+    /// bar has already chosen where the next keystroke should go.
+    pub(in crate::desktop) fn close_search(&mut self, window: &mut Window, cx: &mut Cx) {
+        let Some(search) = self.search.take() else {
+            return;
+        };
+        let restore = !search.read(cx).is_find() || search.read(cx).focused(window, cx);
+        self.sync_surface(window, cx);
+        if restore {
+            self.focus_editor(window, cx);
+        }
+    }
+
     pub(in crate::desktop) fn show_search(
         &mut self,
         current: bool,
@@ -58,9 +71,7 @@ impl Desktop {
                     || epoch != this.model.snapshot.epoch
                     || selected != active
                 {
-                    this.search = None;
-                    this.sync_surface(window, cx);
-                    this.focus_editor(window, cx);
+                    this.close_search(window, cx);
                     return;
                 }
                 match event {

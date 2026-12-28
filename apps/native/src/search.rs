@@ -243,10 +243,17 @@ impl SearchView {
         view
     }
 
-    #[cfg(feature = "driver")]
-    pub fn driver_focused(&self, window: &Window, cx: &gpui::App) -> bool {
+    pub fn focused(&self, window: &Window, cx: &gpui::App) -> bool {
         use gpui::Focusable as _;
         self.input.focus_handle(cx).is_focused(window)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_preedit(&self, window: &mut Window, cx: &mut App) {
+        use gpui::EntityInputHandler as _;
+        self.input.update(cx, |state, cx| {
+            state.replace_and_mark_text_in_range(None, "に", Some(1..1), window, cx);
+        });
     }
 
     pub fn composing(&self, cx: &App) -> bool {
