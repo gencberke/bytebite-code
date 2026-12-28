@@ -1,6 +1,7 @@
 //! Save the exact operation before dispatch. A lost receipt never turns into
 //! an implicit replay and a late receipt may only change its originating tab.
 use super::*;
+use bytebite_code_engine::LocalTarget;
 pub(super) mod stop;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -238,7 +239,7 @@ impl Desktop {
         }
         let target = self.tabs[&key].key();
         let retry = if self.tabs[&key].uncertain {
-            match self.store.retry(LOCAL, &target, alternate) {
+            match self.store.retry_local(&target, alternate) {
                 Ok(retry) => retry,
                 Err(error) => {
                     self.tabs.get_mut(&key).unwrap().fault = Some(error);
@@ -249,7 +250,7 @@ impl Desktop {
         } else {
             None
         };
-        if self.submit_side(key, retry.as_ref(), cx) {
+        if self.submit_side(key, retry.as_ref().map(|o| &o.command), cx) {
             return;
         }
         if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
@@ -263,17 +264,34 @@ impl Desktop {
             Ok(original)
         } else {
             self.proposal(key, alternate).and_then(|command| {
-                if self.is_side(key) {
-                    self.store
-                        .prepare_side(&target, &self.tabs[&key].draft, command)
+                let tab = &self.tabs[&key];
+                let observed = if let Some(session) = tab.session.as_deref() {
+                    let row = self
+                        .model
+                        .session(session)
+                        .ok_or("This session is unavailable.")?;
+                    let control = tab
+                        .control()
+                        .filter(|c| c.epoch == self.model.snapshot.epoch && c.session_id == session)
+                        .ok_or("Check the latest turn before sending.")?;
+                    Some(
+                        LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
+                            .ok_or("The session changed. Review the latest turn before sending.")?,
+                    )
                 } else {
-                    self.store
-                        .prepare_action(LOCAL, &target, command, alternate)
-                }
+                    None
+                };
+                self.store.prepare_local(
+                    &target,
+                    command,
+                    alternate,
+                    self.is_side(key).then_some(&tab.draft),
+                    observed,
+                )
             })
         };
         match result {
-            Ok(command) => {
+            Ok(drafts::Outgoing { command, observed }) => {
                 let tab = &self.tabs[&key];
                 if let Some(session) = tab.session.as_deref()
                     && let Some(turn) = tab.active_turn()
@@ -286,7 +304,7 @@ impl Desktop {
                     return;
                 }
                 let token = command.id().to_owned();
-                if self.send(command, cx) {
+                if self.send_observed(command, observed, cx) {
                     let tab = self.tabs.get_mut(&key).unwrap();
                     tab.sending = Some(token);
                     tab.fault = None;

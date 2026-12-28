@@ -10,7 +10,7 @@ mod sources;
 
 use crate::{connection::Model, theme::Palette};
 use bytebite_code_contracts::{
-    Command, ExtensionChange, ExtensionEdit, ExtensionFile, ExtensionInventory, ExtensionKind,
+    ExtensionChange, ExtensionEdit, ExtensionFile, ExtensionInventory, ExtensionKind,
     ExtensionProposal, ExtensionWriter, LocalExtension, MarketPlugin, MarketProfile,
     MarketplaceRequest, PluginAction, PluginChange, PluginMarket, Project, ProposedChange,
     ProviderProfile, RegistrySearch, ServerAction, ServerSignIn, SessionSummary, SkillRepository,
@@ -98,12 +98,7 @@ pub struct Extensions {
 }
 
 impl Extensions {
-    pub fn new(
-        engine: Engine,
-        _dispatch: async_channel::Sender<Command>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut input =
             |label: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(label));
         let search = input("Search extensions");

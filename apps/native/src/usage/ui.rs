@@ -9,7 +9,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use async_channel::Sender;
+use crate::dispatch::Dispatch;
 use bytebite_code_contracts::{Command, ProviderUpdateState};
 use gpui::{
     AnyElement, App, ClickEvent, ClipboardItem, Div, ElementId, FontWeight, Hsla,
@@ -67,11 +67,11 @@ fn command_id(prefix: &str) -> String {
     format!("native-{prefix}-{millis}-{sequence}")
 }
 
-fn send_command(cx: &mut App, dispatch: &Sender<Command>, command: Command) {
+fn send_command(cx: &mut App, dispatch: &Dispatch, command: Command) {
     let dispatch = dispatch.clone();
     cx.background_executor()
         .spawn(async move {
-            let _ = dispatch.send(command).await;
+            dispatch.send_wait(command).await;
         })
         .detach();
 }
@@ -243,7 +243,7 @@ fn provider_heading(provider: &str, plan: Option<&str>, p: Palette, fill: bool) 
 pub(crate) fn usage_panel(
     model: &Model,
     p: Palette,
-    dispatch: &Sender<Command>,
+    dispatch: &Dispatch,
     cx: &mut App,
 ) -> AnyElement {
     let usage = limits::view(&model.snapshot, now_ms());
@@ -538,7 +538,7 @@ fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, _cx: &mut A
 pub(crate) fn updates_panel(
     model: &Model,
     p: Palette,
-    dispatch: &Sender<Command>,
+    dispatch: &Dispatch,
     _cx: &mut App,
 ) -> AnyElement {
     let view = updates::view(&model.snapshot);
@@ -969,7 +969,7 @@ fn installer_output(output: &str, p: Palette) -> Div {
 pub(crate) fn resources_panel(
     model: &Model,
     p: Palette,
-    dispatch: &Sender<Command>,
+    dispatch: &Dispatch,
     _cx: &mut App,
 ) -> AnyElement {
     let view = model.resources.as_deref().map(resources::view);

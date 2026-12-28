@@ -192,7 +192,6 @@ pub struct Desktop {
     model: Model,
     _connection: Connection,
     _receive: Task<()>,
-    commands: Sender<Command>,
     dispatch: bytebite_code_native::dispatch::Dispatch,
     awake: Awake,
     remote: Remote,
@@ -339,7 +338,6 @@ impl Desktop {
         let scene = cx.new(|cx| Scene::new(&host.directory, cx));
         let (dispatch, results) =
             bytebite_code_native::dispatch::Dispatch::start(host.engine.clone());
-        let commands = dispatch.ordinary.clone();
         let awake = Awake::new(&model.settings, &model.snapshot);
         cx.on_app_quit(|this, _| {
             this.flush_drafts();
@@ -366,16 +364,14 @@ impl Desktop {
         })
         .detach();
         let receive = Self::listen(events, window, cx);
-        let extensions =
-            cx.new(|cx| Extensions::new(host.engine.clone(), commands.clone(), window, cx));
+        let extensions = cx.new(|cx| Extensions::new(host.engine.clone(), window, cx));
         cx.subscribe_in(
             &extensions,
             window,
             |this, _, event: &ExtensionsEvent, window, cx| this.extension_event(event, window, cx),
         )
         .detach();
-        let suggestions =
-            cx.new(|cx| Commands::new(host.engine.clone(), commands.clone(), window, cx));
+        let suggestions = cx.new(|cx| Commands::new(host.engine.clone(), window, cx));
         cx.subscribe_in(
             &suggestions,
             window,
@@ -387,7 +383,7 @@ impl Desktop {
             Preferences::new(
                 &host,
                 remote.clone(),
-                commands.clone(),
+                dispatch.clone(),
                 scene.clone(),
                 window,
                 cx,
@@ -449,7 +445,6 @@ impl Desktop {
             model,
             _connection: connection,
             _receive: receive,
-            commands,
             dispatch,
             awake,
             remote,
@@ -1072,6 +1067,17 @@ impl Desktop {
     }
 
     fn send(&mut self, command: Command, cx: &mut Cx) -> bool {
+        let target = matches!(&command, Command::Interrupt { .. })
+            .then(|| bytebite_code_engine::LocalTarget::stop(&self.model.snapshot.epoch));
+        self.send_observed(command, target, cx)
+    }
+
+    fn send_observed(
+        &mut self,
+        command: Command,
+        target: Option<bytebite_code_engine::LocalTarget>,
+        cx: &mut Cx,
+    ) -> bool {
         if !matches!(
             &command,
             Command::SelectSession { .. } | Command::RestoreSession { .. }
@@ -1090,7 +1096,10 @@ impl Desktop {
             return false;
         }
         let token = command.id().to_owned();
-        if !self.online || self.closing() || !self.dispatch.send(command) {
+        // A broken event subscription must not strand a running provider.
+        // The in-process engine still validates the runtime and epoch.
+        let stop = target.is_some() && matches!(&command, Command::Interrupt { .. });
+        if (!self.online && !stop) || self.closing() || !self.dispatch.submit(command, target) {
             self.configuration.rejected(&token);
             self.notice = Some("The engine is busy or disconnected. Nothing was sent.".into());
             cx.notify();

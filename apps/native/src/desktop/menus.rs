@@ -155,7 +155,7 @@ impl Desktop {
                 } else {
                     (Anchor::TopRight, Anchor::BottomRight, -6.)
                 });
-                let content = usage::panel(kind, &self.model, p, self.commands.clone(), window, cx);
+                let content = usage::panel(kind, &self.model, p, self.dispatch.clone(), window, cx);
                 panel(p).p_0().w(px(width)).overflow_hidden().child(
                     column()
                         .id("status-scroll")

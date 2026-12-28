@@ -16,8 +16,7 @@ mod resources;
 mod ui;
 mod updates;
 
-use async_channel::Sender;
-use bytebite_code_contracts::Command;
+use crate::dispatch::Dispatch;
 use gpui::{AnyElement, App, Window};
 
 use crate::connection::Model;
@@ -35,7 +34,7 @@ pub fn panel(
     which: Panel,
     model: &Model,
     p: Palette,
-    dispatch: Sender<Command>,
+    dispatch: Dispatch,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {

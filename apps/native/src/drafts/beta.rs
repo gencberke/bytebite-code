@@ -95,6 +95,7 @@ impl Export {
             }
             attempts.push(Attempt {
                 command: pending.command,
+                observed: None,
                 sent: original,
                 alternate: pending.via_alternate,
             });

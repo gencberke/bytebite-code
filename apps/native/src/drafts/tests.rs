@@ -25,6 +25,58 @@ fn receipt(command: &Command, accepted: bool) -> CommandReceipt {
 }
 
 #[test]
+fn local_retry_preserves_its_observation_and_legacy_attempts_only_recover_receipts() {
+    let dir = tempdir().unwrap();
+    let key = session_key("one");
+    let summary = serde_json::from_value(json!({
+        "id":"one", "provider":"test", "providerInstance":"profile","workspace":"/test",
+        "title":"session", "latestTurnStatus":"working", "pendingRequests":0,
+        "latestModelSelection":{"provider":"test","model":"test"},
+        "createdAtMs":0, "lastActivityAtMs":0
+    }))
+    .unwrap();
+    let text = json!({"preview":"field","complete":true,"byteLength":"5","textRef":{"id":"m","revision":"1"}});
+    let turn = serde_json::from_value(json!({
+        "sessionId":"one","id":"running","position":1,"origin":"user","status":"working","startedAtMs":1,
+        "modelProvider":text,"modelId":text,"runtimeMode":text,"itemCount":0,
+        "requestCount":0,"noticeCount":0,"planCount":0,
+        "hasUnfinishedContent":false,"hasUnfinishedMessageContent":false
+    }))
+    .unwrap();
+    let observed = LocalTarget::message("original", &summary, Some(&turn)).unwrap();
+    let store = DraftStore::open(dir.path()).unwrap();
+    let op: Command = serde_json::from_value(json!({
+        "kind":"queueMessage","sessionId":"one","text":"next","commandId":"first",
+        "modelSelection":{"provider":"test","model":"test"}
+    }))
+    .unwrap();
+    store.save(LOCAL, &key, &draft("next")).unwrap();
+    assert!(
+        store
+            .prepare_local(&key, op.clone(), false, None, None)
+            .is_err()
+    );
+    store
+        .prepare_local(&key, op.clone(), false, None, Some(observed.clone()))
+        .unwrap();
+    drop(store);
+    let store = DraftStore::open(dir.path()).unwrap();
+    let saved = store.retry_local(&key, false).unwrap().unwrap();
+    assert_eq!(saved.command, op);
+    assert_eq!(saved.observed, Some(observed.clone()));
+    let now = LocalTarget::message("new", &summary, Some(&turn)).unwrap();
+    let repeated = store
+        .prepare_local(&key, send("second", "next"), false, None, Some(now))
+        .unwrap();
+    assert_eq!(repeated.command, op);
+    assert_eq!(repeated.observed, Some(observed));
+    store.settle(LOCAL, &key, &receipt(&op, false)).unwrap();
+    store.prepare(LOCAL, &key, send("old", "next")).unwrap();
+    let legacy = store.retry_local(&key, false).unwrap().unwrap();
+    assert_eq!(legacy.observed, Some(LocalTarget::receipt_only()));
+}
+
+#[test]
 fn only_an_unconfirmed_side_message_can_be_recovered_after_restart() {
     let dir = tempdir().unwrap();
     let key = session_key("one");

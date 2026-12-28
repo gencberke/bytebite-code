@@ -10,13 +10,13 @@ mod pairing;
 mod providers;
 mod work;
 
+use crate::dispatch::Dispatch;
 use crate::{
     connection::Model,
     remote::Remote,
     scene::Scene,
     theme::{Palette, appearance_from_settings},
 };
-use async_channel::Sender;
 use bytebite_code_contracts::{
     AppearancePreferences, Command, ProviderCheck, ProviderProfile, ProviderUpdates,
     ProviderUsageLimits, RemovedProvider, Setting, SettingsSnapshot,
@@ -109,7 +109,7 @@ const NAVIGATION: &[(&str, &[Page])] = &[
 pub struct Preferences {
     panel_width: f32,
     look: appearance::Look,
-    dispatch: Sender<Command>,
+    dispatch: Dispatch,
     scene: Entity<Scene>,
     focus: FocusHandle,
     palette: Palette,
@@ -144,7 +144,7 @@ impl Preferences {
     pub fn new(
         host: &crate::host::Host,
         remote: Remote,
-        dispatch: Sender<Command>,
+        dispatch: Dispatch,
         scene: Entity<Scene>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -333,14 +333,13 @@ impl Preferences {
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
         let tracked = self.track_change(&command);
-        self.notice = match self.dispatch.try_send(command) {
-            Ok(()) => None,
-            Err(_) => {
-                if let Some(token) = tracked {
-                    self.general_state.forget(&token);
-                }
-                Some("The application is busy. Your change was not sent. Try again.".into())
+        self.notice = if self.dispatch.send(command) {
+            None
+        } else {
+            if let Some(token) = tracked {
+                self.general_state.forget(&token);
             }
+            Some("The application is busy. Your change was not sent. Try again.".into())
         };
         cx.notify();
     }

@@ -2,7 +2,7 @@
 //! polling, or second source of provider/Turn state.
 use async_channel::{Receiver, Sender};
 use bytebite_code_contracts::*;
-use bytebite_code_engine::{Engine, Subscription};
+use bytebite_code_engine::{Engine, LocalTarget, Subscription};
 use std::time::Duration;
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
@@ -267,13 +267,17 @@ impl Model {
 
 /// Admission and completion are different. A join failure cannot establish
 /// rejection; the sender must keep its pending identity for reconciliation.
-pub async fn dispatch(engine: Engine, command: Command) -> Result<(CommandReceipt, u32), String> {
+pub(crate) async fn dispatch(
+    engine: Engine,
+    command: Command,
+    target: Option<LocalTarget>,
+) -> Result<(CommandReceipt, u32), String> {
     match command {
         Command::DeleteSession {
             command_id,
             session_id,
             remove_worktree,
-        } => Ok((
+        } if target.is_none() => Ok((
             engine
                 .dispatch_delete(command_id, session_id, remove_worktree)
                 .await,
@@ -289,7 +293,10 @@ pub async fn dispatch(engine: Engine, command: Command) -> Result<(CommandReceip
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
             );
-            let receipt = engine.dispatch(other);
+            let receipt = match target {
+                Some(target) => engine.dispatch_current(other, &target),
+                None => engine.dispatch(other),
+            };
             let through = if synchronize && receipt.accepted {
                 engine.event_sequence()?
             } else {

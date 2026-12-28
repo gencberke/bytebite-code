@@ -8,7 +8,7 @@ mod tests;
 
 use crate::{connection::Model, theme::Palette};
 use bytebite_code_contracts::{
-    Command, CommandCatalog, CommandCatalogState, ProviderCommand, SessionSummary, SkillSelection,
+    CommandCatalog, CommandCatalogState, ProviderCommand, SessionSummary, SkillSelection,
 };
 use bytebite_code_engine::Engine;
 use gpui::{
@@ -191,12 +191,7 @@ pub struct Commands {
 }
 
 impl Commands {
-    pub fn new(
-        engine: Engine,
-        _dispatch: async_channel::Sender<Command>,
-        _window: &mut Window,
-        _cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(engine: Engine, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
             engine,
             palette: Palette::new(false, false),

@@ -8,6 +8,7 @@ mod message;
 mod tests;
 
 use bytebite_code_contracts::{Command, CommandReceipt, SkillSelection};
+use bytebite_code_engine::LocalTarget;
 use message::Submission;
 pub use message::{Draft, ReviewComment};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
@@ -47,8 +48,29 @@ pub struct DraftStore {
 #[derive(Serialize, Deserialize)]
 struct Attempt {
     command: Command,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    observed: Option<LocalTarget>,
     sent: Draft,
     alternate: bool,
+}
+
+/// An explicit retry carries the original observation even after a restart.
+/// Older session deliveries may look up a receipt but cannot start new work.
+#[derive(Debug)]
+pub struct Outgoing {
+    pub command: Command,
+    pub observed: Option<LocalTarget>,
+}
+
+impl Attempt {
+    fn outgoing(self, session: bool) -> Outgoing {
+        Outgoing {
+            command: self.command,
+            observed: self
+                .observed
+                .or_else(|| session.then(LocalTarget::receipt_only)),
+        }
+    }
 }
 
 #[derive(Default)]
@@ -147,12 +169,29 @@ impl DraftStore {
         key: &str,
         alternate: bool,
     ) -> Result<Option<Command>, String> {
+        Ok(self
+            .retry_attempt(scope, key, alternate)?
+            .map(|a| a.command))
+    }
+
+    fn retry_attempt(
+        &self,
+        scope: &str,
+        key: &str,
+        alternate: bool,
+    ) -> Result<Option<Attempt>, String> {
         let Entry { draft, attempts } = self.entry(scope, key)?;
         Ok(attempts
-            .iter()
+            .into_iter()
             .rev()
-            .find(|attempt| attempt.alternate == alternate && draft.continues(&attempt.sent))
-            .map(|a| a.command.clone()))
+            .find(|attempt| attempt.alternate == alternate && draft.continues(&attempt.sent)))
+    }
+
+    pub fn retry_local(&self, key: &str, alternate: bool) -> Result<Option<Outgoing>, String> {
+        let session = target(key)?[0] == "session";
+        Ok(self
+            .retry_attempt(LOCAL, key, alternate)?
+            .map(|a| a.outgoing(session)))
     }
 
     /// All unresolved receipts, including ones whose draft has since changed.
@@ -178,7 +217,9 @@ impl DraftStore {
         command: Command,
         alternate: bool,
     ) -> Result<Command, String> {
-        self.prepare_current(scope, key, command, alternate, None)
+        Ok(self
+            .prepare_current(scope, key, command, alternate, None, None)?
+            .command)
     }
 
     // Side text lives in the window. Only an unresolved dispatch may survive
@@ -189,11 +230,23 @@ impl DraftStore {
         draft: &Draft,
         command: Command,
     ) -> Result<Command, String> {
-        if !matches!(&command, Command::SendMessage { session_id, .. } if session_key(session_id) == key)
-        {
-            return Err("Invalid side chat message.".into());
+        Ok(self
+            .prepare_current(LOCAL, key, command, false, Some(draft), None)?
+            .command)
+    }
+
+    pub fn prepare_local(
+        &self,
+        key: &str,
+        command: Command,
+        alternate: bool,
+        side: Option<&Draft>,
+        observed: Option<LocalTarget>,
+    ) -> Result<Outgoing, String> {
+        if (target(key)?[0] == "session") != observed.is_some() {
+            return Err("Check the current session before sending.".into());
         }
-        self.prepare_current(LOCAL, key, command, false, Some(draft))
+        self.prepare_current(LOCAL, key, command, alternate, side, observed)
     }
 
     fn prepare_current(
@@ -203,9 +256,14 @@ impl DraftStore {
         command: Command,
         alternate: bool,
         side: Option<&Draft>,
-    ) -> Result<Command, String> {
+        observed: Option<LocalTarget>,
+    ) -> Result<Outgoing, String> {
         let tx = self.transaction()?;
         if let Some(draft) = side {
+            if !matches!(&command, Command::SendMessage { session_id, .. } if session_key(session_id) == key)
+            {
+                return Err("Invalid side chat message.".into());
+            }
             if !self.pending(scope, key)?.is_empty() {
                 return Err("Check the original side message before sending again.".into());
             }
@@ -216,13 +274,14 @@ impl DraftStore {
             mut attempts,
         } = self.entry(scope, key)?;
         let proposed = Submission::inspect(key, &command)?;
-        for attempt in attempts.iter().rev() {
+        for index in (0..attempts.len()).rev() {
+            let attempt = &attempts[index];
             let previous = Submission::inspect(key, &attempt.command)?;
             if attempt.command.id() == command.id() {
                 if attempt.command != command {
                     return Err("A different message already uses this command ID.".into());
                 }
-                return Ok(command);
+                return Ok(attempts.remove(index).outgoing(observed.is_some()));
             }
             let same_action = if previous.mode == "steer" && proposed.mode == "steer" {
                 previous.turn == proposed.turn
@@ -232,7 +291,7 @@ impl DraftStore {
             };
             if (same_action || (!alternate && !attempt.alternate)) && draft.continues(&attempt.sent)
             {
-                return Ok(attempt.command.clone());
+                return Ok(attempts.remove(index).outgoing(observed.is_some()));
             }
             if !previous.files.is_empty()
                 && (scope != LOCAL || draft.attachment_ids == attempt.sent.attachment_ids)
@@ -258,13 +317,18 @@ impl DraftStore {
             Submission::inspect(key, &a.command).is_ok_and(|s| s.mode != proposed.mode)
         });
         attempts.push(Attempt {
-            command: command.clone(),
+            command,
+            observed,
             sent: draft,
             alternate,
         });
         self.save_attempts(scope, key, &attempts)?;
         tx.commit().map_err(error)?;
-        Ok(command)
+        let saved = attempts.pop().expect("the new attempt was just appended");
+        Ok(Outgoing {
+            command: saved.command,
+            observed: saved.observed,
+        })
     }
 
     /// The provider failed to bind the first fork turn after the engine had
