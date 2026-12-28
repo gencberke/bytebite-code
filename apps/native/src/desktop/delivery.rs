@@ -11,6 +11,30 @@ pub(super) enum Mode {
     Steer,
 }
 
+pub(super) fn follow_up(
+    command_id: String,
+    session_id: String,
+    text: String,
+    attachment_ids: Vec<String>,
+    skills: Option<Vec<bytebite_code_contracts::SkillSelection>>,
+) -> Command {
+    if attachment_ids.is_empty() && skills.is_none() {
+        Command::SendMessage {
+            command_id,
+            session_id,
+            text,
+        }
+    } else {
+        Command::SubmitAttachedMessage {
+            command_id,
+            target: AttachedMessageTarget::Session { session_id },
+            text,
+            attachment_ids,
+            skills,
+        }
+    }
+}
+
 impl Desktop {
     pub(super) fn schedule_save(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
         let timer = cx.spawn_in(window, async move |this, cx| {
@@ -167,14 +191,13 @@ impl Desktop {
                     }
                 }
                 Mode::Send => {
-                    if !attachments {
-                        return Ok(Command::SendMessage {
-                            command_id,
-                            session_id,
-                            text,
-                        });
-                    }
-                    AttachedMessageTarget::Session { session_id }
+                    return Ok(follow_up(
+                        command_id,
+                        session_id,
+                        text,
+                        attachment_ids,
+                        skills,
+                    ));
                 }
             }
         } else {
@@ -306,6 +329,7 @@ impl Desktop {
                 let token = command.id().to_owned();
                 if self.send_observed(command, observed, cx) {
                     let tab = self.tabs.get_mut(&key).unwrap();
+                    tab.supersede_retry();
                     tab.sending = Some(token);
                     tab.fault = None;
                     tab.list.scroll_to_end();
@@ -391,6 +415,15 @@ impl Desktop {
             cx.notify();
             return;
         };
+        if self
+            .tabs
+            .get_mut(&key)
+            .unwrap()
+            .retry_receipt(token, &result)
+        {
+            cx.notify();
+            return;
+        }
         if self.wait_for_fork(key, token, &result, window, cx) {
             return;
         }

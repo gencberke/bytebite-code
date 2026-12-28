@@ -10,6 +10,8 @@ const side = (text, submit = false) => ({ op: 'input', target: 'side', text, sub
 const close = click(1015, 18)
 const undo = click(1214, 80)
 const question = 'Acceptance flow'
+// A normal send settlement would consume this shared prefix.
+const unsent = question + ' keep this unsent note'
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
 
 function openSide(active) {
@@ -81,8 +83,55 @@ function importSession(settled) {
   }
 }
 
+function retryMessage(withFiles, text) {
+  const draft = { op: 'check_draft', text }
+  const failed = { sessions: 1, history: true, turns: 1, status: 'failed', runtime_present: false, draft_files: 0 }
+  return {
+    // This peer reports a final sandbox failure, with no limit, on the first
+    // attempt only. Its next ordinary turn waits for the continue marker.
+    retry: true,
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      ...(withFiles
+        ? [
+            { op: 'files', gesture: 'enter' },
+            wait({ file_drag: true }),
+            { op: 'files', gesture: 'drop' },
+            wait({ draft_files: 2, preparing_files: false, editor: true }),
+            { op: 'files', gesture: 'remove_sources' }
+          ]
+        : []),
+      { op: 'key', key: 'enter' },
+      wait({ ...failed, draft_bytes: 0, editor: true }),
+      ...(text ? [{ op: 'text', text }, wait({ draft_bytes: text.length })] : []),
+      draft,
+      // Revisit the failed conversation before granting another dispatch.
+      { op: 'action', action: 'new_tab' },
+      wait({ session: false, tabs: 2 }),
+      { op: 'action', action: 'previous_tab' },
+      wait({ ...failed, draft_bytes: text.length }),
+      draft,
+      capture,
+      { op: 'click_retry' },
+      wait({ sessions: 1, turns: 2, status: 'working', reply: true }),
+      draft,
+      capture,
+      { op: 'mark', name: 'release-retry' },
+      wait({ sessions: 1, turns: 2, status: 'completed', runtime_present: false, reply: true }),
+      draft,
+      capture
+    ]
+  }
+}
+
 export const journeys = {
   screens,
+  'main-retry': retryMessage(true, unsent),
+  'main-retry-text': retryMessage(false, unsent),
+  'main-retry-empty': retryMessage(false, ''),
   'import-session': importSession(true),
   'import-read-only': importSession(false),
   attachments: {
@@ -238,12 +287,54 @@ export const journeys = {
 
 // Provider traffic catches silent double submission, misplaced text and
 // interrupts delivered to the wrong conversation even when the UI looks right.
-export function checkDelivery(name, trace) {
+export function checkDelivery(name, trace, events, beforeRetry) {
   const calls = trace.filter((e) => e.direction === 'out').map((e) => e.message)
   const params = (method) => calls.filter((m) => m.method === method).map((m) => m.params)
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (journeys[name]?.retry) {
+    const attempts = (lines) =>
+      lines.flatMap(({ direction, message }) => {
+        if (direction === 'out' && ['turn/start', 'turn/steer', 'turn/interrupt'].includes(message.method)) {
+          return [message.method]
+        }
+        if (direction === 'in' && message.method === 'turn/completed') {
+          assert.equal(message.params.threadId, ids[0], 'terminal on a different thread')
+          return [message.params.turn.status]
+        }
+        return []
+      })
+    assert.deepEqual(attempts(beforeRetry), ['turn/start', 'failed'], 'unexpected work before Try again')
+    assert.deepEqual(attempts(trace), ['turn/start', 'failed', 'turn/start', 'completed'], 'wrong retry sequence')
+    assert.ok(ids[0] && ids[0] === ids[1], 'retry left the original provider conversation')
+    const [{ input, ...settings }, { input: retryInput, ...retrySettings }] = starts
+    assert.deepEqual(retrySettings, settings, 'retry changed the model, workspace or permissions')
+    assert.ok(settings.model && settings.cwd && settings.sandboxPolicy)
+    assert.equal(input[0].text, question)
+    assert.deepEqual(retryInput[0], input[0], 'wrong message retried')
+    assert.ok(!JSON.stringify(starts).includes(unsent), 'draft leaked to the provider')
+    const files = name === 'main-retry'
+    assert.equal(input.length, files ? 4 : 1)
+    assert.equal(retryInput.length, input.length, 'attachment lost or duplicated')
+    if (files) {
+      for (const blocks of [input, retryInput]) {
+        assert.match(blocks[1].text, /^\[Attached file "Notes\.txt" is saved at: .+\]$/)
+        assert.match(blocks[2].text, /^\[Attached image "Chart\.png" is saved at: .+\]$/)
+        assert.equal(blocks[3].type, 'image')
+        assert.match(blocks[3].url, /^data:image\/png;base64,.+/)
+      }
+      for (const i of [1, 2]) assert.notEqual(retryInput[i].text, input[i].text, 'saved handle was reused')
+      assert.deepEqual(retryInput[3], input[3], 'image content changed')
+    }
+    const [failed, working, completed] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(failed.session_id && failed.turn_id && working.turn_id)
+    assert.equal(working.session_id, failed.session_id)
+    assert.equal(completed.session_id, failed.session_id)
+    assert.notEqual(working.turn_id, failed.turn_id)
+    assert.equal(completed.turn_id, working.turn_id)
+    return starts.length
+  }
   if (name === 'import-session' || name === 'import-read-only') {
     assert.equal(starts.length, 0, 'import must never start a provider turn')
     assert.equal(interrupts.length, 0, 'import must not interrupt another conversation')

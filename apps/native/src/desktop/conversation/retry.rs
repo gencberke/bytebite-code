@@ -1,16 +1,17 @@
-//! A retry hands one verified historical message to the normal composer.
-//! It never replaces a draft, changes a queue, or dispatches during refresh.
+//! A manual retry owns its command and attachment copies for the life of
+//! this pane. It never submits, settles, or subtracts from the composer.
 use super::*;
 use bytebite_code_contracts::{
     MessageAttachment, ProviderUpdateState, RequestStatus, SessionControl, TurnOrigin,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_engine::{Engine, LocalTarget};
 use gpui_component::WindowExt;
 
 #[derive(Default)]
 pub(super) struct State {
     preparing: Option<String>,
-    dispatched: Option<String>,
+    accepted: Option<String>,
+    pending: Option<Box<Pending>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -18,7 +19,7 @@ struct Target {
     epoch: String,
     provider: String,
     workspace: String,
-    selection: ModelSelection,
+    observed: LocalTarget,
     modes: WorkModes,
     message: HistoryItem,
 }
@@ -27,7 +28,8 @@ impl Target {
     fn from_control(control: &SessionControl) -> Option<Self> {
         let turn = control.latest_turn.as_ref()?;
         let message = turn.user_message.as_ref()?;
-        let modes = turn.work_modes.as_ref()?;
+        let row = &control.summary;
+        let modes = row.next_work_modes.as_ref().or(turn.work_modes.as_ref())?;
         if turn.status != TurnStatus::Failed
             || turn.error.is_none()
             || turn.limit.is_some()
@@ -57,7 +59,7 @@ impl Target {
             epoch: control.epoch.clone(),
             provider: control.summary.provider_instance.clone(),
             workspace: control.summary.workspace.clone(),
-            selection: control.summary.latest_model_selection.clone(),
+            observed: LocalTarget::message(&control.epoch, row, Some(turn))?,
             modes: modes.clone(),
             message: message.clone(),
         };
@@ -79,15 +81,6 @@ impl Target {
             && row.pending_requests == 0
             && row.queue.entries.is_empty()
             && !row.queue.paused
-            && row.latest_model_selection == self.selection
-            && row
-                .next_model_selection
-                .as_ref()
-                .is_none_or(|s| s == &self.selection)
-            && row
-                .next_work_modes
-                .as_ref()
-                .is_none_or(|m| m == &self.modes)
     }
 
     fn prepare(&self, engine: Engine) -> Result<Prepared, String> {
@@ -126,7 +119,8 @@ impl Target {
     }
 }
 
-// Until adopted by the composer, each new handle belongs only to this read.
+// Only a committed send transfers these handles to a history item. The
+// engine's cleanup skips all handles already bound to messages or queues.
 struct Prepared {
     engine: Engine,
     session: String,
@@ -142,17 +136,107 @@ impl Drop for Prepared {
         let engine = self.engine.clone();
         let session = self.session.clone();
         let files = std::mem::take(&mut self.files);
+        let cleanup = move || {
+            for file in files {
+                let _ = engine.remove_draft_attachment(Some(&session), &file.id);
+            }
+        };
         if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn_blocking(move || {
-                for file in files {
-                    let _ = engine.remove_draft_attachment(Some(&session), &file.id);
-                }
-            });
+            runtime.spawn_blocking(cleanup);
+        } else {
+            cleanup();
         }
     }
 }
 
+// A lost reply never authorizes a fresh command. Only the same user action
+// in the same pane can submit this exact command again, with its old guard.
+struct Pending {
+    turn: String,
+    observed: LocalTarget,
+    command: Command,
+    copies: Prepared,
+}
+
+impl Pending {
+    fn new(target: Target, mut copies: Prepared) -> Self {
+        let skills = target.message.skills.filter(|skills| !skills.is_empty());
+        let command = delivery::follow_up(
+            id(),
+            copies.session.clone(),
+            std::mem::take(&mut copies.text),
+            copies.files.iter().map(|file| file.id.clone()).collect(),
+            skills,
+        );
+        Self {
+            turn: target.message.turn_id,
+            observed: target.observed,
+            command,
+            copies,
+        }
+    }
+}
+
+impl Tab {
+    // Normal Send or a new Try again supersedes a previous uncertain try.
+    // In-flight messages block both paths through tab.sending.
+    pub(in crate::desktop) fn supersede_retry(&mut self) {
+        self.conversation.retry.pending = None;
+        self.conversation.retry.preparing = None;
+    }
+
+    pub(in crate::desktop) fn retry_receipt(
+        &mut self,
+        token: &str,
+        result: &Result<CommandReceipt, String>,
+    ) -> bool {
+        let retry = &mut self.conversation.retry;
+        let Some(pending) = retry.pending.as_mut().filter(|p| p.command.id() == token) else {
+            return false;
+        };
+        self.sending = None;
+        let Some(receipt) = result.as_ref().ok().filter(|r| {
+            r.command_id == token
+                && r.session_id
+                    .as_ref()
+                    .is_none_or(|id| id == &pending.copies.session)
+                && (!r.accepted || r.session_id.is_some())
+        }) else {
+            self.fault = Some("Delivery unconfirmed. Try again repeats the same message.".into());
+            return true;
+        };
+        if receipt.accepted {
+            pending.copies.files.clear();
+            retry.accepted = Some(std::mem::take(&mut pending.turn));
+            self.fault = None;
+        } else {
+            self.fault = Some(
+                receipt
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "Your message was not accepted.".into()),
+            );
+        }
+        retry.pending = None;
+        true
+    }
+}
+
 impl Desktop {
+    fn dispatch_retry(&mut self, key: TabId, pending: Box<Pending>, repeating: bool, cx: &mut Cx) {
+        let sent = self.send_observed(pending.command.clone(), Some(pending.observed.clone()), cx);
+        let tab = self.tabs.get_mut(&key).unwrap();
+        if sent {
+            tab.sending = Some(pending.command.id().to_owned());
+            tab.fault = None;
+            tab.list.scroll_to_end();
+        }
+        if sent || repeating {
+            tab.conversation.retry.pending = Some(pending);
+        }
+        cx.notify();
+    }
+
     fn retry_target(&self, key: TabId, cx: &Cx) -> Option<Target> {
         let tab = self.tabs.get(&key)?;
         let row = self.summary(key)?;
@@ -176,9 +260,6 @@ impl Desktop {
             || tab.intake.busy()
             || tab.conversation.queue.busy()
             || tab.conversation.passage.is_some()
-            || tab.saving.is_some()
-            || tab.draft != Draft::default()
-            || !tab.input.read(cx).value().is_empty()
             || tab.input.read(cx).is_composing()
             || tab.media.read(cx).gallery_open()
             || self.configuration.blocked(Some(&row.id)).is_some()
@@ -189,11 +270,14 @@ impl Desktop {
         {
             return None;
         }
-        let target = Target::from_control(&tab.history.as_ref()?.control)?;
+        let control = &tab.history.as_ref()?.control;
+        let target = Target::from_control(control)?;
         (target.epoch == snapshot.epoch
             && target.matches(row)
+            && LocalTarget::message(&target.epoch, row, control.latest_turn.as_ref()).as_ref()
+                == Some(&target.observed)
             && self.work_modes(key).as_ref() == Some(&target.modes)
-            && tab.conversation.retry.dispatched.as_ref() != Some(&target.message.turn_id))
+            && tab.conversation.retry.accepted.as_ref() != Some(&target.message.turn_id))
         .then_some(target)
     }
 
@@ -223,16 +307,19 @@ impl Desktop {
             return None;
         }
         let generation = self.tabs[&key].generation;
-        Some(
-            button(
-                format!("retry-turn-{key}-{}", turn.id),
-                "Try again",
-                transcript(self.palette),
-                cx,
-                move |this, w, cx| this.retry_message(key, generation, &target, w, cx),
-            )
-            .self_start(),
+        let button = button(
+            format!("retry-turn-{key}-{}", turn.id),
+            "Try again",
+            transcript(self.palette),
+            cx,
+            move |this, w, cx| this.retry_message(key, generation, &target, w, cx),
         )
+        .self_start();
+        #[cfg(feature = "driver")]
+        let button = button
+            .relative()
+            .child(crate::desktop::acceptance::retry_target(key));
+        Some(button)
     }
 
     fn retry_message(
@@ -248,6 +335,22 @@ impl Desktop {
             || self.tabs[&key].generation != generation
             || self.tabs[&key].conversation.retry.preparing.is_some()
         {
+            return;
+        }
+        if self.tabs[&key].saving.is_some() && !self.persist(key) {
+            cx.notify();
+            return;
+        }
+        let previous = self
+            .tabs
+            .get_mut(&key)
+            .unwrap()
+            .conversation
+            .retry
+            .pending
+            .take();
+        if let Some(pending) = previous.filter(|p| p.turn == target.message.turn_id) {
+            self.dispatch_retry(key, pending, true, cx);
             return;
         }
         let token = id();
@@ -284,38 +387,14 @@ impl Desktop {
                 {
                     return;
                 }
-                let mut prepared = match result {
-                    Ok(prepared) => prepared,
-                    Err(error) => {
-                        this.tabs.get_mut(&key).unwrap().fault = Some(error);
-                        return;
-                    }
-                };
-                let tab = this.tabs.get_mut(&key).unwrap();
-                if !matches!(this.store.composer(LOCAL, &tab.key()),
-                    Ok((draft, false)) if draft == Draft::default())
-                {
-                    tab.fault = Some(
-                        "Check the saved draft and any pending delivery before trying again."
-                            .into(),
-                    );
-                    return;
-                }
-                tab.draft.text = std::mem::take(&mut prepared.text);
-                tab.draft.skills = target.message.skills.unwrap_or_default();
-                for file in prepared.files.drain(..) {
-                    tab.file_names.insert(file.id.clone(), file.name);
-                    tab.draft.attachment_ids.push(file.id);
-                }
-                tab.input.update(cx, |editor, cx| {
-                    editor.set_value(navigation::editor_text(&tab.draft.text), w, cx)
-                });
-                // The normal send owns persistence, command identity, and uncertain delivery.
-                this.submit(key, false, w, cx);
-                if let Some(tab) = this.tabs.get_mut(&key)
-                    && (tab.sending.is_some() || tab.uncertain)
-                {
-                    tab.conversation.retry.dispatched = Some(target.message.turn_id);
+                match result {
+                    Ok(prepared) => this.dispatch_retry(
+                        key,
+                        Box::new(Pending::new(target, prepared)),
+                        false,
+                        cx,
+                    ),
+                    Err(error) => this.tabs.get_mut(&key).unwrap().fault = Some(error),
                 }
             });
         })
@@ -349,6 +428,26 @@ mod tests {
                     "attachments":[{"id":"saved","name":"original","kind":"text","mimeType":"text/plain","sizeBytes":1}]}
             }
         })).unwrap()
+    }
+
+    #[::core::prelude::v1::test]
+    fn retry_uses_the_current_next_message_settings_and_refuses_a_late_change() {
+        let mut control = failed();
+        let original = Target::from_control(&control).unwrap();
+        control.summary.next_work_modes = Some(WorkModes {
+            runtime_mode: "full-access".into(),
+            ..original.modes.clone()
+        });
+        let mut next = control.summary.latest_model_selection.clone();
+        next.model = "another-model".into();
+        control.summary.next_model_selection = Some(next);
+        let reviewed = Target::from_control(&control).unwrap();
+        assert_eq!(reviewed.modes.runtime_mode, "full-access");
+        assert_ne!(reviewed.observed, original.observed);
+        control.summary.next_model_selection = None;
+        let changed = Target::from_control(&control).unwrap();
+        assert_ne!(reviewed.observed, changed.observed);
+        assert_eq!(reviewed.message, changed.message);
     }
 
     #[::core::prelude::v1::test]

@@ -79,7 +79,13 @@ Object.assign(env, {
   BYTEBITE_CODE_CODEX_EXECUTABLE: peer,
   BYTEBITE_CODE_CODEX_CONTROL_DIR: control,
   BYTEBITE_CODE_CODEX_TRACE_DIR: trace,
-  BYTEBITE_CODE_CODEX_SCENARIO: reply ? 'measure-reply' : journey.stream ? 'measure-stream' : 'streamed',
+  BYTEBITE_CODE_CODEX_SCENARIO: journey.retry
+    ? 'usage-limit-superseded'
+    : reply
+      ? 'measure-reply'
+      : journey.stream
+        ? 'measure-stream'
+        : 'streamed',
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
@@ -132,8 +138,24 @@ child.stderr.setEncoding('utf8').on('data', (chunk) => {
 })
 const soft = setTimeout(() => child.kill('SIGTERM'), 245000)
 const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
-const lines = async (file) => (await readFile(path(file), 'utf8')).trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
+const parseLines = (bytes) => bytes.toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
+const lines = async (file) => parseLines(await readFile(path(file)))
 try {
+  if (journey.retry) {
+    // Hold the second response until the working turn and the unsent draft
+    // have both been observed. The first failure needs no release.
+    while (child.exitCode === null && child.signalCode === null) {
+      const log = await readFile(path('evidence/events.jsonl'), 'utf8').catch((err) => {
+        if (err.code !== 'ENOENT') throw err
+        return ''
+      })
+      if (log.includes('"name":"release-retry"')) {
+        await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+        break
+      }
+      await delay(50)
+    }
+  }
   if (journey.unavailableMainHistory) {
     // Working can precede provider dispatch. With no transcript, use the
     // scripted peer's streaming acknowledgement to gate the real Stop click.
@@ -175,11 +197,19 @@ try {
       'unexpected web content in an ordinary flow'
     )
   }
-  const trace = await lines('trace/codex.jsonl').catch((err) => {
-    if (err.code === 'ENOENT' && name === 'custom') return []
+  const wire = await readFile(path('trace/codex.jsonl')).catch((err) => {
+    if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)
     throw err
   })
-  const providerDispatches = checkDelivery(name, trace)
+  let beforeRetry
+  if (journey.retry) {
+    const clicks = events.filter((e) => e.op === 'click_retry')
+    assert.equal(clicks.length, 1, 'expected one deliberate retry')
+    const offset = clicks[0].state.wire_bytes_before_retry
+    assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing retry boundary')
+    beforeRetry = parseLines(wire.subarray(0, offset))
+  }
+  const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
   console.log(
     JSON.stringify({
       result: 'passed',

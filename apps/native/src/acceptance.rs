@@ -79,7 +79,11 @@ enum Step {
     SampleHistory {
         settled: bool,
     },
+    CheckDraft {
+        text: String,
+    },
     ClickStop,
+    ClickRetry,
     Click {
         x: u16,
         y: u16,
@@ -256,6 +260,7 @@ impl Plan {
                 || matches!(
                     step,
                     Step::Wait { .. }
+                        | Step::CheckDraft { .. }
                         | Step::Capture
                         | Step::Click { .. }
                         | Step::Scroll { .. }
@@ -271,6 +276,7 @@ impl Plan {
                     .with_context(|| format!("before step {index}"))?;
             }
             let mut capture = None;
+            let mut retry_offset = None;
             match step {
                 Step::Mark { name } => ensure!(valid_marker(name), "invalid marker"),
                 Step::Sleep { ms } => {
@@ -343,7 +349,41 @@ impl Plan {
                         .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
                         .await?;
                 }
-                Step::ClickStop | Step::Click { .. } => {
+                Step::CheckDraft { text } => {
+                    let expected = super::Draft {
+                        text: text.clone(),
+                        ..Default::default()
+                    };
+                    loop {
+                        let saved = cx.update(|_, cx| -> Result<bool> {
+                            desktop.read_with(cx, |d, cx| -> Result<bool> {
+                                let tab = d.tabs.get(&d.active).context("missing active tab")?;
+                                ensure!(tab.session.is_some(), "expected a session draft");
+                                ensure!(tab.draft == expected, "composer draft changed");
+                                ensure!(
+                                    tab.input.read(cx).value().as_ref() == text.as_str(),
+                                    "editor content changed"
+                                );
+                                if tab.saving.is_some() || tab.sending.is_some() {
+                                    return Ok(false);
+                                }
+                                let (stored, pending) = d
+                                    .store
+                                    .composer(super::LOCAL, &tab.key())
+                                    .map_err(anyhow::Error::msg)?;
+                                ensure!(stored == expected, "saved draft changed");
+                                ensure!(!pending && !tab.uncertain, "delivery still unresolved");
+                                Ok(true)
+                            })?
+                        })??;
+                        if saved {
+                            break;
+                        }
+                        ensure!(Instant::now() < deadline, "draft did not settle");
+                        pause(cx).await;
+                    }
+                }
+                Step::ClickStop | Step::ClickRetry | Step::Click { .. } => {
                     let point = if let Step::Click { x, y } = step {
                         let point = gpui::point(px(*x as f32), px(*y as f32));
                         let viewport = cx.update(|w, _| w.viewport_size())?;
@@ -353,9 +393,15 @@ impl Plan {
                         );
                         point
                     } else {
+                        let control = if matches!(step, Step::ClickRetry) {
+                            Control::Retry
+                        } else {
+                            Control::Stop
+                        };
                         let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
                         cx.update(|window, cx| {
-                            cx.set_global(StopTarget {
+                            cx.set_global(ControlTarget {
+                                control,
                                 window: window.window_handle(),
                                 key,
                                 center: None,
@@ -364,24 +410,38 @@ impl Plan {
                         frame(cx, deadline, true).await?;
                         cx.update(|_, cx| -> Result<Point<Pixels>> {
                             let point = cx
-                                .remove_global::<StopTarget>()
+                                .remove_global::<ControlTarget>()
                                 .center
-                                .context("Stop was not painted")?;
+                                .with_context(|| format!("{control:?} was not painted"))?;
                             let enabled = desktop.read_with(cx, |d, _| {
                                 d.active == key
                                     && !d.settings
                                     && !d.onboarding()
                                     && d.search.is_none()
                                     && d.popover.is_none()
-                                    && d.tabs.get(&key).and_then(|t| t.active_turn()).is_some_and(
-                                        |turn| turn.status == super::TurnStatus::Working,
-                                    )
+                                    && d.tabs.get(&key).is_some_and(|tab| match control {
+                                        Control::Stop => tab.active_turn().is_some_and(|turn| {
+                                            turn.status == super::TurnStatus::Working
+                                        }),
+                                        Control::Retry => tab
+                                            .control()
+                                            .and_then(|c| c.latest_turn.as_ref())
+                                            .is_some_and(|turn| {
+                                                turn.status == super::TurnStatus::Failed
+                                            }),
+                                    })
                             })?;
-                            ensure!(enabled, "Stop unavailable");
+                            ensure!(enabled, "{control:?} unavailable");
                             Ok(point)
                         })??
                     };
                     cx.update(|w, cx| -> Result<()> {
+                        if matches!(step, Step::ClickRetry) {
+                            // Split the real append-only wire log at the user action.
+                            let root = self.directory.parent().context("missing driver root")?;
+                            retry_offset =
+                                Some(fs::metadata(root.join("trace/codex.jsonl"))?.len());
+                        }
                         w.dispatch_event(
                             PlatformInput::MouseMove(MouseMoveEvent {
                                 position: point,
@@ -575,8 +635,11 @@ impl Plan {
                     w.dispatch_action(action, cx);
                 })?,
             }
-            let state =
+            let mut state =
                 cx.update(|window, cx| desktop.read_with(cx, |d, cx| snapshot(d, window, cx)))??;
+            if let Some(offset) = retry_offset {
+                state["wire_bytes_before_retry"] = json!(offset);
+            }
             writeln!(
                 self.log,
                 "{}",
@@ -672,6 +735,11 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
+            ("session_id".into(), json!(turn.map(|t| &t.session_id))),
+            (
+                "runtime_present".into(),
+                json!(history.map(|h| h.control.runtime_present)),
+            ),
             (
                 "draft_files".into(),
                 json!(tab.map(|t| t.draft.attachment_ids.len())),
@@ -713,22 +781,40 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     state
 }
 
-// Measure only the real active Stop control during the requested frame.
+// Measure only the requested control in the active tab during this frame.
 // This absolute canvas has no hitbox, layout contribution or visible content.
-struct StopTarget {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Control {
+    Stop,
+    Retry,
+}
+
+struct ControlTarget {
+    control: Control,
     window: gpui::AnyWindowHandle,
     key: TabId,
     center: Option<Point<Pixels>>,
 }
-impl Global for StopTarget {}
+impl Global for ControlTarget {}
 
 pub(super) fn stop_target(key: TabId) -> impl IntoElement {
+    control_target(key, Control::Stop)
+}
+
+pub(super) fn retry_target(key: TabId) -> impl IntoElement {
+    control_target(key, Control::Retry)
+}
+
+fn control_target(key: TabId, control: Control) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |bounds, _, window, cx| {
-            if cx.has_global::<StopTarget>() {
-                let target = cx.global_mut::<StopTarget>();
-                if target.window == window.window_handle() && target.key == key {
+            if cx.has_global::<ControlTarget>() {
+                let target = cx.global_mut::<ControlTarget>();
+                if target.control == control
+                    && target.window == window.window_handle()
+                    && target.key == key
+                {
                     target.center = Some(bounds.center());
                 }
             }
