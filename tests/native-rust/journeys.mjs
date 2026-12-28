@@ -829,6 +829,8 @@ export const journeys = {
     steps: [
       ...openSide(true),
       side('Check side only', true),
+      // Working can precede dispatch. Exercise interruption of both live turns.
+      { op: 'await_signal', name: 'provider-streaming' },
       wait({ side_status: 'working', side_history: false, status: 'working', side_editor: true }),
       capture,
       close,

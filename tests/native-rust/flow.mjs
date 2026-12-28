@@ -187,7 +187,8 @@ try {
     await writeFile(join(control, 'read-available'), '', { flag: 'wx' })
   }
   // Working can precede provider dispatch. Gate Stop on the scripted peer.
-  if (journey.unavailableMainHistory && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"'))) {
+  const streams = journey.unavailableSideHistory ? 2 : journey.unavailableMainHistory ? 1 : 0
+  if (streams && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"', streams))) {
     await writeFile(join(control, 'provider-streaming'), '')
   }
   const [code, signal] = await exit

@@ -104,7 +104,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == offline-history || $journey == question-pair || $scenario == usage-limit-superseded ]]; then
+if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $journey == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -119,9 +119,11 @@ if [[ $journey == main-stop || $journey == offline-history || $journey == questi
       exit 1
     }
     case "$journey" in
-      main-stop)
-        # Working can precede provider dispatch. Wait for the peer to stream.
-        await_marker control/peer.jsonl '"stage":"streamed-more"'
+      main-stop|side-stop)
+        # Working can precede dispatch. Wait for each expected turn to stream.
+        streams=1
+        if [[ $journey == side-stop ]]; then streams=2; fi
+        await_marker control/peer.jsonl '"stage":"streamed-more"' "$streams"
         touch control/provider-streaming
         ;;
       offline-history)
@@ -152,7 +154,7 @@ tail -1 "$root/evidence/events.jsonl" | grep -q '"result":"passed"'
 if [[ $journey == draft-branch ]]; then
   [[ $(git -C "$root/workspace" branch --show-current) == main ]]
 fi
-if [[ $journey == main-stop ]]; then
+if [[ $journey == main-stop || $journey == side-stop ]]; then
   [[ -f control/provider-streaming ]]
 fi
 if [[ $journey == question-pair ]]; then
