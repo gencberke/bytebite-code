@@ -1218,7 +1218,10 @@ export const journeys = {
       wait({ online: false, session: true }),
       { op: 'release_dispatch' },
       wait({ online: true, sessions: 0, session: false, menu: null, editor: true, draft_bytes: 0 }),
-      // Verify the replacement editor after it mounts, before directing actions to it.
+      // The first key must reach the replacement editor without an extra paint.
+      { op: 'text', immediate: true, text: 'x' },
+      { op: 'check_draft', text: 'x', new_session: true },
+      press('backspace'),
       { op: 'check_draft', text: '', new_session: true },
       { op: 'action', action: 'settings' },
       wait({ settings_page: 'General' }),

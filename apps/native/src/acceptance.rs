@@ -45,6 +45,8 @@ enum Step {
         height: u16,
     },
     Text {
+        #[serde(default)]
+        immediate: bool,
         text: String,
     },
     BranchSearch {
@@ -341,7 +343,10 @@ impl Plan {
                         | Step::Capture
                         | Step::Click { .. }
                         | Step::Scroll { .. }
-                        | Step::Text { .. }
+                        | Step::Text {
+                            immediate: false,
+                            ..
+                        }
                         | Step::BranchSearch { .. }
                         | Step::Input { .. }
                         | Step::Files { .. }
@@ -807,7 +812,7 @@ impl Plan {
                     }
                     Ok(())
                 })??,
-                Step::Text { text } | Step::BranchSearch { text } => {
+                Step::Text { text, .. } | Step::BranchSearch { text } => {
                     ensure!(
                         !text.is_empty() && text.len() <= 1024 && !text.contains(char::is_control),
                         "expected short printable text"
