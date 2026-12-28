@@ -1,4 +1,4 @@
-//! Read only our mapped GPUI window on an explicitly selected private Xvfb.
+//! Focus and capture only our mapped GPUI window on a verified private Xvfb.
 //! No display discovery, second X connection, or desktop capture.
 use anyhow::{Context, Result, bail, ensure};
 use gpui::Window;
@@ -15,7 +15,7 @@ use std::{
 };
 use x11rb::{
     connection::Connection,
-    protocol::xproto::{ConnectionExt, ImageFormat, ImageOrder, MapState},
+    protocol::xproto::{ConnectionExt, ImageFormat, ImageOrder, InputFocus, MapState},
     xcb_ffi::XCBConnection,
 };
 
@@ -83,7 +83,10 @@ fn verify_server(connection: &XCBConnection) -> Result<libc::pid_t> {
     Ok(requested)
 }
 
-pub(super) fn capture(window: &Window) -> Result<(RgbaImage, Value)> {
+fn with_window<T>(
+    window: &Window,
+    run: impl FnOnce(&XCBConnection, u32, libc::pid_t) -> Result<T>,
+) -> Result<T> {
     let display = window
         .display_handle()
         .ok()
@@ -109,6 +112,41 @@ pub(super) fn capture(window: &Window) -> Result<(RgbaImage, Value)> {
             && setup.roots.iter().all(|screen| screen.root != xid),
         "not a GPUI client window"
     );
+    run(&connection, xid, pid)
+}
+
+// Xvfb has no window manager to grant GPUI's activation request. Use the
+// normal X focus event so editor focus and blur follow the production path.
+pub(super) fn focus(window: &Window) -> Result<()> {
+    with_window(window, |connection, xid, _| {
+        ensure!(
+            connection.get_window_attributes(xid)?.reply()?.map_state == MapState::VIEWABLE,
+            "test window is not mapped"
+        );
+        connection
+            .set_input_focus(InputFocus::PARENT, xid, x11rb::CURRENT_TIME)?
+            .check()?;
+        ensure!(
+            connection.get_input_focus()?.reply()?.focus == xid,
+            "Xvfb did not focus the test window"
+        );
+        Ok(())
+    })
+}
+
+pub(super) fn capture(window: &Window) -> Result<(RgbaImage, Value)> {
+    with_window(window, |connection, xid, pid| {
+        capture_frame(window, connection, xid, pid)
+    })
+}
+
+fn capture_frame(
+    window: &Window,
+    connection: &XCBConnection,
+    xid: u32,
+    pid: libc::pid_t,
+) -> Result<(RgbaImage, Value)> {
+    let setup = connection.setup();
     let tree = connection.query_tree(xid)?.reply()?;
     ensure!(
         tree.children.is_empty(),

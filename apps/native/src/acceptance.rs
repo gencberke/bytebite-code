@@ -313,6 +313,14 @@ impl Plan {
                     .await
                     .with_context(|| format!("before step {index}"))?;
             }
+            #[cfg(target_os = "linux")]
+            if index == 0 && env::var_os("BYTEBITE_CODE_DRIVER_XVFB_PID").is_some() {
+                cx.update(|w, _| x11::focus(w))??;
+                while !cx.update(|w, _| w.is_window_active())? {
+                    ensure!(Instant::now() < deadline, "GPUI did not receive Xvfb focus");
+                    frame(cx, deadline, true).await?;
+                }
+            }
             let mut capture = None;
             let mut retry_offset = None;
             match step {
