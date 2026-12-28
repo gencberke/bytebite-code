@@ -39,7 +39,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+  recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
     printf '%s' '{"reply":"Completed","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"

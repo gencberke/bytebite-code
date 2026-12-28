@@ -1,7 +1,7 @@
 use super::*;
 use bytebite_code_contracts::{HistoryTextRef, TurnOrigin};
 
-fn review_comments(text: &str) -> bool {
+pub(super) fn review_comments(text: &str) -> bool {
     text.split("\n\nReview comments\n\n")
         .skip(1)
         .chain(text.strip_prefix("Review comments\n\n"))

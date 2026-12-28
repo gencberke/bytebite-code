@@ -223,6 +223,20 @@ impl Desktop {
                 .pb(px(inset))
                 .min_h(px(40. + line))
                 .text_size(px(reading))
+                // GPUI routes Up as a movement action before raw key listeners.
+                .capture_action(cx.listener(
+                    move |this, _: &gpui_component::input::MoveUp, w, cx| {
+                        if this.suggestions.read(cx).is_open() {
+                            if key == this.active
+                                && this.suggestions.update(cx, |v, cx| v.key("up", w, cx))
+                            {
+                                cx.stop_propagation();
+                            }
+                        } else if this.recall_message(key, w, cx) {
+                            cx.stop_propagation();
+                        }
+                    },
+                ))
                 // The input already emitted PressEnter. Don't insert a second newline.
                 .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
                 .child(
@@ -553,6 +567,8 @@ impl Desktop {
             );
         } else if tab.intake.preparing() {
             outer = outer.child(caption("Preparing attachments…", p).px(px(8.)));
+        } else if tab.recalling() {
+            outer = outer.child(caption("Restoring message…", p).px(px(8.)));
         }
         if self.file_drag_over(key) {
             body = body.border_color(p.accent).child(

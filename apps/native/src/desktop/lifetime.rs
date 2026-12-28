@@ -171,6 +171,9 @@ impl Desktop {
             return;
         }
         self.responses.cancel_question_advances();
+        for tab in self.tabs.values_mut() {
+            tab.cancel_message_copies();
+        }
         self.end_import(window, cx);
         if hide {
             if !self.flush_drafts() {

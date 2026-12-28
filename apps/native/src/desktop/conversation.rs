@@ -11,10 +11,12 @@ mod line;
 pub(super) mod navigator;
 mod queue;
 pub(super) mod quote;
+mod recall;
 mod receipt;
 pub(super) mod restart;
 mod retry;
 mod selection;
+mod sent;
 mod stopped;
 mod work;
 use line::{faint, timestamp};
@@ -28,6 +30,7 @@ pub(super) struct ConversationState {
     live_turn: Option<String>,
     queue: queue::Tray,
     retry: retry::State,
+    recall: Option<recall::Copying>,
     copied: Option<(String, Instant)>,
 }
 

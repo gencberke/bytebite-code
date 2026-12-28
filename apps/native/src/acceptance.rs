@@ -86,7 +86,11 @@ enum Step {
         text: String,
         #[serde(default)]
         new_session: bool,
+        #[serde(default)]
+        recalled_files: bool,
     },
+    HoldMessageCopy,
+    ReleaseMessageCopy,
     HoldOrdinary,
     HoldControl,
     ReleaseDispatch,
@@ -273,6 +277,7 @@ impl Plan {
         })??;
         let mut files = files::Samples::default();
         let mut held = None;
+        let mut copy_permit = None;
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
             let deadline =
@@ -313,6 +318,14 @@ impl Plan {
                         desktop.read_with(cx, |d, _| d._connection.lose_events())
                     })??;
                     ensure!(injected, "could not interrupt subscription");
+                }
+                Step::HoldMessageCopy => {
+                    ensure!(copy_permit.is_none(), "message copy already held");
+                    copy_permit =
+                        Some(Desktop::hold_message_copy().context("message copy already running")?);
+                }
+                Step::ReleaseMessageCopy => {
+                    drop(copy_permit.take().context("no message copy held")?);
                 }
                 Step::HoldOrdinary | Step::HoldControl => {
                     ensure!(held.is_none(), "dispatch already held");
@@ -400,43 +413,50 @@ impl Plan {
                         .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
                         .await?;
                 }
-                Step::CheckDraft { text, new_session } => {
-                    let expected = super::Draft {
-                        text: text.clone(),
-                        ..Default::default()
-                    };
-                    loop {
-                        let saved = cx.update(|_, cx| -> Result<bool> {
-                            desktop.read_with(cx, |d, cx| -> Result<bool> {
-                                let tab = d.tabs.get(&d.active).context("missing active tab")?;
-                                ensure!(
-                                    tab.session.is_none() == *new_session,
-                                    "wrong draft target"
-                                );
-                                ensure!(tab.draft == expected, "composer draft changed");
-                                ensure!(
-                                    tab.input.read(cx).value().as_ref() == text.as_str(),
-                                    "editor content changed"
-                                );
-                                if tab.saving.pending() || tab.sending.is_some() {
-                                    return Ok(false);
-                                }
-                                let (stored, pending) = d
-                                    .store
-                                    .composer(super::LOCAL, &tab.key())
-                                    .map_err(anyhow::Error::msg)?;
-                                ensure!(stored == expected, "saved draft changed");
-                                ensure!(!pending && !tab.uncertain, "delivery still unresolved");
-                                Ok(true)
-                            })?
-                        })??;
-                        if saved {
-                            break;
-                        }
-                        ensure!(Instant::now() < deadline, "draft did not settle");
-                        pause(cx).await;
+                Step::CheckDraft {
+                    text,
+                    new_session,
+                    recalled_files,
+                } => loop {
+                    let saved = cx.update(|_, cx| -> Result<bool> {
+                        desktop.read_with(cx, |d, cx| -> Result<bool> {
+                            let tab = d.tabs.get(&d.active).context("missing active tab")?;
+                            ensure!(tab.session.is_none() == *new_session, "wrong draft target");
+                            let mut expected = super::Draft {
+                                text: text.clone(),
+                                ..Default::default()
+                            };
+                            if *recalled_files {
+                                expected
+                                    .attachment_ids
+                                    .clone_from(&tab.draft.attachment_ids);
+                            }
+                            ensure!(tab.draft == expected, "composer draft changed");
+                            ensure!(
+                                tab.input.read(cx).value().as_ref() == text.as_str(),
+                                "editor content changed"
+                            );
+                            if tab.saving.pending() || tab.sending.is_some() {
+                                return Ok(false);
+                            }
+                            let (stored, pending) = d
+                                .store
+                                .composer(super::LOCAL, &tab.key())
+                                .map_err(anyhow::Error::msg)?;
+                            ensure!(stored == expected, "saved draft changed");
+                            ensure!(!pending && !tab.uncertain, "delivery still unresolved");
+                            if *recalled_files {
+                                files::check_recall(d, tab)?;
+                            }
+                            Ok(true)
+                        })?
+                    })??;
+                    if saved {
+                        break;
                     }
-                }
+                    ensure!(Instant::now() < deadline, "draft did not settle");
+                    pause(cx).await;
+                },
                 Step::ClickStop
                 | Step::ClickEditQueued
                 | Step::ClickRemoveQueued
@@ -884,6 +904,14 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             (
                 "preparing_files".into(),
                 json!(tab.is_some_and(|t| t.intake.busy())),
+            ),
+            (
+                "recalling".into(),
+                json!(tab.is_some_and(|t| t.recalling())),
+            ),
+            (
+                "retry_preparing".into(),
+                json!(tab.is_some_and(|t| t.retry_preparing())),
             ),
             ("import".into(), json!(d.import_state())),
             (

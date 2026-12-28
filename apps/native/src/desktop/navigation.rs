@@ -90,6 +90,12 @@ impl Desktop {
                 if this.tabs.get(&key).is_none_or(|tab| tab.archive.is_some()) {
                     return;
                 }
+                if matches!(event, InputEvent::Blur | InputEvent::Change)
+                    && this.tabs[&key].recalling()
+                {
+                    this.tabs.get_mut(&key).unwrap().cancel_recall();
+                    cx.notify();
+                }
                 match event {
                     InputEvent::Change => {
                         let value = input.read(cx).value().to_string();
@@ -388,6 +394,9 @@ impl Desktop {
         self.pages
             .retain_tabs(&self.visible_tabs().collect::<Vec<_>>());
         if self.active != key {
+            if let Some(tab) = self.tabs.get_mut(&self.active) {
+                tab.cancel_message_copies();
+            }
             self.clear_selection_bar(self.active, cx);
             self.branches.navigated();
             let returning = self.active != 0;

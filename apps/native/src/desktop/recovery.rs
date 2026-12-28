@@ -82,6 +82,9 @@ impl Desktop {
                         Delivery::Offline => {
                             this.online = false;
                             this.responses.cancel_question_advances();
+                            for tab in this.tabs.values_mut() {
+                                tab.cancel_message_copies();
+                            }
                             this.recovery.backoff.gap(Instant::now());
                             this.disconnect_import();
                             this.sync_usage_watch(cx);

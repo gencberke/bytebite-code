@@ -8,6 +8,7 @@ use pending::{Journal, Launch, STORAGE};
 mod binding;
 mod close;
 mod control;
+pub(super) use control::matches_control;
 mod inherited;
 mod pending;
 mod side;

@@ -149,11 +149,25 @@ function retryMessage(withFiles, text) {
       wait({ ...failed, draft_bytes: 0, editor: true }),
       ...(text ? [{ op: 'text', text }, wait({ draft_bytes: text.length })] : []),
       draft,
+      // With an empty draft, Up normally restores this text immediately.
+      // A pending retry must exclude recall and be cancelled on departure.
+      ...(!text
+        ? [
+            { op: 'hold_message_copy' },
+            { op: 'click_retry' },
+            wait({ retry_preparing: true }),
+            click(605, 753),
+            wait({ retry_preparing: true, editor: true }),
+            press('up'),
+            draft
+          ]
+        : []),
       // Revisit the failed conversation before granting another dispatch.
       { op: 'action', action: 'new_tab' },
       wait({ session: false, tabs: 2 }),
       { op: 'action', action: 'previous_tab' },
-      wait({ ...failed, draft_bytes: text.length }),
+      wait({ ...failed, draft_bytes: text.length, retry_preparing: false }),
+      ...(!text ? [{ op: 'release_message_copy' }] : []),
       draft,
       capture,
       { op: 'click_retry' },
@@ -246,6 +260,72 @@ export const journeys = {
   'main-retry': retryMessage(true, unsent),
   'main-retry-text': retryMessage(false, unsent),
   'main-retry-empty': retryMessage(false, ''),
+  'recall-text': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      wait({ editor: true }),
+      press('up'),
+      wait({ draft_bytes: question.length, draft_files: 0, recalling: false }),
+      { op: 'check_draft', text: question },
+      capture
+    ]
+  },
+  'recall-message': {
+    reply: 'Completed',
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      { op: 'files', gesture: 'drop' },
+      wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
+      { op: 'files', gesture: 'remove_sources' },
+      press('enter'),
+      wait({ sessions: 1, turns: 1, status: 'completed', runtime_present: false, editor: true, draft_files: 0 }),
+      { op: 'check_draft', text: '' },
+      capture,
+      // Up in a written draft can move the caret. Return to the end to clear it.
+      { op: 'text', text: 'x' },
+      press('up'),
+      { op: 'check_draft', text: 'x' },
+      press('right'),
+      press('backspace'),
+      { op: 'check_draft', text: '' },
+      // Stall the copy before I/O. Clearing a typed character or returning to
+      // the same editor must not resurrect a cancelled request.
+      { op: 'hold_message_copy' },
+      press('up'),
+      wait({ recalling: true, draft_bytes: 0 }),
+      capture,
+      { op: 'text', text: 'x' },
+      wait({ recalling: false, draft_bytes: 1 }),
+      press('backspace'),
+      { op: 'check_draft', text: '' },
+      press('up'),
+      wait({ recalling: true }),
+      { op: 'action', action: 'new_tab' },
+      wait({ tabs: 2, session: false }),
+      { op: 'action', action: 'previous_tab' },
+      wait({ session: true, editor: true, recalling: false }),
+      { op: 'release_message_copy' },
+      { op: 'check_draft', text: '' },
+      press('up'),
+      wait({ draft_bytes: question.length, draft_files: 2, editor: true, fault: false }),
+      { op: 'check_draft', text: question, recalled_files: true },
+      capture,
+      // The caret should be ready to append. Files alone still count as a draft.
+      { op: 'text', text: '!' },
+      { op: 'check_draft', text: question + '!', recalled_files: true },
+      ...Array.from(question + '!', () => press('backspace')),
+      { op: 'check_draft', text: '', recalled_files: true },
+      press('up'),
+      capture,
+      { op: 'check_draft', text: '', recalled_files: true }
+    ]
+  },
   'launch-menus': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0, permission: 'manual' }),
@@ -843,14 +923,34 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         ['terminal', 'completed']
       ])
     }
-    if (name === 'attachments') {
+    if (name === 'attachments' || name === 'recall-message') {
       const [, note, chart, image, paste] = starts[0].input
-      assert.equal(starts[0].input.length, 5, 'unexpected or duplicated attachment')
+      assert.equal(starts[0].input.length, name === 'attachments' ? 5 : 4, 'unexpected or duplicated attachment')
       assert.match(note.text, /"Notes\.txt"/)
       assert.match(chart.text, /"Chart\.png"/)
       assert.equal(image.type, 'image')
       assert.match(image.url, /^data:image\/png;base64,/)
-      assert.match(paste.text, /"pasted-text\.txt"/)
+      if (name === 'attachments') assert.match(paste.text, /"pasted-text\.txt"/)
+    }
+    if (name === 'recall-message' || name === 'recall-text') {
+      assert.equal(params('turn/steer').length, 0, 'recalling a message must not steer')
+      const settled = events.findIndex((e) => e.capture)
+      assert.ok(settled >= 0, 'missing original turn')
+      const { session_id, turn_id } = events[settled].state
+      assert.ok(session_id && turn_id)
+      for (const { state } of events.slice(settled)) {
+        if (!state.session) {
+          assert.equal(state.tabs, 2)
+          assert.equal(state.sessions, 1)
+          assert.equal(state.draft_bytes, 0)
+          continue
+        }
+        assert.equal(state.session_id, session_id, 'recall changed the session')
+        assert.equal(state.turn_id, turn_id, 'recall changed the turn')
+        assert.equal(state.status, 'completed')
+        assert.equal(state.sending, false, 'recall sent a message')
+        assert.equal(state.queued, 0, 'recall queued a message')
+      }
     }
     if (hasSide) {
       const request = starts[1].input.at(-1).text

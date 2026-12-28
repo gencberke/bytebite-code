@@ -249,7 +249,17 @@ impl History {
         session_id: &str,
         value: &HistoryTextValue,
     ) -> Result<HistoryTextValue, String> {
-        read(engine, epoch, session_id, value, || false).map_err(|e| e.message)
+        Self::expand_cancellable(engine, epoch, session_id, value, || false)
+    }
+
+    pub fn expand_cancellable(
+        engine: &Engine,
+        epoch: &str,
+        session_id: &str,
+        value: &HistoryTextValue,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<HistoryTextValue, String> {
+        read(engine, epoch, session_id, value, cancelled).map_err(|e| e.message)
     }
 
     /// Accept a completed read only while the exact field revision is mounted.

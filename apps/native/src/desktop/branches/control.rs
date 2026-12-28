@@ -16,7 +16,7 @@ fn matches_turn(turn: &TurnOverview, row: &SessionSummary) -> bool {
             .is_none_or(|id| id == turn.id)
 }
 
-fn matches_control(
+pub(in crate::desktop) fn matches_control(
     control: &SessionControl,
     row: &SessionSummary,
     epoch: &str,

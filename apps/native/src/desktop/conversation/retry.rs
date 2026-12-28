@@ -1,17 +1,24 @@
 //! A manual retry owns its command and attachment copies for the life of
 //! this pane. It never submits, settles, or subtracts from the composer.
 use super::*;
-use bytebite_code_contracts::{
-    MessageAttachment, ProviderUpdateState, RequestStatus, SessionControl, TurnOrigin,
-};
+use bytebite_code_contracts::{ProviderUpdateState, RequestStatus, SessionControl};
 use bytebite_code_engine::{Engine, LocalTarget};
 use gpui_component::WindowExt;
+use sent::Prepared;
 
 #[derive(Default)]
 pub(super) struct State {
-    preparing: Option<String>,
+    pub(super) preparing: Option<sent::CopyJob>,
     accepted: Option<String>,
     pending: Option<Box<Pending>>,
+}
+
+impl State {
+    pub(super) fn blocks_recall(&self, turn: &str) -> bool {
+        self.preparing.is_some()
+            || self.pending.as_ref().is_some_and(|p| p.turn == turn)
+            || self.accepted.as_deref() == Some(turn)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -27,25 +34,15 @@ struct Target {
 impl Target {
     fn from_control(control: &SessionControl) -> Option<Self> {
         let turn = control.latest_turn.as_ref()?;
-        let message = turn.user_message.as_ref()?;
+        let message = sent::original(control)?;
         let row = &control.summary;
         let modes = row.next_work_modes.as_ref().or(turn.work_modes.as_ref())?;
         if turn.status != TurnStatus::Failed
             || turn.error.is_none()
             || turn.limit.is_some()
-            || turn.origin != TurnOrigin::User
             || turn.compaction.is_some()
             || control.runtime_present
             || turn.text_only_retry == Some(false)
-            || turn.session_id != control.session_id
-            || message.session_id != turn.session_id
-            || message.turn_id != turn.id
-            || message.kind != ItemKind::UserMessage
-            || !message.completed
-            || message.sender_session_id.is_some()
-            || message.child_request.is_some()
-            || message.child_item_id.is_some()
-            || message.attachments.as_ref().is_some_and(|a| a.len() > 100)
             || control
                 .pending_requests
                 .iter()
@@ -83,69 +80,20 @@ impl Target {
             && !row.queue.paused
     }
 
-    fn prepare(&self, engine: Engine) -> Result<Prepared, String> {
-        let message = &self.message;
-        let text = if message.text.complete {
-            message.text.clone()
-        } else {
-            History::expand(&engine, &self.epoch, &message.session_id, &message.text)?
-        };
-        if !text.complete || text.preview.len().to_string() != text.byte_length {
-            return Err("The original message could not be read in full.".into());
-        }
-        let mut prepared = Prepared {
-            engine,
-            session: message.session_id.clone(),
-            text: text.preview,
-            files: vec![],
-        };
-        for file in message.attachments.iter().flatten() {
-            let copy = prepared.engine.prepare_saved_attachment(
-                &message.session_id,
-                &message.id,
-                &file.id,
-            )?;
-            prepared.files.push(copy);
+    fn prepare(&self, engine: Engine, cancelled: &dyn Fn() -> bool) -> Result<Prepared, String> {
+        let prepared =
+            Prepared::copy_message(engine.clone(), &self.epoch, &self.message, cancelled)?;
+        if cancelled() {
+            return Err("Message copy cancelled.".into());
         }
         // A new Turn, mode or queue can arrive while attachment copies are made.
-        let current = prepared
-            .engine
-            .read_session_control(&message.session_id)
+        let current = engine
+            .read_session_control(&self.message.session_id)
             .map_err(|e| e.message)?;
         if Self::from_control(&current).as_ref() != Some(self) {
             return Err("This session changed. Review the latest turn before sending.".into());
         }
         Ok(prepared)
-    }
-}
-
-// Only a committed send transfers these handles to a history item. The
-// engine's cleanup skips all handles already bound to messages or queues.
-struct Prepared {
-    engine: Engine,
-    session: String,
-    text: String,
-    files: Vec<MessageAttachment>,
-}
-
-impl Drop for Prepared {
-    fn drop(&mut self) {
-        if self.files.is_empty() {
-            return;
-        }
-        let engine = self.engine.clone();
-        let session = self.session.clone();
-        let files = std::mem::take(&mut self.files);
-        let cleanup = move || {
-            for file in files {
-                let _ = engine.remove_draft_attachment(Some(&session), &file.id);
-            }
-        };
-        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
-            runtime.spawn_blocking(cleanup);
-        } else {
-            cleanup();
-        }
     }
 }
 
@@ -178,6 +126,11 @@ impl Pending {
 }
 
 impl Tab {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn retry_preparing(&self) -> bool {
+        self.conversation.retry.preparing.is_some()
+    }
+
     // Normal Send or a new Try again supersedes a previous uncertain try.
     // In-flight messages block both paths through tab.sending.
     pub(in crate::desktop) fn supersede_retry(&mut self) {
@@ -256,6 +209,7 @@ impl Desktop {
             || tab.opening.is_some()
             || tab.sending.is_some()
             || tab.uncertain
+            || tab.recalling()
             || tab.pending_branch.is_some()
             || tab.intake.busy()
             || tab.conversation.queue.busy()
@@ -353,36 +307,21 @@ impl Desktop {
             self.dispatch_retry(key, pending, true, cx);
             return;
         }
-        let token = id();
-        self.tabs
-            .get_mut(&key)
-            .unwrap()
-            .conversation
-            .retry
-            .preparing = Some(token.clone());
         let engine = self.host.engine.clone();
-        let target = target.clone();
-        let job = tokio::task::spawn_blocking({
-            let source = target.clone();
-            move || source.prepare(engine)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = job
-                .await
-                .map_err(|_| "Could not prepare the message.".to_string())
-                .and_then(|value| value);
-            let _ = this.update_in(cx, |this, w, cx| {
-                let Some(tab) = this
-                    .tabs
-                    .get_mut(&key)
-                    .filter(|tab| tab.conversation.retry.preparing.as_ref() == Some(&token))
-                else {
+        let target = Arc::new(target.clone());
+        let source = target.clone();
+        let job = sent::CopyJob::start(
+            window,
+            cx,
+            move |cancelled| source.prepare(engine, cancelled),
+            move |this, result, w, cx| {
+                let Some(tab) = this.tabs.get_mut(&key) else {
                     return;
                 };
                 tab.conversation.retry.preparing = None;
                 cx.notify();
                 if tab.generation != generation
-                    || this.retry_target(key, cx).as_ref() != Some(&target)
+                    || this.retry_target(key, cx).as_ref() != Some(target.as_ref())
                     || w.has_active_dialog(cx)
                 {
                     return;
@@ -390,15 +329,20 @@ impl Desktop {
                 match result {
                     Ok(prepared) => this.dispatch_retry(
                         key,
-                        Box::new(Pending::new(target, prepared)),
+                        Box::new(Pending::new(Arc::unwrap_or_clone(target), prepared)),
                         false,
                         cx,
                     ),
                     Err(error) => this.tabs.get_mut(&key).unwrap().fault = Some(error),
                 }
-            });
-        })
-        .detach();
+            },
+        );
+        self.tabs
+            .get_mut(&key)
+            .unwrap()
+            .conversation
+            .retry
+            .preparing = Some(job);
         cx.notify();
     }
 }

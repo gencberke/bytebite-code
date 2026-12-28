@@ -62,6 +62,43 @@ impl Samples {
     }
 }
 
+/// Compare the two small samples after their source directory was removed.
+/// The original message must still own its files and the draft must own copies.
+pub(super) fn check_recall(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
+    let original = tab
+        .control()
+        .and_then(|c| c.latest_turn.as_ref())
+        .and_then(|t| t.user_message.as_ref())
+        .context("missing sent message")?;
+    let files = original
+        .attachments
+        .as_deref()
+        .context("missing sent files")?;
+    let copies = &tab.draft.attachment_ids;
+    ensure!(
+        files.len() == 2 && copies.len() == files.len() && copies[0] != copies[1],
+        "unexpected recalled files"
+    );
+    let engine = &d.host.engine;
+    for (file, id) in files.iter().zip(copies) {
+        ensure!(file.id != *id, "message file handle reused");
+        let saved = engine
+            .read_message_attachment(&original.session_id, &original.id, &file.id)
+            .map_err(anyhow::Error::msg)?;
+        let draft = engine
+            .read_draft_attachment(Some(&original.session_id), id)
+            .map_err(anyhow::Error::msg)?;
+        ensure!(
+            draft.attachment.id == *id
+                && draft.attachment.name == file.name
+                && !saved.data_base64.is_empty()
+                && saved.data_base64 == draft.data_base64,
+            "recalled content changed"
+        );
+    }
+    Ok(())
+}
+
 /// Write a single transcript only inside the already initialized private
 /// driver home. Refuse a second seed and any preexisting sessions directory.
 pub(super) fn history(directory: &Path, settled: bool) -> Result<()> {
