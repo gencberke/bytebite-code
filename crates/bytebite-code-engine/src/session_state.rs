@@ -11,6 +11,9 @@ pub(super) struct SessionState {
     pub detail: Session,
     /// Session-local frontier for unread live output, independent of desktop selection.
     pub content_sequence: u32,
+    /// Last change of archive membership in this engine epoch. An Undo
+    /// must not restore a later archive, even at the same wall-clock time.
+    pub archive_sequence: u32,
     /// Fence in-flight reads when the owner deliberately marks a Session unread.
     pub unread_generation: u32,
     /// Only remote file and terminal owners keep strong references. Their
@@ -139,6 +142,7 @@ impl SessionState {
             summary,
             detail,
             content_sequence: 0,
+            archive_sequence: 0,
             unread_generation: 0,
             remote_workspace: std::sync::Weak::new(),
             next_turn: 0,

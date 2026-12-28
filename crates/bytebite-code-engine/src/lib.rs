@@ -462,6 +462,9 @@ impl State {
                     {
                         state.self_input_item = None;
                     }
+                    if state.summary.archive.is_some() != session.archive.is_some() {
+                        state.archive_sequence = self.sequence;
+                    }
                     state.summary = session.clone();
                     state.detail.title = session.title.clone();
                     state.detail.project_id = session.project_id.clone();
@@ -2189,7 +2192,7 @@ impl Engine {
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
         self.dispatch_guarded(command, None)
     }
-    /// Admit a local message, queue action or Stop only while its observed target is current.
+    /// Admit a local command only while its observed target is current.
     pub fn dispatch_current(&self, command: Command, target: &LocalTarget) -> CommandReceipt {
         self.dispatch_guarded(command, Some(target))
     }
@@ -2268,7 +2271,10 @@ impl Engine {
         operation: &Command,
         target: &LocalTarget,
     ) -> Option<CommandReceipt> {
-        if let Some(session) = operation.session_id()
+        if !matches!(
+            operation,
+            Command::ArchiveSession { .. } | Command::RestoreSession { .. }
+        ) && let Some(session) = operation.session_id()
             && self.load_latest_turn(state, session).is_err()
         {
             return Some(Self::refused(
@@ -2514,7 +2520,7 @@ impl Engine {
             return Self::refused(command.id().into(), "Remote send is stale");
         }
         // Repeat the local check after all unlocked reads, under the lock
-        // used for admission. A local check already loads the latest Turn.
+        // used for admission. A local check loads the latest Turn if needed.
         if let Some(target) = inputs.local
             && let Some(refused) = self.refuse_stale_local(&mut state, &operation, target)
         {

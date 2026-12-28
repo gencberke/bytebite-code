@@ -213,6 +213,103 @@ fn drain(events: &mut broadcast::Receiver<EngineEvent>) -> Vec<EngineUpdate> {
     updates
 }
 
+fn archive_sequence(events: &mut broadcast::Receiver<EngineEvent>, session: &str) -> u32 {
+    let event = events.try_recv().unwrap();
+    assert!(matches!(
+        event.update,
+        EngineUpdate::SessionArchived { session_id } if session_id == session
+    ));
+    event.sequence
+}
+
+#[tokio::test]
+async fn local_archive_and_undo_are_bound_to_the_session_and_epoch() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    let (first, _) = start(&engine, "start-first", "first").await;
+    let (second, _) = start(&engine, "start-second", "second").await;
+    let Subscription {
+        snapshot,
+        mut events,
+    } = engine.subscribe();
+    let epoch = &snapshot.epoch;
+    let target = LocalTarget::archive(epoch, &first, snapshot.sequence);
+    let stale = LocalTarget::archive("old-epoch", &first, snapshot.sequence);
+    let refused = engine.dispatch_current(archive("old", &first), &stale);
+    assert!(!refused.accepted, "{refused:?}");
+    let refused = engine.dispatch_current(archive("wrong", &second), &target);
+    assert!(!refused.accepted, "{refused:?}");
+
+    let receipt = engine.dispatch_current(archive("first", &first), &target);
+    assert!(receipt.accepted, "{receipt:?}");
+    let sequence = archive_sequence(&mut events, &first);
+    let undo = LocalTarget::undo_archive(epoch, &first, sequence);
+    let stale = LocalTarget::undo_archive("old-epoch", &first, sequence);
+    let refused = engine.dispatch_current(restore("old-undo", &first), &stale);
+    assert!(!refused.accepted, "{refused:?}");
+
+    // A different Session's archive neither consumes nor inherits this Undo.
+    assert!(engine.dispatch(archive("second", &second)).accepted);
+    let refused = engine.dispatch_current(restore("wrong-undo", &second), &undo);
+    assert!(!refused.accepted, "{refused:?}");
+    let receipt = engine.dispatch_current(restore("undo", &first), &undo);
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(active(&engine), vec![first]);
+    assert_eq!(archived(&engine), vec![(second, ArchiveReason::Manual)]);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn stale_local_actions_cannot_claim_or_undo_another_archive() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    let (id, _) = start(&engine, "start", "first").await;
+    let Subscription {
+        snapshot,
+        mut events,
+    } = engine.subscribe();
+    let epoch = &snapshot.epoch;
+    let pending = LocalTarget::archive(epoch, &id, snapshot.sequence);
+    assert!(engine.dispatch(archive("other", &id)).accepted);
+    let first = archive_sequence(&mut events, &id);
+    let undo = LocalTarget::undo_archive(epoch, &id, first);
+    let first_at = engine.0.state.lock().unwrap().sessions[&id]
+        .summary
+        .archive
+        .unwrap()
+        .archived_at_ms;
+    let late = engine.dispatch_current(archive("late", &id), &pending);
+    assert!(!late.accepted, "{late:?}");
+
+    assert!(engine.dispatch(restore("restore", &id)).accepted);
+    let restored = events.try_recv().unwrap();
+    assert!(matches!(
+        restored.update,
+        EngineUpdate::SessionChanged { .. }
+    ));
+    let retry = engine.dispatch_current(archive("retry", &id), &pending);
+    assert!(!retry.accepted, "{retry:?}");
+    let fresh = LocalTarget::archive(epoch, &id, restored.sequence);
+    let receipt = engine.dispatch_current(archive("again", &id), &fresh);
+    assert!(receipt.accepted, "{receipt:?}");
+    let second = archive_sequence(&mut events, &id);
+    // Model two archives in the same millisecond without relying on test speed.
+    {
+        let mut state = engine.0.state.lock().unwrap();
+        let row = &mut state.sessions.get_mut(&id).unwrap().summary;
+        row.archive.as_mut().unwrap().archived_at_ms = first_at;
+    }
+    let late = engine.dispatch_current(restore("late-undo", &id), &undo);
+    assert!(!late.accepted, "{late:?}");
+    assert_eq!(saved_reason(&engine, &id).as_deref(), Some("manual"));
+    assert!(drain(&mut events).is_empty());
+    let fresh = LocalTarget::undo_archive(epoch, &id, second);
+    let receipt = engine.dispatch_current(restore("undo", &id), &fresh);
+    assert!(receipt.accepted, "{receipt:?}");
+    assert_eq!(active(&engine), vec![id]);
+    engine.shutdown().await;
+}
+
 #[tokio::test]
 async fn manual_archive_and_restore_are_durable_idempotent_and_refuse_hidden_work() {
     let fixture = Fixture::new();

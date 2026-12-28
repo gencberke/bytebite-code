@@ -16,6 +16,14 @@ pub struct LocalTarget {
 enum Action {
     Stop,
     ReceiptOnly,
+    Archive {
+        session: String,
+        observed: u32,
+    },
+    UndoArchive {
+        session: String,
+        archived: u32,
+    },
     Queue {
         revision: [u8; 32],
     },
@@ -33,6 +41,27 @@ impl LocalTarget {
         Self {
             epoch: String::new(),
             action: Action::ReceiptOnly,
+        }
+    }
+
+    /// A second writer must not turn a no-op archive into our Undo offer.
+    pub fn archive(epoch: &str, session: &str, observed: u32) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::Archive {
+                session: session.into(),
+                observed,
+            },
+        }
+    }
+
+    pub fn undo_archive(epoch: &str, session: &str, archived: u32) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::UndoArchive {
+                session: session.into(),
+                archived,
+            },
         }
     }
 
@@ -95,8 +124,38 @@ impl LocalTarget {
             return false;
         };
         let row = &session.summary;
-        if row.archive.is_some() || row.side_chat_expires_at_ms.is_some() {
+        if row.side_chat_expires_at_ms.is_some() {
             return false;
+        }
+        // A Session can emit several SessionArchived notifications while
+        // still archived. Only an actual transition changes the generation.
+        match (&self.action, command) {
+            (
+                Action::Archive {
+                    session: id,
+                    observed,
+                },
+                Command::ArchiveSession { .. },
+            ) => {
+                return *id == row.id
+                    && row.archive.is_none()
+                    && session.archive_sequence <= *observed
+                    && *observed <= state.sequence;
+            }
+            (
+                Action::UndoArchive {
+                    session: id,
+                    archived,
+                },
+                Command::RestoreSession { .. },
+            ) => {
+                return *id == row.id
+                    && row.archive.is_some()
+                    && *archived != 0
+                    && session.archive_sequence == *archived;
+            }
+            _ if row.archive.is_some() => return false,
+            _ => {}
         }
         let latest = session.detail.turns.last();
         let turn_id = latest.map(|turn| turn.id.as_str());
