@@ -629,6 +629,11 @@ export const journeys = {
       press('enter'),
       wait({ sessions: 1, status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true, queued: 0 }),
       capture,
+      // Model search handles Escape as an action before the editor receives repeats.
+      click(999, 813),
+      wait({ menu: 'model' }),
+      press('escape_repeat'),
+      wait({ menu: null, editor: true, stop_armed: false }),
       press('escape'),
       wait({ stop_armed: true }),
       press('right'),
@@ -648,7 +653,7 @@ export const journeys = {
       { op: 'click_edit_queued' },
       wait({ queue_editor: true, stop_armed: false }),
       { op: 'input', target: 'queue', text: ' discard' },
-      press('escape'),
+      press('escape_repeat'),
       wait({ editing_queue: false, stop_armed: false, queued_bytes: 21, editor: true }),
       press('escape'),
       wait({ stop_armed: true, status: 'working' }),
@@ -997,6 +1002,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       }
     }
     if (name === 'queue-remove') {
+      const picker = events.findIndex((event) => event.state.menu === 'model')
+      const dismissed = events.slice(picker + 1).find((event) => event.op === 'key')
+      assert.ok(picker >= 0 && dismissed && !dismissed.state.stop_armed, 'closing the model picker armed Stop')
+      const edit = events.findIndex((event) => event.state.queue_editor)
+      const cancel = events.slice(edit + 1).find((event) => event.op === 'key')
+      assert.ok(edit >= 0 && cancel && !cancel.state.stop_armed, 'closing the queue editor armed Stop')
       assert.equal(starts[0].input.length, 1, 'unexpected provider input')
       assert.equal(params('turn/steer').length, 0, 'queued message steered the running turn')
       const frames = events.filter((e) => e.capture).map((e) => e.state)

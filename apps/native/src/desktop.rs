@@ -248,6 +248,8 @@ pub struct Desktop {
     popover: Option<Popover>,
     menu_anchor: Bounds<Pixels>,
     menu_trigger: Option<SharedString>,
+    escape_press: chrome::EscapePress,
+    _stop_keys: gpui::Subscription,
     escape: Option<chrome::StopConfirmation>,
     scene: Entity<Scene>,
     preferences: Entity<Preferences>,
@@ -499,6 +501,8 @@ impl Desktop {
             popover: None,
             menu_anchor: Bounds::default(),
             menu_trigger: None,
+            escape_press: chrome::EscapePress::Up,
+            _stop_keys: Self::watch_stop_keys(window, cx),
             escape: None,
             scene,
             preferences,
@@ -538,6 +542,7 @@ impl Desktop {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
+                this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
                 if this.pages.close_files() || disarmed {
                     cx.notify();

@@ -9,31 +9,53 @@ use crate::{
 
 use navigation::{Pane, Placement, TabDrag};
 
+pub(super) enum EscapePress {
+    Up,
+    Down,
+    Repeated,
+}
+
+impl Desktop {
+    // A menu can consume the first Escape as an action and move focus before
+    // the editor sees a repeat. Observe the physical sequence before either
+    // action dispatch or raw handlers. Leave dispatch to the focused control.
+    pub(super) fn watch_stop_keys(window: &Window, cx: &mut Cx) -> gpui::Subscription {
+        let weak = cx.weak_entity();
+        let owner = window.window_handle();
+        cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != owner {
+                return;
+            }
+            let Some(desktop) = weak.upgrade() else {
+                return;
+            };
+            if event.keystroke.key == "escape" {
+                desktop.update(cx, |this, _| {
+                    this.escape_press = match this.escape_press {
+                        EscapePress::Up => EscapePress::Down,
+                        _ => EscapePress::Repeated,
+                    };
+                });
+            } else if desktop.read(cx).escape.is_some() {
+                desktop.update(cx, Self::disarm_stop);
+            }
+        })
+    }
+}
+
 // Only the next Escape in the same focused turn can confirm a stop.
-// GPUI can consume a key as an action before raw key handlers see it.
 pub(super) struct StopConfirmation {
     pub(super) tab: TabId,
     turn: String,
     at: Instant,
-    released: bool,
-    _keys: gpui::Subscription,
     _expiry: Task<()>,
 }
 
 impl StopConfirmation {
     const TIMEOUT: Duration = Duration::from_secs(2);
 
-    fn arm(tab: TabId, turn: String, window: &Window, cx: &mut Cx) -> Self {
+    fn arm(tab: TabId, turn: String, cx: &mut Cx) -> Self {
         let at = Instant::now();
-        let desktop = cx.weak_entity();
-        let owner = window.window_handle();
-        let keys = cx.intercept_keystrokes(move |event, window, cx| {
-            if event.keystroke.key != "escape" && window.window_handle() == owner {
-                let _ = desktop.update(cx, |this, cx| {
-                    this.disarm_stop(cx);
-                });
-            }
-        });
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Self::TIMEOUT).await;
             let _ = this.update(cx, |this, cx| {
@@ -47,8 +69,6 @@ impl StopConfirmation {
             tab,
             turn,
             at,
-            released: false,
-            _keys: keys,
             _expiry: expiry,
         }
     }
@@ -976,22 +996,16 @@ impl Desktop {
 
     fn capture(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
         let key = event.keystroke.key.as_str();
-        // A native input method may replay a down event without its repeat flag.
-        if key == "escape" && self.escape.as_ref().is_some_and(|armed| !armed.released) {
-            cx.stop_propagation();
+        // Replayed downs can lack the repeat flag. Ignore them for Stop but
+        // let the focused control (for example the terminal) handle them.
+        if key == "escape" && (event.is_held || matches!(self.escape_press, EscapePress::Repeated))
+        {
             return;
         }
-        // Consume a pending confirmation even when a menu or another editor
-        // handles this keystroke. Holding Escape is not a second press.
-        let armed = if key == "escape" && event.is_held {
-            None
-        } else {
-            let armed = self.escape.take();
-            if armed.is_some() {
-                cx.notify();
-            }
-            armed
-        };
+        let armed = self.escape.take();
+        if armed.is_some() {
+            cx.notify();
+        }
         if self.import_key(event, window, cx) || self.attachment_key(event, window, cx) {
             return;
         }
@@ -1026,7 +1040,7 @@ impl Desktop {
         } else {
             self.active
         };
-        if key == "escape" && !event.is_held && self.escape_queue_edit(target, window, cx) {
+        if key == "escape" && self.escape_queue_edit(target, window, cx) {
             return;
         }
         if let Some(tab) = self.tabs.get(&target)
@@ -1050,7 +1064,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if key != "escape" || event.is_held {
+        if key != "escape" {
             return;
         }
         if self.pages.collapse() {
@@ -1071,7 +1085,7 @@ impl Desktop {
             if armed.is_some_and(|a| a.matches(target, &turn)) {
                 self.interrupt(target, &turn, cx);
             } else {
-                self.escape = Some(StopConfirmation::arm(target, turn, window, cx));
+                self.escape = Some(StopConfirmation::arm(target, turn, cx));
             }
         } else {
             return;
@@ -1326,10 +1340,8 @@ impl Render for Desktop {
             }))
             .capture_key_down(cx.listener(Self::capture))
             .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                if event.keystroke.key == "escape"
-                    && let Some(armed) = this.escape.as_mut()
-                {
-                    armed.released = true;
+                if event.keystroke.key == "escape" {
+                    this.escape_press = EscapePress::Up;
                 }
             }))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.disarm_stop(cx)))
