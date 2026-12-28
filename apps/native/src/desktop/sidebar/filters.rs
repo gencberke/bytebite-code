@@ -116,7 +116,7 @@ impl Field {
             ],
             Self::Project => {
                 let mut items = Vec::new();
-                for (i, (id, snapshot)) in computers.inputs(model).enumerate() {
+                for (i, (id, snapshot, _)) in computers.inputs(model).enumerate() {
                     let label = computers
                         .source(i)
                         .map_or("This computer", |c| c.label.as_str());
@@ -135,7 +135,7 @@ impl Field {
             Self::Provider => {
                 let providers: std::collections::BTreeSet<_> = computers
                     .inputs(model)
-                    .flat_map(|(_, snapshot)| &snapshot.sessions)
+                    .flat_map(|(_, snapshot, _)| &snapshot.sessions)
                     .map(|s| s.provider.as_str())
                     .collect();
                 return providers
@@ -173,13 +173,26 @@ impl State {
             let opened = selected
                 .filter(|id| self.opened.as_deref() == Some(*id))
                 .map(|id| ("local", id));
-            let (groups, hidden) = activity::merged(
+            let (groups, hidden, refresh) = activity::merged(
                 self.computers.inputs(model),
                 activity::sidebar_grouping(&model.settings),
                 chrono::Utc::now().timestamp_millis(),
                 &self.filters,
                 opened,
             );
+            // A tab opened outside Activity becomes sticky only after it
+            // actually matched these filters. A peer can have the same ID.
+            if opened.is_none()
+                && !self.filters.is_empty()
+                && let Some(id) = selected
+                && groups
+                    .iter()
+                    .flat_map(|group| &group.sessions)
+                    .any(|row| row.source == 0 && row.session.id == id)
+            {
+                self.opened = Some(id.to_owned());
+            }
+            self.refresh = refresh;
             self.hidden = hidden;
             self.empty = groups.is_empty() && !self.filters.is_empty();
             return groups;
@@ -414,7 +427,7 @@ impl Desktop {
                 .child("All computers"),
             )
             .child(separator(p));
-        for (i, (id, _)) in state.computers.inputs(&self.model).enumerate() {
+        for (i, (id, _, _)) in state.computers.inputs(&self.model).enumerate() {
             let item = state.computers.source(i);
             let label = item
                 .map_or("This computer", |c| c.label.as_str())

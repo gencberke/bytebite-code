@@ -202,7 +202,14 @@ impl Desktop {
             )
     }
 
-    fn tab_strip(&self, pane: &Pane, width: f32, split: bool, cx: &Cx) -> Div {
+    fn tab_strip(
+        &self,
+        pane: &Pane,
+        width: f32,
+        split: bool,
+        refresh: &std::cell::Cell<i64>,
+        cx: &Cx,
+    ) -> Div {
         let p = self.palette;
         let slot = pane.slot;
         let current = pane.current;
@@ -247,8 +254,11 @@ impl Desktop {
                     .background_task_sessions
                     .as_ref()
                     .is_some_and(|ids| ids.contains(&s.id));
-                sidebar::Indicator::for_session(s, background, now, p)
+                sidebar::Indicator::for_session(s, background, now, &self.model.reads, p)
             });
+            if let Some(at) = status.and_then(|mark| mark.expires) {
+                refresh.set(refresh.get().min(at));
+            }
             let trigger = format!("tab-actions-{key}");
             let menu_open = self.menu_trigger.as_deref() == Some(trigger.as_str())
                 && matches!(&self.popover, Some(Popover::Session(id)) if session.is_some_and(|s| &s.id == id));
@@ -769,6 +779,22 @@ impl Desktop {
             sidebar > 0. && self.activity && self.usage_watch.visible && window.is_visible(),
             cx,
         );
+        let refresh = std::cell::Cell::new(i64::MAX);
+        if sidebar > 0. {
+            let now = chrono::Utc::now().timestamp_millis();
+            if self.sidebar_state.refresh <= now {
+                if self.activity {
+                    self.rebuild_sidebar();
+                } else {
+                    self.advance_project_clock(now);
+                }
+            }
+            refresh.set(self.sidebar_state.refresh);
+            // Relative ages need a repaint, not a new sort of the Activity list.
+            if self.sidebar_state.has_ages {
+                refresh.set(refresh.get().min(now + 60_000 - now.rem_euclid(60_000)));
+            }
+        }
         let surface = p.background.opacity(self.style.surface_opacity);
         let mut main = row()
             .w_full()
@@ -806,7 +832,7 @@ impl Desktop {
                 bar = bar.child(this.navigation_bar(0., cx));
             }
             if let Some(pane) = pane {
-                bar = bar.child(this.tab_strip(pane, width - room, split, cx));
+                bar = bar.child(this.tab_strip(pane, width - room, split, &refresh, cx));
             } else {
                 bar = bar.child(fill().h_full().window_control_area(WindowControlArea::Drag));
             }
@@ -908,6 +934,7 @@ impl Desktop {
                     .child(groups),
             );
         }
+        self.sync_sidebar_clock(refresh.get(), cx);
         let mut area = column()
             .size_full()
             .relative()
@@ -1209,6 +1236,7 @@ impl Render for Desktop {
             self.render_count += 1;
         }
         if self.close_phase == lifetime::Phase::Finishing {
+            self.sidebar_clock = None;
             self.sync_activity_computers(false, cx);
             // Unmount interactive descendants, including the platform input
             // handler. An overlay alone leaves focused editors accepting paste.
@@ -1377,6 +1405,7 @@ impl Render for Desktop {
         };
         if let Some(view) = standalone {
             // No hidden input or command target participates in focus traversal.
+            self.sidebar_clock = None;
             self.sync_activity_computers(false, cx);
             root = root.bg(p.background);
             if !self.online {

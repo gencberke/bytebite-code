@@ -25,6 +25,10 @@ pub(crate) fn local_day_start_ms(ms: i64) -> i64 {
     midnight_ms(local_datetime(ms).date_naive())
 }
 
+pub(crate) fn next_day_start_ms(ms: i64) -> i64 {
+    midnight_ms(local_datetime(ms).date_naive() + Duration::days(1))
+}
+
 /// The first local midnight a filter period covers; calendar days, even
 /// across daylight saving changes.
 pub(crate) fn period_start_ms(period: Option<&str>, today_start_ms: i64) -> f64 {

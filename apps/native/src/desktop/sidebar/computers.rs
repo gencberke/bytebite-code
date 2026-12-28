@@ -48,11 +48,11 @@ impl Computers {
     pub(super) fn inputs<'a>(
         &'a self,
         model: &'a Model,
-    ) -> impl Iterator<Item = (&'a str, &'a Snapshot)> {
-        std::iter::once(("local", &model.snapshot)).chain(
+    ) -> impl Iterator<Item = (&'a str, &'a Snapshot, &'a activity::state::ReadTimes)> {
+        std::iter::once(("local", &model.snapshot, &model.reads)).chain(
             self.items
                 .iter()
-                .map(|c| (c.peer.activity_id(), &c.snapshot)),
+                .map(|c| (c.peer.activity_id(), &c.snapshot, &c.reads)),
         )
     }
 }

@@ -134,7 +134,7 @@ impl Desktop {
         .detach();
     }
 
-    fn replace_snapshot(&mut self, model: Model, window: &mut Window, cx: &mut Cx) {
+    fn replace_snapshot(&mut self, mut model: Model, window: &mut Window, cx: &mut Cx) {
         // A subscription gap does not cancel an interrupt in the local
         // engine. Hold duplicate clicks until its normal deadline or rejection.
         if self.model.snapshot.epoch != model.snapshot.epoch {
@@ -153,6 +153,12 @@ impl Desktop {
         }
         let was_offline = !self.online;
         let settings_changed = self.model.settings.sequence != model.settings.sequence;
+        model.reads = std::mem::take(&mut self.model.reads);
+        model.reads.reconcile(
+            &self.model.snapshot,
+            &model.snapshot,
+            chrono::Utc::now().timestamp_millis(),
+        );
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);

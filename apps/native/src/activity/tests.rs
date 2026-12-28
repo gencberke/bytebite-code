@@ -783,7 +783,8 @@ fn merged_activity_keeps_duplicate_ids_distinct_and_sorts_across_computers() {
     let local = snapshot(vec![local], vec![]);
     let mut remote = snapshot(vec![remote], vec![]);
     remote.epoch = "second".into();
-    let inputs = [("local", &local), ("grant", &remote)];
+    let reads = state::ReadTimes::default();
+    let inputs = [("local", &local, &reads), ("grant", &remote, &reads)];
     let project = json!(["grant", "app"]).to_string();
     let cases = [
         (ActivityFilters::default(), vec![1, 0], 0),
@@ -822,7 +823,7 @@ fn merged_activity_keeps_duplicate_ids_distinct_and_sorts_across_computers() {
         ),
     ];
     for (filters, expected, attention) in cases {
-        let (groups, hidden) = merged(inputs, ActivityGrouping::default(), 100, &filters, None);
+        let (groups, hidden, _) = merged(inputs, ActivityGrouping::default(), 100, &filters, None);
         let rows: Vec<_> = groups
             .iter()
             .flat_map(|g| &g.sessions)
@@ -835,7 +836,7 @@ fn merged_activity_keeps_duplicate_ids_distinct_and_sorts_across_computers() {
         read: vec!["unread".into()],
         ..Default::default()
     };
-    let (groups, hidden) = merged(
+    let (groups, hidden, _) = merged(
         inputs,
         ActivityGrouping::default(),
         100,
@@ -845,4 +846,67 @@ fn merged_activity_keeps_duplicate_ids_distinct_and_sorts_across_computers() {
     assert_eq!(hidden, 1);
     assert_eq!(groups[0].sessions.len(), 1);
     assert_eq!(groups[0].sessions[0].source, 0);
+}
+
+#[test]
+fn late_reads_keep_marks_and_schedule_filtered_idle_rows_per_computer() {
+    let grouping = ActivityGrouping {
+        attention: true,
+        last_activity: false,
+    };
+    let idle = ActivityFilters {
+        status: vec!["idle".into()],
+        ..Default::default()
+    };
+    for (turn, label) in [
+        (TurnStatus::Completed, "done"),
+        (TurnStatus::Failed, "failed"),
+    ] {
+        let mut row = session("same");
+        row.latest_turn_status = turn;
+        let mut unread = row.clone();
+        unread.unread = true;
+        let mut local = state::ReadTimes::default();
+        local.changed(&unread, &row, 90_000);
+        local.changed(&row, &row, 100_000);
+        let before = snapshot(vec![unread], vec![]);
+        let after = snapshot(vec![row], vec![]);
+        let mut other = state::ReadTimes::default();
+        other.reconcile(&before, &after, 95_000);
+        let inputs = [("local", &after, &local), ("grant", &after, &other)];
+        let status = ActivityFilters {
+            status: vec![label.into()],
+            ..Default::default()
+        };
+        let (groups, hidden, at) = merged(inputs, grouping, 119_999, &status, None);
+        assert_eq!(groups[0].sessions.len(), 2);
+        assert_eq!(
+            groups[0].id,
+            if label == "done" { "done" } else { "recent" }
+        );
+        assert_eq!((hidden, at), (0, 120_000));
+        let (groups, _, at) = merged(inputs, grouping, 119_999, &idle, None);
+        assert!(groups.is_empty());
+        assert_eq!(at, 120_000);
+        let (groups, _, at) = merged(inputs, grouping, 120_000, &idle, None);
+        assert_eq!(groups[0].sessions.len(), 1);
+        assert_eq!(groups[0].sessions[0].source, 0);
+        assert_eq!(at, 125_000);
+        let (groups, _, at) = merged(inputs, grouping, 125_000, &idle, None);
+        assert_eq!(groups[0].sessions.len(), 2);
+        assert_eq!(at, i64::MAX);
+
+        let mut replacement = after.clone();
+        replacement.epoch = "other".into();
+        other.reconcile(&after, &replacement, 110_000);
+        let (groups, _, at) = merged(
+            [("grant", &replacement, &other)],
+            grouping,
+            110_000,
+            &idle,
+            None,
+        );
+        assert_eq!(groups[0].sessions.len(), 1);
+        assert_eq!(at, i64::MAX);
+    }
 }

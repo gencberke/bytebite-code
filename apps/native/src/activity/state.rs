@@ -1,5 +1,8 @@
+use std::collections::{HashMap, HashSet};
+
 use bytebite_code_contracts::{
-    CompactionTrigger, PROFILE_RETIRED_REASON, PROVIDER_REMOVED_REASON, SessionSummary, TurnStatus,
+    CompactionTrigger, PROFILE_RETIRED_REASON, PROVIDER_REMOVED_REASON, SessionSummary, Snapshot,
+    TurnStatus,
 };
 
 /// A Session's sidebar state, as `screens/session-list-mapping.ts` derives it.
@@ -25,6 +28,60 @@ pub(crate) const READ_MARK_MS: f64 = 30_000.0;
 /// finished, whichever came later.
 pub fn mark_expires_at(last_activity_at_ms: f64, read_at_ms: Option<f64>) -> f64 {
     last_activity_at_ms.max(read_at_ms.unwrap_or(0.0)) + READ_MARK_MS
+}
+
+/// One computer's observed reads, owned by its snapshot stream. A first
+/// snapshot never implies a read. Only a transition starts the grace period.
+#[derive(Default)]
+pub struct ReadTimes(HashMap<String, i64>);
+
+impl ReadTimes {
+    pub(crate) fn changed(&mut self, old: &SessionSummary, next: &SessionSummary, now: i64) {
+        if next.unread {
+            self.forget(&next.id);
+        } else if old.unread {
+            // Prune before growing, not once per row in a burst.
+            if self.0.len() == self.0.capacity() {
+                self.0
+                    .retain(|_, at| at.saturating_add(READ_MARK_MS as i64) > now);
+            }
+            self.0.insert(next.id.clone(), now);
+        }
+    }
+
+    pub(crate) fn forget(&mut self, id: &str) {
+        self.0.remove(id);
+    }
+
+    pub fn reconcile(&mut self, old: &Snapshot, next: &Snapshot, now: i64) {
+        let previous = std::mem::take(&mut self.0);
+        if old.epoch != next.epoch {
+            return;
+        }
+        let unread: HashSet<_> = old
+            .sessions
+            .iter()
+            .filter(|s| s.unread)
+            .map(|s| &s.id)
+            .collect();
+        for session in next.sessions.iter().filter(|s| !s.unread) {
+            if unread.contains(&session.id) {
+                self.0.insert(session.id.clone(), now);
+            } else if let Some(&at) = previous.get(&session.id)
+                && at.saturating_add(READ_MARK_MS as i64) > now
+            {
+                self.0.insert(session.id.clone(), at);
+            }
+        }
+    }
+
+    pub fn expiry(&self, session: &SessionSummary, state: SessionState) -> Option<i64> {
+        if session.unread || !matches!(state, SessionState::Done | SessionState::Failed) {
+            return None;
+        }
+        let read = self.0.get(&session.id).map(|&ms| ms as f64);
+        Some(mark_expires_at(session.last_activity_at_ms, read).ceil() as i64)
+    }
 }
 
 /// The Turn status the shell shows: an automatic compaction stays silent

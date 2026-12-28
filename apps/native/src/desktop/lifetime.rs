@@ -12,33 +12,33 @@ pub(super) enum Phase {
 }
 
 impl Desktop {
-    pub(super) fn sync_sidebar_clock(&mut self, cx: &mut Cx) {
-        self.sidebar_clock = self.usage_watch.visible.then(|| {
-            cx.spawn(async move |view, cx| {
-                loop {
-                    cx.background_executor()
-                        .timer(Duration::from_secs(30))
-                        .await;
-                    if view
-                        .update(cx, |this, cx| this.refresh_sidebar_time(cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-        });
-    }
-
-    fn refresh_sidebar_time(&mut self, cx: &mut Cx) {
-        if self.sidebar && self.peer.is_none() && !self.onboarding() {
-            // Time can reveal a previously excluded Activity row, even when
-            // no rows remain. Projects only need their age labels repainted.
-            if self.activity {
-                self.rebuild_sidebar();
-            }
-            cx.notify();
+    /// The workbench combines visible tabs, list labels and the cached
+    /// projection into one wakeup. Unrelated renders leave its task alone.
+    pub(super) fn sync_sidebar_clock(&mut self, deadline: i64, cx: &mut Cx) {
+        if !self.usage_watch.visible || deadline == i64::MAX {
+            self.sidebar_clock = None;
+            return;
         }
+        if self
+            .sidebar_clock
+            .as_ref()
+            .is_some_and(|(at, _)| *at == deadline)
+        {
+            return;
+        }
+        let task = cx.spawn(async move |view, cx| {
+            let delay = deadline
+                .saturating_sub(chrono::Utc::now().timestamp_millis())
+                .max(1);
+            cx.background_executor()
+                .timer(Duration::from_millis(delay as u64))
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                this.sidebar_clock = None;
+                cx.notify();
+            });
+        });
+        self.sidebar_clock = Some((deadline, task));
     }
 
     pub(super) fn sync_window_reads(&mut self, visible: bool, cx: &mut Cx) {
@@ -47,7 +47,6 @@ impl Desktop {
         }
         self.usage_watch.visible = visible;
         self.sync_usage_watch(cx);
-        self.sync_sidebar_clock(cx);
         self.preferences.update(cx, |prefs, cx| {
             prefs.set_account_window_visible(visible, cx)
         });
@@ -55,8 +54,9 @@ impl Desktop {
             peer.update(cx, |view, cx| view.set_window_visible(visible, cx));
         }
         if visible {
-            self.refresh_sidebar_time(cx);
+            cx.notify();
         } else {
+            self.sidebar_clock = None;
             self.sync_activity_computers(false, cx);
             self.pages.clear();
         }

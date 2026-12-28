@@ -9,6 +9,7 @@ pub struct ActivityComputer {
     pub label: String,
     pub laptop: bool,
     pub snapshot: Snapshot,
+    pub reads: crate::activity::state::ReadTimes,
 }
 
 fn readable(remote: &Remote, peer: &Peer) -> bool {
@@ -282,6 +283,11 @@ impl ActivityChange {
                     if *snapshot == old.snapshot {
                         return Some(false);
                     }
+                    old.reads.reconcile(
+                        &old.snapshot,
+                        &snapshot,
+                        chrono::Utc::now().timestamp_millis(),
+                    );
                     old.snapshot = *snapshot;
                 } else {
                     items.push(ActivityComputer {
@@ -289,6 +295,7 @@ impl ActivityChange {
                         label: source.label.clone(),
                         laptop: source.laptop,
                         snapshot: *snapshot,
+                        reads: Default::default(),
                     });
                 }
             }
@@ -298,7 +305,8 @@ impl ActivityChange {
                 sequence,
                 sessions,
             } => {
-                let snapshot = &mut current?.snapshot;
+                let owner = current?;
+                let snapshot = &mut owner.snapshot;
                 if epoch != snapshot.epoch || sequence < snapshot.sequence {
                     return None;
                 }
@@ -311,7 +319,18 @@ impl ActivityChange {
                 if unchanged + sessions.len() > Remote::ACTIVITY_LIMIT {
                     return None;
                 }
-                snapshot.sessions.retain(|s| !changed.contains(&s.id));
+                let now = chrono::Utc::now().timestamp_millis();
+                snapshot.sessions.retain(|s| {
+                    if !changed.contains(&s.id) {
+                        return true;
+                    }
+                    if let Some(next) = sessions.iter().find(|next| next.id == s.id) {
+                        owner.reads.changed(s, next, now);
+                    } else {
+                        owner.reads.forget(&s.id);
+                    }
+                    false
+                });
                 snapshot.sessions.extend(sessions);
                 snapshot.sessions.sort_by(|a, b| {
                     b.last_activity_at_ms

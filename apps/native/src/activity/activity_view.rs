@@ -18,20 +18,26 @@ pub(crate) fn groups(
     now_ms: i64,
     filters: &ActivityFilters,
 ) -> Vec<Group> {
-    merged([("local", snapshot)], grouping, now_ms, filters, None)
-        .0
-        .into_iter()
-        .map(|group| Group {
-            id: group.id,
-            title: group.title,
-            project_id: None,
-            sessions: group
-                .sessions
-                .into_iter()
-                .map(|r| r.session.id.clone())
-                .collect(),
-        })
-        .collect()
+    merged(
+        [("local", snapshot, &state::ReadTimes::default())],
+        grouping,
+        now_ms,
+        filters,
+        None,
+    )
+    .0
+    .into_iter()
+    .map(|group| Group {
+        id: group.id,
+        title: group.title,
+        project_id: None,
+        sessions: group
+            .sessions
+            .into_iter()
+            .map(|r| r.session.id.clone())
+            .collect(),
+    })
+    .collect()
 }
 
 /// The source and row indices are valid only for this projection's inputs.
@@ -46,25 +52,30 @@ pub struct ActivityRow<'a> {
 
 /// Evaluate parent visibility, background work and filters per computer before
 /// sorting all visible rows together. Report hidden attention even for a
-/// computer excluded by the filter.
-pub fn merged<'a>(
-    computers: impl IntoIterator<Item = (&'a str, &'a Snapshot)>,
+/// computer excluded by the filter. The final value is the earliest instant
+/// that can change the projection, or i64::MAX if no wakeup is needed.
+pub fn merged<'a, 'r>(
+    computers: impl IntoIterator<Item = (&'a str, &'a Snapshot, &'r state::ReadTimes)>,
     grouping: ActivityGrouping,
     now_ms: i64,
     filters: &ActivityFilters,
     opened: Option<(&str, &str)>,
-) -> (Vec<Group<ActivityRow<'a>>>, usize) {
+) -> (Vec<Group<ActivityRow<'a>>>, usize, i64) {
     let mut hidden = 0;
     let today_start = time::local_day_start_ms(now_ms);
     let since = filters.period_start_ms(today_start);
-    let now = now_ms as f64;
+    let mut refresh = if grouping.last_activity || !filters.date.is_empty() {
+        time::next_day_start_ms(now_ms)
+    } else {
+        i64::MAX
+    };
 
     let mut needs_you: Vec<(ActivityRow, i32)> = Vec::new();
     let mut working: Vec<ActivityRow> = Vec::new();
     let mut done: Vec<ActivityRow> = Vec::new();
     let mut rest: Vec<ActivityRow> = Vec::new();
 
-    for (source, (computer, snapshot)) in computers.into_iter().enumerate() {
+    for (source, (computer, snapshot, reads)) in computers.into_iter().enumerate() {
         let background: HashSet<_> = snapshot.background_task_sessions.iter().flatten().collect();
         for (index, session) in indexed_sessions(snapshot) {
             let row = ActivityRow {
@@ -73,7 +84,11 @@ pub fn merged<'a>(
                 session,
                 background: background.contains(&session.id),
             };
-            let state = state::session_state(session, row.background);
+            let mut state = state::session_state(session, row.background);
+            let expiry = reads.expiry(session, state);
+            if expiry.is_some_and(|at| at <= now_ms) {
+                state = SessionState::Idle;
+            }
             // A failed Turn is news until read; a waiting Request lasts until answered.
             let rank = if state == SessionState::Failed && !session.unread {
                 None
@@ -82,25 +97,26 @@ pub fn merged<'a>(
             };
             let attention = rank.is_some();
             if opened != Some((computer, session.id.as_str()))
-                && !filters.matches(computer, session, state, attention, now, since)
+                && !filters.matches(computer, session, state, attention, since)
             {
+                // An Idle filter can reveal a row even when the list is empty.
+                if let Some(at) = expiry.filter(|&at| at > now_ms)
+                    && filters.matches(computer, session, SessionState::Idle, false, since)
+                {
+                    refresh = refresh.min(at);
+                }
                 hidden += usize::from(attention);
                 continue;
+            }
+            if let Some(at) = expiry.filter(|&at| at > now_ms) {
+                refresh = refresh.min(at);
             }
             if state::is_working_state(state) {
                 working.push(row);
             } else if grouping.attention && rank.is_some() {
                 needs_you.push((row, rank.unwrap_or(0)));
             } else if state == SessionState::Done {
-                let expiry = if session.unread {
-                    None
-                } else {
-                    Some(state::mark_expires_at(session.last_activity_at_ms, None))
-                };
-                match expiry {
-                    Some(expiry) if expiry <= now => rest.push(row),
-                    _ => done.push(row),
-                }
+                done.push(row);
             } else {
                 rest.push(row);
             }
@@ -132,7 +148,7 @@ pub fn merged<'a>(
         if !rest.is_empty() {
             groups.push(group("recent", "Recent", rest));
         }
-        return (groups, hidden);
+        return (groups, hidden, refresh);
     }
 
     // Last activity: the rest by local calendar day, newest day first.
@@ -161,7 +177,7 @@ pub fn merged<'a>(
             groups[index].sessions.push(row);
         }
     }
-    (groups, hidden)
+    (groups, hidden, refresh)
 }
 
 fn group<'a>(

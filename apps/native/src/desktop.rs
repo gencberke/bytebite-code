@@ -240,7 +240,7 @@ pub struct Desktop {
     show_counts: HashMap<String, usize>,
     sidebar_state: sidebar::State,
     sidebar_rows: Vec<sidebar::Row>,
-    sidebar_clock: Option<Task<()>>,
+    sidebar_clock: Option<(i64, Task<()>)>,
     sidebar_list: ListState,
     #[cfg(feature = "driver")]
     render_count: u64,
@@ -521,7 +521,6 @@ impl Desktop {
             focus,
         };
         this.rebuild_sidebar();
-        this.sync_sidebar_clock(cx);
         this.connect_panels(cx);
         this.open(None, true, window, cx);
         this.restore_project(true, cx);

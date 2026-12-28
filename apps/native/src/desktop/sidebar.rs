@@ -17,6 +17,8 @@ pub(super) struct State {
     provider_colors: bool,
     opened: Option<String>,
     hidden: usize,
+    pub(super) refresh: i64,
+    pub(super) has_ages: bool,
     empty: bool,
 }
 
@@ -28,7 +30,7 @@ impl State {
     }
 }
 
-use activity::state::{SessionState, mark_expires_at, session_state};
+use activity::state::{ReadTimes, SessionState, session_state};
 use bytebite_code_contracts::{KeepAwakeState, ProviderUpdateState};
 use serde_json::{Value, json};
 
@@ -121,7 +123,7 @@ fn shelf<T>(
     key: String,
     shown: usize,
     members: impl Iterator<Item = (T, bool)>,
-    render: impl Fn(T) -> Row,
+    mut render: impl FnMut(T) -> Row,
 ) {
     let mut more = 0;
     let mut next = shown;
@@ -186,6 +188,8 @@ impl Desktop {
             .tabs
             .get(&self.active)
             .and_then(|t| t.session.as_deref());
+        let now = chrono::Utc::now().timestamp_millis();
+        let mut has_ages = false;
         let groups =
             self.sidebar_state
                 .grouped(&self.model, self.activity, selected, &self.host.directory);
@@ -220,14 +224,18 @@ impl Desktop {
                     && (selected == Some(&item.session.id) || kept(item.session, item.background));
                 (item, keep)
             });
-            shelf(&mut rows, key, shown, members, |item| Row::Session {
-                source: item.source,
-                session: item.session.id.clone(),
-                index: item.index,
-                background: item.background,
-                layout,
+            shelf(&mut rows, key, shown, members, |item| {
+                has_ages = true;
+                Row::Session {
+                    source: item.source,
+                    session: item.session.id.clone(),
+                    index: item.index,
+                    background: item.background,
+                    layout,
+                }
             });
         }
+        self.sidebar_state.has_ages = has_ages;
         if self.activity && rows.is_empty() && !self.sidebar_state.empty {
             rows.push(Row::Empty);
         }
@@ -247,6 +255,41 @@ impl Desktop {
                 .remeasure_items(prefix..rows.len() - suffix);
         }
         self.sidebar_rows = rows;
+        if !self.activity {
+            self.advance_project_clock(now);
+        }
+    }
+
+    // Project membership is independent of the read marks. Only the
+    // currently listed rows can need a new icon when this timer expires.
+    pub(super) fn advance_project_clock(&mut self, now: i64) {
+        self.sidebar_state.refresh = self
+            .sidebar_rows
+            .iter()
+            .filter_map(|row| {
+                let Row::Session {
+                    source: 0,
+                    index,
+                    background,
+                    session,
+                    ..
+                } = row
+                else {
+                    return None;
+                };
+                let s = self
+                    .model
+                    .snapshot
+                    .sessions
+                    .get(*index)
+                    .filter(|s| s.id == *session)?;
+                self.model
+                    .reads
+                    .expiry(s, session_state(s, *background))
+                    .filter(|&at| at > now)
+            })
+            .min()
+            .unwrap_or(i64::MAX);
     }
 
     pub(super) fn reveal_sidebar_selection(&mut self) {
@@ -379,6 +422,10 @@ impl Desktop {
                 project,
             }) => {
                 let collapsed = self.collapsed.contains(key);
+                let show_count = matches!(
+                    key.as_str(),
+                    "activity:needs-you" | "activity:working" | "activity:done" | "projects:pinned"
+                );
                 let glyph = match (project.is_some(), collapsed) {
                     (true, true) => "folder",
                     (true, false) => "folder-open",
@@ -386,6 +433,12 @@ impl Desktop {
                     (false, false) => "chevron-down",
                 };
                 let group = key.clone();
+                let verb = if collapsed { "Expand" } else { "Collapse" };
+                let label = if show_count && *count > 0 {
+                    format!("{verb} {title}, {count}")
+                } else {
+                    format!("{verb} {title}")
+                };
                 let mut header = row()
                     .group("project-row")
                     .w_full()
@@ -394,19 +447,13 @@ impl Desktop {
                     .rounded(px(8.))
                     .hover(move |d| d.bg(p.hover))
                     .child(
-                        action(
-                            format!("fold-{key}"),
-                            format!("{} {title}", if collapsed { "Expand" } else { "Collapse" }),
-                            p,
-                            cx,
-                            move |this, _, cx| {
-                                if !this.collapsed.remove(&group) {
-                                    this.collapsed.insert(group.clone());
-                                }
-                                this.rebuild_sidebar();
-                                cx.notify();
-                            },
-                        )
+                        action(format!("fold-{key}"), label, p, cx, move |this, _, cx| {
+                            if !this.collapsed.remove(&group) {
+                                this.collapsed.insert(group.clone());
+                            }
+                            this.rebuild_sidebar();
+                            cx.notify();
+                        })
                         .flex_1()
                         .h(px(24.))
                         .pl(px(8.))
@@ -427,7 +474,7 @@ impl Desktop {
                                     .child(mark(glyph, 14., p.muted)),
                             )
                         })
-                        .when(self.activity && *count > 0, |d| {
+                        .when(show_count && *count > 0, |d| {
                             d.child(fill()).child(caption(count.to_string(), p))
                         }),
                     );
@@ -615,7 +662,8 @@ impl Desktop {
             .unwrap_or(&Value::Null);
         let compact = layout == "compact";
         use SessionState::*;
-        let status = Indicator::for_session(s, background, now, p);
+        let reads = owner.map_or(&self.model.reads, |o| &o.reads);
+        let status = Indicator::for_session(s, background, now, reads, p);
         let snapshot = owner.map_or(&self.model.snapshot, |o| &o.snapshot);
         let project = s
             .project_id
@@ -646,29 +694,33 @@ impl Desktop {
         if compact && let Some(computer) = computer {
             title = title.child(caption(computer.to_owned(), p).truncate().max_w(px(82.)));
         }
-        if self.activity && compact && status.is_none() {
-            title = title.child(caption(age.clone(), p));
-        }
+        let details_first = !compact && layout != "title";
+        let secondary = p.sidebar.blend(p.foreground.opacity(0.8));
+        let age = caption(age, p).text_color(secondary);
         let mut details = row()
             .w_full()
-            .gap_1()
-            .child(caption(name.to_owned(), p).flex_1().truncate())
-            .child(caption(age, p));
+            .gap(px(8.))
+            .child(caption(name, p).text_color(secondary).flex_1().truncate());
+        // The first line's trailing marks give way to the menu on hover.
+        let mut end = row().flex_shrink_0().justify_end().gap(px(6.));
+        if details_first || (self.activity && compact && status.is_none()) {
+            end = end.child(age);
+        } else if !compact {
+            details = details.child(age);
+        }
         if let Some(indicator) = status {
-            if compact || layout == "title" {
-                title = title.child(
-                    div()
-                        .size(px(16.))
-                        .flex_shrink_0()
-                        .when(!self.activity, |d| {
-                            d.opacity(if menu_open { 0. } else { 1. })
-                                .group_hover("session-row", |s| s.opacity(0.))
-                        })
-                        .child(indicator.render()),
-                );
-            } else {
-                details = details.child(indicator.render());
-            }
+            end = end.child(indicator.render());
+        }
+        if owner.is_none() {
+            end = end
+                .when(self.activity, |d| d.min_w(px(24.)))
+                .opacity(if menu_open { 0. } else { 1. })
+                .group_hover("session-row", |s| s.opacity(0.));
+        }
+        if details_first {
+            details = details.child(end);
+        } else if self.activity || status.is_some() {
+            title = title.child(end);
         }
         let mut lines = column()
             .flex_1()
@@ -679,6 +731,7 @@ impl Desktop {
             "title" => lines.child(title).child(details),
             _ => lines.child(details).child(title),
         };
+        let mut menu_top = if details_first { 2. } else { 4. };
         if layout == "reply" {
             let preview = match session_state(s, background) {
                 NeedsApproval | NeedsAnswer | Paused | Limited | Error => {
@@ -688,6 +741,9 @@ impl Desktop {
             };
             if let Some(preview) = preview.filter(|s| !s.trim().is_empty()) {
                 lines = lines.child(caption(preview.to_owned(), p).truncate().w_full());
+            } else {
+                // Without its last line the two remaining lines are centered in the card.
+                menu_top += 9.;
             }
         }
         let height = if compact {
@@ -727,6 +783,15 @@ impl Desktop {
             control = control.pl(px(32.));
         }
         let harness = provider_mark(&s.provider, self.sidebar_state.provider_colors, p);
+        let harness = if self.activity {
+            row()
+                .w(px(16.))
+                .flex_shrink_0()
+                .justify_center()
+                .child(harness)
+        } else {
+            harness
+        };
         control = if self.activity && cards["harness"] == "end" && !compact {
             control.child(lines).child(harness.self_end().mb_1())
         } else {
@@ -749,8 +814,9 @@ impl Desktop {
             move |this, w, cx| this.toggle(Popover::Session(target.clone()), w, cx),
         )
         .size(px(24.))
-        .when(self.activity, |d| d.mr(px(8.)))
-        .when(!self.activity, |d| d.absolute().right(px(8.)).top(px(4.)))
+        .absolute()
+        .right(px(8.))
+        .top(px(menu_top))
         .opacity(if menu_open { 1. } else { 0. })
         .group_hover("session-row", |style| style.opacity(1.))
         .focus_visible(|style| {
@@ -855,12 +921,16 @@ impl Desktop {
             .h(px(28.))
             .mb(px(8.))
             .flex_shrink_0();
+        let tab_palette = Palette {
+            hover: transparent_black(),
+            ..p
+        };
         for (activity, label) in [(false, "Projects"), (true, "Activity")] {
             switch = switch.child(
                 action(
                     format!("sidebar-{label}"),
                     format!("{label} view"),
-                    p,
+                    tab_palette,
                     cx,
                     move |this, _, cx| {
                         if this.activity != activity && this.dismiss(cx) {
@@ -868,13 +938,18 @@ impl Desktop {
                         }
                     },
                 )
+                .group("sidebar-tab")
                 .h(px(24.))
                 .text_size(px((p.ui_size - 2.).max(10.)))
                 .text_color(p.muted)
                 .when(self.activity == activity, |d| {
                     d.text_color(p.foreground).font_weight(FontWeight::MEDIUM)
                 })
-                .child(label),
+                .child(
+                    div()
+                        .group_hover("sidebar-tab", move |s| s.text_color(p.foreground))
+                        .child(label),
+                ),
             );
         }
         switch = switch.child(fill());

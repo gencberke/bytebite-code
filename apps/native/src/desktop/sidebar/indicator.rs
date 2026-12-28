@@ -5,6 +5,7 @@ use super::*;
 pub(in crate::desktop) struct Indicator {
     glyph: &'static str,
     color: Hsla,
+    pub(in crate::desktop) expires: Option<i64>,
     pub(in crate::desktop) label: &'static str,
 }
 
@@ -13,13 +14,13 @@ impl Indicator {
         session: &SessionSummary,
         background: bool,
         now: i64,
+        reads: &ReadTimes,
         p: Palette,
     ) -> Option<Self> {
         use SessionState::*;
         let mut state = session_state(session, background);
-        let fresh =
-            session.unread || mark_expires_at(session.last_activity_at_ms, None) > now as f64;
-        if matches!(state, Done | Failed) && !fresh {
+        let expires = reads.expiry(session, state);
+        if expires.is_some_and(|at| at <= now) {
             state = if background { Background } else { Idle };
         }
         // --agent-working and --agent-question are independent of the accent and
@@ -39,6 +40,7 @@ impl Indicator {
             Idle => return None,
         };
         Some(Self {
+            expires: expires.filter(|&at| at > now),
             glyph,
             color,
             label,

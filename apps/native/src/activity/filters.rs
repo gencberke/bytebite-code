@@ -1,7 +1,7 @@
 use bytebite_code_contracts::SessionSummary;
 use serde_json::Value;
 
-use crate::activity::state::{self, SessionState};
+use crate::activity::state::SessionState;
 use crate::activity::time;
 
 const DATE_PERIODS: [&str; 3] = ["today", "week", "month"];
@@ -63,23 +63,13 @@ impl ActivityFilters {
         session: &SessionSummary,
         state: SessionState,
         attention: bool,
-        now_ms: f64,
         since_ms: f64,
     ) -> bool {
         if !self.environment.is_empty() && !self.environment.iter().any(|value| value == computer) {
             return false;
         }
         if !self.status.is_empty() {
-            let mut visible_state = state;
-            // The Done and Failed marks turn into Idle after the read grace
-            // period; an excluded Session can become visible at that instant.
-            if !session.unread
-                && matches!(state, SessionState::Done | SessionState::Failed)
-                && state::mark_expires_at(session.last_activity_at_ms, None) <= now_ms
-            {
-                visible_state = SessionState::Idle;
-            }
-            let name = status_name(visible_state);
+            let name = status_name(state);
             let matches_state = self.status.iter().any(|value| value == name);
             let matches_attention =
                 attention && self.status.iter().any(|value| value == "attention");

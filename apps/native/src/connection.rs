@@ -10,6 +10,7 @@ pub const STABLE_CONNECTION: Duration = Duration::from_secs(30);
 
 pub struct Model {
     pub snapshot: Snapshot,
+    pub reads: crate::activity::state::ReadTimes,
     pub settings: SettingsSnapshot,
     pub resources: Option<Box<ResourceUsageSample>>,
     queue_targets: HashMap<String, LocalTarget>,
@@ -88,6 +89,7 @@ fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
     Ok((
         Model {
             queue_targets,
+            reads: Default::default(),
             snapshot,
             settings,
             resources: None,
@@ -244,12 +246,15 @@ impl Model {
                     }
                 }
                 if let Some(row) = old {
+                    self.reads
+                        .changed(row, &session, chrono::Utc::now().timestamp_millis());
                     *row = session;
                 } else {
                     s.sessions.push(session);
                 }
             }
             SessionRemoved { session_id } | SessionArchived { session_id } => {
+                self.reads.forget(&session_id);
                 self.queue_targets.remove(&session_id);
                 s.sessions.retain(|item| item.id != session_id);
                 s.restart_continuations
