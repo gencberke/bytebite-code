@@ -84,7 +84,7 @@ pub(super) fn show_error() {
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(472.), px(236.)), cx);
         let options = WindowOptions {
-            app_id: Some("dev.bytebite.code.native".into()),
+            app_id: Some(crate::WINDOW_APP_ID.into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(440.), px(220.))),
             titlebar: Some(TitlebarOptions {

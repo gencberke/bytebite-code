@@ -12,6 +12,15 @@ fn main() {}
 
 #[cfg(target_os = "linux")]
 fn main() {
+    // Keep the package identity in executable data through LTO and symbol stripping.
+    #[cfg(not(debug_assertions))]
+    std::hint::black_box(concat!(
+        "BYTEBITE_CODE_EXECUTABLE_V1:",
+        env!("CARGO_BIN_NAME"),
+        ":",
+        env!("CARGO_PKG_VERSION"),
+        "\0"
+    ));
     // A direct launch outside the private PID/network/mount namespaces
     // must not create a display or open WebKit.
     if !confined() {

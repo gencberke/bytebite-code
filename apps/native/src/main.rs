@@ -111,7 +111,25 @@ fn keybindings(cx: &mut App) {
     ]);
 }
 
+// Match the Linux desktop entry stem on Wayland and its StartupWMClass
+// on X11. The profile directory is independent of the window identity.
+const WINDOW_APP_ID: &str = if cfg!(target_os = "linux") {
+    env!("CARGO_BIN_NAME")
+} else {
+    "dev.bytebite.code.native"
+};
+
 fn main() -> anyhow::Result<()> {
+    // Keep the package identity in executable data through LTO and symbol stripping.
+    #[cfg(not(debug_assertions))]
+    #[cfg(not(any(feature = "driver", feature = "acceptance")))]
+    std::hint::black_box(concat!(
+        "BYTEBITE_CODE_EXECUTABLE_V1:",
+        env!("CARGO_BIN_NAME"),
+        ":",
+        env!("CARGO_PKG_VERSION"),
+        "\0"
+    ));
     bytebite_code_native::render_process::run_if_requested();
     #[cfg(feature = "driver")]
     let plan = desktop::acceptance::Plan::from_args()?;
@@ -180,7 +198,7 @@ fn main() -> anyhow::Result<()> {
         .detach();
         let bounds = Bounds::centered(None, size(px(1280.), px(850.)), cx);
         let window_options = WindowOptions {
-            app_id: Some("dev.bytebite.code.native".into()),
+            app_id: Some(WINDOW_APP_ID.into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(800.), px(600.))),
             titlebar: Some(TitlebarOptions {

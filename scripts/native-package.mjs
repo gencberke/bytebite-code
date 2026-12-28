@@ -49,8 +49,8 @@ import { archVersion } from './arch-package.mjs'
 import { debianVersion } from './linux-package.mjs'
 import { fileSha256 } from './process-staging.mjs'
 import { parseReleaseVersion } from './release-version.mjs'
-import { sourceIdentity } from './source-identity.mjs'
-import { executableName, toolEnvironment } from './toolchain.mjs'
+import { sourceChanged, sourceIdentity } from './source-identity.mjs'
+import { toolEnvironment } from './toolchain.mjs'
 import { sha256Sums } from './windows-package-contract.mjs'
 
 export const IDENTITY = {
@@ -375,6 +375,11 @@ export function nativePackageOptions(args, platform = process.platform) {
   const format = platform === 'linux' ? (values.format ?? 'all') : undefined
   if (format !== undefined && !['deb', 'arch', 'all'].includes(format))
     throw new Error('Use --format deb, arch or all.')
+  if (values.built) {
+    const directory = dirname(values.built)
+    if (platform !== 'win32') values['built-launcher'] ??= join(directory, IDENTITY.launcherName)
+    if (platform === 'linux') values['built-page'] ??= join(directory, IDENTITY.pageHelperName)
+  }
   return {
     help: false,
     built: values.built,
@@ -438,27 +443,30 @@ export function renderInfoPlist(template, { version }) {
 }
 
 function nsisString(value) {
-  return String(value).replaceAll('$', '$$').replaceAll('"', '$\\"')
-}
-
-function nsisPath(value) {
-  return nsisString(String(value))
+  return String(value)
+    .replaceAll('$', () => '$$')
+    .replaceAll('"', '$\\"')
 }
 
 export function renderNsisScript(template, values) {
   const version4 = /^(\d+)\.(\d+)\.(\d+)/.exec(values.version)
   if (!version4) throw new Error(`Cannot turn version ${values.version} into an NSIS file version.`)
-  return template
-    .replaceAll('@PRODUCT_NAME@', nsisString(values.displayName))
-    .replaceAll('@MAIN_BINARY_NAME@', nsisString(values.mainBinaryName))
-    .replaceAll('@IDENTIFIER@', nsisString(values.identifier))
-    .replaceAll('@VERSION@', nsisString(values.version))
-    .replaceAll('@VERSION4@', `${version4[1]}.${version4[2]}.${version4[3]}.0`)
-    .replaceAll('@OUTFILE@', nsisPath(values.outfile))
-    .replaceAll('@MAIN_BINARY@', nsisPath(values.mainBinary))
-    .replaceAll('@LICENSE@', nsisPath(values.license))
-    .replaceAll('@NOTICES@', nsisPath(values.notices))
-    .replaceAll('@ICON@', nsisPath(values.icon))
+  const fields = {
+    PRODUCT_NAME: values.displayName,
+    MAIN_BINARY_NAME: values.mainBinaryName,
+    IDENTIFIER: values.identifier,
+    VERSION: values.version,
+    VERSION4: version4.slice(1).join('.') + '.0',
+    OUTFILE: values.outfile,
+    MAIN_BINARY: values.mainBinary,
+    LICENSE: values.license,
+    NOTICES: values.notices,
+    ICON: values.icon
+  }
+  // A single replacement pass keeps NSIS escapes literal in build paths.
+  return template.replace(/@([A-Z0-9_]+)@/g, (token, name) =>
+    Object.hasOwn(fields, name) ? nsisString(fields[name]) : token
+  )
 }
 
 function readDefines(text) {
@@ -501,10 +509,18 @@ export function validateNsisScript(text, expected) {
   const missingTargets = expected.installedFiles.filter((target) => !targets.includes(target))
   check(
     'installed files match the allowlist',
-    mainBinary && unexpectedFiles === 0 && unwantedTargets.length === 0 && missingTargets.length === 0,
+    mainBinary &&
+      unexpectedFiles === 0 &&
+      unwantedTargets.length === 0 &&
+      missingTargets.length === 0 &&
+      targets.length === expected.installedFiles.length + 1,
     { targets, unexpectedFiles, unwantedTargets, missingTargets }
   )
-  check('installer installs the main executable', mainBinary, define('MAINBINARYNAME'))
+  check(
+    'installer installs the staged executable',
+    installed.some((file) => file.main && file.source === nsisString(expected.mainBinary)),
+    expected.mainBinary
+  )
   check('main executable name', define('MAINBINARYNAME') === expected.mainBinaryName, define('MAINBINARYNAME'))
   check(
     'main executable has .exe naming',
@@ -540,7 +556,7 @@ export function validateNsisScript(text, expected) {
     { installDir, bundleId: define('BUNDLEID') }
   )
   const outfile = /^\s*OutFile\s+"([^"]+)"/im.exec(commands)?.[1]
-  check('installer output path matches', outfile === expected.outfile, outfile)
+  check('installer output path matches', outfile === nsisString(expected.outfile), outfile)
   const autoUpdateOff = /"AutoUpdate"\s+0\b/.test(commands) && !/"AutoUpdate"\s+[1-9]\b/.test(commands)
   const updater = /\bupdater\b|TauriUpdater|createUpdaterArtifacts|plugins\.updater/i.test(commands)
   check('automatic updates are disabled', autoUpdateOff && !updater, { AutoUpdate: autoUpdateOff, updater })
@@ -642,41 +658,102 @@ export function linuxDependsForLibraries(libraries, format) {
   return { depends, unknown }
 }
 
-/** Validate the host executable container and target architecture from its first bytes. */
-export function assertExecutableBuffer(bytes, platform, label = 'executable') {
+// A stripped executable can have no section or symbol table. Linux loads the
+// program headers, so check those without reading the whole binary into memory.
+function assertLinuxExecutable(read, size, label) {
+  const fail = () => {
+    throw new Error(`${label} is not an x86_64 ELF executable with the glibc loader for this native package.`)
+  }
+  if (size < 64) fail()
+  const header = read(0, 64)
+  if (
+    header.readUInt32LE(0) !== 0x464c457f ||
+    header[4] !== 2 ||
+    header[5] !== 1 ||
+    header[6] !== 1 ||
+    ![2, 3].includes(header.readUInt16LE(16)) || // ET_EXEC or ET_DYN (PIE)
+    header.readUInt16LE(18) !== 62 ||
+    header.readUInt32LE(20) !== 1 ||
+    header.readUInt16LE(52) !== 64 ||
+    header.readUInt16LE(54) !== 56
+  )
+    fail()
+  const entry = header.readBigUInt64LE(24)
+  const offset = Number(header.readBigUInt64LE(32))
+  const length = header.readUInt16LE(56) * 56
+  if (!entry || offset < 64 || !length || length > 65536 || offset + length > size) fail()
+  const table = read(offset, length)
+  let executableEntry = false
+  let glibc = false
+  for (let i = 0; i < length; i += 56) {
+    const type = table.readUInt32LE(i)
+    if (type !== 1 && type !== 3) continue // PT_LOAD, PT_INTERP
+    const start = Number(table.readBigUInt64LE(i + 8))
+    const bytes = table.readBigUInt64LE(i + 32)
+    if (start + Number(bytes) > size) fail()
+    if (type === 3) {
+      if (glibc || bytes < 2n || bytes > 4096n) fail()
+      const loader = read(start, Number(bytes)).toString('utf8')
+      if (!/^\/[^\0]*\/ld-linux-x86-64\.so\.2\0$/.test(loader)) fail()
+      glibc = true
+    } else {
+      if (bytes > table.readBigUInt64LE(i + 40)) fail()
+      const address = table.readBigUInt64LE(i + 16)
+      const executable = (table.readUInt32LE(i + 4) & 1) !== 0 // PF_X
+      if (executable && entry >= address && entry < address + bytes) executableEntry = true
+    }
+  }
+  if (!executableEntry || !glibc) fail()
+}
+
+/** Apply the same container and architecture checks to files and in-memory inputs. */
+function assertExecutableHeader(read, size, platform, label) {
   const fail = (expected) => {
     throw new Error(`${label} is not an ${expected} executable for this native package.`)
   }
   if (platform === 'darwin') {
-    if (bytes.length < 8 || bytes.readUInt32LE(0) !== 0xfeedfacf || bytes.readUInt32LE(4) !== 0x0100000c)
+    if (size < 32) fail('arm64 Mach-O')
+    const header = read(0, 32)
+    if (
+      header.readUInt32LE(0) !== 0xfeedfacf ||
+      header.readUInt32LE(4) !== 0x0100000c ||
+      header.readUInt32LE(12) !== 2 // MH_EXECUTE
+    )
       fail('arm64 Mach-O')
   } else if (platform === 'win32') {
-    if (bytes.length < 64 || bytes[0] !== 0x4d || bytes[1] !== 0x5a) fail('x86_64 PE')
-    const peOffset = bytes.readUInt32LE(0x3c)
+    const expected = 'x86_64 PE32+ GUI'
+    if (size < 64) fail(expected)
+    const dos = read(0, 64)
+    const offset = dos.readUInt32LE(0x3c)
+    // The signature and COFF header precede the 112-byte PE32+ fixed optional header.
+    if (dos.readUInt16LE(0) !== 0x5a4d || offset < 64 || offset > 1024 * 1024 || offset + 24 + 112 > size)
+      fail(expected)
+    const pe = read(offset, 24 + 112)
+    const sections = pe.readUInt16LE(6)
+    const optionalSize = pe.readUInt16LE(20)
+    const flags = pe.readUInt16LE(22)
     if (
-      peOffset + 6 > bytes.length ||
-      bytes[peOffset] !== 0x50 ||
-      bytes[peOffset + 1] !== 0x45 ||
-      bytes[peOffset + 2] !== 0 ||
-      bytes[peOffset + 3] !== 0 ||
-      bytes.readUInt16LE(peOffset + 4) !== 0x8664
+      pe.readUInt32LE(0) !== 0x4550 ||
+      pe.readUInt16LE(4) !== 0x8664 ||
+      !sections ||
+      optionalSize < 112 ||
+      offset + 24 + optionalSize + sections * 40 > size ||
+      (flags & 0x0002) === 0 || // IMAGE_FILE_EXECUTABLE_IMAGE
+      (flags & 0x2000) !== 0 || // IMAGE_FILE_DLL
+      pe.readUInt16LE(24) !== 0x20b ||
+      pe.readUInt32LE(24 + 16) === 0 || // AddressOfEntryPoint
+      pe.readUInt16LE(24 + 68) !== 2 // IMAGE_SUBSYSTEM_WINDOWS_GUI
     )
-      fail('x86_64 PE')
+      fail(expected)
   } else if (platform === 'linux') {
-    if (
-      bytes.length < 20 ||
-      bytes[0] !== 0x7f ||
-      bytes[1] !== 0x45 ||
-      bytes[2] !== 0x4c ||
-      bytes[3] !== 0x46 ||
-      bytes[4] !== 2 ||
-      bytes[5] !== 1 ||
-      bytes.readUInt16LE(18) !== 62
-    )
-      fail('x86_64 ELF')
+    assertLinuxExecutable(read, size, label)
   } else {
     throw new Error(`No executable guard for ${platform}.`)
   }
+}
+
+export function assertExecutableBuffer(bytes, platform, label = 'executable') {
+  assertExecutableHeader((offset, length) => bytes.subarray(offset, offset + length), bytes.length, platform, label)
 }
 
 function readAt(path, offset, length) {
@@ -701,10 +778,15 @@ const PRODUCTION_BINARY_NAMES = new Set([
   `${IDENTITY.launcherName}.exe`
 ])
 
-/** Refuse to turn the production app or its launcher into the native test package binary. */
+/** Refuse to turn the production app or a helper into the native test package binary. */
 export function assertNativeMainBinaryPath(path) {
-  if (PRODUCTION_BINARY_NAMES.has(basename(path)))
-    throw new Error(`Refusing to package production or launcher executable as ${IDENTITY.binaryName}: ${path}`)
+  const name = basename(path)
+  if (
+    PRODUCTION_BINARY_NAMES.has(name) ||
+    name === IDENTITY.pageHelperName ||
+    name === `${IDENTITY.pageHelperName}.exe`
+  )
+    throw new Error(`Refusing to package production or helper executable as ${IDENTITY.binaryName}: ${path}`)
   return path
 }
 
@@ -747,29 +829,49 @@ function findPageManifest(env) {
   )
 }
 
-// Cargo writes driver, acceptance and ordinary builds to the same executable
-// path. Check the staged bytes without running the candidate or loading it all.
-export async function assertNoAcceptanceFeatures(chunks) {
-  const markers = [
+// Scan and hash the same bytes. Cargo writes driver, acceptance and ordinary
+// builds to the same path, and a prebuilt executable can have any filename.
+export async function inspectExecutableBytes(chunks, name, version) {
+  const prefix = 'BYTEBITE_CODE_EXECUTABLE_V1:'
+  const expected = Buffer.from(`${prefix}${name}:${version}\0`)
+  const forbidden = [
     'BYTEBITE_CODE_NATIVE_DEBUG_DRIVER_V1',
     'BYTEBITE_CODE_NATIVE_RELEASE_DRIVER_V1',
     'Set BYTEBITE_CODE_DATA_DIR to an isolated acceptance store.'
   ]
-  const overlap = Math.max(...markers.map((marker) => marker.length)) - 1
+  const overlap = Math.max(expected.length, ...forbidden.map((marker) => marker.length)) - 1
+  const hash = createHash('sha256')
+  let size = 0
   let tail = Buffer.alloc(0)
+  let identities = 0
+  let found = false
   for await (const chunk of chunks) {
+    size += chunk.length
+    hash.update(chunk)
     const bytes = Buffer.concat([tail, chunk])
-    for (const marker of markers) {
+    for (const marker of forbidden) {
       if (bytes.includes(marker))
         throw new Error('Refusing to package a native acceptance or driver build. Rebuild without test features.')
     }
+    // Count each prefix once, even if the role or version spans reads.
+    const start = Math.max(0, tail.length - prefix.length + 1)
+    for (let i = bytes.indexOf(prefix, start); i >= 0; i = bytes.indexOf(prefix, i + 1)) identities += 1
+    if (bytes.includes(expected)) found = true
     tail = bytes.subarray(-overlap)
   }
+  if (!found || identities !== 1) throw new Error(`Missing or conflicting executable identity for ${name} ${version}.`)
+  return { bytes: size, sha256: hash.digest('hex') }
 }
 
-async function stageMainBinary(source, target) {
-  copyRegular(source, target, 0o755)
-  await assertNoAcceptanceFeatures(createReadStream(target))
+export async function nativeInput(path, platform, name, version) {
+  assertExecutableFile(path, platform)
+  return { path, ...(await inspectExecutableBytes(createReadStream(path), name, version)) }
+}
+
+export async function stageNativeInput(input, target) {
+  copyRegular(input.path, target, 0o755)
+  if ((await fileSha256(target)) !== input.sha256)
+    throw new Error(`Staged executable differs from input: ${input.path}`)
 }
 
 function assertExecutableFile(path, platform) {
@@ -778,19 +880,7 @@ function assertExecutableFile(path, platform) {
   if (!stat.isFile()) throw new Error(`Not a regular executable: ${path}`)
   if (!stat.size) throw new Error(`Empty executable: ${path}`)
   if (platform !== 'win32') accessSync(path, constants.X_OK)
-  if (platform === 'win32') {
-    const head = readAt(path, 0, 64)
-    if (head[0] !== 0x4d || head[1] !== 0x5a || head.length < 64)
-      throw new Error(`${path} is not an x86_64 PE executable for this native package.`)
-    const peOffset = head.readUInt32LE(0x3c)
-    if (peOffset < 0x40 || peOffset > 1024 * 1024)
-      throw new Error(`${path} is not an x86_64 PE executable for this native package.`)
-    const pe = readAt(path, peOffset, 6)
-    if (pe[0] !== 0x50 || pe[1] !== 0x45 || pe[2] !== 0 || pe[3] !== 0 || pe.readUInt16LE(4) !== 0x8664)
-      throw new Error(`${path} is not an x86_64 PE executable for this native package.`)
-  } else {
-    assertExecutableBuffer(readAt(path, 0, 32), platform, path)
-  }
+  assertExecutableHeader((offset, length) => readAt(path, offset, length), stat.size, platform, path)
 }
 
 function filterEnvironment(extra = {}) {
@@ -801,16 +891,16 @@ function filterEnvironment(extra = {}) {
   return toolEnvironment({ ...extra }, filtered)
 }
 
-function runToolChecked(name, args, { cwd = repoRoot, env = toolEnvironment(), inherit = false } = {}) {
+function runToolChecked(name, args, { cwd = repoRoot, env = toolEnvironment(), inheritStderr = false } = {}) {
   const result = spawnSync(name, args, {
     cwd,
     env,
     encoding: 'utf8',
-    stdio: inherit ? 'inherit' : ['ignore', 'pipe', 'pipe'],
+    stdio: ['ignore', 'pipe', inheritStderr ? 'inherit' : 'pipe'],
     maxBuffer: 512 * 1024 * 1024
   })
   if (result.error || result.status !== 0) {
-    const detail = inherit
+    const detail = inheritStderr
       ? `${result.error ?? `exit ${result.status}`}`
       : `${result.error ?? result.stderr?.trim() ?? `exit ${result.status}`}`
     throw new Error(`${name} ${args.join(' ')} failed: ${detail}`)
@@ -880,9 +970,56 @@ function prepareOutputFolder() {
   return folder
 }
 
-function checkSource() {
-  const source = sourceIdentity()
-  return source
+export function packageSource(buildMode, before, after) {
+  if (sourceChanged(before, after)) throw new Error('Source changed during the native build or packaging.')
+  return { packagingSource: before, source: buildMode === 'cargo' ? before : null }
+}
+
+// Pin every role to the same host target even when Cargo has a configured
+// build.target. Explicit targets use a separate release output directory.
+export function nativeCargoBuild(name, selection, platform = process.platform) {
+  const { triple } = TARGETS[platform]
+  return {
+    name,
+    executable: at('target', triple, 'release', platform === 'win32' ? `${name}.exe` : name),
+    args: [
+      'build',
+      '--locked',
+      '--release',
+      '--message-format=json-render-diagnostics',
+      ...selection,
+      '--bin',
+      name,
+      '--target',
+      triple,
+      '--target-dir',
+      at('target')
+    ]
+  }
+}
+
+export function cargoExecutable(stdout, { name, executable }) {
+  const binaries = stdout
+    .split('\n')
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .filter(
+      (item) =>
+        item.reason === 'compiler-artifact' &&
+        item.target.kind.includes('bin') &&
+        item.target.name === name &&
+        item.executable
+    )
+  if (binaries.length !== 1) throw new Error(`Cargo did not report exactly one executable for ${name}.`)
+  if (relative(executable, binaries[0].executable) !== '')
+    throw new Error(`Unexpected Cargo output for ${name}: ${binaries[0].executable}. Expected ${executable}.`)
+  return binaries[0].executable
+}
+
+function buildBinary(name, selection, env) {
+  const build = nativeCargoBuild(name, selection)
+  const result = runToolChecked('cargo', build.args, { env, inheritStderr: true })
+  return cargoExecutable(result.stdout, build)
 }
 
 function platformFiles() {
@@ -902,7 +1039,7 @@ function platformFiles() {
   }
 }
 
-async function packageMac({ output, version, binaryPath, launcherPath, startedAt }) {
+async function packageMac({ output, version, inputs, startedAt }) {
   const checks = []
   const check = (name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail })
   const files = platformFiles()
@@ -912,19 +1049,19 @@ async function packageMac({ output, version, binaryPath, launcherPath, startedAt
   const resources = join(contents, 'Resources')
   mkdirSync(macos, { recursive: true })
   mkdirSync(resources, { recursive: true })
-  await stageMainBinary(binaryPath, join(macos, IDENTITY.binaryName))
-  copyRegular(launcherPath, join(macos, IDENTITY.launcherName), 0o755)
+  await stageNativeInput(inputs.main, join(macos, IDENTITY.binaryName))
+  await stageNativeInput(inputs.launcher, join(macos, IDENTITY.launcherName))
   copyRegular(files.appIcon, join(resources, 'AppIcon.icns'), 0o644)
   if (existsSync(files.assetsCar)) copyRegular(files.assetsCar, join(resources, 'Assets.car'), 0o644)
   copyRegular(files.license, join(resources, 'LICENSE'), 0o644)
   copyRegular(files.notices, join(resources, 'THIRD_PARTY_NOTICES.md'), 0o644)
   check(
     'copied native binary matches the packaged input before signing',
-    (await fileSha256(join(macos, IDENTITY.binaryName))) === (await fileSha256(binaryPath))
+    (await fileSha256(join(macos, IDENTITY.binaryName))) === inputs.main.sha256
   )
   check(
     'copied launcher matches the packaged input before signing',
-    (await fileSha256(join(macos, IDENTITY.launcherName))) === (await fileSha256(launcherPath))
+    (await fileSha256(join(macos, IDENTITY.launcherName))) === inputs.launcher.sha256
   )
   const plistPath = join(contents, 'Info.plist')
   writeFileSync(plistPath, renderInfoPlist(readFileSync(files.infoPlist, 'utf8'), { version }))
@@ -1107,14 +1244,14 @@ function findMakensis(explicit) {
   )
 }
 
-async function packageWindows({ output, version, binaryPath, startedAt, makensis }) {
+async function packageWindows({ output, version, inputs, startedAt, makensis }) {
   const checks = []
   const check = (name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail })
   const files = platformFiles()
   const stage = makeStage('native-windows-')
   try {
     const stagedBinary = join(stage, windowsMainBinaryName())
-    await stageMainBinary(binaryPath, stagedBinary)
+    await stageNativeInput(inputs.main, stagedBinary)
     copyRegular(files.license, join(stage, 'LICENSE'), 0o644)
     copyRegular(files.notices, join(stage, 'THIRD_PARTY_NOTICES.md'), 0o644)
     if (!existsSync(files.windowsIcon)) throw new Error(`Missing Windows icon: ${files.windowsIcon}`)
@@ -1136,6 +1273,7 @@ async function packageWindows({ output, version, binaryPath, startedAt, makensis
       displayName: IDENTITY.displayName,
       identifier: IDENTITY.identifier,
       mainBinaryName: windowsMainBinaryName(),
+      mainBinary: stagedBinary,
       installedFiles: ['LICENSE', 'THIRD_PARTY_NOTICES.md'],
       outfile
     })
@@ -1153,10 +1291,7 @@ async function packageWindows({ output, version, binaryPath, startedAt, makensis
       const bytes = readAt(outfile, 0, 64)
       check('installer is a PE executable', bytes[0] === 0x4d && bytes[1] === 0x5a, outfile)
     }
-    check(
-      'staged executable matches the packaged input',
-      (await fileSha256(stagedBinary)) === (await fileSha256(binaryPath))
-    )
+    check('staged executable matches the packaged input', (await fileSha256(stagedBinary)) === inputs.main.sha256)
     check(
       'Windows package ships no launcher',
       !walkFiles(stage).some((file) => file.toLowerCase().includes(IDENTITY.launcherName))
@@ -1209,34 +1344,27 @@ function decompressZstd(archivePath, tarPath, zstdCli) {
 }
 
 function readNeededLibraries(binaryPath) {
-  const result = spawnSync('readelf', ['-d', binaryPath], { encoding: 'utf8' })
-  if (result.error || result.status !== 0)
-    return { libraries: [], warning: 'readelf unavailable; using curated dependencies' }
-  return {
-    libraries: [...result.stdout.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map((match) => match[1]),
-    warning: undefined
-  }
+  const output = runToolChecked('readelf', ['-d', binaryPath], {
+    env: { ...toolEnvironment(), LC_ALL: 'C' }
+  }).stdout
+  const libraries = [...output.matchAll(/\(NEEDED\)\s+Shared library: \[([^\]]+)\]/g)].map((match) => match[1])
+  if (!libraries.length) throw new Error(`No dynamic dependencies reported for ${binaryPath}.`)
+  return libraries
 }
 
 function linuxDepends(binaries, format) {
-  const warnings = []
-  const libraries = []
-  for (const binary of binaries) {
-    const result = readNeededLibraries(binary)
-    libraries.push(...result.libraries)
-    if (result.warning && !warnings.includes(result.warning)) warnings.push(result.warning)
-  }
+  const libraries = binaries.flatMap(readNeededLibraries)
   const override = format === 'arch' ? process.env.NATIVE_PACKAGE_ARCH_DEPENDS : process.env.NATIVE_PACKAGE_DEB_DEPENDS
   if (override) {
     const depends = override
       .split(format === 'arch' ? /[\s,]+/ : ',')
       .map((item) => item.trim())
       .filter(Boolean)
-    return { depends, warnings, unknown: [] }
+    return { depends, warnings: [] }
   }
   const resolved = linuxDependsForLibraries(libraries, format)
-  if (resolved.unknown.length) warnings.push(`Unmapped shared libraries (${format}): ${resolved.unknown.join(', ')}`)
-  return { depends: resolved.depends, warnings }
+  if (resolved.unknown.length) throw new Error(`Unmapped shared libraries (${format}): ${resolved.unknown.join(', ')}`)
+  return { depends: resolved.depends, warnings: [] }
 }
 
 const LINUX_BIN = `usr/lib/${IDENTITY.binaryName}/${IDENTITY.binaryName}`
@@ -1261,14 +1389,14 @@ export function linuxAllowedPaths(kind) {
   return [LINUX_LINK, LINUX_BIN, LINUX_LAUNCHER, LINUX_PAGE, LINUX_DESKTOP, LINUX_ICON, ...docs]
 }
 
-async function stageLinuxRoot(root, kind, { binaryPath, launcherPath, pagePath }) {
-  if (!pagePath) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
+async function stageLinuxRoot(root, kind, inputs) {
+  if (!inputs.page) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
   const files = platformFiles()
   const libDir = join(root, 'usr', 'lib', IDENTITY.binaryName)
   mkdirSync(libDir, { recursive: true })
-  await stageMainBinary(binaryPath, join(root, LINUX_BIN))
-  copyRegular(launcherPath, join(root, LINUX_LAUNCHER), 0o755)
-  copyRegular(pagePath, join(root, LINUX_PAGE), 0o755)
+  await stageNativeInput(inputs.main, join(root, LINUX_BIN))
+  await stageNativeInput(inputs.launcher, join(root, LINUX_LAUNCHER))
+  await stageNativeInput(inputs.page, join(root, LINUX_PAGE))
   mkdirSync(join(root, 'usr', 'bin'), { recursive: true })
   symlinkSync(`../lib/${IDENTITY.binaryName}/${IDENTITY.binaryName}`, join(root, LINUX_LINK))
   copyRegular(files.desktop, join(root, LINUX_DESKTOP), 0o644)
@@ -1288,7 +1416,7 @@ async function stageLinuxRoot(root, kind, { binaryPath, launcherPath, pagePath }
   chmodDirectories(root, 0o755)
 }
 
-async function validateLinuxRoot(root, kind, { binaryPath, launcherPath, pagePath }) {
+async function validateLinuxRoot(root, kind, inputs) {
   const checks = []
   const check = (name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail })
   const files = platformFiles()
@@ -1346,18 +1474,17 @@ async function validateLinuxRoot(root, kind, { binaryPath, launcherPath, pagePat
     )
   check(
     'native binary matches the packaged input',
-    existsSync(join(root, LINUX_BIN)) && (await fileSha256(join(root, LINUX_BIN))) === (await fileSha256(binaryPath))
+    existsSync(join(root, LINUX_BIN)) && (await fileSha256(join(root, LINUX_BIN))) === inputs.main.sha256
   )
   check(
     'launcher matches the packaged input',
-    existsSync(join(root, LINUX_LAUNCHER)) &&
-      (await fileSha256(join(root, LINUX_LAUNCHER))) === (await fileSha256(launcherPath))
+    existsSync(join(root, LINUX_LAUNCHER)) && (await fileSha256(join(root, LINUX_LAUNCHER))) === inputs.launcher.sha256
   )
   check(
     'page helper matches the packaged input',
-    Boolean(pagePath) &&
+    Boolean(inputs.page) &&
       existsSync(join(root, LINUX_PAGE)) &&
-      (await fileSha256(join(root, LINUX_PAGE))) === (await fileSha256(pagePath))
+      (await fileSha256(join(root, LINUX_PAGE))) === inputs.page.sha256
   )
   check(
     'desktop entry matches the template',
@@ -1389,8 +1516,8 @@ async function validateLinuxRoot(root, kind, { binaryPath, launcherPath, pagePat
   return checks
 }
 
-async function packageDeb({ output, version, binaryPath, launcherPath, pagePath, startedAt }) {
-  if (!pagePath) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
+async function packageDeb({ output, version, inputs, startedAt }) {
+  if (!inputs.page) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
   const checks = []
   const check = (name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail })
   const files = platformFiles()
@@ -1399,8 +1526,11 @@ async function packageDeb({ output, version, binaryPath, launcherPath, pagePath,
   try {
     const root = join(stage, 'root')
     mkdirSync(root, { recursive: true })
-    await stageLinuxRoot(root, 'deb', { binaryPath, launcherPath, pagePath })
-    const depends = linuxDepends([binaryPath, launcherPath, pagePath], 'deb')
+    await stageLinuxRoot(root, 'deb', inputs)
+    const depends = linuxDepends(
+      [LINUX_BIN, LINUX_LAUNCHER, LINUX_PAGE].map((file) => join(root, file)),
+      'deb'
+    )
     const control = renderDebianControl(readFileSync(files.control, 'utf8'), {
       packageName: IDENTITY.packageName,
       version: debianVersion(version),
@@ -1445,7 +1575,7 @@ async function packageDeb({ output, version, binaryPath, launcherPath, pagePath,
     const extracted = join(stage, 'extracted')
     mkdirSync(extracted)
     runToolChecked('dpkg-deb', ['--raw-extract', artifact, extracted])
-    checks.push(...(await validateLinuxRoot(extracted, 'deb', { binaryPath, launcherPath, pagePath })))
+    checks.push(...(await validateLinuxRoot(extracted, 'deb', inputs)))
     check('Debian control matches this build', readFileSync(join(extracted, 'DEBIAN', 'control'), 'utf8') === control)
     return {
       checks,
@@ -1470,8 +1600,8 @@ export function invalidArchModes(details) {
   })
 }
 
-async function packageArch({ output, version, binaryPath, launcherPath, pagePath, startedAt }) {
-  if (!pagePath) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
+async function packageArch({ output, version, inputs, startedAt }) {
+  if (!inputs.page) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
   const checks = []
   const check = (name, passed, detail) => checks.push({ name, passed: Boolean(passed), detail })
   const files = platformFiles()
@@ -1480,8 +1610,11 @@ async function packageArch({ output, version, binaryPath, launcherPath, pagePath
   try {
     const root = join(stage, 'root')
     mkdirSync(root, { recursive: true })
-    await stageLinuxRoot(root, 'arch', { binaryPath, launcherPath, pagePath })
-    const depends = linuxDepends([binaryPath, launcherPath, pagePath], 'arch')
+    await stageLinuxRoot(root, 'arch', inputs)
+    const depends = linuxDepends(
+      [LINUX_BIN, LINUX_LAUNCHER, LINUX_PAGE].map((file) => join(root, file)),
+      'arch'
+    )
     const pkgver = `${archVersion(version)}-1`
     writeFileSync(
       join(root, '.PKGINFO'),
@@ -1538,7 +1671,7 @@ async function packageArch({ output, version, binaryPath, launcherPath, pagePath
     const extracted = join(stage, 'extracted')
     mkdirSync(extracted)
     runToolChecked('tar', ['-xpf', inspectTar, '-C', extracted])
-    checks.push(...(await validateLinuxRoot(extracted, 'arch', { binaryPath, launcherPath, pagePath })))
+    checks.push(...(await validateLinuxRoot(extracted, 'arch', inputs)))
     const pkgInfoText = readFileSync(join(extracted, '.PKGINFO'), 'utf8')
     checks.push(...validatePkgInfo(pkgInfoText, { packageName: IDENTITY.packageName, version }))
     check('Arch package base is distinct from production', !/^pkgbase = bytebite-code$/m.test(pkgInfoText))
@@ -1557,19 +1690,19 @@ async function packageArch({ output, version, binaryPath, launcherPath, pagePath
   }
 }
 
-async function packageLinux({ output, version, binaryPath, launcherPath, pagePath, startedAt, format }) {
+async function packageLinux({ output, version, inputs, startedAt, format }) {
   const formats = format === 'all' ? ['deb', 'arch'] : [format]
   const checks = []
   const artifacts = []
   const extras = {}
   if (formats.includes('deb')) {
-    const deb = await packageDeb({ output, version, binaryPath, launcherPath, pagePath, startedAt })
+    const deb = await packageDeb({ output, version, inputs, startedAt })
     checks.push(...deb.checks)
     artifacts.push(...deb.artifacts)
     extras.deb = deb.extra
   }
   if (formats.includes('arch')) {
-    const arch = await packageArch({ output, version, binaryPath, launcherPath, pagePath, startedAt })
+    const arch = await packageArch({ output, version, inputs, startedAt })
     checks.push(...arch.checks)
     artifacts.push(...arch.artifacts)
     extras.arch = arch.extra
@@ -1595,6 +1728,7 @@ async function finish({ output, artifacts, checks, recordBase, extra = {} }) {
       detail: basename(artifact.path)
     })
   }
+  const provenance = packageSource(recordBase.buildMode, recordBase.packagingSource, sourceIdentity())
   const sums = sha256Sums(entries.map((entry) => ({ sha256: entry.sha256, name: entry.name })))
   writeFileSync(join(output, 'SHA256SUMS'), sums)
   checks.push({
@@ -1604,6 +1738,7 @@ async function finish({ output, artifacts, checks, recordBase, extra = {} }) {
   })
   const record = {
     ...recordBase,
+    ...provenance,
     artifacts: entries,
     sha256sums: sums,
     checks,
@@ -1613,7 +1748,8 @@ async function finish({ output, artifacts, checks, recordBase, extra = {} }) {
   for (const { name, passed } of checks) console.log(`  ${passed ? 'passed' : 'FAILED'}  ${name}`)
   const failed = checks.filter((entry) => !entry.passed)
   console.log(`\n${checks.length - failed.length} of ${checks.length} native package checks passed. ${output}`)
-  if (recordBase.source?.uncommittedFiles)
+  if (!record.source) console.log('Warning: the source revision of prebuilt executables is unknown.')
+  if (record.packagingSource.uncommittedFiles)
     console.log('Warning: the tree had uncommitted changes. The package does not describe one commit.')
   for (const entry of entries) console.log(`${entry.sha256}  ${entry.path}`)
   if (failed.length) process.exitCode = 1
@@ -1646,115 +1782,41 @@ async function main() {
       throw new Error(`This package targets ${target.triple}; rustc builds for ${host ?? 'an unknown host'}.`)
   }
 
+  const packagingSource = sourceIdentity()
   const version = readNativeVersion()
   const env = filterEnvironment()
   const startedAt = Date.now()
-  const source = checkSource()
-
-  let binaryPath
-  let launcherPath
-  let pagePath
-  let buildMode = 'built'
-  if (options.built) {
-    binaryPath = assertNativeMainBinaryPath(options.built)
-    assertExecutableFile(binaryPath, platform)
-    if (platform !== 'win32') {
-      launcherPath = options.builtLauncher ?? at('target', 'release', executableName(IDENTITY.launcherName))
-      if (resolve(launcherPath) === resolve(binaryPath))
-        throw new Error('The native executable and launcher must be different files.')
-      assertExecutableFile(launcherPath, platform)
-    }
-    if (platform === 'linux') {
-      pagePath = assertNativePageBinaryPath(
-        options.builtPage ?? at('target', 'release', executableName(IDENTITY.pageHelperName))
-      )
-      if (resolve(pagePath) === resolve(binaryPath) || resolve(pagePath) === resolve(launcherPath))
-        throw new Error('The native executable, launcher and page helper must be different files.')
-      assertExecutableFile(pagePath, platform)
-    }
-  } else {
-    buildMode = 'cargo'
-    runToolChecked(
-      'cargo',
-      [
-        'build',
-        '--locked',
-        '--release',
-        '--manifest-path',
-        at('apps/native/Cargo.toml'),
-        '--bin',
-        IDENTITY.binaryName,
-        '--target-dir',
-        at('target')
-      ],
-      { env, inherit: true }
+  const buildMode = options.built ? 'built' : 'cargo'
+  const binaryPath = assertNativeMainBinaryPath(
+    options.built ?? buildBinary(IDENTITY.binaryName, ['--manifest-path', at('apps/native/Cargo.toml')], env)
+  )
+  const inputs = { main: await nativeInput(binaryPath, platform, IDENTITY.binaryName, version) }
+  if (platform !== 'win32') {
+    const launcherPath = options.built
+      ? options.builtLauncher
+      : buildBinary(IDENTITY.launcherName, ['-p', 'bytebite-code-runtime'], env)
+    if (resolve(launcherPath) === resolve(binaryPath))
+      throw new Error('The native executable and launcher must be different files.')
+    inputs.launcher = await nativeInput(launcherPath, platform, IDENTITY.launcherName, version)
+  }
+  if (platform === 'linux') {
+    const pagePath = assertNativePageBinaryPath(
+      options.built
+        ? options.builtPage
+        : buildBinary(IDENTITY.pageHelperName, ['--manifest-path', findPageManifest(env)], env)
     )
-    binaryPath = assertNativeMainBinaryPath(at('target', 'release', executableName(IDENTITY.binaryName)))
-    assertExecutableFile(binaryPath, platform)
-    if (platform !== 'win32') {
-      runToolChecked(
-        'cargo',
-        [
-          'build',
-          '--locked',
-          '--release',
-          '-p',
-          'bytebite-code-runtime',
-          '--bin',
-          IDENTITY.launcherName,
-          '--target-dir',
-          at('target')
-        ],
-        { env, inherit: true }
-      )
-      launcherPath = at('target', 'release', executableName(IDENTITY.launcherName))
-      assertExecutableFile(launcherPath, platform)
-    }
-    if (platform === 'linux') {
-      const pageManifest = findPageManifest(env)
-      runToolChecked(
-        'cargo',
-        [
-          'build',
-          '--locked',
-          '--release',
-          '--manifest-path',
-          pageManifest,
-          '--bin',
-          IDENTITY.pageHelperName,
-          '--target-dir',
-          at('target')
-        ],
-        { env, inherit: true }
-      )
-      pagePath = assertNativePageBinaryPath(at('target', 'release', executableName(IDENTITY.pageHelperName)))
-      if (resolve(pagePath) === resolve(binaryPath) || resolve(pagePath) === resolve(launcherPath))
-        throw new Error('The native executable, launcher and page helper must be different files.')
-      assertExecutableFile(pagePath, platform)
-    }
+    if (resolve(pagePath) === resolve(binaryPath) || resolve(pagePath) === resolve(inputs.launcher.path))
+      throw new Error('The native executable, launcher and page helper must be different files.')
+    inputs.page = await nativeInput(pagePath, platform, IDENTITY.pageHelperName, version)
   }
 
+  if (buildMode === 'cargo') packageSource(buildMode, packagingSource, sourceIdentity())
   const output = prepareOutputFolder()
+  const context = { output, version, inputs, startedAt }
   let result
-  if (platform === 'darwin') result = await packageMac({ output, version, binaryPath, launcherPath, startedAt })
-  else if (platform === 'win32')
-    result = await packageWindows({
-      output,
-      version,
-      binaryPath,
-      startedAt,
-      makensis: options.makensis
-    })
-  else
-    result = await packageLinux({
-      output,
-      version,
-      binaryPath,
-      launcherPath,
-      pagePath,
-      startedAt,
-      format: options.format
-    })
+  if (platform === 'darwin') result = await packageMac(context)
+  else if (platform === 'win32') result = await packageWindows({ ...context, makensis: options.makensis })
+  else result = await packageLinux({ ...context, format: options.format })
   await finish({
     output,
     artifacts: result.artifacts,
@@ -1773,8 +1835,9 @@ async function main() {
       arch: process.arch,
       buildMode,
       builtExecutable: options.built ?? null,
-      pageHelper: pagePath ?? null,
-      source
+      pageHelper: inputs.page?.path ?? null,
+      inputs,
+      packagingSource
     }
   })
 }

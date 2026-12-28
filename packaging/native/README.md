@@ -30,21 +30,41 @@ node scripts/native-package.mjs --built target/release/bytebite-code-native \
   --built-page target/release/bytebite-code-native-page
 ```
 
-`--built` skips all cargo invocations. It requires binaries for the current
-host platform and architecture: arm64 Mach-O on macOS, x86_64 PE on Windows and
-x86_64 ELF with glibc on Linux. The launcher is required on macOS and Linux
-and defaults to `target/release/bytebite-code-launcher`; Windows ships none
-because providers run in Job Objects. On Linux the separate on-demand helper
-`bytebite-code-native-page` is required; it is its own workspace member
-(`apps/native-page` or equivalent binary target) and defaults to
-`target/release/bytebite-code-native-page` with `--built`, or is built from its
-workspace manifest in normal mode. `--built-page` is accepted only on Linux.
-The version still comes from `apps/native/Cargo.toml` (or
-`[workspace.package]` when inherited), and the packager records the input paths
-and hashes; verify that prebuilt binaries were built from the same revision
-before sharing a private test package. The packager scans each staged app
-executable for the native acceptance host and debug/release driver markers.
-Rebuild without `acceptance` or `driver` if any marker is found.
+Every Cargo build pins `--target` to the host triple, overriding
+`CARGO_BUILD_TARGET` and Cargo's configured `build.target`. The packager
+requires Cargo to report each expected filename in
+`target/<triple>/release/`. The triples are `aarch64-apple-darwin` on macOS,
+`x86_64-pc-windows-msvc` on Windows and `x86_64-unknown-linux-gnu` on Linux.
+The first build on each platform can recompile target dependencies and use
+extra disk space even with a warm `target/release/` cache. Subsequent builds
+reuse that platform's target cache.
+
+`--built` skips Cargo. macOS requires an arm64 Mach-O executable. Windows
+requires an x86_64 PE32+ GUI executable and rejects DLLs and console apps.
+Linux requires an x86_64 ELF executable with the glibc loader. The Linux
+check uses program headers and the entry point, so stripped binaries work.
+
+macOS and Linux require `bytebite-code-launcher`. Windows uses Job Objects.
+Linux also requires the separate `bytebite-code-native-page` workspace
+binary. With `--built`, the packager looks for each required helper beside
+the main executable. If a helper lives elsewhere, specify
+`--built-launcher` or, on Linux, `--built-page`. Missing helpers fail the run.
+
+The version comes from `apps/native/Cargo.toml` or the inherited workspace
+version. Each executable must carry its Cargo binary name and exact package
+version in a marker retained by the entry point. Debug assertions disable
+this marker. Rebuild unmarked binaries in release mode without `acceptance`
+or `driver`. The packager scans for those features and hashes the same bytes
+without running them. Each staged executable must match its input before
+signing or packing.
+
+The packager checks the checkout again after a Cargo build and before
+writing the final record in either mode. A changed commit or worktree
+fingerprint fails the run. In `package.json`,
+`packagingSource` describes the checkout used to package the app. With
+`--built`, `source` is explicitly `null`. Role and version markers detect
+mix-ups but cannot authenticate a prebuilt file or prove its source revision.
+Verify that revision independently before sharing a private test package.
 
 On Windows use the Tauri NSIS distribution under `%LOCALAPPDATA%\tauri\NSIS`
 or an equivalent Unicode NSIS installation with `Include\Win\COM.nsh`,
@@ -53,7 +73,7 @@ No extra plug-in download is needed.
 
 ## Output
 
-Everything lands under `artifacts/native-packages/<timestamp>/`:
+The package outputs land under `artifacts/native-packages/<timestamp>/`.
 
 - macOS: `ByteBite Code Native.app` and
   `ByteBite-Code-Native-Test-<version>-macos-arm64.app.tar.gz`
@@ -61,7 +81,9 @@ Everything lands under `artifacts/native-packages/<timestamp>/`:
   generated `native-installer.nsi`
 - Linux: `bytebite-code-native-test_<version>_amd64.deb` and/or
   `bytebite-code-native-test-<version>-1-x86_64.pkg.tar.zst`
-- `SHA256SUMS` and `package.json` (source identity, version, checks, hashes)
+- `SHA256SUMS` and `package.json` (source, version, checks, artifact hashes).
+  The record's `inputs` lists the path, byte count and SHA-256 of the original
+  `main`, plus `launcher` on Unix and `page` on Linux, before macOS signing.
 
 ## Test-channel guarantees
 
@@ -95,7 +117,8 @@ Everything lands under `artifacts/native-packages/<timestamp>/`:
   `bytebite-code-native-page` helper, the shared icon, the desktop entry with
   `X-ByteBite-Channel=test`, and LICENSE / THIRD_PARTY_NOTICES.md. Runtime
   dependencies are the curated GPUI/engine list, WebKitGTK 4.1/GTK3/libsoup3
-  and isolation prerequisites plus mapped ELF `NEEDED` libraries (override
+  and isolation prerequisites plus mapped ELF `NEEDED` libraries. Packaging
+  requires `readelf` and stops on unmapped libraries (override
   with `NATIVE_PACKAGE_DEB_DEPENDS` or `NATIVE_PACKAGE_ARCH_DEPENDS`). Arch
   compression needs `zstd` or a Node with `zstdCompressSync`; `--format deb`
   avoids it.
@@ -112,12 +135,12 @@ packages. Package installation is done later by the operator.
   additionally require `bwrap` from `bubblewrap` (with unprivileged user
   namespaces available), `Xvfb` from `xvfb` / `xorg-server-xvfb`, and
   WebKitGTK 4.1 with GTK3 (`libwebkit2gtk-4.1-0` + `libgtk-3-0t64 | libgtk-3-0`
-  + `libsoup-3.0-0` on Debian/Ubuntu, `webkit2gtk-4.1` + `gtk3` + `libsoup3` on
-  Arch). `bytebite-code-native-page` is launched only on demand for a gated
-  isolated page; it is not started with the main window. If these runtime
-  prerequisites are missing, the gated page must fail closed without fetching
-  or installing anything, and no user configuration, cache or home paths are
-  modified by this packaging.
+  - `libsoup-3.0-0` on Debian/Ubuntu, `webkit2gtk-4.1` + `gtk3` + `libsoup3` on
+    Arch). `bytebite-code-native-page` is launched only on demand for a gated
+    isolated page; it is not started with the main window. If these runtime
+    prerequisites are missing, the gated page must fail closed without fetching
+    or installing anything, and no user configuration, cache or home paths are
+    modified by this packaging.
 - **Windows x64:** main executable `bytebite-code-native.exe`; no page helper
   bundle, no launcher, no WebView2 bootstrap or automatic browser runtime
   download/install. Installer runs per-user and does not elevate.
@@ -126,4 +149,4 @@ packages. Package installation is done later by the operator.
   and no page helper bundle.
 
 The script does not install or run installers, does not contact external
-services, and writes only under `artifacts/native-packages/`.
+services, and keeps build and staging files under `target/`.
