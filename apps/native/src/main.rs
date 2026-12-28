@@ -8,6 +8,8 @@ mod icons;
 #[path = "../../desktop/src-tauri/src/editor.rs"]
 mod editor;
 mod preview;
+#[cfg(not(feature = "driver"))]
+mod startup;
 use bytebite_code_native::{
     activity, awake, checkout, commands, connection, drafts, extensions, history, host, inspector,
     links, media, message, peer, preferences, remote, scene, search, theme, usage,
@@ -119,15 +121,32 @@ fn main() -> anyhow::Result<()> {
         .enable_all()
         .build()?;
     let _guard = runtime.enter();
-    let (host, store, remote, stream) = runtime
+    let opening = runtime
         .block_on(tokio::task::spawn_blocking(|| {
             let host = Arc::new(Host::open()?);
             let store = drafts::DraftStore::open(&host.directory)?;
             let remote = remote::Remote::new(&host);
             let stream = Connection::start(host.engine.clone())?;
             Ok::<_, String>((host, store, remote, stream))
-        }))?
-        .map_err(anyhow::Error::msg)?;
+        }))
+        .map_err(anyhow::Error::from)
+        .and_then(|result| result.map_err(anyhow::Error::msg));
+    let (host, store, remote, stream) = match opening {
+        Ok(ready) => ready,
+        Err(error) => {
+            #[cfg(not(feature = "driver"))]
+            {
+                // A failed launch has dropped its host. Do not keep the engine
+                // runtime or any remaining tasks alive while the user reads.
+                drop(_guard);
+                runtime.shutdown_timeout(Duration::from_secs(1));
+                #[cfg(target_os = "macos")]
+                eprintln!("Could not open ByteBite Code Native. {error}");
+                startup::show_error();
+            }
+            return Err(error);
+        }
+    };
     let app = gpui_platform::application().with_assets(icons::DesktopIcons);
     bytebite_code_native::notifications::prepare_activation();
     let app_host = host.clone();
