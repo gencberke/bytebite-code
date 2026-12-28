@@ -23,6 +23,25 @@ impl Desktop {
             .unwrap_or_else(|| "Choose model".to_string())
     }
 
+    pub(super) fn continuation_block(&self, key: TabId) -> Option<&str> {
+        let row = self.summary(key)?;
+        let reason = row.continuation_unavailable_reason.as_deref()?;
+        // A new provider conversation may still be awaiting its reference.
+        let confirming = row.provider_conversation_reference.is_none()
+            && row.latest_turn_status.is_active()
+            && !self
+                .model
+                .snapshot
+                .removed_providers
+                .iter()
+                .any(|p| p.provider_instance == row.provider_instance);
+        (!confirming).then_some(reason)
+    }
+
+    pub(super) fn composer_read_only(&self, key: TabId) -> bool {
+        self.storage_unavailable() || self.continuation_block(key).is_some()
+    }
+
     fn composer_stopping(&self, turn: &TurnOverview) -> bool {
         self.stops
             .stopping_turn_id(&turn.session_id, turn)
@@ -176,6 +195,7 @@ impl Desktop {
             }
             body = body.child(tray);
         }
+        let read_only = self.composer_read_only(key);
         let desktop = cx.weak_entity();
         let reading = p.chat_size + 1.;
         let line = reading * 1.4;
@@ -193,6 +213,7 @@ impl Desktop {
                 .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
                 .child(
                     Textarea::new(&tab.input)
+                        .readonly(read_only)
                         .on_paste(move |item, w, cx| {
                             desktop
                                 .update(cx, |this, cx| this.paste_attachments(key, item, w, cx))
@@ -259,7 +280,10 @@ impl Desktop {
                 .size(px(36.))
                 .rounded_full()
                 .justify_center()
-                .child(mark("plus", 18., p.foreground)),
+                .child(mark("plus", 18., p.foreground))
+                .when(read_only, |v| {
+                    v.tab_stop(false).cursor_default().opacity(0.5)
+                }),
             )
             .child(
                 menu_action(
@@ -373,6 +397,7 @@ impl Desktop {
             tools = tools.child(stop);
         } else {
             let ready = self.online
+                && !read_only
                 && !self.closing()
                 && blocked.is_none()
                 && has_message
@@ -595,25 +620,28 @@ impl Desktop {
             input = input.child(self.suggestions.clone());
         }
         input = input.child(self.composer(key, narrow, cx)).child(
-            row().justify_center().child(
-                menu_action(
-                    format!("environment-{key}"),
-                    "Environment, This computer",
-                    p,
-                    cx,
-                    |s, w, cx| s.environments(w, cx),
-                )
-                .h(px(24.))
-                .px(px(8.))
-                .gap(px(4.))
-                .text_size(px(p.ui_size - 2.))
-                .font_weight(FontWeight::MEDIUM)
-                .when(self.popover == Some(Popover::Environment), |el| {
-                    el.bg(p.hover)
-                })
-                .child(mark("desktop", 14., p.foreground))
-                .child("This computer"),
-            ),
+            row()
+                .justify_center()
+                .children(self.import_trigger(key, cx))
+                .child(
+                    menu_action(
+                        format!("environment-{key}"),
+                        "Environment, This computer",
+                        p,
+                        cx,
+                        |s, w, cx| s.environments(w, cx),
+                    )
+                    .h(px(24.))
+                    .px(px(8.))
+                    .gap(px(4.))
+                    .text_size(px(p.ui_size - 2.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .when(self.popover == Some(Popover::Environment), |el| {
+                        el.bg(p.hover)
+                    })
+                    .child(mark("desktop", 14., p.foreground))
+                    .child("This computer"),
+                ),
         );
         if let Some(error) = draft.and_then(|d| d.error.as_ref()) {
             input = input.child(caption(error.clone(), p).px(px(14.)).text_color(p.warning));

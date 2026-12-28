@@ -338,11 +338,8 @@ impl Desktop {
                 ));
             }
         }
-        if let Some(reason) = self
-            .summary(key)
-            .and_then(|s| s.continuation_unavailable_reason.as_ref())
-        {
-            foot = foot.child(caption(reason.clone(), p).text_color(p.warning));
+        if let Some(reason) = self.continuation_block(key) {
+            foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
         }
         if self.active == key && self.suggestions.read(cx).is_open() {
             foot = foot.child(self.suggestions.clone());

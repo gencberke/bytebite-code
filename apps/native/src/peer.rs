@@ -6,6 +6,7 @@ mod delivery;
 mod files;
 mod forks;
 mod history;
+mod import;
 mod launch;
 mod lifecycle;
 mod locate;
@@ -82,6 +83,7 @@ pub struct PeerView {
     highlight: Option<std::ops::Range<usize>>,
     locating: bool,
     composer: Option<actions::Composer>,
+    import: Option<import::Import>,
     upload: Option<attachments::Upload>,
     retained: retention::Retained,
     deliveries: Option<delivery::Deliveries>,
@@ -141,6 +143,7 @@ impl PeerView {
             highlight: None,
             locating: false,
             composer: None,
+            import: None,
             upload: None,
             retained,
             deliveries: None,
@@ -176,7 +179,7 @@ impl PeerView {
     }
 
     pub fn can_close(&self) -> bool {
-        !self.sending && self.stopping.is_none()
+        !self.sending && self.stopping.is_none() && !self.import_busy()
     }
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -217,6 +220,10 @@ impl PeerView {
     }
 
     fn clear_reader(&mut self, cx: &mut Context<Self>) {
+        if self.import_busy() {
+            self.sending = false;
+        }
+        self.import = None;
         self.close_terminal(cx);
         self.close_files(cx);
         self.reading = None;

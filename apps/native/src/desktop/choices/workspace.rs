@@ -168,7 +168,10 @@ impl Desktop {
     ) {
         let generation = self.projects.target_generation;
         cx.defer_in(window, move |this, _, cx| {
-            if this.active == key && this.projects.target_generation == generation {
+            if this.active == key
+                && this.external.is_none()
+                && this.projects.target_generation == generation
+            {
                 this.restore_project(false, cx);
             }
         });

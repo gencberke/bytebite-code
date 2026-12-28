@@ -12,6 +12,7 @@ mod conversation;
 mod delivery;
 mod details;
 mod editor;
+mod external;
 mod intake;
 mod lifetime;
 mod menus;
@@ -174,6 +175,7 @@ enum Popover {
 }
 
 pub struct Desktop {
+    external: Option<external::Import>,
     responses: requests::Responses,
     configuration: choices::configuration::Configuration,
     model_picker: Option<choices::model::Picker>,
@@ -426,6 +428,7 @@ impl Desktop {
         let branches = branches::State::open(&host.directory);
         let pages = pages::Cards::open(&host.directory);
         let mut this = Self {
+            external: None,
             responses: Default::default(),
             configuration: Default::default(),
             model_picker: None,
@@ -660,6 +663,7 @@ impl Desktop {
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline(error) => {
                             this.online = false;
+                            this.external = None;
                             this.sync_usage_watch(cx);
                             this.retain_inherited();
                             this.inspector.update(cx, |view, cx| view.hide(cx));
@@ -733,6 +737,7 @@ impl Desktop {
         }
         self.sync_branches(window, cx);
         self.sync_surface(window, cx);
+        self.sync_import(window, cx);
     }
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
@@ -947,6 +952,7 @@ impl Desktop {
         if refresh {
             self.sync_surface(window, cx);
         }
+        self.sync_import(window, cx);
         cx.notify();
     }
 

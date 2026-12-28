@@ -17,6 +17,7 @@ pub mod checkout;
 pub mod commands;
 pub mod dispatch;
 pub mod extensions;
+pub mod external;
 pub mod inspector;
 pub mod links;
 pub mod media;

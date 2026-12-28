@@ -61,3 +61,47 @@ impl Samples {
         Ok(())
     }
 }
+
+/// Write a single transcript only inside the already initialized private
+/// driver home. Refuse a second seed and any preexisting sessions directory.
+pub(super) fn history(directory: &Path, settled: bool) -> Result<()> {
+    let root = directory.parent().context("missing driver root")?;
+    let home = root.join("store/codex-home");
+    ensure!(home.canonicalize()? == home, "unexpected provider home");
+    let mut dir = home;
+    for part in ["sessions", "2026", "12", "11"] {
+        dir.push(part);
+        fs::create_dir(&dir)?;
+    }
+    let mut file = File::create_new(dir.join("rollout-local.jsonl"))?;
+    let mut record = |kind: &str, payload: Value| {
+        writeln!(
+            file,
+            "{}",
+            json!({
+                "type":kind,"timestamp":"2026-12-11T08:00:00Z","payload":payload
+            })
+        )
+    };
+    record(
+        "session_meta",
+        json!({
+            "cwd":root.join("workspace"),"id":"4f607aed-bc67-4768-86b7-b598d6ed1cd6"
+        }),
+    )?;
+    record("event_msg", json!({"type":"task_started"}))?;
+    record(
+        "event_msg",
+        json!({"type":"user_message","message":"Explain the session lifecycle"}),
+    )?;
+    record(
+        "response_item",
+        json!({"type":"message","role":"assistant",
+            "content":[{"type":"output_text","text":"The session stays available in this project."}]
+        }),
+    )?;
+    if settled {
+        record("event_msg", json!({"type":"task_complete"}))?;
+    }
+    Ok(())
+}

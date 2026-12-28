@@ -69,6 +69,7 @@ impl Desktop {
     fn intake_target(&self, key: TabId, w: &mut Window, cx: &mut App) -> Option<Target> {
         let tab = self.tabs.get(&key)?;
         if self.closing()
+            || self.composer_read_only(key)
             || self.covered()
             || self.popover.is_some()
             || self.pages.is_expanded()

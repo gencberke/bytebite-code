@@ -47,8 +47,44 @@ const pages = (open, expanded = false) => ({
 const visibleCard = wait({ pages: pages(true) })
 const empty = pages(false)
 
+function importSession(settled) {
+  const tab = { op: 'key', key: 'tab' }
+  const activate = { op: 'key', key: 'space' }
+  return {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'add_project' },
+      wait({ project_selected: true, projects: 1, target_blocked: false }),
+      { op: 'sample_history', settled },
+      capture,
+      click(710, 618),
+      wait({ import: [1, false, false] }),
+      capture,
+      tab,
+      activate,
+      wait({ import: [1, true, false] }),
+      capture,
+      tab,
+      tab,
+      tab,
+      activate,
+      wait({ import: [1, true, true], sessions: 0 }),
+      capture,
+      tab,
+      tab,
+      activate,
+      wait({ import: null, sessions: 1, history: true, read_only: !settled, editor: settled, fault: false }),
+      capture
+    ]
+  }
+}
+
 export const journeys = {
   screens,
+  'import-session': importSession(true),
+  'import-read-only': importSession(false),
   attachments: {
     reply: 'Scripted answer.',
     steps: [
@@ -192,6 +228,11 @@ export function checkDelivery(name, trace) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (name === 'import-session' || name === 'import-read-only') {
+    assert.equal(starts.length, 0, 'import must never start a provider turn')
+    assert.equal(interrupts.length, 0, 'import must not interrupt another conversation')
+    return 0
+  }
   if (name === 'main' || Object.hasOwn(journeys, name)) {
     const hasSide = name === 'side-stop' || name === 'side-undo'
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')

@@ -126,12 +126,15 @@ impl PeerView {
         }
         self.search = None;
         self.visit = Uuid::new_v4().to_string();
+        let importing = self.import_busy();
         let terminal_open = self.terminal.is_some();
         let starting = self.starting;
         self.clear_reader(cx);
         self.starting = starting;
         self.disconnected = true;
-        self.notice = Some(if terminal_open {
+        self.notice = Some(if importing {
+            "Connection lost during import. Check the host before trying again.".into()
+        } else if terminal_open {
             format!(
                 "Disconnected. Reattach when {} is online. Pending input will not be replayed.",
                 self.label
@@ -260,11 +263,14 @@ impl PeerView {
             .map(|(epoch, _)| epoch)
             .or(reconnect_epoch.as_ref())
             .map(|epoch| {
-                (
-                    epoch.clone(),
-                    self.retained
-                        .protected_sessions(&peer, epoch, selected.as_deref()),
-                )
+                let mut ids = self
+                    .retained
+                    .protected_sessions(&peer, epoch, selected.as_deref());
+                // A moving, paginated overview can skip a just-imported session.
+                if let Some(id) = self.import.as_ref().and_then(|i| i.opening.as_ref()) {
+                    ids.push(id.clone());
+                }
+                (epoch.clone(), ids)
             });
         let latest = self.reading.is_none()
             && self.items.is_none()
@@ -437,6 +443,7 @@ impl PeerView {
                 {
                     this.open_match(hit, cx);
                 }
+                this.sync_import(cx);
                 this.retry_count = 0;
                 this.sync_files(refreshed, cx);
                 if this.reload_due {

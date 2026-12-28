@@ -868,7 +868,7 @@ impl Desktop {
     }
 
     fn capture(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
-        if self.attachment_key(event, window, cx) {
+        if self.import_key(event, window, cx) || self.attachment_key(event, window, cx) {
             return;
         }
         #[cfg(target_os = "linux")]
@@ -958,7 +958,8 @@ impl Desktop {
     }
 
     pub(super) fn can_select_tab(&self, cx: &Cx) -> bool {
-        !self.onboarding()
+        self.external.is_none()
+            && !self.onboarding()
             && !self.attachment_open()
             && self.peer.is_none()
             && (!self.settings || self.preferences.read(cx).can_close())
@@ -986,6 +987,12 @@ impl Desktop {
     }
 
     fn close_surface(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self.external.is_some() {
+            if !self.importing() {
+                self.end_import(window, cx);
+            }
+            return;
+        }
         if self.dismiss_attachment(cx) {
             self.focus_editor(window, cx);
             return;
@@ -1224,6 +1231,7 @@ impl Render for Desktop {
             root = root.child(toast);
         }
         root.children(self.attachment_overlay(window, cx))
+            .children(self.import_overlay(window, cx))
             .children(self.restart_alert(window, cx))
     }
 }

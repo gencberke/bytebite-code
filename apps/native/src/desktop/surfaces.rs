@@ -20,7 +20,8 @@ impl Desktop {
     }
 
     pub(super) fn covered(&self) -> bool {
-        self.settings
+        self.external.is_some()
+            || self.settings
             || self.onboarding()
             || self.library
             || self.search.is_some()
@@ -28,6 +29,9 @@ impl Desktop {
     }
 
     pub(super) fn dismiss(&mut self, cx: &mut Cx) -> bool {
+        if !self.dismiss_import(cx) {
+            return false;
+        }
         if self
             .checkout
             .as_ref()
@@ -221,6 +225,7 @@ impl Desktop {
             .get(&self.active)
             .filter(|_| {
                 !self.covered()
+                    && !self.composer_read_only(self.active)
                     && !self.is_side(self.active)
                     && !self.side_focused(window, cx)
                     && self.popover.is_none()

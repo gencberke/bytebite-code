@@ -75,6 +75,10 @@ enum Step {
         gesture: files::Gesture,
     },
     PasteSample,
+    AddProject,
+    SampleHistory {
+        settled: bool,
+    },
     ClickStop,
     Click {
         x: u16,
@@ -93,6 +97,8 @@ enum InputTarget {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Key {
+    Tab,
+    Space,
     Enter,
     Escape,
 }
@@ -517,6 +523,26 @@ impl Plan {
                     ensure!(handled, "large paste was not handled");
                     Ok(())
                 })??,
+                Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
+                Step::AddProject => cx.update(|_, cx| -> Result<()> {
+                    let folder = self
+                        .directory
+                        .parent()
+                        .context("missing driver root")?
+                        .join("workspace");
+                    let folder = folder.to_str().context("workspace name")?.to_owned();
+                    let sent = desktop.update(cx, |d, cx| {
+                        d.send(
+                            super::Command::AddProject {
+                                command_id: super::id(),
+                                folder,
+                            },
+                            cx,
+                        )
+                    })?;
+                    ensure!(sent, "could not add the isolated project");
+                    Ok(())
+                })??,
                 Step::Key { key } => cx.update(|w, cx| -> Result<()> {
                     let name = match key {
                         Key::Enter => {
@@ -524,8 +550,12 @@ impl Plan {
                             "enter"
                         }
                         Key::Escape => "escape",
+                        Key::Tab => "tab",
+                        Key::Space => "space",
                     };
-                    w.dispatch_keystroke(Keystroke::parse(name)?, cx);
+                    let keystroke = Keystroke::parse(name)?;
+                    w.dispatch_keystroke(keystroke.clone(), cx);
+                    w.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
                     Ok(())
                 })??,
                 Step::Action { action } => cx.update(|w, cx| {
@@ -640,6 +670,8 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
                 "preparing_files".into(),
                 json!(tab.is_some_and(|t| t.intake.busy())),
             ),
+            ("import".into(), json!(d.import_state())),
+            ("read_only".into(), json!(d.composer_read_only(d.active))),
             ("file_drag".into(), json!(d.file_drag_over(d.active))),
             ("details_files".into(), json!(d.details_files())),
             ("attachment_content".into(), json!(d.attachment_content(cx))),

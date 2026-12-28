@@ -181,7 +181,7 @@ impl Desktop {
         if let Some(tab) = self
             .tabs
             .get(&self.active)
-            .filter(|tab| tab.archive.is_none())
+            .filter(|tab| tab.archive.is_none() && !self.composer_read_only(self.active))
         {
             tab.input.update(cx, |editor, cx| editor.focus(window, cx));
         } else {

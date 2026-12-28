@@ -742,6 +742,7 @@ impl PeerView {
                     ),
                 );
         }
+        buttons = buttons.children(self.import_button(cx));
         let summary = &view.control.summary;
         let queue = !key.starting
             && (summary.latest_turn_status.is_active() || !summary.queue.entries.is_empty());

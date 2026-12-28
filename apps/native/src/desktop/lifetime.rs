@@ -25,6 +25,7 @@ impl Desktop {
     // waiting for a panel receipt, even with all editors off screen.
     fn can_finish_close(&mut self, cx: &mut Cx) -> bool {
         !self.switching_peer
+            && !self.importing()
             && self
                 .layout
                 .keys()
@@ -107,6 +108,7 @@ impl Desktop {
         if self.closing() || !self.can_finish_close(cx) {
             return;
         }
+        self.end_import(window, cx);
         if cfg!(target_os = "macos")
             && !quit
             && self

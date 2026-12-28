@@ -394,7 +394,10 @@ impl Render for PeerView {
             .bg(p.background)
             .text_size(px(p.ui_size))
             .text_color(p.foreground)
+            .relative()
+            .capture_key_down(cx.listener(Self::import_key))
             .child(self.sidebar(cx))
             .child(main)
+            .children(self.import_overlay(window, cx))
     }
 }
