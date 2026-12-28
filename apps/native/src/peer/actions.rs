@@ -304,6 +304,10 @@ impl PeerView {
             if draft.pending.is_some() {
                 return;
             }
+            // Typing or pasting after acknowledgement keeps this draft in view.
+            if let Some(import) = &mut this.import {
+                import.interrupt();
+            }
             draft.text = field.read(cx).value().to_string();
             draft.sync_revision(
                 composer.key.starting,

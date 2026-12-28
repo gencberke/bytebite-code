@@ -312,6 +312,11 @@ impl Budget {
     }
 }
 
+struct Admission<'a> {
+    command_id: &'a str,
+    cancelled: &'a dyn Fn() -> bool,
+}
+
 pub(super) struct RemoteReview<'a> {
     pub session_id: &'a str,
     pub home: &'a Path,
@@ -346,7 +351,7 @@ impl Engine {
         project_id: &str,
         instance: &str,
         revision: Option<&str>,
-        import: Option<&str>,
+        import: Option<Admission<'_>>,
         mut refresh: Option<&mut refresh::Refresh>,
         review: Option<&RemoteReview<'_>>,
     ) -> Result<(ExternalSessions, Option<std::path::PathBuf>), String> {
@@ -519,7 +524,11 @@ impl Engine {
             .entries
             .retain(|item| !existing.contains(item.conversation_id.as_str()));
         result.duplicates += count - result.entries.len();
-        if let Some(command_id) = import {
+        if let Some(Admission {
+            command_id,
+            cancelled,
+        }) = import
+        {
             let (history, _) = scan.selected.ok_or(STALE)?;
             let entry = result
                 .entries
@@ -569,7 +578,9 @@ impl Engine {
                 provider_profile_id: None,
                 archive_blocker: None,
             };
-            if review.is_some_and(|r| !(r.allow_create)(&state) || !(r.current)(&state)) {
+            if cancelled()
+                || review.is_some_and(|r| !(r.allow_create)(&state) || !(r.current)(&state))
+            {
                 return Err(STALE.into());
             }
             if !self.transition(&mut state, changes, Some(&receipt), true) {
@@ -585,7 +596,19 @@ impl Engine {
         instance: &str,
         revision: &str,
     ) -> Result<String, String> {
-        self.import_external_if(project_id, instance, revision, None)
+        self.import_external_session_until_cancelled(project_id, instance, revision, &|| false)
+    }
+
+    /// This predicate is polled while holding the admission lock. It must
+    /// only read a cancellation flag or deadline and never call the engine.
+    pub fn import_external_session_until_cancelled(
+        &self,
+        project_id: &str,
+        instance: &str,
+        revision: &str,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<String, String> {
+        self.import_external_if(project_id, instance, revision, None, cancelled)
     }
 
     pub(super) fn import_external_if(
@@ -594,6 +617,7 @@ impl Engine {
         instance: &str,
         revision: &str,
         review: Option<&RemoteReview<'_>>,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<String, String> {
         if revision.len() != 64 || !revision.bytes().all(|ch| ch.is_ascii_hexdigit()) {
             return Err(STALE.into());
@@ -619,11 +643,17 @@ impl Engine {
         if let Some(id) = saved()? {
             return Ok(id);
         }
+        if cancelled() {
+            return Err(STALE.into());
+        }
         let outcome = self.scan_external(
             project_id,
             instance,
             Some(revision),
-            Some(&command_id),
+            Some(Admission {
+                command_id: &command_id,
+                cancelled,
+            }),
             None,
             review,
         );

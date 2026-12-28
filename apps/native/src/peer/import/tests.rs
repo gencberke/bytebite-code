@@ -1,6 +1,10 @@
-use super::{Call, Choice, DraftKey, ExternalSessions, Reply, Source, Target, preview};
+use super::{
+    Call, Choice, DraftKey, ExternalSessions, Import, Phase, Reply, Source, Target, bounded,
+    preview, profile_label,
+};
 use crate::peer::retention::tests::connected_peer;
 use bytebite_code_contracts::ExternalSession;
+use std::time::Duration;
 
 const SCOPES: &[&str] = &["read", "operate", "import"];
 
@@ -15,6 +19,7 @@ fn target() -> Target {
         revision: "template".into(),
         selection: None,
         project: "project".into(),
+        project_label: "Project · folder".into(),
         folder: "folder".into(),
         provider: "Claude".into(),
         source: Source {
@@ -113,5 +118,73 @@ fn ambiguous_or_unredacted_history_is_not_selectable() {
             ..entry
         }])
         .is_err()
+    );
+}
+
+#[test]
+fn lost_overview_preserves_the_receipt_but_never_reopens_after_a_retry() {
+    let reviewed = target();
+    let confirmation = || Import {
+        target: reviewed.clone(),
+        phase: Phase::Confirmed {
+            session: "new".into(),
+            open_once: true,
+        },
+        job: None,
+        generation: uuid::Uuid::new_v4(),
+    };
+    let mut accepted = confirmation();
+    assert!(accepted.awaiting_overview());
+    accepted.interrupt();
+    assert_eq!(accepted.receipt_id(), Some("new"));
+    assert!(!accepted.awaiting_overview());
+    assert_eq!(accepted.destination(Some(&reviewed)), None);
+
+    let mut delayed = confirmation();
+    let mut changed = reviewed.clone();
+    changed.visit = "reconnected".into();
+    assert_eq!(delayed.destination(Some(&changed)), None);
+    assert_eq!(delayed.destination(Some(&reviewed)), None);
+
+    let mut fresh = confirmation();
+    assert_eq!(fresh.destination(Some(&reviewed)).as_deref(), Some("new"));
+    assert_eq!(fresh.destination(Some(&reviewed)), None);
+}
+
+#[test]
+fn only_display_labels_describe_the_host_profile() {
+    assert_eq!(
+        profile_label("Claude", Some("Work")).as_deref(),
+        Some("Claude Code · Work")
+    );
+    for name in [
+        None,
+        Some("Codex"),
+        Some("/home/private"),
+        Some("C:\\private"),
+        Some("work\nother"),
+    ] {
+        assert_eq!(
+            profile_label("Codex", name).as_deref(),
+            Some("Codex · Source session profile")
+        );
+    }
+    assert!(profile_label("unavailable", Some("Work")).is_none());
+}
+
+#[tokio::test]
+async fn a_stalled_status_read_expires_without_replaying_the_command() {
+    let (sent, mut received) = tokio::sync::mpsc::unbounded_channel();
+    let result = bounded(Duration::from_millis(1), async move {
+        sent.send("submitted").unwrap();
+        std::future::pending::<Option<Reply>>().await
+    })
+    .await;
+    assert!(result.is_none());
+    assert_eq!(received.try_recv(), Ok("submitted"));
+    // No second submission or detached task still holding the channel.
+    assert_eq!(
+        received.try_recv(),
+        Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
     );
 }

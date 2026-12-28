@@ -62,6 +62,7 @@ fn a_failed_revision_requires_refresh_and_a_new_review() {
     view.apply(Action::Choose(old.clone()), false);
     view.apply(Action::Preview, false);
     view.phase = Phase::Failed("History changed".into());
+    assert_eq!(view.apply(Action::Close, false), Some(Effect::Close));
     assert_eq!(view.apply(Action::Confirm(old.clone()), false), None);
     assert_eq!(view.apply(Action::Refresh, false), Some(Effect::Refresh));
     assert!(view.selected().is_none());
@@ -82,4 +83,24 @@ fn unreadable_profiles_do_not_hide_a_successful_empty_scan() {
     view.append(&source("b"), Ok(ExternalSessions::default()));
     assert!(view.readable && view.items.is_empty());
     assert!(view.notices.iter().any(|n| n.contains("Couldn’t read a")));
+}
+
+#[test]
+fn a_slow_profile_cannot_overlap_confirmation_or_discard_completed_results() {
+    let mut view = Review::default();
+    view.append(&source("first"), scan(1));
+    let choice = view.items[0].choice.clone();
+    view.apply(Action::Choose(choice.clone()), true);
+    assert_eq!(view.apply(Action::Preview, true), None);
+    assert_eq!(view.apply(Action::Confirm(choice.clone()), true), None);
+    assert_eq!(view.apply(Action::Close, true), Some(Effect::Close));
+
+    view.finish_incomplete_scan(3);
+    assert_eq!(view.checked, 3);
+    assert!(view.notices.iter().any(|n| n.contains("timed out")));
+    assert_eq!(view.apply(Action::Preview, false), Some(Effect::Redraw));
+    assert_eq!(
+        view.apply(Action::Confirm(choice.clone()), false),
+        Some(Effect::Import(choice))
+    );
 }

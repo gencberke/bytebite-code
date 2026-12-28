@@ -313,7 +313,7 @@ impl Render for PeerView {
         if let Some(button) = self.management_button(cx) {
             header = header.child(button);
         }
-        main = main.child(header);
+        main = main.child(header).children(self.import_confirmation(cx));
         if let Some(panel) = self.fork_recovery_panel(cx) {
             main = main.child(panel);
         }

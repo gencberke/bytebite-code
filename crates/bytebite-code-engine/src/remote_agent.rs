@@ -798,7 +798,7 @@ impl Engine {
         };
         if let Some((source, _)) = source {
             let session_id = self
-                .import_external_if(&project, &instance, source, Some(&review))
+                .import_external_if(&project, &instance, source, Some(&review), cancelled)
                 .map_err(|_| "Import unavailable. Review the conversations again.")?;
             return Ok(Reply::Imported { session_id });
         }

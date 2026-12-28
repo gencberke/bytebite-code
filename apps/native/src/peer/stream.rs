@@ -127,9 +127,11 @@ impl PeerView {
         self.search = None;
         self.visit = Uuid::new_v4().to_string();
         let importing = self.import_busy();
+        let confirmed = self.take_confirmation();
         let terminal_open = self.terminal.is_some();
         let starting = self.starting;
         self.clear_reader(cx);
+        self.import = confirmed;
         self.starting = starting;
         self.disconnected = true;
         self.notice = Some(if importing {
@@ -172,6 +174,7 @@ impl PeerView {
                     Ok(Ok(Some(cursor))) => cursor,
                     Ok(Err(change)) => {
                         this.offline(cx);
+                        this.import = None;
                         this.stopping = None;
                         this.stop_notice = None;
                         // An identical grant can reconnect with fewer negotiated
@@ -258,6 +261,10 @@ impl PeerView {
             .snapshot
             .as_ref()
             .map(|s| (s.epoch.clone(), s.sequence));
+        let verifying_import = self
+            .import
+            .as_ref()
+            .is_some_and(import::Import::awaiting_overview);
         let protected = baseline
             .as_ref()
             .map(|(epoch, _)| epoch)
@@ -267,8 +274,10 @@ impl PeerView {
                     .retained
                     .protected_sessions(&peer, epoch, selected.as_deref());
                 // A moving, paginated overview can skip a just-imported session.
-                if let Some(id) = self.import.as_ref().and_then(|i| i.opening.as_ref()) {
-                    ids.push(id.clone());
+                if verifying_import
+                    && let Some(id) = self.import.as_ref().and_then(import::Import::receipt_id)
+                {
+                    ids.insert(0, id.to_owned());
                 }
                 (epoch.clone(), ids)
             });
@@ -277,7 +286,10 @@ impl PeerView {
             && self.chunk.is_none()
             && !self.page.as_ref().is_some_and(|p| p.has_newer);
         self.loading = Some(cx.spawn(async move |this, cx| {
-            let result = owned_read(async move {
+            let read = async move {
+                if verifying_import {
+                    remote.cursor(&peer).await?;
+                }
                 let prior = baseline.as_ref().map(|(epoch, _)| epoch.clone());
                 let overview = Overview::fetch(&remote, &peer, baseline, ids, protected).await?;
                 let epoch = match &overview {
@@ -343,6 +355,15 @@ impl PeerView {
                     }
                 }
                 Ok::<_, String>((overview, detail, selected, unavailable))
+            };
+            let result = owned_read(async move {
+                if verifying_import {
+                    tokio::time::timeout(import::IMPORT_DEADLINE, read)
+                        .await
+                        .unwrap_or_else(|_| Err("Import overview timed out.".into()))
+                } else {
+                    read.await
+                }
             })
             .await;
             let _ = this.update(cx, |this, cx| {
@@ -402,7 +423,13 @@ impl PeerView {
                     }
                     this.selected = None;
                     this.archived = false;
+                    let confirmation = if replaced {
+                        None
+                    } else {
+                        this.take_confirmation()
+                    };
                     this.clear_reader(cx);
+                    this.import = confirmation;
                     if replaced {
                         this.stopping = None;
                         this.stop_notice = None;

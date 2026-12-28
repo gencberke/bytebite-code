@@ -103,30 +103,39 @@ impl Dialog {
         } else {
             "Review import"
         };
+        let warning = selected.map(|item| {
+            if item.entry.resumable {
+                "Close the original client before continuing a session here. Both clients use the same history."
+            } else {
+                "This copy is read-only. Continue in the original client."
+            }
+        });
         let description = if list {
             "Choose one conversation from the last 30 days in this project."
         } else {
-            "Check the conversation and destination before importing."
+            // The source warning must stay in view even when the review scrolls.
+            warning.unwrap_or("Check the conversation and destination before importing.")
         };
         let mut content = column()
             .gap(px(14.))
             .id(if list {
                 "import-sources"
+            } else if error.is_some() {
+                "import-failure"
             } else {
                 "import-review"
             })
             .min_h_0()
             .overflow_y_scroll();
-        if list {
-            let mut notices = view.notices.clone();
-            if let Some(source) = self.next_source() {
-                notices.push(format!("Checking {}…", source.label));
-            }
-            if !notices.is_empty() {
-                content = content.child(note(notices.join(" "), p).flex_shrink_0());
-            }
-        } else if let Some(error) = error {
-            content = content.child(note(error.clone(), p).text_color(p.warning));
+        if let Some(error) = error {
+            content = content.child(note(error.clone(), p).text_color(p.warning).flex_shrink_0());
+        }
+        let mut notices = view.notices.clone();
+        if let Some(source) = self.next_source() {
+            notices.push(format!("Checking {}…", source.label));
+        }
+        if !notices.is_empty() {
+            content = content.child(note(notices.join(" "), p).flex_shrink_0());
         }
         let profile = if list {
             self.sources
@@ -310,13 +319,8 @@ impl Dialog {
                 },
                 p,
             ));
-            if let Some(item) = selected {
-                let notice = if item.entry.resumable {
-                    "Close the original client before continuing a session here. Both clients use the same history."
-                } else {
-                    "This copy is read-only. Continue in the original client."
-                };
-                details = details.child(note(notice, p));
+            if list && let Some(warning) = warning {
+                details = details.child(note(warning, p));
             }
             content = content.child(
                 row()
@@ -394,17 +398,17 @@ impl Dialog {
                 footer = footer.child(button(
                     "Preview import",
                     Input::Preview,
-                    selected.is_some(),
+                    selected.is_some() && self.next_source().is_none(),
                     true,
                 ));
             }
+        } else if error.is_some() {
+            footer = footer
+                .child(button("Refresh history", Input::Refresh, true, false))
+                .child(button("Close", Input::Close, true, false));
         } else {
             footer = footer
-                .child(if error.is_some() {
-                    button("Refresh history", Input::Refresh, true, false)
-                } else {
-                    button("Back", Input::Back, !busy, false)
-                })
+                .child(button("Back", Input::Back, !busy, false))
                 .when_some(selected, |footer, item| {
                     footer.child(button(
                         if busy {
@@ -413,7 +417,7 @@ impl Dialog {
                             "Import session"
                         },
                         Input::Confirm(item.choice.clone()),
-                        !busy && error.is_none(),
+                        !busy,
                         true,
                     ))
                 });

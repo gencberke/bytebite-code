@@ -1719,9 +1719,29 @@ async fn import_from_named_profile(keep_duplicate: bool) {
         .unwrap()
         .entries
         .remove(0);
+    // Invalidate the review during the blocking transcript read. A timeout
+    // cannot kill the filesystem call, but it must prevent a late commit.
+    let before = READS.load(Ordering::SeqCst);
+    let cancelled = engine.import_external_session_until_cancelled(
+        &project,
+        instance,
+        &entry.revision,
+        &|| READS.load(Ordering::SeqCst) > before,
+    );
+    assert!(READS.load(Ordering::SeqCst) > before);
+    assert!(cancelled.is_err(), "{cancelled:?}");
+    assert!(engine.snapshot().sessions.is_empty());
+
     let session = engine
         .import_external_session(&project, instance, &entry.revision)
         .unwrap();
+    assert_eq!(
+        engine
+            .import_external_session_until_cancelled(&project, instance, &entry.revision, &|| true,)
+            .unwrap(),
+        session,
+        "a committed receipt survives cancellation"
+    );
     assert!(
         edit_profile(
             &engine,

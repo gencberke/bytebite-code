@@ -987,6 +987,13 @@ impl Desktop {
     }
 
     fn close_surface(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self
+            .peer
+            .as_ref()
+            .is_some_and(|peer| peer.update(cx, |view, cx| view.dismiss_import(window, cx)))
+        {
+            return;
+        }
         if self.external.is_some() {
             if !self.importing() {
                 self.end_import(window, cx);

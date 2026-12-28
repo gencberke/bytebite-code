@@ -3,6 +3,7 @@
 use super::*;
 use bytebite_code_native::external::{Action as Input, Choice, Dialog, Effect, Source};
 
+const HISTORY_WAIT: Duration = Duration::from_secs(18);
 static HISTORY: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 #[derive(Clone, PartialEq)]
@@ -32,6 +33,19 @@ impl Desktop {
         self.external
             .as_ref()
             .is_some_and(|state| state.dialog.busy())
+    }
+
+    pub(super) fn disconnect_import(&mut self, error: String) -> String {
+        let Some(import) = self.external.take() else {
+            return error;
+        };
+        if import.opening.is_some() {
+            format!("Session imported. Reconnect to open it from the original project. {error}")
+        } else if import.dialog.busy() {
+            format!("Import unconfirmed. Check the original project before trying again. {error}")
+        } else {
+            error
+        }
     }
 
     pub(super) fn dismiss_import(&mut self, cx: &mut Cx) -> bool {
@@ -176,32 +190,41 @@ impl Desktop {
         let target = state.target.clone();
         state.job = Some(cx.spawn_in(w, async move |this, cx| {
             for source in target.sources {
-                let permit = HISTORY.lock().await;
+                let read = async {
+                    // Keep the permit in the worker even if the dialog times out or closes.
+                    let permit = HISTORY.lock().await;
+                    if !this
+                        .update(cx, |s, _| s.current_import(generation))
+                        .unwrap_or(false)
+                    {
+                        return Err("Import destination changed.".into());
+                    }
+                    let engine = engine.clone();
+                    let project = target.project.clone();
+                    let instance = source.instance.clone();
+                    tokio::task::spawn_blocking(move || {
+                        let _permit = permit;
+                        engine.preview_external_sessions(&project, &instance)
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("History unavailable".into()))
+                };
+                let result = tokio::time::timeout(HISTORY_WAIT, read).await;
                 if !this
-                    .update(cx, |s, _| s.current_import(generation))
-                    .unwrap_or(false)
-                {
-                    return;
-                }
-                let engine = engine.clone();
-                let project = target.project.clone();
-                let instance = source.instance.clone();
-                let result = tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    engine.preview_external_sessions(&project, &instance)
-                })
-                .await
-                .unwrap_or_else(|_| Err("History unavailable".into()));
-                if !this
-                    .update(cx, |s, cx| {
+                    .update_in(cx, |s, w, cx| {
                         if !s.current_import(generation) {
+                            s.sync_import(w, cx);
                             return false;
                         }
-                        if let Some(state) = &mut s.external {
-                            state.dialog.append(&source, result);
+                        let Some(state) = &mut s.external else {
+                            return false;
+                        };
+                        match result {
+                            Ok(result) => state.dialog.append(&source, result),
+                            Err(_) => state.dialog.finish_incomplete_scan(),
                         }
                         cx.notify();
-                        true
+                        state.dialog.next_source().is_some()
                     })
                     .unwrap_or(false)
                 {
@@ -232,25 +255,35 @@ impl Desktop {
             Effect::Refresh => self.scan_import(w, cx),
             Effect::Redraw => {}
             Effect::Import(choice) => {
+                let generation = Uuid::new_v4();
+                state.generation = generation;
                 let engine = self.host.engine.clone();
                 let project = state.target.project.clone();
                 state.job = Some(cx.spawn_in(w, async move |this, cx| {
                     // The scan deadline cannot interrupt a blocked filesystem call.
                     // Stop waiting without claiming failure or dispatching a retry.
                     let reviewed = choice.clone();
+                    let deadline = tokio::time::Instant::now() + HISTORY_WAIT;
                     let read = async {
+                        // Only this future owns the review. Dropping it invalidates
+                        // a blocking worker even if a slow drive returns much later.
+                        let review = Arc::new(());
+                        let active = Arc::downgrade(&review);
                         let permit = HISTORY.lock().await;
                         if !this.update(cx, |s, _| s.current_import(generation)).unwrap_or(false) {
                             return Err("The import target changed. Review the project again.".into());
                         }
                         tokio::task::spawn_blocking(move || {
                             let _permit = permit;
-                            engine.import_external_session(&project, &reviewed.instance, &reviewed.revision)
+                            engine.import_external_session_until_cancelled(
+                                &project, &reviewed.instance, &reviewed.revision,
+                                &|| active.strong_count() == 0 || tokio::time::Instant::now() >= deadline,
+                            )
                         })
                         .await
                         .unwrap_or_else(|_| Err("Could not confirm the import. Check the project before trying again.".into()))
                     };
-                    let result = tokio::time::timeout(Duration::from_secs(18), read).await
+                    let result = tokio::time::timeout_at(deadline, read).await
                         .unwrap_or_else(|_| Err("Import unconfirmed. Check the original project before trying again.".into()));
                     let waiting = this.update_in(cx, |s, w, cx| {
                         let Some(state) = s.external.as_mut().filter(|v| v.generation == generation) else {
@@ -288,7 +321,9 @@ impl Desktop {
             return;
         };
         if !self.current_import(state.generation) {
-            let message = if state.dialog.busy() {
+            let message = if state.opening.is_some() {
+                "Session imported. Open it from the original project."
+            } else if state.dialog.busy() {
                 "Import destination changed. Check the original project before trying again."
             } else {
                 "Project or profiles changed. Reopen Import session to review the current history."

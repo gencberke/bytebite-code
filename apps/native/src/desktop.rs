@@ -664,7 +664,7 @@ impl Desktop {
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline(error) => {
                             this.online = false;
-                            this.external = None;
+                            let error = this.disconnect_import(error);
                             this.sync_usage_watch(cx);
                             this.retain_inherited();
                             this.inspector.update(cx, |view, cx| view.hide(cx));

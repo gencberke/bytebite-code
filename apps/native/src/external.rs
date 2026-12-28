@@ -109,6 +109,14 @@ impl Review {
             .sort_by_key(|i| std::cmp::Reverse(i.entry.modified_ms));
     }
 
+    fn finish_incomplete_scan(&mut self, total: usize) {
+        if self.phase == Phase::List && self.checked < total {
+            self.checked = total;
+            self.notices
+                .push("History check timed out. Refresh to check the remaining profiles.".into());
+        }
+    }
+
     fn selected(&self) -> Option<&Item> {
         let selected = self.selected.as_ref()?;
         self.items.iter().find(|item| &item.choice == selected)
@@ -122,10 +130,12 @@ impl Review {
             (Phase::List, Choose(value)) if self.items.iter().any(|i| i.choice == value) => {
                 self.selected = (self.selected.as_ref() != Some(&value)).then_some(value)
             }
-            (Phase::List, Preview) if self.selected().is_some() => self.phase = Phase::Confirm,
+            (Phase::List, Preview) if !scanning && self.selected().is_some() => {
+                self.phase = Phase::Confirm
+            }
             (Phase::Confirm, Back) => self.phase = Phase::List,
             (Phase::Confirm, Confirm(choice))
-                if self.selected().is_some_and(|i| i.choice == choice) =>
+                if !scanning && self.selected().is_some_and(|i| i.choice == choice) =>
             {
                 self.phase = Phase::Importing;
                 return Some(Effect::Import(choice));
@@ -181,6 +191,10 @@ impl Dialog {
         if self.next_source() == Some(source) {
             self.review.append(source, result);
         }
+    }
+
+    pub fn finish_incomplete_scan(&mut self) {
+        self.review.finish_incomplete_scan(self.sources.len());
     }
 
     pub fn busy(&self) -> bool {

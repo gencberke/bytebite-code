@@ -11,6 +11,7 @@ struct Target {
     revision: String,
     selection: Option<String>,
     project: String,
+    project_label: String,
     folder: String,
     provider: String,
     source: Source,
@@ -18,10 +19,89 @@ struct Target {
 
 pub(super) struct Import {
     target: Target,
-    dialog: Dialog,
+    phase: Phase,
     generation: Uuid,
     job: Option<Task<()>>,
-    pub(super) opening: Option<String>,
+}
+
+// An acknowledgement is not an in-flight command. Drop the review and
+// all of its conversation titles before starting the overview read.
+enum Phase {
+    Review(Box<Dialog>),
+    Confirmed { session: String, open_once: bool },
+}
+
+impl Import {
+    pub(super) fn receipt_id(&self) -> Option<&str> {
+        match &self.phase {
+            Phase::Confirmed { session, .. } => Some(session),
+            Phase::Review(_) => None,
+        }
+    }
+
+    pub(super) fn awaiting_overview(&self) -> bool {
+        matches!(
+            &self.phase,
+            Phase::Confirmed {
+                open_once: true,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn interrupt(&mut self) {
+        if let Phase::Confirmed { open_once, .. } = &mut self.phase {
+            *open_once = false;
+        }
+    }
+
+    fn destination(&mut self, current: Option<&Target>) -> Option<String> {
+        let Phase::Confirmed { session, open_once } = &mut self.phase else {
+            return None;
+        };
+        (std::mem::take(open_once) && Some(&self.target) == current).then(|| session.clone())
+    }
+}
+
+// One exchange can take 40 seconds. Bound the entire chain, including
+// status serialization, rather than relying on individual RPC deadlines.
+pub(super) const IMPORT_DEADLINE: Duration = Duration::from_secs(90);
+
+async fn bounded(
+    duration: Duration,
+    request: impl Future<Output = Option<Reply>> + Send + 'static,
+) -> Option<Reply> {
+    owned_read(async move { tokio::time::timeout(duration, request).await.ok().flatten() })
+        .await
+        .ok()
+        .flatten()
+}
+
+fn display_name(value: &str) -> Option<&str> {
+    (value.len() <= 1024
+        && !value.trim().is_empty()
+        && !value.contains(['/', '\\'])
+        && !value.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        }))
+    .then_some(value.trim())
+}
+
+fn profile_label(provider: &str, name: Option<&str>) -> Option<String> {
+    let label = match provider {
+        "Claude" => "Claude Code",
+        "Codex" => "Codex",
+        _ => return None,
+    };
+    Some(
+        match name
+            .and_then(display_name)
+            .filter(|n| *n != provider && *n != label)
+        {
+            Some(name) => format!("{label} · {name}"),
+            None => format!("{label} · Source session profile"),
+        },
+    )
 }
 
 fn allowed(key: &DraftKey) -> bool {
@@ -101,7 +181,11 @@ impl Target {
         }
         remote.cursor(peer).await.ok()?;
         let reply = remote.agent(peer, call).await.ok()?;
-        remote.cursor(peer).await.ok()?;
+        // Do not turn an acknowledged import into an ambiguous failure if
+        // the next lease check fails. Revalidate before reading the new row.
+        if !matches!(reply, Reply::Imported { .. }) {
+            remote.cursor(peer).await.ok()?;
+        }
         Some(reply)
     }
 }
@@ -124,7 +208,7 @@ impl PeerView {
     pub(super) fn import_busy(&self) -> bool {
         self.import
             .as_ref()
-            .is_some_and(|state| state.dialog.busy())
+            .is_some_and(|state| matches!(&state.phase, Phase::Review(dialog) if dialog.busy()))
     }
 
     fn import_target(&self) -> Option<Target> {
@@ -143,17 +227,14 @@ impl PeerView {
             || key.epoch != snapshot.epoch
             || self.selected.as_ref() != Some(&key.session)
             || view.revision.is_empty()
-            || row.provider_instance.is_empty()
+            // Remote history projects only the provider name in this field.
+            || row.provider_instance != row.provider
             || project.is_empty()
-            || row.workspace.is_empty()
+            || display_name(&row.workspace).is_none()
             || composer.draft.pending.is_some()
             || composer.picking.is_some()
             || composer.loading_profiles.is_some()
             || composer.model_review.is_some()
-            || !snapshot
-                .projects
-                .iter()
-                .any(|p| p.id == *project && p.root == row.workspace)
         {
             return None;
         }
@@ -168,22 +249,35 @@ impl PeerView {
                 return None;
             }
         }
-        let label = match row.provider.as_str() {
-            "Claude" => "Claude Code",
-            "Codex" => "Codex",
-            _ => return None,
+        let project_row = snapshot
+            .projects
+            .iter()
+            .find(|p| p.id == *project && p.root == row.workspace)?;
+        let project_label = match display_name(&project_row.name) {
+            Some(name) if name != row.workspace => format!("{name} · {}", row.workspace),
+            _ => row.workspace.clone(),
         };
+        let profile = view.catalogs.profiles.iter().find(|p| {
+            view.catalogs.expanded
+                && p.current
+                && p.provider == row.provider
+                && p.catalog
+                    .as_ref()
+                    .is_some_and(|c| c.session_id == key.session && c.revision == view.revision)
+        });
+        let label = profile_label(&row.provider, profile.map(|p| p.name.as_str()))?;
         let target = Target {
             key: key.clone(),
             visit: self.visit.clone(),
             revision: view.revision.clone(),
             selection: composer.draft.template_revision.clone(),
             project: project.clone(),
+            project_label,
             folder: row.workspace.clone(),
             provider: row.provider.clone(),
             source: Source {
                 instance: row.provider_instance.clone(),
-                label: label.into(),
+                label,
                 revision: None,
             },
         };
@@ -213,15 +307,20 @@ impl PeerView {
                     focus.focus(w, cx);
                     this.import = Some(Import {
                         target: shown.clone(),
-                        dialog: Dialog::new(
-                            shown.folder.clone(),
-                            vec![shown.source.clone()],
-                            focus,
-                        )
-                        .on_host(this.label.clone()),
+                        phase: Phase::Review(Box::new(
+                            Dialog::new(
+                                shown.project_label.clone(),
+                                vec![shown.source.clone()],
+                                focus,
+                            )
+                            .on_host(
+                                display_name(&this.label)
+                                    .unwrap_or("Remote computer")
+                                    .to_owned(),
+                            ),
+                        )),
                         generation: Uuid::new_v4(),
                         job: None,
-                        opening: None,
                     });
                     this.request_import(None, cx);
                 })),
@@ -229,7 +328,9 @@ impl PeerView {
     }
 
     fn request_import(&mut self, choice: Option<Choice>, cx: &mut Context<Self>) {
-        let Some(state) = &mut self.import else {
+        let Some(state) = self.import.as_mut().filter(
+            |s| matches!(&s.phase, Phase::Review(dialog) if dialog.busy() == choice.is_some()),
+        ) else {
             return;
         };
         let generation = Uuid::new_v4();
@@ -241,20 +342,24 @@ impl PeerView {
             self.sending = true;
         }
         state.job = Some(cx.spawn(async move |this, cx| {
-            let result = owned_read(target.request(remote, choice))
-                .await
-                .ok()
-                .flatten();
+            let result = bounded(IMPORT_DEADLINE, target.request(remote, choice)).await;
             let _ = this.update(cx, |s, cx| {
                 let current = s.import_target();
                 let Some(state) = s.import.as_mut().filter(|i| i.generation == generation) else {
                     return;
                 };
+                let Phase::Review(dialog) = &mut state.phase else {
+                    return;
+                };
                 if submitting {
                     s.sending = false;
-                    state.opening = state.target.receipt(current.as_ref(), result);
-                    if state.opening.is_none() {
-                        state.dialog.fail(
+                    if let Some(session) = state.target.receipt(current.as_ref(), result) {
+                        state.phase = Phase::Confirmed {
+                            session,
+                            open_once: true,
+                        };
+                    } else {
+                        dialog.fail(
                             "Import could not be confirmed. Check the host before trying again."
                                 .into(),
                         );
@@ -263,7 +368,7 @@ impl PeerView {
                     // a fresh overview, never a change hint from before commit.
                     s.reload(None, cx);
                 } else {
-                    state.dialog.append(&state.target.source, preview(result));
+                    dialog.append(&state.target.source, preview(result));
                     s.sync_import(cx);
                 }
                 cx.notify();
@@ -272,31 +377,109 @@ impl PeerView {
         cx.notify();
     }
 
+    // A transport outage can interrupt verification, but cannot undo a
+    // confirmed import. Never carry a live review or a pending jump across it.
+    pub(super) fn take_confirmation(&mut self) -> Option<Import> {
+        self.import.as_ref()?.receipt_id()?;
+        let mut state = self.import.take()?;
+        state.interrupt();
+        Some(state)
+    }
+
     pub(super) fn sync_import(&mut self, cx: &mut Context<Self>) {
-        let Some(state) = &self.import else { return };
-        if self.import_target().as_ref() != Some(&state.target) {
+        if self.import.is_none() {
+            return;
+        }
+        let current = self.import_target();
+        let Some(state) = &mut self.import else {
+            return;
+        };
+        if let Some(session) = state.receipt_id() {
+            // Keep the confirmation until the imported session itself
+            // opens, including if the second history read disconnects.
+            if self.session.as_ref().is_some_and(|s| {
+                s.control.session_id == session
+                    && s.control.epoch == state.target.key.epoch
+                    && state.target.matches(&s.control.summary)
+            }) && self
+                .page
+                .as_ref()
+                .is_some_and(|p| p.session_id == session && p.epoch == state.target.key.epoch)
+            {
+                self.import = None;
+                return;
+            }
+            // Remote history omits external_origin. Only the first fresh
+            // overview of this visit can authorize automatic navigation.
+            let Some(id) = state.destination(current.as_ref()) else {
+                return;
+            };
+            if self.snapshot.as_ref().is_some_and(|s| {
+                s.sessions
+                    .iter()
+                    .any(|row| row.id == id && state.target.matches(row))
+            }) && self.can_act()
+                && self.search.is_none()
+                && self.deliveries.is_none()
+            {
+                let confirmation = self.import.take();
+                self.select(id, cx);
+                self.import = confirmation;
+            }
+        } else if current.as_ref() != Some(&state.target) {
+            if self.import_busy() {
+                self.sending = false;
+            }
             self.notice = Some(
                 "Import target changed. Check the original host and project before trying again."
                     .into(),
             );
             self.import = None;
-            return;
         }
-        let Some(id) = &state.opening else { return };
-        // Remote history intentionally omits external_origin. Bind the host's
-        // receipt to a live row in the reviewed project before navigating.
-        let valid = self.snapshot.as_ref().is_some_and(|s| {
-            s.sessions
-                .iter()
-                .any(|row| row.id == *id && state.target.matches(row))
-        });
-        let id = id.clone();
-        self.import = None;
-        if valid {
-            self.select(id, cx);
-        } else {
-            self.notice = Some("Session imported. Open it from the host’s session list.".into());
+    }
+
+    pub(super) fn import_confirmation(&self, cx: &Context<Self>) -> Option<Div> {
+        let state = self.import.as_ref()?;
+        state.receipt_id()?;
+        let generation = state.generation;
+        Some(
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .px_4()
+                .py_2()
+                .child(
+                    self.note("Import confirmed. Check the host’s session list if the session doesn’t open.")
+                        .flex_1(),
+                )
+                .child(
+                    Button::new("dismiss-import-receipt")
+                        .small()
+                        .ghost()
+                        .label("Dismiss")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            if this.import.as_ref().is_some_and(|i| {
+                                i.generation == generation && i.receipt_id().is_some()
+                            }) {
+                                this.import = None;
+                                cx.notify();
+                            }
+                        })),
+                ),
+        )
+    }
+
+    /// Consume Close Tab while the review owns focus, including menu actions.
+    pub fn dismiss_import(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(state) = &self.import else {
+            return false;
+        };
+        if state.receipt_id().is_some() {
+            return false;
         }
+        self.import_action(state.generation, Action::Close, w, cx);
+        true
     }
 
     fn import_action(
@@ -306,11 +489,9 @@ impl PeerView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .import
-            .as_ref()
-            .is_some_and(|i| i.generation == generation && !i.dialog.busy())
-        {
+        if !self.import.as_ref().is_some_and(|i| {
+            i.generation == generation && matches!(&i.phase, Phase::Review(d) if !d.busy())
+        }) {
             return;
         }
         if matches!(action, Action::Confirm(_) | Action::Refresh) && !self.can_act() {
@@ -322,11 +503,14 @@ impl PeerView {
             return;
         };
         let focus = !matches!(action, Action::Choose(_));
-        let Some(effect) = state.dialog.apply(action) else {
+        let Phase::Review(dialog) = &mut state.phase else {
+            return;
+        };
+        let Some(effect) = dialog.apply(action) else {
             return;
         };
         if focus {
-            state.dialog.focus.focus(w, cx);
+            dialog.focus.focus(w, cx);
         }
         match effect {
             Effect::Close => {
@@ -345,12 +529,13 @@ impl PeerView {
     pub(super) fn import_overlay(&self, w: &Window, cx: &Context<Self>) -> Option<AnyElement> {
         let state = self.import.as_ref()?;
         let generation = state.generation;
+        let Phase::Review(dialog) = &state.phase else {
+            return None;
+        };
         Some(
-            state
-                .dialog
-                .render(self.palette, w, cx, move |this, action, w, cx| {
-                    this.import_action(generation, action, w, cx)
-                }),
+            dialog.render(self.palette, w, cx, move |this, action, w, cx| {
+                this.import_action(generation, action, w, cx)
+            }),
         )
     }
 
@@ -360,8 +545,12 @@ impl PeerView {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(state) = &mut self.import {
+            state.interrupt();
+        }
         if let Some(state) = &self.import
-            && let Some(action) = state.dialog.key(event, w, cx)
+            && let Phase::Review(dialog) = &state.phase
+            && let Some(action) = dialog.key(event, w, cx)
         {
             self.import_action(state.generation, action, w, cx);
         }
