@@ -8,10 +8,19 @@ pub(super) struct Overview {
     pub deletions: u64,
 }
 
-fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool), String> {
-    let mut items = engine
-        .read_session_subagent_list(&id, HistoryWindow::Latest)
-        .map_err(|e| e.message)?;
+async fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool), String> {
+    // Own pagination in the panel task. Closing it can leave at most the
+    // current page on the blocking pool, never a scan of the remaining pages.
+    let page = |window| {
+        let engine = engine.clone();
+        let id = id.clone();
+        worker(move || {
+            engine
+                .read_session_subagent_list(&id, window)
+                .map_err(|e| e.message)
+        })
+    };
+    let mut items = page(HistoryWindow::Latest).await?;
     let mut seen = std::collections::HashSet::new();
     let (mut active, mut done) = (0, 0);
     loop {
@@ -39,9 +48,7 @@ fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool), Strin
             break;
         }
         let cursor = items.before_cursor.ok_or("Subagents unavailable")?;
-        items = engine
-            .read_session_subagent_list(&id, HistoryWindow::Before { cursor })
-            .map_err(|e| e.message)?;
+        items = page(HistoryWindow::Before { cursor }).await?;
     }
     let counts = match (active, done) {
         (0, 0) => return Ok((String::new(), false)),
@@ -60,8 +67,8 @@ fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool), Strin
 }
 
 impl Inspector {
-    pub fn agent_summary(engine: Engine, session: String) -> Result<(String, bool), String> {
-        agents(engine, session, true)
+    pub async fn agent_summary(engine: Engine, session: String) -> Result<(String, bool), String> {
+        agents(engine, session, true).await
     }
 
     pub async fn workspace_summary(
@@ -129,11 +136,9 @@ impl Inspector {
                     changes::Read::Summary,
                 );
                 let files = files::root(engine.clone(), id.clone(), Default::default());
-                let (counts, files, children) = tokio::join!(
-                    counts,
-                    files,
-                    worker(move || agents(engine, id, false).map(|(label, _)| label))
-                );
+                let (counts, files, children) = tokio::join!(counts, files, async move {
+                    agents(engine, id, false).await.map(|(label, _)| label)
+                });
                 Ok((counts, files, children))
             },
             |this, (counts, files, children)| {

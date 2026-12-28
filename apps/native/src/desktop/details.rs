@@ -55,12 +55,18 @@ impl Files {
 struct Tasks {
     headers: Vec<BackgroundTask>,
     pending: HashMap<String, (u32, BackgroundTask)>,
+    snapshot_through: Option<u32>,
     ready: bool,
     failed: bool,
 }
 
 impl Tasks {
     fn change(&mut self, task: &BackgroundTask, sequence: u32) {
+        // The blocking read can see a task finish before the corresponding
+        // ordered event batch has reached the UI.
+        if self.snapshot_through.is_some_and(|end| sequence <= end) {
+            return;
+        }
         if !self.ready {
             self.pending
                 .insert(task.id.clone(), (sequence, task.clone()));
@@ -73,12 +79,10 @@ impl Tasks {
     fn accept(&mut self, snapshot: Option<BackgroundTasksSnapshot>) {
         self.ready = true;
         self.failed = snapshot.is_none();
-        let through = snapshot.as_ref().map(|s| s.sequence);
+        self.snapshot_through = snapshot.as_ref().map(|s| s.sequence);
         self.headers = snapshot.map(|s| s.tasks).unwrap_or_default();
         for (_, (seq, task)) in std::mem::take(&mut self.pending) {
-            if through.is_none_or(|end| seq > end) {
-                self.change(&task, seq);
-            }
+            self.change(&task, seq);
         }
     }
 }
@@ -203,14 +207,12 @@ impl Desktop {
         let workspace = summary.workspace.clone();
         let engine = self.host.engine.clone();
         let id = session.clone();
+        let panel = Uuid::new_v4();
         let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
         let status = cx.spawn(async move |this, cx| {
             let tasks = job.await.unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
-                if this.valid_details().is_none() {
-                    return;
-                }
-                if let Some(state) = &mut this.details {
+                if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
                     state.tasks.accept(
                         tasks.filter(|s| s.epoch == state.epoch && s.session_id == state.session),
                     );
@@ -234,10 +236,7 @@ impl Desktop {
             Some(cx.spawn(async move |this, cx| {
                 let value = read.await.unwrap_or_else(|_| "Changes unavailable".into());
                 let _ = this.update(cx, |this, cx| {
-                    if this.valid_details().is_none() {
-                        return;
-                    }
-                    if let Some(state) = &mut this.details {
+                    if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
                         state.changes = Some(value);
                         cx.notify();
                     }
@@ -245,7 +244,7 @@ impl Desktop {
             }))
         };
         self.details = Some(State {
-            panel: Uuid::new_v4(),
+            panel,
             key,
             session,
             workspace,
@@ -289,19 +288,14 @@ impl Desktop {
         }
         state.agents_changed = false;
         let id = state.session.clone();
+        let panel = state.panel;
         let engine = self.host.engine.clone();
         state.agent_read = Some(cx.spawn(async move |this, cx| {
-            let (label, active) =
-                tokio::task::spawn_blocking(move || Inspector::agent_summary(engine, id))
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_else(|| ("Subagents unavailable".into(), true));
+            let (label, active) = Inspector::agent_summary(engine, id)
+                .await
+                .unwrap_or_else(|_| ("Subagents unavailable".into(), true));
             let _ = this.update(cx, |this, cx| {
-                if this.valid_details().is_none() {
-                    return;
-                }
-                if let Some(state) = &mut this.details {
+                if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
                     state.agent_read = None;
                     if state.agents_changed {
                         this.read_detail_agents(cx);
@@ -320,6 +314,7 @@ impl Desktop {
             return;
         };
         let id = state.session.clone();
+        let panel = state.panel;
         let offset = state.files.next;
         let engine = self.host.engine.clone();
         let job = tokio::task::spawn_blocking(move || engine.session_attachments(&id, offset));
@@ -328,10 +323,7 @@ impl Desktop {
             state._attachments = Some(cx.spawn(async move |this, cx| {
                 let files = job.await.ok().and_then(Result::ok);
                 let _ = this.update(cx, |this, cx| {
-                    if this.valid_details().is_none() {
-                        return;
-                    }
-                    if let Some(state) = &mut this.details {
+                    if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
                         state.files.accept(files);
                         cx.notify();
                     }
@@ -664,14 +656,20 @@ mod tests {
             } else {
                 (&done, &running)
             };
-            seen.change(event, 2);
-            seen.accept(Some(BackgroundTasksSnapshot {
+            let snapshot = BackgroundTasksSnapshot {
                 epoch: "current".into(),
                 session_id: "chat".into(),
                 sequence,
                 tasks: vec![snapshot.clone()],
-            }));
+            };
+            seen.change(event, 2);
+            seen.accept(Some(snapshot.clone()));
             assert_eq!(seen.headers.as_slice(), std::slice::from_ref(&done));
+
+            let mut late = Tasks::default();
+            late.accept(Some(snapshot));
+            late.change(event, 2);
+            assert_eq!(late.headers.as_slice(), std::slice::from_ref(&done));
         }
     }
     #[test]
