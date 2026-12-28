@@ -23,6 +23,14 @@ pub(in crate::desktop) struct Preferences {
 }
 
 impl Preferences {
+    pub(super) fn pinned(&self, draft: &DraftState) -> bool {
+        draft
+            .project_id
+            .as_ref()
+            .and_then(|id| self.defaults.get(id))
+            .is_some_and(|choice| choice.instance == draft.provider_instance)
+    }
+
     pub(in crate::desktop) fn open(dir: &std::path::Path) -> Self {
         Self::load(dir).unwrap_or_default()
     }
@@ -173,6 +181,7 @@ impl Desktop {
                 && this.projects.target_generation == generation
             {
                 this.restore_project(false, cx);
+                this.sync_initial_provider(cx);
             }
         });
     }
@@ -237,6 +246,7 @@ impl Desktop {
         let mut choice = None;
         if !same && let Some(project) = &project_id {
             if let Some(pinned) = self.projects.defaults.get(project) {
+                self.initial_provider.picked();
                 if self.model.check(&pinned.instance).is_some() {
                     choice = Some(pinned.clone());
                 } else {
@@ -264,6 +274,7 @@ impl Desktop {
         if let Some(instance) = target.instance.clone()
             && Some(&instance) != active.as_ref()
         {
+            self.initial_provider.picked();
             self.configuration.stage(Step::Selected(target));
             self.send(
                 Command::SelectProvider {
@@ -345,6 +356,7 @@ impl Desktop {
             }
             None => {}
         }
+        self.sync_initial_provider(cx);
     }
 
     pub(super) fn project_default(&self, p: Palette, cx: &Cx) -> Option<Div> {

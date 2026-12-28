@@ -1182,6 +1182,11 @@ impl Plan {
             if let Some(offset) = retry_offset {
                 state["wire_bytes_before_retry"] = json!(offset);
             }
+            if matches!(step, Step::Mark { name } if name == "before-send") {
+                let root = self.directory.parent().context("missing driver root")?;
+                state["wire_bytes_before_send"] =
+                    json!(fs::metadata(root.join("trace/codex.jsonl"))?.len());
+            }
             writeln!(
                 self.log,
                 "{}",
@@ -1287,6 +1292,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
         "projects":d.model.snapshot.projects.len(),
         "model_ready":d.selection(d.active).is_some() && d.check(d.active).is_some_and(|c|c.availability.is_some()),
+        "draft_provider":d.model.snapshot.draft.as_ref().map(|draft|draft.provider_instance.as_str()),
+        "session_provider":d.summary(d.active).map(|session|session.provider_instance.as_str()),
+        "primary_signed_out":d.model.check("default").is_some_and(|c|!c.checking && c.failure==Some(bytebite_code_contracts::ProviderCheckFailure::SignedOut)),
+        "second_ready":d.model.check("second").is_some_and(|c|!c.checking && c.error.is_none() && c.availability.is_some()),
         "width":f32::from(viewport.width).round() as u32,
         "height":f32::from(viewport.height).round() as u32,
         "online":d.online,"onboarding":d.onboarding(),"settings":d.settings,

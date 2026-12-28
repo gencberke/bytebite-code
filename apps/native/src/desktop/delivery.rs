@@ -70,6 +70,15 @@ impl Desktop {
                 if this.tabs.contains_key(&key) && (!this.persist(key) || warned) {
                     cx.notify();
                 }
+                if key == this.active
+                    && this.tabs.get(&key).is_some_and(|tab| {
+                        tab.session.is_none()
+                            && tab.draft == Draft::default()
+                            && !tab.saving.pending()
+                    })
+                {
+                    this.sync_initial_provider(cx);
+                }
             });
         });
         if let Some(tab) = self.tabs.get_mut(&key) {

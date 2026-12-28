@@ -96,12 +96,6 @@ struct Prompt {
     index: usize,
 }
 
-fn empty_composer(tab: &Tab, cx: &App) -> bool {
-    tab.draft == Draft::default()
-        && tab.input.read(cx).text().len() == 0
-        && !tab.input.read(cx).is_composing()
-}
-
 impl Prompt {
     fn current<'a>(&self, d: &'a mut Desktop, w: &mut Window, cx: &mut Cx) -> Option<&'a mut Form> {
         if !actionable(&self.target.request) {
@@ -220,7 +214,7 @@ impl Prompt {
                     .forms
                     .get(&self.target.key)
                     .is_some_and(|f| f.submitted.is_some())
-                && d.tabs.get(&self.tab).is_some_and(|t| empty_composer(t, cx))
+                && d.tabs.get(&self.tab).is_some_and(|t| t.empty_composer(cx))
             {
                 d.focus_conversation(self.tab, w, cx);
             }
@@ -242,7 +236,7 @@ impl Desktop {
             && let Some(tab) = state.pane
             && self.active_conversation(tab)
             && state.focus.contains_focused(w, cx)
-            && self.tabs.get(&tab).is_some_and(|t| empty_composer(t, cx))
+            && self.tabs.get(&tab).is_some_and(|t| t.empty_composer(cx))
             && !self.pages_covered(w, cx)
         {
             self.focus_conversation(tab, w, cx);
@@ -332,7 +326,7 @@ impl Desktop {
                         this.responses.dock(control).targets.first() == Some(&first.target)
                     })
                     || !this.tabs.get(&key).is_some_and(|tab| {
-                        tab.input.focus_handle(cx).is_focused(w) && empty_composer(tab, cx)
+                        tab.input.focus_handle(cx).is_focused(w) && tab.empty_composer(cx)
                     })
                 {
                     return;

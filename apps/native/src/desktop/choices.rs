@@ -1,6 +1,7 @@
 //! The composer submits engine revisions captured by the visible controls.
 //! Never carry a workspace or a provider choice into an unrelated session.
 pub(super) mod configuration;
+pub(super) mod initial_provider;
 pub(super) mod model;
 pub(super) mod permissions;
 pub(super) mod workspace;
@@ -8,6 +9,41 @@ use super::*;
 use bytebite_code_contracts::ProviderCheck;
 
 impl Desktop {
+    pub(super) fn sync_initial_provider(&mut self, cx: &mut Cx) {
+        if let Some(draft) = &self.model.snapshot.draft
+            && self.projects.pinned(draft)
+        {
+            self.initial_provider.picked();
+        }
+        // Observe account removal and readiness even while a draft is
+        // protected. Only a clean, visible new-session tab can change.
+        let can_select = self.online
+            && !self.closing()
+            && !self.storage_unavailable()
+            && self.configuration.blocked(None).is_none()
+            && self.tabs.get(&self.active).is_some_and(|tab| {
+                tab.session.is_none()
+                    && !tab.uncertain
+                    && tab.sending.is_none()
+                    && !tab.intake.busy()
+                    && !tab.saving.pending()
+                    && tab.pending_branch.is_none()
+                    && tab.empty_composer(cx)
+            });
+        if let Some(provider_instance) = self
+            .initial_provider
+            .observe(can_select, &self.model.snapshot)
+        {
+            self.send(
+                Command::SelectProvider {
+                    command_id: id(),
+                    provider_instance,
+                },
+                cx,
+            );
+        }
+    }
+
     pub(super) fn summary(&self, key: TabId) -> Option<&SessionSummary> {
         self.model.session(self.tabs.get(&key)?.session.as_deref()?)
     }

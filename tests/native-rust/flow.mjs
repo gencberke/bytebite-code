@@ -165,6 +165,8 @@ if (name === 'draft-branch') {
   execFileSync('git', ['-C', workspace, 'update-ref', '--stdin'], { input, env, cwd: root, windowsHide: true })
 }
 if (name === 'activity-idle') await writeFile(join(control, 'idle-filter'), '')
+if (journey.twoAccounts) await writeFile(join(control, 'primary-signed-out'), '')
+if (name === 'initial-provider-edit') await writeFile(join(control, 'hold-second'), '')
 if (name === 'tail-reply') await writeFile(join(control, 'partial-tail'), '')
 if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
@@ -235,6 +237,9 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'initial-provider-edit' && (await observed(eventsFile, '"name":"release-check"'))) {
+    await writeFile(join(control, 'release-check'), '', { flag: 'wx' })
+  }
   if (journey.blockFinish && (await observed(eventsFile, '"name":"before-finish"'))) {
     // Only this new, private profile can reach the trigger. Earlier choices still save.
     const { DatabaseSync } = await import('node:sqlite')
@@ -368,6 +373,13 @@ try {
     throw err
   })
   let beforeRetry
+  if (journey.twoAccounts) {
+    const offset = events.find((e) => e.name === 'before-send')?.state.wire_bytes_before_send
+    assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing send boundary')
+    const before = parseLines(wire.subarray(0, offset))
+    const work = ['thread/start', 'thread/resume', 'thread/inject_items', 'turn/start', 'turn/steer']
+    assert.ok(!before.some((e) => e.direction === 'out' && work.includes(e.message.method)), 'work before Enter')
+  }
   if (journey.retry) {
     const clicks = events.filter((e) => e.op === 'click_retry')
     const offset = clicks.at(-1)?.state.wire_bytes_before_retry

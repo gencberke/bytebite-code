@@ -40,7 +40,9 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  activity-idle|activity-archive|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|extension-button-keys|session-menu-keys)
+  initial-provider|initial-provider-edit|activity-idle|activity-archive|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|extension-button-keys|session-menu-keys)
+    if [[ $journey == initial-provider* ]]; then touch "$root/control/primary-signed-out"; fi
+    if [[ $journey == initial-provider-edit ]]; then touch "$root/control/hold-second"; fi
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
@@ -140,7 +142,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $scenario == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
+if [[ $journey == initial-provider-edit || $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $scenario == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -155,6 +157,10 @@ if [[ $journey == main-stop || $journey == side-stop || $journey == offline-hist
       exit 1
     }
     case "$journey" in
+      initial-provider-edit)
+        await_marker evidence/events.jsonl '"name":"release-check"'
+        touch control/release-check
+        ;;
       main-stop|side-stop)
         # Working can precede dispatch. Wait for each expected turn to stream.
         streams=1

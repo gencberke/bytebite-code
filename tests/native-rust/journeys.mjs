@@ -449,6 +449,47 @@ function onboarding(blockFinish = false) {
 }
 
 export const journeys = {
+  'initial-provider': {
+    twoAccounts: true,
+    reply: 'Completed',
+    steps: [
+      wait({ online: true, primary_signed_out: true, second_ready: true, sessions: 0 }),
+      capture,
+      wait({ draft_provider: 'second', model_ready: true, editor: true, target_blocked: false }),
+      { op: 'text', text: question },
+      { op: 'mark', name: 'before-send' },
+      press('enter'),
+      wait({ session_provider: 'second', sessions: 1, turns: 1, status: 'completed', reply: true }),
+      capture
+    ]
+  },
+  'initial-provider-edit': {
+    twoAccounts: true,
+    reply: 'Completed',
+    steps: [
+      wait({ editor: true, primary_signed_out: true, second_ready: false, draft_provider: 'default' }),
+      { op: 'text', text: 'x' },
+      { op: 'check_draft', text: 'x', new_session: true },
+      { op: 'mark', name: 'release-check' },
+      wait({ second_ready: true, draft_provider: 'default', target_blocked: false, draft_bytes: 1 }),
+      capture,
+      // Only an empty draft may move. A premature Enter must not be replayed.
+      { op: 'hold_ordinary' },
+      press('backspace'),
+      wait({ draft_bytes: 0, target_blocked: true, draft_provider: 'default' }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ sessions: 0, sending: false, target_blocked: true, draft_bytes: question.length }),
+      { op: 'release_dispatch' },
+      wait({ draft_provider: 'second', model_ready: true, editor: true, target_blocked: false, sessions: 0 }),
+      { op: 'check_draft', text: question, new_session: true },
+      capture,
+      { op: 'mark', name: 'before-send' },
+      press('enter'),
+      wait({ session_provider: 'second', sessions: 1, turns: 1, status: 'completed', reply: true }),
+      capture
+    ]
+  },
   onboarding: onboarding(),
   'onboarding-write-error': onboarding(true),
   'panel-button-keys': {
@@ -1828,6 +1869,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
     const single = singleTurnCaptures.has(name) ? checkSingleTurn(name, trace, events, params, ids[0]) : null
+    if (journeys[name]?.twoAccounts) {
+      assert.equal(params('thread/start').length, 1)
+      assert.equal(params('thread/resume').length, 0)
+      assert.equal(params('thread/inject_items').length + params('turn/steer').length, 0)
+    }
     if (name === 'activity-archive' || name === 'archive-undo') {
       assert.equal(starts[0].input.length, 1)
       const replies = trace

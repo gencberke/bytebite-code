@@ -113,6 +113,7 @@ impl Desktop {
         let Some(check) = self.model.check(instance) else {
             return;
         };
+        self.initial_provider.picked();
         if unavailable(check).is_some() {
             if let Some(picker) = self.model_picker.as_mut() {
                 picker.preview = Some(instance.into());

@@ -85,6 +85,21 @@ impl Launch {
             codex.trace_dir = Some(trace);
         }
         // No named factory: saved profiles cannot substitute another binary.
+        #[cfg(feature = "driver")]
+        if directory
+            .with_file_name("control")
+            .join("primary-signed-out")
+            .is_file()
+        {
+            // Two independent homes, one verified scripted binary. Keep the
+            // shared trace lock so their passive checks cannot interleave lines.
+            let second_home = directory.join("second-home");
+            store::private_directory(&second_home)?;
+            let second = codex.clone().with_home(second_home);
+            let mut providers = ProviderRegistry::new("default", Arc::new(codex))?;
+            providers.register("second", Arc::new(second))?;
+            return Ok((providers, self.workspace));
+        }
         Ok((
             ProviderRegistry::new("default", Arc::new(codex))?,
             self.workspace,

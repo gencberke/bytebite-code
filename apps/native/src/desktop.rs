@@ -113,6 +113,12 @@ struct Tab {
 }
 
 impl Tab {
+    fn empty_composer(&self, cx: &App) -> bool {
+        self.draft == Draft::default()
+            && self.input.read(cx).text().len() == 0
+            && !self.input.read(cx).is_composing()
+    }
+
     // Splice only the two changed edges. GPUI tracks the measured rows and
     // scroll anchor inside the overlap, even when the row count is unchanged.
     fn update_history(&mut self, update: impl FnOnce(&mut History)) {
@@ -192,6 +198,7 @@ pub struct Desktop {
     external: Option<external::Import>,
     responses: requests::Responses,
     configuration: choices::configuration::Configuration,
+    initial_provider: choices::initial_provider::InitialProvider,
     model_picker: Option<choices::model::Picker>,
     projects: choices::workspace::Preferences,
     style: appearance::Style,
@@ -463,6 +470,7 @@ impl Desktop {
             external: None,
             responses: Default::default(),
             configuration: Default::default(),
+            initial_provider: Default::default(),
             model_picker: None,
             projects: choices::workspace::Preferences::open(&host.directory),
             style,
@@ -550,6 +558,7 @@ impl Desktop {
         this.connect_panels(cx);
         this.open(None, true, window, cx);
         this.restore_project(true, cx);
+        this.sync_initial_provider(cx);
         this.sync_branches(window, cx);
         cx.observe_window_appearance(window, |this, window, cx| this.sync_surface(window, cx))
             .detach();

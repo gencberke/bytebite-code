@@ -762,6 +762,16 @@ async fn serve() {
         .expect("scripted peer requires control directory");
     std::fs::create_dir_all(&dir).unwrap();
     let partial_tail = scenario == "stream-reply" && dir.join("partial-tail").exists();
+    let two_accounts = dir.join("primary-signed-out").exists();
+    let second = two_accounts
+        && std::env::var_os("CODEX_HOME")
+            .is_some_and(|home| PathBuf::from(home).ends_with("second-home"));
+    if second && dir.join("hold-second").exists() {
+        while !dir.join("release-check").exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    }
+    let primary_signed_out = two_accounts && !second;
     let update = std::env::var_os("BYTEBITE_CODE_TEST_NPM").map(PathBuf::from);
     if let Some(control) = &update {
         let version =
@@ -890,7 +900,7 @@ async fn serve() {
                         else {send(json!({"id":id,"result":{"userAgent":"Scripted Codex/0.167.0","codexHome":dir,"platformFamily":std::env::consts::FAMILY,"platformOs":std::env::consts::OS}})).await;}
                     },
                     Some("initialized")=>{},
-                    Some("account/read")=>send(json!({"id":id,"result":{"account":if scenario=="setup" && !dir.join("auth-ready").exists(){Value::Null}else if dir.join("api-key-account").exists(){json!({"type":"apiKey"})}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
+                    Some("account/read")=>send(json!({"id":id,"result":{"account":if primary_signed_out || (scenario=="setup" && !dir.join("auth-ready").exists()){Value::Null}else if dir.join("api-key-account").exists(){json!({"type":"apiKey"})}else{json!({"type":"chatgpt","email":"fixture@example.invalid","planType":"plus"})},"requiresOpenaiAuth":true}})).await,
                     // Plan usage: a five-hour and a weekly window in the `codex` bucket.
                     Some("account/rateLimits/read") if dir.join("usage-failure").exists()=>send(json!({"id":id,"error":{"code":-32603,"message":"scripted usage read failed"}})).await,
                     Some("account/rateLimits/read") if dir.join("usage-reset").exists()=>{
@@ -938,6 +948,7 @@ async fn serve() {
                         send(json!({"id":id,"result":{"data":data}})).await;
                     },
                     Some("thread/start" | "thread/fork")=>{
+                        assert!(!primary_signed_out, "unexpected work on the signed-out account");
                         let fork = message["method"] == "thread/fork";
                         if fork {
                             assert_eq!(p["excludeTurns"], true);
