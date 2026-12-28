@@ -84,9 +84,9 @@ impl Desktop {
     fn start_activity_lease(&mut self, cx: &mut Cx) {
         let remote = self.remote.clone();
         self.sidebar_state.computers.lease = Some(cx.spawn(async move |this, cx| {
-            let mut renewal = ActivityLease::new(&remote);
+            let mut renewal = ActivityLease::new(remote.grant_changes());
             loop {
-                let inventory = ActivityInventory::read(remote.clone()).await;
+                let inventory = renewal.read(remote.clone()).await;
                 let delay = renewal.next_delay(&inventory);
                 let update = this.update(cx, |this, cx| {
                     this.reconcile_activity(inventory, cx);

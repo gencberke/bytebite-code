@@ -62,19 +62,49 @@ enum Availability {
 
 /// Renew a verified outgoing pairing independently of its current readers.
 /// A failed Wait can drop the last reader without dropping its pairing.
-#[derive(Default)]
 pub struct ActivityLease {
+    grants: tokio::sync::watch::Receiver<Option<crate::remote::Directory>>,
     retries: Option<usize>,
 }
 
 impl ActivityLease {
-    pub fn new(remote: &Remote) -> Self {
+    pub fn new(grants: tokio::sync::watch::Receiver<Option<crate::remote::Directory>>) -> Self {
         // A visit may start offline after another surface verified a pairing.
-        let previous = remote.grant_changes();
-        let known = previous.borrow().as_ref().is_some_and(|d| d.has_bindings());
+        let known = grants.borrow().as_ref().is_some_and(|d| d.has_read_grant());
         Self {
+            grants,
             retries: known.then_some(0),
         }
+    }
+
+    pub async fn read(&self, remote: Remote) -> ActivityInventory {
+        // Keep a short renewal deadline only for a live route. A pending
+        // dial or recovery may need the gateway's full time budget.
+        let renewing = self.retries == Some(0)
+            && self
+                .grants
+                .borrow()
+                .as_ref()
+                .is_some_and(|d| d.has_readable());
+        owned_read(async move {
+            // The first proof can require a credential read and two gateway
+            // calls. Let their own deadlines apply until we have a grant.
+            let status = if renewing {
+                tokio::time::timeout(Duration::from_secs(4), remote.status())
+                    .await
+                    .ok()?
+            } else {
+                remote.status().await
+            }
+            .ok()?;
+            Some(ActivityInventory::from_status(&status, |peer| {
+                readable(&remote, peer)
+            }))
+        })
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(ActivityInventory::uncertain)
     }
 
     pub fn next_delay(&mut self, inventory: &ActivityInventory) -> Option<Duration> {
@@ -90,6 +120,18 @@ impl ActivityLease {
                 Some(Duration::from_secs(if first && dialing { 2 } else { 9 }))
             }
             Availability::Uncertain => {
+                // Another surface may have verified the first grant while our
+                // status was pending. Its notification cannot wake a live
+                // lease. Admit it once, without resetting an exhausted budget.
+                if self.retries.is_none()
+                    && self
+                        .grants
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|d| d.has_read_grant())
+                {
+                    self.retries = Some(0);
+                }
                 let retries = self.retries.as_mut()?;
                 let delay = *[9, 18, 36, 60].get(*retries)?;
                 *retries += 1;
@@ -100,22 +142,6 @@ impl ActivityLease {
 }
 
 impl ActivityInventory {
-    /// Status owns dialing and lease renewal. A status error is distinct from
-    /// a successful read of a computer with no outgoing grants.
-    pub async fn read(remote: Remote) -> Self {
-        owned_read(async move {
-            let status = tokio::time::timeout(Duration::from_secs(4), remote.status())
-                .await
-                .ok()?
-                .ok()?;
-            Some(Self::from_status(&status, |peer| readable(&remote, peer)))
-        })
-        .await
-        .ok()
-        .flatten()
-        .unwrap_or_else(Self::uncertain)
-    }
-
     fn uncertain() -> Self {
         Self {
             incomplete: true,
@@ -480,7 +506,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn activity_lease_survives_slow_dial_offline_and_lost_reader_until_removal() {
         let mut status = linked();
-        let mut lease = ActivityLease::default();
+        let mut lease = ActivityLease::new(tokio::sync::watch::channel(None).1);
         let read = |s: &crate::remote::Status| ActivityInventory::from_status(s, |_| true);
         let regular = Some(Duration::from_secs(9));
         status.client.connections[0].connected = false;
@@ -513,7 +539,7 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn uncertain_status_retries_only_a_previous_binding_and_recovers_without_stale_rows() {
-        let mut lease = ActivityLease::default();
+        let mut lease = ActivityLease::new(tokio::sync::watch::channel(None).1);
         let mut status = linked();
         let available = ActivityInventory::from_status(&status, |_| true);
         status.client.message = Some("Offline".into());
@@ -535,6 +561,28 @@ mod tests {
             lease.next_delay(&ActivityInventory::from_status(&status, |_| true)),
             None
         );
+        assert_eq!(lease.next_delay(&failure), None);
+    }
+
+    #[::core::prelude::v1::test]
+    fn activity_retries_a_grant_verified_during_an_inconclusive_first_read_only_until_exhausted() {
+        let (grants, observed) = tokio::sync::watch::channel(None);
+        let mut lease = ActivityLease::new(observed);
+        let mut status = linked();
+        status.client.connections[0].connected = false;
+        let directory = crate::remote::Directory::read(&status.client, None).unwrap();
+        assert!(!directory.has_readable());
+        grants.send_replace(Some(directory));
+
+        status.client.message = Some("Offline".into());
+        let failure = ActivityInventory::from_status(&status, |_| true);
+        assert!(failure.sources.is_empty() && failure.incomplete);
+        for seconds in [9, 18, 36, 60] {
+            assert_eq!(
+                lease.next_delay(&failure),
+                Some(Duration::from_secs(seconds))
+            );
+        }
         assert_eq!(lease.next_delay(&failure), None);
     }
 
