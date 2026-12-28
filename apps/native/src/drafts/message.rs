@@ -124,11 +124,23 @@ impl Draft {
         self.text = paragraphs([first, second].into_iter().chain(refs));
     }
 
+    /// Follow-up context moves to the new Session. File handles stay
+    /// with the draft to which the engine granted access.
+    pub(super) fn take_context(&mut self, rest: &mut Self) {
+        if !rest.text.is_empty() {
+            self.append_text(&rest.text);
+            rest.text.clear();
+        }
+        self.comments.append(&mut rest.comments);
+        for skill in rest.skills.drain(..) {
+            if !self.skills.contains(&skill) {
+                self.skills.push(skill);
+            }
+        }
+    }
+
     pub(super) fn continues(&self, sent: &Self) -> bool {
-        self.comments == sent.comments
-            && self.skills == sent.skills
-            && self.attachment_ids == sent.attachment_ids
-            && self.after_acceptance(sent).is_some()
+        self.after_acceptance(sent).is_some()
     }
 
     /// Only consume a sent prefix when there is a word boundary and none of

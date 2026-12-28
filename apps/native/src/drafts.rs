@@ -385,13 +385,12 @@ impl DraftStore {
                 attempts.retain(|a| !draft.continues(&a.sent));
                 if kind == "draft"
                     && let Some(session) = receipt.session_id.as_deref()
-                    && !rest.text.is_empty()
+                    && !(rest.text.is_empty() && rest.comments.is_empty() && rest.skills.is_empty())
                 {
                     let destination = session_key(session);
                     let mut existing = self.load(scope, &destination)?;
-                    existing.append_text(&rest.text);
+                    existing.take_context(&mut rest);
                     self.save(scope, &destination, &existing)?;
-                    rest.text.clear();
                 }
                 self.save(scope, key, &rest)?;
             } else if !resolved.sent.attachment_ids.is_empty() {

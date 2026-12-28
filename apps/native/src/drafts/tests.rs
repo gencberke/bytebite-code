@@ -173,6 +173,58 @@ fn failed_first_message_settlement_is_atomic_and_retry_moves_follow_up_once() {
 }
 
 #[test]
+fn later_context_follows_the_first_receipt_without_transferring_file_ownership() {
+    let dir = tempdir().unwrap();
+    let store = DraftStore::open(dir.path()).unwrap();
+    let key = draft_key("new");
+    let destination = session_key("one");
+    let start = Command::StartSession {
+        command_id: "first".into(),
+        text: "open".into(),
+        expected_draft_revision: None,
+    };
+    store.save(LOCAL, &key, &draft("open")).unwrap();
+    store.prepare(LOCAL, &key, start.clone()).unwrap();
+    let mut edited = draft("open");
+    edited.comments.push(ReviewComment::Reply {
+        quote: "line".into(),
+        comment: "explain".into(),
+    });
+    edited.skills.push(
+        serde_json::from_value(json!({
+            "providerInstance":"example","workspace":"/test","name":"review","source":"project"
+        }))
+        .unwrap(),
+    );
+    edited.attachment_ids.push("still-in-new".into());
+    store.save(LOCAL, &key, &edited).unwrap();
+    let mut prior = draft("keep");
+    prior.skills = edited.skills.clone();
+    store.save(LOCAL, &destination, &prior).unwrap();
+    drop(store);
+
+    let store = DraftStore::open(dir.path()).unwrap();
+    let retry = store.retry(LOCAL, &key, false).unwrap();
+    assert_eq!(retry, Some(start.clone()));
+    for _ in 0..2 {
+        let (after, uncertain) = store.settle(LOCAL, &key, &receipt(&start, true)).unwrap();
+        assert!(!uncertain);
+        assert_eq!(after.text, "keep");
+        assert_eq!(after.skills, edited.skills);
+        assert_eq!(after.comments, edited.comments);
+        assert!(after.attachment_ids.is_empty());
+    }
+    let rest = store.load(LOCAL, &key).unwrap();
+    assert_eq!(
+        rest,
+        Draft {
+            attachment_ids: edited.attachment_ids,
+            ..Draft::default()
+        }
+    );
+}
+
+#[test]
 fn unreadable_destination_keeps_the_exact_retry_until_editor_state_can_be_returned() {
     let dir = tempdir().unwrap();
     let store = DraftStore::open(dir.path()).unwrap();
