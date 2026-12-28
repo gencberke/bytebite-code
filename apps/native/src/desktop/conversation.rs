@@ -1020,7 +1020,12 @@ impl Desktop {
                     body = body.child(message::reply(&id, text, p, None, selection, window, cx));
                 }
             }
-            ItemKind::Notice => body = body.child(caption(item.text.preview.clone(), p)),
+            ItemKind::Notice => {
+                body = body.child(caption(item.text.preview.clone(), p));
+                if !item.text.complete {
+                    body = self.more_text(key, item, &item.text, body, window, cx);
+                }
+            }
             _ => {
                 let reasoning = item.kind == ItemKind::Reasoning;
                 if reasoning && pref.reasoning == ReasoningDetail::Hidden {
@@ -1090,7 +1095,7 @@ impl Desktop {
                         .map(|w| &w.output)
                         .filter(|v| !v.preview.is_empty())
                         .unwrap_or(&item.text);
-                    body = body.child(
+                    let preview = column().child(
                         div()
                             .id(format!("output-{key}-{}", item.id))
                             .overflow_y_scroll()
@@ -1107,14 +1112,13 @@ impl Desktop {
                             )
                             .child(output.preview.clone()),
                     );
-                    if !output.complete && output.text_ref != item.text.text_ref {
-                        body = body.child(self.more_text(key, item, output, column(), window, cx));
-                    }
+                    body = body.child(if output.complete {
+                        preview
+                    } else {
+                        self.more_text(key, item, output, preview, window, cx)
+                    });
                 }
             }
-        }
-        if !item.text.complete {
-            body = body.child(self.more_text(key, item, &item.text, column(), window, cx));
         }
         Some(body.into_any_element())
     }

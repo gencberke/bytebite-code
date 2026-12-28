@@ -35,8 +35,21 @@ pub fn cancel(cx: &mut App) {
     cx.default_global::<PendingCopy>().0 = None;
 }
 
+// The isolated desktop driver records the final payload without touching
+// the system clipboard. GPUI unit tests still use their own test clipboard.
+#[cfg(feature = "driver")]
+pub struct CopyDigest(pub Option<String>);
+#[cfg(feature = "driver")]
+impl Global for CopyDigest {}
+
 pub fn write(text: String, cx: &mut App) {
     cancel(cx);
+    #[cfg(feature = "driver")]
+    if cx.has_global::<CopyDigest>() {
+        use sha2::{Digest, Sha256};
+        cx.global_mut::<CopyDigest>().0 = Some(format!("{:x}", Sha256::digest(text.as_bytes())));
+        return;
+    }
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 

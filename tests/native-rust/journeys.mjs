@@ -28,6 +28,8 @@ const outputPage = (page, pages, text = outputPages[page - 1]) => ({
   sha256: createHash('sha256').update(text).digest('hex')
 })
 const hitOutput = (control) => ({ op: 'click_output', control })
+const liveReply = (pages) =>
+  wait({ status: 'working', history: true, reply_bytes: 512, live_reply_bytes: String(pages * 16384) })
 // The first page links to an actual local file. A partial message must
 // remain readable without mounting a web preview.
 const replyHead = '[Report](report.html)'.padEnd(62) + '\n\n' + outputText('A').slice(64)
@@ -245,7 +247,14 @@ function reviewReceipt() {
     promptState(1, 1, 2),
     capture,
     hitOutput('receipt_next'),
-    outputPage(2, 2, receiptPages[1]),
+    {
+      ...outputPage(2, 2, receiptPages[1]),
+      // Inspect the same painted frame as the second page. The new answer
+      // is still pending while both old answers appear under their prompts.
+      receipt: ['Codex question', 'Color', 'Which color?', '→ Violet', 'Shape', receiptPages[1], '→ Square'].map(
+        (text) => createHash('sha256').update(text).digest('hex')
+      )
+    },
     promptState(1, 1, 2),
     capture,
     hitQuestion('advance'),
@@ -862,6 +871,61 @@ export const journeys = {
       capture
     ]
   },
+  'large-diff': {
+    get steps() {
+      // The peer creates a whole new file. Copy must include the sign of
+      // every line, including the scalar on page 129, without a final LF.
+      const copied = createHash('sha256')
+      for (const letter of 'AB' + 'C'.repeat(126)) {
+        copied.update(('+' + letter.repeat(63) + '\n').repeat(256))
+      }
+      const saved = { saved_diff: [String(2 * 1024 * 1024 + 4), false] }
+      return [
+        ...completedSession().slice(0, -1),
+        hitOutput('activity'),
+        wait({ ...saved, copy_sha256: null }),
+        capture,
+        hitOutput('diff'),
+        outputPage(1, 129, outputText('A')),
+        capture,
+        hitOutput('diff_next'),
+        outputPage(2, 129, outputText('B')),
+        capture,
+        hitOutput('diff_copy'),
+        wait({ ...saved, copy_sha256: copied.update('+🦈').digest('hex') }),
+        hitOutput('diff_less'),
+        { op: 'check_diff_collapsed' },
+        wait({ ...saved, status: 'completed', sessions: 1, turns: 1, draft_bytes: 0, fault: false }),
+        capture
+      ]
+    }
+  },
+  'stream-reply': {
+    steps: [
+      ...completedSession().slice(0, 5),
+      liveReply(40),
+      hitOutput('message'),
+      outputPage(1, 40, outputText('A')),
+      capture,
+      hitOutput('message_next'),
+      outputPage(2, 40),
+      capture,
+      ...[1, 2].flatMap((n) => [
+        { op: 'mark', name: 'append-output-' + n },
+        liveReply(40 + n),
+        outputPage(2, 40 + n),
+        capture
+      ]),
+      { op: 'mark', name: 'continue' },
+      wait({ status: 'completed', final_reply_bytes: String(42 * 16384), turns: 1, fault: false, draft_bytes: 0 }),
+      outputPage(2, 42),
+      capture,
+      hitOutput('message_less'),
+      { op: 'check_message_collapsed' },
+      hitOutput('message'),
+      outputPage(1, 42, outputText('A'))
+    ]
+  },
   'long-reply': {
     // Materialize only in the isolated peer's workspace, never inside the steps.
     source: () => replyHead + outputPages[1] + outputPages[2].repeat(126) + '🦈',
@@ -1015,6 +1079,49 @@ export const journeys = {
   }
 }
 
+// The UI and the provider have separate identifiers. Hold each pair stable
+// across captures and match the terminal event to the provider stream.
+const singleTurnCaptures = new Map([
+  ['large-output', 6],
+  ['question-receipt', 3],
+  ['archive-session', 6],
+  ['stream-reply', 5],
+  ['large-diff', 4],
+  ['long-reply', 4]
+])
+
+function checkSingleTurn(name, trace, events, params, threadId) {
+  const frames = events.filter((e) => e.capture).map((e) => e.state)
+  assert.equal(frames.length, singleTurnCaptures.get(name), 'unexpected number of captures')
+  const { session_id: session, turn_id: turn } = frames[0]
+  assert.ok(typeof session === 'string' && session.trim() && typeof turn === 'string' && turn.trim())
+  for (const frame of frames) {
+    assert.equal(frame.session_id, session, 'capture changed session')
+    assert.equal(frame.turn_id, turn, 'capture changed turn')
+  }
+
+  const stopped = name === 'large-output'
+  const status = stopped ? 'interrupted' : 'completed'
+  assert.equal(frames.at(-1).status, status)
+  assert.equal(params('turn/steer').length, 0, 'unexpected steering')
+  assert.equal(params('thread/inject_items').length, 0, 'unexpected injected input')
+  const incoming = (method) =>
+    trace.filter((e) => e.direction === 'in' && e.message.method === method).map((e) => e.message.params)
+  const [first] = incoming('item/agentMessage/delta')
+  assert.ok(first?.turnId && first.threadId === threadId, 'missing provider stream for this thread')
+  assert.deepEqual(
+    incoming('turn/completed').map((p) => [p.threadId, p.turn.id, p.turn.status]),
+    [[threadId, first.turnId, status]],
+    'wrong or duplicate terminal event'
+  )
+  assert.deepEqual(
+    params('turn/interrupt').map((p) => [p.threadId, p.turnId]),
+    stopped ? [[threadId, first.turnId]] : [],
+    'wrong or duplicate interrupt'
+  )
+  return { frames, providerTurn: first.turnId }
+}
+
 // Provider traffic catches silent double submission, misplaced text and
 // interrupts delivered to the wrong conversation even when the UI looks right.
 export function checkDelivery(name, trace, events, beforeRetry) {
@@ -1112,28 +1219,55 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
-    if (name === 'long-reply') {
-      assert.deepEqual(params('turn/steer'), [])
+    const single = singleTurnCaptures.has(name) ? checkSingleTurn(name, trace, events, params, ids[0]) : null
+    if (name === 'stream-reply') {
       const incoming = (method) =>
         trace.filter((e) => e.direction === 'in' && e.message.method === method).map((e) => e.message.params)
+      const started = incoming('item/started').filter((p) => p.item.type === 'agentMessage')
+      const deltas = incoming('item/agentMessage/delta')
       const replies = incoming('item/completed').filter((p) => p.item.type === 'agentMessage')
-      const terminal = incoming('turn/completed')
+      assert.equal(started.length, 1)
       assert.equal(replies.length, 1)
-      assert.equal(terminal.length, 1)
+      const [{ item, threadId, turnId }] = started
+      assert.ok(turnId && threadId === ids[0] && item.id)
+      assert.equal(item.text, outputText('A') + outputText('B') + outputText('C').repeat(38))
+      // The adapter deliberately omits live text from its trace. Check the
+      // routes here, each painted length above and the exact settled text.
+      assert.equal(deltas.length, 2)
+      assert.ok(deltas.every((p) => !Object.hasOwn(p, 'delta')))
+      for (const p of [...deltas, ...replies]) {
+        assert.equal(p.threadId, threadId)
+        assert.equal(p.turnId, turnId)
+        assert.equal(p.itemId ?? p.item.id, item.id)
+      }
+      assert.ok(replies[0].item.text === item.text + outputText('E') + outputText('F'), 'wrong settled text')
+      assert.equal(turnId, single.providerTurn)
+      assert.deepEqual(
+        single.frames.slice(0, 4).map((f) => [f.reply_bytes, f.live_reply_bytes]),
+        [40, 40, 41, 42].map((n) => [512, String(n * 16384)])
+      )
+    }
+    if (name === 'long-reply' || name === 'large-diff') {
+      const diff = name === 'large-diff'
+      const replies = trace
+        .filter((e) => e.direction === 'in' && e.message.method === 'item/completed')
+        .map((e) => e.message.params)
+        .filter((p) => p.item.type === (diff ? 'fileChange' : 'agentMessage'))
+      assert.equal(replies.length, 1)
       const [{ item, turnId, threadId }] = replies
-      assert.ok(turnId && threadId === ids[0])
-      assert.equal(terminal[0].threadId, threadId)
-      assert.equal(terminal[0].turn.id, turnId)
-      assert.equal(terminal[0].turn.status, 'completed')
-      assert.equal(Buffer.byteLength(item.text), replyBytes)
-      assert.ok(item.text.endsWith('🦈'))
-      const frames = events.filter((e) => e.capture).map((e) => e.state)
-      assert.equal(frames.length, 4)
-      assert.ok(frames[0].session_id && frames[0].turn_id)
-      for (const frame of frames) {
-        assert.equal(frame.session_id, frames[0].session_id)
-        assert.equal(frame.turn_id, frames[0].turn_id)
-        assert.equal(frame.final_reply_bytes, String(replyBytes))
+      assert.equal(threadId, ids[0])
+      assert.equal(turnId, single.providerTurn)
+      if (diff) {
+        assert.equal(item.changes.length, 1)
+        assert.equal(item.changes[0].kind.type, 'add')
+        assert.equal(item.changes[0].diff, outputText('A') + outputText('B') + outputText('C').repeat(126) + '🦈')
+      } else {
+        assert.equal(Buffer.byteLength(item.text), replyBytes)
+        assert.ok(item.text.endsWith('🦈'))
+      }
+      for (const frame of single.frames) {
+        if (diff) assert.deepEqual(frame.saved_diff, [String(replyBytes), false])
+        else assert.equal(frame.final_reply_bytes, String(replyBytes))
         assert.equal(frame.status, 'completed')
       }
       for (const {
@@ -1259,12 +1393,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       const deltas = trace
         .filter((e) => e.direction === 'in' && e.message.method === 'item/commandExecution/outputDelta')
         .map((e) => e.message.params)
-      const turn = deltas[0]?.turnId
-      assert.ok(turn && deltas.every((p) => p.threadId === ids[0] && p.turnId === turn && p.itemId === 'work'))
+      const { frames, providerTurn: turn } = single
+      assert.ok(deltas.every((p) => p.threadId === ids[0] && p.turnId === turn && p.itemId === 'work'))
       assert.equal(deltas.map((p) => p.delta).join(''), outputPages.join(''))
       if (name === 'archive-session') {
-        assert.deepEqual(interrupts, [])
-        assert.deepEqual(params('turn/steer'), [])
         const commands = trace.filter(
           ({ direction, message }) =>
             direction === 'in' && message.method === 'item/completed' && message.params.item.id === 'work'
@@ -1274,15 +1406,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(command.item.command, archivedCommand)
         assert.equal(command.threadId, ids[0])
         assert.equal(command.turnId, turn)
-        const frames = events.filter((e) => e.capture).map((e) => e.state)
-        assert.ok(frames[0].session_id && frames[0].turn_id)
         assert.deepEqual(
           frames.map((s) => s.archive_tab),
           [false, true, true, true, true, false]
         )
         for (const frame of frames) {
-          assert.equal(frame.session_id, frames[0].session_id)
-          assert.equal(frame.turn_id, frames[0].turn_id)
           assert.equal(frame.status, 'completed')
           assert.equal(frame.archive_history, frame.archive_tab)
           if (frame.archive_tab) {
@@ -1293,17 +1421,6 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         }
         assert.equal(frames.at(-1).draft_bytes, unsent.length)
         return starts.length
-      }
-      assert.deepEqual(
-        params('turn/interrupt').map((p) => [p.threadId, p.turnId]),
-        [[ids[0], turn]]
-      )
-      assert.equal(params('turn/steer').length, 0)
-      const frames = events.filter((e) => e.capture).map((e) => e.state)
-      assert.ok(frames[0].session_id && frames[0].turn_id)
-      for (const frame of frames) {
-        assert.equal(frame.session_id, frames[0].session_id)
-        assert.equal(frame.turn_id, frames[0].turn_id)
       }
       assert.deepEqual(
         frames.map((f) => f.status),

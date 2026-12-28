@@ -115,7 +115,16 @@ fn read_span(
 }
 
 impl History {
+    /// A disclosure must not feed a larger document to Markdown than we
+    /// allow the entire initial conversation to load at once.
     pub fn needs_message_pages(value: &HistoryTextValue) -> bool {
+        value
+            .byte_length
+            .parse::<usize>()
+            .is_ok_and(|n| n > OPEN_BUDGET)
+    }
+
+    pub fn exceeds_read_limit(value: &HistoryTextValue) -> bool {
         value
             .byte_length
             .parse::<usize>()
@@ -455,11 +464,16 @@ mod tests {
 
     #[test]
     fn a_message_crossing_the_install_limit_keeps_its_final_scalar_readable() {
-        let mut text = "x".repeat(MESSAGE_LIMIT);
+        let mut text = "x".repeat(OPEN_BUDGET);
         assert!(!History::needs_message_pages(&descriptor(&text)));
+        text.push('a');
+        assert!(History::needs_message_pages(&descriptor(&text)));
+        let mut text = "x".repeat(MESSAGE_LIMIT);
+        assert!(!History::exceeds_read_limit(&descriptor(&text)));
         text.pop();
         text.push('🦈');
         let value = descriptor(&text);
+        assert!(History::exceeds_read_limit(&value));
         assert!(History::needs_message_pages(&value));
         let last = History::text_pages(&value).unwrap() - 1;
         let tail = read_span(

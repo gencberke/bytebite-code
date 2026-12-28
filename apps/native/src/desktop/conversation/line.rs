@@ -232,6 +232,14 @@ impl Desktop {
         .line_height(relative(1.5))
         .text_color(color)
         .group("turn-line")
+        .map(|row| {
+            #[cfg(feature = "driver")]
+            let row = row.relative().child(acceptance::control_target(
+                key,
+                acceptance::Control::Output(acceptance::OutputControl::Activity),
+            ));
+            row
+        })
         .when(turn.status == TurnStatus::Failed, |row| {
             row.child(mark(
                 if turn.limit.is_some() {

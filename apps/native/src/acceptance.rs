@@ -106,6 +106,7 @@ enum Step {
     },
     CheckNoComposer,
     CheckMessageCollapsed,
+    CheckDiffCollapsed,
     ClickOutput {
         control: OutputControl,
     },
@@ -115,6 +116,8 @@ enum Step {
         sha256: String,
         #[serde(default)]
         command: bool,
+        #[serde(default)]
+        receipt: Vec<String>,
     },
     ClickRetry,
     ClickExport,
@@ -263,6 +266,7 @@ impl Plan {
 
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
         cx.set_global(crate::preferences::ArchiveOpenProbe(archive_open_target));
+        cx.set_global(crate::clipboard::CopyDigest(None));
         let desktop = desktop.downgrade();
         window.spawn(cx, async move |cx| {
             let result = self.run(&desktop, cx).await;
@@ -400,9 +404,11 @@ impl Plan {
                         pause(cx).await;
                     }
                 }
-                Step::CheckNoComposer | Step::CheckMessageCollapsed => {
+                Step::CheckNoComposer | Step::CheckMessageCollapsed | Step::CheckDiffCollapsed => {
                     let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
-                    let control = if matches!(step, Step::CheckMessageCollapsed) {
+                    let control = if matches!(step, Step::CheckDiffCollapsed) {
+                        Control::Output(OutputControl::Diff)
+                    } else if matches!(step, Step::CheckMessageCollapsed) {
                         Control::Output(OutputControl::Message)
                     } else {
                         Control::Archive(ArchiveControl::Composer)
@@ -418,7 +424,9 @@ impl Plan {
                     frame(cx, deadline, true).await?;
                     let painted =
                         cx.update(|_, cx| cx.remove_global::<ControlTarget>().center.is_some())?;
-                    if matches!(step, Step::CheckMessageCollapsed) {
+                    if matches!(step, Step::CheckDiffCollapsed) {
+                        ensure!(painted, "The collapsed diff card did not return");
+                    } else if matches!(step, Step::CheckMessageCollapsed) {
                         ensure!(painted, "Show full text did not return after Show less");
                     } else {
                         ensure!(
@@ -432,6 +440,7 @@ impl Plan {
                     pages,
                     sha256,
                     command,
+                    receipt,
                 } => {
                     let expected = json!({"page": page, "pages": pages, "sha256": sha256});
                     loop {
@@ -439,20 +448,28 @@ impl Plan {
                         cx.update(|window, cx| {
                             cx.set_global(OutputFrame {
                                 command: *command,
+                                receipt: (!receipt.is_empty()).then(Vec::new),
                                 key,
                                 window: window.window_handle(),
                                 value: None,
                             })
                         })?;
                         frame(cx, deadline, true).await?;
-                        let actual = cx.update(|_, cx| cx.remove_global::<OutputFrame>().value)?;
-                        if actual.as_ref() == Some(&expected) {
+                        let observed = cx.update(|_, cx| cx.remove_global::<OutputFrame>())?;
+                        let actual = observed.value;
+                        let fields = observed.receipt.unwrap_or_default();
+                        if actual.as_ref() == Some(&expected) && fields.ends_with(receipt) {
                             painted_output = actual;
+                            if let Some(value) = &mut painted_output
+                                && !receipt.is_empty()
+                            {
+                                value["receipt"] = json!(&fields[fields.len() - receipt.len()..]);
+                            }
                             break;
                         }
                         ensure!(
                             Instant::now() < deadline,
-                            "expected output {expected}, painted {actual:?}"
+                            "expected output {expected}, painted {actual:?} with fields {fields:?}"
                         );
                         pause(cx).await;
                     }
@@ -968,6 +985,33 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             ),
             ("question".into(), json!(d.driver_question(w, cx))),
             (
+                "live_reply_bytes".into(),
+                json!(
+                    replies
+                        .into_iter()
+                        .flatten()
+                        .find(|item| item.kind == ItemKind::AssistantMessage
+                            && !item.completed
+                            && !item.text.complete)
+                        .map(|item| &item.text.byte_length)
+                ),
+            ),
+            (
+                "copy_sha256".into(),
+                json!(cx.global::<crate::clipboard::CopyDigest>().0),
+            ),
+            (
+                "saved_diff".into(),
+                json!(
+                    replies
+                        .into_iter()
+                        .flatten()
+                        .find(|item| item.kind == ItemKind::FileChange)
+                        .and_then(|item| history?.changes(&item.id)?.entries.first())
+                        .map(|file| (&file.diff.byte_length, file.diff.complete))
+                ),
+            ),
+            (
                 "command_bytes".into(),
                 json!(
                     replies
@@ -1168,6 +1212,11 @@ pub(super) enum OutputControl {
     Message,
     MessageNext,
     MessageLess,
+    Activity,
+    Diff,
+    DiffNext,
+    DiffCopy,
+    DiffLess,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -1189,6 +1238,7 @@ fn archive_open_target(cx: &App) -> Option<gpui::AnyElement> {
 
 struct OutputFrame {
     command: bool,
+    receipt: Option<Vec<String>>,
     key: TabId,
     window: gpui::AnyWindowHandle,
     value: Option<Value>,
@@ -1202,6 +1252,19 @@ pub(super) fn output_body(
     count: usize,
     text: &str,
 ) -> impl IntoElement + use<> {
+    painted_text(key, Some((index, count)), text)
+}
+
+pub(super) fn measuring_receipt(cx: &App) -> bool {
+    cx.try_global::<OutputFrame>()
+        .is_some_and(|frame| frame.receipt.is_some())
+}
+
+pub(super) fn painted_text(
+    key: TabId,
+    page: Option<(usize, usize)>,
+    text: &str,
+) -> impl IntoElement + use<> {
     use sha2::{Digest, Sha256};
     let sha256 = format!("{:x}", Sha256::digest(text.as_bytes()));
     canvas(
@@ -1213,7 +1276,12 @@ pub(super) fn output_body(
                     && window.window_handle() == frame.window
                     && window.content_mask().bounds.contains(&bounds.center())
                 {
-                    frame.value = Some(json!({"page":index + 1,"pages":count,"sha256":sha256}));
+                    if let Some(fields) = &mut frame.receipt {
+                        fields.push(sha256.clone());
+                    }
+                    if let Some((index, count)) = page {
+                        frame.value = Some(json!({"page":index + 1,"pages":count,"sha256":sha256}));
+                    }
                 }
             }
         },
@@ -1238,6 +1306,7 @@ pub(super) fn next_output_target(cx: &App, id: &str) -> Option<(TabId, Control)>
     let target = cx.try_global::<ControlTarget>()?;
     match target.control {
         Control::Output(OutputControl::Next) if id.starts_with("output-") => {}
+        Control::Output(OutputControl::DiffNext) if id.starts_with("large-") => {}
         Control::Output(OutputControl::ReceiptNext | OutputControl::MessageNext)
             if id.starts_with("text-") => {}
         _ => return None,
@@ -1288,7 +1357,11 @@ impl Control {
             }
             Self::Archive(_) => false,
             Self::Output(
-                OutputControl::Message | OutputControl::MessageNext | OutputControl::MessageLess,
+                OutputControl::Activity
+                | OutputControl::Diff
+                | OutputControl::DiffNext
+                | OutputControl::DiffLess
+                | OutputControl::DiffCopy,
             ) => {
                 d.popover.is_none()
                     && !d.covered()
@@ -1298,6 +1371,15 @@ impl Control {
                         .control()
                         .and_then(|control| control.latest_turn.as_ref())
                         .is_some_and(|turn| turn.status == super::TurnStatus::Completed)
+            }
+            Self::Output(
+                OutputControl::Message | OutputControl::MessageNext | OutputControl::MessageLess,
+            ) => {
+                d.popover.is_none()
+                    && !d.covered()
+                    && d.visible_tabs().count() == 1
+                    && tab.archive.is_none()
+                    && tab.history.is_some()
             }
             Self::Output(_) => {
                 d.popover.is_none()

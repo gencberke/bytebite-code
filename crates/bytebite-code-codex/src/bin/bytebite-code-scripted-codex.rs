@@ -139,6 +139,18 @@ fn item(id: &str, kind: &str, workspace: &std::path::Path, status: &str) -> Valu
         }
     }
 }
+// A whole live Item projects a preview. Deltas from an empty Item can
+// instead leave the native history holding all the text.
+fn stream_reply(done: bool) -> Value {
+    let page = |letter: &str| format!("{}\n", letter.repeat(63)).repeat(256);
+    let mut text = page("A") + &page("B") + &page("C").repeat(38);
+    if done {
+        text += &page("E");
+        text += &page("F");
+    }
+    json!({"id":"assistant","type":"agentMessage","text":text})
+}
+
 fn large_file_change(workspace: &std::path::Path) -> Value {
     let unicode = "🙂Türkçe_日本語".repeat(500);
     let new_line = |i| {
@@ -1326,6 +1338,10 @@ async fn serve() {
                             }
                             thread_state.active=false;continue;
                         }
+                        if scenario == "stream-reply" {
+                            notify("item/started",json!({"threadId":thread,"turnId":turn,"item":stream_reply(false)})).await;
+                            continue;
+                        }
                         notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("assistant","agentMessage",&thread_state.workspace,"inProgress")})).await;
                         if scenario != "measure-reply" {
                             notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":STREAMED_CHUNKS[0]})).await;
@@ -1941,15 +1957,28 @@ async fn serve() {
                         }
                         continue;
                     }
-                    if scenario == "large-output" && thread_state.output_appends < 2 {
+                    if matches!(scenario.as_str(), "large-output" | "stream-reply") && thread_state.output_appends < 2 {
                         let marker = format!("append-output-{}", thread_state.output_appends + 1);
                         if dir.join(&marker).exists() {
                             let delta = if thread_state.output_appends == 0 { "E" } else { "F" };
                             let body = format!("{}\n", delta.repeat(63)).repeat(256);
-                            notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":body})).await;
+                            if scenario == "stream-reply" {
+                                notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":body})).await;
+                            } else {
+                                notify("item/commandExecution/outputDelta",json!({"threadId":thread,"turnId":turn,"itemId":"work","delta":body})).await;
+                            }
                             thread_state.output_appends += 1;
                             journal(&dir, &marker, json!({"threadId":thread,"turnId":turn}));
                         }
+                    }
+                    if scenario == "stream-reply" {
+                        if thread_state.output_appends == 2 && dir.join("continue").exists() {
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":stream_reply(true)})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","items":[]}})).await;
+                            thread_state.active=false;
+                            journal(&dir,"terminal",json!("completed"));
+                        }
+                        continue;
                     }
                     if scenario=="streamed" {
                         if !thread_state.streamed_more && dir.join("more").exists() {
@@ -2013,7 +2042,7 @@ async fn serve() {
                         }
                         continue;
                     }
-                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"agent-sender"|"usage-limit"|"usage-limit-no-reset"|"usage-limit-superseded"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
+                    let requires_approval=(scenario=="paged-history" && dir.join("paging-approval").exists()) || (!scenario.starts_with("detached-") && !matches!(scenario.as_str(),"ordinary"|"agent-sender"|"usage-limit"|"usage-limit-no-reset"|"usage-limit-superseded"|"rate-limit-retry"|"setup"|"running"|"closed-input"|"continuation-detached"|"older-version"|"newer-version"|"continuation-output"|"diff-large"|"large-diff"|"diff-unavailable"|"large-content"|"large-output"|"paged-history"));
                     if requires_approval && !thread_state.approval_sent {
                         if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,"inProgress")})).await;}
                         let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
@@ -2065,6 +2094,12 @@ async fn serve() {
                     } else {std::fs::write(thread_state.workspace.join("ordinary.txt"),"ordinary\n").unwrap();}
                     if !requires_approval {
                         let mut change=item("ordinary-change","fileChange",&thread_state.workspace,"completed");change["changes"][0]["path"]=json!(thread_state.workspace.join("ordinary.txt"));change["changes"][0]["diff"]=json!("ordinary\n");
+                        if scenario=="large-diff" {
+                            let page = |letter: &str| format!("{}\n", letter.repeat(63)).repeat(256);
+                            let body = page("A") + &page("B") + &page("C").repeat(126) + "🦈";
+                            std::fs::write(thread_state.workspace.join("ordinary.txt"), &body).unwrap();
+                            change["changes"][0]["diff"] = json!(body);
+                        }
                         if scenario=="diff-large" {change["changes"]=json!([large_file_change(&thread_state.workspace)]);}
                         if scenario=="diff-unavailable" {change["changes"]=json!([{"path":thread_state.workspace.join("ordinary.txt"),"kind":{"type":"update","move_path":null},"diff":"provider body without a valid patch hunk"}]);}
                         notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":change})).await;

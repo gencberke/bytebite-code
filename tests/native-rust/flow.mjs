@@ -93,7 +93,9 @@ Object.assign(env, {
             ? 'large-output'
             : name === 'long-reply'
               ? 'large-content'
-              : 'streamed',
+              : name === 'large-diff' || name === 'stream-reply'
+                ? name
+                : 'streamed',
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
@@ -138,6 +140,7 @@ await writeFile(
 for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
 if (questionPair) await writeFile(join(control, name === 'question-receipt' ? 'long-receipt' : 'long-question'), '')
 if (largeOutput) await writeFile(join(workspace, 'large-command-source.txt'), journey.source)
+if (name === 'large-diff') await writeFile(join(control, 'continue'), '')
 if (name === 'long-reply') {
   await writeFile(join(workspace, 'large-reply-source.md'), journey.source())
   await writeFile(join(workspace, 'large-command-source.txt'), 'Completed')
@@ -183,9 +186,9 @@ try {
   if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
   }
-  if (largeOutput) {
+  if (largeOutput || name === 'stream-reply') {
     const markers = ['append-output-1', 'append-output-2']
-    if (name === 'archive-session') markers.push('continue')
+    if (name !== 'large-output') markers.push('continue')
     for (const marker of markers) {
       if (!(await observed(eventsFile, '"name":"' + marker + '"'))) break
       await writeFile(join(control, marker), '', { flag: 'wx' })

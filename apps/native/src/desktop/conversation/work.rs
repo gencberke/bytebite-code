@@ -735,7 +735,7 @@ impl Desktop {
         } else if let Some(value) = output
             && let Some(count) = History::tool_pages(value)
         {
-            let (output_page, verified) = self.large_field(
+            let (output_page, copyable) = self.large_field(
                 key,
                 item,
                 value,
@@ -745,7 +745,8 @@ impl Desktop {
                 window,
                 cx,
             );
-            if verified
+            let mut actions = row().h(px(22.)).justify_end();
+            if copyable
                 && let Some(button) = self.copy_large_tool(
                     key,
                     item,
@@ -755,9 +756,9 @@ impl Desktop {
                     cx,
                 )
             {
-                well = well.child(button.self_end());
+                actions = actions.child(button);
             }
-            well = well.child(output_page);
+            well = well.child(actions).child(output_page);
         } else if let Some(value) = output {
             if value.complete {
                 well = well.child(self.copy_tool(key, item, None, cx).self_end());
@@ -1046,7 +1047,7 @@ impl Desktop {
         }
         for file in &page.entries {
             let mut pending = false;
-            let diff = (!History::needs_message_pages(&file.diff)).then_some(&file.diff);
+            let diff = (!History::exceeds_read_limit(&file.diff)).then_some(&file.diff);
             for field in [&file.path, &file.change].into_iter().chain(diff) {
                 if !field.complete {
                     pending = true;
@@ -1176,15 +1177,19 @@ impl Desktop {
         if summary.removed > 0 {
             title = title.child(caption(format!("−{}", summary.removed), p).text_color(p.danger));
         }
-        let mut header = row().child(action_button(
-            key,
-            id.clone(),
-            label,
-            title,
-            expanded,
-            p,
-            cx,
-        ));
+        let toggle = action_button(key, id.clone(), label, title, expanded, p, cx);
+        #[cfg(feature = "driver")]
+        let toggle = toggle.when(!file.diff.complete, |button| {
+            let control = if expanded {
+                OutputControl::DiffLess
+            } else {
+                OutputControl::Diff
+            };
+            button
+                .relative()
+                .child(acceptance::control_target(key, Control::Output(control)))
+        });
+        let mut header = row().child(toggle);
         if !file.diff.complete {
             if !expanded {
                 return column().w_full().child(header);
@@ -1194,7 +1199,7 @@ impl Desktop {
                     .child(header)
                     .child(caption("Line diff unavailable.", p));
             };
-            let (content, verified) =
+            let (content, copyable) =
                 self.large_field(key, item, &file.diff, count, None, p.foreground, window, cx);
             let copy = large::mounted_copy(
                 (&id, self.tabs[&key].generation, &file.diff.text_ref),
@@ -1207,7 +1212,7 @@ impl Desktop {
                 if let Some(error) = copy.read(cx).error.clone() {
                     header = header.child(caption(error, p));
                 }
-                if verified
+                if copyable
                     && let Some(button) = self.copy_large_tool(
                         key,
                         item,
@@ -1217,6 +1222,11 @@ impl Desktop {
                         cx,
                     )
                 {
+                    #[cfg(feature = "driver")]
+                    let button = button.relative().child(acceptance::control_target(
+                        key,
+                        Control::Output(OutputControl::DiffCopy),
+                    ));
                     header = header.child(button);
                 }
             }

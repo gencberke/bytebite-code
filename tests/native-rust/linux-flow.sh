@@ -47,6 +47,8 @@ case "$journey" in
     printf '{"reply":"%s","fragments":1,"perTick":1}' "$reply" >"$root/control/measure-stream.json"
     touch "$root/control/continue"
     ;;
+  stream-reply) scenario=$journey ;;
+  large-diff) scenario=$journey; touch "$root/control/continue" ;;
   long-reply)
     scenario=large-content
     LC_ALL=C awk 'BEGIN {
@@ -134,7 +136,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
+if [[ $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $journey == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -156,12 +158,12 @@ if [[ $journey == main-stop || $journey == side-stop || $journey == offline-hist
         await_marker control/peer.jsonl '"stage":"streamed-more"' "$streams"
         touch control/provider-streaming
         ;;
-      large-output|archive-session)
+      large-output|archive-session|stream-reply)
         for marker in append-output-1 append-output-2; do
           await_marker evidence/events.jsonl "\"name\":\"$marker\""
           touch "control/$marker"
         done
-        if [[ $journey == archive-session ]]; then
+        if [[ $journey != large-output ]]; then
           await_marker evidence/events.jsonl '"name":"continue"'
           touch control/continue
         fi
@@ -197,17 +199,29 @@ fi
 if [[ $journey == main-stop || $journey == side-stop ]]; then
   [[ -f control/provider-streaming ]]
 fi
-if [[ $journey == long-reply ]]; then
+case "$journey" in
+  large-output|archive-session) captures=6 ;;
+  question-receipt) captures=3 ;;
+  stream-reply) captures=5 ;;
+  long-reply|large-diff) captures=4 ;;
+  *) captures=0 ;;
+esac
+if (( captures > 0 )); then
+  # The Linux-only runner also works on images without Node. The host
+  # verifies complete provider payloads with checkDelivery after collection.
+  stops=0
+  if [[ $journey == large-output ]]; then stops=1; fi
   [[ $(grep -Fc '"method":"turn/start"' trace/codex.jsonl) == 1 ]]
   [[ $(grep -Fc '"method":"turn/completed"' trace/codex.jsonl) == 1 ]]
-  [[ $(grep -Ec '"method":"turn/(steer|interrupt)"' trace/codex.jsonl) == 0 ]]
+  [[ $(grep -Fc '"method":"turn/interrupt"' trace/codex.jsonl) == "$stops" ]]
+  [[ $(grep -Ec '"method":"(turn/steer|thread/inject_items)"' trace/codex.jsonl) == 0 ]]
   [[ $(grep -Ec '"pages":\{[^}]*"(hosts|children|reading|failed)":[1-9]' evidence/events.jsonl) == 0 ]]
   for field in session_id turn_id; do
     ids=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE "\"$field\":\"[^\"]+\"")
-    [[ $(wc -l <<<"$ids") == 4 && $(sort -u <<<"$ids" | wc -l) == 1 ]]
+    [[ $(wc -l <<<"$ids") == "$captures" && $(sort -u <<<"$ids" | wc -l) == 1 ]]
   done
 fi
-if [[ $scenario == large-output ]]; then
+if [[ $scenario == large-output || $journey == stream-reply ]]; then
   # Compare the peer's own thread/turn payloads for both appends and Stop.
   payload() {
     grep -F "\"stage\":\"$1\"" control/peer.jsonl | sed 's/^.*"value"://'
@@ -215,7 +229,7 @@ if [[ $scenario == large-output ]]; then
   target=$(payload append-output-1)
   [[ -n $target && $target == *'"turnId":'* && $target == *'"threadId":'* ]]
   [[ $(payload append-output-2) == "$target" ]]
-  if [[ $journey == archive-session ]]; then
+  if [[ $journey != large-output ]]; then
     [[ -f control/continue && $(grep -Fc '"stage":"terminal"' control/peer.jsonl) == 1 ]]
     [[ $(grep -Fc '"stage":"interrupt"' control/peer.jsonl) == 0 ]]
   else

@@ -312,7 +312,10 @@ impl Desktop {
         let mut body = if expanded {
             scope.text(self, value, prefix, code, window, cx)
         } else {
-            let text = &value.preview;
+            let text = format!("{prefix}{}", value.preview);
+            #[cfg(feature = "driver")]
+            let probe = acceptance::measuring_receipt(cx)
+                .then(|| acceptance::painted_text(scope.key, None, &text));
             let weak = state.downgrade();
             let owner = cx.weak_entity();
             let content = div()
@@ -326,7 +329,7 @@ impl Desktop {
                             .families[0],
                     )
                 })
-                .child(format!("{prefix}{text}"))
+                .child(text)
                 .when(code && value.complete, |el| {
                     el.child(
                         canvas(
@@ -350,6 +353,8 @@ impl Desktop {
                         .inset_0(),
                     )
                 });
+            #[cfg(feature = "driver")]
+            let content = content.children(probe);
             column().w_full().child(
                 column()
                     .id(id.clone())

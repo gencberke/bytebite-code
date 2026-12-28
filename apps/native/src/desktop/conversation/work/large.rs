@@ -34,7 +34,9 @@ impl Page {
         dropped: Option<u32>,
         text: String,
     ) -> Self {
-        let changes = dropped == Some(u32::MAX) || !History::full_tool_page(value, index);
+        let changes = dropped.is_none()
+            || dropped == Some(u32::MAX)
+            || !History::full_tool_page(value, index);
         Self {
             text: text.into(),
             dropped,
@@ -52,13 +54,10 @@ impl Page {
 }
 
 impl DetailRead {
-    fn verified(&self, value: &HistoryTextValue, dropped: Option<u32>) -> bool {
-        self.error.is_none()
-            && self.job.is_none()
-            && self
-                .page
-                .as_ref()
-                .is_some_and(|page| page.current(value, dropped))
+    // Copy reads and validates the entire field at click time. Keep its
+    // control mounted while the last displayed page is being refreshed.
+    fn copyable(&self) -> bool {
+        self.error.is_none() && self.page.is_some()
     }
 
     fn needs_page(&self, value: &HistoryTextValue, dropped: Option<u32>) -> bool {
@@ -209,10 +208,8 @@ impl Desktop {
             self.output_id(key, item)
         } else {
             format!(
-                "large-{}-{}-{:?}",
-                tab.generation,
-                self.output_id(key, item),
-                value.text_ref
+                "large-{:?}",
+                (self.output_id(key, item), &value.text_ref.id)
             )
         };
         let sequence = history.item_sequence(&item.turn_id, &item.id);
@@ -277,10 +274,24 @@ impl Desktop {
                 ),
                 None => self.tool_slice(&id, index, &snapshot.text, color, window, cx),
             };
+            #[cfg(feature = "driver")]
+            let slice = slice.when(
+                item.kind == ItemKind::FileChange
+                    && dropped.is_none()
+                    && acceptance::measuring_output(cx),
+                |view| {
+                    view.relative().child(acceptance::output_body(
+                        key,
+                        index,
+                        count,
+                        &snapshot.text,
+                    ))
+                },
+            );
             body = body.child(slice);
         }
-        let verified = state.read(cx).verified(value, dropped);
-        (body.child(pager(&id, page, index, count, p, cx)), verified)
+        let copyable = state.read(cx).copyable();
+        (body.child(pager(&id, page, index, count, p, cx)), copyable)
     }
 }
 
@@ -345,7 +356,7 @@ mod tests {
                         // While the head is moving, keep the last verified text
                         // and its original byte counter, not a newer caption.
                         assert_eq!(read.page.as_ref().and_then(|p| p.dropped), Some(0));
-                        assert!(!read.verified(&value, Some(self.dropped)));
+                        assert!(read.copyable());
                     }
                     if matches!(self.revision, 3 | 7..=9 | 12..) && read.job.take().is_some() {
                         let page = self.pending.take().unwrap();
@@ -354,7 +365,7 @@ mod tests {
                         }
                     }
                     if self.revision == 13 {
-                        assert!(read.verified(&value, Some(self.dropped)));
+                        assert!(read.copyable());
                     }
                     self.lease = Arc::downgrade(&read.lease);
                 });

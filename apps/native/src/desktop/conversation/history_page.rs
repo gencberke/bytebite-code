@@ -27,6 +27,13 @@ pub(super) struct Scope {
     revision: Revision,
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum MessageView {
+    Preview,
+    Expand,
+    Pages,
+}
+
 struct Read<T> {
     lease: Arc<()>,
     job: Option<Task<()>>,
@@ -107,6 +114,7 @@ impl Scope {
                                 row.id == *item
                                     && row.turn_id == self.turn
                                     && row.session_id == self.session
+                                    && row.kind == ItemKind::AssistantMessage
                                     && !row.completed
                                     && row.text.text_ref.id == *field
                                     && History::full_tool_page(&row.text, *index)
@@ -247,22 +255,36 @@ impl Scope {
             return preview;
         };
         let id = format!("message-{:?}-{:?}", self.location(), (item, &field.id));
-        let expanded = window.use_keyed_state(id.clone(), cx, |_, _| false);
-        let open = *expanded.read(cx);
+        let expanded = window.use_keyed_state(id.clone(), cx, |_, _| MessageView::Preview);
+        // Once a reader is open, settlement may change the revision but
+        // must not replace the selected page with a full Markdown layout.
+        if *expanded.read(cx) == MessageView::Expand
+            && (History::needs_message_pages(value) || self.fixed_page(desktop, 0).is_some())
+        {
+            expanded.update(cx, |view, _| *view = MessageView::Pages);
+        }
+        let view = *expanded.read(cx);
+        let open = view != MessageView::Preview;
         let toggle = button(
             format!("toggle-{id}"),
             if open { "Show less" } else { "Show full text" },
             desktop.palette,
             cx,
             move |_, _, cx| {
-                expanded.update(cx, |state, _| *state = !open);
+                expanded.update(cx, |state, _| {
+                    *state = if open {
+                        MessageView::Preview
+                    } else {
+                        MessageView::Expand
+                    };
+                });
                 cx.notify();
             },
         )
         .aria_expanded(open)
         .self_start();
         #[cfg(feature = "driver")]
-        let toggle = toggle.when(History::needs_message_pages(value), |button| {
+        let toggle = toggle.when(!value.complete, |button| {
             use acceptance::{Control, OutputControl};
             let target = if open {
                 OutputControl::MessageLess
@@ -281,7 +303,7 @@ impl Scope {
         // Install ordinary messages so Markdown, attachments and copy keep
         // their normal rendering path. A successful install unmounts this
         // disclosure. If the history budget is full, keep reading by page.
-        if !History::needs_message_pages(value) {
+        if view == MessageView::Expand {
             let field = value.clone();
             let key = self.key;
             if let Err(status) = self.read(
