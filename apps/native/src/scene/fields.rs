@@ -134,12 +134,13 @@ fn water(px: f32, py: f32, aspect: f32, time: f32) -> f32 {
 }
 
 /// Evaluates a scene's field at one cell.
-pub fn field_sample(
+pub(super) fn field_sample(
     kind: Field,
     p: [f32; 2],
     cell: [f32; 2],
     aspect: f32,
     time: f32,
+    drops: &[Drop],
 ) -> FieldSample {
     match kind {
         Field::Water => FieldSample {
@@ -153,7 +154,7 @@ pub fn field_sample(
             ink: 1.0,
         },
         Field::Ripples => FieldSample {
-            density: ripples(p[0], p[1], aspect, time),
+            density: ripples(p[0], p[1], aspect, time, drops),
             mark: -1.0,
             ink: 1.0,
         },
@@ -170,41 +171,64 @@ pub fn field_sample(
 fn stars(px: f32, py: f32, cell: [f32; 2], aspect: f32, time: f32) -> f32 {
     let pick = hash(cell[0], cell[1]);
     let size = hash(cell[0] + 71.0, cell[1] + 71.0);
+    if pick > 0.9945 {
+        let twinkle = 0.5 + 0.5 * (time * (0.3 + size) + size * 60.0).sin();
+        return mix(0.25, 0.95, size * size) * mix(0.45, 1.0, twinkle);
+    }
     let across = py - 0.95 + 0.62 * px / aspect + 0.12 * (px * 3.0).sin();
     let band = (across * 2.3).powi(2);
     let dust = (-band).exp() * smoothstep(0.3, 0.75, layered(px * 3.2 + time * 0.004, py * 3.2));
-    let twinkle = 0.5 + 0.5 * (time * (0.3 + size) + size * 60.0).sin();
-    if pick > 0.9945 {
-        return mix(0.25, 0.95, size * size) * mix(0.45, 1.0, twinkle);
-    }
     if pick < 0.2 * dust {
         return 0.1 + 0.16 * size * dust;
     }
     0.0
 }
 
-/// Still water with drops falling on it: rings that widen and fade, each time somewhere else.
-fn ripples(px: f32, py: f32, aspect: f32, time: f32) -> f32 {
-    let mut density = 0.55 * water(px * 0.8 + 3.0, py * 0.8 + 3.0, aspect, time);
-    for drop in 0..7 {
+/// Position, outer radius and fading are shared by the whole frame.
+pub(super) struct Drop {
+    x: f32,
+    y: f32,
+    radius: f32,
+    fade: f32,
+}
+
+pub(super) fn drops(aspect: f32, time: f32) -> [Drop; 7] {
+    std::array::from_fn(|drop| {
         let drop = drop as f32;
         let turn = time / (9.0 + drop * 0.7) + drop * 0.37;
         let age = fract(turn);
         let count = turn.floor().rem_euclid(512.0);
-        let middle_x = hash(drop, count) * aspect;
-        let middle_y = hash(count, drop + 9.0);
-        let dx = px - middle_x;
-        let dy = py - middle_y;
+        Drop {
+            x: hash(drop, count) * aspect,
+            y: hash(count, drop + 9.0),
+            radius: age * 0.3,
+            fade: (1.0 - age).max(0.0).powf(1.4),
+        }
+    })
+}
+
+/// Still water with drops falling on it: rings that widen and fade, each time somewhere else.
+fn ripples(px: f32, py: f32, aspect: f32, time: f32, drops: &[Drop]) -> f32 {
+    let mut density = 0.55 * water(px * 0.8 + 3.0, py * 0.8 + 3.0, aspect, time);
+    for drop in drops {
+        let dx = px - drop.x;
+        let dy = py - drop.y;
         let away = (dx * dx + dy * dy).sqrt();
         for ring in 0..3 {
             let ring = ring as f32;
-            let radius = age * 0.3 - ring * 0.035;
+            let radius = drop.radius - ring * 0.035;
             if radius <= 0.0 {
-                continue;
+                break;
             }
             let edge = (away - radius) / 0.0055;
-            density +=
-                0.62 * (-edge * edge).exp() * (1.0 - age).max(0.0).powf(1.4) * (1.0 - 0.25 * ring);
+            // exp(-121) rounds to zero even with f32 subnormals. Subsequent
+            // rings are smaller, so a point outside stays outside.
+            if edge > 11.0 {
+                break;
+            }
+            if edge >= -11.0 {
+                density += 0.62 * (-edge * edge).exp() * drop.fade * (1.0 - 0.25 * ring);
+            }
         }
     }
     density
@@ -218,16 +242,22 @@ fn grass(p: [f32; 2], cell: [f32; 2], time: f32) -> FieldSample {
     const RISING: f32 = 13.0;
     const FALLING: f32 = 14.0;
     let pick = hash(cell[0], cell[1]);
-    let gust = layered(p[0] * 2.2 - time * 0.11, p[1] * 1.7 + time * 0.02);
-    let lean = gust * 2.0 - 1.0 + 0.35 * (hash(cell[0] + 13.0, cell[1] + 13.0) - 0.5);
-    let growth = smoothstep(0.25, 0.8, layered(p[0] * 3.0 + 20.0, p[1] * 3.0 + 20.0));
     if pick > 0.9975 {
-        FieldSample {
+        return FieldSample {
             density: 0.0,
             mark: FLOWER,
             ink: 0.8,
-        }
-    } else if pick < 0.1 + 0.3 * growth {
+        };
+    }
+    // Growth is clamped to [0, 1]. Only the middle band needs the noise field.
+    let grows = pick < 0.1
+        || (pick < 0.4 && {
+            let growth = smoothstep(0.25, 0.8, layered(p[0] * 3.0 + 20.0, p[1] * 3.0 + 20.0));
+            pick < 0.1 + 0.3 * growth
+        });
+    if grows {
+        let gust = layered(p[0] * 2.2 - time * 0.11, p[1] * 1.7 + time * 0.02);
+        let lean = gust * 2.0 - 1.0 + 0.35 * (hash(cell[0] + 13.0, cell[1] + 13.0) - 0.5);
         let mark = if lean > 0.09 {
             RISING
         } else if lean < -0.16 {
@@ -258,12 +288,14 @@ fn grass(p: [f32; 2], cell: [f32; 2], time: f32) -> FieldSample {
 /// Thin streaks of high wind, drifting at different speeds.
 fn wind(p: [f32; 2], cell: [f32; 2], time: f32) -> f32 {
     let row = hash(cell[1], 3.0);
+    if row <= 0.62 {
+        return 0.0;
+    }
     let along = p[0] * 1.6 - time * (0.02 + 0.03 * row);
     let streak = smoothstep(0.66, 0.84, noise(along * 1.8 + row * 40.0, cell[1] * 0.37));
-    let calm = smoothstep(0.35, 0.65, layered(p[0] * 1.3 - time * 0.01, p[1] * 2.2));
-    if row > 0.62 {
-        0.26 * streak * calm
-    } else {
-        0.0
+    if streak == 0.0 {
+        return 0.0;
     }
+    let calm = smoothstep(0.35, 0.65, layered(p[0] * 1.3 - time * 0.01, p[1] * 2.2));
+    0.26 * streak * calm
 }

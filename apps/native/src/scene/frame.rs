@@ -218,6 +218,7 @@ pub fn render_cells(
     let cell_size_x = cell_aspect / rows_f;
     let cell_size_y = 1.0 / rows_f;
     let time_f = time as f32;
+    let drops = (definition.field == Field::Ripples).then(|| super::fields::drops(aspect, time_f));
     let figures = place_figures(&definition.cast, time, aspect);
     let xs: Vec<_> = (0..cols)
         .map(|col| (col as f32 + 0.5) * cell_aspect / rows_f)
@@ -381,6 +382,7 @@ pub fn render_cells(
                     [col as f32, row as f32],
                     aspect,
                     time_f,
+                    drops.as_ref().map_or(&[], |all| all.as_slice()),
                 );
                 let glyph = if sample.mark >= 0.0 {
                     sample.mark
