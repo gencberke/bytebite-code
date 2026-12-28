@@ -79,36 +79,84 @@ fn ready(check: &ProviderCheck) -> bool {
             .is_some_and(|a| a.compatibility.refusal().is_none())
 }
 
-fn status(check: &ProviderCheck) -> &'static str {
-    if check.install.as_ref().is_some_and(|i| i.running) {
-        return "Installing…";
-    }
+fn status(check: &ProviderCheck, onboarding: bool, p: Palette) -> (&'static str, IconName, Hsla) {
+    use IconName::*;
+    let pending = if onboarding { p.muted } else { p.foreground };
     if check.sign_in.as_ref().is_some_and(|i| i.running) {
-        return "Finish in your browser";
+        let message = if onboarding {
+            "Finish in your browser"
+        } else {
+            "Signing in…"
+        };
+        return (message, Clock, pending);
+    }
+    if check.install.as_ref().is_some_and(|i| i.running) {
+        return ("Installing…", Clock, pending);
     }
     if check.checking {
-        return "Checking…";
+        return ("Checking…", Clock, pending);
     }
-    if check
-        .availability
-        .as_ref()
-        .is_some_and(|a| a.compatibility.refusal().is_some())
-    {
-        return "Needs an update";
+    let warning = if p.dark {
+        p.warning
+    } else {
+        p.warning.blend(p.foreground.opacity(0.3))
+    };
+    let problem = if onboarding { CircleX } else { CircleAlert };
+    let compatibility = check.availability.as_ref().map(|a| &a.compatibility);
+    if compatibility.is_some_and(|c| c.refusal().is_some()) {
+        return ("Needs an update", problem, p.danger);
     }
     if check.error.is_some() {
         return match check.failure {
-            Some(Failure::Missing) => "Not installed",
-            Some(Failure::SignedOut | Failure::AuthenticationRejected) => "Not signed in",
-            _ => "Check failed",
+            Some(Failure::Missing) => ("Not installed", CircleDashed, p.muted),
+            Some(Failure::SignedOut) => (
+                "Not signed in",
+                CircleAlert,
+                if onboarding { warning } else { p.warning },
+            ),
+            _ if onboarding => ("Check failed", problem, p.danger),
+            Some(Failure::AuthenticationRejected) => {
+                ("Authentication failed", CircleAlert, p.warning)
+            }
+            _ => ("Check failed", CircleAlert, p.warning),
         };
     }
-    match check.availability.as_ref().map(|a| &a.compatibility) {
-        Some(ProviderCompatibility::Unsupported { .. }) => "Unsupported version",
-        Some(_) if check.provider == "OpenCode" => "Models listed",
-        Some(_) => "Ready",
-        None => "Checking…",
+    match compatibility {
+        Some(ProviderCompatibility::Unsupported { .. }) => (
+            "Unsupported version",
+            if onboarding {
+                CircleAlert
+            } else {
+                TriangleAlert
+            },
+            warning,
+        ),
+        Some(_) if check.provider == "OpenCode" => ("Models listed", CircleCheck, p.success),
+        Some(_) => ("Ready", CircleCheck, p.success),
+        None if onboarding => ("Checking…", Clock, pending),
+        None => ("Not checked", CircleDashed, p.muted),
     }
+}
+
+/// The last catalog can still offer models, but never confirms an installed version.
+fn version_label(check: &ProviderCheck) -> Option<&str> {
+    let version = check.availability.as_ref()?.version.as_str();
+    if version.is_empty()
+        || (check.last_successful_catalog.is_some() && (check.checking || check.error.is_some()))
+    {
+        return None;
+    }
+    // Match the beta's display rule without changing the reported version.
+    if check.provider == "Codex"
+        && let Some(raw) = version.strip_prefix("codex-cli ")
+    {
+        let mut parts = raw.strip_prefix('v').unwrap_or(raw).split('.');
+        let numeric = |part: &str| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit());
+        if (0..3).all(|_| parts.next().is_some_and(numeric)) && parts.next().is_none() {
+            return Some(raw);
+        }
+    }
+    Some(version)
 }
 
 fn idle(check: &ProviderCheck) -> bool {
@@ -477,6 +525,7 @@ impl Preferences {
             .px_0()
             .accessibility_label(format!("Actions for {name}"))
             .tooltip("Actions")
+            .flex_shrink_0()
             .child(div().font_weight(FontWeight::BOLD).child("···"))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
                 if let Some(original) = profile.clone().filter(|_| !cfg!(feature = "acceptance")) {
@@ -540,11 +589,41 @@ impl Preferences {
         let name = profile
             .map(|p| p.display_name.clone())
             .unwrap_or_else(|| provider_name(&check.provider).to_owned());
-        let state = status(check);
-        let mut controls = actions().child(
-            self.note(state)
-                .when(ready(check), |text| text.text_color(self.palette.success)),
-        );
+        let (label, icon, color) = status(check, self.onboarding, self.palette);
+        let label_color = if self.onboarding {
+            self.palette.muted
+        } else {
+            self.palette.foreground
+        };
+        let mut status_line = div()
+            .flex()
+            .items_center()
+            .gap_1p5()
+            .flex_shrink_1()
+            .min_w_0()
+            .child(
+                gpui_component::Icon::new(icon)
+                    .size(px(14.))
+                    .text_color(color)
+                    .flex_shrink_0(),
+            )
+            .child(self.note(label).flex_shrink_0().text_color(label_color));
+        if !self.onboarding
+            && let Some(version) = version_label(check)
+        {
+            status_line = status_line.child(
+                self.note(version.to_owned())
+                    .flex_shrink_1()
+                    .min_w_0()
+                    .truncate(),
+            );
+        }
+        let mut controls = actions()
+            .ml_auto()
+            .flex_shrink_0()
+            .min_w_0()
+            .max_w_full()
+            .child(status_line);
         let setup = if check.install.as_ref().is_some_and(|i| i.running) {
             Some((
                 "Cancel",
@@ -602,7 +681,8 @@ impl Preferences {
                         this.send(command.clone(), cx);
                     },
                 )
-                .xsmall(),
+                .xsmall()
+                .flex_shrink_0(),
             );
         }
         if idle(check) && !self.onboarding {
@@ -616,6 +696,7 @@ impl Preferences {
                     .xsmall()
                     .ghost()
                     .icon(IconName::X)
+                    .flex_shrink_0()
                     .accessibility_label(format!("Remove {name}"))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.profile_form = Some(ProfileForm::Remove {
@@ -643,8 +724,10 @@ impl Preferences {
         } else {
             div()
                 .flex()
+                .flex_wrap()
                 .items_start()
-                .gap_3()
+                .gap_x_3()
+                .gap_y_2()
                 .px_4()
                 .py_3()
                 .child(
@@ -921,5 +1004,40 @@ mod tests {
         let builtin = removal_detail(false, 2);
         assert!(builtin.contains("2 sessions use this provider"));
         assert!(builtin.contains("can continue once you add the provider back"));
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_a_current_codex_version_loses_the_cli_prefix() {
+        let mut check: ProviderCheck = serde_json::from_value(serde_json::json!({
+            "providerInstance": "default", "provider": "Codex",
+            "capabilities": {
+                "continuation": false, "interrupt": false, "approvals": false, "steering": false,
+                "questions": false, "rollback": false, "fork": false, "attachments": false
+            },
+            "checkRequired": true, "checking": false,
+            "availability": { "executable": "codex", "version": "codex-cli 0.167.0", "models": [] },
+            "lastSuccessfulCatalog": { "version": "0.166.0", "models": [] }
+        }))
+        .unwrap();
+        assert_eq!(version_label(&check), Some("0.167.0"));
+        for (version, expected) in [
+            ("codex-cli v0.168.0", "v0.168.0"),
+            ("codex-cli 0.167.0-beta", "codex-cli 0.167.0-beta"),
+            ("codex-cli 0..1", "codex-cli 0..1"),
+        ] {
+            check.availability.as_mut().unwrap().version = version.into();
+            assert_eq!(version_label(&check), Some(expected));
+        }
+        check.provider = "Claude".into();
+        check.availability.as_mut().unwrap().version = "codex-cli 0.167.0".into();
+        assert_eq!(version_label(&check), Some("codex-cli 0.167.0"));
+        check.checking = true;
+        assert_eq!(version_label(&check), None);
+        check.checking = false;
+        check.error = Some("Disconnected".into());
+        assert_eq!(version_label(&check), None);
+        check.error = None;
+        check.availability = None;
+        assert_eq!(version_label(&check), None);
     }
 }
