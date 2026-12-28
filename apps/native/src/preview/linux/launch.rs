@@ -106,6 +106,9 @@ pub fn spawn(helper: &Path) -> io::Result<Child> {
         "/usr/share/fonts",
         "/usr/share/fontconfig",
         "/usr/share/X11",
+        // Arch links X11/xkb to this sibling. Xvfb needs the keymaps even
+        // on a private display. Keep the rest of /usr/share out of the mount.
+        "/usr/share/xkeyboard-config-2",
         "/usr/share/locale",
         "/usr/share/glib-2.0",
         "/usr/share/glvnd/egl_vendor.d",
