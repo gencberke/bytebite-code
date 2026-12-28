@@ -792,7 +792,7 @@ impl Preferences {
                     },
                 )
                 .disabled(!checkable)
-                .icon(IconName::RefreshCw),
+                .icon(IconName::RotateCw),
             );
         }
         for removed in self.removed.iter().filter(|_| self.onboarding) {

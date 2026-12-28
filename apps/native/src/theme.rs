@@ -708,6 +708,11 @@ mod tests {
         assert_rgb(custom.background, 0x101010, 0.001);
         assert_rgb(custom.sidebar, 0x202020, 0.001);
         assert_rgb(custom.foreground, 0xf5f5f5, 0.001);
+        assert_rgb(custom.ring, 0xd97757, 0.001);
+        let mut low_contrast = custom_preferences;
+        low_contrast.light_colors.as_mut().unwrap().accent = "#202020".into();
+        let accessible = Palette::from_preferences(&low_contrast, false);
+        assert_rgb(accessible.ring, 0xf5f5f5, 0.001);
 
         // Unreadable custom colors fall back to the chosen theme.
         let unreadable_preferences = AppearancePreferences {

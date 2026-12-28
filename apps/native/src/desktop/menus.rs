@@ -222,6 +222,49 @@ impl Desktop {
                 panel(p).p_0().w(px(width)).overflow_hidden().child(
                     column()
                         .id("status-scroll")
+                        .when(kind == usage::Panel::Updates, |list| {
+                            list.child(
+                                column()
+                                    .flex_shrink_0()
+                                    .px_3()
+                                    .py_1p5()
+                                    .gap_1()
+                                    .border_b_1()
+                                    .border_color(p.border)
+                                    .child(
+                                        row()
+                                            .h(px(26.))
+                                            .gap_2()
+                                            .text_size(px((p.ui_size - 2.).max(10.)))
+                                            .child(
+                                                div()
+                                                    .font_weight(FontWeight::MEDIUM)
+                                                    .child("ByteBite Code"),
+                                            )
+                                            .child(caption(env!("CARGO_PKG_VERSION"), p)),
+                                    )
+                                    .child(
+                                        button(
+                                            "whats-new",
+                                            "What's New?",
+                                            p,
+                                            cx,
+                                            |this, window, cx| {
+                                                if this.dismiss(cx) {
+                                                    Preferences::open_release_notes(
+                                                        this.palette,
+                                                        window,
+                                                        cx,
+                                                    );
+                                                }
+                                            },
+                                        )
+                                        .px_3()
+                                        .text_color(p.accent)
+                                        .font_weight(FontWeight::MEDIUM),
+                                    ),
+                            )
+                        })
                         .max_h(px((height - 64.).clamp(60., 530.)))
                         .overflow_y_scroll()
                         .child(content),

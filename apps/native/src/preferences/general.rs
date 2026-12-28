@@ -1,6 +1,7 @@
 //! Host-bound application preferences. No independent profile discovery or
 //! provider calls. The local engine owns the saved values and diagnostics.
 mod archive;
+mod releases;
 mod retention;
 mod titles;
 mod usage;
@@ -19,7 +20,6 @@ pub(super) struct GeneralState {
     generation: u64,
     log: Log,
     opening_folder: bool,
-    releases: bool,
     archive: archive::Archive,
     retention: Option<retention::Proposal>,
     pending: Vec<(String, Change)>,
@@ -47,7 +47,6 @@ impl GeneralState {
             generation: 0,
             log: Log::Closed,
             opening_folder: false,
-            releases: false,
             archive: Default::default(),
             retention: None,
             pending: Vec::new(),
@@ -57,7 +56,6 @@ impl GeneralState {
     pub(super) fn dismiss(&mut self) {
         self.generation += 1;
         self.log = Log::Closed;
-        self.releases = false;
         self.opening_folder = false;
         self.archive = Default::default();
         self.usage.leave();
@@ -111,7 +109,7 @@ impl Preferences {
             state.opening_folder = false;
             return true;
         }
-        std::mem::take(&mut state.releases)
+        false
     }
 
     pub(super) fn track_change(&mut self, command: &Command) -> Option<String> {
@@ -201,16 +199,14 @@ impl Preferences {
     }
 
     pub(super) fn release_notes(&self, cx: &Context<Self>) -> Div {
-        // Ship the matching beta notes without invoking the installed app's updater.
-        const NOTES: &str = include_str!("../../../desktop/releases/0.4.1-beta.1.md");
-        let open = self.general_state.releases;
+        // Read the local release history without invoking any updater.
         let channel = "bytebite.appUpdateChannel";
         let channel_value = if self.value(channel) == "beta" {
             "beta"
         } else {
             "stable"
         };
-        let mut card = self
+        let card = self
             .card()
             .child(self.choices(
                 "Update channel",
@@ -223,39 +219,10 @@ impl Preferences {
             .child(self.row(
                 "Release notes",
                 &format!("Installed version {}", env!("CARGO_PKG_VERSION")),
-                button(
-                    "release-notes",
-                    if open {
-                        "Close changelog"
-                    } else {
-                        "View changelog"
-                    },
-                    cx,
-                    |this, _, cx| {
-                        this.general_state.releases = !this.general_state.releases;
-                        cx.notify();
-                    },
-                ),
+                button("release-notes", "View changelog", cx, |this, window, cx| {
+                    Self::open_release_notes(this.palette, window, cx);
+                }),
             ));
-        if open {
-            for line in NOTES.lines().filter(|line| !line.is_empty()) {
-                card = if let Some(heading) = line.strip_prefix("### ") {
-                    card.child(
-                        div()
-                            .px_4()
-                            .py_2()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(heading),
-                    )
-                } else {
-                    card.child(
-                        self.note(line.replace("**", "").replacen("- ", "• ", 1))
-                            .px_4()
-                            .pb_2(),
-                    )
-                };
-            }
-        }
         self.section("App updates", card)
     }
 

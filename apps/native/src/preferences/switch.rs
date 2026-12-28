@@ -10,6 +10,7 @@ pub(super) struct SettingsSwitch {
     control: Switch,
     id: ElementId,
     palette: Palette,
+    motion: bytebite_code_contracts::MotionPreference,
     checked: bool,
     disabled: bool,
     small: bool,
@@ -29,6 +30,7 @@ impl Preferences {
                 .checked(checked),
             id,
             palette: self.palette,
+            motion: self.appearance.motion,
             checked,
             disabled: false,
             small: false,
@@ -71,10 +73,9 @@ impl RenderOnce for SettingsSwitch {
         let offset = spring(
             (self.id.clone(), "thumb"),
             if self.checked { size } else { px(0.) },
-            cx.theme()
-                .motion_tokens()
-                .spring_move
-                .with_travel(!self.disabled),
+            cx.theme().motion_tokens().spring_move.with_travel(
+                !self.disabled && !crate::theme::motion_reduced(self.motion, cx.reduce_motion()),
+            ),
             window,
             cx,
         );

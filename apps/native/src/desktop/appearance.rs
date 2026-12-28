@@ -95,6 +95,7 @@ impl Style {
             t.colors.muted_foreground = p.muted;
             t.colors.border = p.border;
             t.colors.primary = p.accent;
+            t.colors.ring = p.ring;
             t.colors.primary_foreground = p.accent_text;
             t.colors.popover = p.panel;
             t.colors.popover_foreground = p.foreground;
