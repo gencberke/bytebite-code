@@ -1032,6 +1032,19 @@ impl Render for Desktop {
         {
             self.render_count += 1;
         }
+        if self.close_phase == lifetime::Phase::Finishing {
+            // Unmount interactive descendants, including the platform input
+            // handler. An overlay alone leaves focused editors accepting paste.
+            let p = self.palette;
+            return column()
+                .size_full()
+                .bg(p.background)
+                .text_color(p.foreground)
+                .track_focus(&self.focus)
+                .items_center()
+                .justify_center()
+                .child("Closing ByteBite Code…");
+        }
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
         self.sync_file_drag(window, cx);
@@ -1049,11 +1062,12 @@ impl Render for Desktop {
             .text_size(px(p.ui_size))
             .line_height(relative(1.4))
             .track_focus(&self.focus)
+            .child(self.file_drop_listener(cx))
             .on_drag_move(
-                cx.listener(|s, _: &DragMoveEvent<ExternalPaths>, w, cx| s.begin_file_drag(w, cx)),
+                cx.listener(|s, e: &DragMoveEvent<ExternalPaths>, w, cx| {
+                    s.begin_file_drag(e, w, cx)
+                }),
             )
-            .on_file_drop_exit(cx.listener(|s, _, _, cx| s.cancel_file_drag(cx)))
-            .on_drop(cx.listener(|s, files: &ExternalPaths, w, cx| s.drop_files(files, w, cx)))
             .on_action(cx.listener(|s, _: &Quit, w, cx| s.request_close(true, w, cx)))
             .on_action(cx.listener(|s, _: &NewSession, w, cx| {
                 if s.can_select_tab(cx) {

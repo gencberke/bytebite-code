@@ -49,6 +49,54 @@ const empty = pages(false)
 
 export const journeys = {
   screens,
+  attachments: {
+    reply: 'Scripted answer.',
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      // A dialog that takes over a drag must invalidate that gesture permanently.
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      { op: 'action', action: 'settings' },
+      wait({ settings: true, file_drag: false }),
+      { op: 'action', action: 'close_tab' },
+      wait({ settings: false, editor: true }),
+      { op: 'files', gesture: 'drop' },
+      wait({ draft_files: 0, preparing_files: false, file_drag: false }),
+      { op: 'files', gesture: 'remove_sources' },
+      // The last input before this drop is a keystroke. Do not synthesize a
+      // mouse move that would conceal a keyboard-modality regression in GPUI.
+      { op: 'text', text: question },
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      capture,
+      { op: 'files', gesture: 'drop' },
+      wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
+      { op: 'files', gesture: 'remove_sources' },
+      capture,
+      { op: 'paste_sample' },
+      wait({ draft_files: 3, preparing_files: false, editor: true }),
+      capture,
+      { op: 'key', key: 'enter' },
+      wait({ status: 'completed', reply: true, turns: 1, draft_files: 0 }),
+      { op: 'sleep', ms: 470 },
+      capture,
+      click(890, 127),
+      wait({ attachment_open: true, attachment_content: 'image' }),
+      capture,
+      { op: 'key', key: 'escape' },
+      wait({ attachment_open: false }),
+      click(716, 185),
+      wait({ attachment_open: true, attachment_content: 'text' }),
+      capture,
+      { op: 'key', key: 'escape' },
+      wait({ attachment_open: false }),
+      click(1226, 18),
+      wait({ menu: 'detail', details_ready: true, details_files: 3 }),
+      capture
+    ]
+  },
   'live-card': {
     reply: 'Local chart\n\n[Report](report.html)',
     html: `<!doctype html><html><meta charset="utf-8">
@@ -149,6 +197,15 @@ export function checkDelivery(name, trace) {
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
+    if (name === 'attachments') {
+      const [, note, chart, image, paste] = starts[0].input
+      assert.equal(starts[0].input.length, 5, 'unexpected or duplicated attachment')
+      assert.match(note.text, /"Notes\.txt"/)
+      assert.match(chart.text, /"Chart\.png"/)
+      assert.equal(image.type, 'image')
+      assert.match(image.url, /^data:image\/png;base64,/)
+      assert.match(paste.text, /"pasted-text\.txt"/)
+    }
     if (hasSide) {
       const request = starts[1].input.at(-1).text
       const expected = name === 'side-stop' ? 'Check side only' : 'Temporary question after undo'

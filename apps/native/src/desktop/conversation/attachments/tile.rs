@@ -137,7 +137,7 @@ impl Desktop {
             .bg(p.code);
         let tab = &self.tabs[&key];
         if !self.online
-            || self.closing
+            || self.closing()
             || self.covered()
             || !self.visible_conversation(key)
             || self.attachment_open()

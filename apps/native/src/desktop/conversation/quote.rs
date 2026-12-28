@@ -107,7 +107,7 @@ impl Desktop {
                 move |this, w, cx| {
                     if this.covered()
                         || !this.active_conversation(key)
-                        || this.closing
+                        || this.closing()
                         || !this.online
                     {
                         return;

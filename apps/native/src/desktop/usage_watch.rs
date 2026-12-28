@@ -121,7 +121,7 @@ impl State {
 impl Desktop {
     pub(super) fn sync_usage_watch(&self, cx: &Cx) {
         self.usage_watch.update(
-            self.online && !self.closing,
+            self.online && !self.closing(),
             self.popover.as_ref(),
             self.settings && self.preferences.read(cx).showing_limits(),
         );

@@ -88,7 +88,7 @@ impl Desktop {
     fn passage_ready(&self, key: TabId) -> bool {
         self.active_conversation(key)
             && self.online
-            && !self.closing
+            && !self.closing()
             && !self.covered()
             && self.popover.is_none()
             && self.checkout.is_none()

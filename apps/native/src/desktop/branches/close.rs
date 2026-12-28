@@ -52,7 +52,7 @@ impl Desktop {
     }
 
     pub(super) fn ask_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if !self.active_conversation(key) || self.covered() || !self.online || self.closing {
+        if !self.active_conversation(key) || self.covered() || !self.online || self.closing() {
             return;
         }
         let Some(row) = self.summary(key) else { return };

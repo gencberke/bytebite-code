@@ -175,7 +175,7 @@ pub struct Desktop {
     preparing: Option<(TabId, Draft, String)>,
     online: bool,
     usage_watch: usage_watch::State,
-    closing: bool,
+    close_phase: lifetime::Phase,
     start_pending: bool,
     notice: Option<String>,
     palette: Palette,
@@ -281,7 +281,7 @@ impl Desktop {
                         this.notifications.clear();
                         cx.activate(true);
                         window.activate_window();
-                        if this.closing || this.onboarding() {
+                        if this.closing() || this.onboarding() {
                             return;
                         }
                         if this.settings && !this.preferences.read(cx).can_close() {
@@ -430,7 +430,7 @@ impl Desktop {
             checkout: None,
             preparing: None,
             online: true,
-            closing: false,
+            close_phase: Default::default(),
             start_pending: true,
             notice: None,
             palette,
@@ -675,6 +675,7 @@ impl Desktop {
 
         self.notifications.connected(&model);
         self.model = model;
+        self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
         self.notice = None;
         self.online = true;
@@ -713,6 +714,7 @@ impl Desktop {
             self.responses.observe(&event);
             use EngineUpdate::*;
             match &event.update {
+                CheckoutSwitched { .. } => self.before_checkout(cx),
                 BackgroundTaskChanged { session_id, task } => {
                     if let Some(details) = &mut self.details {
                         details.task_changed(session_id, task, event.sequence);
@@ -1063,7 +1065,7 @@ impl Desktop {
             return false;
         }
         let token = command.id().to_owned();
-        if !self.online || self.closing || !self.dispatch.send(command) {
+        if !self.online || self.closing() || !self.dispatch.send(command) {
             self.configuration.rejected(&token);
             self.notice = Some("The engine is busy or disconnected. Nothing was sent.".into());
             cx.notify();

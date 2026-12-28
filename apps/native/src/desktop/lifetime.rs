@@ -1,9 +1,48 @@
 //! Make the first interactive frame and the final admission check explicit.
 use super::*;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Phase {
+    #[default]
+    Open,
+    Confirming,
+    Finishing,
+}
+
 impl Desktop {
+    pub(super) fn closing(&self) -> bool {
+        self.close_phase != Phase::Open
+    }
+
+    fn set_close_phase(&mut self, phase: Phase, cx: &mut Cx) {
+        self.close_phase = phase;
+        self.sync_usage_watch(cx);
+        cx.notify();
+    }
+
+    // Recheck just before the irreversible admission lock as well as before
+    // asking. A pending account operation can deliver a one-time code while
+    // waiting for a panel receipt, even with all editors off screen.
+    fn can_finish_close(&mut self, cx: &mut Cx) -> bool {
+        !self.switching_peer
+            && self
+                .layout
+                .keys()
+                .into_iter()
+                .all(|key| self.allow_queue_close(key, cx))
+            && self.peer.as_ref().is_none_or(|v| v.read(cx).can_close())
+            && self
+                .checkout
+                .as_ref()
+                .is_none_or(|v| v.read(cx).can_close())
+            && self.preferences.read(cx).can_close()
+    }
+
     pub(super) fn start_when_visible(&mut self, window: &mut Window, cx: &mut Cx) {
-        if !self.start_pending || !window.is_visible() || self.closing || self.storage_unavailable()
+        if !self.start_pending
+            || !window.is_visible()
+            || self.closing()
+            || self.storage_unavailable()
         {
             return;
         }
@@ -11,7 +50,7 @@ impl Desktop {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |s, cx| {
-                if window.is_visible() && !s.closing && !s.storage_unavailable() {
+                if window.is_visible() && !s.closing() && !s.storage_unavailable() {
                     s.host.window_ready();
                 } else {
                     s.start_pending = true;
@@ -65,25 +104,7 @@ impl Desktop {
     }
 
     pub(crate) fn request_close(&mut self, quit: bool, window: &mut Window, cx: &mut Cx) {
-        if self.closing || self.switching_peer {
-            return;
-        }
-        for k in self.layout.keys() {
-            if !self.allow_queue_close(k, cx) {
-                return;
-            }
-        }
-        if self.peer.as_ref().is_some_and(|v| !v.read(cx).can_close()) {
-            return;
-        }
-        if self
-            .checkout
-            .as_ref()
-            .is_some_and(|v| !v.read(cx).can_close())
-        {
-            return;
-        }
-        if (self.settings || self.onboarding()) && !self.preferences.read(cx).can_close() {
+        if self.closing() || !self.can_finish_close(cx) {
             return;
         }
         if cfg!(target_os = "macos")
@@ -137,8 +158,7 @@ impl Desktop {
                 "Stop, discard and quit",
             ),
         };
-        self.closing = true;
-        self.sync_usage_watch(cx);
+        self.set_close_phase(Phase::Confirming, cx);
         let answer = window.prompt(
             PromptLevel::Warning,
             title,
@@ -149,9 +169,8 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let stop = answer.await == Ok(1);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.closing = false;
-                this.sync_usage_watch(cx);
-                if stop && this.peer.as_ref().is_none_or(|p| p.read(cx).can_close()) {
+                this.set_close_phase(Phase::Open, cx);
+                if stop && this.can_finish_close(cx) {
                     if !unsaved && this.has_remote_work(cx) {
                         this.confirm_quit(raced, window, cx);
                     } else {
@@ -165,15 +184,16 @@ impl Desktop {
     }
 
     fn quit(&mut self, stop_work: bool, discard_remote: bool, window: &mut Window, cx: &mut Cx) {
-        if self.closing {
+        if self.closing() {
             return;
         }
         if !self.flush_drafts() {
             cx.notify();
             return;
         }
-        self.closing = true;
-        self.sync_usage_watch(cx);
+        let previous = window.focused(cx);
+        self.set_close_phase(Phase::Finishing, cx);
+        self.focus.focus(window, cx);
         self.pages.clear();
         let host = self.host.clone();
         self.save_panels(cx);
@@ -193,16 +213,20 @@ impl Desktop {
                     .tabs
                     .values()
                     .any(|t| t.sending.is_some() || t.intake.busy());
-                if !this.flush_changed_drafts() {
-                    this.closing = false;
-                    this.sync_usage_watch(cx);
-                    cx.notify();
+                if !this.can_finish_close(cx) || !this.flush_changed_drafts() {
+                    this.set_close_phase(Phase::Open, cx);
+                    if let Some(focus) = previous {
+                        focus.focus(w, cx);
+                    }
+
                     return false;
                 }
                 let new_remote = !discard_remote && this.has_remote_work(cx);
                 if new_remote || (!stop_work && (local_pending || !host.reserve_idle_quit())) {
-                    this.closing = false;
-                    this.sync_usage_watch(cx);
+                    this.set_close_phase(Phase::Open, cx);
+                    if let Some(focus) = previous {
+                        focus.focus(w, cx);
+                    }
                     this.confirm_quit(!new_remote, w, cx);
                     cx.notify();
                     return false;

@@ -97,7 +97,7 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
 impl Desktop {
     fn local_attachment_session(&self, key: TabId, session: &str) -> bool {
         self.online
-            && !self.closing
+            && !self.closing()
             && !self.covered()
             && self.visible_conversation(key)
             && self
@@ -286,6 +286,18 @@ impl Desktop {
 
     pub(in crate::desktop) fn attachment_open(&self) -> bool {
         self.viewing().is_some()
+    }
+
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn attachment_content(&self, cx: &App) -> Option<&'static str> {
+        let (_, v) = self.viewing()?;
+        Some(match &v.sample.read(cx).content {
+            Content::Loading => "loading",
+            Content::Picture(..) => "image",
+            Content::Text(_) => "text",
+            Content::Empty => "empty",
+            Content::Failed => "failed",
+        })
     }
 
     fn current_attachment(&self, key: TabId, view: &Viewer) -> bool {

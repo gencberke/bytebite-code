@@ -210,7 +210,7 @@ impl Cards {
 impl Desktop {
     pub(super) fn pages_covered(&self, window: &mut Window, cx: &mut Cx) -> bool {
         !window.is_visible()
-            || self.closing
+            || self.closing()
             || self.covered()
             || self.attachment_open()
             || self.popover.is_some()

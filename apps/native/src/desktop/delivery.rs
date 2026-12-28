@@ -206,7 +206,7 @@ impl Desktop {
 
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
         if !self.online
-            || self.closing
+            || self.closing()
             || self.pages.is_expanded()
             || self.attachment_open()
             || self.covered()

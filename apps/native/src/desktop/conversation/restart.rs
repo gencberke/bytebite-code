@@ -206,7 +206,7 @@ impl Desktop {
     }
 
     fn recovery_enabled(&self, key: Option<TabId>, target: &Target, choice: Choice) -> bool {
-        if !self.online || self.closing || self.restarts.busy(target) {
+        if !self.online || self.closing() || self.restarts.busy(target) {
             return false;
         }
         if choice == Choice::Cancel {
@@ -381,7 +381,7 @@ impl Desktop {
         self.restarts
             .pending
             .retain(|_, target| target.current(&self.model));
-        if self.closing || !self.online || self.model.snapshot.restart_continuations.is_empty() {
+        if self.closing() || !self.online || self.model.snapshot.restart_continuations.is_empty() {
             return None;
         }
         let p = self.palette;

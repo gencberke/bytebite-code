@@ -55,7 +55,7 @@ impl Desktop {
                     move |this, _, cx| {
                         if this.covered()
                             || !this.online
-                            || this.closing
+                            || this.closing()
                             || !this.visible_tabs().any(|k| k == key)
                         {
                             return;

@@ -37,7 +37,7 @@ impl Desktop {
         let tab = self.tabs.get(&key)?;
         let summary = self.summary(key)?;
         if !self.online
-            || self.closing
+            || self.closing()
             || summary.side_chat_expires_at_ms.is_some()
             || summary.continuation_unavailable_reason.is_some()
             || tab.pending_branch.is_some()

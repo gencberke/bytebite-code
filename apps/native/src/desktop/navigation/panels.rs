@@ -181,7 +181,7 @@ impl Desktop {
                 return;
             };
             let _ = this.update(cx, |this, cx| {
-                if this.panel_store.connection != connection || this.closing || !this.online {
+                if this.panel_store.connection != connection || this.closing() || !this.online {
                     return;
                 }
                 this.panel_store.archived.extend(archived);
@@ -283,7 +283,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.peer.is_some() || !self.online || self.closing {
+        if self.peer.is_some() || !self.online || self.closing() {
             return;
         }
         let valid = self.visible_tabs().any(|key| {

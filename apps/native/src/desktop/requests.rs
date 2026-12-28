@@ -106,7 +106,7 @@ impl Desktop {
         let tab = self.tabs.get(&key)?;
         let control = tab.control()?;
         (self.online
-            && !self.closing
+            && !self.closing()
             && tab.archive.is_none()
             && tab.opening.is_none()
             && self.visible_conversation(key)

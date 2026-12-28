@@ -172,7 +172,7 @@ impl Desktop {
     }
 
     fn launch(&mut self, key: TabId, command: Command, cx: &mut Cx) {
-        if !self.online || self.closing || self.active != key || self.covered() {
+        if !self.online || self.closing() || self.active != key || self.covered() {
             return;
         }
         match self.branches.reserve(command, &self.configuration) {
@@ -321,7 +321,7 @@ impl Desktop {
             }
             let open = op.origin == Some(self.active)
                 && !self.covered()
-                && !self.closing
+                && !self.closing()
                 && self.popover.is_none()
                 && row.side_chat_expires_at_ms.is_none()
                 && self

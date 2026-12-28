@@ -176,6 +176,11 @@ impl Desktop {
             .is_some_and(|s| s.changes.is_some() && s.tasks.ready && !s.files.busy)
     }
 
+    #[cfg(feature = "driver")]
+    pub(super) fn details_files(&self) -> Option<usize> {
+        self.valid_details().map(|s| s.files.entries.len())
+    }
+
     fn valid_details(&self) -> Option<&State> {
         self.details
             .as_ref()

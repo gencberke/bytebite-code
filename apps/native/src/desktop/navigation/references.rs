@@ -39,7 +39,7 @@ fn remove(text: &str, index: usize, expected: &str) -> Option<String> {
 
 impl Desktop {
     fn edit_reference(&mut self, key: TabId, id: &str, remove_at: Option<usize>, cx: &mut Cx) {
-        if self.covered() || self.closing || !self.visible_tabs().any(|k| k == key) {
+        if self.covered() || self.closing() || !self.visible_tabs().any(|k| k == key) {
             return;
         }
         let Some(tab) = self.tabs.get(&key) else {

@@ -373,7 +373,7 @@ impl Desktop {
             tools = tools.child(stop);
         } else {
             let ready = self.online
-                && !self.closing
+                && !self.closing()
                 && blocked.is_none()
                 && has_message
                 && tab.sending.is_none()

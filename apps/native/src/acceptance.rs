@@ -6,6 +6,9 @@
 #[path = "acceptance/x11.rs"]
 mod x11;
 
+#[path = "acceptance/files.rs"]
+mod files;
+
 use super::{Desktop, ItemKind, TabId};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
@@ -68,6 +71,10 @@ enum Step {
         #[serde(default)]
         submit: bool,
     },
+    Files {
+        gesture: files::Gesture,
+    },
+    PasteSample,
     ClickStop,
     Click {
         x: u16,
@@ -226,6 +233,7 @@ impl Plan {
                 .context("no native window")?;
             Ok(())
         })??;
+        let mut files = files::Samples::default();
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
             let deadline =
@@ -247,6 +255,8 @@ impl Plan {
                         | Step::Scroll { .. }
                         | Step::Text { .. }
                         | Step::Input { .. }
+                        | Step::Files { .. }
+                        | Step::PasteSample
                         | Step::Key { .. }
                 )
             {
@@ -495,6 +505,18 @@ impl Plan {
                         Ok(())
                     })??;
                 }
+                Step::Files { gesture } => {
+                    cx.update(|w, cx| files.perform(gesture, &self.directory, w, cx))??
+                }
+                Step::PasteSample => cx.update(|w, cx| -> Result<()> {
+                    require_editor(desktop, w, cx)?;
+                    let sample =
+                        gpui::ClipboardItem::new_string("Local acceptance sample.\n".repeat(4800));
+                    let handled = desktop
+                        .update(cx, |d, cx| d.paste_attachments(d.active, &sample, w, cx))?;
+                    ensure!(handled, "large paste was not handled");
+                    Ok(())
+                })??,
                 Step::Key { key } => cx.update(|w, cx| -> Result<()> {
                     let name = match key {
                         Key::Enter => {
@@ -608,6 +630,21 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
             super::Popover::Checkout=>"checkout",super::Popover::Environment=>"environment",
         }),
     });
+    if let Some(values) = state.as_object_mut() {
+        values.extend([
+            (
+                "draft_files".into(),
+                json!(tab.map(|t| t.draft.attachment_ids.len())),
+            ),
+            (
+                "preparing_files".into(),
+                json!(tab.is_some_and(|t| t.intake.busy())),
+            ),
+            ("file_drag".into(), json!(d.file_drag_over(d.active))),
+            ("details_files".into(), json!(d.details_files())),
+            ("attachment_content".into(), json!(d.attachment_content(cx))),
+        ]);
+    }
     let panel = d.inspector.read(cx).driver_state();
     let details = json!({
         "side_editor":d.driver_side_editor(w,cx),

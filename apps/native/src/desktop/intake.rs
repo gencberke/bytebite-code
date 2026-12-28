@@ -40,7 +40,10 @@ pub(super) struct Intent {
     draft: Draft,
     alternate: bool,
     mode: Mode,
-    turn: Option<String>,
+    turn: Option<(String, TurnStatus)>,
+    last_started: Option<f64>,
+    generation: u64,
+    workspace: Option<String>,
     selection: Option<ModelSelection>,
     modes: Option<WorkModes>,
     provider: Option<String>,
@@ -57,12 +60,15 @@ struct Target {
 
 // Keep a refused gesture refused until that drag exits, even if a dialog
 // closes or a different session becomes visible before the drop.
-pub(super) struct Drag(Option<Target>);
+pub(super) struct Drag {
+    target: Option<Target>,
+    paths: Vec<PathBuf>,
+}
 
 impl Desktop {
     fn intake_target(&self, key: TabId, w: &mut Window, cx: &mut App) -> Option<Target> {
         let tab = self.tabs.get(&key)?;
-        if self.closing
+        if self.closing()
             || self.covered()
             || self.popover.is_some()
             || self.pages.is_expanded()
@@ -89,10 +95,22 @@ impl Desktop {
         })
     }
 
-    pub(super) fn begin_file_drag(&mut self, w: &mut Window, cx: &mut Cx) {
+    pub(super) fn begin_file_drag(
+        &mut self,
+        files: &DragMoveEvent<ExternalPaths>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        // Peer views own their own grant-bound gesture.
+        if self.peer.is_some() {
+            return;
+        }
         if self.file_drag.is_none() {
             let target = self.intake_target(self.active, w, cx);
-            self.file_drag = Some(Drag(target));
+            self.file_drag = Some(Drag {
+                target,
+                paths: files.drag(cx).paths().iter().take(101).cloned().collect(),
+            });
             cx.notify();
         } else {
             self.sync_file_drag(w, cx);
@@ -102,44 +120,77 @@ impl Desktop {
     pub(super) fn sync_file_drag(&mut self, w: &mut Window, cx: &mut Cx) {
         if !cx.has_active_drag() {
             self.file_drag = None;
-        } else if let Some(Drag(Some(previous))) = self.file_drag.as_ref()
+        } else if let Some(Drag {
+            target: Some(previous),
+            ..
+        }) = self.file_drag.as_ref()
             && self.intake_target(self.active, w, cx).as_ref() != Some(previous)
         {
-            self.file_drag = Some(Drag(None));
-            cx.notify();
-        }
-    }
-
-    pub(super) fn cancel_file_drag(&mut self, cx: &mut Cx) {
-        if self.file_drag.take().is_some() {
+            self.file_drag = Some(Drag {
+                target: None,
+                paths: Vec::new(),
+            });
             cx.notify();
         }
     }
 
     pub(super) fn file_drag_over(&self, key: TabId) -> bool {
-        matches!(&self.file_drag,Some(Drag(Some(target))) if target.key==key)
+        matches!(&self.file_drag,Some(Drag{target:Some(target),..}) if target.key==key)
     }
 
-    pub(super) fn drop_files(&mut self, files: &ExternalPaths, w: &mut Window, cx: &mut Cx) {
-        let Some(Drag(Some(target))) = self.file_drag.take() else {
-            return;
-        };
-        if self.intake_target(self.active, w, cx).as_ref() == Some(&target) {
-            self.prepare_files(
-                target,
-                files
-                    .paths()
-                    .iter()
-                    .take(101)
-                    .cloned()
-                    .map(Source::File)
-                    .collect(),
-                w,
-                cx,
-            );
-        }
-        cx.stop_propagation();
-        cx.notify();
+    // GPUI converts FileDrop::Submit to left mouse-up without switching out
+    // of keyboard modality. Its hover-based on_drop can therefore skip a
+    // drop immediately after typing. Listen for that release in capture,
+    // restricted to a real ExternalPaths gesture inside this window.
+    pub(super) fn file_drop_listener(&self, cx: &Cx) -> impl IntoElement + use<> {
+        let weak = cx.weak_entity();
+        canvas(
+            |_, _, _| (),
+            move |_, _, w, _| {
+                let cancel = weak.clone();
+                w.on_mouse_event(move |e: &FileDropEvent, phase, _, cx| {
+                    if phase == DispatchPhase::Capture
+                        && matches!(e, FileDropEvent::Exited | FileDropEvent::Ended)
+                    {
+                        let _ = cancel.update(cx, |s, cx| {
+                            if s.file_drag.take().is_some() {
+                                cx.notify();
+                            }
+                        });
+                    }
+                });
+                w.on_mouse_event(move |e: &MouseUpEvent, phase, w, cx| {
+                    if phase != DispatchPhase::Capture
+                        || e.button != MouseButton::Left
+                        || !cx.has_active_drag()
+                    {
+                        return;
+                    }
+                    let _ = weak.update(cx, |s, cx| {
+                        let Some(drag) = s.file_drag.take() else {
+                            return;
+                        };
+                        cx.stop_active_drag(w);
+                        cx.stop_propagation();
+                        cx.notify();
+                        if let Some(target) = drag.target
+                            && Bounds::new(Point::default(), w.viewport_size())
+                                .contains(&e.position)
+                            && s.intake_target(s.active, w, cx).as_ref() == Some(&target)
+                        {
+                            s.prepare_files(
+                                target,
+                                drag.paths.into_iter().map(Source::File).collect(),
+                                w,
+                                cx,
+                            );
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .size_full()
     }
 
     pub(super) fn pick_attachments(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
@@ -200,6 +251,7 @@ impl Desktop {
             cx.notify();
             return;
         }
+        tab.fault = None;
         tab.intake = Intake::Preparing(None);
         let engine = self.host.engine.clone();
         let session = target.session.clone();
@@ -241,7 +293,21 @@ impl Desktop {
             alternate,
             mode: self.mode(key, alternate),
             draft: tab.draft.clone(),
-            turn: tab.active_turn().map(|turn| turn.id.clone()),
+            // A second client may have completed a whole Turn while bytes
+            // were being decoded. Both endpoints can be idle in that case.
+            turn: tab
+                .control()
+                .and_then(|c| c.latest_turn.as_ref())
+                .map(|t| (t.id.clone(), t.status.clone())),
+            last_started: self.summary(key).and_then(|s| s.latest_turn_started_at_ms),
+            generation: tab.generation,
+            workspace: self.summary(key).map(|s| s.workspace.clone()).or_else(|| {
+                self.model.snapshot.draft.as_ref().map(|d| {
+                    d.launch_workspace
+                        .clone()
+                        .unwrap_or_else(|| d.workspace.clone())
+                })
+            }),
             selection: self.selection(key).cloned(),
             modes: self.work_modes(key),
             provider: self
@@ -267,6 +333,22 @@ impl Desktop {
         let intended = self.file_intent(key, alternate);
         self.tabs.get_mut(&key).unwrap().intake = Intake::Preparing(Some(Box::new(intended)));
         cx.notify();
+    }
+
+    // Existing sessions can change the checkout in place without changing
+    // their id or workspace string. Another tab may address that same checkout
+    // through an alias. Never carry a queued Enter across an explicit switch.
+    pub(super) fn before_checkout(&mut self, cx: &mut Cx) {
+        for tab in self.tabs.values_mut() {
+            if let Intake::Preparing(waiting) = &mut tab.intake
+                && waiting.take().is_some()
+            {
+                tab.fault = Some(
+                    "Send canceled. Review the branch and attachments before sending again.".into(),
+                );
+                cx.notify();
+            }
+        }
     }
 
     pub(super) fn cancel_file_send(&mut self, key: TabId, cx: &mut Cx) {
@@ -321,7 +403,9 @@ impl Desktop {
             tab.file_names.insert(file.id.clone(), file.name);
             tab.draft.attachment_ids.push(file.id);
         }
-        tab.fault = (!errors.is_empty()).then(|| errors.join("\n"));
+        if !errors.is_empty() {
+            tab.fault = Some(errors.join("\n"));
+        }
         if !self.persist(key) {
             return;
         }

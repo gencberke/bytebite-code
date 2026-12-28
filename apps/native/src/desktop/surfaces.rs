@@ -6,7 +6,7 @@ pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsave
 
 impl Desktop {
     pub(super) fn leave_peer(&mut self, cx: &mut Cx) -> bool {
-        if self.closing || self.switching_peer {
+        if self.closing() || self.switching_peer {
             return false;
         }
         if let Some(peer) = &self.peer {
@@ -88,7 +88,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.closing
+        if self.closing()
             || self.switching_peer
             || self.peer.is_some()
             || !self.dismiss(cx)
@@ -112,7 +112,7 @@ impl Desktop {
                 let discard = answer.await == Ok(1);
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.switching_peer = false;
-                    if discard && !this.closing && this.preferences.read(cx).can_close() {
+                    if discard && !this.closing() && this.preferences.read(cx).can_close() {
                         this.remote_drafts = Retained::default();
                         this.enter_peer(peer, label, Retained::default(), window, cx);
                     }
@@ -323,6 +323,7 @@ impl Desktop {
         } else {
             None
         };
+        self.before_checkout(cx);
         let editor = cx.new(|cx| {
             Checkout::new(
                 self.host.engine.clone(),
