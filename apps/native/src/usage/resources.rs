@@ -16,7 +16,7 @@ pub(crate) struct ResourceView {
     pub runtimes: Vec<ResourceRuntimeRow>,
     pub unread_processes: Option<u32>,
     pub read_error: Option<String>,
-    pub window_excluded: bool,
+    pub separate_previews_excluded: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -84,7 +84,9 @@ pub(crate) fn view(sample: &ResourceUsageSample) -> ResourceView {
             ResourceCoverage::Complete => None,
         },
         read_error: sample.error.clone(),
-        window_excluded: !sample.window_counted,
+        // In process-only mode the runtime samples the host PID alongside
+        // the providers. The native window shares that PID with the engine.
+        separate_previews_excluded: !sample.window_counted,
     }
 }
 
@@ -126,8 +128,7 @@ pub(crate) fn label(view: Option<&ResourceView>) -> String {
     }
 }
 
-/// The quiet lines under the rows: the first sample, a partial read and the
-/// window's own processes left out of the total.
+/// Sampling status and coverage under the process rows.
 pub(crate) fn notes(view: &ResourceView) -> Vec<String> {
     if view.read_error.is_some() {
         return Vec::new();
@@ -146,8 +147,8 @@ pub(crate) fn notes(view: &ResourceView) -> Vec<String> {
             "{processes} could not be read, so these figures may be low."
         ));
     }
-    if view.window_excluded {
-        notes.push("This window's own processes are not counted.".to_owned());
+    if view.separate_previews_excluded {
+        notes.push("The desktop is included. Separate preview processes are excluded.".to_owned());
     }
     notes
 }
