@@ -242,6 +242,7 @@ pub struct Desktop {
     sidebar_rows: Vec<sidebar::Row>,
     sidebar_clock: Option<(i64, Task<()>)>,
     sidebar_list: ListState,
+    session_rows: Entity<sidebar::SessionRows>,
     #[cfg(feature = "driver")]
     render_count: u64,
     details: Option<details::State>,
@@ -286,7 +287,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Self {
-        let style = appearance::Style::new(cx);
+        let mut style = appearance::Style::new(cx);
         let palette = Palette::from_settings(&model.settings, dark(window));
         Theme::change(
             if palette.dark {
@@ -297,6 +298,9 @@ impl Desktop {
             Some(window),
             cx,
         );
+        // Inputs read their caret policy at construction. Their theme observers
+        // activate after this update, too late to see the initial theme change.
+        style.sync(&model, palette, window, cx);
         let (notifications, clicks) = bytebite_code_native::notifications::Notifications::new(
             window.is_window_active() && window.is_visible(),
         );
@@ -497,6 +501,7 @@ impl Desktop {
             sidebar_clock: None,
             sidebar_state: Default::default(),
             sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
+            session_rows: sidebar::SessionRows::new(cx),
             #[cfg(feature = "driver")]
             render_count: 0,
             details: None,

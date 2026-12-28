@@ -7,6 +7,52 @@ mod projects;
 mod sessions;
 use super::*;
 
+/// The list has a fixed viewport. Reuse its layout and paint between scene
+/// ticks, while keeping selection, engine changes and clocks on the desktop.
+pub(super) struct SessionRows {
+    desktop: WeakEntity<Desktop>,
+    _updates: Subscription,
+    #[cfg(feature = "driver")]
+    pub(super) renders: u64,
+}
+
+impl SessionRows {
+    pub(super) fn new(cx: &mut Cx) -> Entity<Self> {
+        let desktop = cx.entity();
+        cx.new(|cx| Self {
+            desktop: desktop.downgrade(),
+            _updates: cx.observe(&desktop, |_, _, cx| cx.notify()),
+            #[cfg(feature = "driver")]
+            renders: 0,
+        })
+    }
+}
+
+impl Render for SessionRows {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "driver")]
+        {
+            self.renders += 1;
+        }
+        let desktop = self.desktop.clone();
+        let Ok(state) = desktop.read_with(cx, |view, _| {
+            // A reused frame must retain the next deadline of its visible rows.
+            view.sidebar_state.row_refresh.set(i64::MAX);
+            view.sidebar_list.clone()
+        }) else {
+            return div().into_any_element();
+        };
+        list(state, move |index, window, cx| {
+            let touch = window.last_input_was_touch();
+            desktop
+                .update(cx, |view, cx| view.sidebar_row(index, touch, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        })
+        .size_full()
+        .into_any_element()
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub(super) undo: archive_undo::Undo,
@@ -978,15 +1024,10 @@ impl Desktop {
                 .size(px(24.)),
             )
         };
-        let weak = cx.weak_entity();
-        let sessions = list(self.sidebar_list.clone(), move |index, window, cx| {
-            let touch = window.last_input_was_touch();
-            weak.update(cx, |this, cx| this.sidebar_row(index, touch, cx))
-                .unwrap_or_else(|_| div().into_any_element())
-        })
-        .min_h_0()
-        .flex_1()
-        .w_full();
+        let sessions = self
+            .session_rows
+            .clone()
+            .cached(StyleRefinement::default().size_full());
         let mut footer = row()
             .flex_shrink_0()
             .h(px(36.))

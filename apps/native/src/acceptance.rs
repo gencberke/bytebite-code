@@ -1264,7 +1264,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
         "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.settings,cx.reduce_motion()),
-        "renders":d.render_count, "scene":d.scene.read(cx).measurements(), "activity":d.activity,
+        "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
+        "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
         "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),

@@ -33,6 +33,9 @@ assert.ok(name !== 'mac-quit' || process.platform === 'darwin', 'mac-quit needs 
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const remote = name === 'remote'
+if (name === 'idle-composer') {
+  assert.ok(!values.background && !values.occluded, 'The idle composer requires a focused window')
+}
 if (
   values.background &&
   (journey.html ||

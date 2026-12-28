@@ -524,6 +524,20 @@ export const journeys = {
       capture
     ]
   },
+  'idle-composer': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      wait({ editor: true, visible: true, active_window: true }),
+      // Keep the first input focused past the five-second caret timeout.
+      { op: 'sleep', ms: 7000 },
+      { op: 'mark', name: 'idle-start' },
+      { op: 'sleep', ms: 5000 },
+      { op: 'mark', name: 'idle-end' },
+      { op: 'text', text: 'Still editing' },
+      { op: 'check_draft', text: 'Still editing' }
+    ]
+  },
   'activity-idle': {
     reply: 'Completed',
     steps: [
@@ -1910,6 +1924,20 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(image.type, 'image')
       assert.match(image.url, /^data:image\/png;base64,/)
       if (name === 'attachments') assert.match(paste.text, /"pasted-text\.txt"/)
+    }
+    if (name === 'idle-composer') {
+      const [start, end] = events.filter((e) => e.op === 'mark')
+      for (const { state } of [start, end]) {
+        assert.ok(state.editor && state.visible && state.active_window, 'idle editor lost focus')
+        assert.equal(state.scene.moving, false)
+        assert.equal(state.status, 'completed')
+      }
+      assert.ok(end.at - start.at >= 4900, 'idle sample was cut short')
+      // Allow incidental window updates, but reject a continuing blink loop.
+      const renders = end.state.renders - start.state.renders
+      assert.ok(renders <= 2, `focused idle composer repainted the desktop ${renders} times`)
+      assert.equal(interrupts.length, 0)
+      assert.equal(params('turn/steer').length, 0)
     }
     if (name === 'activity-idle') {
       const frames = events.filter((e) => e.capture)

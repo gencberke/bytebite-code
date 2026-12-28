@@ -782,10 +782,16 @@ impl Desktop {
             cx,
         );
         let refresh = std::cell::Cell::new(i64::MAX);
-        self.sidebar_state.row_refresh.set(i64::MAX);
+        if sidebar <= 0. {
+            self.sidebar_state.row_refresh.set(i64::MAX);
+        }
         if sidebar > 0. && self.activity {
             if self.sidebar_state.refresh <= chrono::Utc::now().timestamp_millis() {
                 self.rebuild_sidebar();
+                // A scene tick may reach the grouping deadline before the
+                // clock notifies the desktop. Refresh those rows as well.
+                let rows = self.session_rows.entity_id();
+                cx.defer(move |cx| cx.notify(rows));
             }
             refresh.set(self.sidebar_state.refresh);
         }
