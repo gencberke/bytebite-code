@@ -366,7 +366,9 @@ impl Engine {
         self.prepare_message_attachment(draft_session_id, name, bytes)
     }
 
-    pub(super) fn prepare_message_attachment(
+    /// Prepare owned clipboard bytes in-process without a base64 round trip.
+    /// The same size, content, name and draft ownership rules apply to every source.
+    pub fn prepare_message_attachment(
         &self,
         draft_session_id: Option<&str>,
         name: &str,

@@ -829,7 +829,9 @@ fn accepts_general_files_large_text_and_downscales_oversized_images() {
     image::DynamicImage::new_rgb8(2400, 1200)
         .write_to(&mut wide, image::ImageFormat::Png)
         .unwrap();
-    let resized = attach(&engine, None, "retina.png", &wide.into_inner());
+    let resized = engine
+        .prepare_message_attachment(None, "retina.png", wide.into_inner())
+        .unwrap();
     assert_eq!(
         resized.kind,
         bytebite_code_contracts::MessageAttachmentKind::Image
