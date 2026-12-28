@@ -167,7 +167,6 @@ impl State {
             self.filters = restore(profile);
             self.loaded = true;
         }
-        let now = chrono::Utc::now().timestamp_millis();
         self.hidden = 0;
         self.empty = false;
         if active {
@@ -177,7 +176,7 @@ impl State {
             let (groups, hidden) = activity::merged(
                 self.computers.inputs(model),
                 activity::sidebar_grouping(&model.settings),
-                now,
+                chrono::Utc::now().timestamp_millis(),
                 &self.filters,
                 opened,
             );
@@ -185,35 +184,7 @@ impl State {
             self.empty = groups.is_empty() && !self.filters.is_empty();
             return groups;
         }
-        let snapshot = &model.snapshot;
-        let index: HashMap<_, _> = snapshot
-            .sessions
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id.as_str(), i))
-            .collect();
-        let background: HashSet<_> = snapshot.background_task_sessions.iter().flatten().collect();
-        activity::groups(snapshot, &model.settings, false, now)
-            .into_iter()
-            .map(|g| activity::Group {
-                id: g.id,
-                title: g.title,
-                project_id: g.project_id,
-                sessions: g
-                    .sessions
-                    .into_iter()
-                    .filter_map(|id| {
-                        let &i = index.get(id.as_str())?;
-                        Some(activity::ActivityRow {
-                            source: 0,
-                            index: i,
-                            session: &snapshot.sessions[i],
-                            background: background.contains(&id),
-                        })
-                    })
-                    .collect(),
-            })
-            .collect()
+        activity::project_rows(&model.snapshot)
     }
 }
 

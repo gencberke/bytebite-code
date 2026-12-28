@@ -116,11 +116,12 @@ fn kept(session: &SessionSummary, background: bool) -> bool {
 
 // Keep the selected session and waiting work visible even below the fold.
 // Paging counts only hidden rows. A page can therefore span more than 25 IDs.
-fn shelf(
+fn shelf<T>(
     rows: &mut Vec<Row>,
     key: String,
     shown: usize,
-    members: impl Iterator<Item = (Row, bool)>,
+    members: impl Iterator<Item = (T, bool)>,
+    render: impl Fn(T) -> Row,
 ) {
     let mut more = 0;
     let mut next = shown;
@@ -132,7 +133,7 @@ fn shelf(
         }
         if i < shown || keep {
             less |= i >= INITIAL && !keep;
-            rows.push(row);
+            rows.push(render(row));
         }
     }
     if shown != usize::MAX && (more > 0 || less) {
@@ -217,18 +218,15 @@ impl Desktop {
             let members = group.sessions.into_iter().map(|item| {
                 let keep = limited
                     && (selected == Some(&item.session.id) || kept(item.session, item.background));
-                (
-                    Row::Session {
-                        source: item.source,
-                        session: item.session.id.clone(),
-                        index: item.index,
-                        background: item.background,
-                        layout,
-                    },
-                    keep,
-                )
+                (item, keep)
             });
-            shelf(&mut rows, key, shown, members);
+            shelf(&mut rows, key, shown, members, |item| Row::Session {
+                source: item.source,
+                session: item.session.id.clone(),
+                index: item.index,
+                background: item.background,
+                layout,
+            });
         }
         if self.activity && rows.is_empty() && !self.sidebar_state.empty {
             rows.push(Row::Empty);
@@ -1109,19 +1107,16 @@ mod tests {
     fn a_page_reveals_twenty_five_hidden_sessions_without_losing_waiting_work() {
         let page = |shown| {
             let mut rows = vec![];
-            let members = (0..40).map(|index| {
-                (
-                    Row::Session {
-                        source: 0,
-                        session: index.to_string(),
-                        index,
-                        background: false,
-                        layout: "compact",
-                    },
-                    matches!(index, 6 | 20 | 38),
-                )
+            let members = (0..40).map(|index| (index, matches!(index, 6 | 20 | 38)));
+            shelf(&mut rows, "project".into(), shown, members, |index| {
+                Row::Session {
+                    source: 0,
+                    session: index.to_string(),
+                    index,
+                    background: false,
+                    layout: "compact",
+                }
             });
-            shelf(&mut rows, "project".into(), shown, members);
             rows
         };
         let first = page(INITIAL);

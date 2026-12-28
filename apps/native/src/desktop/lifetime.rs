@@ -31,8 +31,12 @@ impl Desktop {
     }
 
     fn refresh_sidebar_time(&mut self, cx: &mut Cx) {
-        if self.sidebar && !self.covered() && !self.sidebar_rows.is_empty() {
-            self.rebuild_sidebar();
+        if self.sidebar && self.peer.is_none() && !self.onboarding() {
+            // Time can reveal a previously excluded Activity row, even when
+            // no rows remain. Projects only need their age labels repainted.
+            if self.activity {
+                self.rebuild_sidebar();
+            }
             cx.notify();
         }
     }

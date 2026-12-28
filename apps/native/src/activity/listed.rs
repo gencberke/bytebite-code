@@ -14,22 +14,26 @@ pub(crate) fn listed_sessions(snapshot: &Snapshot) -> Vec<&SessionSummary> {
 pub(super) fn indexed_sessions(
     snapshot: &Snapshot,
 ) -> impl Iterator<Item = (usize, &SessionSummary)> {
-    let active: Vec<_> = snapshot
+    let active = snapshot
         .sessions
         .iter()
         .enumerate()
-        .filter(|(_, session)| session.archive.is_none() && !is_side_chat(session))
-        .collect();
-    let ids: HashSet<&str> = active
-        .iter()
-        .map(|(_, session)| session.id.as_str())
-        .collect();
-    active
-        .into_iter()
-        .filter(move |(_, session)| match &session.delegated_by {
-            Some(delegated) => !ids.contains(delegated.parent_session_id.as_str()),
-            None => true,
-        })
+        .filter(|(_, session)| session.archive.is_none() && !is_side_chat(session));
+    let candidates = active.clone();
+    let mut parents = None;
+    active.filter(move |(_, session)| {
+        let Some(delegated) = &session.delegated_by else {
+            return true;
+        };
+        // Only delegated children need a lookup. A parent may come later.
+        let ids = parents.get_or_insert_with(|| {
+            candidates
+                .clone()
+                .map(|(_, session)| session.id.as_str())
+                .collect::<HashSet<_>>()
+        });
+        !ids.contains(delegated.parent_session_id.as_str())
+    })
 }
 
 fn is_side_chat(session: &SessionSummary) -> bool {

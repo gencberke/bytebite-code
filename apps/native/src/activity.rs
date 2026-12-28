@@ -9,6 +9,7 @@ mod filters;
 mod listed;
 pub(crate) use listed::listed_sessions;
 mod projects;
+pub use projects::project_rows;
 mod settings;
 pub mod state;
 #[cfg(test)]
@@ -23,7 +24,7 @@ pub use settings::{ActivityGrouping, sidebar_grouping};
 pub use time::age;
 
 /// One sidebar group: a section in Activity or a Pinned, Project or Recents
-/// group in Projects. `sessions` holds Session IDs in display order.
+/// group in Projects. `sessions` holds IDs or borrowed rows in display order.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Group<T = String> {
     pub id: String,
@@ -45,7 +46,7 @@ pub fn groups(
     if activity {
         groups_with_filters(snapshot, settings, now_ms, &ActivityFilters::default())
     } else {
-        projects::groups(snapshot)
+        projects::groups(snapshot, |_, session| session.id.clone())
     }
 }
 

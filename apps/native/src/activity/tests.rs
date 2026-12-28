@@ -589,6 +589,41 @@ fn projects_view_groups_and_listed_session_filtering() {
 }
 
 #[test]
+fn project_rows_keep_snapshot_indices_when_another_project_is_added() {
+    fn rows(snap: &Snapshot) -> Vec<Vec<(usize, &str)>> {
+        project_rows(snap)
+            .into_iter()
+            .map(|group| {
+                group
+                    .sessions
+                    .into_iter()
+                    .map(|row| (row.index, row.session.id.as_str()))
+                    .collect()
+            })
+            .collect()
+    }
+
+    let mut child = session("child");
+    child.delegated_by = Some(DelegatedBy {
+        parent_session_id: "parent".into(),
+        task_id: "task".into(),
+    });
+    let mut other = session("other");
+    other.project_id = Some("tools".into());
+    let mut snap = snapshot(
+        vec![child, session("parent"), other, session("first")],
+        vec![project("app", 0, false)],
+    );
+
+    // The child is hidden and equal creation times put "first" before "parent".
+    let app = vec![(3, "first"), (1, "parent")];
+    assert_eq!(rows(&snap), vec![app.clone(), vec![]]);
+
+    snap.projects.push(project("tools", 1, true));
+    assert_eq!(rows(&snap), vec![vec![(2, "other")], app, vec![]]);
+}
+
+#[test]
 fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
     let now = local_ms(2026, 11, 29, 10, 0);
     let today_start = local_ms(2026, 11, 29, 0, 0);
