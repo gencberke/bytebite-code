@@ -17,6 +17,7 @@ mod time;
 
 use bytebite_code_contracts::{SettingsSnapshot, Snapshot};
 
+pub use activity_view::{ActivityRow, merged};
 pub use filters::ActivityFilters;
 pub use settings::{ActivityGrouping, sidebar_grouping};
 pub use time::age;
@@ -24,10 +25,10 @@ pub use time::age;
 /// One sidebar group: a section in Activity or a Pinned, Project or Recents
 /// group in Projects. `sessions` holds Session IDs in display order.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Group {
+pub struct Group<T = String> {
     pub id: String,
     pub title: String,
-    pub sessions: Vec<String>,
+    pub sessions: Vec<T>,
     pub project_id: Option<String>,
 }
 

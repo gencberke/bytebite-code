@@ -737,3 +737,77 @@ fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
     assert!(restored.read.is_empty());
     assert_eq!(restored.project, vec!["none"]);
 }
+
+#[test]
+fn merged_activity_keeps_duplicate_ids_distinct_and_sorts_across_computers() {
+    let mut local = session("same");
+    local.pending_requests = 1;
+    local.last_activity_at_ms = 10.;
+    let mut remote = local.clone();
+    remote.last_activity_at_ms = 20.;
+    let local = snapshot(vec![local], vec![]);
+    let mut remote = snapshot(vec![remote], vec![]);
+    remote.epoch = "second".into();
+    let inputs = [("local", &local), ("grant", &remote)];
+    let project = json!(["grant", "app"]).to_string();
+    let cases = [
+        (ActivityFilters::default(), vec![1, 0], 0),
+        (
+            ActivityFilters {
+                environment: vec!["grant".into()],
+                ..Default::default()
+            },
+            vec![1],
+            1,
+        ),
+        (
+            ActivityFilters {
+                environment: vec!["grant".into(), "local".into()],
+                project: vec![project],
+                ..Default::default()
+            },
+            vec![1],
+            1,
+        ),
+        (
+            ActivityFilters {
+                project: vec!["app".into()],
+                ..Default::default()
+            },
+            vec![0],
+            1,
+        ),
+        (
+            ActivityFilters {
+                environment: vec!["gone".into()],
+                ..Default::default()
+            },
+            vec![],
+            2,
+        ),
+    ];
+    for (filters, expected, attention) in cases {
+        let (groups, hidden) = merged(inputs, ActivityGrouping::default(), 100, &filters, None);
+        let rows: Vec<_> = groups
+            .iter()
+            .flat_map(|g| &g.sessions)
+            .map(|r| r.source)
+            .collect();
+        assert_eq!(rows, expected);
+        assert_eq!(hidden, attention);
+    }
+    let unread = ActivityFilters {
+        read: vec!["unread".into()],
+        ..Default::default()
+    };
+    let (groups, hidden) = merged(
+        inputs,
+        ActivityGrouping::default(),
+        100,
+        &unread,
+        Some(("local", "same")),
+    );
+    assert_eq!(hidden, 1);
+    assert_eq!(groups[0].sessions.len(), 1);
+    assert_eq!(groups[0].sessions[0].source, 0);
+}

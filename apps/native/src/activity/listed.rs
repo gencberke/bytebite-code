@@ -8,19 +8,28 @@ use bytebite_code_contracts::{SessionSummary, Snapshot};
 /// is shown only inside its parent Session while that parent is active; a
 /// child whose parent was archived, deleted or hidden is listed like any other.
 pub(crate) fn listed_sessions(snapshot: &Snapshot) -> Vec<&SessionSummary> {
-    let active: Vec<&SessionSummary> = snapshot
+    indexed_sessions(snapshot).map(|(_, s)| s).collect()
+}
+
+pub(super) fn indexed_sessions(
+    snapshot: &Snapshot,
+) -> impl Iterator<Item = (usize, &SessionSummary)> {
+    let active: Vec<_> = snapshot
         .sessions
         .iter()
-        .filter(|session| session.archive.is_none() && !is_side_chat(session))
+        .enumerate()
+        .filter(|(_, session)| session.archive.is_none() && !is_side_chat(session))
         .collect();
-    let ids: HashSet<&str> = active.iter().map(|session| session.id.as_str()).collect();
+    let ids: HashSet<&str> = active
+        .iter()
+        .map(|(_, session)| session.id.as_str())
+        .collect();
     active
         .into_iter()
-        .filter(|session| match &session.delegated_by {
+        .filter(move |(_, session)| match &session.delegated_by {
             Some(delegated) => !ids.contains(delegated.parent_session_id.as_str()),
             None => true,
         })
-        .collect()
 }
 
 fn is_side_chat(session: &SessionSummary) -> bool {

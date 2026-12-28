@@ -13,6 +13,7 @@ pub struct Directory {
     pub(super) client: String,
     bindings: HashMap<Binding, Vec<RemoteScope>>,
     routes: HashSet<Binding>,
+    readable: HashSet<Binding>,
     pub(super) removed: HashSet<Binding>,
 }
 
@@ -27,6 +28,7 @@ impl Directory {
         if !status.available && status.snapshot.is_none() && status.message.is_some() {
             let previous = previous?;
             let mut next = previous.clone();
+            next.readable.clear();
             for key in &previous.routes {
                 if !status
                     .connections
@@ -40,7 +42,7 @@ impl Directory {
             }
             // Failed SQLite cleanup also needs a retry if the client stays
             // denied and no new route transitions can arrive.
-            return (!next.removed.is_empty()).then_some(next);
+            return (!next.removed.is_empty() || !previous.readable.is_empty()).then_some(next);
         }
         let snapshot = status.snapshot.as_ref()?;
         let account = &snapshot.account_id;
@@ -87,6 +89,30 @@ impl Directory {
                 routes.insert(key);
             }
         }
+        let readable = snapshot
+            .bindings
+            .iter()
+            .filter_map(|b| {
+                let key = (b.host_id.clone(), b.request_id.clone());
+                (b.active
+                    && b.client_id == *client
+                    && b.scopes.contains(&RemoteScope::Read)
+                    && bindings.contains_key(&key)
+                    && status.connections.iter().any(|c| {
+                        c.connected
+                            && !c.ended
+                            && c.host_id == b.host_id
+                            && c.grant_id == b.request_id
+                    })
+                    && snapshot.devices.iter().any(|d| {
+                        d.role == RemoteRole::Host
+                            && d.endpoint_id == b.host_id
+                            && !d.suspended
+                            && d.online
+                    }))
+                .then_some(key)
+            })
+            .collect();
         let mut removed = HashSet::new();
         if let Some(previous) = previous.filter(|old| old.account == *account) {
             for key in previous.bindings.keys().chain(&previous.removed) {
@@ -107,8 +133,34 @@ impl Directory {
             client: client.clone(),
             bindings,
             routes,
+            readable,
             removed,
         })
+    }
+
+    pub fn has_bindings(&self) -> bool {
+        !self.bindings.is_empty()
+    }
+
+    pub fn has_readable(&self) -> bool {
+        !self.readable.is_empty()
+    }
+
+    pub(super) fn suspend(&mut self) -> bool {
+        let changed = !self.readable.is_empty();
+        self.readable.clear();
+        changed
+    }
+
+    /// Losing a live route hides Activity rows without deleting parked work.
+    pub fn lists(&self, peer: &Peer) -> bool {
+        peer.origin.as_ref() == Some(&self.origin)
+            && peer.account_id == self.account
+            && peer.client_id == self.client
+            && self
+                .readable
+                .contains(&(peer.host_id.clone(), peer.grant_id.clone()))
+            && !self.revoked(peer)
     }
 
     pub(crate) fn revoked(&self, peer: &Peer) -> bool {

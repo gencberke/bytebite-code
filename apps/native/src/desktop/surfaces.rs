@@ -92,6 +92,17 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
+        self.open_peer_at(peer, label, None, window, cx);
+    }
+
+    pub(super) fn open_peer_at(
+        &mut self,
+        peer: crate::remote::Peer,
+        label: String,
+        target: Option<(String, String)>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
         if self.closing()
             || self.switching_peer
             || self.peer.is_some()
@@ -100,7 +111,8 @@ impl Desktop {
         {
             return;
         }
-        let Some(retained) = self.remote_drafts.take_for(&peer) else {
+        let epoch = target.as_ref().map(|(epoch, _)| epoch.as_str());
+        let Some(retained) = self.remote_drafts.take_for_epoch(&peer, epoch) else {
             self.switching_peer = true;
             let answer = window.prompt(
                 PromptLevel::Warning,
@@ -116,22 +128,32 @@ impl Desktop {
                 let discard = answer.await == Ok(1);
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.switching_peer = false;
-                    if discard && !this.closing() && this.preferences.read(cx).can_close() {
+                    if discard
+                        && !this.closing()
+                        && this.preferences.read(cx).can_close()
+                        && target
+                            .as_ref()
+                            .is_none_or(|(epoch, session)| this.listed_peer(&peer, epoch, session))
+                    {
                         this.remote_drafts = Retained::default();
-                        this.enter_peer(peer, label, Retained::default(), window, cx);
+                        this.enter_peer(peer, label, target, Retained::default(), window, cx);
+                    } else if discard && target.is_some() {
+                        this.notice = Some("The remote session changed. Your unsaved work is still in this window.".into());
+                        cx.notify();
                     }
                 });
             })
             .detach();
             return;
         };
-        self.enter_peer(peer, label, retained, window, cx);
+        self.enter_peer(peer, label, target, retained, window, cx);
     }
 
     fn enter_peer(
         &mut self,
         peer: crate::remote::Peer,
         label: String,
+        target: Option<(String, String)>,
         retained: Retained,
         window: &mut Window,
         cx: &mut Cx,
@@ -139,8 +161,14 @@ impl Desktop {
         self.settings = false;
         self.library = false;
         self.search = None;
-        let view = cx
-            .new(|cx| PeerView::new(self.remote.clone(), peer, label, self.palette, retained, cx));
+        let view = cx.new(|cx| {
+            let mut view =
+                PeerView::new(self.remote.clone(), peer, label, self.palette, retained, cx);
+            if let Some((epoch, session)) = target {
+                view.open_listed(epoch, session);
+            }
+            view
+        });
         cx.subscribe_in(
             &view,
             window,
@@ -158,6 +186,7 @@ impl Desktop {
             },
         )
         .detach();
+        self.sync_activity_computers(false, cx);
         self.peer = Some(view);
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);

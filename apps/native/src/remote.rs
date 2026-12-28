@@ -22,10 +22,40 @@ pub use devices::{Device, Peer};
 
 const UNAVAILABLE: &str = "Local data is unavailable. Reopen ByteBite Code to reconnect.";
 
+/// Status readers share a queue. Revocation bypasses that queue and
+/// invalidates even a completed reply that has not yet been published.
+#[derive(Default)]
+struct StatusOrder {
+    requests: tokio::sync::Mutex<()>,
+    sign_outs: tokio::sync::watch::Sender<usize>,
+}
+
+struct ClientRead {
+    status: RemoteClientStatus,
+    ticket: tokio::sync::watch::Receiver<usize>,
+}
+
+const CHANGED: &str = "The account on this computer changed. Refresh to reconnect.";
+
+struct SigningOut<'a>(&'a StatusOrder);
+
+impl StatusOrder {
+    fn signing_out(&self) -> SigningOut<'_> {
+        self.sign_outs.send_modify(|n| *n += 1);
+        SigningOut(self)
+    }
+}
+
+impl Drop for SigningOut<'_> {
+    fn drop(&mut self) {
+        self.0.sign_outs.send_modify(|n| *n -= 1);
+    }
+}
+
 #[derive(Clone)]
 pub struct Remote {
     host: RemoteHost,
-    status_order: std::sync::Arc<tokio::sync::Mutex<()>>,
+    status_order: std::sync::Arc<StatusOrder>,
     client: Option<RemoteClient>,
     pub(crate) drafts: drafts::Drafts,
 }
@@ -76,37 +106,84 @@ impl Remote {
     /// local host last so a slow refresh cannot hide an intervening Disable.
     pub async fn status(&self) -> Result<Status, String> {
         // Settings must still expose local revocation when the client fails.
-        let client = self
-            .client_status()
-            .await
-            .unwrap_or_else(|message| RemoteClientStatus {
+        self.status_with_client(self.client_status().await, |message| {
+            Ok(RemoteClientStatus {
                 message: Some(message),
                 ..Default::default()
-            });
-        self.status_with_client(client).await
+            })
+        })
+        .await
+    }
+
+    async fn reader_status(&self) -> Result<Status, String> {
+        self.status_with_client(Ok(self.client_status().await?), Err)
+            .await
     }
 
     pub fn grant_changes(&self) -> tokio::sync::watch::Receiver<Option<Directory>> {
         self.drafts.directory.subscribe()
     }
 
-    async fn client_status(&self) -> Result<RemoteClientStatus, String> {
-        // Order the read and its publication together across windows and
-        // reader tasks. Sign-out and host revocation never wait on this gate.
-        let _order = self.status_order.lock().await;
-        match self.client(ClientAction::Status).await? {
-            ClientResult::Status { status } => {
+    async fn client_status(&self) -> Result<ClientRead, String> {
+        self.read_client_status(self.client(ClientAction::Status))
+            .await
+    }
+
+    async fn read_client_status(
+        &self,
+        request: impl Future<Output = Result<ClientResult, String>>,
+    ) -> Result<ClientRead, String> {
+        let mut ticket = self.status_order.sign_outs.subscribe();
+        if *ticket.borrow() != 0 {
+            return Err(CHANGED.into());
+        }
+        let _order = self.status_order.requests.lock().await;
+        let response = tokio::select! {
+            biased;
+            _ = ticket.changed() => return Err(CHANGED.into()),
+            response = request => response,
+        };
+        // Also cover a sign-out racing the final poll of the request. Keep
+        // the version stable through synchronous publication, never over I/O
+        // on the network or across an await.
+        let current = ticket.borrow();
+        if current.has_changed() || *current != 0 {
+            return Err(CHANGED.into());
+        }
+        match response {
+            Ok(ClientResult::Status { status }) => {
                 self.drafts.reconcile(&status);
-                Ok(status)
+                drop(current);
+                Ok(ClientRead { status, ticket })
             }
-            _ => Err("Could not read the account on this computer.".into()),
+            result => {
+                self.drafts.suspend_lists();
+                Err(result
+                    .err()
+                    .unwrap_or_else(|| "Could not read the account on this computer.".into()))
+            }
         }
     }
 
-    async fn status_with_client(&self, client: RemoteClientStatus) -> Result<Status, String> {
+    async fn status_with_client(
+        &self,
+        read: Result<ClientRead, String>,
+        on_error: impl FnOnce(String) -> Result<RemoteClientStatus, String>,
+    ) -> Result<Status, String> {
         let HostResult::Status { status } = self.host.action(HostAction::Status).await? else {
             return Err("Could not read remote access on this computer.".into());
         };
+        // The host read can yield after a successful directory refresh.
+        // Never return the old identity or cursor across a sign-out.
+        let client = read
+            .and_then(|read| {
+                if read.ticket.has_changed().unwrap_or(true) {
+                    Err(CHANGED.into())
+                } else {
+                    Ok(read.status)
+                }
+            })
+            .or_else(on_error)?;
         Ok(Status {
             host: *status,
             client,
@@ -136,6 +213,8 @@ impl Remote {
     }
 
     pub async fn sign_out(&self) -> Result<(), String> {
+        let _revocation = self.status_order.signing_out();
+        self.drafts.suspend_lists();
         let clear = self.drafts.clear();
         // Either local key must be retired even if the other cannot be removed.
         let (incoming, outgoing) = tokio::join!(
@@ -153,8 +232,7 @@ mod tests {
     use bytebite_code_engine::Engine;
     use std::{fs, sync::Arc};
 
-    #[tokio::test]
-    async fn no_account_means_no_implicit_access_or_unvalidated_gateway() {
+    fn local_account() -> (Remote, Engine, std::path::PathBuf) {
         let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
         fs::create_dir(&root).unwrap();
         let engine = Engine::new(
@@ -167,6 +245,59 @@ mod tests {
             drafts: drafts::Drafts::open(&root),
             client: Some(RemoteClient::new(&root)),
         };
+        (remote, engine, root)
+    }
+
+    #[tokio::test]
+    async fn a_late_status_cannot_restore_access_after_sign_out() {
+        let (remote, engine, root) = local_account();
+        let account = || ClientResult::Status {
+            status: RemoteClientStatus {
+                client_id: Some("old-client".into()),
+                ..Default::default()
+            },
+        };
+        // Sign out and finish a directory response in the same poll. A
+        // cancellation notification alone is too late at this boundary.
+        let late = remote
+            .read_client_status(async {
+                let _sign_out = remote.status_order.signing_out();
+                remote.drafts.suspend_lists();
+                Ok(account())
+            })
+            .await;
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (waiting, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            tokio::join!(
+                remote.read_client_status(async {
+                    started.send(()).unwrap();
+                    std::future::pending().await
+                }),
+                async {
+                    ready.await.unwrap();
+                    remote.sign_out().await.unwrap();
+                }
+            )
+        })
+        .await
+        .expect("sign-out must interrupt a stalled reader");
+        assert!(waiting.is_err());
+        let completed = remote.read_client_status(async { Ok(account()) }).await;
+        assert!(completed.is_ok());
+        remote.sign_out().await.unwrap();
+        assert!(remote.status_with_client(completed, Err).await.is_err());
+        let after = remote.reader_status().await.unwrap().client;
+        remote.host.shutdown();
+        drop(remote);
+        engine.shutdown().await;
+        fs::remove_dir_all(root).unwrap();
+        assert!(late.is_err(), "the reader received the previous account");
+        assert!(after.client_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn no_account_means_no_implicit_access_or_unvalidated_gateway() {
+        let (remote, engine, root) = local_account();
         let peer = devices::test_peer();
         let mut unavailable = remote.clone();
         unavailable.client = None;

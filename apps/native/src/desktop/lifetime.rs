@@ -127,6 +127,7 @@ impl Desktop {
             });
             self.usage_watch.visible = false;
             self.sync_usage_watch(cx);
+            self.sync_activity_computers(false, cx);
             cx.hide();
             return;
         }

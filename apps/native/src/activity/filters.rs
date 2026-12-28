@@ -59,13 +59,14 @@ impl ActivityFilters {
 
     pub(crate) fn matches(
         &self,
+        computer: &str,
         session: &SessionSummary,
         state: SessionState,
         attention: bool,
         now_ms: f64,
         since_ms: f64,
     ) -> bool {
-        if !self.environment.is_empty() && !self.environment.iter().any(|value| value == "local") {
+        if !self.environment.is_empty() && !self.environment.iter().any(|value| value == computer) {
             return false;
         }
         if !self.status.is_empty() {
@@ -86,7 +87,7 @@ impl ActivityFilters {
                 return false;
             }
         }
-        if !self.project.is_empty() && !self.matches_project(session) {
+        if !self.project.is_empty() && !self.matches_project(computer, session) {
             return false;
         }
         if !self.provider.is_empty()
@@ -116,7 +117,7 @@ impl ActivityFilters {
         true
     }
 
-    fn matches_project(&self, session: &SessionSummary) -> bool {
+    fn matches_project(&self, computer: &str, session: &SessionSummary) -> bool {
         let project_id = session
             .project_id
             .as_deref()
@@ -124,10 +125,10 @@ impl ActivityFilters {
         match project_id {
             None => self.project.iter().any(|value| value == "none"),
             Some(project_id) => {
-                let key = serde_json::to_string(&["local", project_id]).unwrap_or_default();
+                let key = serde_json::to_string(&[computer, project_id]).unwrap_or_default();
                 self.project
                     .iter()
-                    .any(|value| value == project_id || value == &key)
+                    .any(|value| (computer == "local" && value == project_id) || value == &key)
             }
         }
     }

@@ -1,6 +1,8 @@
 //! A separate remote workspace. Only the palette and the account transport
 //! cross the desktop boundary. No Engine, local tabs or file handlers here.
 mod actions;
+mod activity;
+pub use activity::{ActivityComputer, ActivityInventory, ActivityLease, ActivitySource};
 mod attachments;
 mod delivery;
 mod files;

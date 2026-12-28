@@ -143,8 +143,17 @@ impl Drafts {
             .map_err(|_| STORAGE)
     }
 
+    /// An inconclusive read ends listing access only. Keep ownership and
+    /// pending cleanup for the next authoritative directory.
+    pub(super) fn suspend_lists(&self) {
+        self.directory
+            .send_if_modified(|last| last.as_mut().is_some_and(Directory::suspend));
+    }
+
     pub(super) fn reconcile(&self, status: &RemoteClientStatus) {
-        let Some(mut next) = Directory::read(status, self.directory.borrow().as_ref()) else {
+        let next = Directory::read(status, self.directory.borrow().as_ref());
+        let Some(mut next) = next else {
+            self.suspend_lists();
             return;
         };
         if next.removed.is_empty() && self.directory.borrow().as_ref() == Some(&next) {
@@ -429,6 +438,62 @@ mod tests {
             }
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn an_unproven_directory_hides_activity_without_revoking_parked_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Drafts::open(dir.path());
+        let mut original = key();
+        original.peer.origin = Some("server".into());
+        let mut live = directory();
+        live.snapshot.as_mut().unwrap().devices.push(
+            serde_json::from_value(serde_json::json!({
+                "endpointId":"host","role":"host","label":"There","online":true,
+                "suspended":false,"lastSeenMs":0
+            }))
+            .unwrap(),
+        );
+        live.connections
+            .push(bytebite_code_contracts::RemoteClientConnection {
+                host_id: "host".into(),
+                grant_id: "grant".into(),
+                connected: true,
+                ended: false,
+                cursor: "current".into(),
+                message: None,
+                features: None,
+            });
+        db.edit(&original, &message()).unwrap();
+        let visible = || {
+            db.directory
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .lists(&original.peer)
+        };
+        for change in [0, 1, 2, 3] {
+            db.reconcile(&live);
+            assert!(visible());
+            let mut unknown = live.clone();
+            match change {
+                0 => unknown.available = false,
+                1 => unknown.message = Some("Offline".into()),
+                2 => unknown.snapshot = None,
+                _ => unknown.client_id = None,
+            }
+            db.reconcile(&unknown);
+            assert!(!visible());
+            assert_eq!(db.load(&original).unwrap().text, message().text);
+            assert!(db.edit(&original, &message()).is_ok());
+        }
+        db.reconcile(&live);
+        db.suspend_lists();
+        assert!(!visible());
+        live.snapshot.as_mut().unwrap().bindings.clear();
+        db.reconcile(&live);
+        assert!(db.edit(&original, &message()).is_err());
+        assert!(db.load(&original).unwrap().text.is_empty());
     }
 
     #[test]

@@ -390,6 +390,18 @@ impl PeerView {
                                 })
                     })
                 });
+                // A restart can race the click, even after Desktop checked
+                // the parked work against the listed epoch. Preserve that
+                // work before applying a new store to the answer/queue state.
+                if let Overview::Full(next, _) = &overview
+                    && this.snapshot.as_ref().map(|s| &s.epoch)
+                        .or(this.reconnect_epoch.as_ref()).is_some_and(|epoch| *epoch != next.epoch)
+                    && this.has_volatile_work(cx)
+                {
+                    this.offline(cx);
+                    this.notice = Some("The remote session store changed. Unsaved work is kept in this window. Return to This computer to choose a session.".into());
+                    return;
+                }
                 let old_epoch = this
                     .snapshot
                     .as_ref()

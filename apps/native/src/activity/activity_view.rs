@@ -5,7 +5,7 @@ use bytebite_code_contracts::{SessionSummary, Snapshot};
 
 use crate::activity::Group;
 use crate::activity::filters::ActivityFilters;
-use crate::activity::listed::listed_sessions;
+use crate::activity::listed::indexed_sessions;
 use crate::activity::settings::ActivityGrouping;
 use crate::activity::state::{self, SessionState};
 use crate::activity::time;
@@ -18,58 +18,103 @@ pub(crate) fn groups(
     now_ms: i64,
     filters: &ActivityFilters,
 ) -> Vec<Group> {
-    let listed = listed_sessions(snapshot);
-    let background: HashSet<&str> = snapshot
-        .background_task_sessions
-        .as_deref()
-        .map(|ids| ids.iter().map(String::as_str).collect())
-        .unwrap_or_default();
+    merged([("local", snapshot)], grouping, now_ms, filters, None)
+        .0
+        .into_iter()
+        .map(|group| Group {
+            id: group.id,
+            title: group.title,
+            project_id: None,
+            sessions: group
+                .sessions
+                .into_iter()
+                .map(|r| r.session.id.clone())
+                .collect(),
+        })
+        .collect()
+}
+
+/// The source and row indices are valid only for this projection's inputs.
+/// Navigation must capture the actual owner and epoch before crossing an await.
+#[derive(Clone, Copy)]
+pub struct ActivityRow<'a> {
+    pub source: usize,
+    pub index: usize,
+    pub session: &'a SessionSummary,
+    pub background: bool,
+}
+
+/// Evaluate parent visibility, background work and filters per computer before
+/// sorting all visible rows together. Report hidden attention even for a
+/// computer excluded by the filter.
+pub fn merged<'a>(
+    computers: impl IntoIterator<Item = (&'a str, &'a Snapshot)>,
+    grouping: ActivityGrouping,
+    now_ms: i64,
+    filters: &ActivityFilters,
+    opened: Option<(&str, &str)>,
+) -> (Vec<Group<ActivityRow<'a>>>, usize) {
+    let mut hidden = 0;
     let today_start = time::local_day_start_ms(now_ms);
     let since = filters.period_start_ms(today_start);
     let now = now_ms as f64;
 
-    let mut needs_you: Vec<(&SessionSummary, i32)> = Vec::new();
-    let mut working: Vec<&SessionSummary> = Vec::new();
-    let mut done: Vec<&SessionSummary> = Vec::new();
-    let mut rest: Vec<&SessionSummary> = Vec::new();
+    let mut needs_you: Vec<(ActivityRow, i32)> = Vec::new();
+    let mut working: Vec<ActivityRow> = Vec::new();
+    let mut done: Vec<ActivityRow> = Vec::new();
+    let mut rest: Vec<ActivityRow> = Vec::new();
 
-    for session in listed {
-        let state = state::session_state(session, background.contains(session.id.as_str()));
-        // A failed Turn is news until read; a waiting Request lasts until answered.
-        let rank = if state == SessionState::Failed && !session.unread {
-            None
-        } else {
-            state::needs_you_rank(state)
-        };
-        let attention = rank.is_some();
-        if !filters.matches(session, state, attention, now, since) {
-            continue;
-        }
-        if state::is_working_state(state) {
-            working.push(session);
-        } else if grouping.attention && rank.is_some() {
-            needs_you.push((session, rank.unwrap_or(0)));
-        } else if state == SessionState::Done {
-            let expiry = if session.unread {
+    for (source, (computer, snapshot)) in computers.into_iter().enumerate() {
+        let background: HashSet<_> = snapshot.background_task_sessions.iter().flatten().collect();
+        for (index, session) in indexed_sessions(snapshot) {
+            let row = ActivityRow {
+                source,
+                index,
+                session,
+                background: background.contains(&session.id),
+            };
+            let state = state::session_state(session, row.background);
+            // A failed Turn is news until read; a waiting Request lasts until answered.
+            let rank = if state == SessionState::Failed && !session.unread {
                 None
             } else {
-                Some(state::mark_expires_at(session.last_activity_at_ms, None))
+                state::needs_you_rank(state)
             };
-            match expiry {
-                Some(expiry) if expiry <= now => rest.push(session),
-                _ => done.push(session),
+            let attention = rank.is_some();
+            if opened != Some((computer, session.id.as_str()))
+                && !filters.matches(computer, session, state, attention, now, since)
+            {
+                hidden += usize::from(attention);
+                continue;
             }
-        } else {
-            rest.push(session);
+            if state::is_working_state(state) {
+                working.push(row);
+            } else if grouping.attention && rank.is_some() {
+                needs_you.push((row, rank.unwrap_or(0)));
+            } else if state == SessionState::Done {
+                let expiry = if session.unread {
+                    None
+                } else {
+                    Some(state::mark_expires_at(session.last_activity_at_ms, None))
+                };
+                match expiry {
+                    Some(expiry) if expiry <= now => rest.push(row),
+                    _ => done.push(row),
+                }
+            } else {
+                rest.push(row);
+            }
         }
     }
-
-    working.sort_by(|a, b| by_turn_start(a, b));
-    rest.sort_by(|a, b| by_activity(a, b));
+    working.sort_by(|a, b| by_turn_start(a.session, b.session));
+    rest.sort_by(|a, b| by_activity(a.session, b.session));
 
     let mut groups = Vec::new();
     if !needs_you.is_empty() {
-        needs_you.sort_by(|a, b| a.1.cmp(&b.1).then_with(|| by_activity(a.0, b.0)));
+        needs_you.sort_by(|a, b| {
+            a.1.cmp(&b.1)
+                .then_with(|| by_activity(a.0.session, b.0.session))
+        });
         groups.push(group(
             "needs-you",
             "Needs you",
@@ -80,21 +125,22 @@ pub(crate) fn groups(
         groups.push(group("working", "Working", working));
     }
     if !done.is_empty() {
-        done.sort_by(|a, b| by_activity(a, b));
+        done.sort_by(|a, b| by_activity(a.session, b.session));
         groups.push(group("done", "Done", done));
     }
     if !grouping.last_activity {
         if !rest.is_empty() {
             groups.push(group("recent", "Recent", rest));
         }
-        return groups;
+        return (groups, hidden);
     }
 
     // Last activity: the rest by local calendar day, newest day first.
     // Activity dated after today (a clock set back) counts as today.
     let mut current: Option<usize> = None;
     let mut start = today_start;
-    for session in rest {
+    for row in rest {
+        let session = row.session;
         // Already newest first, so only crossing midnight needs another
         // calendar conversion.
         if current.is_none() || session.last_activity_at_ms < start as f64 {
@@ -112,24 +158,21 @@ pub(crate) fn groups(
             start = day_start;
         }
         if let Some(index) = current {
-            groups[index].sessions.push(session.id.clone());
+            groups[index].sessions.push(row);
         }
     }
-    groups
+    (groups, hidden)
 }
 
 fn group<'a>(
     id: &str,
     title: &str,
-    sessions: impl IntoIterator<Item = &'a SessionSummary>,
-) -> Group {
+    sessions: impl IntoIterator<Item = ActivityRow<'a>>,
+) -> Group<ActivityRow<'a>> {
     Group {
         id: id.to_owned(),
         title: title.to_owned(),
-        sessions: sessions
-            .into_iter()
-            .map(|session| session.id.clone())
-            .collect(),
+        sessions: sessions.into_iter().collect(),
         project_id: None,
     }
 }

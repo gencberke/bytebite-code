@@ -98,7 +98,7 @@ impl Field {
         }
     }
 
-    fn options(self, model: &Model) -> Vec<(String, String)> {
+    fn options(self, model: &Model, computers: &computers::Computers) -> Vec<(String, String)> {
         let fixed: &[(&str, &str)] = match self {
             Self::Status => &[
                 ("attention", "Needs you"),
@@ -115,20 +115,27 @@ impl Field {
                 ("month", "Last 30 days"),
             ],
             Self::Project => {
-                let mut items: Vec<_> = model
-                    .snapshot
-                    .projects
-                    .iter()
-                    .map(|p| (json!(["local", p.id]).to_string(), p.name.clone()))
-                    .collect();
+                let mut items = Vec::new();
+                for (i, (id, snapshot)) in computers.inputs(model).enumerate() {
+                    let label = computers
+                        .source(i)
+                        .map_or("This computer", |c| c.label.as_str());
+                    for project in &snapshot.projects {
+                        let name = if computers.items.is_empty() {
+                            project.name.clone()
+                        } else {
+                            format!("{} · {label}", project.name)
+                        };
+                        items.push((json!([id, project.id]).to_string(), name));
+                    }
+                }
                 items.push(("none".into(), "Without a project".into()));
                 return items;
             }
             Self::Provider => {
-                let providers: std::collections::BTreeSet<_> = model
-                    .snapshot
-                    .sessions
-                    .iter()
+                let providers: std::collections::BTreeSet<_> = computers
+                    .inputs(model)
+                    .flat_map(|(_, snapshot)| &snapshot.sessions)
                     .map(|s| s.provider.as_str())
                     .collect();
                 return providers
@@ -149,13 +156,13 @@ impl State {
             .count()
     }
 
-    pub(super) fn grouped(
-        &mut self,
-        model: &Model,
+    pub(super) fn grouped<'a>(
+        &'a mut self,
+        model: &'a Model,
         active: bool,
         selected: Option<&str>,
         profile: &Path,
-    ) -> Vec<activity::Group> {
+    ) -> Vec<activity::Group<activity::ActivityRow<'a>>> {
         if !self.loaded {
             self.filters = restore(profile);
             self.loaded = true;
@@ -163,48 +170,56 @@ impl State {
         let now = chrono::Utc::now().timestamp_millis();
         self.hidden = 0;
         self.empty = false;
-        let mut groups = activity::groups(&model.snapshot, &model.settings, active, now);
-        if !active || self.filters.is_empty() {
+        if active {
+            let opened = selected
+                .filter(|id| self.opened.as_deref() == Some(*id))
+                .map(|id| ("local", id));
+            let (groups, hidden) = activity::merged(
+                self.computers.inputs(model),
+                activity::sidebar_grouping(&model.settings),
+                now,
+                &self.filters,
+                opened,
+            );
+            self.hidden = hidden;
+            self.empty = groups.is_empty() && !self.filters.is_empty();
             return groups;
         }
-        let mut matches: HashSet<String> =
-            activity::groups_with_filters(&model.snapshot, &model.settings, now, &self.filters)
-                .into_iter()
-                .flat_map(|group| group.sessions)
-                .collect();
-        // Opening an unread result may immediately mark it read. Keep its
-        // place only until the user selects another row or changes the query.
-        if let Some(id) = selected.filter(|id| self.opened.as_deref() == Some(*id)) {
-            matches.insert(id.into());
-        }
-        groups.retain_mut(|g| {
-            g.sessions.retain(|id| matches.contains(id));
-            !g.sessions.is_empty()
-        });
-        self.empty = groups.is_empty();
-        let attention = ActivityFilters {
-            status: vec!["attention".into()],
-            ..Default::default()
-        };
-        self.hidden =
-            activity::groups_with_filters(&model.snapshot, &model.settings, now, &attention)
-                .into_iter()
-                .flat_map(|group| group.sessions)
-                .filter(|id| !matches.contains(id))
-                .count();
-        groups
+        let snapshot = &model.snapshot;
+        let index: HashMap<_, _> = snapshot
+            .sessions
+            .iter()
+            .enumerate()
+            .map(|(i, s)| (s.id.as_str(), i))
+            .collect();
+        let background: HashSet<_> = snapshot.background_task_sessions.iter().flatten().collect();
+        activity::groups(snapshot, &model.settings, false, now)
+            .into_iter()
+            .map(|g| activity::Group {
+                id: g.id,
+                title: g.title,
+                project_id: g.project_id,
+                sessions: g
+                    .sessions
+                    .into_iter()
+                    .filter_map(|id| {
+                        let &i = index.get(id.as_str())?;
+                        Some(activity::ActivityRow {
+                            source: 0,
+                            index: i,
+                            session: &snapshot.sessions[i],
+                            background: background.contains(&id),
+                        })
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 }
 
 impl Desktop {
-    fn apply_filters(&mut self, change: Option<(Field, &str)>, cx: &mut Cx) {
+    fn apply_filters(&mut self, cx: &mut Cx) {
         let state = &mut self.sidebar_state;
-        if let Some((field, value)) = change {
-            field.toggle(&mut state.filters, value);
-        } else {
-            state.filters = ActivityFilters::default();
-            state.filter = None;
-        }
         state.opened = None;
         if persist(&self.host.directory, &state.filters).is_err() {
             self.notice = Some(
@@ -217,6 +232,13 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn activity_menu(&self, p: Palette, cx: &Cx) -> Div {
+        if self
+            .menu_trigger
+            .as_ref()
+            .is_some_and(|id| id.as_ref() == "activity-computers")
+        {
+            return self.computer_menu(p, cx);
+        }
         let state = &self.sidebar_state;
         let mut menu = panel(p).w(px(268.)).max_h(px(430.));
         if let Some(field) = state.filter {
@@ -246,7 +268,7 @@ impl Desktop {
                 .max_h(px(344.))
                 .overflow_y_scroll();
             let selected = field.values(&state.filters);
-            let mut options = field.options(&self.model);
+            let mut options = field.options(&self.model, &state.computers);
             for key in selected {
                 if !options.iter().any(|(id, _)| id == key) {
                     options.push((key.clone(), "Unavailable".into()));
@@ -264,7 +286,8 @@ impl Desktop {
                         p,
                         cx,
                         move |this, _, cx| {
-                            this.apply_filters(Some((field, &value)), cx);
+                            field.toggle(&mut this.sidebar_state.filters, &value);
+                            this.apply_filters(cx);
                         },
                     )
                     .px_2()
@@ -297,14 +320,21 @@ impl Desktop {
                 .child(mark("chevron-right", 14., p.muted)),
             );
         }
-        if !state.filters.is_empty() {
+        if state.filter_count() > 0 {
             menu = menu.child(menu_item(
                 "clear-activity-filters",
                 "Clear filters",
                 "x",
                 p,
                 cx,
-                |this, _, cx| this.apply_filters(None, cx),
+                |this, _, cx| {
+                    let environment = std::mem::take(&mut this.sidebar_state.filters.environment);
+                    this.sidebar_state.filters = ActivityFilters {
+                        environment,
+                        ..Default::default()
+                    };
+                    this.apply_filters(cx);
+                },
             ));
         }
         menu = menu
@@ -337,6 +367,121 @@ impl Desktop {
                 .child(label),
             );
         }
+        menu.child(separator(p)).child(menu_item(
+            "refresh-computers",
+            "Refresh computers",
+            "rotate-cw",
+            p,
+            cx,
+            |this, _, cx| {
+                this.sync_activity_computers(false, cx);
+                cx.notify();
+            },
+        ))
+    }
+
+    pub(super) fn computer_filter(&self, p: Palette, cx: &Cx) -> Option<Stateful<Div>> {
+        let state = &self.sidebar_state;
+        let chosen = &state.filters.environment;
+        let items = &state.computers.items;
+        if items.is_empty() && chosen.is_empty() {
+            return None;
+        }
+        let only = items
+            .iter()
+            .find(|c| chosen.len() == 1 && c.peer.activity_id() == chosen[0]);
+        let label = match chosen.as_slice() {
+            [] => "All computers".into(),
+            [id] if id == "local" => "This computer".into(),
+            [_] => only.map_or_else(|| "Unavailable computer".into(), |c| c.label.clone()),
+            ids => format!("{} computers", ids.len()),
+        };
+        let glyph = if only.is_some_and(|c| c.laptop) {
+            "laptop"
+        } else {
+            "desktop"
+        };
+        Some(
+            menu_action(
+                "activity-computers",
+                format!("Computers, {label}"),
+                p,
+                cx,
+                |this, w, cx| this.toggle(Popover::Activity, w, cx),
+            )
+            .h(px(24.))
+            .min_w(px(24.))
+            .px(px(4.))
+            .gap(px(4.))
+            .child(mark(glyph, 15., p.muted))
+            .when(!chosen.is_empty(), |d| {
+                d.flex_1()
+                    .bg(p.selected)
+                    .child(caption(label, p).truncate())
+            }),
+        )
+    }
+
+    fn computer_menu(&self, p: Palette, cx: &Cx) -> Div {
+        let state = &self.sidebar_state;
+        let chosen = &state.filters.environment;
+        let mut menu = panel(p)
+            .w(px(224.))
+            .child(
+                action("all-computers", "All computers", p, cx, |this, _, cx| {
+                    this.sidebar_state.filters.environment.clear();
+                    this.apply_filters(cx);
+                    this.dismiss(cx);
+                })
+                .px_2()
+                .w_full()
+                .child(mark(
+                    if chosen.is_empty() { "check" } else { "circle" },
+                    14.,
+                    p.muted,
+                ))
+                .child("All computers"),
+            )
+            .child(separator(p));
+        for (i, (id, _)) in state.computers.inputs(&self.model).enumerate() {
+            let item = state.computers.source(i);
+            let label = item
+                .map_or("This computer", |c| c.label.as_str())
+                .to_owned();
+            let glyph = if item.is_some_and(|c| c.laptop) {
+                "laptop"
+            } else {
+                "desktop"
+            };
+            let id = id.to_owned();
+            let selected = chosen.contains(&id);
+            menu = menu.child(
+                action(
+                    format!("activity-computer-{i}"),
+                    label.clone(),
+                    p,
+                    cx,
+                    move |this, _, cx| {
+                        let selected = &mut this.sidebar_state.filters.environment;
+                        if selected.contains(&id) {
+                            selected.retain(|v| v != &id);
+                        } else {
+                            selected.push(id.clone());
+                        }
+                        this.apply_filters(cx);
+                    },
+                )
+                .px_2()
+                .w_full()
+                .child(mark(
+                    if selected { "check" } else { "circle" },
+                    14.,
+                    p.muted,
+                ))
+                .child(mark(glyph, 14., p.muted))
+                .child(div().flex_1().truncate().child(label)),
+            );
+        }
         menu
     }
 
@@ -364,7 +509,10 @@ impl Desktop {
                 if hidden > 0 { "Show" } else { "Clear filters" },
                 p,
                 cx,
-                |this, _, cx| this.apply_filters(None, cx),
+                |this, _, cx| {
+                    this.sidebar_state.filters = ActivityFilters::default();
+                    this.apply_filters(cx);
+                },
             ))
     }
 }

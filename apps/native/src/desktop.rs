@@ -290,9 +290,10 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             while grants.changed().await.is_ok() {
                 if this
-                    .update(cx, |this, _| {
+                    .update(cx, |this, cx| {
                         if let Some(directory) = grants.borrow_and_update().as_ref() {
                             this.remote_drafts.reconcile(directory);
+                            this.check_activity_grants(directory, cx);
                         }
                     })
                     .is_err()
@@ -402,6 +403,7 @@ impl Desktop {
             window,
             |this, _, event: &PreferencesEvent, window, cx| {
                 if matches!(event, PreferencesEvent::SigningOut) {
+                    this.suspend_activity_for_sign_out(cx);
                     this.remote_drafts = Retained::default();
                     return;
                 }
@@ -542,6 +544,7 @@ impl Desktop {
             this.notifications
                 .foreground(visible && window.is_window_active());
             if !visible {
+                this.sync_activity_computers(false, cx);
                 this.pages.clear();
             }
             // The next visible paint reconsiders only cards in the viewport.

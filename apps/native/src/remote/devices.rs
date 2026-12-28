@@ -39,6 +39,11 @@ pub struct Peer {
 }
 
 impl Peer {
+    /// Device-local filter key only. Authorization always uses the complete Peer.
+    pub fn activity_id(&self) -> &str {
+        &self.grant_id
+    }
+
     // A newly negotiated feature set changes what we can do. It is not
     // evidence that this computer's grant was revoked. Never use this
     // weaker comparison to authorize a read or send.
@@ -73,7 +78,7 @@ impl Peer {
 impl Status {
     /// The cursor advances independently of the grant. A new key, account,
     /// origin or set of permissions requires explicit selection again.
-    pub(super) fn cursor(&self, selected: &Peer) -> Option<String> {
+    pub(crate) fn cursor(&self, selected: &Peer) -> Option<String> {
         if !self
             .devices()
             .iter()
@@ -309,6 +314,30 @@ mod tests {
             .push(RemoteScope::Operate);
         assert!(state.cursor(&peer).is_none());
         assert!(!peer.permits(RemoteScope::Operate));
+    }
+
+    #[test]
+    fn activity_rows_require_the_live_outgoing_grant_and_original_account() {
+        use super::super::Directory;
+        let mut state = linked();
+        state.client.origin = Some("server".into());
+        let peer = state.devices().pop().unwrap().peer.unwrap();
+        let before = Directory::read(&state.client, None).unwrap();
+        assert!(before.lists(&peer));
+        let visible =
+            |s: &Status| Directory::read(&s.client, Some(&before)).is_some_and(|d| d.lists(&peer));
+        state.client.connections[0].connected = false;
+        assert!(!visible(&state));
+        state.client.connections[0].connected = true;
+        state.client.snapshot.as_mut().unwrap().account_id = "other".into();
+        assert!(!visible(&state));
+        state.client.snapshot.as_mut().unwrap().account_id = "account".into();
+        state.client.snapshot.as_mut().unwrap().bindings[0]
+            .scopes
+            .push(RemoteScope::Operate);
+        assert!(!visible(&state));
+        state.client.snapshot.as_mut().unwrap().bindings.clear();
+        assert!(!visible(&state));
     }
 
     #[test]

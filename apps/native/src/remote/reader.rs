@@ -3,9 +3,9 @@
 use super::{Peer, Remote};
 use bytebite_code_contracts::{
     HistoryItem, HistoryItemCollection, HistoryPage, HistoryTextChunk, HistoryTextRef,
-    HistoryTextWindow, HistoryWindow, ProviderUpdates, RemoteAgentCall as Call,
+    HistoryTextWindow, HistoryWindow, Project, ProviderUpdates, RemoteAgentCall as Call,
     RemoteAgentReply as Reply, RemoteClientAction, RemoteClientResult, RemoteOperation,
-    RemoteResponse, RemoteTemplate, SessionControl, Snapshot, TurnOverview,
+    RemoteResponse, RemoteTemplate, SessionControl, SessionSummary, Snapshot, TurnOverview,
 };
 use std::collections::HashSet;
 
@@ -55,12 +55,20 @@ fn retry_allowed(client: &bytebite_code_contracts::RemoteClientStatus, peer: &Pe
                 .iter()
                 .any(|c| c.host_id == peer.host_id && c.grant_id == peer.grant_id && !c.ended);
     };
+    // A socket and an active binding can outlive device presence. Treat an
+    // explicitly offline host as unavailable only for the original grant.
+    let host_offline = directory.devices.iter().any(|d| {
+        d.role == bytebite_code_contracts::RemoteRole::Host
+            && d.endpoint_id == peer.host_id
+            && (!d.online || d.suspended)
+    });
     directory.account_id == peer.account_id
         && directory.bindings.iter().any(|binding| {
             // Lease expiry changes presence, not ownership. The reader stays
             // offline until Status::cursor verifies the active binding and
             // negotiated features again. An active, mismatched route is final.
             (!binding.active
+                || host_offline
                 || !client.available
                 || !client
                     .connections
@@ -113,17 +121,14 @@ impl Remote {
     /// Status owns dialing. No Connect action here: an explicit refusal must
     /// not be retried by the background reader.
     pub(crate) async fn reader_cursor(&self, peer: &Peer) -> Result<Option<String>, AccessChange> {
-        let Ok(client) = self.client_status().await else {
-            return Ok(None);
-        };
-        let Ok(status) = self.status_with_client(client).await else {
+        let Ok(status) = self.reader_status().await else {
             return Ok(None);
         };
         status.reader_route(peer)
     }
 
     pub(crate) async fn cursor(&self, peer: &Peer) -> Result<String, String> {
-        self.status_with_client(self.client_status().await?)
+        self.reader_status()
             .await?
             .cursor(peer)
             .ok_or_else(|| "This computer is offline or access has ended.".into())
@@ -215,6 +220,23 @@ impl Remote {
             RemoteResponse::Agent { reply } => Ok(reply),
             _ => Err(INVALID.into()),
         }
+    }
+
+    pub(crate) const ACTIVITY_LIMIT: usize = 16 * 32;
+
+    /// A combined list reads a bounded overview per computer. Never publish
+    /// partial or moving pages under a single sidebar revision.
+    pub(crate) async fn activity_snapshot(&self, peer: &Peer) -> Result<Snapshot, String> {
+        activity_overview(|offset| {
+            self.agent(
+                peer,
+                Call::Overview {
+                    offset,
+                    archived: false,
+                },
+            )
+        })
+        .await
     }
 
     pub async fn snapshot(&self, peer: &Peer) -> Result<Snapshot, String> {
@@ -410,6 +432,109 @@ async fn checked_overview<F: Future<Output = Result<Reply, String>>>(
     Ok((snapshot, Some(verified.into_iter().collect())))
 }
 
+/// The route cursor belongs to the connection, not to the engine store.
+/// Check the epoch at publication without sending any IDs from the old store.
+async fn activity_overview<F: Future<Output = Result<Reply, String>>>(
+    mut page: impl FnMut(u32) -> F,
+) -> Result<Snapshot, String> {
+    const WIDTH: usize = 32;
+    let mut first = None;
+    let mut tail = None;
+    let mut projects = Vec::new();
+    let mut sessions = Vec::new();
+    for offset in (0..Remote::ACTIVITY_LIMIT).step_by(WIDTH) {
+        let Reply::Overview {
+            epoch,
+            sequence,
+            next_offset,
+            projects: folders,
+            sessions: rows,
+        } = page(offset as u32).await?
+        else {
+            return Err(INVALID.into());
+        };
+        if epoch.is_empty()
+            || folders.len() > WIDTH
+            || rows.len() > WIDTH
+            || next_offset.is_some_and(|next| {
+                next as usize != offset + WIDTH || folders.len().max(rows.len()) != WIDTH
+            })
+        {
+            return Err(CHANGED.into());
+        }
+        if offset == 0 {
+            first = Some((epoch.clone(), sequence, folders, rows));
+        } else {
+            // The final check can replace only page zero. Every later page
+            // must already describe exactly the same revision of one store.
+            if first
+                .as_ref()
+                .is_none_or(|(id, start, ..)| *id != epoch || *start > sequence)
+                || *tail.get_or_insert(sequence) != sequence
+                || (folders.is_empty() && rows.is_empty())
+                || (!folders.is_empty() && projects.len() != offset - WIDTH)
+                || (!rows.is_empty() && sessions.len() != offset - WIDTH)
+            {
+                return Err(CHANGED.into());
+            }
+            projects.extend(folders);
+            sessions.extend(rows);
+        }
+        if next_offset.is_some() {
+            continue;
+        }
+
+        let Reply::Overview {
+            epoch: now,
+            sequence: revision,
+            next_offset: next,
+            projects: newer_projects,
+            sessions: newer_rows,
+        } = page(0).await?
+        else {
+            return Err(INVALID.into());
+        };
+        if epoch != now
+            || revision < sequence
+            || newer_projects.len() > WIDTH
+            || newer_rows.len() > WIDTH
+        {
+            return Err(CHANGED.into());
+        }
+        let (_, baseline, mut head_projects, mut head_rows) = first.ok_or(CHANGED)?;
+        if baseline != sequence {
+            // Recover a moving first page only when it links to the verified
+            // tail at exactly that revision. Never deduplicate a paging hole.
+            if revision != sequence
+                || next != Some(WIDTH as u32)
+                || newer_projects.len().max(newer_rows.len()) != WIDTH
+            {
+                return Err(CHANGED.into());
+            }
+            head_projects = newer_projects;
+            head_rows = newer_rows;
+        }
+        if (!projects.is_empty() && head_projects.len() != WIDTH)
+            || (!sessions.is_empty() && head_rows.len() != WIDTH)
+        {
+            return Err(CHANGED.into());
+        }
+        head_projects.extend(projects);
+        head_rows.extend(sessions);
+        let mut project_ids = HashSet::new();
+        let mut session_ids = HashSet::new();
+        if head_projects.iter().any(|p| !project_ids.insert(&p.id))
+            || head_rows.iter().any(|s| {
+                s.archive.is_some() || s.side_chat_parent_id.is_some() || !session_ids.insert(&s.id)
+            })
+        {
+            return Err(CHANGED.into());
+        }
+        return Ok(overview_snapshot(epoch, sequence, head_projects, head_rows));
+    }
+    Err("This computer has too many sessions to load in one view.".into())
+}
+
 /// One foreground read has a finite page budget. Never publish a truncated
 /// list or combine two different stores if a host restarts mid-read.
 async fn overview<F: Future<Output = Result<Reply, String>>>(
@@ -437,7 +562,9 @@ async fn overview<F: Future<Output = Result<Reply, String>>>(
         else {
             return Err(INVALID.into());
         };
-        if epoch.as_ref().is_some_and(|first| *first != current)
+        if rows.len() > 32
+            || folders.len() > 32
+            || epoch.as_ref().is_some_and(|first| *first != current)
             || revision < previous
             || next_offset.is_some_and(|next| next <= offset)
         {
@@ -460,38 +587,46 @@ async fn overview<F: Future<Output = Result<Reply, String>>>(
             continue;
         }
         return Ok((
-            Snapshot {
-                epoch: current,
-                sequence: baseline,
-                projects,
-                sessions,
-                background_task_sessions: None,
-                provider_updates: ProviderUpdates {
-                    checks_enabled: false,
-                    check_state: None,
-                    entries: vec![],
-                    manual_commands: vec![],
-                },
-                provider_profiles: vec![],
-                removed_providers: vec![],
-                restart_continuations: vec![],
-                provider_checks: vec![],
-                usage_limits: vec![],
-                command_catalogs: vec![],
-                runtime_recovery_error: None,
-                storage: None,
-                draft: None,
-            },
+            overview_snapshot(current, baseline, projects, sessions),
             revision,
         ));
     }
     Err("This computer has too many sessions to load in one view.".into())
 }
 
+fn overview_snapshot(
+    epoch: String,
+    sequence: u32,
+    projects: Vec<Project>,
+    sessions: Vec<SessionSummary>,
+) -> Snapshot {
+    Snapshot {
+        epoch,
+        sequence,
+        projects,
+        sessions,
+        background_task_sessions: None,
+        provider_updates: ProviderUpdates {
+            checks_enabled: false,
+            check_state: None,
+            entries: vec![],
+            manual_commands: vec![],
+        },
+        provider_profiles: vec![],
+        removed_providers: vec![],
+        restart_continuations: vec![],
+        provider_checks: vec![],
+        usage_limits: vec![],
+        command_catalogs: vec![],
+        runtime_recovery_error: None,
+        storage: None,
+        draft: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bytebite_code_contracts::Project;
     use std::future::ready;
 
     fn projects(epoch: &str, offset: u32, next_offset: Option<u32>) -> Reply {
@@ -511,6 +646,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn activity_rejects_a_restart_after_the_final_page() {
+        let mut epochs = ["old", "new"].into_iter();
+        let result =
+            activity_overview(|offset| ready(Ok(projects(epochs.next().unwrap(), offset, None))))
+                .await;
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
+    async fn activity_repairs_only_a_complete_same_revision_first_page() {
+        for (change, accept) in [
+            ("stable tail", true),
+            ("moving", false),
+            ("duplicate", false),
+            ("gap", false),
+        ] {
+            let mut offsets = vec![];
+            let result = activity_overview(|offset| {
+                offsets.push(offset);
+                let final_read = offsets.len() == 3;
+                let start = if offset != 0 {
+                    32
+                } else if final_read && change != "duplicate" {
+                    0
+                } else {
+                    1
+                };
+                let end = if offset != 0 { 33 } else { start + 32 };
+                ready(Ok(Reply::Overview {
+                    epoch: "same".into(),
+                    sequence: if offsets.len() == 1 {
+                        10
+                    } else if final_read && change == "moving" {
+                        12
+                    } else {
+                        11
+                    },
+                    next_offset: (offset == 0).then_some(if final_read && change == "gap" {
+                        64
+                    } else {
+                        32
+                    }),
+                    projects: vec![],
+                    sessions: (start..end).map(|i| row(i.to_string())).collect(),
+                }))
+            })
+            .await;
+            assert_eq!(offsets, [0, 32, 0]);
+            assert_eq!(result.is_ok(), accept, "{change}");
+            if let Ok(snapshot) = result {
+                assert_eq!(snapshot.sequence, 11);
+                assert_eq!(snapshot.sessions.len(), 33);
+                assert_eq!(snapshot.sessions[0].id, "0");
+                assert_eq!(snapshot.sessions[32].id, "32");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_page_budget_rejects_a_partial_list() {
+        let mut calls = 0;
+        let result = activity_overview(|offset| {
+            calls += 1;
+            ready(Ok(Reply::Overview {
+                epoch: "same".into(),
+                sequence: 10,
+                next_offset: Some(offset + 32),
+                projects: vec![],
+                sessions: (offset..offset + 32).map(|i| row(i.to_string())).collect(),
+            }))
+        })
+        .await;
+        assert_eq!(calls, 16);
+        assert!(result.is_err());
+    }
+
+    #[tokio::test]
     async fn pages_the_host_without_inheriting_a_local_draft_or_provider_capabilities() {
         let (snapshot, _) =
             overview(|offset| ready(Ok(projects("same", offset, (offset == 0).then_some(32)))))
@@ -524,15 +736,16 @@ mod tests {
         assert!(!snapshot.provider_updates.checks_enabled);
     }
 
-    #[tokio::test]
-    async fn moving_offset_rechecks_skipped_work_once_without_advancing_the_watermark() {
-        let row = |id: String| {
-            serde_json::from_value::<bytebite_code_contracts::SessionSummary>(serde_json::json!({
+    fn row(id: String) -> SessionSummary {
+        serde_json::from_value::<bytebite_code_contracts::SessionSummary>(serde_json::json!({
             "id":id, "title":"Current", "workspace":"test","provider":"test","providerInstance":"test",
             "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"working",
             "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":1
         })).unwrap()
-        };
+    }
+
+    #[tokio::test]
+    async fn moving_offset_rechecks_skipped_work_once_without_advancing_the_watermark() {
         let mut rows = (0..33).map(|i| row(i.to_string())).collect::<Vec<_>>();
         let mut calls = 0;
         let protected = Some((
@@ -624,14 +837,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_disconnected_reader_never_retries_a_refusal_or_a_changed_grant() {
+    fn bound_client(peer: &Peer) -> bytebite_code_contracts::RemoteClientStatus {
         use bytebite_code_contracts::{
             RemoteClientConnection, RemoteClientStatus, RemoteDirectoryBinding,
             RemoteDirectorySnapshot, RemoteScope,
         };
-        let peer = crate::remote::devices::test_peer();
-        let mut client = RemoteClientStatus {
+        RemoteClientStatus {
             available: true,
             client_id: Some(peer.client_id.clone()),
             connections: vec![RemoteClientConnection {
@@ -661,7 +872,63 @@ mod tests {
                 lease_until_ms: 0,
             }),
             ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_stale_connected_socket_does_not_revoke_an_offline_hosts_parked_drafts() {
+        use bytebite_code_contracts::{
+            RemoteClientStatus, RemoteDirectoryDevice, RemoteRole, RemoteScope,
         };
+        let peer = crate::remote::devices::test_peer();
+        let mut client = bound_client(&peer);
+        client.connections[0].connected = true;
+        client.connections[0].cursor = "active".into();
+        client
+            .snapshot
+            .as_mut()
+            .unwrap()
+            .devices
+            .push(RemoteDirectoryDevice {
+                endpoint_id: peer.host_id.clone(),
+                device_id: None,
+                role: RemoteRole::Host,
+                label: "Remote".into(),
+                kind: None,
+                suspended: false,
+                online: false,
+                last_seen_ms: 0,
+            });
+        let route = |client: &RemoteClientStatus| {
+            super::super::Status {
+                client: client.clone(),
+                host: serde_json::from_value(serde_json::json!({
+                    "mode":"off","grants":[],"connected":[],"devices":[],"pending":[],
+                    "activity":[],"pendingRevocations":0
+                }))
+                .unwrap(),
+            }
+            .reader_route(&peer)
+        };
+        assert_eq!(route(&client), Ok(None));
+        client.snapshot.as_mut().unwrap().devices[0].online = true;
+        assert_eq!(route(&client), Ok(Some("active".into())));
+        client.snapshot.as_mut().unwrap().devices[0].suspended = true;
+        assert_eq!(route(&client), Ok(None));
+        client.snapshot.as_mut().unwrap().bindings[0].scopes.pop();
+        assert_eq!(route(&client), Err(AccessChange::Grant));
+        client.snapshot.as_mut().unwrap().bindings[0]
+            .scopes
+            .push(RemoteScope::Operate);
+        client.connections[0].ended = true;
+        assert_eq!(route(&client), Err(AccessChange::Grant));
+    }
+
+    #[test]
+    fn a_disconnected_reader_never_retries_a_refusal_or_a_changed_grant() {
+        use bytebite_code_contracts::RemoteScope;
+        let peer = crate::remote::devices::test_peer();
+        let mut client = bound_client(&peer);
         assert!(retry_allowed(&client, &peer));
         client.snapshot.as_mut().unwrap().bindings[0].active = false;
         assert!(retry_allowed(&client, &peer));

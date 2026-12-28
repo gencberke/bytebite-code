@@ -59,7 +59,14 @@ impl Retained {
     }
 
     pub fn take_for(&mut self, peer: &Peer) -> Option<Self> {
-        if self.key().is_some_and(|key| &key.peer != peer) {
+        self.take_for_epoch(peer, None)
+    }
+
+    pub fn take_for_epoch(&mut self, peer: &Peer, epoch: Option<&str>) -> Option<Self> {
+        if self
+            .key()
+            .is_some_and(|key| &key.peer != peer || epoch.is_some_and(|e| key.epoch != e))
+        {
             return None;
         }
         Some(std::mem::take(self))
@@ -301,6 +308,24 @@ pub(in crate::peer) mod tests {
         assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
         assert_eq!(error, Some("disk full"));
         assert!(visit.is_empty());
+    }
+
+    #[test]
+    fn activity_cannot_take_parked_files_for_a_replacement_store() {
+        let mut window = Retained::default();
+        let saved = parked(Some("disk full"));
+        let key = saved.key.clone();
+        window.drafts.push(saved);
+        assert!(
+            window
+                .take_for_epoch(&key.peer, Some("replacement"))
+                .is_none()
+        );
+        assert_eq!(window.usage(), (1, 3));
+        let mut visit = window.take_for_epoch(&key.peer, Some(&key.epoch)).unwrap();
+        let (draft, files, _) = visit.recover(&key, Err("disk full")).unwrap();
+        assert_eq!(draft.text, "local revision");
+        assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
     }
 
     #[test]

@@ -1,3 +1,4 @@
+mod computers;
 mod filters;
 mod indicator;
 pub(super) use indicator::Indicator;
@@ -7,6 +8,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct State {
+    computers: computers::Computers,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
     filter: Option<filters::Field>,
@@ -43,6 +45,7 @@ pub(super) enum Row {
         project: Option<String>,
     },
     Session {
+        source: usize,
         session: String,
         index: usize,
         background: bool,
@@ -147,7 +150,7 @@ fn sidebar_palette(mut p: Palette) -> Palette {
     p
 }
 
-fn adjacent(ids: &[String], selected: Option<&str>, direction: i8) -> Option<String> {
+fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8) -> Option<T> {
     let last = ids.len().checked_sub(1)?;
     let current = selected.and_then(|id| ids.iter().position(|s| s == id));
     let index = match direction {
@@ -178,7 +181,6 @@ impl Desktop {
         } else {
             "compact"
         };
-        let snapshot = &self.model.snapshot;
         let selected = self
             .tabs
             .get(&self.active)
@@ -186,18 +188,6 @@ impl Desktop {
         let groups =
             self.sidebar_state
                 .grouped(&self.model, self.activity, selected, &self.host.directory);
-        let index: HashMap<_, _> = snapshot
-            .sessions
-            .iter()
-            .enumerate()
-            .map(|(i, s)| (s.id.as_str(), i))
-            .collect();
-        let background: HashSet<_> = snapshot
-            .background_task_sessions
-            .iter()
-            .flatten()
-            .map(String::as_str)
-            .collect();
         let mut rows = Vec::new();
         for group in groups {
             let limited = !self.activity && group.id != "pinned";
@@ -224,20 +214,19 @@ impl Desktop {
             } else {
                 usize::MAX
             };
-            let members = group.sessions.into_iter().filter_map(|session| {
-                let &at = index.get(session.as_str())?;
-                let busy = background.contains(session.as_str());
+            let members = group.sessions.into_iter().map(|item| {
                 let keep = limited
-                    && (selected == Some(session.as_str()) || kept(&snapshot.sessions[at], busy));
-                Some((
+                    && (selected == Some(&item.session.id) || kept(item.session, item.background));
+                (
                     Row::Session {
-                        session,
-                        index: at,
-                        background: busy,
+                        source: item.source,
+                        session: item.session.id.clone(),
+                        index: item.index,
+                        background: item.background,
                         layout,
                     },
                     keep,
-                ))
+                )
             });
             shelf(&mut rows, key, shown, members);
         }
@@ -278,7 +267,7 @@ impl Desktop {
             self.sidebar_state.opened = selected.clone().filter(|id| {
                 self.sidebar_rows
                     .iter()
-                    .any(|row| matches!(row,Row::Session{session,..} if session==id))
+                    .any(|row| matches!(row,Row::Session{source: 0,session,..} if session==id))
             });
         }
         self.rebuild_sidebar();
@@ -286,13 +275,31 @@ impl Desktop {
             && let Some(i) = self
                 .sidebar_rows
                 .iter()
-                .position(|row| matches!(row,Row::Session{session,..} if *session==id))
+                .position(|row| matches!(row,Row::Session{source: 0,session,..} if *session==id))
         {
             self.sidebar_list.scroll_to_reveal_item(i);
         }
     }
 
+    // The local command palette can only dispatch local Session IDs.
     pub(super) fn adjacent_session(&self, direction: i8) -> Option<String> {
+        self.adjacent_target(direction, true).map(|(_, id)| id)
+    }
+
+    pub(super) fn step_sidebar(&mut self, direction: i8, window: &mut Window, cx: &mut Cx) {
+        let Some((source, session)) = self.adjacent_target(direction, false) else {
+            return;
+        };
+        if source == 0 {
+            self.open(Some(session), false, window, cx);
+        } else if let Some(owner) = self.sidebar_state.computers.source(source) {
+            let peer = owner.peer.clone();
+            let epoch = owner.snapshot.epoch.clone();
+            self.open_listed_peer(&peer, &epoch, &session, window, cx);
+        }
+    }
+
+    fn adjacent_target(&self, direction: i8, local_only: bool) -> Option<(usize, String)> {
         let selected = self.selection_target(
             self.tabs
                 .get(&self.active)
@@ -300,54 +307,48 @@ impl Desktop {
         );
         let now = chrono::Utc::now().timestamp_millis();
         let snapshot = &self.model.snapshot;
-        // Projects shortcut navigation includes folded and paged-out rows.
-        // Activity follows the filtered, expanded list, including a read row
-        // the user just opened. Waiting always uses the attention ranking.
-        let ids: Vec<String> = if !self.activity && direction != 0 {
+        let mut ids: Vec<(usize, String)> = if !self.activity && direction != 0 {
             activity::groups(snapshot, &self.model.settings, false, now)
                 .into_iter()
                 .flat_map(|g| g.sessions)
+                .map(|id| (0, id))
                 .collect()
         } else if direction == 0 {
-            let defaults = bytebite_code_contracts::SettingsSnapshot {
-                sequence: 0,
-                settings: vec![],
-            };
-            let groups = activity::groups(snapshot, &defaults, true, now);
-            let mut waiting = groups
-                .into_iter()
-                .find(|g| g.id == "needs-you")
-                .map(|g| g.sessions)
-                .unwrap_or_default();
-            if self.activity && !self.sidebar_state.filters.is_empty() {
-                let mut matching: HashSet<_> = activity::groups_with_filters(
-                    snapshot,
-                    &defaults,
-                    now,
-                    &self.sidebar_state.filters,
-                )
-                .into_iter()
-                .flat_map(|g| g.sessions)
-                .collect();
-                if let Some(id) = selected
-                    .as_ref()
-                    .filter(|id| self.sidebar_state.opened.as_ref() == Some(id))
-                {
-                    matching.insert(id.clone());
-                }
-                waiting.retain(|id| matching.contains(id));
-            }
-            waiting
+            let state = &self.sidebar_state;
+            let opened = selected
+                .as_deref()
+                .filter(|id| self.activity && state.opened.as_deref() == Some(*id))
+                .map(|id| ("local", id));
+            let all = activity::ActivityFilters::default();
+            activity::merged(
+                state.computers.inputs(&self.model),
+                activity::ActivityGrouping::default(),
+                now,
+                if self.activity { &state.filters } else { &all },
+                opened,
+            )
+            .0
+            .into_iter()
+            .find(|g| g.id == "needs-you")
+            .into_iter()
+            .flat_map(|g| g.sessions)
+            .map(|row| (row.source, row.session.id.clone()))
+            .collect()
         } else {
             self.sidebar_rows
                 .iter()
                 .filter_map(|r| match r {
-                    Row::Session { session, .. } => Some(session.clone()),
+                    Row::Session {
+                        source, session, ..
+                    } => Some((*source, session.clone())),
                     _ => None,
                 })
                 .collect()
         };
-        adjacent(&ids, selected.as_deref(), direction)
+        if local_only || !self.activity {
+            ids.retain(|(source, _)| *source == 0);
+        }
+        adjacent(&ids, selected.map(|id| (0, id)).as_ref(), direction)
     }
 
     pub(super) fn sidebar_setting(
@@ -522,24 +523,25 @@ impl Desktop {
                     .into_any_element()
             }
             Some(Row::Session {
+                source,
                 session,
                 index,
                 background,
                 layout,
             }) => {
-                let Some(s) = self
-                    .model
-                    .snapshot
-                    .sessions
-                    .get(*index)
-                    .filter(|s| s.id == *session)
-                else {
+                let owner = self.sidebar_state.computers.source(*source);
+                let snapshot = match (source, owner) {
+                    (0, _) => &self.model.snapshot,
+                    (_, Some(owner)) => &owner.snapshot,
+                    _ => return div().into_any_element(),
+                };
+                let Some(s) = snapshot.sessions.get(*index).filter(|s| s.id == *session) else {
                     return div().into_any_element();
                 };
                 column()
                     .w_full()
                     .pb(px(2.))
-                    .child(self.sidebar_session(s, *background, layout, p, cx))
+                    .child(self.sidebar_session(s, owner, *background, layout, p, cx))
                     .into_any_element()
             }
             Some(Row::Page {
@@ -597,12 +599,14 @@ impl Desktop {
     fn sidebar_session(
         &self,
         s: &SessionSummary,
+        owner: Option<&crate::peer::ActivityComputer>,
         background: bool,
         layout: &str,
         p: Palette,
         cx: &Cx,
     ) -> Div {
-        let selected = !self.library
+        let selected = owner.is_none()
+            && !self.library
             && self.tabs.get(&self.active).and_then(|t| t.session.as_ref()) == Some(&s.id);
         let now = chrono::Utc::now().timestamp_millis();
         let age = activity::age(s.last_activity_at_ms, now);
@@ -614,13 +618,18 @@ impl Desktop {
         let compact = layout == "compact";
         use SessionState::*;
         let status = Indicator::for_session(s, background, now, p);
+        let snapshot = owner.map_or(&self.model.snapshot, |o| &o.snapshot);
         let project = s
             .project_id
             .as_ref()
-            .and_then(|id| self.model.snapshot.projects.iter().find(|pr| &pr.id == id));
+            .and_then(|id| snapshot.projects.iter().find(|pr| &pr.id == id));
         let name = project
             .map(|pr| pr.name.as_str())
             .unwrap_or("Without a project");
+        let computer = owner.map(|o| o.label.as_str()).or_else(|| {
+            (self.activity && cards["computerNames"] == "every").then_some("This computer")
+        });
+        let name = computer.map_or_else(|| name.to_owned(), |c| format!("{c} · {name}"));
         let provider = provider_label(&s.provider);
         let label = format!(
             "{}, {name}, {provider}, {}, {age}",
@@ -636,6 +645,9 @@ impl Desktop {
                 .when(s.unread, |v| v.font_weight(FontWeight::MEDIUM))
                 .child(s.title.clone()),
         );
+        if compact && let Some(computer) = computer {
+            title = title.child(caption(computer.to_owned(), p).truncate().max_w(px(82.)));
+        }
         if self.activity && compact && status.is_none() {
             title = title.child(caption(age.clone(), p));
         }
@@ -688,18 +700,26 @@ impl Desktop {
             49.
         };
         let target = s.id.clone();
-        let mut control = action(
-            format!("session-{target}"),
-            label,
-            p,
-            cx,
-            move |this, w, cx| {
-                if this.dismiss(cx) {
-                    this.open(Some(target.clone()), false, w, cx);
-                }
+        let remote = owner.map(|o| (o.peer.clone(), o.snapshot.epoch.clone()));
+        let control_id = owner.map_or_else(
+            || format!("session-{target}"),
+            |o| {
+                format!(
+                    "remote-session-{}",
+                    json!([o.peer.activity_id(), o.snapshot.epoch, target])
+                )
             },
-        )
-        .on_drag(navigation::TabDrag::Sidebar(s.id.clone()), chrome::tab_drag)
+        );
+        let mut control = action(control_id, label, p, cx, move |this, w, cx| {
+            if let Some((peer, epoch)) = &remote {
+                this.open_listed_peer(peer, epoch, &target, w, cx);
+            } else if this.dismiss(cx) {
+                this.open(Some(target.clone()), false, w, cx);
+            }
+        })
+        .when(owner.is_none(), |d| {
+            d.on_drag(navigation::TabDrag::Sidebar(s.id.clone()), chrome::tab_drag)
+        })
         .h(px(height))
         .px(px(8.))
         .gap(px(8.))
@@ -714,6 +734,13 @@ impl Desktop {
         } else {
             control.child(harness).child(lines)
         };
+        if owner.is_some() {
+            return row()
+                .w_full()
+                .rounded(px(8.))
+                .hover(move |d| d.bg(p.hover))
+                .child(control);
+        }
         let target = s.id.clone();
         let menu = icon(
             format!("session-menu-{target}"),
@@ -856,6 +883,7 @@ impl Desktop {
         switch = if self.activity {
             let active = self.sidebar_state.filter_count();
             switch
+                .children(self.computer_filter(p, cx))
                 .when(active > 0, |d| {
                     d.child(caption(active.to_string(), p).text_color(p.accent))
                 })
@@ -1014,6 +1042,16 @@ impl Desktop {
                 self.activity && (self.sidebar_state.empty || self.sidebar_state.hidden > 0),
                 |d| d.child(self.activity_notice(p, cx)),
             )
+            .when(
+                self.activity && self.sidebar_state.computers.incomplete,
+                |d| {
+                    d.child(
+                        caption("Some computers could not be listed.", p)
+                            .px_2()
+                            .py_1(),
+                    )
+                },
+            )
             .child(archive)
             .child(footer)
     }
@@ -1025,21 +1063,15 @@ mod tests {
 
     #[test]
     fn adjacent_navigation_clamps_but_waiting_wraps() {
-        let ids = ["failed", "approval", "question"].map(String::from);
-        assert_eq!(adjacent(&ids, None, -1).as_deref(), Some("question"));
-        assert_eq!(adjacent(&ids, None, 1).as_deref(), Some("failed"));
-        assert_eq!(adjacent(&ids, Some("question"), 1), None);
-        assert_eq!(adjacent(&ids, Some("failed"), -1), None);
-        assert_eq!(
-            adjacent(&ids, Some("question"), 0).as_deref(),
-            Some("failed")
-        );
-        assert_eq!(
-            adjacent(&ids, Some("filtered-out"), 0).as_deref(),
-            Some("failed")
-        );
-        assert_eq!(adjacent(&ids[..1], Some("failed"), 0), None);
-        assert_eq!(adjacent(&[], None, 0), None);
+        let ids = ["failed", "approval", "question"];
+        assert_eq!(adjacent(&ids, None, -1), Some("question"));
+        assert_eq!(adjacent(&ids, None, 1), Some("failed"));
+        assert_eq!(adjacent(&ids, Some(&"question"), 1), None);
+        assert_eq!(adjacent(&ids, Some(&"failed"), -1), None);
+        assert_eq!(adjacent(&ids, Some(&"question"), 0), Some("failed"));
+        assert_eq!(adjacent(&ids, Some(&"filtered-out"), 0), Some("failed"));
+        assert_eq!(adjacent(&ids[..1], Some(&"failed"), 0), None);
+        assert_eq!(adjacent::<&str>(&[], None, 0), None);
     }
 
     #[test]
@@ -1049,6 +1081,7 @@ mod tests {
             let members = (0..40).map(|index| {
                 (
                     Row::Session {
+                        source: 0,
                         session: index.to_string(),
                         index,
                         background: false,

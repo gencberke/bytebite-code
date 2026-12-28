@@ -657,6 +657,7 @@ impl Desktop {
         } else {
             0.
         };
+        self.sync_activity_computers(sidebar > 0. && self.activity && window.is_visible(), cx);
         let surface = p.background.opacity(self.style.surface_opacity);
         let mut main = row().size_full().items_stretch().overflow_hidden();
         if sidebar > 0. {
@@ -975,10 +976,8 @@ impl Desktop {
             cx.propagate();
             return;
         }
-        if self.can_select_tab(cx)
-            && let Some(session) = self.adjacent_session(direction)
-        {
-            self.open(Some(session), false, w, cx);
+        if self.can_select_tab(cx) {
+            self.step_sidebar(direction, w, cx);
         }
     }
 
@@ -1047,6 +1046,7 @@ impl Render for Desktop {
             self.render_count += 1;
         }
         if self.close_phase == lifetime::Phase::Finishing {
+            self.sync_activity_computers(false, cx);
             // Unmount interactive descendants, including the platform input
             // handler. An overlay alone leaves focused editors accepting paste.
             let p = self.palette;
@@ -1196,9 +1196,11 @@ impl Render for Desktop {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
         if self.onboarding() {
+            self.sync_activity_computers(false, cx);
             root = root.bg(p.background).child(self.preferences.clone());
         } else if let Some(expanded) = self.expanded_page(cx) {
             // No hidden input or command target participates in focus traversal.
+            self.sync_activity_computers(false, cx);
             root = root.bg(p.background).child(expanded);
         } else {
             root = root.child(self.workbench(window, cx));
