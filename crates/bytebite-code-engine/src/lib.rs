@@ -215,6 +215,8 @@ struct State {
     store: Option<HistoryStore>,
     epoch: String,
     sequence: u32,
+    /// Last committed removal of an imported session within this engine epoch.
+    import_removal: Option<u32>,
     remote_updates: remote_agent::RemoteUpdates,
     /// A worker is returning the disk space of deleted Sessions (GEN-388).
     returning_space: bool,
@@ -437,6 +439,9 @@ impl State {
                 self.declined_extensions.remove(session_id);
                 self.turn_changes.cancel_session(session_id);
                 if let Some(session) = self.sessions.remove(session_id) {
+                    if session.summary.external_origin.is_some() {
+                        self.import_removal = Some(self.sequence);
+                    }
                     self.forget_turn_workspace(&session.summary.workspace);
                 }
                 Engine::prune_turn_changes(self);
@@ -1057,6 +1062,7 @@ impl Engine {
             store: None,
             epoch,
             sequence: 0,
+            import_removal: None,
             remote_updates: Default::default(),
             returning_space: false,
             sessions: HashMap::new(),

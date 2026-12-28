@@ -83,22 +83,11 @@ fn metadata(state: &State) -> Result<&Connection, String> {
     Ok(db)
 }
 
-// Deleting a Session removes its previous receipts, then commits the
-// deletion receipt in the same transaction. A retry with no import receipt
-// must not recreate a deleted Session. Ordinary Turn activity stays unrelated.
-fn import_generation(state: &State, revision: &str) -> Result<String, String> {
-    let deletion: Option<String> = store(state)?
-        .connection
-        .query_row(
-            "SELECT command_id FROM receipts r WHERE r.session_id IS NOT NULL
-         AND NOT EXISTS(SELECT 1 FROM sessions s WHERE s.id=r.session_id)
-         ORDER BY r.rowid DESC LIMIT 1",
-            [],
-            |row| row.get(0),
-        )
-        .optional()
-        .map_err(|_| STORAGE)?;
-    digest((revision, deletion))
+// Remote launch revisions already bind the engine epoch. Within it, a
+// deletion (including automatic retention without a receipt) invalidates
+// outstanding import previews. Recorded successes still resolve first.
+fn import_stamp(file: &str, revision: &str, removal: Option<u32>) -> Result<String, String> {
+    digest((file, revision, removal))
 }
 
 fn activity(s: &SessionState) -> Result<String, String> {
@@ -785,8 +774,7 @@ impl Engine {
             .transpose()?;
         let allow_create = |state: &State| {
             source.is_some_and(|(file, stamp)| {
-                import_generation(state, revision)
-                    .and_then(|generation| digest((file, generation)))
+                import_stamp(file, revision, state.import_removal)
                     .is_ok_and(|expected| expected == stamp)
             })
         };
@@ -807,10 +795,7 @@ impl Engine {
             .map_err(|_| UNAVAILABLE)?;
         // The provider's conversation identifier is not a remote capability.
         // Reuse the bounded, project- and file-specific revision as the row key.
-        let generation = {
-            let state = self.0.lock_state().map_err(|_| STORAGE)?;
-            import_generation(&state, revision)?
-        };
+        let removal = self.0.lock_state().map_err(|_| STORAGE)?.import_removal;
         for entry in &mut sessions.entries {
             if entry.title.contains(&entry.conversation_id)
                 || entry.title.split_whitespace().any(|word| {
@@ -819,7 +804,7 @@ impl Engine {
             {
                 entry.title = "Imported Session".into();
             }
-            let stamp = digest((&entry.revision, &generation))?;
+            let stamp = import_stamp(&entry.revision, revision, removal)?;
             entry.revision.push('.');
             entry.revision.push_str(&stamp);
             entry.conversation_id.clone_from(&entry.revision);

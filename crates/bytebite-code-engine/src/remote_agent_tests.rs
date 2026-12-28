@@ -1305,13 +1305,38 @@ async fn remote_import_is_bound_to_the_reviewed_project_and_revocable_until_comm
     }
     let Reply::Imported { session_id } = f
         .engine
-        .remote_call(PHONE, "account", reviewed)
+        .remote_call(PHONE, "account", reviewed.clone())
         .await
         .unwrap()
     else {
         panic!()
     };
     assert_ne!(session_id, ids[0]);
+
+    // Retention deletes without a command receipt. An earlier host review
+    // must not authorize rebuilding the conversation after expiry.
+    let archive = f.engine.dispatch(Command::ArchiveSession {
+        command_id: id(),
+        session_id: session_id.clone(),
+    });
+    assert!(archive.accepted, "{archive:?}");
+    {
+        let mut state = f.engine.0.lock_state().unwrap();
+        state.archive_clock_offset_ms = 8.0 * 86_400_000.0;
+        state.restart_ready = true;
+    }
+    let retention = f.engine.dispatch(Command::SaveSetting {
+        command_id: id(),
+        setting: Setting {
+            key: ARCHIVE_RETENTION_SETTING_KEY.into(),
+            value: 7.into(),
+        },
+    });
+    assert!(retention.accepted, "{retention:?}");
+    assert_eq!(f.session_count(), 1);
+    let replay = f.engine.remote_call(PHONE, "account", reviewed).await;
+    assert!(replay.is_err(), "expired import was recreated: {replay:?}");
+    assert_eq!(f.session_count(), 1);
 }
 
 #[tokio::test]
