@@ -22,6 +22,18 @@ const question = 'Acceptance flow'
 const unsent = question + ' keep this unsent note'
 const followUp = 'One more'
 
+function completedSession() {
+  return [
+    wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+    { op: 'resize', width: 1280, height: 850 },
+    wait({ width: 1280, height: 850 }),
+    { op: 'text', text: question },
+    press('enter'),
+    wait({ sessions: 1, status: 'completed', turns: 1, history: true, draft_bytes: 0 }),
+    capture
+  ]
+}
+
 function disconnectedStop(alreadyPressed) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -474,16 +486,34 @@ export const journeys = {
   },
   'offline-stop': { steps: disconnectedStop(true) },
   'offline-first-stop': { steps: disconnectedStop(false) },
+  'offline-recovery': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'subscription_gaps' },
+      wait({ online: false, history: true, status: 'completed', turns: 1 }),
+      capture,
+      // No command or user action should be needed to resume updates.
+      wait({ online: true, history: true, status: 'completed', turns: 1 }),
+      capture,
+      { op: 'subscription_gaps' },
+      wait({ online: false, history: true, status: 'completed' }),
+      click(530, 54),
+      wait({ online: false, session: false, tabs: 2, editor: true }),
+      { op: 'text', text: unsent },
+      click(1220, 18),
+      wait({ online: true, session: false, tabs: 2, can_go_back: true }),
+      { op: 'check_draft', text: unsent, new_session: true },
+      capture,
+      click(228, 18),
+      wait({ session: true, history: true, turns: 1, status: 'completed', can_go_forward: true }),
+      capture
+    ]
+  },
   'offline-followup': {
     reply: 'Completed',
     steps: [
-      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
-      { op: 'resize', width: 1280, height: 850 },
-      wait({ width: 1280, height: 850 }),
-      { op: 'text', text: question },
-      press('enter'),
-      wait({ sessions: 1, status: 'completed', turns: 1, history: true, draft_bytes: 0 }),
-      capture,
+      ...completedSession(),
       { op: 'hold_ordinary' },
       { op: 'text', text: followUp },
       press('enter'),
@@ -667,6 +697,16 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       for (const frame of [queued, removed, stopped, returned]) {
         assert.equal(frame.session_id, running.session_id, 'session changed')
         assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
+      }
+    }
+    if (name === 'offline-recovery') {
+      assert.equal(params('turn/steer').length, 0)
+      const [before, offline, reconnected, draft, returned] = events.filter((e) => e.capture).map((e) => e.state)
+      assert.ok(before.session_id && before.turn_id)
+      assert.equal(draft.session, false)
+      for (const frame of [offline, reconnected, returned]) {
+        assert.equal(frame.session_id, before.session_id)
+        assert.equal(frame.turn_id, before.turn_id)
       }
     }
     const offlineStop = name === 'offline-stop' || name === 'offline-first-stop'

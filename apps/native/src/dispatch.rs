@@ -47,7 +47,7 @@ impl Dispatch {
                         CommandOutcome::resolve(
                             &reader,
                             receipt,
-                            reader.event_sequence()?,
+                            0,
                             CommandOutcome::starts_session(command),
                         )
                     })

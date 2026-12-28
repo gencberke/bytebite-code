@@ -62,16 +62,17 @@ impl Desktop {
             .is_some_and(|state| state.dialog.busy())
     }
 
-    pub(super) fn disconnect_import(&mut self, error: String) -> String {
+    pub(super) fn disconnect_import(&mut self) {
         let Some(import) = self.external.take() else {
-            return error;
+            return;
         };
         if import.opening.is_some() {
-            format!("Session imported. Reconnect to open it from the original project. {error}")
+            self.notice = Some(
+                "Session imported. Open it from the original project once reconnected.".into(),
+            );
         } else if import.dialog.busy() {
-            format!("Import unconfirmed. Check the original project before trying again. {error}")
-        } else {
-            error
+            self.notice =
+                Some("Import unconfirmed. Check the original project before trying again.".into());
         }
     }
 

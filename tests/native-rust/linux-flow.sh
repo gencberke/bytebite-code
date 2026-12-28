@@ -39,7 +39,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  history-race|offline-followup)
+  history-race|offline-followup|offline-recovery)
     scenario=measure-reply
     printf '%s' '{"reply":"Completed","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
     touch "$root/control/continue"

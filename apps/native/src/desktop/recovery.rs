@@ -1,66 +1,94 @@
-//! The two dispatch lanes and the event stream arrive independently. Track
-//! the furthest acknowledged change without keeping commands or replaying work.
+//! The local event stream owns two immediate recoveries. A longer outage
+//! belongs to the window, which can pause for Quit and resume on cancellation.
+//! No recovery path resubmits a provider command.
 use super::*;
 
 #[derive(Default)]
 pub(super) struct Recovery {
-    acknowledged: u32,
+    wait: Option<Task<()>>,
     connecting: bool,
+    backoff: Backoff,
+}
+
+#[derive(Default)]
+struct Backoff {
+    attempts: u8,
+    subscribed: Option<Instant>,
+}
+
+impl Backoff {
+    fn delay(&self) -> Duration {
+        Duration::from_secs((2u64 << self.attempts.min(4)).min(30))
+    }
+
+    fn gap(&mut self, now: Instant) {
+        if self
+            .subscribed
+            .take()
+            .is_some_and(|start| now.duration_since(start) >= crate::connection::STABLE_CONNECTION)
+        {
+            self.attempts = 0;
+        }
+    }
 }
 
 impl Recovery {
-    pub(super) fn acknowledge(&mut self, through: u32) {
-        self.acknowledged = self.acknowledged.max(through);
-    }
-
     pub(super) fn connecting(&self) -> bool {
         self.connecting
     }
 
-    fn missing(&self, sequence: u32) -> bool {
-        self.acknowledged > sequence
+    pub(super) fn cancel_wait(&mut self) {
+        self.wait = None;
     }
 
     fn begin(&mut self) -> bool {
         if self.connecting {
             return false;
         }
+        self.cancel_wait();
         self.connecting = true;
-        // One attempt covers all receipts observed before subscribe. A
-        // later receipt can race the new snapshot and belongs to its stream.
-        self.acknowledged = 0;
+        self.backoff.attempts = self.backoff.attempts.saturating_add(1);
         true
     }
 }
 
 impl Desktop {
+    pub(super) fn schedule_reconnect(&mut self, window: &Window, cx: &mut Cx) {
+        if self.online
+            || self.closing()
+            || self.recovery.connecting()
+            || self.recovery.wait.is_some()
+        {
+            return;
+        }
+        let after = self.recovery.backoff.delay();
+        self.recovery.wait = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(after).await;
+            let _ = this.update_in(cx, |this, window, cx| this.reconnect(window, cx));
+        }));
+    }
+
     pub(super) fn listen(events: Receiver<Delivery>, window: &Window, cx: &mut Cx) -> Task<()> {
         cx.spawn_in(window, async move |this, cx| {
-            let mut previous_snapshot = false;
             while let Ok(delivery) = events.recv().await {
-                let offline = matches!(&delivery, Delivery::Offline(_));
-                let snapshot = matches!(&delivery, Delivery::Reconnected(_));
+                let offline = matches!(&delivery, Delivery::Offline);
                 if this
                     .update_in(cx, |this, window, cx| match delivery {
                         Delivery::Reconnected(model) => {
-                            let unchanged = previous_snapshot
-                                && this.model.snapshot.epoch == model.snapshot.epoch
-                                && this.model.snapshot.sequence == model.snapshot.sequence;
-                            this.replace_snapshot(*model, !unchanged, window, cx)
+                            this.recovery.backoff.gap(Instant::now());
+                            this.replace_snapshot(*model, window, cx)
                         }
                         Delivery::Events(events) => this.apply(events, window, cx),
-                        Delivery::Offline(error) => {
+                        Delivery::Offline => {
                             this.online = false;
-                            let error = this.disconnect_import(error);
+                            this.recovery.backoff.gap(Instant::now());
+                            this.disconnect_import();
                             this.sync_usage_watch(cx);
                             this.retain_inherited();
                             this.inspector.update(cx, |view, cx| view.hide(cx));
                             this.sync_other_panel(true, window, cx);
                             this.notifications.disconnected();
-                            this.notice = Some(error);
-                            if this.recovery.missing(this.model.snapshot.sequence) {
-                                this.reconnect(window, cx);
-                            }
+                            this.schedule_reconnect(window, cx);
                             cx.notify();
                         }
                     })
@@ -69,7 +97,6 @@ impl Desktop {
                 {
                     break;
                 }
-                previous_snapshot = snapshot;
             }
         })
     }
@@ -85,22 +112,17 @@ impl Desktop {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.recovery.connecting = false;
-                if this.closing() {
+                if this.online || this.closing() {
                     return;
                 }
                 match result {
                     Ok(Ok((connection, model, events))) => {
                         this._connection = connection;
                         this._receive = Self::listen(events, window, cx);
-                        this.replace_snapshot(model, true, window, cx);
+                        this.replace_snapshot(model, window, cx);
                         this.flush_selection(cx);
                     }
-                    _ => {
-                        this.notice = Some(
-                            "Could not reconnect. Check the session before retrying an action."
-                                .into(),
-                        )
-                    }
+                    _ => this.schedule_reconnect(window, cx),
                 }
                 cx.notify();
             });
@@ -108,19 +130,15 @@ impl Desktop {
         .detach();
     }
 
-    fn replace_snapshot(
-        &mut self,
-        model: Model,
-        reload_history: bool,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
+    fn replace_snapshot(&mut self, model: Model, window: &mut Window, cx: &mut Cx) {
         // A subscription gap does not cancel an interrupt in the local
         // engine. Hold duplicate clicks until its normal deadline or rejection.
         if self.model.snapshot.epoch != model.snapshot.epoch {
             self.stops.clear();
-            self.recovery.acknowledged = 0;
         }
+        let reload_history = self.model.snapshot.epoch != model.snapshot.epoch
+            || self.model.snapshot.sequence != model.snapshot.sequence;
+        self.recovery.backoff.subscribed = Some(Instant::now());
         self.responses.reconnect(&model.snapshot.epoch);
 
         self.notifications.connected(&model);
@@ -132,14 +150,14 @@ impl Desktop {
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
-        self.notice = None;
         self.online = true;
         self.sync_configuration(cx);
-        self.pages.clear();
-        self.rebuild_sidebar();
-        // A second identical snapshot can carry fresher settings, but a
-        // second transcript read would supersede a perfectly usable one.
+        // A fresh subscription can carry later settings even when the
+        // transcript revision is unchanged. Preserve the pending read,
+        // scroll anchor and live page in that case.
         if reload_history {
+            self.pages.clear();
+            self.rebuild_sidebar();
             for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                 if let Some(tab) = self.tabs.get_mut(&key)
                     && tab.session.is_some()
@@ -172,22 +190,25 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::Recovery;
+    use super::{Duration, Instant, Recovery};
 
     #[test]
-    fn two_lanes_and_a_manual_retry_share_one_subscription() {
-        let mut recovery = Recovery::default();
-        recovery.acknowledge(107);
-        recovery.acknowledge(103);
-        assert!(recovery.missing(104));
-        assert!(recovery.begin());
-        recovery.acknowledge(112);
-        assert!(!recovery.begin());
-        recovery.connecting = false;
-        assert!(recovery.missing(110));
-        assert!(!recovery.missing(112));
-        assert!(recovery.begin());
-        recovery.connecting = false;
-        assert!(!recovery.missing(110), "same receipt retried twice");
+    fn only_a_stable_subscription_restores_the_fast_retry() {
+        let mut retry = Recovery::default();
+        let now = Instant::now();
+        for seconds in [2, 4, 8, 16, 30, 30] {
+            assert_eq!(retry.backoff.delay(), Duration::from_secs(seconds));
+            assert!(retry.begin());
+            assert!(!retry.begin(), "manual and timed retries raced");
+            retry.connecting = false;
+            if seconds == 4 {
+                // One successful subscription followed by another gap.
+                retry.backoff.subscribed = Some(now);
+                retry.backoff.gap(now + Duration::from_secs(1));
+            }
+        }
+        retry.backoff.subscribed = Some(now);
+        retry.backoff.gap(now + Duration::from_secs(31));
+        assert_eq!(retry.backoff.delay(), Duration::from_secs(2));
     }
 }

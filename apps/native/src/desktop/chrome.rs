@@ -661,9 +661,7 @@ impl Desktop {
                     .flex_shrink_0()
                     .window_control_area(WindowControlArea::Drag),
             )
-            .child(Self::notice_text(
-                self.notice.as_deref().unwrap_or("Disconnected"),
-            ));
+            .child(Self::notice_text("Disconnected. Retrying automatically."));
         if self.recovery.connecting() {
             bar.child(div().flex_shrink_0().child("Reconnecting…"))
         } else {
@@ -1276,9 +1274,7 @@ impl Render for Desktop {
         }
         if let Some(problem) = self.storage_notice(cx) {
             root = root.child(problem.when(!self.online, |el| el.top(px(42. + BAR))));
-        } else if self.online
-            && let Some(notice) = &self.notice
-        {
+        } else if let Some(notice) = &self.notice {
             let find_open = self
                 .search
                 .as_ref()
@@ -1286,7 +1282,11 @@ impl Render for Desktop {
             root = root.child(
                 row()
                     .absolute()
-                    .top(px(BAR + 16.))
+                    .top(px(if self.online {
+                        BAR + 16.
+                    } else {
+                        2. * BAR + 16.
+                    }))
                     .when(find_open, |el| el.left(px(16.)))
                     .when(!find_open, |el| el.right(px(16.)))
                     .max_w(px(530.).min(window.viewport_size().width - px(32.)))

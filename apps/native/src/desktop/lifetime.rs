@@ -62,8 +62,15 @@ impl Desktop {
         self.close_phase != Phase::Open
     }
 
-    fn set_close_phase(&mut self, phase: Phase, cx: &mut Cx) {
+    fn set_close_phase(&mut self, phase: Phase, window: &Window, cx: &mut Cx) {
         self.close_phase = phase;
+        if self.closing() {
+            self.recovery.cancel_wait();
+        } else {
+            // A cancelled prompt or a rejected final close check can leave
+            // the window offline. Re-arm a delay, not an immediate attempt.
+            self.schedule_reconnect(window, cx);
+        }
         self.sync_usage_watch(cx);
         cx.notify();
     }
@@ -181,7 +188,7 @@ impl Desktop {
         let Some((title, detail, confirm)) = risks.prompt() else {
             return self.quit(risks, window, cx);
         };
-        self.set_close_phase(Phase::Confirming, cx);
+        self.set_close_phase(Phase::Confirming, window, cx);
         let answer = window.prompt(
             PromptLevel::Warning,
             title,
@@ -192,7 +199,7 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let confirmed = answer.await == Ok(1);
             let _ = this.update_in(cx, |this, window, cx| {
-                this.set_close_phase(Phase::Open, cx);
+                this.set_close_phase(Phase::Open, window, cx);
                 if confirmed && this.can_finish_close(false, cx) {
                     this.quit(risks, window, cx);
                 }
@@ -207,7 +214,7 @@ impl Desktop {
             return;
         }
         let previous = window.focused(cx);
-        self.set_close_phase(Phase::Finishing, cx);
+        self.set_close_phase(Phase::Finishing, window, cx);
         self.focus.focus(window, cx);
         self.pages.clear();
         let host = self.host.clone();
@@ -231,7 +238,7 @@ impl Desktop {
                 let raced =
                     can_close && !changed && !approved.stop_work && !host.reserve_idle_quit();
                 if !can_close || changed || raced {
-                    this.set_close_phase(Phase::Open, cx);
+                    this.set_close_phase(Phase::Open, w, cx);
                     if let Some(focus) = previous {
                         focus.focus(w, cx);
                     }

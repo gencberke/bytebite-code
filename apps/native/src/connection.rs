@@ -6,6 +6,8 @@ use bytebite_code_engine::{Engine, LocalTarget, Subscription};
 use std::{collections::HashMap, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
+pub const STABLE_CONNECTION: Duration = Duration::from_secs(30);
+
 pub struct Model {
     pub snapshot: Snapshot,
     pub settings: SettingsSnapshot,
@@ -16,7 +18,7 @@ pub struct Model {
 pub enum Delivery {
     Reconnected(Box<Model>),
     Events(Vec<EngineEvent>),
-    Offline(String),
+    Offline,
 }
 
 pub struct Connection {
@@ -102,6 +104,7 @@ async fn forward(
     #[cfg(feature = "driver")] gaps: Receiver<()>,
 ) {
     let mut recoveries = 0;
+    let mut subscribed = tokio::time::Instant::now();
     loop {
         #[cfg(not(feature = "driver"))]
         let first = live.recv().await;
@@ -143,7 +146,6 @@ async fn forward(
                     if tx.send(Delivery::Events(batch)).await.is_err() {
                         return;
                     }
-                    recoveries = 0;
                     continue;
                 }
             }
@@ -151,6 +153,11 @@ async fn forward(
         }
         // A replacement subscription is atomic with its snapshot. Never append a
         // fragment to the pre-gap revision or resubmit an uncertain command.
+        // A single event between bursts of lag is not a healthy stream.
+        // Bound the number of eager full snapshots in a noisy interval.
+        if subscribed.elapsed() >= STABLE_CONNECTION {
+            recoveries = 0;
+        }
         recoveries += 1;
         if recoveries > 2 {
             break;
@@ -158,6 +165,7 @@ async fn forward(
         let source = engine.clone();
         match tokio::task::spawn_blocking(move || subscribe(&source)).await {
             Ok(Ok((model, next))) => {
+                subscribed = tokio::time::Instant::now();
                 sequence = model.snapshot.sequence;
                 live = next;
                 if tx
@@ -171,11 +179,7 @@ async fn forward(
             _ => break,
         }
     }
-    let _ = tx
-        .send(Delivery::Offline(
-            "The connection could not synchronize. Reconnect to continue.".into(),
-        ))
-        .await;
+    let _ = tx.send(Delivery::Offline).await;
 }
 
 fn replace<T>(items: &mut Vec<T>, value: T, same: impl Fn(&T, &T) -> bool) {
@@ -409,25 +413,6 @@ pub(crate) async fn dispatch(
                     | Command::ConfigureSessionModel { .. }
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
-                    // These receipts can overtake the stream that publishes
-                    // their effect. Only user actions need a revision barrier.
-                    | Command::StartSession { .. }
-                    | Command::SendMessage { .. }
-                    | Command::SubmitAttachedMessage { .. }
-                    | Command::StartSideChat { .. }
-                    | Command::CreateFork { .. }
-                    | Command::Interrupt { .. }
-                    | Command::QueueMessage { .. }
-                    | Command::SteerTurn { .. }
-                    | Command::SteerQueuedMessage { .. }
-                    | Command::RemoveQueuedMessage { .. }
-                    | Command::EditQueuedMessage { .. }
-                    | Command::PauseQueue { .. }
-                    | Command::ResumeQueue { .. }
-                    | Command::ContinueInterruptedTurn { .. }
-                    | Command::ResumeLimitedTurn { .. }
-                    | Command::AnswerRequest { .. }
-                    | Command::AnswerQuestion { .. }
             );
             let first = CommandOutcome::starts_session(&other);
             let receipt = match target {
