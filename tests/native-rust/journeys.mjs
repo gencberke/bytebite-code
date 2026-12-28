@@ -20,6 +20,27 @@ const undo = click(1214, 80)
 const question = 'Acceptance flow'
 // A normal send settlement would consume this shared prefix.
 const unsent = question + ' keep this unsent note'
+const followUp = 'One more'
+
+function disconnectedStop(alreadyPressed) {
+  return [
+    wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+    { op: 'resize', width: 1280, height: 850 },
+    wait({ width: 1280, height: 850 }),
+    { op: 'text', text: question },
+    press('enter'),
+    wait({ sessions: 1, status: 'working', history: true, reply_bytes: 67, draft_bytes: 0 }),
+    capture,
+    ...(alreadyPressed ? [{ op: 'hold_control' }, { op: 'click_stop' }, wait({ stop_pending: true })] : []),
+    { op: 'subscription_gaps' },
+    wait({ online: false, history: true, status: 'working', stop_pending: alreadyPressed, reply_bytes: 67 }),
+    capture,
+    { op: alreadyPressed ? 'release_dispatch' : 'click_stop' },
+    wait({ online: true, history: true, status: 'interrupted', turns: 1, stop_pending: false }),
+    capture
+  ]
+}
+
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
 
 function openSide(active) {
@@ -451,24 +472,35 @@ export const journeys = {
       wait({ session: false, tabs: 2, can_go_forward: true, fault: false })
     ]
   },
-  'offline-stop': {
+  'offline-stop': { steps: disconnectedStop(true) },
+  'offline-first-stop': { steps: disconnectedStop(false) },
+  'offline-followup': {
+    reply: 'Completed',
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true }),
       { op: 'resize', width: 1280, height: 850 },
       wait({ width: 1280, height: 850 }),
       { op: 'text', text: question },
       press('enter'),
-      wait({ sessions: 1, status: 'working', history: true, reply_bytes: 67, draft_bytes: 0 }),
+      wait({ sessions: 1, status: 'completed', turns: 1, history: true, draft_bytes: 0 }),
       capture,
-      { op: 'hold_control' },
-      { op: 'click_stop' },
-      wait({ stop_pending: true }),
+      { op: 'hold_ordinary' },
+      { op: 'text', text: followUp },
+      press('enter'),
+      wait({ sending: true, turns: 1 }),
       { op: 'subscription_gaps' },
-      wait({ online: false, history: true, status: 'working', stop_pending: true, reply_bytes: 67 }),
+      wait({ online: false, history: true, status: 'completed', sending: true }),
       capture,
       { op: 'release_dispatch' },
-      click(1206, 809),
-      wait({ online: true, history: true, status: 'interrupted', turns: 1, stop_pending: false }),
+      wait({
+        online: true,
+        history: true,
+        status: 'completed',
+        turns: 2,
+        draft_bytes: 0,
+        sending: false,
+        reply_bytes: 9
+      }),
       capture
     ]
   },
@@ -561,6 +593,22 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(completed.turn_id, working.turn_id)
     return starts.length
   }
+  if (name === 'offline-followup') {
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [question, followUp]
+    )
+    assert.ok(ids[0] && ids[0] === ids[1], 'follow-up left the original provider conversation')
+    assert.deepEqual(interrupts, [])
+    assert.equal(params('turn/steer').length, 0)
+    const [before, offline, settled] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(before.session_id && before.turn_id && settled.turn_id)
+    assert.equal(offline.session_id, before.session_id)
+    assert.equal(offline.turn_id, before.turn_id)
+    assert.equal(settled.session_id, before.session_id)
+    assert.notEqual(settled.turn_id, before.turn_id)
+    return starts.length
+  }
   if (name === 'history-race') {
     assert.deepEqual(
       starts.map((p) => p.input[0].text),
@@ -621,7 +669,8 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(frame.turn_id, running.turn_id, 'original turn changed')
       }
     }
-    if (name === 'offline-stop') {
+    const offlineStop = name === 'offline-stop' || name === 'offline-first-stop'
+    if (offlineStop) {
       const [before, disconnected, after] = events.filter((e) => e.capture).map((e) => e.state)
       assert.ok(before.session_id && before.turn_id)
       for (const frame of [disconnected, after]) {
@@ -629,7 +678,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(frame.turn_id, before.turn_id)
       }
     }
-    if (name === 'main-stop' || name === 'offline-stop' || name === 'queue-remove') {
+    if (name === 'main-stop' || offlineStop || name === 'queue-remove') {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -641,7 +690,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     assert.deepEqual(
       interrupts,
-      ['side-stop', 'main-stop', 'offline-stop', 'queue-remove', 'main', 'screens'].includes(name)
+      offlineStop || ['side-stop', 'main-stop', 'queue-remove', 'main', 'screens'].includes(name)
         ? [...ids].reverse()
         : [],
       'wrong interrupt target or duplicate'

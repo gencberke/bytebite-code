@@ -409,6 +409,25 @@ pub(crate) async fn dispatch(
                     | Command::ConfigureSessionModel { .. }
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
+                    // These receipts can overtake the stream that publishes
+                    // their effect. Only user actions need a revision barrier.
+                    | Command::StartSession { .. }
+                    | Command::SendMessage { .. }
+                    | Command::SubmitAttachedMessage { .. }
+                    | Command::StartSideChat { .. }
+                    | Command::CreateFork { .. }
+                    | Command::Interrupt { .. }
+                    | Command::QueueMessage { .. }
+                    | Command::SteerTurn { .. }
+                    | Command::SteerQueuedMessage { .. }
+                    | Command::RemoveQueuedMessage { .. }
+                    | Command::EditQueuedMessage { .. }
+                    | Command::PauseQueue { .. }
+                    | Command::ResumeQueue { .. }
+                    | Command::ContinueInterruptedTurn { .. }
+                    | Command::ResumeLimitedTurn { .. }
+                    | Command::AnswerRequest { .. }
+                    | Command::AnswerQuestion { .. }
             );
             let first = CommandOutcome::starts_session(&other);
             let receipt = match target {

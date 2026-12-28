@@ -632,6 +632,45 @@ impl Desktop {
         }
     }
 
+    fn notice_text(message: &str) -> Stateful<Div> {
+        let text = SharedString::from(message.to_owned());
+        fill()
+            .id("notice-text")
+            .role(Role::Status)
+            .aria_label(text.clone())
+            .truncate()
+            .child(text.clone())
+            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(text.clone()).build(w, cx))
+    }
+
+    fn connection_bar(&self, cx: &Cx) -> Div {
+        let p = self.palette;
+        let bar = row()
+            .w_full()
+            .h(px(BAR))
+            .flex_shrink_0()
+            .pr(px(8.))
+            .gap(px(8.))
+            .bg(p.panel)
+            .border_b_1()
+            .border_color(p.border)
+            .child(
+                div()
+                    .w(px(if cfg!(target_os = "macos") { 90. } else { 24. }))
+                    .h_full()
+                    .flex_shrink_0()
+                    .window_control_area(WindowControlArea::Drag),
+            )
+            .child(Self::notice_text(
+                self.notice.as_deref().unwrap_or("Disconnected"),
+            ));
+        if self.recovery.connecting() {
+            bar.child(div().flex_shrink_0().child("Reconnecting…"))
+        } else {
+            bar.child(button("reconnect", "Reconnect", p, cx, Self::reconnect))
+        }
+    }
+
     fn workbench(&mut self, window: &mut Window, cx: &mut Cx) -> Div {
         if !cx.has_active_drag() {
             self.layout.preview = None;
@@ -664,7 +703,12 @@ impl Desktop {
             cx,
         );
         let surface = p.background.opacity(self.style.surface_opacity);
-        let mut main = row().size_full().items_stretch().overflow_hidden();
+        let mut main = row()
+            .w_full()
+            .flex_1()
+            .min_h_0()
+            .items_stretch()
+            .overflow_hidden();
         if sidebar > 0. {
             main = main.child(
                 column()
@@ -806,16 +850,20 @@ impl Desktop {
                     cx.notify();
                 }
             }))
+            .when(!self.online, |el| el.child(self.connection_bar(cx)))
             .child(main);
         if sidebar > 0. {
-            area = area.child(self.resize_bar(None, sidebar, cx));
+            area = area.child(
+                self.resize_bar(None, sidebar, cx)
+                    .when(!self.online, |el| el.top(px(2. * BAR))),
+            );
         }
         if let Some(search) = &self.search {
             if search.read(cx).is_find() {
                 area = area.child(
                     div()
                         .absolute()
-                        .top(px(48.))
+                        .top(px(if self.online { 48. } else { 48. + BAR }))
                         .right(px(12.))
                         .w(px(384.))
                         .occlude()
@@ -1207,49 +1255,55 @@ impl Render for Desktop {
                 }
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
-        if self.onboarding() {
-            self.sync_activity_computers(false, cx);
-            root = root.bg(p.background).child(self.preferences.clone());
-        } else if let Some(expanded) = self.expanded_page(cx) {
+        let standalone = if self.onboarding() {
+            Some(div().size_full().child(self.preferences.clone()))
+        } else {
+            self.expanded_page(cx)
+        };
+        if let Some(view) = standalone {
             // No hidden input or command target participates in focus traversal.
             self.sync_activity_computers(false, cx);
-            root = root.bg(p.background).child(expanded);
+            root = root.bg(p.background);
+            if !self.online {
+                root = root
+                    .child(self.connection_bar(cx))
+                    .child(fill().relative().min_h_0().child(view));
+            } else {
+                root = root.child(view);
+            }
         } else {
             root = root.child(self.workbench(window, cx));
         }
         if let Some(problem) = self.storage_notice(cx) {
-            root = root.child(problem);
-        }
-        if let Some(notice) = self
-            .notice
-            .clone()
-            .or_else(|| (!self.online).then(|| "Disconnected".into()))
+            root = root.child(problem.when(!self.online, |el| el.top(px(42. + BAR))));
+        } else if self.online
+            && let Some(notice) = &self.notice
         {
-            let mut toast = row()
-                .absolute()
-                .bottom(px(16.))
-                .right(px(16.))
-                .max_w(px(530.))
-                .occlude()
-                .shadow_lg()
-                .rounded(px(12.))
-                .p(px(10.))
-                .bg(p.panel)
-                .border_1()
-                .border_color(p.border)
-                .gap(px(10.))
-                .child(div().flex_1().min_w_0().child(notice));
-            if !self.online {
-                toast = toast.child(button("reconnect", "Reconnect", p, cx, |s, w, cx| {
-                    s.reconnect(w, cx)
-                }));
-            } else {
-                toast = toast.child(icon("dismiss-notice", "Dismiss", "x", p, cx, |s, _, cx| {
-                    s.notice = None;
-                    cx.notify();
-                }));
-            }
-            root = root.child(toast);
+            let find_open = self
+                .search
+                .as_ref()
+                .is_some_and(|search| search.read(cx).is_find());
+            root = root.child(
+                row()
+                    .absolute()
+                    .top(px(BAR + 16.))
+                    .when(find_open, |el| el.left(px(16.)))
+                    .when(!find_open, |el| el.right(px(16.)))
+                    .max_w(px(530.).min(window.viewport_size().width - px(32.)))
+                    .occlude()
+                    .shadow_lg()
+                    .rounded(px(12.))
+                    .p(px(10.))
+                    .bg(p.panel)
+                    .border_1()
+                    .border_color(p.border)
+                    .gap(px(10.))
+                    .child(Self::notice_text(notice))
+                    .child(icon("dismiss-notice", "Dismiss", "x", p, cx, |s, _, cx| {
+                        s.notice = None;
+                        cx.notify();
+                    })),
+            );
         }
         root.children(self.attachment_overlay(window, cx))
             .children(self.import_overlay(window, cx))

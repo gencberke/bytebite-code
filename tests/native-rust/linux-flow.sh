@@ -39,7 +39,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  history-race)
+  history-race|offline-followup)
     scenario=measure-reply
     printf '%s' '{"reply":"Completed","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
     touch "$root/control/continue"
@@ -67,7 +67,7 @@ HTML
     head=$(git -C "$root/workspace" rev-parse HEAD)
     printf "create refs/heads/topic%s $head\n" {00..31} | git -C "$root/workspace" update-ref --stdin
     ;;
-  import-session|import-read-only|export-session|launch-menus|queue-remove|offline-stop) ;;
+  import-session|import-read-only|export-session|launch-menus|queue-remove|offline-stop|offline-first-stop) ;;
   *) scenario=$journey ;;
 esac
 number=$((200 + RANDOM % 25000))

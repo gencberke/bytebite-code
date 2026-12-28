@@ -22,6 +22,9 @@ pub(super) enum TabDrag {
 // place until the engine accepts the request, even when tabs change quickly.
 #[derive(Default)]
 pub(super) struct Navigation {
+    // Only defer an actual change. Re-selecting on every subscription
+    // would mark a deliberately unread session as read.
+    deferred_selection: bool,
     places: Vec<Option<String>>,
     index: usize,
     // SelectSession command id and, for Back/Forward only, the requested index.
@@ -438,6 +441,12 @@ impl Desktop {
         }
     }
 
+    pub(super) fn flush_selection(&mut self, cx: &mut Cx) {
+        if self.navigation.deferred_selection && self.navigation.pending.is_none() {
+            self.reselect_active(cx);
+        }
+    }
+
     fn reselect_active(&mut self, cx: &mut Cx) {
         let Some(tab) = self.tabs.get(&self.active) else {
             return;
@@ -471,6 +480,14 @@ impl Desktop {
         destination: Option<usize>,
         cx: &mut Cx,
     ) {
+        if !self.online {
+            if destination.is_none() {
+                self.navigation.pending = None;
+                self.navigation.deferred_selection = true;
+            }
+            return;
+        }
+        self.navigation.deferred_selection = false;
         let token = id();
         let sent = self.send(
             Command::SelectSession {
@@ -572,7 +589,7 @@ impl Desktop {
     pub(super) fn navigation_target(&self, back: bool) -> Option<usize> {
         let nav = &self.navigation;
         let current = self.tabs.get(&self.active)?;
-        if nav.pending.is_some() || self.closing() || self.covered() {
+        if !self.online || nav.pending.is_some() || self.closing() || self.covered() {
             return None;
         }
         let eligible =

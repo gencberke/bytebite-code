@@ -383,6 +383,16 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let through = outcome.as_ref().map_or(0, |r| r.through);
+        if through > self.model.snapshot.sequence
+            && outcome
+                .as_ref()
+                .is_ok_and(|r| r.receipt.command_id == token && r.receipt.accepted)
+        {
+            self.recovery.acknowledge(through);
+            if !self.online {
+                self.reconnect(window, cx);
+            }
+        }
         let unavailable = outcome.as_ref().is_ok_and(|r| r.destination_unavailable);
         let result = outcome.map(|r| r.receipt);
         self.configuration.receipt(token, &result, through);

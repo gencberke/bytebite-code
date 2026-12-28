@@ -19,6 +19,7 @@ mod menus;
 mod navigation;
 mod pages;
 mod primitives;
+mod recovery;
 mod requests;
 mod sidebar;
 mod surfaces;
@@ -217,6 +218,7 @@ pub struct Desktop {
     checkout: Option<Entity<Checkout>>,
     preparing: Option<(TabId, Draft, String)>,
     online: bool,
+    recovery: recovery::Recovery,
     usage_watch: usage_watch::State,
     close_phase: lifetime::Phase,
     start_pending: bool,
@@ -467,6 +469,7 @@ impl Desktop {
             checkout: None,
             preparing: None,
             online: true,
+            recovery: Default::default(),
             close_phase: Default::default(),
             start_pending: true,
             notice: None,
@@ -634,105 +637,6 @@ impl Desktop {
         )
         .detach();
         inspector
-    }
-
-    fn listen(events: Receiver<Delivery>, window: &Window, cx: &mut Cx) -> Task<()> {
-        cx.spawn_in(window, async move |this, cx| {
-            while let Ok(delivery) = events.recv().await {
-                let offline = matches!(&delivery, Delivery::Offline(_));
-                if this
-                    .update_in(cx, |this, window, cx| match delivery {
-                        Delivery::Reconnected(model) => this.replace_snapshot(*model, window, cx),
-                        Delivery::Events(events) => this.apply(events, window, cx),
-                        Delivery::Offline(error) => {
-                            this.online = false;
-                            let error = this.disconnect_import(error);
-                            this.sync_usage_watch(cx);
-                            this.retain_inherited();
-                            this.inspector.update(cx, |view, cx| view.hide(cx));
-                            this.sync_other_panel(true, window, cx);
-                            this.notifications.disconnected();
-                            this.notice = Some(error);
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                    || offline
-                {
-                    break;
-                }
-            }
-        })
-    }
-
-    fn reconnect(&mut self, window: &mut Window, cx: &mut Cx) {
-        let engine = self.host.engine.clone();
-        let task = tokio::task::spawn_blocking(move || Connection::start(engine));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await;
-            let _ = this.update_in(cx, |this, window, cx| {
-                match result {
-                    Ok(Ok((connection, model, events))) => {
-                        this._connection = connection;
-                        this._receive = Self::listen(events, window, cx);
-                        this.replace_snapshot(model, window, cx);
-                    }
-                    _ => this.notice = Some("Could not reconnect. Try again.".into()),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    fn replace_snapshot(&mut self, model: Model, window: &mut Window, cx: &mut Cx) {
-        // A subscription gap does not cancel an interrupt in the local
-        // engine. Hold duplicate clicks until its normal deadline or rejection.
-        if self.model.snapshot.epoch != model.snapshot.epoch {
-            self.stops.clear();
-        }
-        self.responses.reconnect(&model.snapshot.epoch);
-
-        self.notifications.connected(&model);
-        if self.model.snapshot.epoch == model.snapshot.epoch
-            && let Some(next) = &model.snapshot.draft
-        {
-            self.reconcile_branch(next);
-        }
-        self.model = model;
-        self.awake.sync(&self.model.settings, &self.model.snapshot);
-        self.connect_panels(cx);
-        self.notice = None;
-        self.online = true;
-        self.sync_configuration(cx);
-        self.pages.clear();
-        self.rebuild_sidebar();
-        for key in self.tabs.keys().copied().collect::<Vec<_>>() {
-            if let Some(tab) = self.tabs.get_mut(&key)
-                && tab.session.is_some()
-            {
-                if tab.archive.is_some()
-                    && tab
-                        .session
-                        .as_deref()
-                        .and_then(|id| self.model.session(id))
-                        .is_some_and(|s| s.archive.is_none())
-                {
-                    tab.archive = None;
-                }
-                tab.archive_restore = None;
-                tab.retain_stop(
-                    tab.session.as_deref().and_then(|id| self.model.session(id)),
-                    &self.model.snapshot.epoch,
-                    self.model.snapshot.sequence,
-                );
-                tab.list.reset(0);
-                self.load(key, None, window, cx);
-            }
-        }
-        self.sync_branches(window, cx);
-        self.sync_surface(window, cx);
-        self.sync_import(window, cx);
     }
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
