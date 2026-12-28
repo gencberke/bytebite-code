@@ -218,16 +218,17 @@ impl Remote {
     }
 
     pub async fn snapshot(&self, peer: &Peer) -> Result<Snapshot, String> {
-        overview(|offset| {
-            self.agent(
-                peer,
-                Call::Overview {
-                    offset,
-                    archived: false,
-                },
-            )
-        })
-        .await
+        self.reader_snapshot(peer, None)
+            .await
+            .map(|(snapshot, _)| snapshot)
+    }
+
+    pub(crate) async fn reader_snapshot(
+        &self,
+        peer: &Peer,
+        protected: Option<(String, Vec<String>)>,
+    ) -> Result<(Snapshot, Option<Vec<String>>), String> {
+        checked_overview(protected, |call| self.agent(peer, call)).await
     }
 
     pub(crate) async fn control(
@@ -348,16 +349,78 @@ impl Remote {
     }
 }
 
+/// Offset pagination can skip a session if a preceding row moves between
+/// pages. Recheck at most one batch of missing local work. On a mixed scan,
+/// only the returned or explicitly checked IDs can establish absence.
+async fn checked_overview<F: Future<Output = Result<Reply, String>>>(
+    protected: Option<(String, Vec<String>)>,
+    mut call: impl FnMut(Call) -> F,
+) -> Result<(Snapshot, Option<Vec<String>>), String> {
+    let (mut snapshot, last) = overview(|offset| {
+        call(Call::Overview {
+            offset,
+            archived: false,
+        })
+    })
+    .await?;
+    if last == snapshot.sequence {
+        return Ok((snapshot, None));
+    }
+    let mut verified: HashSet<_> = snapshot.sessions.iter().map(|row| row.id.clone()).collect();
+    if let Some((epoch, ids)) = protected.filter(|(epoch, _)| epoch == &snapshot.epoch) {
+        let room = (256usize * 32)
+            .saturating_sub(snapshot.sessions.len())
+            .min(32);
+        let missing: Vec<_> = ids
+            .into_iter()
+            .filter(|id| verified.insert(id.clone()))
+            .take(room)
+            .collect();
+        if !missing.is_empty() {
+            let Reply::SessionRows {
+                epoch: current,
+                sequence,
+                sessions,
+            } = call(Call::SessionRows {
+                session_ids: missing.clone(),
+            })
+            .await?
+            else {
+                return Err(INVALID.into());
+            };
+            let mut seen = HashSet::new();
+            if current != epoch
+                || sequence < last
+                || sessions.iter().any(|row| {
+                    !missing.contains(&row.id)
+                        || row.archive.is_some()
+                        || !seen.insert(row.id.as_str())
+                })
+            {
+                return Err(CHANGED.into());
+            }
+            snapshot.sessions.extend(sessions);
+            snapshot.sessions.sort_by(|a, b| {
+                b.last_activity_at_ms
+                    .total_cmp(&a.last_activity_at_ms)
+                    .then(a.id.cmp(&b.id))
+            });
+        }
+    }
+    Ok((snapshot, Some(verified.into_iter().collect())))
+}
+
 /// One foreground read has a finite page budget. Never publish a truncated
 /// list or combine two different stores if a host restarts mid-read.
 async fn overview<F: Future<Output = Result<Reply, String>>>(
     mut page: impl FnMut(u32) -> F,
-) -> Result<Snapshot, String> {
+) -> Result<(Snapshot, u32), String> {
     let mut offset = 0;
     let mut epoch = None;
     // Earlier pages can predate a change on a streaming session. Do not
     // advance the whole view's watermark past those rows.
     let mut sequence = None;
+    let mut previous = 0;
     let mut projects = Vec::new();
     let mut sessions = Vec::new();
     let mut project_ids = HashSet::new();
@@ -375,11 +438,12 @@ async fn overview<F: Future<Output = Result<Reply, String>>>(
             return Err(INVALID.into());
         };
         if epoch.as_ref().is_some_and(|first| *first != current)
-            || sequence.is_some_and(|first| revision < first)
+            || revision < previous
             || next_offset.is_some_and(|next| next <= offset)
         {
             return Err(CHANGED.into());
         }
+        previous = revision;
         let baseline = *sequence.get_or_insert(revision);
         projects.extend(
             folders
@@ -395,28 +459,31 @@ async fn overview<F: Future<Output = Result<Reply, String>>>(
             offset = next;
             continue;
         }
-        return Ok(Snapshot {
-            epoch: current,
-            sequence: baseline,
-            projects,
-            sessions,
-            background_task_sessions: None,
-            provider_updates: ProviderUpdates {
-                checks_enabled: false,
-                check_state: None,
-                entries: vec![],
-                manual_commands: vec![],
+        return Ok((
+            Snapshot {
+                epoch: current,
+                sequence: baseline,
+                projects,
+                sessions,
+                background_task_sessions: None,
+                provider_updates: ProviderUpdates {
+                    checks_enabled: false,
+                    check_state: None,
+                    entries: vec![],
+                    manual_commands: vec![],
+                },
+                provider_profiles: vec![],
+                removed_providers: vec![],
+                restart_continuations: vec![],
+                provider_checks: vec![],
+                usage_limits: vec![],
+                command_catalogs: vec![],
+                runtime_recovery_error: None,
+                storage: None,
+                draft: None,
             },
-            provider_profiles: vec![],
-            removed_providers: vec![],
-            restart_continuations: vec![],
-            provider_checks: vec![],
-            usage_limits: vec![],
-            command_catalogs: vec![],
-            runtime_recovery_error: None,
-            storage: None,
-            draft: None,
-        });
+            revision,
+        ));
     }
     Err("This computer has too many sessions to load in one view.".into())
 }
@@ -445,7 +512,7 @@ mod tests {
 
     #[tokio::test]
     async fn pages_the_host_without_inheriting_a_local_draft_or_provider_capabilities() {
-        let snapshot =
+        let (snapshot, _) =
             overview(|offset| ready(Ok(projects("same", offset, (offset == 0).then_some(32)))))
                 .await
                 .unwrap();
@@ -455,6 +522,88 @@ mod tests {
         assert!(snapshot.draft.is_none());
         assert!(snapshot.provider_checks.is_empty());
         assert!(!snapshot.provider_updates.checks_enabled);
+    }
+
+    #[tokio::test]
+    async fn moving_offset_rechecks_skipped_work_once_without_advancing_the_watermark() {
+        let row = |id: String| {
+            serde_json::from_value::<bytebite_code_contracts::SessionSummary>(serde_json::json!({
+            "id":id, "title":"Current", "workspace":"test","provider":"test","providerInstance":"test",
+            "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"working",
+            "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":1
+        })).unwrap()
+        };
+        let mut rows = (0..33).map(|i| row(i.to_string())).collect::<Vec<_>>();
+        let mut calls = 0;
+        let protected = Some((
+            "host".into(),
+            vec!["0".into(), "32".into(), "32".into(), "gone".into()],
+        ));
+        let (snapshot, verified) = checked_overview(protected, |call| {
+            calls += 1;
+            ready(Ok(match call {
+                Call::Overview {
+                    offset: 0,
+                    archived: false,
+                } => {
+                    let sessions = rows[..32].to_vec();
+                    rows.remove(0); // Another client archived a row before the second page.
+                    Reply::Overview {
+                        epoch: "host".into(),
+                        sequence: 10,
+                        projects: vec![],
+                        sessions,
+                        next_offset: Some(32),
+                    }
+                }
+                Call::Overview {
+                    offset: 32,
+                    archived: false,
+                } => Reply::Overview {
+                    epoch: "host".into(),
+                    sequence: 11,
+                    projects: vec![],
+                    sessions: rows[32..].to_vec(),
+                    next_offset: None,
+                },
+                Call::SessionRows { session_ids } => {
+                    assert_eq!(session_ids, ["32", "gone"]);
+                    Reply::SessionRows {
+                        epoch: "host".into(),
+                        sequence: 11,
+                        sessions: vec![rows[31].clone()],
+                    }
+                }
+                _ => panic!("Unexpected overview request"),
+            }))
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls, 3);
+        assert_eq!(snapshot.sequence, 10);
+        assert!(
+            snapshot
+                .sessions
+                .iter()
+                .any(|row| row.id == "32" && row.pending_requests == 1)
+        );
+        let verified = verified.unwrap();
+        assert!(verified.iter().any(|id| id == "gone"));
+        assert!(!verified.iter().any(|id| id == "unverified"));
+    }
+
+    #[tokio::test]
+    async fn a_new_epoch_never_receives_session_ids_from_parked_work() {
+        let (_, verified) =
+            checked_overview(Some(("old".into(), vec!["private".into()])), |call| {
+                let Call::Overview { offset, .. } = call else {
+                    panic!("Old session leaked into a new epoch")
+                };
+                ready(Ok(projects("new", offset, (offset == 0).then_some(32))))
+            })
+            .await
+            .unwrap();
+        assert!(verified.unwrap().is_empty());
     }
 
     #[tokio::test]

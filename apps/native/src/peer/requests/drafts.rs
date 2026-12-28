@@ -18,6 +18,10 @@ impl Drafts {
         self.0.first().map(|saved| &saved.key)
     }
 
+    pub(in crate::peer) fn keys(&self) -> impl Iterator<Item = &DraftKey> {
+        self.0.iter().map(|saved| &saved.key)
+    }
+
     pub(in crate::peer) fn forget_session(&mut self, id: &str) {
         self.0.retain(|saved| saved.key.session != id);
     }
@@ -255,6 +259,35 @@ mod tests {
         );
         assert_eq!(visit.questions.take(&key, &request), answers);
         assert!(visit.is_empty());
+    }
+
+    #[test]
+    fn only_verified_absence_discards_a_parked_answer_during_a_moving_scan() {
+        let mut retained = Retained::default();
+        let saved = partial();
+        let key = saved.key.clone();
+        let request = saved.request.clone();
+        let answers = saved.answers.clone();
+        retained.questions.keep(saved);
+        let protected = retained.protected_sessions(&key.peer, &key.epoch, Some("other"));
+        assert_eq!(protected, ["other", key.session.as_str()]);
+        let snapshot = from_value(json!({
+            "epoch":key.epoch, "sequence":4, "projects":[], "sessions":[],
+            "providerUpdates":{"checksEnabled":false,"entries":[],"manualCommands":[]}
+        }))
+        .unwrap();
+        retained
+            .questions
+            .reconcile_overview(&snapshot, Some(&protected[..1]));
+        retained
+            .questions
+            .reconcile(&key, Some("turn"), std::slice::from_ref(&request));
+        assert_eq!(retained.questions.take(&key, &request), answers);
+        for checked in [Some(protected.as_slice()), None] {
+            retained.questions.keep(partial());
+            retained.questions.reconcile_overview(&snapshot, checked);
+            assert!(retained.is_empty());
+        }
     }
 
     #[test]

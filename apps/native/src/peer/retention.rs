@@ -28,6 +28,26 @@ impl Retained {
             .or_else(|| self.questions.key())
     }
 
+    pub(super) fn protected_sessions(
+        &self,
+        peer: &Peer,
+        epoch: &str,
+        selected: Option<&str>,
+    ) -> Vec<String> {
+        selected
+            .into_iter()
+            .chain(
+                self.questions
+                    .keys()
+                    .chain(self.edits.iter().map(|(key, _)| key))
+                    .chain(self.drafts.iter().map(|saved| &saved.key))
+                    .filter(|key| &key.peer == peer && key.epoch == epoch)
+                    .map(|key| key.session.as_str()),
+            )
+            .map(str::to_owned)
+            .collect()
+    }
+
     pub fn is_empty(&self) -> bool {
         self.key().is_none()
     }

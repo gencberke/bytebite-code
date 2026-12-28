@@ -2,7 +2,7 @@ use super::*;
 use bytebite_code_contracts::SessionSummary;
 
 enum Overview {
-    Full(Box<Snapshot>),
+    Full(Box<Snapshot>, Option<Vec<String>>),
     Rows {
         ids: Vec<String>,
         rows: Vec<SessionSummary>,
@@ -16,6 +16,7 @@ impl Overview {
         peer: &Peer,
         baseline: Option<(String, u32)>,
         ids: Option<Vec<String>>,
+        protected: Option<(String, Vec<String>)>,
     ) -> Result<Self, String> {
         if let (Some((epoch, sequence)), Some(ids)) = (baseline, ids)
             && !ids.is_empty()
@@ -44,14 +45,15 @@ impl Overview {
                 sequence: next,
             });
         }
-        remote.snapshot(peer).await.map(Box::new).map(Self::Full)
+        let (snapshot, verified) = remote.reader_snapshot(peer, protected).await?;
+        Ok(Self::Full(Box::new(snapshot), verified))
     }
 
     fn apply(self, snapshot: &mut Option<Snapshot>) -> Option<Vec<String>> {
         match self {
-            Self::Full(next) => {
+            Self::Full(next, verified) => {
                 *snapshot = Some(*next);
-                None
+                verified
             }
             Self::Rows {
                 ids,
@@ -253,6 +255,17 @@ impl PeerView {
             .snapshot
             .as_ref()
             .map(|s| (s.epoch.clone(), s.sequence));
+        let protected = baseline
+            .as_ref()
+            .map(|(epoch, _)| epoch)
+            .or(reconnect_epoch.as_ref())
+            .map(|epoch| {
+                (
+                    epoch.clone(),
+                    self.retained
+                        .protected_sessions(&peer, epoch, selected.as_deref()),
+                )
+            });
         let latest = self.reading.is_none()
             && self.items.is_none()
             && self.chunk.is_none()
@@ -260,9 +273,9 @@ impl PeerView {
         self.loading = Some(cx.spawn(async move |this, cx| {
             let result = owned_read(async move {
                 let prior = baseline.as_ref().map(|(epoch, _)| epoch.clone());
-                let overview = Overview::fetch(&remote, &peer, baseline, ids).await?;
+                let overview = Overview::fetch(&remote, &peer, baseline, ids, protected).await?;
                 let epoch = match &overview {
-                    Overview::Full(s) => s.epoch.as_str(),
+                    Overview::Full(s, _) => s.epoch.as_str(),
                     Overview::Rows { .. } => prior.as_deref().unwrap_or_default(),
                 };
                 let mut detail = None;
@@ -271,7 +284,12 @@ impl PeerView {
                     && reconnect_epoch.as_deref().is_none_or(|e| e == epoch)
                 {
                     let needed = match &overview {
-                        Overview::Full(s) => archived != s.sessions.iter().any(|row| &row.id == id),
+                        Overview::Full(s, verified) => {
+                            // At the row limit a moving scan may leave even the selected
+                            // session unverified. Still refresh its control and Stop target.
+                            verified.as_ref().is_some_and(|ids| !ids.contains(id))
+                                || archived != s.sessions.iter().any(|row| &row.id == id)
+                        }
                         Overview::Rows { rows, ids, .. } => {
                             if archived {
                                 ids.contains(id) && !rows.iter().any(|row| &row.id == id)
@@ -329,7 +347,7 @@ impl PeerView {
                 };
                 let refreshed = this.files.as_ref().is_some_and(|_| {
                     let rows = match &overview {
-                        Overview::Full(next) => &next.sessions,
+                        Overview::Full(next, _) => &next.sessions,
                         Overview::Rows { rows, .. } => rows,
                     };
                     rows.iter().any(|row| {
@@ -361,7 +379,8 @@ impl PeerView {
                 if old_epoch.as_ref().is_some_and(|e| e != &snapshot.epoch)
                     || (unavailable && selected == this.selected && archived == this.archived)
                     || this.selected.as_ref().is_some_and(|id| {
-                        this.archived == snapshot.sessions.iter().any(|r| r.id == *id)
+                        refreshed_ids.as_ref().is_none_or(|ids| ids.contains(id))
+                            && this.archived == snapshot.sessions.iter().any(|r| r.id == *id)
                     })
                 {
                     if old_epoch.as_ref().is_some_and(|e| e != &snapshot.epoch) {
