@@ -85,19 +85,30 @@ pub(super) use bytebite_code_runtime::private_directory;
 pub(super) fn private_directory(path: &Path) -> Result<File, String> {
     use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
 
-    if let Err(error) = fs::DirBuilder::new().mode(0o700).create(path)
-        && error.kind() != std::io::ErrorKind::AlreadyExists
-    {
-        return Err(error.to_string());
-    }
+    let created = match fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => true,
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => false,
+        Err(error) => return Err(error.to_string()),
+    };
     let directory = File::options()
         .read(true)
         .custom_flags(libc::O_DIRECTORY | libc::O_NOFOLLOW)
         .open(path)
         .map_err(|error| error.to_string())?;
-    let metadata = directory.metadata().map_err(|error| error.to_string())?;
     // SAFETY: geteuid has no arguments or preconditions.
-    if metadata.uid() != unsafe { libc::geteuid() } || metadata.mode() & 0o7777 != 0o700 {
+    let owner = unsafe { libc::geteuid() };
+    let metadata = || directory.metadata().map_err(|error| error.to_string());
+    let mut info = metadata()?;
+    // A setgid parent can propagate its group-inheritance bit even when
+    // mkdir requests 0700. Only clear that bit on the new, pinned directory.
+    if created && info.uid() == owner && info.mode() & 0o7777 == 0o2700 {
+        use std::os::unix::fs::PermissionsExt;
+        directory
+            .set_permissions(fs::Permissions::from_mode(0o700))
+            .map_err(|e| e.to_string())?;
+        info = metadata()?;
+    }
+    if info.uid() != owner || info.mode() & 0o7777 != 0o700 {
         return Err(format!(
             "{} must be owned by the current user and have mode 0700.",
             path.display()
@@ -109,6 +120,29 @@ pub(super) fn private_directory(path: &Path) -> Result<File, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_new_profile_drops_inherited_setgid_without_changing_an_existing_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&root).unwrap();
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o2700)).unwrap();
+        let store = root.join(NAME);
+        let (path, first) = acquire(&store).unwrap();
+        drop(first);
+        assert_eq!(
+            path.metadata().unwrap().permissions().mode() & 0o7777,
+            0o700
+        );
+        fs::set_permissions(&store, fs::Permissions::from_mode(0o2700)).unwrap();
+        assert!(acquire(&store).is_err());
+        assert_eq!(
+            path.metadata().unwrap().permissions().mode() & 0o7777,
+            0o2700
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn only_one_owner_can_open_the_store_until_release() {
