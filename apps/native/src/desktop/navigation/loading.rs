@@ -26,14 +26,14 @@ pub(in crate::desktop) struct Loading {
 
 #[derive(Default)]
 struct Replay {
-    dropped: u32,
+    incomplete: bool,
     dropped_control: u32,
     events: VecDeque<EngineEvent>,
 }
 
 impl Replay {
     fn transcript(&self) -> Option<&VecDeque<EngineEvent>> {
-        (self.dropped == 0).then_some(&self.events)
+        (!self.incomplete).then_some(&self.events)
     }
 }
 
@@ -61,15 +61,24 @@ impl Loading {
         let Some(replay) = &mut self.replay else {
             return;
         };
-        if replay.events.len() == REPLAY_LIMIT {
-            let dropped = replay.events.pop_front().unwrap();
-            replay.dropped = dropped.sequence;
-            if !matches!(
-                dropped.update,
+        // Once text replay is incomplete we must re-read the transcript.
+        // Free its fragments immediately so they cannot evict Stop or an
+        // answered request, and avoid cloning more until the next read.
+        let control = |event: &EngineEvent| {
+            !matches!(
+                event.update,
                 EngineUpdate::ContentAppended { .. } | EngineUpdate::ItemChanged { .. }
-            ) {
-                replay.dropped_control = dropped.sequence;
-            }
+            )
+        };
+        if !replay.incomplete && replay.events.len() == REPLAY_LIMIT {
+            replay.incomplete = true;
+            replay.events.retain(control);
+        }
+        if replay.incomplete && !control(event) {
+            return;
+        }
+        if replay.events.len() == REPLAY_LIMIT {
+            replay.dropped_control = replay.events.pop_front().unwrap().sequence;
         }
         replay.events.push_back(event.clone());
     }
@@ -78,7 +87,11 @@ impl Loading {
         &self,
         after: u32,
     ) -> Option<impl Iterator<Item = &EngineEvent>> {
-        if self.replay.as_ref().is_some_and(|r| r.dropped > after) {
+        if self
+            .replay
+            .as_ref()
+            .is_some_and(|r| r.dropped_control > after)
+        {
             return None;
         }
         Some(
@@ -249,6 +262,9 @@ impl Desktop {
                 Ok(history) => {
                     if let Err(message) = tab.publish_history(intent, history, replay) {
                         tab.history_failed(message);
+                        if tab.history.is_none() {
+                            self.read_fallback_control(key, window, cx);
+                        }
                         cx.notify();
                         return;
                     }
@@ -324,7 +340,19 @@ impl Tab {
             for event in events {
                 history.apply_visible(event, intent.position.is_none());
             }
-        } else if history.control.sequence >= replay.dropped_control {
+        } else {
+            // Even control events can overflow. Do not replace a newer
+            // Turn with stale controls or revive an answered request.
+            if history.control.sequence < replay.dropped_control {
+                let Some(current) = self.control().filter(|c| {
+                    c.epoch == intent.epoch
+                        && c.session_id == intent.session
+                        && c.sequence >= replay.dropped_control
+                }) else {
+                    return Err("Session controls changed while opening history. Try again.".into());
+                };
+                history.control.clone_from(current);
+            }
             for event in &replay.events {
                 crate::history::control_event(&mut history.control, event);
             }
@@ -400,6 +428,52 @@ mod tests {
                 waiting_for_background_tasks: None,
             },
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn streaming_overflow_preserves_stop_and_control_catchup() {
+        use bytebite_code_contracts::{ContentField, HistoryTextRef, HistoryTextValue};
+        let mut loading = Loading::default();
+        loading.pending = Some(request(1));
+        loading.start().unwrap();
+        let mut stopped = event(10);
+        if let EngineUpdate::SessionControlChanged {
+            runtime_present, ..
+        } = &mut stopped.update
+        {
+            *runtime_present = false;
+        }
+        loading.record(&stopped);
+        for sequence in 11..=1035 {
+            loading.record(&EngineEvent {
+                sequence,
+                update: EngineUpdate::ContentAppended {
+                    session_id: "session".into(),
+                    item_id: "reply".into(),
+                    field: ContentField::Text,
+                    previous_revision: (sequence - 1).to_string(),
+                    value: HistoryTextValue {
+                        preview: "a".into(),
+                        complete: false,
+                        byte_length: sequence.to_string(),
+                        text_ref: HistoryTextRef {
+                            id: "text".into(),
+                            revision: sequence.to_string(),
+                        },
+                    },
+                    fragment: "a".into(),
+                    trim_start_bytes: 0,
+                    output_dropped_bytes: None,
+                },
+            });
+        }
+        let mut updates = loading
+            .events(9)
+            .expect("only transcript deltas were dropped");
+        assert_eq!(updates.next(), Some(&stopped));
+        drop(updates);
+        let replay = loading.finish().unwrap();
+        assert!(replay.transcript().is_none());
     }
 
     #[::core::prelude::v1::test]
