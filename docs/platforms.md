@@ -292,6 +292,10 @@ identifies the tested builds and which checks used isolated user spaces.
   the durable record. Losing the host closes its control channel. The supervisor stops
   descendants and recovery checks process identity before taking action.
   A simultaneous loss of the supervisor can leave detached descendants.
+- The app caps itself and its WebKit processes at two glibc memory arenas.
+  A `MALLOC_ARENA_MAX` set by the user wins. Agents, terminals, editors and
+  browsers started from the app do not inherit the app's own limit. See the
+  [memory measurements](#linux-memory-2026-12-27).
 - The app uses GTK for plain text, GIO for system file handling, the desktop
   notification service for alerts and logind for idle inhibition. Delivery
   and inhibition depend on desktop policy. Linked HTML opens as a file link
@@ -331,6 +335,33 @@ The isolated Arch accessibility bus was unavailable.
 The isolated runs used scripted providers. A separate [phone test](plans/remote-access.md#evidence-so-far)
 used the packaged Linux desktop at `03d98075` with an existing Codex login.
 Fresh provider sign-in and installed upgrades still need separate checks.
+
+### Linux memory, 2026-12-27
+
+Release measurement builds on `be7cb4d0`, Arch-based CachyOS, WebKitGTK
+2.54.6, NVIDIA 620.85 and headless KWin at 1920 × 1080 and 60 Hz. Each run
+used a copy of an existing history, opened eight Sessions and scrolled each
+one for three seconds. Values are private memory of the host, page and
+network processes in MiB, two runs each.
+
+| Build | At start | After use | CPU for the work | Frame p95 |
+| --- | ---: | ---: | ---: | ---: |
+| No arena limit | 396 / 394 | 495 / 504 | 7.6 / 7.8 s | 17 ms |
+| Two arenas | 348 / 347 | 446 / 431 | 8.2 / 7.8 s | 17 ms |
+| Two arenas, `WEBKIT_DMABUF_RENDERER_FORCE_SHM=1` | 290 / 287 | 376 / 370 | 9.4 / 9.2 s | 17 ms |
+
+- An empty WebKitGTK window on the same machine holds about 210 MiB of
+  anonymous memory, about 130 of it the NVIDIA GL driver in two processes.
+- The shared-memory transport keeps that driver out of the host. It costs
+  about 1 ms of CPU per frame, so it is not the default. Other GPUs and
+  higher refresh rates are unmeasured.
+- Rejected: `WEBKIT_DISABLE_DMABUF_RENDERER=1` saved the most but hid the
+  WebGL scenes and raised scroll p95 to 25 ms. A 600 MiB WebKit memory limit
+  freed 7% of the page process and slowed opening a Session from 144 to
+  184 ms. A smaller JavaScript heap, fewer painting threads and
+  `malloc_trim` made no measurable difference.
+- Five more rounds over the same eight Sessions left the live JavaScript heap
+  at 35 to 39 MiB.
 
 ### Checking a Linux change
 

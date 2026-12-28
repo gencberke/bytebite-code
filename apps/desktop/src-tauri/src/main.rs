@@ -740,6 +740,11 @@ fn application_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<t
 }
 
 fn main() {
+    // SAFETY: first in main, so no other thread exists yet.
+    #[cfg(target_os = "linux")]
+    unsafe {
+        bytebite_code_runtime::limit_memory_arenas()
+    };
     #[cfg(feature = "measure")]
     measurement::host_started();
     #[cfg(not(target_os = "linux"))]

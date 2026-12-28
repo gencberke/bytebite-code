@@ -3,6 +3,7 @@
 //! writer, the host. Closing it (including host death) starts the kill sweep.
 //! An authenticated datagram permits startup recovery without ever
 //! treating a PID from disk as permission to signal a process.
+mod memory_arenas;
 pub(crate) mod process;
 mod supervisor;
 use super::*;
@@ -10,6 +11,7 @@ use crate::{
     stderr_tail::StderrCapture,
     unix::{JobMode, check_launch_values},
 };
+pub use memory_arenas::{app_only_variable, limit_memory_arenas};
 use process::{Process, descendants};
 use std::{
     collections::HashMap,
@@ -172,6 +174,9 @@ impl Job {
                     command.env_remove(key);
                 }
             }
+        }
+        if let Some(name) = app_only_variable() {
+            command.env_remove(name);
         }
         if let Some(path) = path {
             command.env("PATH", path);
