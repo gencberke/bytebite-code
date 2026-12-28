@@ -104,9 +104,13 @@ impl History {
             EngineUpdate::RequestChanged {
                 session_id,
                 history,
-                ..
-            } if session_id == id => {
-                let Some(fence) = self.fences.get(&history.turn_id) else {
+                request,
+            } if session_id == id
+                && request
+                    .as_ref()
+                    .is_none_or(|r| r.id == history.id && r.turn_id == history.turn_id) =>
+            {
+                let Some(fence) = self.fences.get_mut(&history.turn_id) else {
                     self.mark_unseen(&history.turn_id, seq);
                     return;
                 };
@@ -124,10 +128,19 @@ impl History {
                     self.bytes = self.bytes.saturating_sub(encoded(row));
                     row.clone_from(history);
                 } else {
+                    if rows.iter().any(|r| r.id == history.id) {
+                        return;
+                    }
                     rows.insert(index, (**history).clone());
                     self.bytes += 1;
                 }
                 self.bytes += encoded(history);
+                fence.request_floor = fence.request_floor.max(history.position as usize + 1);
+                // Pending requests live in the controls. They cannot change
+                // visible receipts. Keep their cached pages until settlement.
+                if history.status != RequestStatus::Pending {
+                    fence.requests = seq;
+                }
             }
             EngineUpdate::ItemChanged { session_id, item }
                 if session_id == id && item.session_id == *id && item.child_item_id.is_none() =>
@@ -242,6 +255,7 @@ impl History {
                 Fences {
                     items: seq,
                     requests: seq,
+                    request_floor: turn.request_count as usize,
                     turns: seq,
                 },
             );

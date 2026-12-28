@@ -181,8 +181,11 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
             request: Some(Box::new(request)),
         },
     };
+    let receipts = view.request_sequence("turn-1").unwrap();
     view.apply(&pending);
     assert_eq!(view.control.pending_requests.len(), 1);
+    assert_eq!(view.request_sequence("turn-1"), Some(receipts));
+    assert_eq!(view.request_count(&view.turns[0]), 1);
     history.status = RequestStatus::Resolved;
     view.apply(&EngineEvent {
         sequence: 17,
@@ -193,6 +196,20 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
         },
     });
     view.apply(&pending);
+    let settled = view.request_sequence("turn-1").unwrap();
+    assert!(settled > receipts);
+    let mut wrong = view.requests["turn-1"][0].clone();
+    wrong.id = "different-at-the-same-position".into();
+    view.apply(&EngineEvent {
+        sequence: 18,
+        update: EngineUpdate::RequestChanged {
+            session_id: "s".into(),
+            history: Box::new(wrong),
+            request: None,
+        },
+    });
+    assert_eq!(view.request_sequence("turn-1"), Some(settled));
+    assert_eq!(view.requests["turn-1"][0].id, "request");
     let older = || Older {
         cursor: Some(Boundary::Cursor("edge".into())),
         turns: page(None, vec![turn(0)], 15),
@@ -210,6 +227,50 @@ fn older_page_cannot_demote_control_or_restore_a_closed_request() {
     assert_eq!(view.requests["turn-1"][0].status, RequestStatus::Resolved);
     assert_eq!(view.control.latest_turn.unwrap().position, 1);
     assert_eq!(view.turns[0].position, 0);
+}
+
+#[test]
+fn newer_requests_remain_reachable_when_the_turn_overview_lags_one_page() {
+    let mut view = view();
+    let mut older = turn(0);
+    older.request_count = 100;
+    let entries = (0..100)
+        .map(|i| {
+            serde_json::from_value::<HistoryRequest>(json!({
+                "id":format!("request-{i}"),"turnId":"turn-0","position":i,"status":"resolved",
+                "isQuestion":false,"hasSelectedOption":false,"responseSubmitted":false,
+                "uncertain":false,"title":value("approve","1"),"subject":value("operation","1"),
+                "questionCount":0,"hasAnswers":false
+            }))
+            .unwrap()
+        })
+        .collect();
+    // Another request arrived after reading the overview but before the
+    // first request page. The event is already covered by the page sequence.
+    let mut requests = page(Some(older.id.clone()), entries, 17);
+    requests.has_newer = true;
+    requests.after_cursor = Some("next".into());
+    let mut later = requests.entries.last().unwrap().clone();
+    later.id = "request-100".into();
+    later.position = 100;
+    assert_eq!(
+        view.prepend(Older {
+            cursor: Some(Boundary::Cursor("edge".into())),
+            turns: page(None, vec![older], 16),
+            children: vec![(page(Some("turn-0".into()), vec![], 16), requests)],
+        }),
+        1
+    );
+    view.apply(&EngineEvent {
+        sequence: 17,
+        update: EngineUpdate::RequestChanged {
+            session_id: "s".into(),
+            history: Box::new(later),
+            request: None,
+        },
+    });
+    assert_eq!(view.requests["turn-0"].len(), 100);
+    assert!(view.request_count(&view.turns[0]) > view.requests["turn-0"].len());
 }
 
 #[test]

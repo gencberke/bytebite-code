@@ -58,6 +58,7 @@ pub struct History {
 struct Fences {
     items: u32,
     requests: u32,
+    request_floor: usize,
     turns: u32,
 }
 
@@ -128,6 +129,7 @@ impl Older {
                     .any(|i| i.session_id != session || i.turn_id != turn.id)
                 || items.session_id != session
                 || requests.session_id != session
+                || requests.entries.iter().any(|r| r.turn_id != turn.id)
             {
                 return Err("History page identity changed during loading.".into());
             }
@@ -272,6 +274,17 @@ impl History {
         self.unseen_ids.get(id).is_none_or(|last| *last <= sequence)
     }
 
+    pub fn request_sequence(&self, turn: &str) -> Option<u32> {
+        self.fences.get(turn).map(|f| f.requests)
+    }
+
+    // Request headers can be newer than the Turn overview. Preserve the
+    // next-page hint and the highest observed position even after eviction.
+    pub fn request_count(&self, turn: &TurnOverview) -> usize {
+        let minimum = self.fences.get(&turn.id).map_or(0, |f| f.request_floor);
+        minimum.max(turn.request_count as usize)
+    }
+
     fn accepts_items(&self, page: &HistoryPage<HistoryItem>) -> bool {
         self.accepts(page)
             && page
@@ -342,6 +355,7 @@ impl History {
                 Fences {
                     items: items.sequence,
                     requests: requests.sequence,
+                    request_floor: requests.entries.len() + usize::from(requests.has_newer),
                     turns: page.turns.sequence,
                 },
             );

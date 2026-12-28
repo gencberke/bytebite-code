@@ -115,6 +115,26 @@ fn read_span(
 }
 
 impl History {
+    pub fn needs_message_pages(value: &HistoryTextValue) -> bool {
+        value
+            .byte_length
+            .parse::<usize>()
+            .is_ok_and(|n| n > MESSAGE_LIMIT)
+    }
+
+    pub fn text_pages(value: &HistoryTextValue) -> Option<usize> {
+        let bytes = value.byte_length.parse::<usize>().ok()?;
+        (bytes > 0).then(|| bytes.div_ceil(TOOL_PAGE))
+    }
+
+    /// Inline output and persisted pages use the same raw UTF-8 offsets.
+    /// A growing line cannot move the reader when it crosses the size limit.
+    pub fn inline_output(text: &str, index: usize) -> &str {
+        let start = index.saturating_mul(TOOL_PAGE);
+        &text[text.floor_char_boundary(start)
+            ..text.floor_char_boundary(start.saturating_add(TOOL_PAGE))]
+    }
+
     pub fn tool_pages(value: &HistoryTextValue) -> Option<usize> {
         let bytes = value.byte_length.parse::<usize>().ok()?;
         (!value.complete && bytes > 64 * 1024).then(|| bytes.div_ceil(TOOL_PAGE))
@@ -320,7 +340,17 @@ impl History {
         session_id: &str,
         value: &HistoryTextValue,
     ) -> Result<HistoryTextValue, String> {
-        read(engine, epoch, session_id, value, || false).map_err(|e| e.message)
+        Self::expand_cancellable(engine, epoch, session_id, value, || false)
+    }
+
+    pub fn expand_cancellable(
+        engine: &Engine,
+        epoch: &str,
+        session_id: &str,
+        value: &HistoryTextValue,
+        cancelled: impl Fn() -> bool,
+    ) -> Result<HistoryTextValue, String> {
+        read(engine, epoch, session_id, value, cancelled).map_err(|e| e.message)
     }
 
     /// Accept a completed read only while the exact field revision is mounted.
@@ -424,6 +454,27 @@ mod tests {
     }
 
     #[test]
+    fn a_message_crossing_the_install_limit_keeps_its_final_scalar_readable() {
+        let mut text = "x".repeat(MESSAGE_LIMIT);
+        assert!(!History::needs_message_pages(&descriptor(&text)));
+        text.pop();
+        text.push('🦈');
+        let value = descriptor(&text);
+        assert!(History::needs_message_pages(&value));
+        let last = History::text_pages(&value).unwrap() - 1;
+        let tail = read_span(
+            "epoch",
+            "session",
+            &value,
+            Some(last),
+            MESSAGE_LIMIT,
+            |start| Ok(part(&value, &text, start)),
+        )
+        .unwrap();
+        assert_eq!(tail, "🦈");
+    }
+
+    #[test]
     fn large_tool_pages_and_copy_preserve_utf8_across_boundaries() {
         let text = format!("{}🦈{}", "x".repeat(TOOL_PAGE - 1), "é🦈a".repeat(450_000));
         let value = descriptor(&text);
@@ -443,6 +494,7 @@ mod tests {
             )
             .unwrap();
             assert_eq!(reads, 1);
+            assert_eq!(History::inline_output(&text, index), page);
             assert!(page.len() <= TOOL_PAGE + 3);
             combined.push_str(&page);
         }
