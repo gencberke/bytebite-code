@@ -471,28 +471,29 @@ test('Debian and Arch metadata describe distinct test packages without replaceme
   assert.match(control, /no automatic updates|does not perform automatic updates/i)
   assert.doesNotMatch(control, /^(Replaces|Conflicts):/m)
 
+  const depends = ['glibc>=2.39', 'libssl.so=3-64', 'libcrypto.so=3-64']
   const pkgInfo = renderPkgInfo(template('PKGINFO'), {
     packageName: IDENTITY.packageName,
     pkgver: '0.4.1beta1-1',
     builddate: 1700000000,
     size: 42,
-    depends: ['glibc>=2.39', 'openssl']
+    depends
   })
-  const read = validatePkgInfo(pkgInfo, { packageName: IDENTITY.packageName, version: '0.4.1-beta.1' })
-  assert.deepEqual(failures(read), [])
+  const expected = { packageName: IDENTITY.packageName, version: '0.4.1-beta.1', depends }
+  assert.deepEqual(failures(validatePkgInfo(pkgInfo, expected)), [])
+  assert.deepEqual(failures(validatePkgInfo(pkgInfo.replace('depend = libcrypto.so=3-64', ''), expected)), [
+    'Arch dependencies are declared'
+  ])
   assert.match(pkgInfo, /^pkgname = bytebite-code-native-test$/m)
   assert.match(pkgInfo, /^pkgver = 0\.4\.1beta1-1$/m)
   assert.match(pkgInfo, /^arch = x86_64$/m)
   assert.match(pkgInfo, /^license = MIT$/m)
   assert.match(pkgInfo, /^depend = glibc>=2\.39$/m)
-  assert.match(pkgInfo, /^depend = openssl$/m)
+  assert.match(pkgInfo, /^depend = libssl\.so=3-64$/m)
   assert.ok(
-    failures(
-      validatePkgInfo(pkgInfo.replace('bytebite-code-native-test', 'bytebite-code'), {
-        packageName: IDENTITY.packageName,
-        version: '0.4.1-beta.1'
-      })
-    ).includes('Arch package name')
+    failures(validatePkgInfo(pkgInfo.replace('bytebite-code-native-test', 'bytebite-code'), expected)).includes(
+      'Arch package name'
+    )
   )
 })
 
@@ -505,11 +506,22 @@ test('Linux dependency mapping keeps the curated list and reports unknown librar
   assert.ok(deb.depends.includes('libssl3t64 | libssl3'))
   assert.ok(deb.depends.includes('libxcb-cursor0'))
   assert.deepEqual(deb.unknown, ['libmystery.so.1'])
-  const arch = linuxDependsForLibraries(['libssl.so.3', 'libxcb-cursor.so.0', 'libmystery.so.1'], 'arch')
-  assert.ok(arch.depends.includes('openssl'))
+  const arch = linuxDependsForLibraries(
+    ['libssl.so.3', 'libcrypto.so.3', 'libasound.so.2', 'libxcb-cursor.so.0', 'libmystery.so.1'],
+    'arch'
+  )
+  assert.ok(arch.depends.includes('libssl.so=3-64'))
+  assert.ok(arch.depends.includes('libcrypto.so=3-64'))
+  assert.ok(arch.depends.includes('alsa-lib'))
   assert.ok(arch.depends.includes('xcb-util-cursor'))
   assert.ok(arch.depends.includes('glibc>=2.39'))
   assert.deepEqual(arch.unknown, ['libmystery.so.1'])
+
+  const newer = linuxDependsForLibraries(['libssl.so.4', 'libcrypto.so.4'], 'arch')
+  assert.ok(newer.depends.includes('libssl.so=4-64'))
+  assert.ok(newer.depends.includes('libcrypto.so=4-64'))
+  assert.ok(!newer.depends.includes('libssl.so=3-64'))
+  assert.deepEqual(newer.unknown, [])
 })
 
 test('executable guards reject wrong containers and architectures', () => {

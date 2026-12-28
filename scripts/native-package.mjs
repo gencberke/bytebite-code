@@ -129,7 +129,6 @@ const ARCH_BASE_DEPENDS = [
   'libgcc',
   'libstdc++',
   'dbus',
-  'openssl',
   'glib2',
   'fontconfig',
   'freetype2',
@@ -263,8 +262,11 @@ const DEB_LIBRARIES = {
 const ARCH_LIBRARIES = {
   'libgcc_s.so.1': 'libgcc',
   'libstdc++.so.6': 'libstdc++',
-  'libssl.so.3': 'openssl',
-  'libcrypto.so.3': 'openssl',
+  // Arch can ship multiple OpenSSL majors in parallel. Require the ABI the ELF actually loads.
+  'libssl.so.3': 'libssl.so=3-64',
+  'libcrypto.so.3': 'libcrypto.so=3-64',
+  'libssl.so.4': 'libssl.so=4-64',
+  'libcrypto.so.4': 'libcrypto.so=4-64',
   'libdbus-1.so.3': 'dbus',
   'libfontconfig.so.1': 'fontconfig',
   'libfreetype.so.6': 'freetype2',
@@ -618,7 +620,7 @@ export function renderPkgInfo(template, values) {
     .replaceAll('@DEPENDS@', depends)
 }
 
-export function validatePkgInfo(text, { packageName, version }) {
+export function validatePkgInfo(text, { packageName, version, depends }) {
   const fields = {}
   for (const line of text.split('\n')) {
     const match = /^([a-z]+) = (.*)$/.exec(line.trim())
@@ -633,7 +635,13 @@ export function validatePkgInfo(text, { packageName, version }) {
   check('Arch architecture is x86_64', one('arch') === 'x86_64', fields.arch)
   check('Arch license is MIT', one('license') === 'MIT', fields.license)
   check('Arch description names the test build', /test build/i.test(one('pkgdesc') ?? ''), fields.pkgdesc)
-  check('Arch dependencies are declared', (fields.depend?.length ?? 0) > 0, fields.depend)
+  check(
+    'Arch dependencies are declared',
+    depends.length > 0 &&
+      fields.depend?.length === depends.length &&
+      depends.every((name, i) => fields.depend[i] === name),
+    fields.depend
+  )
   return checks
 }
 
@@ -1673,7 +1681,9 @@ async function packageArch({ output, version, inputs, startedAt }) {
     runToolChecked('tar', ['-xpf', inspectTar, '-C', extracted])
     checks.push(...(await validateLinuxRoot(extracted, 'arch', inputs)))
     const pkgInfoText = readFileSync(join(extracted, '.PKGINFO'), 'utf8')
-    checks.push(...validatePkgInfo(pkgInfoText, { packageName: IDENTITY.packageName, version }))
+    checks.push(
+      ...validatePkgInfo(pkgInfoText, { packageName: IDENTITY.packageName, version, depends: depends.depends })
+    )
     check('Arch package base is distinct from production', !/^pkgbase = bytebite-code$/m.test(pkgInfoText))
     check(
       'Arch package declares bwrap, Xvfb and WebKitGTK 4.1',

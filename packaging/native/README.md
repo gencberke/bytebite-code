@@ -118,9 +118,12 @@ The package outputs land under `artifacts/native-packages/<timestamp>/`.
   `X-ByteBite-Channel=test`, and LICENSE / THIRD_PARTY_NOTICES.md. Runtime
   dependencies are the curated GPUI/engine list, WebKitGTK 4.1/GTK3/libsoup3
   and isolation prerequisites plus mapped ELF `NEEDED` libraries. Packaging
-  requires `readelf` and stops on unmapped libraries (override
-  with `NATIVE_PACKAGE_DEB_DEPENDS` or `NATIVE_PACKAGE_ARCH_DEPENDS`). Arch
-  compression needs `zstd` or a Node with `zstdCompressSync`; `--format deb`
+  requires `readelf` and stops on unmapped libraries. Setting
+  `NATIVE_PACKAGE_DEB_DEPENDS` or `NATIVE_PACKAGE_ARCH_DEPENDS` replaces the
+  entire dependency list for that format. Arch packages request the OpenSSL
+  sonames found in the executables so pacman can select a compatible provider.
+  Use `--format arch` for an Arch build linked against OpenSSL 4.
+  Arch compression needs `zstd` or a Node with `zstdCompressSync`; `--format deb`
   avoids it.
 
 ## Native runtime prerequisites
@@ -129,7 +132,8 @@ The packager never downloads, installs, or starts the app, the page helper,
 `bwrap`, `Xvfb` or WebKit; it only declares dependencies and builds local
 packages. Package installation is done later by the operator.
 
-- **Linux x64:** glibc 2.39+, OpenSSL 3, D-Bus session, curl, git, xdg-utils.
+- **Linux x64:** glibc 2.39+, OpenSSL 3 (or 4 for an Arch build linked
+  against it), D-Bus session, curl, git, xdg-utils.
   GPUI needs a Wayland or X11 session, xkbcommon/xkbcommon-x11, Vulkan plus
   EGL/GL, fontconfig/freetype and the bundled launcher. Gated isolated pages
   additionally require `bwrap` from `bubblewrap` (with unprivileged user
