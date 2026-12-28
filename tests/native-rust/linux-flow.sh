@@ -39,13 +39,16 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+  attachments|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
-    printf '%s' '{"reply":"Completed","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
+    reply=Completed
+    if [[ $journey == attachments ]]; then reply='Scripted answer.'; fi
+    printf '{"reply":"%s","fragments":1,"perTick":1}' "$reply" >"$root/control/measure-stream.json"
     touch "$root/control/continue"
     ;;
   question-pair) scenario=$journey; touch "$root/control/long-question" ;;
+  main-retry|main-retry-text|main-retry-empty) scenario=usage-limit-superseded ;;
   main-stop) touch "$root/control/unavailable-main-history" ;;
   side-stop) touch "$root/control/unavailable-side-history" ;;
   live-card|measure-reply)
@@ -101,7 +104,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == main-stop || $journey == offline-history || $journey == question-pair ]]; then
+if [[ $journey == main-stop || $journey == offline-history || $journey == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -125,6 +128,10 @@ if [[ $journey == main-stop || $journey == offline-history || $journey == questi
         await_marker evidence/events.jsonl '"name":"read-failed"'
         rm -- control/unavailable-main-history
         touch control/read-available
+        ;;
+      main-retry*)
+        await_marker evidence/events.jsonl '"name":"release-retry"'
+        touch control/continue
         ;;
       question-pair)
         await_marker control/peer.jsonl '"stage":"answer"'
