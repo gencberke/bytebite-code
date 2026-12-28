@@ -592,11 +592,16 @@ impl Plan {
 // Fail a transcript read before the collection is touched. Engine control,
 // dispatch, provider I/O and receipts still use the real application paths.
 pub(super) fn side_history_fault() -> bool {
-    env::var_os("BYTEBITE_CODE_CODEX_CONTROL_DIR").is_some_and(|dir| {
-        PathBuf::from(dir)
-            .join("unavailable-side-history")
-            .is_file()
-    })
+    history_fault("unavailable-side-history")
+}
+
+pub(super) fn main_history_fault() -> bool {
+    history_fault("unavailable-main-history")
+}
+
+fn history_fault(marker: &str) -> bool {
+    env::var_os("BYTEBITE_CODE_CODEX_CONTROL_DIR")
+        .is_some_and(|dir| PathBuf::from(dir).join(marker).is_file())
 }
 
 fn valid_marker(name: &str) -> bool {
@@ -628,7 +633,12 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
     let tab = d.tabs.get(&d.active);
     let history = tab.and_then(|t| t.history.as_ref());
     let side = d.side_of(d.active).and_then(|key| d.tabs.get(&key));
-    let turn = history.and_then(|h| h.control.latest_turn.as_ref());
+    let turn = tab.and_then(|t| {
+        let control = t.control()?;
+        control.latest_turn.as_ref().filter(|turn| {
+            t.session.as_ref() == Some(&control.session_id) && turn.session_id == control.session_id
+        })
+    });
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -693,6 +703,7 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
         "history":history.is_some(),"turns":history.map(|h| h.turns.len()),
+        "turn_id":turn.map(|t| &t.id),
         "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
         "fault":d.notice.is_some() || tab.is_some_and(|t| t.fault.is_some()),
     });

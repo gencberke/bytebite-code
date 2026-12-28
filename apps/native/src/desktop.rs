@@ -89,11 +89,15 @@ struct Tab {
     uncertain: bool,
     fault: Option<String>,
     history: Option<History>,
-    // A failed transcript read cannot take Stop or approvals away from a side turn.
-    side_control: Option<Box<bytebite_code_contracts::SessionControl>>,
+    // Control reads outlive transcript failures but never a connection gap.
+    fallback_control: Option<Box<bytebite_code_contracts::SessionControl>>,
+    control_reading: bool,
+    control_floor: u32,
+    retained_stop: Option<Box<TurnOverview>>,
     generation: u64,
-    // Only retain events between starting a bounded read and installing it.
-    opening: Option<Vec<EngineEvent>>,
+    // Explicit navigation blocks conflicting actions. Recovery reads do not.
+    opening: Option<u64>,
+    loading: navigation::Loading,
     paging: bool,
     list: ListState,
     expanded: HashSet<String>,
@@ -138,14 +142,16 @@ impl Tab {
         self.history
             .as_ref()
             .map(|history| &history.control)
-            .or(self.side_control.as_deref())
+            .or_else(|| self.current_fallback())
     }
 
     fn active_turn(&self) -> Option<&TurnOverview> {
-        self.control()?
-            .latest_turn
-            .as_ref()
-            .filter(|turn| turn.status.is_active())
+        self.control()
+            .and_then(|control| control.latest_turn.as_ref())
+            .or(self.retained_stop.as_deref())
+            .filter(|turn| {
+                turn.status.is_active() && Some(&turn.session_id) == self.session.as_ref()
+            })
     }
 }
 
@@ -724,8 +730,11 @@ impl Desktop {
                     tab.archive = None;
                 }
                 tab.archive_restore = None;
-                tab.history = None;
-                tab.side_control = None;
+                tab.retain_stop(
+                    tab.session.as_deref().and_then(|id| self.model.session(id)),
+                    &self.model.snapshot.epoch,
+                    self.model.snapshot.sequence,
+                );
                 tab.list.reset(0);
                 self.load(key, None, window, cx);
             }
@@ -739,6 +748,7 @@ impl Desktop {
         let mut sidebar = false;
         let mut refresh = false;
         let mut retry = HashSet::new();
+        let mut controls = HashSet::new();
         for event in events {
             self.responses.observe(&event);
             use EngineUpdate::*;
@@ -866,17 +876,22 @@ impl Desktop {
                     if tab.session.as_ref() != Some(session) {
                         continue;
                     }
-                    if let Some(events) = &mut tab.opening {
-                        if events.len() < 256 {
-                            events.push(event.clone());
-                        } else {
-                            retry.insert(key);
+                    if matches!(event.update, SessionArchived { .. }) {
+                        tab.cancel_loading();
+                        tab.loading.behind = false;
+                    }
+                    tab.loading.record(&event);
+                    if tab.observe_fallback(&event, &self.model) {
+                        controls.insert(key);
+                    }
+                    if tab.loading.behind {
+                        if let Some(history) = &mut tab.history {
+                            crate::history::control_event(&mut history.control, &event);
                         }
+                    } else {
+                        let following = tab.list.is_following_tail();
+                        tab.update_history(|history| history.apply_visible(&event, following));
                     }
-                    if let Some(control) = &mut tab.side_control {
-                        crate::history::control_event(control, &event);
-                    }
-                    tab.update_history(|history| history.apply(&event));
                 }
             }
             sidebar |= matches!(
@@ -918,6 +933,9 @@ impl Desktop {
         self.pages.retain_current(&self.tabs, &self.model);
         for key in retry {
             self.load(key, None, window, cx);
+        }
+        for key in controls {
+            self.read_fallback_control(key, window, cx);
         }
         if sidebar {
             self.awake.sync(&self.model.settings, &self.model.snapshot);

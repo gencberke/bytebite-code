@@ -73,7 +73,7 @@ impl Desktop {
             return;
         }
         let Some(turn) = self.side_turn(key) else {
-            self.read_side_control(key, window, cx);
+            self.read_fallback_control(key, window, cx);
             self.notice = Some("Checking this side chat. Review its status before closing.".into());
             cx.notify();
             return;

@@ -210,7 +210,7 @@ impl Desktop {
             ));
         }
         if let Some(turn) = self
-            .side_turn(key)
+            .side_stop_turn(key)
             .filter(|t| t.status == TurnStatus::Working)
         {
             let turn = turn.id.clone();
@@ -222,7 +222,7 @@ impl Desktop {
                 move |this, _, cx| {
                     if this.active_conversation(key)
                         && this
-                            .side_turn(key)
+                            .side_stop_turn(key)
                             .is_some_and(|current| current.id == turn)
                     {
                         this.interrupt(key, &turn, cx)
@@ -237,7 +237,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| {
                     if this.active_conversation(key) {
-                        this.read_side_control(key, w, cx);
+                        this.read_fallback_control(key, w, cx);
                     }
                 },
             ));

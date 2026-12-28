@@ -197,6 +197,22 @@ export const journeys = {
       capture
     ]
   },
+  'main-stop': {
+    unavailableMainHistory: true,
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      { op: 'key', key: 'enter' },
+      { op: 'await_signal', name: 'provider-streaming' },
+      wait({ sessions: 1, session: true, history: false, fault: true, status: 'working', draft_bytes: 0 }),
+      capture,
+      { op: 'click_stop' },
+      wait({ sessions: 1, session: true, history: false, status: 'interrupted' }),
+      capture
+    ]
+  },
   'side-stop': {
     unavailableSideHistory: true,
     steps: [
@@ -256,9 +272,19 @@ export function checkDelivery(name, trace) {
         assert.deepEqual(starts[1][field], starts[0][field], 'side request changed ' + field)
       }
     }
+    if (name === 'main-stop') {
+      const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
+      const target = delta?.message.params
+      assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
+      assert.deepEqual(
+        params('turn/interrupt').map((p) => p.turnId),
+        [target.turnId],
+        'wrong provider turn'
+      )
+    }
     assert.deepEqual(
       interrupts,
-      name === 'side-stop' || name === 'main' || name === 'screens' ? [...ids].reverse() : [],
+      ['side-stop', 'main-stop', 'main', 'screens'].includes(name) ? [...ids].reverse() : [],
       'wrong interrupt target or duplicate'
     )
   }

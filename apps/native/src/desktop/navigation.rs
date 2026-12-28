@@ -1,6 +1,9 @@
 //! Session navigation keeps tab identity stable while the visible groups change.
 use super::*;
 mod layout;
+mod loading;
+pub(super) use loading::Loading;
+mod paging;
 mod panels;
 mod references;
 #[path = "../search/host.rs"]
@@ -162,9 +165,13 @@ impl Desktop {
                 uncertain,
                 fault: None,
                 history: None,
-                side_control: None,
+                fallback_control: None,
+                control_reading: false,
+                control_floor: self.model.snapshot.sequence,
+                retained_stop: None,
                 generation: 0,
                 opening: None,
+                loading: Default::default(),
                 paging: false,
                 list,
                 expanded: HashSet::new(),
@@ -618,167 +625,5 @@ impl Desktop {
             self.preferences
                 .update(cx, |view, cx| view.open_providers(cx));
         }
-    }
-
-    pub(super) fn load(&mut self, key: TabId, position: Option<u32>, window: &Window, cx: &mut Cx) {
-        self.load_destination(key, position, None, window, cx);
-    }
-
-    pub(super) fn load_destination(
-        &mut self,
-        key: TabId,
-        position: Option<u32>,
-        destination: Option<conversation::navigator::Destination>,
-        window: &Window,
-        cx: &mut Cx,
-    ) {
-        let Some(tab) = self.tabs.get_mut(&key) else {
-            return;
-        };
-        let Some(session) = tab.session.clone() else {
-            return;
-        };
-        tab.conversation.navigator.begin(destination.is_some());
-        tab.generation += 1;
-        let generation = tab.generation;
-        tab.opening = Some(Vec::new());
-        tab.paging = false;
-        if tab.history.is_none() && self.is_side(key) {
-            self.read_side_control(key, window, cx);
-        }
-        let engine = self.host.engine.clone();
-        #[cfg(feature = "driver")]
-        let fail_side = self.is_side(key) && acceptance::side_history_fault();
-        let task = tokio::task::spawn_blocking(move || {
-            #[cfg(feature = "driver")]
-            if fail_side {
-                return Err("The side transcript could not be read.".to_owned());
-            }
-            match position {
-                None => History::load(&engine, &session),
-                Some(at) => History::jump(&engine, &session, at),
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = task.await.map_err(|e| e.to_string()).and_then(|x| x);
-            let _ = this.update_in(cx, |this, _, cx| {
-                let cancelled = destination
-                    .as_ref()
-                    .is_some_and(|d| !d.valid(this, key, generation));
-                let Some(tab) = this
-                    .tabs
-                    .get_mut(&key)
-                    .filter(|t| t.generation == generation)
-                else {
-                    return;
-                };
-                let events = tab.opening.take().unwrap_or_default();
-                if let Some(d) = &destination {
-                    tab.conversation.navigator.begin(false);
-                    if cancelled {
-                        cx.notify();
-                        return;
-                    }
-                    if !result.as_ref().is_ok_and(|h| d.accepts(h)) {
-                        tab.fault = Some("Could not open this turn. Select it to retry.".into());
-                        cx.notify();
-                        return;
-                    }
-                }
-                match result {
-                    Ok(mut history) => {
-                        for event in events {
-                            history.apply(&event);
-                        }
-                        if let Some(row) = &tab.archive
-                            && (history.control.epoch != this.model.snapshot.epoch
-                                || history.control.session_id != row.session_id
-                                || history.control.summary.id != row.session_id
-                                || history.control.summary.archive.is_none_or(|archive| {
-                                    archive.archived_at_ms != row.archived_at_ms
-                                }))
-                        {
-                            tab.fault =
-                                Some("The archive changed. Reopen Archived sessions.".into());
-                            tab.history = None;
-                            tab.list.reset(0);
-                            cx.notify();
-                            return;
-                        }
-                        if let Some(d) = &destination {
-                            if !d.accepts(&history) {
-                                tab.fault =
-                                    Some("Could not open this turn. Select it to retry.".into());
-                                cx.notify();
-                                return;
-                            }
-                            tab.conversation.navigator.choose(d.position);
-                        }
-                        tab.list.reset(history.turns.len());
-                        if let Some(index) = position
-                            .and_then(|p| history.turns.iter().position(|t| t.position == p))
-                        {
-                            tab.list.set_follow_mode(FollowMode::Normal);
-                            tab.list.scroll_to(ListOffset {
-                                item_ix: index,
-                                offset_in_item: px(0.),
-                            });
-                        } else {
-                            tab.list.set_follow_mode(FollowMode::Tail);
-                            tab.list.scroll_to_end();
-                        }
-                        tab.side_control = None;
-                        tab.history = Some(history);
-                        tab.fault = None;
-                    }
-                    Err(error) => tab.fault = Some(error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    pub(super) fn older(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
-        let Some(tab) = self
-            .tabs
-            .get_mut(&key)
-            .filter(|t| !t.paging && t.opening.is_none())
-        else {
-            return;
-        };
-        let Some(session) = tab.session.clone() else {
-            return;
-        };
-        let Some(cursor) = tab.history.as_ref().and_then(|h| h.before.clone()) else {
-            return;
-        };
-        let generation = tab.generation;
-        tab.paging = true;
-        let engine = self.host.engine.clone();
-        let job = tokio::task::spawn_blocking(move || History::older(&engine, &session, cursor));
-        cx.spawn_in(window, async move |this, cx| {
-            let result = job.await.map_err(|e| e.to_string()).and_then(|x| x);
-            let _ = this.update_in(cx, |this, _, cx| {
-                let Some(tab) = this
-                    .tabs
-                    .get_mut(&key)
-                    .filter(|t| t.generation == generation)
-                else {
-                    return;
-                };
-                tab.paging = false;
-                match result {
-                    Ok(page) => tab.update_history(|h| {
-                        h.prepend(page);
-                    }),
-                    Err(error) => tab.fault = Some(error),
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
     }
 }

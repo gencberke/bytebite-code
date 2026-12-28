@@ -1,15 +1,20 @@
-//! Retain a contiguous window. Live updates evict from the front, explicit
-//! backward navigation from the back. Never reinterpret an engine cursor.
+//! Evict from the front only when following live updates. Reading older
+//! work keeps the front anchored. Never reinterpret an engine cursor.
 use super::{BYTE_LIMIT, Boundary, ENTRY_LIMIT, History, HistoryItem, encoded};
 
+// Leave room for fragments after a full recount, without lowering the
+// admission limit for explicit reads.
+const STREAM_TARGET: usize = BYTE_LIMIT - 512 * 1024;
+
 struct Budget {
+    byte_limit: usize,
     entries: usize,
     bytes: usize,
 }
 
 impl Budget {
     fn full(&self) -> bool {
-        self.entries > ENTRY_LIMIT || self.bytes > BYTE_LIMIT
+        self.entries > ENTRY_LIMIT || self.bytes > self.byte_limit
     }
 
     // Subtract only payload bytes. Remaining separators and map keys are a
@@ -26,6 +31,7 @@ impl History {
             self.recount();
         }
         Budget {
+            byte_limit: BYTE_LIMIT,
             entries: self.entries() + entries,
             bytes: self.bytes + bytes,
         }
@@ -79,9 +85,18 @@ impl History {
         }
     }
 
-    pub(super) fn trim(&mut self) {
+    pub(super) fn trim(&mut self, following: bool) {
+        let reconcile = self.bytes > BYTE_LIMIT;
         let mut budget = self.budget(0, 0);
+        if reconcile {
+            budget.byte_limit = STREAM_TARGET;
+        }
         if !budget.full() || self.turns.is_empty() {
+            return;
+        }
+        if !following {
+            let first = self.turns[0].id.clone();
+            self.reserve_back(budget, Some(&first));
             return;
         }
         self.limited = true;
@@ -110,6 +125,8 @@ impl History {
                 dropped += 1;
             }
             requests.drain(..dropped);
+            // Headroom alone must not remove the last activity.
+            budget.byte_limit = BYTE_LIMIT;
             if budget.full() && count < rows.len() {
                 self.release_item(&mut budget, &rows[count]);
                 count += 1;
@@ -143,7 +160,11 @@ impl History {
         bytes: usize,
         target: Option<&str>,
     ) -> bool {
-        let mut budget = self.budget(entries, bytes);
+        let budget = self.budget(entries, bytes);
+        self.reserve_back(budget, target)
+    }
+
+    fn reserve_back(&mut self, mut budget: Budget, target: Option<&str>) -> bool {
         if !budget.full() {
             self.bytes = budget.bytes;
             return true;
@@ -177,6 +198,7 @@ impl History {
                 budget.release(1, &requests[drop_requests]);
                 drop_requests += 1;
             }
+            budget.byte_limit = BYTE_LIMIT;
             if budget.full() && keep > 0 {
                 self.release_item(&mut budget, &items[0]);
                 keep = 0;

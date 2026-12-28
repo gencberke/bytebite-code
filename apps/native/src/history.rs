@@ -47,9 +47,10 @@ pub struct History {
     item_reads: HashMap<String, u32>,
     turn_sequence: u32,
     through: u32,
-    // A change outside the resident window invalidates an older in-flight
-    // read. No fragment queue is retained for unloaded rows.
+    // Evictions fence every read. For unloaded rows, keep only the latest
+    // sequence per ID so a live stream cannot starve unrelated older reads.
     unseen: u32,
+    unseen_ids: HashMap<String, u32>,
     bytes: usize,
 }
 
@@ -57,6 +58,21 @@ struct Fences {
     items: u32,
     requests: u32,
     turns: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PageError {
+    Stale,
+    Full,
+}
+
+impl std::fmt::Display for PageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Stale => "History changed while loading this page. Try again.",
+            Self::Full => "This page exceeds the history size limit.",
+        })
+    }
 }
 
 pub struct Older {
@@ -181,6 +197,7 @@ impl History {
             turn_sequence: page.turns.sequence,
             through: 0,
             unseen: 0,
+            unseen_ids: HashMap::new(),
             bytes: 0,
         };
         history.install(page);
@@ -223,6 +240,32 @@ impl History {
         Ok(page)
     }
 
+    fn mark_unseen(&mut self, id: &str, sequence: u32) {
+        if let Some(last) = self.unseen_ids.get_mut(id) {
+            *last = sequence;
+            return;
+        }
+        // Fall back to a shared fence before losing any ID-specific evidence.
+        if self.unseen_ids.len() == 128 {
+            self.unseen_ids.clear();
+            self.unseen = sequence;
+        } else {
+            self.unseen_ids.insert(id.to_owned(), sequence);
+        }
+    }
+
+    fn current(&self, id: &str, sequence: u32) -> bool {
+        self.unseen_ids.get(id).is_none_or(|last| *last <= sequence)
+    }
+
+    fn accepts_items(&self, page: &HistoryPage<HistoryItem>) -> bool {
+        self.accepts(page)
+            && page
+                .entries
+                .iter()
+                .all(|item| self.current(&item.id, page.sequence))
+    }
+
     fn accepts<T>(&self, page: &HistoryPage<T>) -> bool {
         page.epoch == self.control.epoch
             && page.session_id == self.control.session_id
@@ -230,9 +273,27 @@ impl History {
     }
 
     pub fn prepend(&mut self, page: Older) -> usize {
+        self.try_prepend(page).unwrap_or(0)
+    }
+
+    pub fn try_prepend(&mut self, page: Older) -> Result<usize, PageError> {
         if self.before.is_none()
             || page.cursor != self.before
+            || page.turns.entries.is_empty()
             || !self.accepts(&page.turns)
+            || page.turns.entries.iter().any(|turn| {
+                !self.current(&turn.id, page.turns.sequence)
+                    || turn
+                        .user_message
+                        .iter()
+                        .chain(&turn.final_assistant_message)
+                        .chain(&turn.opening_notice)
+                        .any(|item| !self.current(&item.id, page.turns.sequence))
+            })
+            || page
+                .children
+                .iter()
+                .any(|(items, _)| !self.accepts_items(items))
             || page
                 .turns
                 .entries
@@ -240,9 +301,12 @@ impl History {
                 .zip(self.turns.first())
                 .is_some_and(|(a, b)| a.position >= b.position)
         {
-            return 0;
+            return Err(PageError::Stale);
         }
-        self.install(page)
+        match self.install(page) {
+            0 => Err(PageError::Full),
+            added => Ok(added),
+        }
     }
 
     fn install(&mut self, page: Older) -> usize {
@@ -334,21 +398,25 @@ impl History {
     }
 
     pub fn prepend_items(&mut self, older: OlderItems) -> usize {
+        self.try_prepend_items(older).unwrap_or(0)
+    }
+
+    pub fn try_prepend_items(&mut self, older: OlderItems) -> Result<usize, PageError> {
         let page = older.page;
         let Some(turn) = page.parent_id.as_deref() else {
-            return 0;
+            return Err(PageError::Stale);
         };
-        if !self.accepts(&page)
+        if !self.accepts_items(&page)
             || self.item_before.get(turn) != Some(&older.cursor)
             || page
                 .entries
                 .iter()
                 .any(|i| i.session_id != page.session_id || i.turn_id != turn)
         {
-            return 0;
+            return Err(PageError::Stale);
         }
         let Some(items) = self.items.get(turn) else {
-            return 0;
+            return Err(PageError::Stale);
         };
         if page
             .entries
@@ -356,11 +424,14 @@ impl History {
             .zip(items.first())
             .is_some_and(|(a, b)| a.position >= b.position)
         {
-            return 0;
+            return Err(PageError::Stale);
         }
         let count = page.entries.len();
-        if count == 0 || !self.reserve_page(count, encoded(&page.entries), Some(turn)) {
-            return 0;
+        if count == 0 {
+            return Err(PageError::Stale);
+        }
+        if !self.reserve_page(count, encoded(&page.entries), Some(turn)) {
+            return Err(PageError::Full);
         }
         for item in &page.entries {
             self.item_reads.insert(item.id.clone(), page.sequence);
@@ -373,7 +444,7 @@ impl History {
             .entry(turn.to_owned())
             .or_default()
             .splice(0..0, page.entries);
-        count
+        Ok(count)
     }
 
     fn entries(&self) -> usize {

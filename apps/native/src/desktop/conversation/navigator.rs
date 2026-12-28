@@ -218,9 +218,7 @@ impl Tab {
             return false;
         }
         // The resident history also receives every event during a jump.
-        self.generation += 1;
-        self.opening = None;
-        self.conversation.navigator.begin(false);
+        self.cancel_loading();
         true
     }
 }

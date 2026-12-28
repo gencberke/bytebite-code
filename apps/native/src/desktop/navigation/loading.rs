@@ -1,0 +1,453 @@
+//! One physical read per tab. Replacing a destination invalidates its result,
+//! but the running blocking task still owns the slot until it returns.
+use super::*;
+use conversation::navigator::Destination;
+use std::collections::VecDeque;
+
+const REPLAY_LIMIT: usize = 256;
+
+struct Intent {
+    generation: u64,
+    session: String,
+    epoch: String,
+    archive: Option<f64>,
+    position: Option<u32>,
+    destination: Option<Destination>,
+    refresh: bool,
+}
+
+#[derive(Default)]
+pub(in crate::desktop) struct Loading {
+    pending: Option<Intent>,
+    replay: Option<Replay>,
+    wake: Option<Task<()>>,
+    pub(in crate::desktop) behind: bool,
+}
+
+#[derive(Default)]
+struct Replay {
+    dropped: u32,
+    dropped_control: u32,
+    events: VecDeque<EngineEvent>,
+}
+
+impl Replay {
+    fn transcript(&self) -> Option<&VecDeque<EngineEvent>> {
+        (self.dropped == 0).then_some(&self.events)
+    }
+}
+
+impl Loading {
+    fn finish(&mut self) -> Option<Replay> {
+        let replay = self.replay.take().expect("a running history read");
+        self.pending.is_none().then_some(replay)
+    }
+
+    fn start(&mut self) -> Option<Intent> {
+        if self.replay.is_some() {
+            return None;
+        }
+        let intent = self.pending.take()?;
+        self.replay = Some(Replay::default());
+        Some(intent)
+    }
+
+    fn cancel(&mut self) {
+        self.pending = None;
+        self.wake = None;
+    }
+
+    pub(in crate::desktop) fn record(&mut self, event: &EngineEvent) {
+        let Some(replay) = &mut self.replay else {
+            return;
+        };
+        if replay.events.len() == REPLAY_LIMIT {
+            let dropped = replay.events.pop_front().unwrap();
+            replay.dropped = dropped.sequence;
+            if !matches!(
+                dropped.update,
+                EngineUpdate::ContentAppended { .. } | EngineUpdate::ItemChanged { .. }
+            ) {
+                replay.dropped_control = dropped.sequence;
+            }
+        }
+        replay.events.push_back(event.clone());
+    }
+
+    pub(in crate::desktop) fn events(
+        &self,
+        after: u32,
+    ) -> Option<impl Iterator<Item = &EngineEvent>> {
+        if self.replay.as_ref().is_some_and(|r| r.dropped > after) {
+            return None;
+        }
+        Some(
+            self.replay
+                .iter()
+                .flat_map(|r| &r.events)
+                .filter(move |e| e.sequence > after),
+        )
+    }
+}
+
+impl Tab {
+    pub(in crate::desktop) fn cancel_loading(&mut self) {
+        self.generation += 1;
+        self.opening = None;
+        self.loading.cancel();
+        self.conversation.navigator.begin(false);
+    }
+
+    fn history_failed(&mut self, message: String) {
+        if self.loading.behind
+            && let Some(history) = &mut self.history
+        {
+            history.has_newer = true;
+        }
+        self.fault = Some(message);
+    }
+
+    fn reader_anchor(&self) -> Option<(u32, Pixels)> {
+        let h = self.history.as_ref()?;
+        if !h.has_newer && self.list.is_following_tail() {
+            return None;
+        }
+        let top = self.list.logical_scroll_top();
+        h.turns
+            .get(top.item_ix)
+            .map(|t| (t.position, top.offset_in_item))
+    }
+
+    fn enqueue(
+        &mut self,
+        epoch: &str,
+        position: Option<u32>,
+        destination: Option<Destination>,
+        refresh: bool,
+    ) {
+        let Some(session) = self.session.clone() else {
+            return;
+        };
+        self.loading.pending = Some(Intent {
+            generation: self.generation,
+            session,
+            epoch: epoch.to_owned(),
+            archive: self.archive.as_ref().map(|row| row.archived_at_ms),
+            position,
+            destination,
+            refresh,
+        });
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn load(
+        &mut self,
+        key: TabId,
+        position: Option<u32>,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        self.load_destination(key, position, None, window, cx);
+    }
+
+    pub(in crate::desktop) fn load_destination(
+        &mut self,
+        key: TabId,
+        position: Option<u32>,
+        destination: Option<Destination>,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        let Some(tab) = self.tabs.get_mut(&key).filter(|tab| tab.session.is_some()) else {
+            return;
+        };
+        tab.loading.cancel();
+        tab.conversation.navigator.begin(destination.is_some());
+        tab.generation += 1;
+        tab.opening = Some(tab.generation);
+        tab.paging = false;
+        if tab.history.is_none() {
+            tab.loading.behind = false;
+        }
+        tab.enqueue(&self.model.snapshot.epoch, position, destination, false);
+        self.start_history(key, window, cx);
+        cx.notify();
+    }
+
+    fn start_history(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get_mut(&key) else {
+            return;
+        };
+        let Some(intent) = tab.loading.start() else {
+            return;
+        };
+        if tab.history.is_none() {
+            self.read_fallback_control(key, window, cx);
+        }
+        let engine = self.host.engine.clone();
+        let session = intent.session.clone();
+        let position = intent.position;
+        #[cfg(feature = "driver")]
+        let fail_history = if self.is_side(key) {
+            acceptance::side_history_fault()
+        } else {
+            acceptance::main_history_fault()
+        };
+        let task = tokio::task::spawn_blocking(move || {
+            #[cfg(feature = "driver")]
+            if fail_history {
+                return Err("The transcript could not be read.".to_owned());
+            }
+            match position {
+                None => History::load(&engine, &session),
+                Some(at) => History::jump(&engine, &session, at),
+            }
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let result = task.await.map_err(|e| e.to_string()).and_then(|x| x);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.finish_history(key, intent, result, window, cx);
+            });
+        })
+        .detach();
+    }
+
+    fn finish_history(
+        &mut self,
+        key: TabId,
+        intent: Intent,
+        result: Result<History, String>,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        let valid = self.online && self.model.snapshot.epoch == intent.epoch;
+        let destination_valid = intent
+            .destination
+            .as_ref()
+            .is_none_or(|d| d.valid(self, key, intent.generation));
+        let Some(tab) = self.tabs.get_mut(&key) else {
+            return;
+        };
+        let Some(replay) = tab.loading.finish() else {
+            self.start_history(key, window, cx);
+            return;
+        };
+        if tab.opening == Some(intent.generation) {
+            tab.opening = None;
+            tab.conversation.navigator.begin(false);
+        }
+        if !valid
+            || tab.session.as_ref() != Some(&intent.session)
+            || tab.archive.as_ref().map(|row| row.archived_at_ms) != intent.archive
+        {
+            cx.notify();
+            return;
+        }
+        if destination_valid && tab.generation == intent.generation {
+            match result {
+                Ok(history) => {
+                    if let Err(message) = tab.publish_history(intent, history, replay) {
+                        tab.history_failed(message);
+                        cx.notify();
+                        return;
+                    }
+                }
+                Err(error) => {
+                    tab.history_failed(error);
+                    cx.notify();
+                    return;
+                }
+            }
+        }
+        cx.notify();
+        if !tab.loading.behind || !self.online || tab.history.is_none() {
+            return;
+        }
+        // Catch up at most once per delay, even under continuous overflow.
+        // Re-read the current scroll anchor, not the original destination.
+        let generation = tab.generation;
+        let session = tab.session.clone();
+        let epoch = self.model.snapshot.epoch.clone();
+        let archive = tab.archive.as_ref().map(|row| row.archived_at_ms);
+        tab.loading.wake = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(500))
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let Some(tab) = this.tabs.get_mut(&key).filter(|t| {
+                    t.generation == generation
+                        && t.loading.behind
+                        && this.online
+                        && t.session == session
+                        && this.model.snapshot.epoch == epoch
+                        && t.archive.as_ref().map(|row| row.archived_at_ms) == archive
+                }) else {
+                    return;
+                };
+                tab.enqueue(
+                    &this.model.snapshot.epoch,
+                    tab.reader_anchor().map(|a| a.0),
+                    None,
+                    true,
+                );
+                this.start_history(key, window, cx);
+            });
+        }));
+    }
+}
+
+impl Tab {
+    fn publish_history(
+        &mut self,
+        intent: Intent,
+        mut history: History,
+        replay: Replay,
+    ) -> Result<(), String> {
+        if history.control.epoch != intent.epoch
+            || history.control.session_id != intent.session
+            || history.control.summary.id != intent.session
+            || history
+                .control
+                .summary
+                .archive
+                .as_ref()
+                .map(|a| a.archived_at_ms)
+                != intent.archive
+        {
+            return Err("The session changed. Reopen it to load history.".into());
+        }
+        // A control read is later than the individual transcript reads. It
+        // cannot prove coverage of a gap in an earlier collection.
+        let transcript = replay.transcript();
+        if let Some(events) = transcript {
+            for event in events {
+                history.apply_visible(event, intent.position.is_none());
+            }
+        } else if history.control.sequence >= replay.dropped_control {
+            for event in &replay.events {
+                crate::history::control_event(&mut history.control, event);
+            }
+        }
+        if let Some(d) = intent.destination {
+            if !d.accepts(&history) {
+                return Err("Could not open this turn. Select it to retry.".into());
+            }
+            self.conversation.navigator.choose(d.position);
+        }
+        let anchor = if intent.refresh {
+            self.reader_anchor()
+        } else {
+            intent.position.map(|p| (p, px(0.)))
+        };
+        if intent.refresh && (self.paging || anchor.is_none() != intent.position.is_none()) {
+            return Ok(());
+        }
+        let target = if let Some((position, offset_in_item)) = anchor {
+            let Some(item_ix) = history.turns.iter().position(|t| t.position == position) else {
+                if !intent.refresh {
+                    return Err("Could not open this turn. Select it to retry.".into());
+                }
+                return Ok(());
+            };
+            Some(ListOffset {
+                item_ix,
+                offset_in_item,
+            })
+        } else {
+            None
+        };
+        self.list.reset(history.turns.len());
+        if let Some(target) = target {
+            self.list.set_follow_mode(FollowMode::Normal);
+            self.list.scroll_to(target);
+        } else {
+            self.list.set_follow_mode(FollowMode::Tail);
+            self.list.scroll_to_end();
+        }
+        self.loading.behind = transcript.is_none();
+        self.install_history(history);
+        if !intent.refresh {
+            self.fault = None;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(generation: u64) -> Intent {
+        Intent {
+            generation,
+            session: "session".into(),
+            epoch: "epoch".into(),
+            archive: None,
+            position: Some(generation as u32),
+            destination: None,
+            refresh: false,
+        }
+    }
+
+    fn event(sequence: u32) -> EngineEvent {
+        EngineEvent {
+            sequence,
+            update: EngineUpdate::SessionControlChanged {
+                session_id: "session".into(),
+                runtime_present: true,
+                has_background_tasks: None,
+                waiting_for_background_tasks: None,
+            },
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn repeated_overflow_keeps_the_read_and_never_replays_a_partial_transcript() {
+        let mut loading = Loading::default();
+        for generation in 1..=3 {
+            loading.pending = Some(request(generation));
+            assert_eq!(loading.start().unwrap().generation, generation);
+            let base = generation as u32 * 1000;
+            for n in 1..=768 {
+                loading.record(&event(base + n));
+                assert!(loading.start().is_none());
+            }
+            assert!(loading.events(base + 511).is_none());
+            let covered: Vec<_> = loading
+                .events(base + 512)
+                .unwrap()
+                .map(|e| e.sequence)
+                .collect();
+            assert_eq!(covered, (base + 513..=base + 768).collect::<Vec<_>>());
+            let completed = loading
+                .finish()
+                .expect("publish the snapshot even after overflow");
+            assert!(completed.transcript().is_none());
+        }
+        loading.pending = Some(request(4));
+        loading.start().unwrap();
+        loading.record(&event(4001));
+        let ready = loading.finish().unwrap();
+        assert_eq!(ready.transcript().unwrap().front().unwrap().sequence, 4001);
+    }
+
+    #[::core::prelude::v1::test]
+    fn newest_jump_waits_for_the_running_read_and_cancellation_drops_the_queue() {
+        let mut loading = Loading::default();
+        loading.pending = Some(request(1));
+        loading.start().unwrap();
+        for generation in 2..=100 {
+            loading.pending = Some(request(generation));
+            assert!(loading.start().is_none());
+        }
+        assert!(loading.finish().is_none());
+        assert_eq!(loading.start().unwrap().position, Some(100));
+        loading.pending = Some(request(101));
+        loading.cancel();
+        assert!(loading.start().is_none());
+        loading.finish().unwrap();
+        assert!(loading.start().is_none());
+        assert_eq!(loading.events(0).unwrap().count(), 0);
+    }
+}

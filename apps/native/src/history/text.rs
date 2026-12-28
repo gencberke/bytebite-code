@@ -253,43 +253,60 @@ impl History {
     }
 
     /// Accept a completed read only while the exact field revision is mounted.
-    pub fn install_text(&mut self, full: &HistoryTextValue) -> bool {
+    pub fn install_text(&mut self, full: &HistoryTextValue) -> Result<(), String> {
+        const STALE: &str = "This message changed while loading. Try again.";
         if !full.complete || full.preview.len().to_string() != full.byte_length {
-            return false;
+            return Err(STALE.into());
         }
-        let charge = encoded(full);
-        // Both the Turn's summary and the Item page can carry this message.
-        if !self.admit(0, charge * 2) {
-            return false;
+        // A message can be mounted in both the Turn header and the Item
+        // collection. Count only exact matches before reserving their growth.
+        let size = encoded(full);
+        if self.bytes + 2 * size > super::BYTE_LIMIT {
+            self.recount();
         }
-        let mut changed = false;
-        let mut update = |value: &mut HistoryTextValue| {
-            if !value.complete && value.text_ref == full.text_ref {
-                preserve(value, full);
-                changed |= value.complete;
-            }
-        };
-        for turn in &mut self.turns {
-            for item in [
+        let headers = self.turns.iter_mut().flat_map(|turn| {
+            [
                 &mut turn.user_message,
                 &mut turn.final_assistant_message,
                 &mut turn.opening_notice,
             ]
             .into_iter()
             .flatten()
-            {
-                update(&mut item.text);
-            }
+            .map(|item| &mut item.text)
+        });
+        let fields = self.items.values_mut().flatten().flat_map(|item| {
+            std::iter::once(&mut item.text).chain(
+                item.work
+                    .iter_mut()
+                    .flat_map(|work| [&mut work.title, &mut work.output]),
+            )
+        });
+        let fields: Vec<_> = headers
+            .chain(fields)
+            .filter(|value| {
+                !value.complete
+                    && value.text_ref == full.text_ref
+                    && value.byte_length == full.byte_length
+                    && full.preview.starts_with(&value.preview)
+            })
+            .collect();
+        if fields.is_empty() {
+            return Err(STALE.into());
         }
-        for item in self.items.values_mut().flatten() {
-            update(&mut item.text);
-            if let Some(work) = &mut item.work {
-                update(&mut work.title);
-                update(&mut work.output);
-            }
+        let growth = fields
+            .iter()
+            .map(|field| size.saturating_sub(encoded(field)))
+            .sum::<usize>();
+        if self.bytes + growth > super::BYTE_LIMIT {
+            return Err(
+                "History size limit reached. Reopen the session to load this message.".into(),
+            );
         }
-        self.recount();
-        changed
+        for field in fields {
+            preserve(field, full);
+        }
+        self.bytes += growth;
+        Ok(())
     }
 }
 

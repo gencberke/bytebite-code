@@ -384,6 +384,20 @@ impl Desktop {
         if let Some(bar) = self.passage_bar(key, cx) {
             foot = foot.child(bar);
         }
+        if tab.history.is_none()
+            && tab.active_turn().is_none()
+            && self
+                .summary(key)
+                .is_some_and(|s| s.latest_turn_status == TurnStatus::Working)
+        {
+            foot = foot.child(button(
+                format!("check-stop-{key}"),
+                "Check stop status",
+                p,
+                cx,
+                move |this, w, cx| this.read_fallback_control(key, w, cx),
+            ));
+        }
         foot = foot.child(self.composer(key, width < 470., cx));
         if let Some(edit) = self.edit_stopped(key, cx) {
             foot = foot.child(edit);
@@ -1146,56 +1160,10 @@ impl Desktop {
                 {
                     match result {
                         Ok(value) => {
-                            if !h.install_text(&value) {
-                                tab.fault = Some("This text changed. Reopen the message.".into());
+                            if let Err(error) = h.install_text(&value) {
+                                tab.fault = Some(error);
                             }
                         }
-                        Err(error) => tab.fault = Some(error),
-                    }
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    fn older_items(
-        &mut self,
-        key: TabId,
-        turn: String,
-        cursor: crate::history::Boundary,
-        window: &Window,
-        cx: &mut Cx,
-    ) {
-        let Some(tab) = self
-            .tabs
-            .get_mut(&key)
-            .filter(|t| !t.paging && t.opening.is_none())
-        else {
-            return;
-        };
-        let Some(session) = tab.session.clone() else {
-            return;
-        };
-        let generation = tab.generation;
-        let engine = self.host.engine.clone();
-        tab.paging = true;
-        let read = tokio::task::spawn_blocking(move || {
-            History::older_items(&engine, &session, &turn, cursor)
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = read.await.map_err(|e| e.to_string()).and_then(|x| x);
-            let _ = this.update_in(cx, |this, _, cx| {
-                if let Some(tab) = this
-                    .tabs
-                    .get_mut(&key)
-                    .filter(|t| t.generation == generation)
-                {
-                    tab.paging = false;
-                    match result {
-                        Ok(page) => tab.update_history(|h| {
-                            h.prepend_items(page);
-                        }),
                         Err(error) => tab.fault = Some(error),
                     }
                     cx.notify();

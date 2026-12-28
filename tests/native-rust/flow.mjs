@@ -8,6 +8,7 @@ import { constants, createReadStream } from 'node:fs'
 import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { journeys, checkDelivery } from './journeys.mjs'
 
@@ -113,6 +114,7 @@ await writeFile(
   )
 )
 for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
+if (journey.unavailableMainHistory) await writeFile(join(control, 'unavailable-main-history'), '')
 if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')
 if (reply) {
   await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
@@ -132,6 +134,21 @@ const soft = setTimeout(() => child.kill('SIGTERM'), 245000)
 const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
 const lines = async (file) => (await readFile(path(file), 'utf8')).trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
 try {
+  if (journey.unavailableMainHistory) {
+    // Working can precede provider dispatch. With no transcript, use the
+    // scripted peer's streaming acknowledgement to gate the real Stop click.
+    while (child.exitCode === null && child.signalCode === null) {
+      const journal = await readFile(join(control, 'peer.jsonl'), 'utf8').catch((err) => {
+        if (err.code !== 'ENOENT') throw err
+        return ''
+      })
+      if (journal.includes('"stage":"streamed-more"')) {
+        await writeFile(join(control, 'provider-streaming'), '')
+        break
+      }
+      await delay(50)
+    }
+  }
   const [code, signal] = await exit
   await writeFile(path('stderr.log'), stderr)
   assert.equal(signal, null, stderr)
@@ -141,6 +158,12 @@ try {
   assert.equal(result?.result, 'passed', result?.error ?? stderr)
   assert.equal(events.length, program.length)
   assert.ok(events.every((e, i) => e.index === i && e.protocol === protocol && e.op === program[i].op))
+  if (journey.unavailableMainHistory) {
+    const [working, interrupted] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(working.turn_id && !working.history && working.status === 'working')
+    assert.ok(!interrupted.history && interrupted.status === 'interrupted')
+    assert.equal(interrupted.turn_id, working.turn_id, 'Stop changed the active turn')
+  }
   if (journey.html) {
     assert.ok(
       events.every(({ state: { pages: p } }) => p.hosts <= 1 && p.children <= 1 && p.failed === 0),

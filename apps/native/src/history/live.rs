@@ -84,6 +84,10 @@ impl History {
     /// The host buffers events during opening and discards this view on a
     /// connection gap. Do not skip an Item based on a newer control read.
     pub fn apply(&mut self, event: &EngineEvent) {
+        self.apply_visible(event, true);
+    }
+
+    pub fn apply_visible(&mut self, event: &EngineEvent, following: bool) {
         let seq = event.sequence;
         if seq <= self.through {
             return;
@@ -103,7 +107,7 @@ impl History {
                 ..
             } if session_id == id => {
                 let Some(fence) = self.fences.get(&history.turn_id) else {
-                    self.unseen = seq;
+                    self.mark_unseen(&history.turn_id, seq);
                     return;
                 };
                 if seq <= fence.requests {
@@ -143,7 +147,7 @@ impl History {
                     .values_mut()
                     .find_map(|items| items.iter_mut().rev().find(|i| i.id == *item_id))
                 else {
-                    self.unseen = seq;
+                    self.mark_unseen(item_id, seq);
                     return;
                 };
                 if seq <= self.fences[&item.turn_id].items
@@ -177,14 +181,14 @@ impl History {
                 );
                 self.bytes += encoded(value) + fragment.len() * 6 + 16;
                 if self.bytes > BYTE_LIMIT {
-                    self.trim()
+                    self.trim(following)
                 }
                 return;
             }
             _ => return,
         }
         if self.entries() > ENTRY_LIMIT || self.bytes > BYTE_LIMIT {
-            self.trim()
+            self.trim(following)
         }
     }
 
@@ -196,7 +200,7 @@ impl History {
         let mut next = turn.clone();
         if let Some(old) = self.turns.get(index) {
             if old.id != turn.id || old.position != turn.position {
-                self.unseen = seq;
+                self.mark_unseen(&turn.id, seq);
                 return;
             }
             if seq <= self.fences[&turn.id].turns {
@@ -237,12 +241,14 @@ impl History {
             self.requests.insert(turn.id.clone(), Vec::new());
             self.bytes += encoded(&next) + encoded(&turn.id) * 2 + 16;
             self.turns.push(next);
+        } else {
+            self.mark_unseen(&turn.id, seq);
         }
     }
 
     fn item_changed(&mut self, item: &HistoryItem, seq: u32) {
         let Some(fence) = self.fences.get(&item.turn_id) else {
-            self.unseen = seq;
+            self.mark_unseen(&item.turn_id, seq);
             return;
         };
         if seq <= fence.items || self.item_reads.get(&item.id).is_some_and(|s| seq <= *s) {
@@ -251,14 +257,14 @@ impl History {
         let rows = self.items.entry(item.turn_id.clone()).or_default();
         let index = rows.partition_point(|r| r.position < item.position);
         if self.truncated_items.as_ref() == Some(&item.turn_id) && index == rows.len() {
-            self.unseen = seq;
+            self.mark_unseen(&item.id, seq);
             return;
         }
         if index == 0
             && rows.first().is_some_and(|r| r.position > item.position)
             && self.item_before.contains_key(&item.turn_id)
         {
-            self.unseen = seq;
+            self.mark_unseen(&item.id, seq);
             return;
         }
         let mut next = item.clone();

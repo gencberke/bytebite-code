@@ -522,3 +522,144 @@ fn evicted_turn_boundary_can_move_back_without_demoting_live_control() {
     assert_eq!(h.control.latest_turn.as_ref().unwrap().position, 2);
     assert!(!h.has_newer);
 }
+
+fn outside_fragment(item_id: &str, sequence: u32) -> EngineEvent {
+    EngineEvent {
+        sequence,
+        update: EngineUpdate::ContentAppended {
+            session_id: "s".into(),
+            item_id: item_id.into(),
+            field: ContentField::Text,
+            previous_revision: "1".into(),
+            value: value("updated", "2"),
+            fragment: "d".into(),
+            trim_start_bytes: 0,
+            output_dropped_bytes: None,
+        },
+    }
+}
+
+#[test]
+fn unloaded_fragments_fence_only_the_affected_history_rows() {
+    let mut h = view();
+    h.has_newer = true;
+    let cursor = Boundary::Cursor("older".into());
+    h.item_before.insert("turn-1".into(), cursor.clone());
+    let activity = || OlderItems {
+        cursor: cursor.clone(),
+        page: page(Some("turn-1".into()), vec![call()], 20),
+    };
+    let previous = |id: &str| {
+        let mut item = call();
+        item.id = id.into();
+        item.turn_id = "turn-0".into();
+        Older {
+            cursor: Some(Boundary::Cursor("edge".into())),
+            turns: page(None, vec![turn(0)], 20),
+            children: vec![(
+                page(Some("turn-0".into()), vec![item], 20),
+                page(Some("turn-0".into()), vec![], 20),
+            )],
+        }
+    };
+    for seq in 21..=500 {
+        h.apply(&outside_fragment("stream", seq));
+    }
+    assert_eq!(h.try_prepend(previous("stream")), Err(PageError::Stale));
+    assert_eq!(h.try_prepend(previous("archived")), Ok(1));
+    assert_eq!(h.try_prepend_items(activity()), Ok(1));
+
+    let mut h = view();
+    h.item_before.insert("turn-1".into(), cursor.clone());
+    h.apply(&outside_fragment("call", 21));
+    assert_eq!(h.try_prepend_items(activity()), Err(PageError::Stale));
+    assert_eq!(h.items["turn-1"][0].id, "reply");
+}
+
+#[test]
+fn reading_keeps_the_first_activity_while_live_control_advances() {
+    let mut h = view();
+    for position in 2..=999 {
+        stream_item(&mut h, position);
+    }
+    let window = h.window();
+    let mut extra = call();
+    extra.position = 1_000;
+    h.apply_visible(
+        &EngineEvent {
+            sequence: 1_020,
+            update: EngineUpdate::ItemChanged {
+                session_id: "s".into(),
+                item: Box::new(extra),
+            },
+        },
+        false,
+    );
+    assert!(h.has_newer);
+    assert_eq!(h.items["turn-1"][0].id, "reply");
+    assert_eq!(h.items["turn-1"].last().unwrap().position, 999);
+    h.apply_visible(
+        &EngineEvent {
+            sequence: 1_021,
+            update: EngineUpdate::TurnChanged {
+                session_id: "s".into(),
+                turn: Box::new(turn(2)),
+            },
+        },
+        false,
+    );
+    assert_eq!(h.window(), window);
+    assert_eq!(h.control.latest_turn.as_ref().unwrap().position, 2);
+    assert!(h.entries() <= ENTRY_LIMIT);
+}
+
+#[test]
+fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
+    let mut h = view();
+    let rows = h.items.get_mut("turn-1").unwrap();
+    let body = "a".repeat(128 * 1024);
+    rows[0].text = value(&body, "current");
+    for position in 2..=9 {
+        let mut item = rows[0].clone();
+        item.position = position;
+        item.id = format!("item-{position}");
+        item.text.text_ref.id.clone_from(&item.id);
+        item.text.complete = true;
+        item.text.preview = "a".repeat(2 * 1024 * 1024 - 8192);
+        item.text.byte_length = item.text.preview.len().to_string();
+        rows.push(item);
+    }
+    h.recount();
+    assert!(h.bytes < BYTE_LIMIT);
+    let mut full = HistoryTextValue {
+        preview: body,
+        complete: true,
+        ..h.items["turn-1"][0].text.clone()
+    };
+    assert!(h.install_text(&full).unwrap_err().contains("size limit"));
+    full.text_ref.revision = "stale".into();
+    assert!(h.install_text(&full).unwrap_err().contains("changed"));
+    assert!(!h.items["turn-1"][0].text.complete);
+
+    // The conservative fragment charge crosses the hard cap, while the
+    // actual retained payload remains just below it.
+    h.apply_visible(
+        &EngineEvent {
+            sequence: 20,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: "reply".into(),
+                field: ContentField::Text,
+                previous_revision: "current".into(),
+                value: value(&"a".repeat(144 * 1024), "next"),
+                fragment: "a".repeat(16 * 1024),
+                trim_start_bytes: 0,
+                output_dropped_bytes: None,
+            },
+        },
+        false,
+    );
+    assert!(h.bytes <= BYTE_LIMIT - 512 * 1024);
+    assert_eq!(h.items["turn-1"][0].id, "reply");
+    assert!(h.has_newer);
+}
