@@ -173,6 +173,51 @@ fn failed_first_message_settlement_is_atomic_and_retry_moves_follow_up_once() {
 }
 
 #[test]
+fn unreadable_destination_keeps_the_exact_retry_until_editor_state_can_be_returned() {
+    let dir = tempdir().unwrap();
+    let store = DraftStore::open(dir.path()).unwrap();
+    let key = draft_key("new");
+    let destination = session_key("one");
+    store
+        .save(LOCAL, &destination, &draft("Separate notes"))
+        .unwrap();
+    store.save(LOCAL, &key, &draft("Run tests")).unwrap();
+    let send = store
+        .prepare(
+            LOCAL,
+            &key,
+            Command::StartSession {
+                command_id: "original".into(),
+                text: "Run tests".into(),
+                expected_draft_revision: None,
+            },
+        )
+        .unwrap();
+    // Corrupt only the result visible after attempts are removed, inside
+    // this transaction. Retiring the id before reading would lose it.
+    store
+        .db
+        .execute_batch(
+            "CREATE TEMP TRIGGER interrupt AFTER UPDATE OF attempts ON composer
+        BEGIN UPDATE composer SET draft='{' WHERE target != NEW.target; END;",
+        )
+        .unwrap();
+    assert!(store.settle(LOCAL, &key, &receipt(&send, true)).is_err());
+    drop(store);
+    let store = DraftStore::open(dir.path()).unwrap();
+    assert_eq!(
+        store.retry(LOCAL, &key, false).unwrap().as_ref(),
+        Some(&send)
+    );
+    let result = store.settle(LOCAL, &key, &receipt(&send, true)).unwrap();
+    assert_eq!(result, (draft("Separate notes"), false));
+    assert_eq!(
+        store.composer(LOCAL, &key).unwrap(),
+        (Draft::default(), false)
+    );
+}
+
+#[test]
 fn beta_export_preserves_context_and_grant_boundaries_without_resurrecting_cleared_drafts() {
     let dir = tempdir().unwrap();
     let store = DraftStore::open(dir.path()).unwrap();

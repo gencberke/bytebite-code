@@ -95,6 +95,12 @@ impl DraftStore {
         Ok(self.entry(scope, key)?.draft)
     }
 
+    /// Read editor state and its unresolved flag from the same row.
+    pub fn composer(&self, scope: &str, key: &str) -> Result<(Draft, bool), String> {
+        let Entry { draft, attempts } = self.entry(scope, key)?;
+        Ok((draft, !attempts.is_empty()))
+    }
+
     /// An explicitly cleared target retains an empty row so importing an old
     /// export again cannot resurrect sent or intentionally discarded work.
     pub fn save(&self, scope: &str, key: &str, draft: &Draft) -> Result<(), String> {
@@ -339,8 +345,25 @@ impl DraftStore {
         tx.commit().map_err(error)
     }
 
-    pub fn settle(&self, scope: &str, key: &str, receipt: &CommandReceipt) -> Result<(), String> {
+    pub fn settle(
+        &self,
+        scope: &str,
+        key: &str,
+        receipt: &CommandReceipt,
+    ) -> Result<(Draft, bool), String> {
         let tx = self.transaction()?;
+        let destination = if receipt.accepted && target(key)?[0] == "draft" {
+            Some(session_key(
+                receipt
+                    .session_id
+                    .as_deref()
+                    .filter(|s| !s.is_empty())
+                    .ok_or("Missing destination for accepted message.")?,
+            ))
+        } else {
+            None
+        };
+        let destination = destination.as_deref().unwrap_or(key);
         let Entry {
             draft,
             mut attempts,
@@ -349,7 +372,8 @@ impl DraftStore {
             .iter()
             .position(|a| a.command.id() == receipt.command_id)
         else {
-            return Ok(()); // Duplicate or late receipt of an already replaced action.
+            // A duplicate receipt does not subtract the submitted text twice.
+            return self.composer(scope, destination);
         };
         let resolved = attempts.remove(index);
         if receipt.accepted {
@@ -381,6 +405,10 @@ impl DraftStore {
             }
         }
         self.save_attempts(scope, key, &attempts)?;
-        tx.commit().map_err(error)
+        // Never retire the retry identity before the UI can install its result.
+        // A failed destination read rolls back the entire settlement.
+        let editor = self.composer(scope, destination)?;
+        tx.commit().map_err(error)?;
+        Ok(editor)
     }
 }

@@ -31,11 +31,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Option<TabId> {
         let target = key_for(session.as_deref());
-        let (draft, uncertain) = match self.store.load(LOCAL, &target).and_then(|draft| {
-            self.store
-                .pending(LOCAL, &target)
-                .map(|commands| (draft, !commands.is_empty()))
-        }) {
+        let (draft, uncertain) = match self.store.composer(LOCAL, &target) {
             Ok((_, false))
                 if session
                     .as_deref()

@@ -422,18 +422,12 @@ impl Desktop {
             {
                 return Err("Could not save the destination draft.".into());
             }
-            if self.is_side(key) {
+            let (draft, uncertain) = if self.is_side(key) {
                 self.store.settle_side(&target, &receipt)?;
+                (Draft::default(), false)
             } else {
-                self.store.settle(LOCAL, &target, &receipt)?;
-            }
-            let destination = if first && receipt.accepted {
-                key_for(receipt.session_id.as_deref())
-            } else {
-                target.clone()
+                self.store.settle(LOCAL, &target, &receipt)?
             };
-            let draft = self.store.load(LOCAL, &destination)?;
-            let uncertain = !self.store.pending(LOCAL, &destination)?.is_empty();
             Ok((receipt, draft, uncertain, other))
         });
         match resolved {
