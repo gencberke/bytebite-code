@@ -2,8 +2,8 @@ use super::attachment_content::{FILE_LIMIT, PREVIEW_LIMIT};
 use super::{Engine, State, attachment_content, id};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytebite_code_contracts::{
-    AttachedMessageTarget, Command, EntityUpdate, MessageAttachment, MessageAttachmentContent,
-    MessageAttachmentKind,
+    AttachedMessageTarget, Command, CommandReceipt, EntityUpdate, MessageAttachment,
+    MessageAttachmentContent, MessageAttachmentKind,
 };
 use bytebite_code_provider::attached_input::PreparedAttachment;
 use rusqlite::{OptionalExtension, Params, params};
@@ -238,6 +238,31 @@ fn write_disk_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn draft_metadata(
+    db: &rusqlite::Connection,
+    session: Option<&str>,
+    id: &str,
+) -> Result<String, String> {
+    db.query_row(
+        "SELECT metadata FROM message_attachments
+         WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL
+         AND queued_message_id IS NULL AND length(CAST(metadata AS BLOB)) <= 2048",
+        params![id, session],
+        |row| row.get(0),
+    )
+    .map_err(|_| "Attachment not found for this draft.".to_string())
+}
+
+fn saved_metadata(id: &str, raw: &str) -> Result<MessageAttachment, String> {
+    let attachment: MessageAttachment =
+        serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    let size = attachment.size_bytes as usize;
+    if attachment.id != id || size > FILE_LIMIT || Path::new(id).file_name() != Some(id.as_ref()) {
+        return Err("The saved attachment has inconsistent identity or size.".into());
+    }
+    Ok(attachment)
+}
+
 // Open while the ownership row is locked. A subsequent unlink cannot redirect
 // a preview, and path-only inputs never need a copy of the file contents.
 fn open_saved(
@@ -246,12 +271,8 @@ fn open_saved(
     raw: &str,
     legacy_blob: &[u8],
 ) -> Result<(MessageAttachment, PathBuf, File), String> {
-    let attachment: MessageAttachment =
-        serde_json::from_str(raw).map_err(|error| error.to_string())?;
+    let attachment = saved_metadata(id, raw)?;
     let size = attachment.size_bytes as usize;
-    if attachment.id != id || size > FILE_LIMIT || Path::new(id).file_name() != Some(id.as_ref()) {
-        return Err("The saved attachment has inconsistent identity or size.".into());
-    }
     let path = disk_path(attachments_dir, id, &attachment.name);
     let mut options = File::options();
     options.read(true);
@@ -458,6 +479,51 @@ impl Engine {
         })
     }
 
+    /// Check a previous submission after it leaves the dispatch queue. A deleted
+    /// Session loses its receipts, so only intact draft ownership proves no delivery.
+    pub fn check_attachment_delivery(
+        &self,
+        command: &Command,
+    ) -> Result<Option<CommandReceipt>, String> {
+        let Command::SubmitAttachedMessage {
+            command_id,
+            target,
+            attachment_ids,
+            ..
+        } = command
+        else {
+            return Err("Expected a message with attachments.".into());
+        };
+        if attachment_ids.is_empty() {
+            return Err("Select an attachment before sending.".into());
+        }
+        self.with_attachments(|state, db, _| {
+            let store = state
+                .store
+                .as_ref()
+                .ok_or("Attachment storage is unavailable.")?;
+            let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
+            let receipt = store.receipt(command_id)?;
+            if receipt.is_none() {
+                let session = match target {
+                    AttachedMessageTarget::Draft { .. } => None,
+                    AttachedMessageTarget::Session { session_id }
+                    | AttachedMessageTarget::Steer { session_id, .. }
+                    | AttachedMessageTarget::Queue { session_id, .. } => Some(session_id.as_str()),
+                };
+                if session.is_some_and(|id| !state.sessions.contains_key(id)) {
+                    return Err("The attachment's session no longer exists.".into());
+                }
+                validate_attachment_ids(attachment_ids)?;
+                for id in attachment_ids {
+                    saved_metadata(id, &draft_metadata(&tx, session, id)?)?;
+                }
+            }
+            tx.commit().map_err(|e| e.to_string())?;
+            Ok(receipt)
+        })
+    }
+
     /// Restore composer chips without reading or encoding the file body.
     pub fn draft_attachment_metadata(
         &self,
@@ -465,15 +531,7 @@ impl Engine {
         id: &str,
     ) -> Result<MessageAttachment, String> {
         self.attachment_store(true, |_, db, directory| {
-            let raw: String = db
-                .query_row(
-                    "SELECT metadata FROM message_attachments
-                 WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL
-                 AND queued_message_id IS NULL AND length(CAST(metadata AS BLOB)) <= 2048",
-                    params![id, session],
-                    |row| row.get(0),
-                )
-                .map_err(|_| "Attachment not found for this draft.".to_string())?;
+            let raw = draft_metadata(db, session, id)?;
             open_saved(directory, id, &raw, &[]).map(|(metadata, _, _)| metadata)
         })
     }
@@ -742,6 +800,13 @@ pub(super) fn load_queued(
     Ok(loaded)
 }
 
+fn validate_attachment_ids(ids: &[String]) -> Result<(), String> {
+    if ids.len() > MAX_PER_MESSAGE || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
+        return Err("Use at most 100 distinct attachments per message.".into());
+    }
+    Ok(())
+}
+
 fn open_batch(
     state: &State,
     session: Option<&str>,
@@ -751,9 +816,7 @@ fn open_batch(
     if ids.is_empty() {
         return Ok(Vec::new());
     }
-    if ids.len() > MAX_PER_MESSAGE || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-        return Err("Use at most 100 distinct attachments per message.".into());
-    }
+    validate_attachment_ids(ids)?;
     let store = state
         .store
         .as_ref()
@@ -848,9 +911,7 @@ pub(super) fn edited(
         .iter()
         .find(|entry| entry.id == message_id)
         .ok_or(bytebite_code_queue::NO_LONGER_QUEUED)?;
-    if ids.len() > MAX_PER_MESSAGE || ids.iter().collect::<HashSet<_>>().len() != ids.len() {
-        return Err("Use at most 100 distinct attachments per message.".into());
-    }
+    validate_attachment_ids(ids)?;
     let mut result = Vec::with_capacity(ids.len());
     for id in ids {
         let kept = entry

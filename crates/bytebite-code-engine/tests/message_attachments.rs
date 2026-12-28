@@ -679,8 +679,17 @@ async fn queued_attachment_holds_then_transfers_to_a_followup_in_the_original_se
         unreachable!();
     };
     *text = "Text that steering must not send without its attachment".into();
+    assert_eq!(engine.check_attachment_delivery(&queued).unwrap(), None);
     let queued_receipt = engine.dispatch(queued.clone());
     assert!(queued_receipt.accepted, "{queued_receipt:?}");
+    let unrecorded = attached(
+        "unrecorded",
+        AttachedMessageTarget::Session {
+            session_id: session.into(),
+        },
+        std::slice::from_ref(&attachment),
+    );
+    assert!(engine.check_attachment_delivery(&unrecorded).is_err());
     let summary = engine.read_session_control(session).unwrap().summary;
     let entry = summary.queue.entries.first().unwrap();
     assert_eq!(
@@ -867,6 +876,57 @@ fn accepts_general_files_large_text_and_downscales_oversized_images() {
 }
 
 #[tokio::test]
+async fn checking_attachment_delivery_never_starts_work_or_mistakes_deletion_for_an_unsent_draft() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let note = attach(&engine, None, "note.txt", b"original");
+    let draft = AttachedMessageTarget::Draft {
+        expected_draft_revision: None,
+    };
+    let send = attached("send", draft, std::slice::from_ref(&note));
+    assert_eq!(engine.check_attachment_delivery(&send).unwrap(), None);
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+
+    let receipt = engine.dispatch(send.clone());
+    assert!(receipt.accepted, "{receipt:?}");
+    let session = receipt.session_id.clone().unwrap();
+    assert_eq!(
+        engine.check_attachment_delivery(&send).unwrap(),
+        Some(receipt)
+    );
+    let other = attach(&engine, Some(&session), "other.txt", b"edited");
+    let mixed = attached(
+        "edited",
+        AttachedMessageTarget::Session {
+            session_id: session.clone(),
+        },
+        &[other, note],
+    );
+    assert!(engine.check_attachment_delivery(&mixed).is_err());
+
+    wait(|| peer.requests.lock().unwrap().len() == 1).await;
+    settle(&engine, &peer, &session).await;
+    wait(|| {
+        !engine
+            .read_session_control(&session)
+            .unwrap()
+            .runtime_present
+    })
+    .await;
+    let deleted = engine.dispatch(Command::DeleteSession {
+        command_id: "delete".into(),
+        session_id: session,
+        remove_worktree: false,
+    });
+    assert!(deleted.accepted, "{deleted:?}");
+    assert!(engine.check_attachment_delivery(&send).is_err());
+    assert!(engine.subscribe().snapshot.sessions.is_empty());
+    assert_eq!(peer.requests.lock().unwrap().len(), 1);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
 async fn receipt_write_failure_rolls_back_the_message_and_attachment_claim() {
     let folder = TempDir::new().unwrap();
     let peer = Arc::new(Peer::default());
@@ -878,14 +938,16 @@ async fn receipt_write_failure_rolls_back_the_message_and_attachment_claim() {
          BEGIN SELECT RAISE(ABORT,'fixture receipt write failure'); END;",
     )
     .unwrap();
-    let refused = engine.dispatch(attached(
+    let command = attached(
         "save",
         AttachedMessageTarget::Draft {
             expected_draft_revision: None,
         },
         std::slice::from_ref(&original),
-    ));
+    );
+    let refused = engine.dispatch(command.clone());
     assert!(!refused.accepted);
+    assert!(engine.check_attachment_delivery(&command).is_err());
     assert!(peer.requests.lock().unwrap().is_empty());
     let state: (bool, bool, bool) = db.query_row(
         "SELECT EXISTS(SELECT 1 FROM sessions),
