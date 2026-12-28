@@ -6,6 +6,8 @@ mod attachments;
 pub(super) use attachments::AttachmentCheck;
 pub(super) mod stop;
 
+const SAVE_FAILURE: &str = "Could not save draft changes. ";
+
 /// A completed debounce timer does not imply a successful write.
 #[derive(Default)]
 pub(super) enum DraftSave {
@@ -61,7 +63,11 @@ impl Desktop {
                 .timer(Duration::from_millis(110))
                 .await;
             let _ = this.update_in(cx, |this, _, cx| {
-                if this.tabs.contains_key(&key) && !this.persist(key) {
+                let warned = this
+                    .notice
+                    .as_deref()
+                    .is_some_and(|s| s.starts_with(SAVE_FAILURE));
+                if this.tabs.contains_key(&key) && (!this.persist(key) || warned) {
                     cx.notify();
                 }
             });
@@ -83,10 +89,18 @@ impl Desktop {
         }
         if let Err(error) = self.store.save(LOCAL, &tab.key(), &tab.draft) {
             tab.saving = DraftSave::Failed;
-            self.notice = Some(format!("Draft could not be saved. {error}"));
+            self.notice = Some(format!("{SAVE_FAILURE}{error}"));
             return false;
         }
         tab.saving = DraftSave::Saved;
+        if self
+            .notice
+            .as_deref()
+            .is_some_and(|s| s.starts_with(SAVE_FAILURE))
+            && !self.tabs.values().any(|tab| tab.saving.pending())
+        {
+            self.notice = None;
+        }
         true
     }
 

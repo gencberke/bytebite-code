@@ -1150,6 +1150,9 @@ export const journeys = {
         { op: 'release_page_reads' },
         outputPage(33, 33, 'AEF'),
         capture,
+        // Settlement replaces the live token. Verify a read failure on the
+        // committed revision can be retried without navigating from page one.
+        { op: 'hold_page_reads' },
         { op: 'mark', name: 'continue' },
         wait({
           status: 'completed',
@@ -1158,6 +1161,11 @@ export const journeys = {
           fault: false,
           draft_bytes: 0
         }),
+        { op: 'release_page_reads', fail: true },
+        { op: 'wait_page_error' },
+        { op: 'hold_page_reads' },
+        hitOutput('message_retry'),
+        { op: 'release_page_reads' },
         outputPage(33, 33, 'AEF'),
         ...copyReply([prefix, 'AEF']),
         capture

@@ -16,6 +16,7 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, Point, Styled, WeakEntity,
     Window, canvas, px, size,
 };
+use gpui_component::WindowExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -134,6 +135,7 @@ enum Step {
     ClickOutput {
         control: OutputControl,
     },
+    WaitPageError,
     WaitOutput {
         #[serde(default)]
         retry: bool,
@@ -545,20 +547,30 @@ impl Plan {
                         );
                     }
                 }
-                Step::WaitOutput {
-                    retry,
-                    page,
-                    pages,
-                    sha256,
-                    command,
-                    receipt,
-                } => {
-                    let expected = json!({"page": page, "pages": pages, "sha256": sha256});
+                Step::WaitPageError | Step::WaitOutput { .. } => {
+                    let (expected, retry, command, receipt) = match step {
+                        Step::WaitOutput {
+                            retry,
+                            page,
+                            pages,
+                            sha256,
+                            command,
+                            receipt,
+                        } => (
+                            Some(json!({"page": page, "pages": pages, "sha256": sha256})),
+                            *retry,
+                            *command,
+                            receipt.as_slice(),
+                        ),
+                        // A new committed revision cannot inherit the live
+                        // text, even if its length and preview happen to agree.
+                        _ => (None, true, false, &[][..]),
+                    };
                     loop {
                         let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
                         cx.update(|window, cx| {
                             cx.set_global(OutputFrame {
-                                command: *command,
+                                command,
                                 retry: false,
                                 receipt: (!receipt.is_empty()).then(Vec::new),
                                 key,
@@ -570,7 +582,7 @@ impl Plan {
                         let observed = cx.update(|_, cx| cx.remove_global::<OutputFrame>())?;
                         let actual = observed.value;
                         let fields = observed.receipt.unwrap_or_default();
-                        if actual.as_ref() == Some(&expected)
+                        if actual == expected
                             && fields.ends_with(receipt)
                             && (!retry || observed.retry)
                         {
@@ -584,7 +596,7 @@ impl Plan {
                         }
                         ensure!(
                             Instant::now() + Duration::from_millis(100) < deadline,
-                            "expected output {expected}, painted {actual:?} with fields {fields:?}"
+                            "expected output {expected:?}, painted {actual:?} with fields {fields:?}"
                         );
                         pause(cx).await;
                     }
@@ -1131,7 +1143,9 @@ fn editor_focused(d: &Desktop, w: &Window, cx: &App) -> bool {
 
 fn snapshot(desktop: &WeakEntity<Desktop>, w: &mut Window, cx: &mut App) -> Result<Value> {
     let composing = super::chrome::composing(w, cx);
-    desktop.read_with(cx, |d, cx| inspect(d, w, cx, composing))
+    let mut state = desktop.read_with(cx, |d, cx| inspect(d, w, cx, composing))?;
+    state["dialog"] = json!(w.has_active_dialog(cx));
+    Ok(state)
 }
 
 fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
@@ -1680,7 +1694,10 @@ impl Control {
                         .is_some_and(|turn| turn.status == super::TurnStatus::Completed)
             }
             Self::Output(
-                OutputControl::Message | OutputControl::MessageNext | OutputControl::MessageLess,
+                OutputControl::Message
+                | OutputControl::MessageNext
+                | OutputControl::MessageLess
+                | OutputControl::MessageRetry,
             ) => {
                 d.popover.is_none()
                     && !d.covered()
