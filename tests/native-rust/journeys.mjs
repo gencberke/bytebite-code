@@ -694,7 +694,7 @@ export const journeys = {
       { op: 'files', gesture: 'enter' },
       wait({ file_drag: true }),
       capture,
-      { op: 'files', gesture: 'drop' },
+      { op: 'drop_and_quit' },
       wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
       { op: 'files', gesture: 'remove_sources' },
       capture,

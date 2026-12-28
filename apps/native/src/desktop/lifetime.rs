@@ -85,9 +85,16 @@ impl Desktop {
     // Recheck just before the irreversible admission lock as well as before
     // asking. A pending account operation can deliver a one-time code while
     // waiting for a panel receipt, even with all editors off screen.
-    fn can_finish_close(&mut self, hide: bool, cx: &mut Cx) -> bool {
+    pub(super) fn can_finish_close(&mut self, hide: bool, cx: &mut Cx) -> bool {
         if !hide && self.preferences.read(cx).signing_out() {
             self.notice = Some("Wait for sign-out to finish before quitting.".into());
+            cx.notify();
+            return false;
+        }
+        // Hiding keeps intake running, but Quit must wait for attachments to
+        // finish so a late completion cannot land behind the quit decision.
+        if !hide && self.tabs.values().any(|tab| tab.intake.busy()) {
+            self.notice = Some("Wait for attachments to finish before quitting.".into());
             cx.notify();
             return false;
         }

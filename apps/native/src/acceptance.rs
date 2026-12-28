@@ -79,6 +79,7 @@ enum Step {
     Files {
         gesture: files::Gesture,
     },
+    DropAndQuit,
     PasteSample,
     AddProject,
     SampleHistory {
@@ -344,6 +345,7 @@ impl Plan {
                         | Step::BranchSearch { .. }
                         | Step::Input { .. }
                         | Step::Files { .. }
+                        | Step::DropAndQuit
                         | Step::PasteSample
                         | Step::Key { .. }
                 )
@@ -838,6 +840,27 @@ impl Plan {
                 Step::Files { gesture } => {
                     cx.update(|w, cx| files.perform(gesture, &self.directory, w, cx))??
                 }
+                // Keep the drop and Quit in the same event-loop turn. The
+                // background read cannot return to the editor in between.
+                Step::DropAndQuit => cx.update(|w, cx| -> Result<()> {
+                    files.perform(&files::Gesture::Drop, &self.directory, w, cx)?;
+                    desktop.update(cx, |d, cx| -> Result<()> {
+                        ensure!(
+                            d.tabs[&d.active].intake.preparing(),
+                            "drop did not start intake"
+                        );
+                        ensure!(d.can_finish_close(true, cx), "intake prevented hiding");
+                        // Avoid opening a system modal on a broken build.
+                        ensure!(
+                            !d.can_finish_close(false, cx),
+                            "Quit admitted unfinished attachments"
+                        );
+                        d.request_close(true, w, cx);
+                        ensure!(!d.closing(), "Quit started during intake");
+                        Ok(())
+                    })??;
+                    Ok(())
+                })??,
                 Step::PasteSample => cx.update(|w, cx| -> Result<()> {
                     require_editor(desktop, w, cx)?;
                     let sample =
