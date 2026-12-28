@@ -1457,6 +1457,19 @@ async function packageDeb({ output, version, binaryPath, launcherPath, pagePath,
   }
 }
 
+export function invalidArchModes(details) {
+  return details.filter((line) => {
+    const parts = line.trim().split(/\s+/)
+    const path = parts[5]?.replace(/^\.\//, '')
+    const mode = parts[0]
+    if (!path) return true
+    if (path.endsWith('/')) return !mode.startsWith('d')
+    if (path === LINUX_LINK) return !mode.startsWith('l')
+    if (path === LINUX_BIN || path === LINUX_LAUNCHER || path === LINUX_PAGE) return mode !== '-rwxr-xr-x'
+    return mode !== '-rw-r--r--'
+  })
+}
+
 async function packageArch({ output, version, binaryPath, launcherPath, pagePath, startedAt }) {
   if (!pagePath) throw new Error(`Linux packaging requires ${IDENTITY.pageHelperName}.`)
   const checks = []
@@ -1520,15 +1533,7 @@ async function packageArch({ output, version, binaryPath, launcherPath, pagePath
       return parts[1] !== '0/0'
     })
     check('Arch package entries are owned by root', badOwners.length === 0, badOwners)
-    const badModes = details.filter((line) => {
-      const parts = line.trim().split(/\s+/)
-      const path = parts[5]?.replace(/^\.\//, '')
-      const mode = parts[0]
-      if (path === '.PKGINFO' || path === 'usr/' || path.endsWith('/')) return !mode.startsWith('d')
-      if (path === LINUX_LINK) return !mode.startsWith('l')
-      if (path === LINUX_BIN || path === LINUX_LAUNCHER || path === LINUX_PAGE) return mode !== '-rwxr-xr-x'
-      return mode !== '-rw-r--r--'
-    })
+    const badModes = invalidArchModes(details)
     check('Arch package entry modes are correct', badModes.length === 0, badModes)
     const extracted = join(stage, 'extracted')
     mkdirSync(extracted)

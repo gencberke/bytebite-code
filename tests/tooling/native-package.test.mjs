@@ -12,6 +12,7 @@ import {
   debPackageName,
   desktopEntryChecks,
   entitlementsChecks,
+  invalidArchModes,
   linuxAllowedPaths,
   linuxDependsForLibraries,
   macAppArchiveName,
@@ -203,6 +204,23 @@ test('Linux packages require the private page helper without touching user paths
     assert.ok(paths.every((path) => path.startsWith('usr/')))
   }
   assert.notDeepEqual(linuxAllowedPaths('deb'), linuxAllowedPaths('arch'))
+})
+
+test('Arch requires ordinary package metadata, executable helpers and a launcher link', () => {
+  const entry = (mode, path) => `${mode} 0/0 123 2026-12-28 10:20 ${path}`
+  const metadata = entry('-rw-r--r--', '.PKGINFO')
+  const commands = [
+    entry('drwxr-xr-x', 'usr/'),
+    entry('lrwxrwxrwx', 'usr/bin/bytebite-code-native -> ../lib/bytebite-code-native/bytebite-code-native'),
+    entry('-rwxr-xr-x', 'usr/lib/bytebite-code-native/bytebite-code-native-page')
+  ]
+  assert.deepEqual(invalidArchModes([metadata, ...commands]), [])
+  const bad = [
+    entry('drwxr-xr-x', '.PKGINFO'),
+    entry('-rwxr-xr-x', './.PKGINFO'),
+    entry('-rw-r--r--', 'usr/lib/bytebite-code-native/bytebite-code-native-page')
+  ]
+  assert.deepEqual(invalidArchModes([...commands, ...bad]), bad)
 })
 
 test('Linux packages declare bwrap, Xvfb, WebKitGTK 4.1 and GPUI runtime dependencies', () => {
