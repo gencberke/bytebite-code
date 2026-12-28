@@ -102,6 +102,15 @@ one or more comparisons were excluded. Other failures stop the run.
   hidden idle, large history, multi-pane, page lifecycle or visual parity
   claim follows from this workload.
 
+## Keyboard checks
+
+On macOS, `node tests/native-rust/flow.mjs --bin target/release --case session-menu-keys --background`
+exercises the focus order and keyboard activation without taking the
+foreground. The driver paints a hidden window and starts the scripted peer
+after its first offscreen frame. It checks visibility and activation at
+every recorded step. Use a visible run for launch, presentation, timing
+and interactions that require visibility, including live questions.
+
 ## Connected browser with the native host
 
 This separate functional check opens a GPUI window on the Mac. Build the

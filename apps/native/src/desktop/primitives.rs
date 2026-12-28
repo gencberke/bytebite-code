@@ -31,16 +31,24 @@ pub(super) fn action(
     cx: &Cx,
     handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
 ) -> Stateful<Div> {
-    let handler = std::rc::Rc::new(handler);
-    let pressed = handler.clone();
     let name: SharedString = name.into();
     #[cfg(feature = "driver")]
     let target = acceptance::sidebar_target(&name, cx);
+    #[cfg(feature = "driver")]
+    let context = if name.starts_with("tab-actions-") {
+        Some("DriverTabMenu")
+    } else if name == "toggle-sidebar" {
+        Some("DriverSidebarToggle")
+    } else {
+        (name == "session-rename").then_some("DriverRename")
+    };
     row()
         .id(name)
         .map(|button| {
             #[cfg(feature = "driver")]
-            let button = button.children(target);
+            let button = button
+                .children(target)
+                .when_some(context, |button, context| button.key_context(context));
             button
         })
         .role(Role::Button)
@@ -53,15 +61,12 @@ pub(super) fn action(
         .flex_shrink_0()
         .hover(move |style| style.bg(p.hover))
         .focus_visible(move |style| style.border_1().border_color(p.accent))
+        // GPUI synthesizes one click after an unmodified Enter or Space
+        // release on the same focused button. A second handler on key down
+        // can submit twice or immediately close the menu it just opened.
         .on_click(cx.listener(move |this, _, window, cx| {
             cx.stop_propagation();
             handler(this, window, cx)
-        }))
-        .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
-            if matches!(event.keystroke.key.as_str(), "enter" | "space") && !event.is_held {
-                cx.stop_propagation();
-                pressed(this, window, cx);
-            }
         }))
 }
 
@@ -79,12 +84,28 @@ pub(super) fn menu_action(
     let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
     let current = bounds.clone();
     let weak = cx.weak_entity();
-    action(name.clone(), label, p, cx, move |this, w, cx| {
+    let open = std::rc::Rc::new(move |this: &mut Desktop, w: &mut Window, cx: &mut Cx| {
         handler(this, w, cx);
         if this.popover.is_some() {
             this.menu_anchor = current.get();
             this.menu_trigger = Some(trigger.clone());
         }
+    });
+    let click = open.clone();
+    action(name.clone(), label, p, cx, move |this, w, cx| {
+        click(this, w, cx)
+    })
+    .when(name.starts_with("tab-actions-"), |button| {
+        button.on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+            if event.keystroke.key == "down"
+                && !event.is_held
+                && !event.keystroke.modifiers.modified()
+            {
+                cx.stop_propagation();
+                w.prevent_default();
+                open(this, w, cx);
+            }
+        }))
     })
     .relative()
     .child(

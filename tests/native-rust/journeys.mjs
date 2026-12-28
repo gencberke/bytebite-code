@@ -397,6 +397,42 @@ const archiveToOffer = [
 ]
 
 export const journeys = {
+  'session-menu-keys': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'focus_sidebar_toggle' },
+      wait({ sidebar: true, sidebar_toggle_focused: true }),
+      press('space'),
+      wait({ sidebar: false, sidebar_toggle_focused: true }),
+      press('space'),
+      wait({ sidebar: true, sidebar_toggle_focused: true }),
+      { op: 'focus_tab_actions' },
+      wait({ menu: null, tab_actions_focused: true }),
+      press('menu_enter'),
+      wait({ menu: 'session' }),
+      capture,
+      wait({ rename_focused: true, session_editing: false }),
+      press('escape'),
+      wait({ menu: null, tab_actions_focused: true }),
+      press('space'),
+      wait({ menu: 'session', rename_focused: true }),
+      press('escape'),
+      wait({ menu: null, tab_actions_focused: true }),
+      press('down'),
+      wait({ menu: 'session', rename_focused: true }),
+      press('menu_enter'),
+      wait({ session_editing: true, rename_focused: false }),
+      capture,
+      press('escape'),
+      wait({ menu: null, session_editing: false, editor: true }),
+      click(475, 18),
+      wait({ menu: 'session', rename_focused: false }),
+      capture,
+      press('escape'),
+      wait({ menu: null, session_editing: false, turns: 1, draft_bytes: 0 })
+    ]
+  },
   remote: {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, sessions: 0, editor: true, draft_bytes: 0 }),
@@ -1526,6 +1562,7 @@ export const journeys = {
 // The UI and the provider have separate identifiers. Hold each pair stable
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
+  ['session-menu-keys', 4],
   ['activity-archive', 3],
   ['archive-undo', 6],
   ['large-output', 6],

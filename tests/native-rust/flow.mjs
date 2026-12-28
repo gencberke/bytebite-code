@@ -18,11 +18,13 @@ const { values } = parseArgs({
     steps: { type: 'string' },
     case: { type: 'string' },
     occluded: { type: 'boolean', default: false },
+    background: { type: 'boolean', default: false },
     'first-run': { type: 'boolean', default: false },
     reply: { type: 'string' }
   }
 })
 const windows = process.platform === 'win32'
+if (values.background) assert.equal(process.platform, 'darwin', 'background runs need macOS')
 assert.ok(windows || process.platform === 'darwin', 'use linux-flow.sh for a private X11 display')
 assert.ok(values.bin, 'pass the directory containing a driver build and scripted peer')
 assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run']), 'use --case on its own')
@@ -31,6 +33,15 @@ assert.ok(name !== 'mac-quit' || process.platform === 'darwin', 'mac-quit needs 
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const remote = name === 'remote'
+if (
+  values.background &&
+  (journey.html ||
+    ['question-pair', 'question-receipt', 'mac-quit', 'activity-idle', 'activity-archive', 'archive-undo'].includes(
+      name
+    ))
+) {
+  throw new Error('This journey requires a visible window')
+}
 if (name === 'activity-idle' || name === 'activity-archive' || name === 'archive-undo')
   assert.ok(!values.occluded, 'Activity needs a visible window')
 const reply = journey.reply ?? values.reply
@@ -115,7 +126,8 @@ Object.assign(env, {
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
-if (values.occluded) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
+if (values.occluded || values.background) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
+if (values.background) env.BYTEBITE_CODE_NATIVE_BACKGROUND = '1'
 if (values['first-run']) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
 const git = (...args) => execFileSync('git', args, { env, cwd: root, windowsHide: true })
 const project = remote ? join(workspace, 'remote-workbench') : workspace
@@ -260,6 +272,11 @@ try {
   const result = events.pop()
   assert.equal(result?.result, 'passed', result?.error ?? stderr)
   assert.equal(events.length, program.length)
+  if (values.background)
+    assert.ok(
+      events.every((e) => !e.state.active_window && !e.state.visible),
+      'window was shown'
+    )
   assert.ok(events.every((e, i) => e.index === i && e.protocol === protocol && e.op === program[i].op))
   if (journey.unavailableMainHistory) {
     const [working, interrupted] = events.filter((e) => e.capture).map((e) => e.state)

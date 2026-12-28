@@ -222,7 +222,14 @@ fn main() -> anyhow::Result<()> {
         })
         .detach();
         let bounds = Bounds::centered(None, size(px(1280.), px(850.)), cx);
+        #[cfg(feature = "driver")]
+        let background = plan.is_some()
+            && std::env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref());
+        #[cfg(not(feature = "driver"))]
+        let background = false;
         let window_options = WindowOptions {
+            show: !background,
+            focus: !background,
             app_id: Some(WINDOW_APP_ID.into()),
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(800.), px(600.))),
@@ -252,8 +259,10 @@ fn main() -> anyhow::Result<()> {
         cx.spawn(async move |cx| match opening.await {
             Ok(window) => {
                 let _ = window.update(cx, |_, window, cx| {
-                    cx.activate(true);
-                    window.activate_window();
+                    if !background {
+                        cx.activate(true);
+                        window.activate_window();
+                    }
                     window.refresh();
                 });
             }

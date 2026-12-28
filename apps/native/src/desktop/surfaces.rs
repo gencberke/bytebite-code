@@ -63,6 +63,7 @@ impl Desktop {
         self.dismiss_attachment(cx);
         self.sidebar_state.dismiss();
         self.menu_trigger = None;
+        self.session_menu_return = None;
         self.preparing = None;
         self.checkout = None;
         match self.popover.take() {
@@ -419,6 +420,7 @@ impl Desktop {
                 let prepared = this.preparing.take();
                 this.checkout = None;
                 this.menu_trigger = None;
+                this.session_menu_return = None;
                 this.popover = None;
                 match event {
                     CheckoutEvent::Switching | CheckoutEvent::Close => {}

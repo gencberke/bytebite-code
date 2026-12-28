@@ -425,17 +425,23 @@ impl Desktop {
             return menu.child(caption("Session unavailable", p));
         };
         let target = s.id.clone();
-        menu = menu.child(
-            action("session-rename", "Rename", p, cx, move |this, w, cx| {
-                this.rename_session_input(&target, w, cx);
-            })
-            .w_full()
-            .px_2()
-            .gap_2()
-            .h(px(28.))
-            .child(mark("pencil", 16., p.muted))
-            .child("Rename"),
-        );
+        let rename = action("session-rename", "Rename", p, cx, move |this, w, cx| {
+            this.rename_session_input(&target, w, cx);
+        })
+        .w_full()
+        .px_2()
+        .gap_2()
+        .h(px(28.))
+        .child(mark("pencil", 16., p.muted))
+        .child("Rename");
+        let rename = if from_tab {
+            rename
+                .track_focus(&self.session_menu_rename)
+                .focus(move |style| style.bg(p.hover))
+        } else {
+            rename
+        };
+        menu = menu.child(rename);
         let target = s.id.clone();
         let pinned = s.pinned;
         menu = menu.child(

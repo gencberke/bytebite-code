@@ -174,21 +174,24 @@ impl Desktop {
                 el.w(px(sidebar))
                     .bg(p.sidebar.opacity(self.style.sidebar_opacity))
             })
-            .child(icon(
-                "toggle-sidebar",
-                if shown {
-                    "Hide sidebar"
-                } else {
-                    "Show sidebar"
-                },
-                "panel-left",
-                p,
-                cx,
-                |s, _, cx| {
-                    s.sidebar = !s.sidebar;
-                    cx.notify();
-                },
-            ));
+            .child(
+                icon(
+                    "toggle-sidebar",
+                    if shown {
+                        "Hide sidebar"
+                    } else {
+                        "Show sidebar"
+                    },
+                    "panel-left",
+                    p,
+                    cx,
+                    |s, _, cx| {
+                        s.sidebar = !s.sidebar;
+                        cx.notify();
+                    },
+                )
+                .track_focus(&self.sidebar_toggle),
+            );
         if shown {
             navigation =
                 navigation.child(fill().h_full().window_control_area(WindowControlArea::Drag));
@@ -325,7 +328,14 @@ impl Desktop {
                 let label = format!("Session actions: {title}");
                 tab = tab.child(
                     menu_icon(trigger, label, "ellipsis", p, cx, move |this, w, cx| {
-                        this.toggle(Popover::Session(target.clone()), w, cx)
+                        let focus = w.focused(cx);
+                        this.toggle(Popover::Session(target.clone()), w, cx);
+                        if w.last_input_was_keyboard()
+                            && matches!(&this.popover, Some(Popover::Session(id)) if id == &target)
+                        {
+                            this.session_menu_return = focus;
+                            this.session_menu_rename.focus(w, cx);
+                        }
                     })
                     .size(px(20.))
                     .mr(px(-4.))
@@ -1072,8 +1082,19 @@ impl Desktop {
             && !event.keystroke.modifiers.modified()
             && event.keystroke.key == "escape"
         {
+            let restore = if self.editing_session() {
+                None
+            } else {
+                self.session_menu_return.clone()
+            };
             if self.dismiss(cx) {
-                self.focus_editor(window, cx);
+                if let Some(focus) = restore
+                    && focus.is_rendered(window)
+                {
+                    focus.focus(window, cx);
+                } else {
+                    self.focus_editor(window, cx);
+                }
             }
             cx.stop_propagation();
             return;

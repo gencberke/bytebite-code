@@ -96,6 +96,8 @@ enum Step {
     CancelQuit,
     PasteSample,
     AddProject,
+    FocusTabActions,
+    FocusSidebarToggle,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -188,6 +190,7 @@ enum Key {
     Tab,
     Space,
     Enter,
+    MenuEnter,
     ChooseBranch,
     Escape,
     EscapeRepeat,
@@ -346,6 +349,8 @@ impl Plan {
         let mut copy_permit = None;
         let mut read_permits = None;
         let mut intake_permit = None;
+        let background =
+            env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref());
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
             let timeout = match step {
@@ -390,6 +395,20 @@ impl Plan {
                 frame(cx, deadline, index == 0)
                     .await
                     .with_context(|| format!("before step {index}"))?;
+                if index == 0 && background {
+                    // The normal host waits for a visible frame. A hidden
+                    // driver has rendered one offscreen and only owns the
+                    // scripted peer. Never use it to test launch or timing.
+                    cx.update(|w, cx| -> Result<()> {
+                        ensure!(!w.is_visible() && !w.is_window_active());
+                        desktop.read_with(cx, |d, _| {
+                            if !d.storage_unavailable() && !d.closing() {
+                                d.host.window_ready();
+                            }
+                        })?;
+                        Ok(())
+                    })??;
+                }
             }
             #[cfg(target_os = "linux")]
             if index == 0 && env::var_os("BYTEBITE_CODE_DRIVER_XVFB_PID").is_some() {
@@ -635,7 +654,9 @@ impl Plan {
                             Instant::now() < deadline,
                             "step {index} timed out waiting for {state:?}, observed {actual}"
                         );
-                        if timeout_ms.is_some_and(|ms| ms > 15_000) {
+                        if background {
+                            frame(cx, deadline, false).await?;
+                        } else if timeout_ms.is_some_and(|ms| ms > 15_000) {
                             cx.background_executor()
                                 .timer(Duration::from_millis(250))
                                 .await;
@@ -1000,6 +1021,22 @@ impl Plan {
                     Ok(())
                 })??,
                 Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
+                Step::FocusTabActions | Step::FocusSidebarToggle => {
+                    cx.update(|window, cx| -> Result<()> {
+                        let context = if matches!(step, Step::FocusTabActions) {
+                            "DriverTabMenu"
+                        } else {
+                            "DriverSidebarToggle"
+                        };
+                        for _ in 0..128 {
+                            window.focus_next(cx);
+                            if window.context_stack().iter().any(|c| c.contains(context)) {
+                                return Ok(());
+                            }
+                        }
+                        anyhow::bail!("{context} not in tab order")
+                    })??
+                }
                 Step::RemoteHost => {
                     let (host, remote) = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| (d.host.clone(), d.remote.clone()))
@@ -1048,6 +1085,16 @@ impl Plan {
                             .context("expected one digit")?,
                         Key::Enter => {
                             require_editor(desktop, w, cx)?;
+                            "enter"
+                        }
+                        Key::MenuEnter => {
+                            ensure!(
+                                w.context_stack()
+                                    .iter()
+                                    .any(|c| c.contains("DriverTabMenu")
+                                        || c.contains("DriverRename")),
+                                "not a session menu control"
+                            );
                             "enter"
                         }
                         Key::ChooseBranch => {
@@ -1239,6 +1286,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
+            ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
+            ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),
+            ("rename_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverRename")))),
+            ("session_editing".into(), json!(d.editing_session())),
             (
                 "suggestions".into(),
                 json!(d.suggestions.read(cx).is_open()),
@@ -1865,6 +1916,9 @@ async fn frame(cx: &mut AsyncWindowContext, deadline: Instant, refresh: bool) ->
         pause(cx).await;
         if !cx.update(|w, _| w.is_visible())? {
             cx.update(|w, cx| {
+                if env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref()) {
+                    w.simulate_next_frame(cx);
+                }
                 w.refresh();
                 w.draw(cx).clear(cx);
             })?;
