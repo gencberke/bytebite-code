@@ -6,7 +6,13 @@ license.workspace = true
 publish = false
 
 [features]
-driver = ["acceptance", "gpui_platform/test-support", "dep:x11rb"]
+driver = [
+    "acceptance",
+    "gpui_platform/test-support",
+    "dep:x11rb",
+    "dep:keyring",
+    "bytebite-code-engine/diagnostics",
+]
 acceptance = [
     "bytebite-code-codex/acceptance",
     "bytebite-code-engine/acceptance",
@@ -17,6 +23,7 @@ acceptance = [
 anyhow = "1"
 base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
+keyring = { version = "3.6.3", default-features = false, optional = true }
 async-channel = "2"
 async-trait.workspace = true
 dirs = "6"

@@ -397,6 +397,21 @@ const archiveToOffer = [
 ]
 
 export const journeys = {
+  remote: {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, sessions: 0, editor: true, draft_bytes: 0 }),
+      { op: 'add_remote_project' },
+      wait({ project_selected: true, projects: 1, target_blocked: false, editor: true, draft_bytes: 0 }),
+      { op: 'text', text: 'Read fixture.txt and summarize this project.' },
+      { op: 'check_draft', text: 'Read fixture.txt and summarize this project.', new_session: true },
+      press('enter'),
+      wait({ sessions: 1, status: 'completed', turns: 1, draft_bytes: 0 }),
+      capture,
+      { op: 'remote_host' },
+      wait({ sessions: 2, status: 'completed', turns: 2, draft_bytes: 0 }),
+      capture
+    ]
+  },
   'archive-undo': {
     reply: 'Completed',
     steps: [
@@ -1564,6 +1579,21 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (name === 'remote') {
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [
+        'Read fixture.txt and summarize this project.',
+        'Can you check fixture.txt again?',
+        'Summarize the existing fixture in a new session.'
+      ]
+    )
+    assert.ok(ids[0] && ids[2] && ids[0] === ids[1] && ids[0] !== ids[2])
+    assert.equal(interrupts.length + params('turn/steer').length, 0)
+    const [first, last] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(first.session_id && first.session_id === last.session_id && last.turn_id !== first.turn_id)
+    return starts.length
+  }
   if (journeys[name]?.retry) {
     const clicks = events.filter((e) => e.op === 'click_retry')
     assert.equal(clicks.length, name === 'main-retry-empty' ? 3 : 1, 'unexpected retry clicks')

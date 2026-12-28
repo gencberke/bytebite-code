@@ -101,3 +101,28 @@ one or more comparisons were excluded. Other failures stop the run.
   are diagnostic and excluded from paired resource scores. No frame latency,
   hidden idle, large history, multi-pane, page lifecycle or visual parity
   claim follows from this workload.
+
+## Connected browser with the native host
+
+This separate functional check opens a GPUI window on the Mac. Build the
+Remote browser with its matching WebAssembly toolchain and set `CHROME_BIN`
+to the absolute path of a Chromium executable. Use the same source revision
+for the gateway, browser bundle, driver and scripted peer.
+
+```sh
+node scripts/remote-build.mjs --web-only
+cargo build --locked --release -p bytebite-code-directory
+cargo build --locked --release -p bytebite-code-native --features bytebite-code-native/driver \
+  --bin bytebite-code-native -p bytebite-code-runtime --bin bytebite-code-launcher \
+  -p bytebite-code-codex --bin bytebite-code-scripted-codex
+node tests/native-rust/flow.mjs --bin target/release --case remote
+```
+
+The driver uses a fresh store, process-local test keys, private pipes and
+a loopback directory. The browser exercises phone-sized input, a read-only
+device, reconnect, files, a terminal, a second account and revocation.
+The check compares browser turn IDs to host history and counts scripted
+provider starts. The gateway store and credential exchange are temporary.
+Keep the private run directory printed by the driver local. The host uses
+the controller shared with Settings. This run does not exercise its buttons,
+OS credential persistence, push delivery or a second native desktop.

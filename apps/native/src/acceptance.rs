@@ -9,6 +9,9 @@ mod x11;
 #[path = "acceptance/files.rs"]
 mod files;
 
+#[path = "acceptance/remote.rs"]
+mod remote;
+
 use super::{Desktop, ItemKind, TabId};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{
@@ -93,6 +96,8 @@ enum Step {
     CancelQuit,
     PasteSample,
     AddProject,
+    AddRemoteProject,
+    RemoteHost,
     SampleHistory {
         settled: bool,
     },
@@ -275,6 +280,13 @@ impl Plan {
         );
         let steps: Vec<Step> = serde_json::from_reader(File::open(path)?.take(65537))?;
         ensure!((1..=128).contains(&steps.len()), "expected 1–128 steps");
+        if steps.iter().any(|step| matches!(step, Step::RemoteHost)) {
+            ensure!(
+                !root.join("store").try_exists()?,
+                "Remote needs a fresh store"
+            );
+            remote::isolate()?;
+        }
         ensure!(
             steps.iter().filter(|s| matches!(s, Step::Capture)).count() <= 32,
             "too many frames"
@@ -988,25 +1000,47 @@ impl Plan {
                     Ok(())
                 })??,
                 Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
-                Step::AddProject => cx.update(|_, cx| -> Result<()> {
-                    let folder = self
-                        .directory
-                        .parent()
-                        .context("missing driver root")?
-                        .join("workspace");
-                    let folder = folder.to_str().context("workspace name")?.to_owned();
-                    let sent = desktop.update(cx, |d, cx| {
-                        d.send(
-                            super::Command::AddProject {
-                                command_id: super::id(),
-                                folder,
-                            },
-                            cx,
-                        )
-                    })?;
-                    ensure!(sent, "could not add the isolated project");
-                    Ok(())
-                })??,
+                Step::RemoteHost => {
+                    let (host, remote) = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| (d.host.clone(), d.remote.clone()))
+                    })??;
+                    let remaining = (start + Duration::from_secs(235))
+                        .saturating_duration_since(Instant::now());
+                    tokio::spawn(async move {
+                        tokio::time::timeout(remaining, remote::run(host, remote)).await
+                    })
+                    .await
+                    .context("Remote host driver stopped")?
+                    .context("Remote host driver timed out")??;
+                }
+                Step::AddProject | Step::AddRemoteProject => {
+                    cx.update(|_, cx| -> Result<()> {
+                        let folder = self
+                            .directory
+                            .parent()
+                            .context("missing driver root")?
+                            .join("workspace");
+                        let folder = if matches!(step, Step::AddRemoteProject) {
+                            let project = folder.join("remote-workbench");
+                            ensure!(project.is_dir() && project.canonicalize()? == project);
+                            project
+                        } else {
+                            folder
+                        };
+                        let folder = folder.to_str().context("workspace name")?.to_owned();
+                        let sent = desktop.update(cx, |d, cx| {
+                            d.send(
+                                super::Command::AddProject {
+                                    command_id: super::id(),
+                                    folder,
+                                },
+                                cx,
+                            )
+                        })?;
+                        ensure!(sent, "could not add the isolated project");
+                        Ok(())
+                    })??
+                }
                 Step::Key { key } => cx.update(|w, cx| -> Result<()> {
                     let name = match key {
                         Key::Digit(n) => *["0", "1", "2", "3", "4", "5", "6", "7", "8", "9"]

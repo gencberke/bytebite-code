@@ -30,6 +30,7 @@ const name = values.case ?? (values.steps || values.reply || values['first-run']
 assert.ok(name !== 'mac-quit' || process.platform === 'darwin', 'mac-quit needs AppKit')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
+const remote = name === 'remote'
 if (name === 'activity-idle' || name === 'activity-archive' || name === 'archive-undo')
   assert.ok(!values.occluded, 'Activity needs a visible window')
 const reply = journey.reply ?? values.reply
@@ -38,6 +39,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (remote) return 'ordinary'
   if (journey.retry) return 'usage-limit-superseded'
   if (reply) return 'measure-reply'
   if (journey.stream) return 'measure-stream'
@@ -90,8 +92,10 @@ const control = path('control')
 const trace = path('trace')
 const home = path('home')
 const env = Object.fromEntries(
-  Object.entries(process.env).filter(
-    ([k]) => !/^(?:GIT_|BYTEBITE_CODE_|CODEX_|OPENAI_|ANTHROPIC_|HOME$|USERPROFILE$|CFFIXED_USER_HOME$|XDG_)/i.test(k)
+  Object.entries(process.env).filter(([k]) =>
+    remote
+      ? /^(?:PATH|SystemRoot|windir|ComSpec|PATHEXT|LANG|LC_ALL|TERM|TMPDIR|CHROME_BIN)$/i.test(k)
+      : !/^(?:GIT_|BYTEBITE_CODE_|CODEX_|OPENAI_|ANTHROPIC_|HOME$|USERPROFILE$|CFFIXED_USER_HOME$|XDG_)/i.test(k)
   )
 )
 // Extension discovery also consults the user's home independently of CODEX_HOME.
@@ -114,10 +118,17 @@ Object.assign(env, {
 if (values.occluded) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
 if (values['first-run']) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
 const git = (...args) => execFileSync('git', args, { env, cwd: root, windowsHide: true })
-git('init', '-q', '-b', 'main', '--template=' + path('template'), workspace)
+const project = remote ? join(workspace, 'remote-workbench') : workspace
+git('init', '-q', '-b', 'main', '--template=' + path('template'), project)
+if (remote) {
+  if (!windows) env.SHELL = '/bin/sh'
+  await writeFile(join(project, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n', { flag: 'wx' })
+  git('-C', project, 'add', 'fixture.txt')
+  await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+}
 git(
   '-C',
-  workspace,
+  project,
   '-c',
   'user.name=QA',
   '-c',
@@ -172,7 +183,7 @@ if (reply) {
 const child = spawn(host, ['--acceptance-steps', steps], {
   cwd: root,
   env,
-  stdio: ['ignore', 'ignore', 'pipe']
+  stdio: remote ? 'pipe' : ['ignore', 'ignore', 'pipe']
 })
 const exit = once(child, 'close')
 let stderr = ''
@@ -196,6 +207,17 @@ async function observed(file, marker, count = 1) {
   return false
 }
 try {
+  if (remote) {
+    const { connected } = await import('./remote.mjs')
+    await connected(child, resolve(values.bin, binary('directory')), env, path('evidence')).catch(async (error) => {
+      child.stdin.end()
+      const kill = setTimeout(() => child.kill(), 5000)
+      await exit
+      clearTimeout(kill)
+      await writeFile(path('stderr.log'), stderr)
+      throw error
+    })
+  }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
   if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
