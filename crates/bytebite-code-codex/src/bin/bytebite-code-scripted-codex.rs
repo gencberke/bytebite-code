@@ -721,6 +721,21 @@ fn main() {
         .block_on(serve());
 }
 
+fn follow_up_color(long: bool) -> Value {
+    let mut prompt = String::from("Choose again?");
+    let mut colors = vec!["Amber", "Blue"];
+    if long {
+        prompt = "Select the accent color for the active tab. Consider light and dark backgrounds, selected and unfocused panels, and users who rely on keyboard focus. ".repeat(6);
+        colors.extend([
+            "Coral", "Cyan", "Lilac", "Lime", "Orange", "Rose", "Teal", "Violet",
+        ]);
+    }
+    let options: Vec<_> = colors.into_iter().map(|label| {
+        json!({"label":label, "description":format!("Select {}.", label.to_lowercase())})
+    }).collect();
+    json!({"id":"color","header":"Color","question":prompt,"options":options,"isOther":false,"isSecret":false})
+}
+
 async fn serve() {
     let scenario =
         std::env::var("BYTEBITE_CODE_CODEX_SCENARIO").unwrap_or_else(|_| "ordinary".into());
@@ -1836,7 +1851,7 @@ async fn serve() {
                         }
                         if matches!(scenario.as_str(), "question-pair" | "question-reused-id") && thread_state.request_closed && !thread_state.second_question_sent {
                             let second_id=if scenario=="question-reused-id"{approval_id.clone()}else{json!("7")};
-                            requests.send(thread, thread_state.namespace_requests, json!({"id":second_id,"method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":turn,"itemId":"question-item-two","isBlocking":true,"questions":[{"id":"color","header":"Color","question":"Choose again?","options":[{"label":"Amber","description":"Select amber."},{"label":"Blue","description":"Select blue."}],"isOther":false,"isSecret":false}]}})).await;
+                            requests.send(thread, thread_state.namespace_requests, json!({"id":second_id,"method":"item/tool/requestUserInput","params":{"threadId":thread,"turnId":turn,"itemId":"question-item-two","isBlocking":true,"questions":[follow_up_color(dir.join("long-question").exists())]}})).await;
                             thread_state.second_question_sent=true;
                         }
                         if scenario=="question-pair" && thread_state.second_answered && !thread_state.second_resolved && dir.join("second-resolution").exists() {

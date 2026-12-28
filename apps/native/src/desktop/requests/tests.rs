@@ -143,3 +143,41 @@ fn typed_answer_survives_navigation_and_stream_gap_only_for_the_same_prompt(
         assert!(responses.forms.is_empty());
     });
 }
+
+#[cfg(feature = "driver")]
+#[gpui::test]
+fn submitted_text_marks_unvisited_steps_by_question_id(cx: &mut gpui::TestAppContext) {
+    cx.update(gpui_component::init);
+    cx.add_empty_window().update(|window, cx| {
+        let mut session = control("one", None);
+        let question = |id| {
+            json!({
+                "id":id, "prompt":"Which branch?", "options":[],
+                "multiSelect":false, "allowFreeText":true, "optional":true
+            })
+        };
+        session.pending_requests[0].question = Some(
+            serde_json::from_value(json!({
+                "questions":[question("first"), question("blank"), question("last")],
+                "answers":[
+                    {"questionId":"last", "optionIds":[], "text":"topic"},
+                    {"questionId":"first", "optionIds":[], "text":""},
+                    {"questionId":"blank", "optionIds":[], "text":"  "}
+                ]
+            }))
+            .unwrap(),
+        );
+        let mut responses = Responses::default();
+        let target = responses.dock(&session).targets.remove(0);
+        responses.prepare(target.clone(), &session, window, cx);
+        let form = responses.forms.get_mut(&target.key).unwrap();
+        assert!(!form.answered(0, cx));
+        assert!(!form.answered(1, cx));
+        assert!(form.answered(2, cx));
+        assert!(form.editors[2].is_none());
+        form.ensure_editor(2, window, cx);
+        let editor = form.editors[2].as_ref().unwrap().read(cx);
+        assert_eq!(editor.value().as_ref(), "topic");
+        assert!(form.answered(2, cx));
+    });
+}

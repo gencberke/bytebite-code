@@ -45,6 +45,7 @@ case "$journey" in
     printf '%s' '{"reply":"Completed","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
     touch "$root/control/continue"
     ;;
+  question-pair) scenario=$journey; touch "$root/control/long-question" ;;
   main-stop) touch "$root/control/unavailable-main-history" ;;
   side-stop) touch "$root/control/unavailable-side-history" ;;
   live-card|measure-reply)

@@ -237,6 +237,15 @@ function answerPair() {
     capture,
     { op: 'mark', name: 'reviewed-answer' },
     promptState(1, 1),
+    { op: 'resize', width: 800, height: 600 },
+    wait({ width: 800, height: 600 }),
+    capture,
+    press('page_down'),
+    capture,
+    press('page_up'),
+    press({ digit: 9 }),
+    promptState(1, 1, 9),
+    capture,
     press({ digit: 2 }),
     promptState(1, 1, 2),
     press('tab'),
@@ -924,6 +933,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         } else if (direction === 'in' && method === 'item/tool/requestUserInput') {
           turn ??= p.turnId
           assert.ok(turn && p.turnId === turn && p.threadId === ids[0], 'question left the original turn')
+          if (id === '7') {
+            assert.equal(p.questions[0].options.length, 10)
+            assert.ok(p.questions[0].question.length > 800)
+          }
           exchange.push(['question', id])
         } else if (direction === 'in' && method === 'serverRequest/resolved') {
           assert.equal(p.threadId, ids[0])

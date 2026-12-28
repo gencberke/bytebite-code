@@ -130,6 +130,8 @@ enum Key {
     Down,
     Home,
     End,
+    PageUp,
+    PageDown,
     Left,
     Right,
     Tab,
@@ -706,6 +708,8 @@ impl Plan {
                         Key::Up => "up",
                         Key::Down => "down",
                         Key::Home => "home",
+                        Key::PageUp => "pageup",
+                        Key::PageDown => "pagedown",
                         Key::End => "end",
                         Key::Left => "left",
                         Key::Right => "right",
@@ -1099,7 +1103,10 @@ pub(super) fn control_target(key: TabId, control: Control) -> impl IntoElement {
                     && target.window == window.window_handle()
                     && target.key == key
                 {
-                    target.center = Some(bounds.center());
+                    let center = bounds.center();
+                    if window.content_mask().bounds.contains(&center) {
+                        target.center = Some(center);
+                    }
                 }
             }
         },

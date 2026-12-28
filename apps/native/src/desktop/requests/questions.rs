@@ -60,11 +60,12 @@ impl Form {
         }
     }
 
-    fn answered(&self, i: usize, cx: &App) -> bool {
+    pub(super) fn answered(&self, i: usize, cx: &App) -> bool {
         !self.selections[i].is_empty()
-            || self.editors[i]
-                .as_ref()
-                .is_some_and(|f| f.read(cx).text().chars().any(|c| !c.is_whitespace()))
+            || self.editors[i].as_ref().map_or_else(
+                || self.recorded_text.get(i).copied().unwrap_or(false),
+                |f| f.read(cx).text().chars().any(|c| !c.is_whitespace()),
+            )
     }
 
     fn show_step(&mut self, step: usize, w: &mut Window, cx: &mut Cx) {

@@ -131,6 +131,7 @@ await writeFile(
   )
 )
 for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
+if (questionPair) await writeFile(join(control, 'long-question'), '')
 if (journey.unavailableMainHistory || journey.restoreTranscript)
   await writeFile(join(control, 'unavailable-main-history'), '')
 if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')

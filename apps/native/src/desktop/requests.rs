@@ -27,6 +27,8 @@ struct Form {
     through: u32,
     selections: Vec<Vec<String>>,
     editors: Vec<Option<Entity<InputState>>>,
+    // Submitted steps can be reviewed before their editors are mounted.
+    recorded_text: Vec<bool>,
     submitted: Option<Submission>,
     question: Option<questions::State>,
 }
@@ -39,6 +41,7 @@ impl Form {
             through,
             selections: vec![],
             editors: vec![],
+            recorded_text: vec![],
             submitted: None,
             question: None,
         };
@@ -49,9 +52,11 @@ impl Form {
                 form.selections.resize_with(count, Vec::new);
                 form.editors.resize_with(count, || None);
                 if let Some(answers) = &question.answers {
+                    form.recorded_text.resize(count, false);
                     for (i, q) in question.questions.iter().enumerate() {
                         if let Some(a) = answers.iter().find(|a| a.question_id == q.id) {
                             form.selections[i].clone_from(&a.option_ids);
+                            form.recorded_text[i] = q.allow_free_text && !a.text.trim().is_empty();
                         }
                     }
                 }

@@ -2,6 +2,32 @@
 use super::*;
 #[cfg(feature = "driver")]
 use acceptance::{QuestionControl, question_target};
+use gpui_component::scroll::ScrollableElement as _;
+
+struct Navigation {
+    handles: Vec<FocusHandle>,
+    scroll: ScrollHandle,
+    last: std::cell::Cell<Option<usize>>,
+}
+
+impl Navigation {
+    fn new(count: usize, cx: &mut App) -> Self {
+        Self {
+            handles: (0..count).map(|_| cx.focus_handle()).collect(),
+            scroll: ScrollHandle::new(),
+            last: std::cell::Cell::new(None),
+        }
+    }
+
+    fn reveal_focus(&self, window: &Window, first: usize) {
+        let focused = self.handles.iter().position(|h| h.is_focused(window));
+        if self.last.replace(focused) != focused
+            && let Some(n) = focused
+        {
+            self.scroll.scroll_to_item(first + n);
+        }
+    }
+}
 
 impl Desktop {
     pub(in crate::desktop::requests) fn question_card(
@@ -40,7 +66,7 @@ impl Desktop {
             index: i,
         };
         let id = format!("question-{key}-{}-{i}", form.instance);
-        let mut card = column()
+        let card = column()
             .id(id.clone())
             .when(active, |v| {
                 v.tab_group().tab_stop(false).track_focus(&state.focus)
@@ -49,6 +75,7 @@ impl Desktop {
             .aria_label("Question from the agent")
             .flex_shrink_0()
             .w_full()
+            .max_h(px(height))
             .rounded(px(16.))
             .bg(p.panel)
             .border_1()
@@ -56,28 +83,56 @@ impl Desktop {
             .focus_visible(move |d| d.border_color(color))
             .pt(px(12.))
             .pb(px(6.))
-            .gap(px(6.))
-            .child(
-                row()
-                    .items_start()
-                    .gap(px(8.))
-                    .px(px(16.))
-                    .child(mark("question-mark-circle", 16., color).mt(px(2.)))
-                    .child(
-                        div()
-                            .flex_1()
-                            .font_weight(FontWeight::MEDIUM)
-                            .child(q.prompt.clone()),
-                    ),
-            );
+            .gap(px(6.));
+        // Keep the answer row in view even when the prompt or step labels wrap.
+        let line = (p.ui_size * 1.4).round();
+        let heading_height = (height * 0.4 / line).floor() * line;
+        let mut heading = column().w_full().flex_none().gap(px(6.)).child(
+            row()
+                .items_start()
+                .gap(px(8.))
+                .child(mark("question-mark-circle", 16., color).mt(px(2.)))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .line_height(px(line))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(q.prompt.clone()),
+                ),
+        );
         for title in [&target.title, &target.request.child_title]
             .into_iter()
             .flatten()
         {
-            card = card.child(caption(title.clone(), p).px(px(16.)));
+            heading = heading.child(caption(title.clone(), p));
         }
+        let steps = window.use_keyed_state(format!("step-focus-{id}"), cx, |_, cx| {
+            Navigation::new(
+                if questions.len() > 1 {
+                    questions.len()
+                } else {
+                    0
+                },
+                cx,
+            )
+        });
+        let steps = steps.read(cx);
+        let header_scroll = steps.scroll.clone();
+        let mut header = row()
+            .id(format!("header-{id}"))
+            .w_full()
+            .flex_wrap()
+            .flex_shrink_0()
+            .max_h(px(heading_height))
+            .track_scroll(&header_scroll)
+            .overflow_y_scroll()
+            .px(px(16.))
+            .gap(px(4.))
+            .child(heading);
         if questions.len() > 1 {
-            let mut steps = row().w_full().flex_wrap().gap(px(4.)).px(px(16.));
+            steps.reveal_focus(window, 1); // The heading precedes the step buttons.
             for (j, other) in questions.iter().enumerate() {
                 let label = other
                     .header
@@ -96,7 +151,7 @@ impl Desktop {
                     },
                 )
                 .aria_selected(i == j)
-                .when(!active, |b| b.tab_stop(false))
+                .track_focus(&steps.handles[j].clone().tab_stop(active))
                 .h(px(23.))
                 .px(px(8.))
                 .max_w_full()
@@ -110,29 +165,31 @@ impl Desktop {
                 let step = step
                     .relative()
                     .child(question_target(key, QuestionControl::Step(j)));
-                steps = steps.child(step);
+                header = header.child(step);
             }
-            card = card.child(
-                steps
-                    .child(fill())
-                    .child(caption(format!("{}/{}", i + 1, questions.len()), p)),
-            );
+            header = header
+                .child(fill())
+                .child(caption(format!("{}/{}", i + 1, questions.len()), p));
         }
+        let mut card = card.child(header.vertical_scrollbar(&header_scroll));
         let navigation = window.use_keyed_state(format!("choice-focus-{id}"), cx, |_, cx| {
-            let handles: Vec<_> = q.options.iter().map(|_| cx.focus_handle()).collect();
-            (handles, ScrollHandle::new(), std::cell::Cell::new(None))
+            let navigation = Navigation::new(q.options.len(), cx);
+            if let Some(n) = q
+                .options
+                .iter()
+                .position(|o| form.selections[i].contains(&o.id))
+            {
+                navigation.scroll.scroll_to_item(n);
+            }
+            navigation
         });
-        let (handles, scroll, last) = navigation.read(cx);
-        let focused = handles.iter().position(|h| h.is_focused(window));
-        if last.replace(focused) != focused
-            && let Some(n) = focused
-        {
-            scroll.scroll_to_item(n);
-        }
+        let navigation = navigation.read(cx);
+        navigation.reveal_focus(window, 0);
+        let scroll = &navigation.scroll;
         let mut options = column()
             .id(format!("options-{id}"))
             .w_full()
-            .max_h(px((height - 148.).max(72.)))
+            .min_h_0()
             .track_scroll(scroll)
             .overflow_y_scroll()
             .role(if q.multi_select {
@@ -163,21 +220,26 @@ impl Desktop {
                         b.child((n + 1).to_string())
                     }
                 });
-            let item = action(
-                format!("choice-{id}-{n}"),
-                option.label.clone(),
-                p,
-                cx,
-                move |d, w, cx| pressed.pick(d, n, w, cx),
-            )
+            let choice_id = format!("choice-{id}-{n}");
+            let item = if locked {
+                row()
+                    .id(choice_id)
+                    .aria_label(option.label.clone())
+                    .rounded(px(7.))
+                    .flex_shrink_0()
+                    .cursor_default()
+            } else {
+                action(choice_id, option.label.clone(), p, cx, move |d, w, cx| {
+                    pressed.pick(d, n, w, cx)
+                })
+                .track_focus(&navigation.handles[n].clone().tab_stop(active))
+            }
             .role(if q.multi_select {
                 Role::CheckBox
             } else {
                 Role::RadioButton
             })
             .aria_toggled(selected.into())
-            .track_focus(&handles[n].clone().tab_stop(active && !locked))
-            .when(locked, |b| b.tab_stop(false).cursor_default())
             .w_full()
             .h_auto()
             .min_h(px(36.))
@@ -202,9 +264,9 @@ impl Desktop {
             options = options.child(item);
         }
         if !q.options.is_empty() {
-            card = card.child(options);
+            card = card.child(options.vertical_scrollbar(scroll));
         }
-        let mut bottom = row().px(px(16.)).py(px(4.)).gap(px(12.));
+        let mut bottom = row().flex_shrink_0().px(px(16.)).py(px(4.)).gap(px(12.));
         if let Some(input) = &form.editors[i] {
             let typed = input.read(cx).text().chars().any(|c| !c.is_whitespace());
             let field = input.clone();
@@ -303,13 +365,25 @@ impl Desktop {
         let answer_focus = form.editors[i].as_ref().map(|e| e.focus_handle(cx));
         let card = card.child(bottom.child(advance)).on_key_down(cx.listener(
             move |d, event: &KeyDownEvent, w, cx| {
-                if locked || event.is_held || event.keystroke.modifiers.modified() {
+                if event.keystroke.modifiers.modified() {
                     return;
                 }
                 if answer_focus.as_ref().is_some_and(|e| e.is_focused(w)) {
                     return;
                 }
                 let key = event.keystroke.key.as_str();
+                if matches!(key, "pageup" | "pagedown") && header_scroll.max_offset().y > px(0.) {
+                    let mut offset = header_scroll.offset();
+                    let page = (header_scroll.bounds().size.height - px(line)).max(px(1.));
+                    offset.y += if key == "pageup" { page } else { -page };
+                    header_scroll.set_offset(offset);
+                    cx.stop_propagation();
+                    cx.notify();
+                    return;
+                }
+                if locked || event.is_held {
+                    return;
+                }
                 if key == "enter" && card_focus.is_focused(w) {
                     cx.stop_propagation();
                     prompt.advance(d, w, cx);
