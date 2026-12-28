@@ -595,6 +595,22 @@ export const journeys = {
       capture
     ]
   },
+  'escape-stop': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ sessions: 1, status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true }),
+      press('escape'),
+      wait({ stop_armed: true }),
+      { op: 'action', action: 'toggle_sidebar' },
+      press('escape_repeat'),
+      wait({ stop_armed: true, status: 'working' }),
+      press('escape'),
+      wait({ status: 'interrupted', turns: 1, stop_armed: false }),
+      capture
+    ]
+  },
   'queue-remove': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -610,6 +626,12 @@ export const journeys = {
       wait({ stop_armed: false }),
       press('escape'),
       wait({ stop_armed: true, status: 'working' }),
+      // Up can be consumed by the editor's MoveUp action before raw key events.
+      press('up'),
+      press('escape'),
+      wait({ stop_armed: true, status: 'working', draft_bytes: question.length }),
+      ...Array.from(question, () => press('backspace')),
+      wait({ stop_armed: false, status: 'working', draft_bytes: 0 }),
       { op: 'text', text: 'Remove this follow up' },
       press('enter'),
       wait({ status: 'working', turns: 1, queued: 1, queue_waiting: true, draft_bytes: 0, fault: false }),
@@ -1000,7 +1022,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(frame.turn_id, before.turn_id)
       }
     }
-    if (name === 'main-stop' || offlineStop || name === 'queue-remove') {
+    if (name === 'escape-stop') {
+      assert.equal(events.find((e) => e.op === 'action').state.stop_armed, false, 'menu command retained Stop')
+      const keys = events.filter((e) => e.op === 'key')
+      assert.equal(keys.at(-2).state.stop_armed, true, 'a repeated keydown confirmed Stop before keyup')
+    }
+    if (name === 'main-stop' || offlineStop || name === 'escape-stop' || name === 'queue-remove') {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -1012,7 +1039,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     assert.deepEqual(
       interrupts,
-      offlineStop || ['side-stop', 'main-stop', 'queue-remove', 'main', 'screens'].includes(name)
+      offlineStop || ['side-stop', 'main-stop', 'escape-stop', 'queue-remove', 'main', 'screens'].includes(name)
         ? [...ids].reverse()
         : [],
       'wrong interrupt target or duplicate'

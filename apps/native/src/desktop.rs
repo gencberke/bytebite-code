@@ -248,7 +248,7 @@ pub struct Desktop {
     popover: Option<Popover>,
     menu_anchor: Bounds<Pixels>,
     menu_trigger: Option<SharedString>,
-    escape: Option<(TabId, String, Instant)>,
+    escape: Option<chrome::StopConfirmation>,
     scene: Entity<Scene>,
     preferences: Entity<Preferences>,
     settings: bool,

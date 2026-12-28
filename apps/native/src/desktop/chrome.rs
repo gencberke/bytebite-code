@@ -9,6 +9,55 @@ use crate::{
 
 use navigation::{Pane, Placement, TabDrag};
 
+// Only the next Escape in the same focused turn can confirm a stop.
+// GPUI can consume a key as an action before raw key handlers see it.
+pub(super) struct StopConfirmation {
+    pub(super) tab: TabId,
+    turn: String,
+    at: Instant,
+    released: bool,
+    _keys: gpui::Subscription,
+    _expiry: Task<()>,
+}
+
+impl StopConfirmation {
+    const TIMEOUT: Duration = Duration::from_secs(2);
+
+    fn arm(tab: TabId, turn: String, window: &Window, cx: &mut Cx) -> Self {
+        let at = Instant::now();
+        let desktop = cx.weak_entity();
+        let owner = window.window_handle();
+        let keys = cx.intercept_keystrokes(move |event, window, cx| {
+            if event.keystroke.key != "escape" && window.window_handle() == owner {
+                let _ = desktop.update(cx, |this, cx| {
+                    this.disarm_stop(cx);
+                });
+            }
+        });
+        let expiry = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Self::TIMEOUT).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.escape.as_ref().is_some_and(|armed| armed.at == at) {
+                    this.escape = None;
+                    cx.notify();
+                }
+            });
+        });
+        Self {
+            tab,
+            turn,
+            at,
+            released: false,
+            _keys: keys,
+            _expiry: expiry,
+        }
+    }
+
+    pub(super) fn matches(&self, tab: TabId, turn: &str) -> bool {
+        self.tab == tab && self.turn == turn && self.at.elapsed() < Self::TIMEOUT
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(super) enum Resize {
     Sidebar,
@@ -919,8 +968,19 @@ impl Desktop {
         area
     }
 
+    fn disarm_stop(&mut self, cx: &mut Cx) {
+        if self.escape.take().is_some() {
+            cx.notify();
+        }
+    }
+
     fn capture(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
         let key = event.keystroke.key.as_str();
+        // A native input method may replay a down event without its repeat flag.
+        if key == "escape" && self.escape.as_ref().is_some_and(|armed| !armed.released) {
+            cx.stop_propagation();
+            return;
+        }
         // Consume a pending confirmation even when a menu or another editor
         // handles this keystroke. Holding Escape is not a second press.
         let armed = if key == "escape" && event.is_held {
@@ -1008,23 +1068,10 @@ impl Desktop {
             .filter(|turn| turn.status == TurnStatus::Working)
             .map(|turn| turn.id.clone())
         {
-            if armed.is_some_and(|(tab, expected, at)| {
-                tab == target && expected == turn && at.elapsed() < Duration::from_secs(2)
-            }) {
+            if armed.is_some_and(|a| a.matches(target, &turn)) {
                 self.interrupt(target, &turn, cx);
             } else {
-                let now = Instant::now();
-                self.escape = Some((target, turn, now));
-                cx.spawn(async move |this, cx| {
-                    cx.background_executor().timer(Duration::from_secs(2)).await;
-                    let _ = this.update(cx, |this, cx| {
-                        if this.escape.as_ref().is_some_and(|(_, _, at)| *at == now) {
-                            this.escape = None;
-                            cx.notify();
-                        }
-                    });
-                })
-                .detach();
+                self.escape = Some(StopConfirmation::arm(target, turn, window, cx));
             }
         } else {
             return;
@@ -1129,6 +1176,18 @@ impl Desktop {
     }
 }
 
+// A command chosen from the system menu can arrive without a key or a mouse
+// event in this window. It also interrupts a pair of Escape presses.
+fn frame_action<A: gpui::Action>(
+    cx: &Cx,
+    handle: impl Fn(&mut Desktop, &A, &mut Window, &mut Cx) + 'static,
+) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, action, window, cx| {
+        this.disarm_stop(cx);
+        handle(this, action, window, cx);
+    })
+}
+
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         #[cfg(feature = "driver")]
@@ -1172,50 +1231,64 @@ impl Render for Desktop {
                     s.begin_file_drag(e, w, cx)
                 }),
             )
-            .on_action(cx.listener(|s, _: &Quit, w, cx| s.request_close(true, w, cx)))
-            .on_action(cx.listener(|s, _: &NewSession, w, cx| {
+            .on_action(frame_action(cx, |s, _: &Quit, w, cx| {
+                s.request_close(true, w, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &NewSession, w, cx| {
                 if s.can_select_tab(cx) {
                     s.open(None, false, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &NewTab, w, cx| {
+            .on_action(frame_action(cx, |s, _: &NewTab, w, cx| {
                 if s.can_select_tab(cx) {
                     s.open(None, true, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &KeyboardShortcuts, w, cx| {
+            .on_action(frame_action(cx, |s, _: &KeyboardShortcuts, w, cx| {
                 if s.can_select_tab(cx) {
                     s.toggle(Popover::Shortcuts, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &Waiting, w, cx| s.step_session(0, w, cx)))
-            .on_action(cx.listener(|s, _: &NextSession, w, cx| s.step_session(1, w, cx)))
-            .on_action(cx.listener(|s, _: &PreviousSession, w, cx| s.step_session(-1, w, cx)))
-            .on_action(cx.listener(|s, _: &Back, w, cx| s.navigate_back(w, cx)))
-            .on_action(cx.listener(|s, _: &Forward, _, cx| s.navigate(false, cx)))
-            .on_action(cx.listener(|s, _: &ProjectsView, _, cx| {
+            .on_action(frame_action(cx, |s, _: &Waiting, w, cx| {
+                s.step_session(0, w, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &NextSession, w, cx| {
+                s.step_session(1, w, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &PreviousSession, w, cx| {
+                s.step_session(-1, w, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &Back, w, cx| {
+                s.navigate_back(w, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &Forward, _, cx| {
+                s.navigate(false, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &ProjectsView, _, cx| {
                 if s.can_select_tab(cx) {
                     s.sidebar_setting(false, None, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &ActivityView, _, cx| {
+            .on_action(frame_action(cx, |s, _: &ActivityView, _, cx| {
                 if s.can_select_tab(cx) {
                     s.sidebar_setting(true, None, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &CloseTab, w, cx| s.close_surface(w, cx)))
-            .on_action(cx.listener(|s, _: &Settings, w, cx| {
+            .on_action(frame_action(cx, |s, _: &CloseTab, w, cx| {
+                s.close_surface(w, cx)
+            }))
+            .on_action(frame_action(cx, |s, _: &Settings, w, cx| {
                 if s.ready_for_navigation(cx) {
                     s.show_settings(false, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &ToggleSidebar, _, cx| {
+            .on_action(frame_action(cx, |s, _: &ToggleSidebar, _, cx| {
                 if s.ready_for_navigation(cx) {
                     s.sidebar = !s.sidebar;
                     cx.notify();
                 }
             }))
-            .on_action(cx.listener(|s, _: &TogglePanel, w, cx| {
+            .on_action(frame_action(cx, |s, _: &TogglePanel, w, cx| {
                 if s.ready_for_navigation(cx) && s.summary(s.active).is_some() {
                     if s.show_inspector && s.inspector.read(cx).changes_selected() {
                         s.toggle_panel(w, cx);
@@ -1226,37 +1299,40 @@ impl Render for Desktop {
                     }
                 }
             }))
-            .on_action(cx.listener(|s, _: &Split, w, cx| {
+            .on_action(frame_action(cx, |s, _: &Split, w, cx| {
                 if s.ready_for_navigation(cx) {
                     s.toggle_split(w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &NextTab, w, cx| {
+            .on_action(frame_action(cx, |s, _: &NextTab, w, cx| {
                 if s.ready_for_navigation(cx) {
                     s.cycle(false, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &PreviousTab, w, cx| {
+            .on_action(frame_action(cx, |s, _: &PreviousTab, w, cx| {
                 if s.ready_for_navigation(cx) {
                     s.cycle(true, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &Search, w, cx| {
+            .on_action(frame_action(cx, |s, _: &Search, w, cx| {
                 if s.ready_for_navigation(cx) {
                     s.show_search(false, w, cx);
                 }
             }))
-            .on_action(cx.listener(|s, _: &Find, w, cx| {
+            .on_action(frame_action(cx, |s, _: &Find, w, cx| {
                 if s.ready_for_navigation(cx) {
                     s.show_search(true, w, cx);
                 }
             }))
             .capture_key_down(cx.listener(Self::capture))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
-                if this.escape.take().is_some() {
-                    cx.notify();
+            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                if event.keystroke.key == "escape"
+                    && let Some(armed) = this.escape.as_mut()
+                {
+                    armed.released = true;
                 }
             }))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.disarm_stop(cx)))
             .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, _, cx| {
                 if !event.dragging() {
                     s.drag = None;

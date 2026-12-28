@@ -381,9 +381,11 @@ impl Desktop {
         if let Some(turn) = tab.active_turn() {
             let stopping = self.composer_stopping(turn);
             let turn_id = turn.id.clone();
-            if self.escape.as_ref().is_some_and(|(target, t, time)| {
-                *target == key && t == &turn_id && time.elapsed() < Duration::from_secs(2)
-            }) {
+            if self
+                .escape
+                .as_ref()
+                .is_some_and(|armed| armed.matches(key, &turn_id))
+            {
                 tools = tools.child(caption("Esc again to stop", p));
             }
             let stop = action(

@@ -137,6 +137,7 @@ enum Key {
     Enter,
     ChooseBranch,
     Escape,
+    EscapeRepeat,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -708,12 +709,16 @@ impl Plan {
                         Key::End => "end",
                         Key::Left => "left",
                         Key::Right => "right",
-                        Key::Escape => "escape",
+                        Key::Escape | Key::EscapeRepeat => "escape",
                         Key::Tab => "tab",
                         Key::Space => "space",
                     };
                     let keystroke = Keystroke::parse(name)?;
                     w.dispatch_keystroke(keystroke.clone(), cx);
+                    if matches!(key, Key::EscapeRepeat) {
+                        // Some native input methods replay KeyDown without the repeat flag.
+                        w.dispatch_keystroke(keystroke.clone(), cx);
+                    }
                     w.dispatch_event(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }), cx);
                     Ok(())
                 })??,

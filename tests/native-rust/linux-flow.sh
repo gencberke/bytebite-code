@@ -68,7 +68,7 @@ HTML
     head=$(git -C "$root/workspace" rev-parse HEAD)
     printf "create refs/heads/topic%s $head\n" {00..31} | git -C "$root/workspace" update-ref --stdin
     ;;
-  import-session|import-read-only|export-session|launch-menus|queue-remove|offline-stop|offline-first-stop) ;;
+  import-session|import-read-only|export-session|launch-menus|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
   *) scenario=$journey ;;
 esac
 number=$((200 + RANDOM % 25000))

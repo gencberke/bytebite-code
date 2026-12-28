@@ -132,7 +132,7 @@ impl Desktop {
                         }
                     }
                     InputEvent::Blur
-                        if this.escape.as_ref().is_some_and(|(id, _, _)| *id == key) =>
+                        if this.escape.as_ref().is_some_and(|armed| armed.tab == key) =>
                     {
                         this.escape = None;
                         cx.notify();
