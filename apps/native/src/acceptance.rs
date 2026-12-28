@@ -103,6 +103,12 @@ enum InputTarget {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Key {
+    Up,
+    Down,
+    Home,
+    End,
+    Left,
+    Right,
     Tab,
     Space,
     Enter,
@@ -606,6 +612,12 @@ impl Plan {
                             require_editor(desktop, w, cx)?;
                             "enter"
                         }
+                        Key::Up => "up",
+                        Key::Down => "down",
+                        Key::Home => "home",
+                        Key::End => "end",
+                        Key::Left => "left",
+                        Key::Right => "right",
                         Key::Escape => "escape",
                         Key::Tab => "tab",
                         Key::Space => "space",
@@ -746,9 +758,29 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
                 json!(tab.is_some_and(|t| t.intake.busy())),
             ),
             ("import".into(), json!(d.import_state())),
+            (
+                "permission".into(),
+                json!(d.work_modes(d.active).map(|m| m.runtime_mode)),
+            ),
             ("read_only".into(), json!(d.composer_read_only(d.active))),
             ("file_drag".into(), json!(d.file_drag_over(d.active))),
             ("details_files".into(), json!(d.details_files())),
+            (
+                "workspace_ready".into(),
+                json!(
+                    d.checkout
+                        .as_ref()
+                        .is_some_and(|v| v.read(cx).workspace_ready())
+                ),
+            ),
+            (
+                "workspace_list".into(),
+                json!(
+                    d.checkout
+                        .as_ref()
+                        .and_then(|v| v.read(cx).workspace_list())
+                ),
+            ),
             ("export".into(), json!(d.export_state())),
             ("attachment_content".into(), json!(d.attachment_content(cx))),
         ]);

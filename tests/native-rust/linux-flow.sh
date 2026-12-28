@@ -58,7 +58,7 @@ case "$journey" in
       </script></html>
 HTML
     ;;
-  import-session|import-read-only) ;;
+  import-session|import-read-only|export-session|launch-menus) ;;
   *) scenario=$journey ;;
 esac
 number=$((200 + RANDOM % 25000))

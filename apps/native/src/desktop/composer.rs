@@ -1,7 +1,7 @@
 //! Editable input, selections and explicitly granted attachment handles.
 use super::delivery::Mode;
 use super::*;
-use bytebite_code_contracts::{InteractionMode, PermissionLevel};
+use bytebite_code_contracts::{InteractionMode, WorkspaceChoice};
 use gpui_component::Sizable as _;
 
 impl Desktop {
@@ -234,30 +234,36 @@ impl Desktop {
         let selected = self.selection(key);
         let provider = self.check(key);
         let model_name = self.model_name(key, narrow);
-        let (permission, glyph, ink) = self
-            .work_modes(key)
-            .and_then(|modes| {
-                let catalog = provider?.work_mode_catalog.as_ref()?;
-                if modes.interaction_mode == InteractionMode::Plan {
-                    return Some((
-                        catalog.plan_runtime_label.as_deref().unwrap_or("Plan"),
-                        "hand-raised",
-                        p.foreground,
-                    ));
-                }
-                let mode = catalog
-                    .runtime_modes
-                    .iter()
-                    .find(|entry| entry.id == modes.runtime_mode)?;
-                let (glyph, color) = match mode.level {
-                    _ if mode.warning => ("exclamation-mark-circle", p.warning),
-                    PermissionLevel::ReadOnly => ("eye", p.foreground),
-                    PermissionLevel::Auto => ("shield-check", p.foreground),
-                    _ => ("hand-raised", p.foreground),
-                };
-                Some((mode.label.as_str(), glyph, color))
-            })
-            .unwrap_or(("Permissions", "hand-raised", p.foreground));
+        let permission = self.work_modes(key).and_then(|modes| {
+            let catalog = provider?.work_mode_catalog.as_ref()?;
+            let mode = catalog
+                .runtime_modes
+                .iter()
+                .find(|entry| entry.id == modes.runtime_mode)
+                .or_else(|| catalog.runtime_modes.first())?;
+            if modes.interaction_mode == InteractionMode::Plan {
+                return Some((
+                    catalog.plan_runtime_label.as_deref().unwrap_or("Plan"),
+                    "hand-raised",
+                    p.foreground,
+                    format!(
+                        "Plan is active. {} is saved for execution after Plan.",
+                        mode.label
+                    ),
+                ));
+            }
+            Some((
+                mode.label.as_str(),
+                choices::permissions::permission_icon(mode),
+                if choices::permissions::warning(mode) {
+                    p.warning
+                } else {
+                    p.foreground
+                },
+                "Applies to the next message. Active and queued messages keep their permissions."
+                    .to_owned(),
+            ))
+        });
         let provider = provider
             .map(|check| check.provider.as_str())
             .or_else(|| selected.map(|s| s.provider.as_str()))
@@ -285,20 +291,33 @@ impl Desktop {
                     v.tab_stop(false).cursor_default().opacity(0.5)
                 }),
             )
-            .child(
-                menu_action(
-                    format!("permissions-{key}"),
-                    format!("Permissions: {permission}"),
-                    p,
-                    cx,
-                    move |this, w, cx| this.toggle(Popover::Permissions(key), w, cx),
+            .when_some(permission, |tools, (permission, glyph, ink, note)| {
+                let open = self.popover == Some(Popover::Permissions(key));
+                let hint = if narrow { permission.to_owned() } else { note };
+                tools.child(
+                    menu_action(
+                        format!("permissions-{key}"),
+                        format!("Permissions: {permission}"),
+                        p,
+                        cx,
+                        move |this, w, cx| this.toggle(Popover::Permissions(key), w, cx),
+                    )
+                    .px(px(6.))
+                    .rounded_full()
+                    .aria_expanded(open)
+                    .font_weight(FontWeight::NORMAL)
+                    .when(open, |el| el.bg(p.hover))
+                    .text_color(ink)
+                    .child(mark(glyph, 14., ink))
+                    .when(!narrow, |el| {
+                        el.child(div().truncate().child(permission.to_owned()))
+                    })
+                    .max_w(px(160.))
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                    }),
                 )
-                .px(px(6.))
-                .rounded_full()
-                .text_color(ink)
-                .child(mark(glyph, 14., ink))
-                .when(!narrow, |el| el.child(permission.to_owned())),
-            )
+            })
             .child(fill())
             .child(
                 menu_action(
@@ -577,24 +596,43 @@ impl Desktop {
                 ),
             );
             if let Some(checkout) = draft.and_then(|d| d.checkout.as_ref()) {
-                let branch = self.tabs[&key]
-                    .pending_branch
-                    .as_ref()
-                    .map_or(&checkout.label, |v| &v.branch);
-                title = title.child(
-                    action(
-                        "select-branch",
-                        "Choose branch",
-                        p,
-                        cx,
-                        move |this, w, cx| this.branch(key, false, w, cx),
+                let (lead, words) = match draft.and_then(|d| d.workspace_choice.as_ref()) {
+                    Some(WorkspaceChoice::NewWorktree { base }) => {
+                        (" using ", format!("a new worktree from {base}"))
+                    }
+                    Some(WorkspaceChoice::ExistingWorktree { path }) => (" using ", folder(path)),
+                    _ => (
+                        " on ",
+                        self.tabs[&key]
+                            .pending_branch
+                            .as_ref()
+                            .map_or(&checkout.label, |v| &v.branch)
+                            .clone(),
+                    ),
+                };
+                title = title
+                    .child(
+                        div()
+                            .font_weight(FontWeight::NORMAL)
+                            .text_color(p.muted)
+                            .child(lead),
                     )
-                    .h(px(34.))
-                    .text_color(p.muted)
-                    .font_weight(FontWeight::NORMAL)
-                    .child(" on ")
-                    .child(div().underline().child(branch.to_string())),
-                );
+                    .child(
+                        menu_action("select-branch", "Workspace", p, cx, move |this, w, cx| {
+                            this.branch(key, false, w, cx)
+                        })
+                        .max_w(px(288.))
+                        .rounded(px(4.))
+                        .text_color(p.muted)
+                        .font_weight(FontWeight::NORMAL)
+                        .child(
+                            div()
+                                .truncate()
+                                .border_b_1()
+                                .border_color(p.muted)
+                                .child(words),
+                        ),
+                    );
             }
             title = title.child("?");
         }

@@ -31,8 +31,10 @@ const resize = (width, height) => {
 }
 const menu = (id, x, y, name = 'menu-' + id) => {
   click(x, y)
-  wait(id === 'search' ? { search: true, search_field: true } : { menu: id })
-  if (id === 'detail') wait({ details_ready: true })
+  const state = id === 'search' ? { search: true, search_field: true } : { menu: id }
+  if (id === 'detail') state.details_ready = true
+  if (id === 'checkout') state.workspace_ready = true
+  wait(state)
   shot(name)
   key('escape')
   wait({ menu: null, search: false })
@@ -43,7 +45,8 @@ resize(1280, 850)
 shot('welcome')
 menu('permissions', 409, 572)
 menu('model', 1063, 572)
-menu('workspace', 862, 438)
+menu('workspace', 862, 438, 'menu-project')
+menu('checkout', 944, 438, 'menu-workspace')
 menu('environment', 780, 619)
 menu('updates', 46, 832)
 menu('usage', 208, 832)
@@ -51,7 +54,6 @@ menu('resources', 234, 832)
 menu('awake', 260, 832)
 menu('search', 258, 54)
 click(580, 518)
-wait({ editor: true })
 steps.push({ op: 'text', text: 'Acceptance flow' })
 wait({ draft_bytes: 15 })
 shot('typed')

@@ -377,6 +377,7 @@ impl Desktop {
                 }
                 let prepared = this.preparing.take();
                 this.checkout = None;
+                this.menu_trigger = None;
                 this.popover = None;
                 match event {
                     CheckoutEvent::Close => {}
@@ -424,6 +425,8 @@ impl Desktop {
         self.checkout = Some(editor.clone());
         if let Some(request) = request {
             editor.update(cx, |v, cx| v.prepare(request, cx));
+        } else {
+            editor.update(cx, |v, cx| v.focus_workspace(window, cx));
         }
         cx.notify();
     }

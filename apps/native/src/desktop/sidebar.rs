@@ -978,20 +978,51 @@ impl Desktop {
             );
         }
         let awake = self.awake.status();
-        let label = match awake.state {
-            KeepAwakeState::Held => "Keep awake · Active",
-            KeepAwakeState::Inactive => "Keep awake",
-            KeepAwakeState::Failed => "Keep awake · Failed",
+        let label = format!("Keep computer awake, {}", menus::awake_status(&awake));
+        let open = self.popover == Some(Popover::Awake);
+        let ink = if open || awake.state == KeepAwakeState::Held {
+            p.foreground
+        } else {
+            p.foreground.opacity(0.8)
+        };
+        let cup = div()
+            .relative()
+            .size(px(16.))
+            .child(mark("coffee", 16., ink));
+        let cup = match awake.state {
+            KeepAwakeState::Held => cup.child(
+                div()
+                    .absolute()
+                    .top(px(-2.))
+                    .right(px(-2.))
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(p.foreground),
+            ),
+            KeepAwakeState::Failed => cup.child(
+                div()
+                    .absolute()
+                    .top(px(-4.))
+                    .right(px(-4.))
+                    .size(px(10.))
+                    .rounded(px(2.))
+                    .bg(p.sidebar)
+                    .child(mark("warning", 10., p.warning)),
+            ),
+            KeepAwakeState::Inactive => cup,
         };
         footer = footer.child(
-            menu_icon("keep-awake", label, "coffee", p, cx, |this, w, cx| {
+            menu_action("keep-awake", label.clone(), p, cx, |this, w, cx| {
                 this.toggle(Popover::Awake, w, cx)
             })
             .size(px(24.))
-            .when(
-                awake.state == KeepAwakeState::Held || self.popover == Some(Popover::Awake),
-                |d| d.bg(p.selected),
-            ),
+            .justify_center()
+            .aria_expanded(open)
+            .when(open, |d| d.bg(p.hover))
+            .child(cup)
+            .tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+            }),
         );
         let archive = column()
             .mx(px(8.))

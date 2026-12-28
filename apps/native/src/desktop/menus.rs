@@ -1,5 +1,26 @@
 use super::*;
-use bytebite_code_contracts::{KEEP_AWAKE_SETTING_KEY, KeepAwakeMode};
+use bytebite_code_contracts::{
+    KEEP_AWAKE_SETTING_KEY, KeepAwakeMode, KeepAwakeState, KeepAwakeStatus,
+};
+pub(super) mod choice_row;
+use choice_row::{ChoiceRow, choice_menu};
+
+fn awake_label(mode: KeepAwakeMode) -> &'static str {
+    match mode {
+        KeepAwakeMode::On => "On",
+        KeepAwakeMode::Agent => "Agent",
+        KeepAwakeMode::Off => "Off",
+    }
+}
+
+pub(super) fn awake_status(status: &KeepAwakeStatus) -> String {
+    let state = match status.state {
+        KeepAwakeState::Held => "Active",
+        KeepAwakeState::Failed => "Failed",
+        KeepAwakeState::Inactive => "Inactive",
+    };
+    format!("{} · {state}", awake_label(status.mode))
+}
 
 impl Desktop {
     fn archive_menu(&self, p: Palette, cx: &Cx) -> Div {
@@ -65,31 +86,72 @@ impl Desktop {
         body
     }
 
-    fn awake_menu(&self, p: Palette, cx: &Cx) -> Div {
+    fn awake_menu(&self, p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
+        const TITLE: &str = "Keep computer awake";
+        const OPTIONS: [(KeepAwakeMode, &str, &str); 3] = [
+            (
+                KeepAwakeMode::On,
+                "on",
+                "Keep this computer awake continuously",
+            ),
+            (
+                KeepAwakeMode::Agent,
+                "agent",
+                "Stay awake while an agent is working",
+            ),
+            (
+                KeepAwakeMode::Off,
+                "off",
+                "Allow normal system sleep behavior",
+            ),
+        ];
         let status = self.awake.status();
-        let mut view = panel(p)
-            .w(px(288.))
-            .child(caption("Keep computer awake", p).p(px(6.)));
-        for (mode, value, label) in [
-            (KeepAwakeMode::On, "on", "On"),
-            (KeepAwakeMode::Agent, "agent", "While an agent is working"),
-            (KeepAwakeMode::Off, "off", "Off"),
-        ] {
-            view = view.child(menu_item(
-                format!("awake-{value}"),
-                label,
-                if status.mode == mode { "check" } else { "moon" },
-                p,
-                cx,
-                move |s, _, cx| {
-                    s.save_setting(KEEP_AWAKE_SETTING_KEY, value.into(), cx);
-                },
-            ));
-        }
+        let mut header = column().flex_none().line_height(px(p.ui_size + 2.)).child(
+            row()
+                .justify_between()
+                .px(px(8.))
+                .py(px(5.))
+                .child(caption(TITLE, p).font_weight(FontWeight::MEDIUM))
+                .child(
+                    caption(awake_status(&status), p)
+                        .when(status.state == KeepAwakeState::Failed, |el| {
+                            el.text_color(p.warning)
+                        }),
+                ),
+        );
         if let Some(reason) = status.reason {
-            view = view.child(caption(reason, p).text_color(p.warning).p(px(6.)));
+            header = header.child(
+                column()
+                    .px(px(8.))
+                    .pb(px(6.))
+                    .gap(px(2.))
+                    .child(caption("Could not keep this computer awake", p).text_color(p.foreground))
+                    .child(caption(format!("{reason} ByteBite Code tries again when the mode or the running work changes."), p)),
+            );
         }
-        view
+        let rows = OPTIONS
+            .into_iter()
+            .map(|(mode, value, description)| ChoiceRow {
+                id: format!("awake-{value}"),
+                label: awake_label(mode).into(),
+                description: description.into(),
+                icon: None,
+                warning: false,
+                checked: Some(mode == status.mode),
+            })
+            .collect();
+        let header = header.child(separator(p).mx(px(-4.)).my(px(4.)));
+        choice_menu(
+            TITLE,
+            Some(header),
+            rows,
+            p,
+            window,
+            cx,
+            |this, index, _, cx| {
+                this.save_setting(KEEP_AWAKE_SETTING_KEY, OPTIONS[index].1.into(), cx);
+            },
+        )
     }
 
     fn shortcuts(&self, p: Palette) -> Div {
@@ -174,7 +236,7 @@ impl Desktop {
             }
             Popover::Awake => {
                 attachment = Some((Anchor::TopRight, Anchor::BottomRight, -6.));
-                self.awake_menu(p, cx)
+                self.awake_menu(p, window, cx)
             }
             Popover::Activity => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
@@ -230,6 +292,10 @@ impl Desktop {
                     self.session_menu(target, p, cx)
                 }
             }
+            Popover::Checkout if self.menu_trigger.as_deref() == Some("select-branch") => {
+                attachment = Some((Anchor::BottomCenter, Anchor::TopCenter, 6.));
+                column().w(px(320.)).child(self.checkout.clone()?)
+            }
             Popover::Checkout => {
                 slot = slot.top(px(58.)).left(px((width - 344.) / 2.));
                 column().w(px(344.)).child(self.checkout.clone()?)
@@ -251,7 +317,7 @@ impl Desktop {
                 });
                 match which {
                     Popover::Model(_) => self.model_picker(*key, p, cx),
-                    Popover::Permissions(_) => self.permission_picker(*key, p, cx),
+                    Popover::Permissions(_) => self.permission_picker(*key, p, window, cx),
                     _ => self.workspace_picker(p, cx),
                 }
             }

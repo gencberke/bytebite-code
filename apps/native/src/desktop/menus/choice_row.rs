@@ -1,0 +1,148 @@
+//! Radio menus keep the check on the saved choice while focus moves independently.
+use super::*;
+use std::rc::Rc;
+
+pub(in crate::desktop) struct ChoiceRow {
+    pub id: String,
+    pub label: String,
+    pub description: String,
+    pub icon: Option<&'static str>,
+    pub warning: bool,
+    /// None is an informational row for a provider with one fixed mode.
+    pub checked: Option<bool>,
+}
+
+impl ChoiceRow {
+    fn content(self, p: Palette) -> Div {
+        row()
+            .w_full()
+            .px(px(8.))
+            .py(px(6.))
+            .gap(px(8.))
+            .when_some(self.icon, |el, icon| {
+                el.child(
+                    mark(icon, 16., if self.warning { p.warning } else { p.muted })
+                        .self_start()
+                        .mt(px(2.)),
+                )
+            })
+            .child(
+                column()
+                    .flex_1()
+                    .when(self.icon.is_some(), |el| el.gap(px(2.)))
+                    .child(
+                        div()
+                            .line_height(px(p.ui_size + 6.))
+                            .when(self.warning, |el| el.text_color(p.warning))
+                            .child(self.label),
+                    )
+                    .child(caption(self.description, p).line_height(px(p.ui_size + 2.))),
+            )
+            .when_some(self.checked, |el, checked| {
+                el.child(
+                    div()
+                        .size(px(16.))
+                        .flex_none()
+                        .when(checked, |el| el.child(mark("check-lg", 16., p.foreground))),
+                )
+            })
+    }
+}
+
+pub(in crate::desktop) fn choice_panel(p: Palette) -> Div {
+    panel(p)
+        .w(px(288.))
+        .p(px(4.))
+        .gap_0()
+        .font_weight(FontWeight::NORMAL)
+}
+
+pub(in crate::desktop) fn choice_menu(
+    label: &'static str,
+    header: Option<Div>,
+    rows: Vec<ChoiceRow>,
+    p: Palette,
+    window: &mut Window,
+    cx: &mut Cx,
+    choose: impl Fn(&mut Desktop, usize, &mut Window, &mut Cx) + 'static,
+) -> Div {
+    let count = rows.len();
+    let offset = usize::from(header.is_some());
+    let state = window.use_keyed_state(format!("radio-{label}-{count}"), cx, |w, cx| {
+        let handles: Vec<_> = (0..count).map(|_| cx.focus_handle()).collect();
+        if rows.first().is_some_and(|row| row.checked.is_some()) {
+            handles[0].focus(w, cx);
+        }
+        (handles, ScrollHandle::new())
+    });
+    let (handles, scroll) = state.read(cx);
+    let navigate = state.clone();
+    let mut list = column()
+        .id(format!("choices-{label}"))
+        .px(px(4.))
+        .role(Role::Menu)
+        .aria_label(label)
+        .max_h(px((window.viewport_size().height.as_f32() - 64.).max(48.)))
+        .overflow_y_scroll()
+        .track_scroll(scroll)
+        .on_key_down(move |event, w, cx| {
+            let (handles, scroll) = navigate.read(cx);
+            let Some(current) = handles.iter().position(|h| h.is_focused(w)) else {
+                return;
+            };
+            let next = match event.keystroke.key.as_str() {
+                "down" => (current + 1) % count,
+                "up" => (current + count - 1) % count,
+                "home" => 0,
+                "end" => count - 1,
+                "tab" => return cx.stop_propagation(),
+                _ => return,
+            };
+            scroll.scroll_to_item(next + offset);
+            let handle = handles[next].clone();
+            cx.stop_propagation();
+            handle.focus(w, cx);
+        })
+        .children(header);
+    let choose = Rc::new(choose);
+    for (index, item) in rows.into_iter().enumerate() {
+        let Some(checked) = item.checked else {
+            list = list.child(item.content(p).flex_none());
+            continue;
+        };
+        let select = choose.clone();
+        let handle = handles[index].clone();
+        let button = action(
+            item.id.clone(),
+            item.label.clone(),
+            Palette {
+                hover: if handle.is_focused(window) {
+                    p.hover
+                } else {
+                    transparent_black()
+                },
+                ..p
+            },
+            cx,
+            move |this, window, cx| {
+                if this.dismiss(cx) {
+                    this.focus_editor(window, cx);
+                    select(this, index, window, cx);
+                }
+            },
+        )
+        .role(Role::MenuItemRadio)
+        .aria_toggled(checked.into())
+        .aria_description(item.description.clone())
+        .w_full()
+        .h_auto()
+        .rounded(px(8.))
+        .track_focus(&handle)
+        .focus(move |s| s.bg(p.hover))
+        .focus_visible(move |s| s.bg(p.hover))
+        .on_mouse_move(move |_, w, cx| handle.focus(w, cx))
+        .child(item.content(p));
+        list = list.child(button);
+    }
+    choice_panel(p).px_0().child(list)
+}

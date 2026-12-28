@@ -2,6 +2,7 @@
 //! desktop hands the original, revision-bound request back on first Send.
 mod picker;
 mod projection;
+mod workspace;
 
 use crate::theme::Palette;
 use bytebite_code_contracts::{
@@ -40,7 +41,11 @@ pub struct Checkout {
     preparing: Option<SwitchBranchRequest>,
     confirmation: Option<(SwitchBranchRequest, Vec<String>)>,
     switching: bool,
-    choosing_base: bool,
+    submenu: Option<workspace::Branches>,
+    menu_focus: Vec<FocusHandle>,
+    menu_scroll: ScrollHandle,
+    menu_trap: FocusHandle,
+    list_trap: FocusHandle,
     finished: bool,
 }
 
@@ -96,9 +101,35 @@ impl Checkout {
             preparing: None,
             confirmation: None,
             switching: false,
-            choosing_base: false,
+            submenu: None,
+            menu_focus: vec![cx.focus_handle()],
+            menu_scroll: ScrollHandle::new(),
+            menu_trap: cx.focus_handle(),
+            list_trap: cx.focus_handle(),
             finished: false,
         }
+    }
+
+    pub fn focus_workspace(&self, window: &mut Window, cx: &mut App) {
+        if self.target == BranchTarget::Draft {
+            self.menu_focus[0].focus(window, cx);
+        }
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn workspace_ready(&self) -> bool {
+        self.target == BranchTarget::Draft
+            && self.inventory.is_some()
+            && !self.switching
+            && self.confirmation.is_none()
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn workspace_list(&self) -> Option<&'static str> {
+        self.submenu.map(|list| match list {
+            workspace::Branches::Checkout => "checkout",
+            workspace::Branches::Base => "base",
+        })
     }
 
     pub fn can_close(&self) -> bool {
@@ -195,7 +226,7 @@ impl Checkout {
         if self.finished || self.switching || self.confirmation.is_some() {
             return;
         }
-        if self.choosing_base {
+        if self.choosing_base() {
             self.choose(WorkspaceChoice::NewWorktree { base: branch }, cx);
             return;
         }

@@ -558,6 +558,7 @@ impl Desktop {
                     Input::new(&picker.input)
                         .aria_label("Search projects")
                         .appearance(false)
+                        .px_0()
                         .bordered(false)
                         .focus_bordered(false)
                         .w_full()
@@ -589,6 +590,7 @@ impl Desktop {
             .draft
             .as_ref()
             .and_then(|d| d.project_id.as_ref());
+        let section = |name: &'static str| caption(name, p).h(px(26.)).pt(px(6.)).px_2();
         let mut group = "";
         for (index, place) in places.into_iter().enumerate() {
             let (heading, glyph, label, detail, checked) = match &place {
@@ -617,12 +619,18 @@ impl Desktop {
                 Place::Add => ("", "plus", "Add project…".into(), None, false),
             };
             let mut entry = column().flex_shrink_0();
+            // The empty Projects group still labels the initial picker.
+            // Keep it in the first list entry so arrow-key offsets stay exact.
+            if index == 0 && names.is_empty() && picker.input.read(cx).value().is_empty() {
+                entry = entry.child(section("Projects"));
+                group = "Projects";
+            }
             if group != heading {
                 group = heading;
                 entry = entry.child(if heading.is_empty() {
-                    separator(p)
+                    separator(p).mx(px(-4.)).my(px(4.))
                 } else {
-                    caption(heading, p).h(px(26.)).pt(px(6.)).px_2()
+                    section(heading)
                 });
             }
             let mut text = column()
@@ -630,7 +638,7 @@ impl Desktop {
                 .child(div().truncate().child(label.clone()));
             let tall = detail.is_some();
             if let Some(detail) = detail {
-                text = text.child(caption(detail, p).truncate());
+                text = text.child(caption(detail, p).line_height(px(p.ui_size + 2.)));
             }
             let title = match &place {
                 Place::Project(project) => project.root.clone(),
@@ -644,7 +652,7 @@ impl Desktop {
                 move |this, w, cx| this.choose_place(&place, w, cx),
             )
             .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(title.clone()).build(w, cx))
-            .h(px(if tall { 48. } else { 28. }))
+            .when(tall, |row| row.h_auto().items_start().py(px(6.)))
             .px_2()
             .gap_2()
             .when(index == picker.cursor, |el| el.bg(p.hover))
@@ -656,7 +664,7 @@ impl Desktop {
                     cx.notify();
                 }
             }))
-            .child(mark(glyph, 14., p.muted))
+            .child(mark(glyph, 16., p.muted).when(tall, |icon| icon.mt(px(2.))))
             .child(text)
             .when(checked, |el| el.child(mark("check", 16., p.foreground)));
             list = list.child(entry.child(item));

@@ -2,9 +2,10 @@
 //! Never carry a workspace or a provider choice into an unrelated session.
 pub(super) mod configuration;
 pub(super) mod model;
+pub(super) mod permissions;
 pub(super) mod workspace;
 use super::*;
-use bytebite_code_contracts::{InteractionMode, ProviderCheck};
+use bytebite_code_contracts::ProviderCheck;
 
 impl Desktop {
     pub(super) fn summary(&self, key: TabId) -> Option<&SessionSummary> {
@@ -122,107 +123,6 @@ impl Desktop {
                 effort: selection.effort,
             })
         }
-    }
-
-    pub(super) fn permission_picker(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
-        let mut list = panel(p)
-            .w(px(288.))
-            .child(caption("Permissions", p).p(px(6.)));
-        let Some(check) = self.check(key) else {
-            return list.child(caption("Choose a provider first.", p));
-        };
-        let Some(catalog) = &check.work_mode_catalog else {
-            return list.child(caption("This provider has no permission controls.", p));
-        };
-        let current = self
-            .work_modes(key)
-            .unwrap_or_else(|| catalog.default_modes.clone());
-        let command = |modes: WorkModes| {
-            let session_id = self.tabs[&key].session.clone();
-            let revision = if session_id.is_none() {
-                self.model
-                    .snapshot
-                    .draft
-                    .as_ref()
-                    .map(|d| d.work_mode_revision.clone())
-            } else {
-                None
-            };
-            Command::ConfigureWorkModes {
-                command_id: id(),
-                session_id,
-                expected_provider_instance: check.provider_instance.clone(),
-                expected_draft_revision: revision,
-                modes,
-            }
-        };
-        for mode in &catalog.runtime_modes {
-            let cmd = command(WorkModes {
-                runtime_mode: mode.id.clone(),
-                interaction_mode: current.interaction_mode,
-            });
-            let active = current.runtime_mode == mode.id;
-            let warning = mode.warning && !active;
-            let detail = mode.description.clone();
-            list = list.child(
-                menu_item(
-                    format!("mode-{}", mode.id),
-                    mode.label.clone(),
-                    if active {
-                        "check"
-                    } else if mode.warning {
-                        "triangle-alert"
-                    } else {
-                        "shield"
-                    },
-                    p,
-                    cx,
-                    move |this, window, cx| {
-                        if warning {
-                            let prompt = window.prompt(
-                                PromptLevel::Warning,
-                                "Allow this permission level?",
-                                Some(&detail),
-                                &[PromptButton::cancel("Cancel"), PromptButton::new("Allow")],
-                                cx,
-                            );
-                            let cmd = cmd.clone();
-                            cx.spawn_in(window, async move |this, cx| {
-                                if prompt.await == Ok(1) {
-                                    let _ = this.update_in(cx, |this, _, cx| this.send(cmd, cx));
-                                }
-                            })
-                            .detach();
-                        } else {
-                            this.send(cmd.clone(), cx);
-                        }
-                    },
-                )
-                .when(active, |el| el.bg(p.selected)),
-            );
-        }
-        if catalog.supports_plan {
-            let plan = current.interaction_mode == InteractionMode::Plan;
-            let cmd = command(WorkModes {
-                interaction_mode: if plan {
-                    InteractionMode::Default
-                } else {
-                    InteractionMode::Plan
-                },
-                ..current
-            });
-            list = list.child(separator(p)).child(menu_item(
-                "toggle-plan",
-                "Plan mode",
-                if plan { "check" } else { "list-checks" },
-                p,
-                cx,
-                move |this, _, cx| {
-                    this.send(cmd.clone(), cx);
-                },
-            ));
-        }
-        list
     }
 }
 

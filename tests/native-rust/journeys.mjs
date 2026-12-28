@@ -6,6 +6,14 @@ import { screens } from './screens.mjs'
 const wait = (state) => ({ op: 'wait', state })
 const click = (x, y) => ({ op: 'click', x, y })
 const capture = { op: 'capture' }
+const press = (key) => ({ op: 'key', key })
+const switchList = (direction, list) => [
+  press('left'),
+  wait({ workspace_list: null }),
+  press(direction),
+  press('right'),
+  wait({ workspace_list: list })
+]
 const side = (text, submit = false) => ({ op: 'input', target: 'side', text, submit })
 const close = click(1015, 18)
 const undo = click(1214, 80)
@@ -132,6 +140,38 @@ export const journeys = {
   'main-retry': retryMessage(true, unsent),
   'main-retry-text': retryMessage(false, unsent),
   'main-retry-empty': retryMessage(false, ''),
+  'launch-menus': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0, permission: 'manual' }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      click(944, 438),
+      wait({ menu: 'checkout', workspace_ready: true, workspace_list: null }),
+      capture,
+      { op: 'key', key: 'right' },
+      wait({ workspace_list: 'checkout' }),
+      capture,
+      ...switchList('down', 'base'),
+      capture,
+      ...switchList('down', 'checkout'),
+      ...switchList('up', 'base'),
+      ...switchList('home', 'checkout'),
+      ...switchList('end', 'base'),
+      press('escape'),
+      wait({ menu: null, sessions: 0, editor: true }),
+      click(409, 572),
+      wait({ menu: 'permissions' }),
+      { op: 'key', key: 'space' },
+      wait({ menu: null, permission: 'read-only', editor: true }),
+      capture,
+      click(409, 572),
+      wait({ menu: 'permissions' }),
+      { op: 'key', key: 'down' },
+      { op: 'key', key: 'space' },
+      wait({ menu: null, permission: 'manual', editor: true, sessions: 0, fault: false }),
+      capture
+    ]
+  },
   'import-session': importSession(true),
   'import-read-only': importSession(false),
   'export-session': {
@@ -351,6 +391,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.notEqual(working.turn_id, failed.turn_id)
     assert.equal(completed.turn_id, working.turn_id)
     return starts.length
+  }
+  if (name === 'launch-menus') {
+    assert.equal(starts.length, 0, 'a workspace or permissions choice must not send a turn')
+    assert.equal(interrupts.length, 0)
+    return 0
   }
   if (name === 'import-session' || name === 'import-read-only' || name === 'export-session') {
     assert.equal(starts.length, 0, 'import must never start a provider turn')
