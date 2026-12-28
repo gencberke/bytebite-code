@@ -7,12 +7,18 @@ Status: active
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
-**Checkpoint, 28 December 2026.** Work is paused at the owner's request.
-Resume only on explicit instruction. The private branch
-`gen-410-native-rust` has code through `2b125ca4`. The initial measurement
-supported continuing the experiment. The installed beta remains the working
-product. The [run record](../reference/native-rust-checkpoint-2026-12-28.md) separates
-source, app evidence, visual differences, unmerged drafts and remaining gates.
+**Current direction, 29 December 2026.** The owner resumed the private
+`gen-410-native-rust` candidate. Keep the installed beta as the working
+product. The [28 December record](../reference/native-rust-checkpoint-2026-12-28.md)
+is historical. See the [29 December evidence](../reference/native-rust-checkpoint-2026-12-29.md)
+and GEN-410 for the current comparison.
+
+Prioritize the beta's local workflows, preserving work and control, reducing
+CPU, memory and provider cost, and recovering from interruptions. Keep the
+connected browser path working. Further Remote work may be deferred where
+it would displace local coverage. Record deferred states as unverified.
+The owner moved the 24-hour endurance test and its pass criterion to a
+separate task. Keep focused recovery checks and paired measurements here.
 
 **Goal.** Preserve 100% of the screens and interactions in ByteBite Code
 `0.4.1-beta.1`. Run the native Rust UI and engine in one desktop process.
@@ -128,17 +134,17 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **State:** review required
-- **Last review:** Independent Codex QA agent `arsivi_incele`, 28 December
-  2026, checked archive, Find, navigation and subscription recovery on
-  `768ac0ba` plus the `src74c` delta
-  `163c7419a9a51066d5f7708c69789ccc544eedd6b8af70d5d4f653693d8707ae`.
-  Its four earlier source findings were cleared. The remaining changes in
-  `2b125ca4` verified the replacement draft before a driver action and
-  disambiguated a test import. The earlier `uzak_mesajlari_denetle` review
-  at `ba06baa4` led to `ae7bf6ac` and `bbaa4068` for remote recovery,
-  attachment dispatch and Quit.
+- **State:** reviewed in part. The integrated candidate still needs
+  application evidence and owner acceptance.
+- **Last reviews:** The combined Gemini Neon review covered
+  `a799e60f..18758839`. Independent Claude Opus QA covered attachment
+  intake, Quit and Remote receipts. Its findings led to checks for
+  interrupted saves, retried reads and deferred AppKit termination.
+  The design review covered release notes, quota and Settings. See the
+  [issue record](https://linear.app/gencberke/issue/GEN-410) for the
+  specific follow-ups. These reviews do not cover later platform fixes.
 - **Open findings:** [GEN-410](https://linear.app/gencberke/issue/GEN-410).
-  Repeat independent review of the full integrated path, including pending
-  commands, remote access, paged output and work at Quit. See the
-  [prioritized checks and acceptance criteria](../reference/native-rust-checkpoint-2026-12-28.md#remaining-work-in-dependency-order).
+  Check later changes against the original failures. Use targeted
+  independent QA when a new risk affects work, control or allowance.
+  Keep visual discrepancies and unverified platforms visible in the
+  [current record](../reference/native-rust-checkpoint-2026-12-29.md).
