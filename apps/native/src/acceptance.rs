@@ -82,6 +82,14 @@ enum Step {
         gesture: files::Gesture,
     },
     DropAndQuit,
+    HoldIntake,
+    ReleaseIntake,
+    #[cfg(target_os = "macos")]
+    SystemQuit,
+    #[cfg(target_os = "macos")]
+    HideAndReopen,
+    #[cfg(target_os = "macos")]
+    CancelQuit,
     PasteSample,
     AddProject,
     SampleHistory {
@@ -182,6 +190,7 @@ enum Key {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Action {
+    Quit,
     NewSession,
     NewTab,
     PreviousTab,
@@ -299,7 +308,7 @@ impl Plan {
                 eprintln!("native_driver: {error}");
             }
             // The application's normal quit observer owns provider cleanup.
-            gpui::AsyncApp::update(cx, |cx| cx.quit());
+            gpui::AsyncApp::update(cx, |cx| crate::finish_quit(cx));
         }).detach();
     }
 
@@ -322,6 +331,7 @@ impl Plan {
         let mut held = None;
         let mut copy_permit = None;
         let mut read_permits = None;
+        let mut intake_permit = None;
         let start = Instant::now();
         for (index, step) in self.steps.iter().enumerate() {
             let timeout = match step {
@@ -385,6 +395,63 @@ impl Plan {
                     })??;
                     ensure!(injected, "could not interrupt subscription");
                 }
+                Step::HoldIntake => {
+                    ensure!(intake_permit.is_none(), "intake already held");
+                    intake_permit = Some(INTAKE.try_acquire()?);
+                }
+                Step::ReleaseIntake => {
+                    drop(intake_permit.take().context("intake not held")?);
+                }
+                #[cfg(target_os = "macos")]
+                Step::HideAndReopen => {
+                    let app = objc2_app_kit::NSApplication::sharedApplication(
+                        objc2::MainThreadMarker::new().expect("main window thread"),
+                    );
+                    cx.update(|w, cx| desktop.update(cx, |d, cx| d.request_close(false, w, cx)))??;
+                    // A hidden window has no frames. Wait on AppKit itself.
+                    while !app.isHidden() {
+                        ensure!(Instant::now() < deadline, "close did not hide the app");
+                        pause(cx).await;
+                    }
+                    cx.update(|w, cx| {
+                        cx.activate(true);
+                        w.activate_window();
+                    })?;
+                }
+                #[cfg(target_os = "macos")]
+                Step::SystemQuit => {
+                    let app = objc2_app_kit::NSApplication::sharedApplication(
+                        objc2::MainThreadMarker::new().expect("main window thread"),
+                    );
+                    app.terminate(None);
+                }
+                #[cfg(target_os = "macos")]
+                Step::CancelQuit => loop {
+                    let cancelled = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| {
+                            if d.close_phase != super::lifetime::Phase::Confirming {
+                                return false;
+                            }
+                            let app = objc2_app_kit::NSApplication::sharedApplication(
+                                objc2::MainThreadMarker::new().expect("main window thread"),
+                            );
+                            // Only a sheet inside this private driver process can
+                            // be dismissed. GPUI tags the Cancel answer with 0.
+                            for window in app.windows().iter() {
+                                if let Some(sheet) = window.attachedSheet() {
+                                    window.endSheet_returnCode(&sheet, 0);
+                                    return true;
+                                }
+                            }
+                            false
+                        })
+                    })??;
+                    if cancelled {
+                        break;
+                    }
+                    ensure!(Instant::now() < deadline, "no Quit confirmation sheet");
+                    pause(cx).await;
+                },
                 Step::HoldPageReads => {
                     ensure!(read_permits.is_none(), "page reads already held");
                     read_permits = Some(Desktop::hold_page_reads().context("page read in flight")?);
@@ -968,6 +1035,7 @@ impl Plan {
                 })??,
                 Step::Action { action } => cx.update(|w, cx| {
                     let action: Box<dyn gpui::Action> = match action {
+                        Action::Quit => Box::new(crate::Quit),
                         Action::NewSession => Box::new(crate::NewSession),
                         Action::NewTab => Box::new(crate::NewTab),
                         Action::PreviousTab => Box::new(crate::PreviousTab),
@@ -1327,6 +1395,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "history":history.is_some(),"turns":history.map(|h| h.turns.len()),
         "turn_id":turn.map(|t| &t.id),
         "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
+        "closing":d.closing(),
+        "notice":d.notice,
         "fault":d.notice.is_some() || tab.is_some_and(|t| t.fault.is_some()),
     });
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
@@ -1409,6 +1479,8 @@ fn archive_open_target(cx: &App) -> Option<gpui::AnyElement> {
     (target.control == Control::Archive(ArchiveControl::Open))
         .then(|| control_target(target.key, target.control).into_any_element())
 }
+
+pub(super) static INTAKE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 static FAIL_PAGE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 

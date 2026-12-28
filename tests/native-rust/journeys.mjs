@@ -694,8 +694,16 @@ export const journeys = {
       { op: 'files', gesture: 'enter' },
       wait({ file_drag: true }),
       capture,
-      { op: 'drop_and_quit' },
-      wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
+      { op: 'hold_intake' },
+      { op: 'files', gesture: 'drop' },
+      wait({ preparing_files: true, file_drag: false }),
+      { op: 'action', action: 'settings' },
+      wait({ settings: true, closing: false, notice: null }),
+      { op: 'action', action: 'quit' },
+      wait({ closing: false, notice: 'Wait for attachments to finish before quitting.' }),
+      { op: 'release_intake' },
+      { op: 'action', action: 'close_tab' },
+      wait({ settings: false, draft_files: 2, preparing_files: false, file_drag: false, editor: true, notice: null }),
       { op: 'files', gesture: 'remove_sources' },
       capture,
       { op: 'paste_sample' },
@@ -1264,7 +1272,16 @@ export const journeys = {
       { op: 'subscription_gaps' },
       wait({ online: false, session: true }),
       { op: 'release_dispatch' },
-      wait({ online: true, sessions: 0, session: false, menu: null, editor: true, draft_bytes: 0 }),
+      wait({
+        online: true,
+        sessions: 0,
+        session: false,
+        menu: null,
+        editor: true,
+        draft_bytes: 0,
+        archive_pending: false,
+        archive_undo: false
+      }),
       // The first key must reach the replacement editor without an extra paint.
       { op: 'text', immediate: true, text: 'x' },
       { op: 'check_draft', text: 'x', new_session: true },
@@ -1349,6 +1366,33 @@ export const journeys = {
       capture,
       { op: 'click_stop' },
       wait({ status: 'interrupted', turns: 1, stop_pending: false }),
+      capture
+    ]
+  },
+  'mac-quit': {
+    steps: [
+      ...completedSession().slice(0, 5),
+      wait({ status: 'working', reply: true, turns: 1, editor: true }),
+      { op: 'text', text: unsent },
+      wait({ draft_bytes: unsent.length }),
+      capture,
+      { op: 'system_quit' },
+      wait({ closing: true, status: 'working' }),
+      { op: 'cancel_quit' },
+      wait({ closing: false, status: 'working', draft_bytes: unsent.length }),
+      { op: 'check_draft', text: unsent },
+      capture,
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', turns: 1, draft_bytes: unsent.length }),
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      { op: 'hold_intake' },
+      { op: 'drop_and_quit' },
+      { op: 'hide_and_reopen' },
+      wait({ visible: true, preparing_files: true, closing: false, draft_bytes: unsent.length }),
+      { op: 'release_intake' },
+      wait({ preparing_files: false, draft_files: 2, notice: null }),
+      { op: 'files', gesture: 'remove_sources' },
       capture
     ]
   },
@@ -1893,7 +1937,16 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       const keys = events.filter((e) => e.op === 'key')
       assert.equal(keys.at(-2).state.stop_armed, true, 'a repeated keydown confirmed Stop before keyup')
     }
-    if (name === 'main-stop' || offlineStop || name === 'escape-stop' || name === 'queue-remove') {
+    if (name === 'mac-quit') {
+      const [before, cancelled, stopped] = events.filter((e) => e.capture).map((e) => e.state)
+      assert.ok(before.session_id && before.turn_id)
+      for (const frame of [cancelled, stopped]) {
+        assert.equal(frame.session_id, before.session_id)
+        assert.equal(frame.turn_id, before.turn_id)
+      }
+      assert.ok(!JSON.stringify(starts).includes(unsent), 'unsent draft reached the provider')
+    }
+    if (['mac-quit', 'main-stop', 'escape-stop', 'queue-remove'].includes(name) || offlineStop) {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -1905,7 +1958,8 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     assert.deepEqual(
       interrupts,
-      offlineStop || ['side-stop', 'main-stop', 'escape-stop', 'queue-remove', 'main', 'screens'].includes(name)
+      offlineStop ||
+        ['side-stop', 'main-stop', 'mac-quit', 'escape-stop', 'queue-remove', 'main', 'screens'].includes(name)
         ? [...ids].reverse()
         : [],
       'wrong interrupt target or duplicate'

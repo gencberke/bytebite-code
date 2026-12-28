@@ -4,6 +4,8 @@
 
 mod desktop;
 mod icons;
+#[cfg(target_os = "macos")]
+mod mac_quit;
 // Reuse the platform editor launcher, which has no dependency on Tauri.
 #[path = "../../desktop/src-tauri/src/editor.rs"]
 mod editor;
@@ -119,6 +121,12 @@ const WINDOW_APP_ID: &str = if cfg!(target_os = "linux") {
     "dev.bytebite.code.native"
 };
 
+fn finish_quit(cx: &App) {
+    #[cfg(target_os = "macos")]
+    mac_quit::permit();
+    cx.quit();
+}
+
 fn main() -> anyhow::Result<()> {
     // Keep the package identity in executable data through LTO and symbol stripping.
     #[cfg(not(debug_assertions))]
@@ -131,6 +139,8 @@ fn main() -> anyhow::Result<()> {
         "\0"
     ));
     bytebite_code_native::render_process::run_if_requested();
+    #[cfg(target_os = "macos")]
+    mac_quit::install()?;
     #[cfg(feature = "driver")]
     let plan = desktop::acceptance::Plan::from_args()?;
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -189,7 +199,7 @@ fn main() -> anyhow::Result<()> {
         gpui_component::init(cx);
         clipboard::watch_shortcuts(cx);
         keybindings(cx);
-        // OS quit can bypass the menu or arrive before a window opens.
+        // Shutdown can arrive before a window opens.
         // Flush the live editor first, in the same synchronous callback:
         // GPUI gives the returned futures only 200 ms for cleanup.
         let desktop_slot = Rc::new(Cell::new(None::<gpui::WeakEntity<Desktop>>));
@@ -205,7 +215,7 @@ fn main() -> anyhow::Result<()> {
         .detach();
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
-                cx.quit();
+                finish_quit(cx);
             }
         })
         .detach();
@@ -224,6 +234,8 @@ fn main() -> anyhow::Result<()> {
         let opening = cx.open_window(window_options, move |window, cx| {
             let desktop = cx.new(|cx| Desktop::new(app_host, store, remote, stream, window, cx));
             desktop_slot.set(Some(desktop.downgrade()));
+            #[cfg(target_os = "macos")]
+            mac_quit::watch(&desktop, window, cx);
             #[cfg(feature = "driver")]
             if let Some(plan) = plan {
                 plan.start(&desktop, window, cx);
@@ -245,7 +257,7 @@ fn main() -> anyhow::Result<()> {
             }
             Err(error) => {
                 eprintln!("Could not open ByteBite Code Native. {error}");
-                let _ = cx.update(|cx| cx.quit());
+                let _ = cx.update(|cx| finish_quit(cx));
             }
         })
         .detach();

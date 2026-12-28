@@ -27,6 +27,7 @@ assert.ok(windows || process.platform === 'darwin', 'use linux-flow.sh for a pri
 assert.ok(values.bin, 'pass the directory containing a driver build and scripted peer')
 assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run']), 'use --case on its own')
 const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
+assert.ok(name !== 'mac-quit' || process.platform === 'darwin', 'mac-quit needs AppKit')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 if (name === 'activity-idle' || name === 'activity-archive' || name === 'archive-undo')

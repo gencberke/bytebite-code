@@ -94,7 +94,7 @@ impl Desktop {
         // Hiding keeps intake running, but Quit must wait for attachments to
         // finish so a late completion cannot land behind the quit decision.
         if !hide && self.tabs.values().any(|tab| tab.intake.busy()) {
-            self.notice = Some("Wait for attachments to finish before quitting.".into());
+            self.notice = Some(intake::QUIT_NOTICE.into());
             cx.notify();
             return false;
         }
@@ -272,7 +272,7 @@ impl Desktop {
                 return;
             }
             let _ = tokio::spawn(async move { host.shutdown().await }).await;
-            let _ = cx.update(|_, cx| cx.quit());
+            let _ = cx.update(|_, cx| crate::finish_quit(cx));
         })
         .detach();
         cx.notify();
