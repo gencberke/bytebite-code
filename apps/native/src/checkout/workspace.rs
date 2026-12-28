@@ -42,11 +42,10 @@ impl Checkout {
 
     fn open_list(&mut self, next: Option<Branches>, window: &mut Window, cx: &mut Context<Self>) {
         let searchable = next.is_some()
-            && self.inventory.as_ref().is_some_and(|view| {
-                view.branches.unavailable.is_none()
-                    && (next == Some(Branches::Base)
-                        || view.binding.choice == WorkspaceChoice::Checkout)
-            });
+            && self
+                .inventory
+                .as_ref()
+                .is_some_and(|view| view.branches.unavailable.is_none());
         if self.submenu == next {
             // A click after hover can put focus back on the trigger.
             if searchable
@@ -57,7 +56,9 @@ impl Checkout {
             return;
         }
         let previous = self.submenu;
+        self.pressed_row = None;
         self.submenu = next;
+        self.results.reset();
         self.query.update(cx, |input, cx| {
             input.set_value("", window, cx);
             if searchable {
@@ -118,12 +119,13 @@ impl Checkout {
                 .text_color(color)
         };
         let click = item.choice.clone();
+        let multiline = item.detail.contains('\n');
         let row = div()
             .id(item.id)
-            .role(Role::MenuItem)
+            .role(Role::MenuItemRadio)
             .aria_label(item.title.clone())
             .aria_description(item.detail.clone())
-            .aria_selected(selected)
+            .aria_toggled(selected.into())
             .when(list.is_some(), |row| row.aria_expanded(open))
             .tab_index(0)
             .flex()
@@ -138,6 +140,9 @@ impl Checkout {
             .when(open, |row| row.bg(p.hover))
             .focus(move |row| row.bg(p.hover))
             .on_mouse_move(cx.listener(move |this, _, window, cx| {
+                if this.query.read(cx).is_composing() || !this.query.read(cx).value().is_empty() {
+                    return;
+                }
                 if list.is_some() {
                     this.open_list(list, window, cx);
                 } else {
@@ -149,6 +154,9 @@ impl Checkout {
                 this.activate(&click, list, window, cx);
             }))
             .on_key_down(cx.listener(move |this, event: &KeyDownEvent, window, cx| {
+                if !event.is_held {
+                    this.pressed_row = None;
+                }
                 match event.keystroke.key.as_str() {
                     "right" if list.is_some() => this.open_list(list, window, cx),
                     "left" if this.submenu.is_some() => this.open_list(None, window, cx),
@@ -169,12 +177,26 @@ impl Checkout {
                         });
                         cx.notify();
                     }
-                    "enter" | "space" if !event.is_held => {
-                        this.activate(&item.choice, list, window, cx)
+                    key @ ("enter" | "space") => {
+                        if !event.is_held && !event.keystroke.modifiers.modified() {
+                            this.pressed_row = Some((index, key == "enter"));
+                        }
                     }
                     _ => return,
                 }
                 cx.stop_propagation();
+            }))
+            .on_key_up(cx.listener(move |this, event: &KeyUpEvent, window, cx| {
+                let key = event.keystroke.key.as_str();
+                if matches!(key, "enter" | "space") {
+                    cx.stop_propagation();
+                    // Keep repeated keys in the picker until their release.
+                    if this.pressed_row.take() == Some((index, key == "enter"))
+                        && !event.keystroke.modifiers.modified()
+                    {
+                        this.activate(&item.choice, list, window, cx);
+                    }
+                }
             }))
             .child(glyph(
                 if checkout { "branch" } else { "folder-git-2" },
@@ -193,7 +215,9 @@ impl Checkout {
                             .text_size(px((p.ui_size - 2.).max(10.)))
                             .line_height(px(16.))
                             .text_color(p.muted)
-                            .when(list != Some(Branches::Base), |detail| detail.truncate())
+                            .when(list != Some(Branches::Base) && !multiline, |detail| {
+                                detail.truncate()
+                            })
                             .when(list.is_none(), |detail| detail.font_family("monospace"))
                             .child(item.detail),
                     ),
@@ -206,7 +230,7 @@ impl Checkout {
         }
     }
 
-    pub(super) fn workspace_menu(&mut self, cx: &Context<Self>) -> Div {
+    pub(super) fn workspace_menu(&mut self, window: &Window, cx: &Context<Self>) -> Div {
         let p = self.palette;
         let panel = |width| {
             div()
@@ -231,9 +255,11 @@ impl Checkout {
             return root.child(
                 div()
                     .child(
-                        self.note(message)
+                        self.note(message.clone())
                             .p_2()
                             .id("workspace-loading")
+                            .role(Role::Status)
+                            .aria_label(message)
                             .tab_index(0)
                             .track_focus(&self.menu_focus[0]),
                     )
@@ -246,7 +272,9 @@ impl Checkout {
             .id("workspace-choices")
             .track_scroll(&self.menu_scroll)
             .role(Role::Menu)
-            .max_h(px(420.))
+            .max_h(px(
+                (window.viewport_size().height.as_f32() - 26.).clamp(48., 420.)
+            ))
             .overflow_y_scroll()
             .flex()
             .flex_col();
@@ -294,12 +322,7 @@ impl Checkout {
                 cx,
             ));
             if open {
-                let body = if !self.choosing_base() && selected != &WorkspaceChoice::Checkout {
-                    self.note("Choose Current checkout to switch its branch.")
-                        .p_2()
-                } else {
-                    self.branches(view, cx)
-                };
+                let body = self.branches(view, cx);
                 let submenu = panel(if self.choosing_base() { 256. } else { 288. })
                     .occlude()
                     .capture_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -311,13 +334,7 @@ impl Checkout {
                             cx.stop_propagation();
                         }
                     }))
-                    .child(
-                        div()
-                            .id("workspace-branches")
-                            .max_h(px(312.))
-                            .overflow_y_scroll()
-                            .child(body),
-                    );
+                    .child(body.px(px(4.)).py(px(4.)));
                 // A local anchor follows its static layout position. Pin that
                 // position to the row origin, independent of wrapped detail text.
                 slot = slot.child(
@@ -349,6 +366,10 @@ impl Checkout {
                             .flex_shrink_0(),
                     );
             }
+            let mut counts = std::collections::HashMap::new();
+            for tree in &trees.worktrees {
+                *counts.entry(&tree.name).or_insert(0usize) += 1;
+            }
             for (index, tree) in trees.worktrees.iter().enumerate() {
                 let choice = WorkspaceChoice::ExistingWorktree {
                     path: tree.path.clone(),
@@ -360,6 +381,10 @@ impl Checkout {
                     .unwrap_or_else(|| format!("detached at {}", tree.commit));
                 if tree.locked {
                     detail.push_str(" · Locked");
+                }
+                if counts[&tree.name] > 1 {
+                    detail.push('\n');
+                    detail.push_str(&tree.path);
                 }
                 menu = menu.child(self.item(
                     primary_count + index,

@@ -333,6 +333,11 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
+        if tab.session.is_none() && self.configuration.changing_draft() {
+            self.notice = Some("Wait for the previous selection to finish.".into());
+            cx.notify();
+            return;
+        }
         let target = tab
             .session
             .clone()
@@ -357,12 +362,11 @@ impl Desktop {
         } else {
             None
         };
-        self.before_checkout(cx);
         let editor = cx.new(|cx| {
             Checkout::new(
                 self.host.engine.clone(),
                 target,
-                revision,
+                revision.clone(),
                 self.palette,
                 window,
                 cx,
@@ -375,19 +379,39 @@ impl Desktop {
                 if this.checkout.as_ref() != Some(&source) {
                     return;
                 }
+                if matches!(event, CheckoutEvent::Switching) {
+                    this.before_checkout(cx);
+                    return;
+                }
                 let prepared = this.preparing.take();
                 this.checkout = None;
                 this.menu_trigger = None;
                 this.popover = None;
                 match event {
-                    CheckoutEvent::Close => {}
-                    CheckoutEvent::Choose(command) => {
-                        this.send(command.as_ref().clone(), cx);
+                    CheckoutEvent::Switching | CheckoutEvent::Close => {}
+                    CheckoutEvent::Choose(command, branch) => {
+                        if this.send(command.as_ref().clone(), cx)
+                            && let Some(request) = branch
+                        {
+                            this.configuration
+                                .after_checkout(command.id(), key, request.clone());
+                        }
                     }
                     CheckoutEvent::Notice(message) => this.notice = Some(message.clone()),
                     CheckoutEvent::Pending(request) => {
-                        if let Some(tab) = this.tabs.get_mut(&key) {
+                        if !this.configuration.changing_draft()
+                            && this.model.snapshot.draft.as_ref().is_some_and(|draft| {
+                                Some(&draft.work_mode_revision) == revision.as_ref()
+                                    && draft.workspace_choice.is_none()
+                            })
+                            && let Some(tab) =
+                                this.tabs.get_mut(&key).filter(|tab| tab.session.is_none())
+                        {
+                            this.configuration.chose_current_checkout();
                             tab.pending_branch = request.clone();
+                        } else {
+                            this.notice =
+                                Some("The workspace changed. Choose the branch again.".into());
                         }
                     }
                     CheckoutEvent::Ready => {

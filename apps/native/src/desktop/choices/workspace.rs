@@ -291,6 +291,26 @@ impl Desktop {
         );
     }
 
+    /// Both contiguous updates and a replacement snapshot can deliver the
+    /// permission edit. A confirmation never belongs to the new revision.
+    pub(in crate::desktop) fn reconcile_branch(&mut self, next: &DraftState) {
+        let Some(old) = &self.model.snapshot.draft else {
+            return;
+        };
+        if !self.configuration.draft_changed(old, next) {
+            return;
+        }
+        for tab in self.tabs.values_mut().filter(|tab| tab.session.is_none()) {
+            if let Some(request) = &mut tab.pending_branch
+                && !request.confirmed
+                && request.target == BranchTarget::Draft
+                && request.expected_draft_revision.as_ref() == Some(&old.work_mode_revision)
+            {
+                request.expected_draft_revision = Some(next.work_mode_revision.clone());
+            }
+        }
+    }
+
     pub(in crate::desktop) fn sync_configuration(&mut self, cx: &mut Cx) {
         let snapshot = &self.model.snapshot;
         let draft = snapshot.draft.as_ref().map(|d| {
@@ -307,6 +327,21 @@ impl Desktop {
             Some(Step::Selected(target)) => self.apply_workspace(target, cx),
             Some(Step::Configured(target)) => {
                 self.projects.remember(target.project_id.as_deref(), true)
+            }
+            Some(Step::Branch {
+                key,
+                mut request,
+                checkout_revision,
+            }) => {
+                if let Some(tab) = self.tabs.get_mut(&key).filter(|tab| tab.session.is_none())
+                    && snapshot
+                        .draft
+                        .as_ref()
+                        .is_some_and(|d| Some(&d.work_mode_revision) == checkout_revision.as_ref())
+                {
+                    request.expected_draft_revision = checkout_revision;
+                    tab.pending_branch = Some(request);
+                }
             }
             None => {}
         }

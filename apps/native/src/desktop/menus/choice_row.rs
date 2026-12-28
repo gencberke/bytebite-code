@@ -66,6 +66,10 @@ pub(in crate::desktop) fn choice_menu(
     cx: &mut Cx,
     choose: impl Fn(&mut Desktop, usize, &mut Window, &mut Cx) + 'static,
 ) -> Div {
+    if rows.len() == 1 && rows[0].checked.is_none() {
+        // A fixed policy only explains the current mode. There is no menu.
+        return choice_panel(p).children(rows.into_iter().map(|row| row.content(p)));
+    }
     let count = rows.len();
     let offset = usize::from(header.is_some());
     let state = window.use_keyed_state(format!("radio-{label}-{count}"), cx, |w, cx| {

@@ -29,8 +29,7 @@ const resize = (width, height) => {
   steps.push({ op: 'resize', width, height })
   wait({ width, height })
 }
-const menu = (id, x, y, name = 'menu-' + id) => {
-  click(x, y)
+const captureMenu = (id, name = 'menu-' + id) => {
   const state = id === 'search' ? { search: true, search_field: true } : { menu: id }
   if (id === 'detail') state.details_ready = true
   if (id === 'checkout') state.workspace_ready = true
@@ -43,10 +42,15 @@ const menu = (id, x, y, name = 'menu-' + id) => {
 wait({ online: true, onboarding: false, model_ready: true, editor: true, sessions: 0 })
 resize(1280, 850)
 shot('welcome')
+const menu = (id, x, y, name) => {
+  click(x, y)
+  captureMenu(id, name)
+}
 menu('permissions', 409, 572)
 menu('model', 1063, 572)
 menu('workspace', 862, 438, 'menu-project')
-menu('checkout', 944, 438, 'menu-workspace')
+steps.push({ op: 'click_workspace' })
+captureMenu('checkout', 'menu-workspace')
 menu('environment', 780, 619)
 menu('updates', 46, 832)
 menu('usage', 208, 832)

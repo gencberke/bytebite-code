@@ -610,6 +610,15 @@ impl Desktop {
                             .clone(),
                     ),
                 };
+                let branch =
+                    menu_action("select-branch", "Workspace", p, cx, move |this, w, cx| {
+                        this.branch(key, false, w, cx)
+                    });
+                #[cfg(feature = "driver")]
+                let branch = branch.child(acceptance::control_target(
+                    key,
+                    acceptance::Control::Workspace,
+                ));
                 title = title
                     .child(
                         div()
@@ -618,20 +627,18 @@ impl Desktop {
                             .child(lead),
                     )
                     .child(
-                        menu_action("select-branch", "Workspace", p, cx, move |this, w, cx| {
-                            this.branch(key, false, w, cx)
-                        })
-                        .max_w(px(288.))
-                        .rounded(px(4.))
-                        .text_color(p.muted)
-                        .font_weight(FontWeight::NORMAL)
-                        .child(
-                            div()
-                                .truncate()
-                                .border_b_1()
-                                .border_color(p.muted)
-                                .child(words),
-                        ),
+                        branch
+                            .max_w(px(288.))
+                            .rounded(px(4.))
+                            .text_color(p.muted)
+                            .font_weight(FontWeight::NORMAL)
+                            .child(
+                                div()
+                                    .truncate()
+                                    .border_b_1()
+                                    .border_color(p.muted)
+                                    .child(words),
+                            ),
                     );
             }
             title = title.child("?");

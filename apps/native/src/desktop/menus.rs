@@ -200,6 +200,7 @@ impl Desktop {
             .max_h(px((height - 16.).max(36.)))
             .occlude();
         let mut attachment = None;
+        let mut offset_x = 0.;
         let body = match which {
             Popover::Usage | Popover::Updates | Popover::Resources => {
                 let kind = match which {
@@ -293,6 +294,9 @@ impl Desktop {
                 }
             }
             Popover::Checkout if self.menu_trigger.as_deref() == Some("select-branch") => {
+                let center = target.center().x.as_f32();
+                let margin = 320. / 2. + 8.;
+                offset_x = center.clamp(margin, (width - margin).max(margin)) - center;
                 attachment = Some((Anchor::BottomCenter, Anchor::TopCenter, 6.));
                 column().w(px(320.)).child(self.checkout.clone()?)
             }
@@ -328,7 +332,7 @@ impl Desktop {
                     anchored()
                         .attach(target, corner)
                         .anchor(anchor)
-                        .offset(point(px(0.), px(offset)))
+                        .offset(point(px(offset_x), px(offset)))
                         .snap_to_window_with_margin(px(8.))
                         .child(body.occlude()),
                 ),

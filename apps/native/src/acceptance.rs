@@ -45,6 +45,9 @@ enum Step {
     Text {
         text: String,
     },
+    BranchSearch {
+        text: String,
+    },
     Key {
         key: Key,
     },
@@ -81,11 +84,14 @@ enum Step {
     },
     CheckDraft {
         text: String,
+        #[serde(default)]
+        new_session: bool,
     },
     ClickStop,
     ClickRetry,
     ClickExport,
     ClickRefresh,
+    ClickWorkspace,
     Click {
         x: u16,
         y: u16,
@@ -112,6 +118,7 @@ enum Key {
     Tab,
     Space,
     Enter,
+    ChooseBranch,
     Escape,
 }
 
@@ -273,6 +280,7 @@ impl Plan {
                         | Step::Click { .. }
                         | Step::Scroll { .. }
                         | Step::Text { .. }
+                        | Step::BranchSearch { .. }
                         | Step::Input { .. }
                         | Step::Files { .. }
                         | Step::PasteSample
@@ -357,7 +365,7 @@ impl Plan {
                         .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
                         .await?;
                 }
-                Step::CheckDraft { text } => {
+                Step::CheckDraft { text, new_session } => {
                     let expected = super::Draft {
                         text: text.clone(),
                         ..Default::default()
@@ -366,7 +374,10 @@ impl Plan {
                         let saved = cx.update(|_, cx| -> Result<bool> {
                             desktop.read_with(cx, |d, cx| -> Result<bool> {
                                 let tab = d.tabs.get(&d.active).context("missing active tab")?;
-                                ensure!(tab.session.is_some(), "expected a session draft");
+                                ensure!(
+                                    tab.session.is_none() == *new_session,
+                                    "wrong draft target"
+                                );
                                 ensure!(tab.draft == expected, "composer draft changed");
                                 ensure!(
                                     tab.input.read(cx).value().as_ref() == text.as_str(),
@@ -395,6 +406,7 @@ impl Plan {
                 | Step::ClickRetry
                 | Step::ClickExport
                 | Step::ClickRefresh
+                | Step::ClickWorkspace
                 | Step::Click { .. } => {
                     let point = if let Step::Click { x, y } = step {
                         let point = gpui::point(px(*x as f32), px(*y as f32));
@@ -410,6 +422,7 @@ impl Plan {
                             Step::ClickRetry => Control::Retry,
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
+                            Step::ClickWorkspace => Control::Workspace,
                             _ => unreachable!(),
                         };
                         let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
@@ -548,13 +561,17 @@ impl Plan {
                     }
                     Ok(())
                 })??,
-                Step::Text { text } => {
+                Step::Text { text } | Step::BranchSearch { text } => {
                     ensure!(
                         !text.is_empty() && text.len() <= 1024 && !text.contains(char::is_control),
                         "expected short printable text"
                     );
                     cx.update(|window, cx| -> Result<()> {
-                        require_editor(desktop, window, cx)?;
+                        if matches!(step, Step::BranchSearch { .. }) {
+                            require_branch_search(desktop, window, cx)?;
+                        } else {
+                            require_editor(desktop, window, cx)?;
+                        }
                         for ch in text.chars() {
                             let key = if ch == ' ' {
                                 "space".to_owned()
@@ -610,6 +627,10 @@ impl Plan {
                     let name = match key {
                         Key::Enter => {
                             require_editor(desktop, w, cx)?;
+                            "enter"
+                        }
+                        Key::ChooseBranch => {
+                            require_branch_search(desktop, w, cx)?;
                             "enter"
                         }
                         Key::Up => "up",
@@ -681,6 +702,21 @@ fn valid_marker(name: &str) -> bool {
         && name
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
+}
+
+fn branch_search(d: &Desktop, w: &Window, cx: &App) -> bool {
+    d.popover == Some(super::Popover::Checkout)
+        && d.checkout
+            .as_ref()
+            .is_some_and(|v| v.read(cx).workspace_search_focused(w, cx))
+}
+
+fn require_branch_search(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) -> Result<()> {
+    ensure!(
+        desktop.read_with(cx, |d, cx| branch_search(d, w, cx))?,
+        "draft branch search is not focused"
+    );
+    Ok(())
 }
 
 fn require_editor(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) -> Result<()> {
@@ -781,6 +817,30 @@ fn snapshot(d: &Desktop, w: &Window, cx: &App) -> Value {
                         .and_then(|v| v.read(cx).workspace_list())
                 ),
             ),
+            ("branch_search".into(), json!(branch_search(d, w, cx))),
+            (
+                "pending_branch".into(),
+                json!(tab.and_then(|t| t.pending_branch.as_ref()).map(|r| (
+                    &r.branch,
+                    r.create,
+                    r.confirmed
+                ))),
+            ),
+            (
+                "worktree_base".into(),
+                json!(
+                    d.model
+                        .snapshot
+                        .draft
+                        .as_ref()
+                        .and_then(|v| match &v.workspace_choice {
+                            Some(bytebite_code_contracts::WorkspaceChoice::NewWorktree {
+                                base,
+                            }) => Some(base),
+                            _ => None,
+                        })
+                ),
+            ),
             ("export".into(), json!(d.export_state())),
             ("attachment_content".into(), json!(d.attachment_content(cx))),
         ]);
@@ -819,6 +879,7 @@ pub(super) enum Control {
     Retry,
     ExportCommand,
     HistoryCheck,
+    Workspace,
 }
 
 impl Control {
@@ -827,6 +888,7 @@ impl Control {
             return false;
         };
         match self {
+            Self::Workspace => d.popover.is_none() && tab.session.is_none() && !d.covered(),
             Self::Stop => {
                 d.popover.is_none()
                     && tab

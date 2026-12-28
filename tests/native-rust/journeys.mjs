@@ -145,7 +145,7 @@ export const journeys = {
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0, permission: 'manual' }),
       { op: 'resize', width: 1280, height: 850 },
       wait({ width: 1280, height: 850 }),
-      click(944, 438),
+      { op: 'click_workspace' },
       wait({ menu: 'checkout', workspace_ready: true, workspace_list: null }),
       capture,
       { op: 'key', key: 'right' },
@@ -169,6 +169,69 @@ export const journeys = {
       { op: 'key', key: 'down' },
       { op: 'key', key: 'space' },
       wait({ menu: null, permission: 'manual', editor: true, sessions: 0, fault: false }),
+      capture
+    ]
+  },
+  'draft-branch': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0, permission: 'manual' }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: question },
+      { op: 'click_workspace' },
+      wait({ menu: 'checkout', workspace_ready: true }),
+      press('right'),
+      wait({ workspace_list: 'checkout', branch_search: true }),
+      capture,
+      { op: 'branch_search', text: 'topic2' },
+      press('down'),
+      capture,
+      press('choose_branch'),
+      wait({ menu: null, pending_branch: ['topic21', false, false], editor: true }),
+      { op: 'check_draft', text: question, new_session: true },
+      capture,
+      click(409, 572),
+      wait({ menu: 'permissions' }),
+      press('space'),
+      wait({ menu: null, permission: 'read-only', editor: true, pending_branch: ['topic21', false, false] }),
+      { op: 'check_draft', text: question, new_session: true },
+      capture,
+      { op: 'click_workspace' },
+      wait({ workspace_ready: true }),
+      press('down'),
+      press('right'),
+      wait({ workspace_list: 'base', branch_search: true }),
+      { op: 'branch_search', text: 'zzzz' },
+      press('choose_branch'),
+      wait({ workspace_list: 'base', branch_search: true }),
+      capture,
+      press('escape'),
+      wait({ menu: null, editor: true, sessions: 0, pending_branch: ['topic21', false, false] }),
+      { op: 'check_draft', text: question, new_session: true },
+      { op: 'click_workspace' },
+      wait({ workspace_ready: true }),
+      press('down'),
+      press('right'),
+      wait({ workspace_list: 'base', branch_search: true }),
+      { op: 'branch_search', text: 'topic05' },
+      press('choose_branch'),
+      wait({ menu: null, worktree_base: 'topic05', pending_branch: null, editor: true }),
+      capture,
+      { op: 'click_workspace' },
+      wait({ workspace_ready: true }),
+      press('right'),
+      wait({ workspace_list: 'checkout', branch_search: true }),
+      { op: 'branch_search', text: 'topic07' },
+      press('choose_branch'),
+      wait({
+        menu: null,
+        pending_branch: ['topic07', false, false],
+        worktree_base: null,
+        editor: true,
+        sessions: 0,
+        fault: false
+      }),
+      { op: 'check_draft', text: question, new_session: true },
       capture
     ]
   },
@@ -392,7 +455,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(completed.turn_id, working.turn_id)
     return starts.length
   }
-  if (name === 'launch-menus') {
+  if (name === 'launch-menus' || name === 'draft-branch') {
     assert.equal(starts.length, 0, 'a workspace or permissions choice must not send a turn')
     assert.equal(interrupts.length, 0)
     return 0

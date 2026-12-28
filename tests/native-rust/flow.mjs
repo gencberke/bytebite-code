@@ -108,6 +108,14 @@ git(
   '-m',
   'initial'
 )
+if (name === 'draft-branch') {
+  const head = git('-C', workspace, 'rev-parse', 'HEAD').toString().trim()
+  const input = Array.from(
+    { length: 32 },
+    (_, i) => `create refs/heads/topic${String(i).padStart(2, '0')} ${head}\n`
+  ).join('')
+  execFileSync('git', ['-C', workspace, 'update-ref', '--stdin'], { input, env, cwd: root, windowsHide: true })
+}
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
 if (journey.html) await writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
 await writeFile(steps, JSON.stringify(program))
@@ -208,6 +216,9 @@ try {
     const offset = clicks[0].state.wire_bytes_before_retry
     assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing retry boundary')
     beforeRetry = parseLines(wire.subarray(0, offset))
+  }
+  if (name === 'draft-branch') {
+    assert.equal(git('-C', workspace, 'branch', '--show-current').toString().trim(), 'main')
   }
   const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
   console.log(

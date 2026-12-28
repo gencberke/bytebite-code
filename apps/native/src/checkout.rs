@@ -2,6 +2,7 @@
 //! desktop hands the original, revision-bound request back on first Send.
 mod picker;
 mod projection;
+mod results;
 mod workspace;
 
 use crate::theme::Palette;
@@ -12,7 +13,7 @@ use bytebite_code_contracts::{
 use bytebite_code_engine::Engine;
 use gpui::{prelude::*, *};
 use gpui_component::{
-    Disableable, Selectable, Sizable,
+    Sizable,
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState},
 };
@@ -21,7 +22,8 @@ use uuid::Uuid;
 
 pub enum CheckoutEvent {
     Close,
-    Choose(Box<Command>),
+    Switching,
+    Choose(Box<Command>, Option<SwitchBranchRequest>),
     Notice(String),
     Pending(Option<SwitchBranchRequest>),
     Ready,
@@ -35,6 +37,7 @@ pub struct Checkout {
     revision: Option<String>,
     palette: Palette,
     query: Entity<InputState>,
+    results: results::Selection,
     _listener: Subscription,
     inventory: Option<Inventory>,
     error: Option<String>,
@@ -44,6 +47,7 @@ pub struct Checkout {
     submenu: Option<workspace::Branches>,
     menu_focus: Vec<FocusHandle>,
     menu_scroll: ScrollHandle,
+    pressed_row: Option<(usize, bool)>,
     menu_trap: FocusHandle,
     list_trap: FocusHandle,
     finished: bool,
@@ -59,10 +63,13 @@ impl Checkout {
         cx: &mut Context<Self>,
     ) -> Self {
         let query = cx.new(|cx| InputState::new(window, cx).placeholder("Search branches"));
-        let listener = cx.subscribe(&query, |_, _, event: &InputEvent, cx| {
-            if matches!(event, InputEvent::Change) {
+        let listener = cx.subscribe(&query, |this, _, event: &InputEvent, cx| match event {
+            InputEvent::Change => {
+                this.results.reset();
                 cx.notify();
             }
+            InputEvent::Blur => this.results.cancel(),
+            _ => {}
         });
         let source = engine.clone();
         let address = target.clone();
@@ -95,6 +102,7 @@ impl Checkout {
             revision,
             palette,
             query,
+            results: results::Selection::default(),
             _listener: listener,
             inventory: None,
             error: None,
@@ -104,6 +112,7 @@ impl Checkout {
             submenu: None,
             menu_focus: vec![cx.focus_handle()],
             menu_scroll: ScrollHandle::new(),
+            pressed_row: None,
             menu_trap: cx.focus_handle(),
             list_trap: cx.focus_handle(),
             finished: false,
@@ -130,6 +139,13 @@ impl Checkout {
             workspace::Branches::Checkout => "checkout",
             workspace::Branches::Base => "base",
         })
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn workspace_search_focused(&self, window: &Window, cx: &App) -> bool {
+        self.workspace_ready()
+            && self.submenu.is_some()
+            && self.query.focus_handle(cx).is_focused(window)
     }
 
     pub fn can_close(&self) -> bool {
@@ -181,6 +197,7 @@ impl Checkout {
         let engine = self.engine.clone();
         let action = request.clone();
         self.switching = true;
+        cx.emit(CheckoutEvent::Switching);
         self.confirmation = None;
         let job = tokio::task::spawn_blocking(move || binding.switch(&engine, action, current));
         cx.spawn(async move |this, cx| {
@@ -244,15 +261,29 @@ impl Checkout {
         let Some(inventory) = self.inventory.as_ref() else {
             return;
         };
-        if let Err(message) = inventory.check(&request) {
+        if let Err(message) = inventory.check_draft_choice(&request) {
             self.finish(CheckoutEvent::Notice(message), cx);
             return;
         }
         let current = !create && inventory.branches.current.as_ref() == Some(&request.branch);
-        self.finish(CheckoutEvent::Pending((!current).then_some(request)), cx);
+        let pending = (!current).then_some(request);
+        if inventory.binding.choice == WorkspaceChoice::Checkout {
+            self.finish(CheckoutEvent::Pending(pending), cx);
+        } else {
+            self.select_workspace(WorkspaceChoice::Checkout, pending, cx);
+        }
     }
 
     fn choose(&mut self, choice: WorkspaceChoice, cx: &mut Context<Self>) {
+        self.select_workspace(choice, None, cx);
+    }
+
+    fn select_workspace(
+        &mut self,
+        choice: WorkspaceChoice,
+        pending: Option<SwitchBranchRequest>,
+        cx: &mut Context<Self>,
+    ) {
         if self.finished
             || self.switching
             || self.confirmation.is_some()
@@ -283,6 +314,6 @@ impl Checkout {
             expected_draft_revision: revision.clone(),
             choice,
         };
-        self.finish(CheckoutEvent::Choose(Box::new(command)), cx);
+        self.finish(CheckoutEvent::Choose(Box::new(command), pending), cx);
     }
 }

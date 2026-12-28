@@ -58,6 +58,10 @@ case "$journey" in
       </script></html>
 HTML
     ;;
+  draft-branch)
+    head=$(git -C "$root/workspace" rev-parse HEAD)
+    printf "create refs/heads/topic%s $head\n" {00..31} | git -C "$root/workspace" update-ref --stdin
+    ;;
   import-session|import-read-only|export-session|launch-menus) ;;
   *) scenario=$journey ;;
 esac
@@ -111,6 +115,9 @@ timeout --kill-after=10s 265s dbus-run-session -- "$root/bin/bytebite-code-nativ
 tail -20 "$root/driver.log"
 [[ $rc == 0 ]] || exit "$rc"
 tail -1 "$root/evidence/events.jsonl" | grep -q '"result":"passed"'
+if [[ $journey == draft-branch ]]; then
+  [[ $(git -C "$root/workspace" branch --show-current) == main ]]
+fi
 if [[ $journey == main-stop ]]; then
   [[ -f control/provider-streaming ]]
 fi

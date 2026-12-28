@@ -1,6 +1,7 @@
 //! A receipt and its engine updates can arrive in either order. Keep the
 //! entire AddProject → SelectProvider → Configure chain under one draft guard.
-use bytebite_code_contracts::{Command, CommandReceipt};
+use crate::desktop::TabId;
+use bytebite_code_contracts::{Command, CommandReceipt, DraftState, SwitchBranchRequest};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Target {
@@ -15,6 +16,11 @@ pub(super) enum Step {
     Added(Target),
     Selected(Target),
     Configured(Target),
+    Branch {
+        key: TabId,
+        request: SwitchBranchRequest,
+        checkout_revision: Option<String>,
+    },
 }
 
 #[derive(Default)]
@@ -92,11 +98,27 @@ impl Configuration {
         })
     }
 
+    pub(in crate::desktop) fn changing_draft(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| change.session.is_none() && !matches!(change.state, State::Failed))
+    }
+
+    /// A new explicit selection in the current checkout supersedes a failed
+    /// checkout attempt. It cannot resolve an unrelated permission or project error.
+    pub(in crate::desktop) fn chose_current_checkout(&mut self) {
+        self.changes.retain(|change| {
+            !(change.session.is_none()
+                && change.kind == Kind::Checkout
+                && matches!(change.state, State::Failed))
+        });
+    }
+
     pub(super) fn retry_provider(&self) -> bool {
         self.changes.iter().any(|c| {
             c.session.is_none()
                 && matches!(c.state, State::Failed)
-                && (c.kind == Kind::Provider || c.step.is_some())
+                && (c.kind == Kind::Provider || c.kind == Kind::Workspace && c.step.is_some())
         })
     }
 
@@ -173,6 +195,67 @@ impl Configuration {
             .find(|c| matches!(&c.state,State::Sent{token:id,..} if id==token))
     }
 
+    /// The command must both succeed and publish the transition from the
+    /// selected worktree to this project's checkout. Either can arrive first.
+    pub(in crate::desktop) fn after_checkout(
+        &mut self,
+        token: &str,
+        key: TabId,
+        request: SwitchBranchRequest,
+    ) {
+        if let Some(change) = self.pending(token)
+            && change.kind == Kind::Checkout
+        {
+            change.step = Some(Step::Branch {
+                key,
+                request,
+                checkout_revision: None,
+            });
+        }
+    }
+
+    pub(in crate::desktop) fn draft_changed(&mut self, old: &DraftState, new: &DraftState) -> bool {
+        if old.work_mode_revision == new.work_mode_revision {
+            return false;
+        }
+        let Some(change) = self
+            .changes
+            .iter_mut()
+            .find(|c| c.session.is_none() && !matches!(c.state, State::Failed))
+        else {
+            return false;
+        };
+        let same_checkout = old.project_id == new.project_id
+            && old.workspace == new.workspace
+            && old.provider_instance == new.provider_instance
+            && old.checkout.is_some()
+            && old.checkout == new.checkout
+            && new.workspace_choice.is_none()
+            && new.launch_workspace.is_none()
+            && !new.work_mode_revision.is_empty();
+        if let Some(Step::Branch {
+            request,
+            checkout_revision,
+            ..
+        }) = &mut change.step
+        {
+            if same_checkout
+                && old.workspace_choice.is_some()
+                && checkout_revision.is_none()
+                && request.expected_draft_revision.as_ref() == Some(&old.work_mode_revision)
+                && !request.confirmed
+            {
+                *checkout_revision = Some(new.work_mode_revision.clone());
+            } else {
+                change.state = State::Failed;
+            }
+        }
+        same_checkout
+            && change.kind == Kind::Permissions
+            && old.workspace_choice.is_none()
+            && old.launch_workspace.is_none()
+    }
+
     pub(in crate::desktop) fn rejected(&mut self, token: &str) {
         if let Some(change) = self.pending(token) {
             change.state = State::Failed;
@@ -236,6 +319,9 @@ impl Configuration {
             };
             let confirmed = match step {
                 Step::Added(_) => true,
+                Step::Branch {
+                    checkout_revision, ..
+                } => checkout_revision.is_some(),
                 Step::Selected(target) | Step::Configured(target) => {
                     draft.is_some_and(|(instance, project, path)| {
                         target
@@ -254,7 +340,7 @@ impl Configuration {
             }
             next = Some(step.clone());
             change.state = State::Continuing;
-            !matches!(step, Step::Configured(_))
+            !matches!(step, Step::Configured(_) | Step::Branch { .. })
         });
         next
     }
@@ -267,7 +353,9 @@ impl Configuration {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, CommandReceipt, Configuration, Step, Target};
+    use super::{
+        Command, CommandReceipt, Configuration, DraftState, Step, SwitchBranchRequest, Target,
+    };
     fn receipt(token: &str, accepted: bool) -> Result<CommandReceipt, String> {
         Ok(CommandReceipt {
             command_id: token.into(),
@@ -289,6 +377,110 @@ mod tests {
             effort: None,
         }
     }
+    fn branch_change() -> (Configuration, DraftState, DraftState) {
+        use bytebite_code_contracts::{BranchTarget, WorkspaceCheckout, WorkspaceChoice};
+        let mut state = Configuration::default();
+        let old = DraftState {
+            work_mode_revision: "before".into(),
+            work_modes: None,
+            checkout: Some(WorkspaceCheckout {
+                label: "main".into(),
+                is_worktree: false,
+                detached: false,
+            }),
+            workspace_choice: Some(WorkspaceChoice::NewWorktree {
+                base: "main".into(),
+            }),
+            launch_workspace: None,
+            worktrees_unavailable: None,
+            provider_instance: "local".into(),
+            project_id: Some("project".into()),
+            workspace: "/chosen".into(),
+            provider: "codex".into(),
+            checking: false,
+            availability: None,
+            selection: None,
+            error: None,
+            runtime_mode: "Ask".into(),
+        };
+        let next = DraftState {
+            work_mode_revision: "checkout".into(),
+            workspace_choice: None,
+            ..old.clone()
+        };
+        state
+            .begin(&Command::ChooseDraftWorkspace {
+                command_id: "pick".into(),
+                expected_draft_revision: old.work_mode_revision.clone(),
+                choice: WorkspaceChoice::Checkout,
+            })
+            .unwrap();
+        state.after_checkout(
+            "pick",
+            42,
+            SwitchBranchRequest {
+                target: BranchTarget::Draft,
+                branch: "topic".into(),
+                create: false,
+                confirmed: false,
+                expected_draft_revision: Some(old.work_mode_revision.clone()),
+            },
+        );
+        (state, old, next)
+    }
+
+    #[test]
+    fn checkout_branch_waits_for_both_the_receipt_and_the_draft_in_either_order() {
+        for receipt_first in [false, true] {
+            let (mut state, old, next) = branch_change();
+            let accepted = receipt("pick", true);
+            if receipt_first {
+                state.receipt("pick", &accepted, 41);
+                assert_eq!(state.observe(40, None), None);
+            } else {
+                state.draft_changed(&old, &next);
+                assert_eq!(state.observe(41, None), None);
+            }
+            assert!(state.changing_draft());
+            assert!(state.blocked(None).is_some());
+            if receipt_first {
+                state.draft_changed(&old, &next);
+            } else {
+                state.receipt("pick", &accepted, 41);
+            }
+            let Some(Step::Branch {
+                key: 42,
+                request,
+                checkout_revision,
+            }) = state.observe(41, None)
+            else {
+                panic!("missing branch choice");
+            };
+            assert!(!request.confirmed);
+            assert_eq!(request.branch, "topic");
+            assert_eq!(checkout_revision.as_ref(), Some(&next.work_mode_revision));
+            assert!(state.blocked(None).is_none());
+            assert_eq!(state.observe(42, None), None);
+        }
+    }
+
+    #[test]
+    fn changed_head_requires_explicit_reselection_and_cannot_clear_an_unrelated_error() {
+        let (mut state, old, mut next) = branch_change();
+        next.checkout.as_mut().unwrap().label = "other".into();
+        state.draft_changed(&old, &next);
+        state.receipt("pick", &receipt("pick", true), 41);
+        assert_eq!(state.observe(41, None), None);
+        assert!(state.blocked(None).is_some());
+        assert!(!state.changing_draft());
+        state.chose_current_checkout();
+        assert!(state.blocked(None).is_none());
+        state.begin(&choose("project")).unwrap();
+        state.rejected("project");
+        state.chose_current_checkout();
+        assert!(state.blocked(None).is_some());
+    }
+
     fn provider() -> Command {
         Command::SelectProvider {
             command_id: "provider".into(),

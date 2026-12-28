@@ -1,4 +1,5 @@
 use super::*;
+use gpui_base::FocusTrapElement;
 
 impl Checkout {
     pub(super) fn note(&self, text: impl Into<SharedString>) -> Div {
@@ -24,75 +25,14 @@ impl Checkout {
             body=body.child(self.note("This checkout has local changes. Git may refuse to switch if files would be overwritten.")
                 .text_color(self.palette.warning));
         }
-        body = body.child(Input::new(&self.query).small());
-        let query = self.query.read(cx).value();
-        let name = query.trim();
-        let (rows, more, exact) = projection::search(&view.branches.branches, name);
-        let detached = self.choosing_base()
-            && view.branches.current.is_none()
-            && "head".contains(&name.to_lowercase());
-        if detached {
-            body = body.child(
-                Button::new("detached-head")
-                    .small()
-                    .ghost()
-                    .label("HEAD · current commit")
-                    .on_click(cx.listener(|this, _, _, cx| this.pick("HEAD".into(), false, cx))),
-            );
-        }
-        if rows.is_empty() && !detached && (self.choosing_base() || name.is_empty()) {
-            body = body.child(self.note(if name.is_empty() {
-                "No branches"
-            } else {
-                "No matching branches"
-            }));
-        }
-        for (i, branch) in rows.into_iter().enumerate() {
-            let branch_name = branch.name.clone();
-            let taken = branch.worktree.is_some() && !self.choosing_base();
-            let marked = if self.choosing_base() {
-                matches!(&view.binding.choice,WorkspaceChoice::NewWorktree {base} if base==&branch_name)
-            } else {
-                branch.current
-            };
-            let row = Button::new(format!("branch-{i}"))
-                .small()
-                .ghost()
-                .selected(marked)
-                .disabled(taken)
-                .label(branch_name.clone())
-                .on_click(
-                    cx.listener(move |this, _, _, cx| this.pick(branch_name.clone(), false, cx)),
-                );
-            body = body.child(row);
-            if !self.choosing_base()
-                && let Some(path) = &branch.worktree
-            {
-                body = body.child(self.note(format!("Checked out in {path}")).px_2());
-            }
-        }
-        if more > 0 {
-            body =
-                body.child(self.note(format!("{more} more matches. Search to narrow the list.")));
-        }
-        if !self.choosing_base() && !exact && !name.is_empty() {
-            let branch = name.to_owned();
-            body = body.child(
-                Button::new("create-branch")
-                    .small()
-                    .label(format!("Create branch {branch}"))
-                    .on_click(
-                        cx.listener(move |this, _, _, cx| this.pick(branch.clone(), true, cx)),
-                    ),
-            );
-        }
-        body
+        body.child(self.branch_results(view, cx))
     }
 
     fn confirm(
         &self,
         request: &SwitchBranchRequest,
         working: &[String],
+        cancel: &FocusHandle,
         cx: &Context<Self>,
     ) -> Div {
         let message = if working.len() == 1 {
@@ -131,6 +71,7 @@ impl Checkout {
                     Button::new("cancel")
                         .small()
                         .label("Cancel")
+                        .track_focus(cancel)
                         .on_click(cx.listener(|this, _, _, cx| {
                             if this.can_close() {
                                 this.finish(CheckoutEvent::Close, cx);
@@ -163,7 +104,7 @@ impl Checkout {
 }
 
 impl Render for Checkout {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
         let shell = div()
             .flex()
@@ -183,10 +124,18 @@ impl Render for Checkout {
             return shell.child(self.note("Switching branch…"));
         }
         if let Some((request, titles)) = &self.confirmation {
-            return shell.child(self.confirm(request, titles, cx));
+            let cancel = window.use_keyed_state("cancel-checkout", cx, |w, cx| {
+                let focus = cx.focus_handle();
+                focus.focus(w, cx);
+                focus
+            });
+            return shell.child(
+                self.confirm(request, titles, cancel.read(cx), cx)
+                    .focus_trap("confirm-checkout-trap", &self.menu_trap),
+            );
         }
         if self.target == BranchTarget::Draft && self.preparing.is_none() {
-            return self.workspace_menu(cx);
+            return self.workspace_menu(window, cx);
         }
         let heading = if self.target == BranchTarget::Draft {
             "Workspace"

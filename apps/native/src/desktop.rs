@@ -711,6 +711,11 @@ impl Desktop {
         self.responses.reconnect(&model.snapshot.epoch);
 
         self.notifications.connected(&model);
+        if self.model.snapshot.epoch == model.snapshot.epoch
+            && let Some(next) = &model.snapshot.draft
+        {
+            self.reconcile_branch(next);
+        }
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
@@ -758,6 +763,7 @@ impl Desktop {
             use EngineUpdate::*;
             match &event.update {
                 CheckoutSwitched { .. } => self.before_checkout(cx),
+                DraftChanged { draft: Some(next) } => self.reconcile_branch(next),
                 BackgroundTaskChanged { session_id, task } => {
                     if let Some(details) = &mut self.details {
                         details.task_changed(session_id, task, event.sequence);

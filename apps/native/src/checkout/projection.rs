@@ -195,6 +195,19 @@ impl Inventory {
         })
     }
 
+    /// The draft picker always lists the project checkout, including while a
+    /// worktree is selected. A real switch still requires a new checkout binding.
+    pub fn check_draft_choice(&self, request: &SwitchBranchRequest) -> Result<(), String> {
+        if !launch_matches(
+            &self.binding.target,
+            self.binding.revision.as_deref(),
+            request,
+        ) {
+            return Err(STALE.into());
+        }
+        check_branch(&self.branches, request)
+    }
+
     pub fn check(&self, request: &SwitchBranchRequest) -> Result<(), String> {
         if request.target != self.binding.target
             || request.expected_draft_revision != self.binding.revision
