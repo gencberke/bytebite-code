@@ -1,7 +1,7 @@
 use super::{History, encoded};
 use bytebite_code_contracts::{
-    HistoryItem, HistoryReadError, HistoryReadErrorCode, HistoryTextChunk, HistoryTextValue,
-    HistoryTextWindow, ItemKind, TurnOverview,
+    ContentField, HistoryItem, HistoryReadError, HistoryReadErrorCode, HistoryTextChunk,
+    HistoryTextValue, HistoryTextWindow, ItemKind, TurnOverview,
 };
 use bytebite_code_engine::Engine;
 
@@ -120,6 +120,14 @@ impl History {
         (!value.complete && bytes > 64 * 1024).then(|| bytes.div_ceil(TOOL_PAGE))
     }
 
+    /// A page ending exactly at the current byte length is already stable.
+    pub fn full_tool_page(value: &HistoryTextValue, index: usize) -> bool {
+        value
+            .byte_length
+            .parse::<usize>()
+            .is_ok_and(|bytes| index < bytes / TOOL_PAGE)
+    }
+
     /// Only explicit clipboard requests assemble a whole large field. The
     /// returned text never enters the resident history or the layout cache.
     pub fn read_tool_text(
@@ -214,15 +222,20 @@ pub(super) fn preserve(next: &mut HistoryTextValue, old: &HistoryTextValue) {
     }
 }
 
+// Report the encoded bytes displaced and added. A preview replaces the
+// previous value outright. For a growing complete body, only the metadata,
+// trimmed prefix and new fragment can change the budget.
 pub(super) fn append(
     old: &mut HistoryTextValue,
     previous: &str,
     value: &HistoryTextValue,
     fragment: &str,
     trim: usize,
-) {
+    field: ContentField,
+) -> (usize, usize) {
     if !value.complete
         && old.complete
+        && (field != ContentField::Output || History::tool_pages(value).is_none())
         && old.text_ref.id == value.text_ref.id
         && old.text_ref.revision == previous
         && old.byte_length == old.preview.len().to_string()
@@ -230,16 +243,22 @@ pub(super) fn append(
         && end <= MESSAGE_LIMIT
         && value.byte_length == end.to_string()
     {
+        let original = old.preview.len();
         old.preview.push_str(fragment);
         if old.preview.is_char_boundary(trim) && old.preview[trim..].starts_with(&value.preview) {
+            // The same envelope cancels out, including JSON string delimiters.
+            let removed = encoded(&(&old.text_ref, &old.byte_length, &old.preview[..trim]));
+            let added = encoded(&(&value.text_ref, &value.byte_length, fragment));
             old.preview.drain(..trim);
             old.text_ref.clone_from(&value.text_ref);
             old.byte_length.clone_from(&value.byte_length);
-            return;
+            return (removed, added);
         }
+        old.preview.truncate(original);
     }
-    // A replacement or a missing base cannot be joined to the old text.
+    let removed = encoded(old);
     *old = value.clone();
+    (removed, encoded(value))
 }
 
 // A retry can stream a larger original into one outgoing command. A draft

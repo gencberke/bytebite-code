@@ -62,6 +62,7 @@ pub struct Request {
     item: String,
     sequence: u32,
     target: Target,
+    output_dropped: Option<u32>,
 }
 
 pub enum Loaded {
@@ -110,6 +111,12 @@ impl History {
             turn: item.turn_id.clone(),
             item: item.id.clone(),
             sequence: self.item_sequence(&item.turn_id, &item.id)?,
+            output_dropped: match &target {
+                Target::Field(value) if output(item) == Some(value) => {
+                    Some(item.work.as_ref()?.output_dropped_bytes)
+                }
+                _ => None,
+            },
             target,
         };
         self.current_tool(&read).then_some(read)
@@ -144,20 +151,58 @@ impl History {
             .find(|value| **value == *expected)
     }
 
-    pub fn current_tool(&self, read: &Request) -> bool {
+    fn current_item(&self, read: &Request) -> Option<&HistoryItem> {
         if !read.matches(self) {
-            return false;
+            return None;
         }
-        let Some(item) = self.items.get(&read.turn).and_then(|rows| {
-            rows.iter().find(|i| {
-                i.id == read.item && i.session_id == read.session && i.turn_id == read.turn
-            })
-        }) else {
+        self.items
+            .get(&read.turn)?
+            .iter()
+            .find(|i| i.id == read.item && i.session_id == read.session && i.turn_id == read.turn)
+    }
+
+    /// LivePrefix reads the exact earlier snapshot. Only page display and
+    /// explicit copy may consume it after growth. Replacement advances the
+    /// sequence, and trimming advances the dropped count until saturation.
+    pub fn current_output_prefix(&self, read: &Request) -> bool {
+        let (Target::Field(old), Some(dropped)) = (&read.target, read.output_dropped) else {
+            return false;
+        };
+        let Some(item) = self.current_item(read) else {
+            return false;
+        };
+        let Some(next) = output(item) else {
+            return false;
+        };
+        let (Ok(before), Ok(after)) = (
+            old.byte_length.parse::<usize>(),
+            next.byte_length.parse::<usize>(),
+        ) else {
+            return false;
+        };
+        dropped < u32::MAX
+            && item
+                .work
+                .as_ref()
+                .is_some_and(|w| w.output_dropped_bytes == dropped)
+            && next.text_ref.id == old.text_ref.id
+            && next.preview.starts_with(&old.preview)
+            && !next.complete
+            && after > before
+    }
+
+    pub fn current_tool(&self, read: &Request) -> bool {
+        let Some(item) = self.current_item(read) else {
             return false;
         };
         let Some(work) = &item.work else {
             return false;
         };
+        if let Some(dropped) = read.output_dropped {
+            return work.output_dropped_bytes == dropped
+                && matches!(&read.target, Target::Field(value)
+                    if !value.complete && output(item) == Some(value));
+        }
         let page = self.files.get(&read.item);
         match &read.target {
             Target::Field(value) => {

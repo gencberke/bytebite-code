@@ -167,21 +167,24 @@ impl History {
                             return;
                         }
                         if let Some(dropped) = output_dropped_bytes {
+                            self.bytes = self
+                                .bytes
+                                .saturating_sub(encoded(&work.output_dropped_bytes))
+                                .saturating_add(encoded(dropped));
                             work.output_dropped_bytes = *dropped
                         }
                         &mut work.output
                     }
                 };
-                // The complete retained body grows in place. Charge just the
-                // fragment and descriptor, then reconcile at the budget edge.
-                text::append(
+                let (removed, added) = text::append(
                     old,
                     previous_revision,
                     value,
                     fragment,
                     *trim_start_bytes as usize,
+                    *field,
                 );
-                self.bytes += encoded(value) + fragment.len() * 6 + 16;
+                self.bytes = self.bytes.saturating_add(added).saturating_sub(removed);
                 if self.bytes > BYTE_LIMIT {
                     self.trim(following)
                 }

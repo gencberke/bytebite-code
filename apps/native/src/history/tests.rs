@@ -217,11 +217,25 @@ fn trimmed_utf8_and_mismatched_revisions_never_join_unrelated_content() {
     let tail = "b".repeat(509);
     let mut body = value(&format!("é{tail}"), "1");
     let expected = format!("{tail}🦈");
-    text::append(&mut body, "1", &value(&expected, "2"), "🦈", 2);
+    text::append(
+        &mut body,
+        "1",
+        &value(&expected, "2"),
+        "🦈",
+        2,
+        ContentField::Text,
+    );
     assert_eq!(body.preview, expected);
     assert!(body.complete);
     let replacement = value(&"c".repeat(600), "4");
-    text::append(&mut body, "missing", &replacement, "tail", 0);
+    text::append(
+        &mut body,
+        "missing",
+        &replacement,
+        "tail",
+        0,
+        ContentField::Text,
+    );
     assert_eq!(body, replacement);
     assert!(!body.complete);
 }
@@ -427,6 +441,130 @@ fn streamed_output_supersedes_in_flight_text_without_invalidating_file_pages() {
         h.changes("call").unwrap().entries[0].diff.preview,
         "recorded"
     );
+}
+
+#[test]
+fn a_live_output_switches_to_pages_without_charging_old_bytes() {
+    let mut h = older_call();
+    let mut item = h.items["turn-1"][0].clone();
+    item.completed = false;
+    let mut original = value("", "empty");
+    original.text_ref.id = "output".into();
+    item.work.as_mut().unwrap().output = original;
+    h.apply(&EngineEvent {
+        sequence: 20,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(item),
+        },
+    });
+    h.recount();
+    let mut text = String::new();
+    for sequence in 21..=87 {
+        let previous_revision = h.items["turn-1"][0]
+            .work
+            .as_ref()
+            .unwrap()
+            .output
+            .text_ref
+            .revision
+            .clone();
+        let fragment = "a\t🦈\n\"".repeat(128);
+        text.push_str(&fragment);
+        let mut next = value(&text, &sequence.to_string());
+        next.text_ref.id = "output".into();
+        h.apply(&EngineEvent {
+            sequence,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: "call".into(),
+                field: ContentField::Output,
+                previous_revision,
+                value: next,
+                fragment,
+                trim_start_bytes: 0,
+                output_dropped_bytes: Some(42),
+            },
+        });
+        let output = tools::output(&h.items["turn-1"][0]).unwrap();
+        if text.len() <= 64 * 1024 {
+            assert!(output.complete);
+            assert_eq!(output.preview, text);
+        } else {
+            assert_eq!(History::tool_pages(output), Some(5));
+            assert!(output.preview.len() <= 512);
+        }
+    }
+    let charged = h.bytes;
+    h.recount();
+    assert_eq!(
+        charged, h.bytes,
+        "discarded text must not consume the live budget"
+    );
+}
+
+#[test]
+fn output_snapshots_survive_appends_but_not_trim_or_replacement() {
+    use tools::Target;
+
+    let mut h = older_call();
+    let mut item = h.items["turn-1"][0].clone();
+    let mut text = "b".repeat(5 * 16 * 1024);
+    let mut field = value(&text, "start");
+    field.text_ref.id = "output".into();
+    item.work.as_mut().unwrap().output = field.clone();
+    h.apply(&EngineEvent {
+        sequence: 20,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(item.clone()),
+        },
+    });
+    let pending = h.tool_request(&item, Target::Field(field.clone())).unwrap();
+    let mut partial = None;
+    for sequence in 21..=25 {
+        let trim = u32::from(sequence == 25);
+        text.drain(..trim as usize);
+        text.push_str("bb");
+        let previous_revision = field.text_ref.revision;
+        field = value(&text, &sequence.to_string());
+        field.text_ref.id = "output".into();
+        h.apply(&EngineEvent {
+            sequence,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: item.id.clone(),
+                field: ContentField::Output,
+                previous_revision,
+                value: field.clone(),
+                fragment: "bb".into(),
+                trim_start_bytes: trim,
+                output_dropped_bytes: Some(42 + trim),
+            },
+        });
+        assert!(!h.current_tool(&pending));
+        assert_eq!(h.current_output_prefix(&pending), trim == 0);
+        if let Some(request) = &partial {
+            assert_eq!(h.current_output_prefix(request), trim == 0);
+        } else {
+            partial = h.tool_request(&h.items["turn-1"][0], Target::Field(field.clone()));
+            assert!(partial.is_some());
+        }
+    }
+    let item = h.items["turn-1"][0].clone();
+    let pending = h.tool_request(&item, Target::Field(field)).unwrap();
+    let mut replacement = item;
+    let output = &mut replacement.work.as_mut().unwrap().output;
+    output.text_ref.revision = "replacement".into();
+    output.byte_length = (text.len() + 1).to_string();
+    h.apply(&EngineEvent {
+        sequence: 26,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(replacement),
+        },
+    });
+    assert!(!h.current_output_prefix(&pending));
 }
 
 fn stream_item(history: &mut History, position: u32) {
@@ -688,8 +826,8 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
     assert!(h.install_text(&full).unwrap_err().contains("changed"));
     assert!(!h.items["turn-1"][0].text.complete);
 
-    // The conservative fragment charge crosses the hard cap, while the
-    // actual retained payload remains just below it.
+    // This row holds only a preview. Streaming text that is not retained
+    // must leave the other eight readable rows in place.
     h.apply_visible(
         &EngineEvent {
             sequence: 20,
@@ -700,6 +838,41 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
                 previous_revision: "current".into(),
                 value: value(&"a".repeat(144 * 1024), "next"),
                 fragment: "a".repeat(16 * 1024),
+                trim_start_bytes: 0,
+                output_dropped_bytes: None,
+            },
+        },
+        false,
+    );
+    assert_eq!(h.items["turn-1"].len(), 9);
+    assert_eq!(
+        h.items["turn-1"][0].text.byte_length,
+        (144 * 1024).to_string()
+    );
+    assert!(!h.has_newer);
+
+    // Now grow a fully retained message beyond the budget. Escaped control
+    // bytes take six bytes each when encoded, even though the text fits.
+    let activity = h.items.get_mut("turn-1").unwrap().last_mut().unwrap();
+    let mut next = activity.text.clone();
+    activity.text.preview.truncate(2 * 1024 * 1024 - 24 * 1024);
+    activity.text.byte_length = activity.text.preview.len().to_string();
+    next.preview.truncate(512);
+    next.complete = false;
+    next.byte_length = (2 * 1024 * 1024 - 4 * 1024).to_string();
+    next.text_ref.revision = "next".into();
+    let id = activity.id.clone();
+    h.recount();
+    h.apply_visible(
+        &EngineEvent {
+            sequence: 21,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: id,
+                field: ContentField::Text,
+                previous_revision: "current".into(),
+                value: next,
+                fragment: "\0".repeat(20 * 1024),
                 trim_start_bytes: 0,
                 output_dropped_bytes: None,
             },
