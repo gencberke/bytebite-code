@@ -397,6 +397,40 @@ const archiveToOffer = [
 ]
 
 export const journeys = {
+  'panel-button-keys': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      { op: 'focus_panel_tab_close' },
+      press('shift_space'),
+      panel('changes'),
+      press('space'),
+      panel('new'),
+      capture
+    ]
+  },
+  'extension-button-keys': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent },
+      click(140, 126),
+      wait({ extensions: true, extension_page: 'browse' }),
+      { op: 'focus_extension_ask' },
+      press('shift_space'),
+      wait({ extensions: true, tabs: 1 }),
+      press('space'),
+      wait({ extensions: false, editor: true, session: false, tabs: 2 }),
+      { op: 'check_draft', text: 'Find and set up an extension that can ', new_session: true },
+      { op: 'action', action: 'previous_tab' },
+      wait({ editor: true, session: true, tabs: 2, turns: 1 }),
+      { op: 'check_draft', text: unsent },
+      capture
+    ]
+  },
   'session-menu-keys': {
     reply: 'Completed',
     steps: [

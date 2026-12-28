@@ -39,7 +39,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  activity-idle|activity-archive|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+  activity-idle|activity-archive|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|extension-button-keys|session-menu-keys)
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply

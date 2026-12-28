@@ -1,9 +1,7 @@
 use super::operations::accepts_servers;
 use super::*;
 use bytebite_code_provider::extensions::endpoint;
-use gpui::{
-    Div, ElementId, FontWeight, Hsla, KeyDownEvent, Role, SharedString, Stateful, Svg, div, px, svg,
-};
+use gpui::{Div, ElementId, FontWeight, Hsla, Role, SharedString, Stateful, Svg, div, px, svg};
 use gpui_component::{
     IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -140,6 +138,9 @@ impl Extensions {
             self.control("ask", "Ask an agent", cx, move |_, _, cx| {
                 cx.emit(ExtensionsEvent::Ask(prompt.clone()))
             })
+            .when(cfg!(feature = "driver"), |button| {
+                button.key_context("DriverExtensionAsk")
+            })
             .h(px(32.))
             .px(px(12.))
             .rounded(px(8.))
@@ -170,8 +171,6 @@ impl Extensions {
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
         let p = self.palette;
-        let action = std::rc::Rc::new(action);
-        let pressed = action.clone();
         div()
             .id(id.into())
             .role(Role::Button)
@@ -186,15 +185,6 @@ impl Extensions {
                 if view.visible {
                     cx.stop_propagation();
                     action(view, window, cx);
-                }
-            }))
-            .on_key_down(cx.listener(move |view, event: &KeyDownEvent, window, cx| {
-                if view.visible
-                    && matches!(event.keystroke.key.as_str(), "enter" | "space")
-                    && !event.is_held
-                {
-                    cx.stop_propagation();
-                    pressed(view, window, cx);
                 }
             }))
     }

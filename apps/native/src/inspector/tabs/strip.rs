@@ -23,8 +23,6 @@ fn control(
     cx: &Context<Inspector>,
     handler: impl Fn(&mut Inspector, &mut Window, &mut Context<Inspector>) + 'static,
 ) -> Stateful<Div> {
-    let handler = std::rc::Rc::new(handler);
-    let pressed = handler.clone();
     div()
         .id(id)
         .role(Role::Button)
@@ -41,12 +39,6 @@ fn control(
         .on_click(cx.listener(move |this, _, w, cx| {
             cx.stop_propagation();
             handler(this, w, cx)
-        }))
-        .on_key_down(cx.listener(move |this, e: &KeyDownEvent, w, cx| {
-            if matches!(e.keystroke.key.as_str(), "enter" | "space") && !e.is_held {
-                cx.stop_propagation();
-                pressed(this, w, cx)
-            }
         }))
 }
 
@@ -95,7 +87,13 @@ impl Inspector {
         cx.notify();
     }
     fn tab_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        if !self.visible {
+        // The nested close button owns its keyboard click. The strip cursor
+        // can point at a different tab from the one that has button focus.
+        if !self.visible
+            || w.context_stack()
+                .iter()
+                .any(|c| c.contains("PanelTabClose"))
+        {
             return;
         }
         let at = self.tabs.cursor;
@@ -201,6 +199,7 @@ impl Inspector {
                                 }
                             },
                         )
+                        .key_context("PanelTabClose")
                         .size(px(20.))
                         .child(glyph("x", 14., if active { p.foreground } else { p.muted }))
                         .tooltip(|w, cx| Tooltip::new("Close tab").build(w, cx)),

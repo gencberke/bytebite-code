@@ -98,6 +98,8 @@ enum Step {
     AddProject,
     FocusTabActions,
     FocusSidebarToggle,
+    FocusExtensionAsk,
+    FocusPanelTabClose,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -189,6 +191,7 @@ enum Key {
     Right,
     Tab,
     Space,
+    ShiftSpace,
     Enter,
     MenuEnter,
     ChooseBranch,
@@ -1021,22 +1024,25 @@ impl Plan {
                     Ok(())
                 })??,
                 Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
-                Step::FocusTabActions | Step::FocusSidebarToggle => {
-                    cx.update(|window, cx| -> Result<()> {
-                        let context = if matches!(step, Step::FocusTabActions) {
-                            "DriverTabMenu"
-                        } else {
-                            "DriverSidebarToggle"
-                        };
-                        for _ in 0..128 {
-                            window.focus_next(cx);
-                            if window.context_stack().iter().any(|c| c.contains(context)) {
-                                return Ok(());
-                            }
+                Step::FocusTabActions
+                | Step::FocusSidebarToggle
+                | Step::FocusExtensionAsk
+                | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
+                    let context = match step {
+                        Step::FocusTabActions => "DriverTabMenu",
+                        Step::FocusSidebarToggle => "DriverSidebarToggle",
+                        Step::FocusExtensionAsk => "DriverExtensionAsk",
+                        Step::FocusPanelTabClose => "PanelTabClose",
+                        _ => unreachable!(),
+                    };
+                    for _ in 0..128 {
+                        window.focus_next(cx);
+                        if window.context_stack().iter().any(|c| c.contains(context)) {
+                            return Ok(());
                         }
-                        anyhow::bail!("{context} not in tab order")
-                    })??
-                }
+                    }
+                    anyhow::bail!("{context} not in tab order")
+                })??,
                 Step::RemoteHost => {
                     let (host, remote) = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| (d.host.clone(), d.remote.clone()))
@@ -1127,6 +1133,16 @@ impl Plan {
                         Key::Escape | Key::EscapeRepeat => "escape",
                         Key::Tab => "tab",
                         Key::Space => "space",
+                        Key::ShiftSpace => {
+                            ensure!(
+                                w.context_stack()
+                                    .iter()
+                                    .any(|c| c.contains("DriverExtensionAsk")
+                                        || c.contains("PanelTabClose")),
+                                "expected the focused panel or extensions button"
+                            );
+                            "shift-space"
+                        }
                     };
                     let keystroke = Keystroke::parse(name)?;
                     w.dispatch_keystroke(keystroke.clone(), cx);
