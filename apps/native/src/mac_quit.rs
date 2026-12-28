@@ -4,26 +4,44 @@ use crate::Desktop;
 use async_channel::Sender;
 use gpui::{App, Entity, Window};
 use objc2::{
-    ffi,
+    MainThreadMarker, ffi,
     runtime::{AnyClass, AnyObject, Sel},
     sel,
 };
 use objc2_app_kit::{NSApplication, NSApplicationTerminateReply as Reply};
-use std::sync::OnceLock;
+use std::{cell::Cell, sync::OnceLock};
 
 static REQUEST: OnceLock<Sender<()>> = OnceLock::new();
+thread_local! {
+    static PENDING: Cell<bool> = const { Cell::new(false) };
+}
 
 extern "C-unwind" fn should_terminate(_: &AnyObject, _: Sel, _: &NSApplication) -> Reply {
-    // Never call GPUI reentrantly from AppKit. A full channel means that a
-    // request is already waiting for the main loop. Only a final, approved
-    // shutdown closes the sender while the desktop is mounted.
+    // Cancelling here would also cancel logout even when no work is at risk.
+    // Coalesce requests until the desktop has actually made its decision.
     if let Some(request) = REQUEST.get()
         && !request.is_closed()
     {
-        let _ = request.try_send(());
-        return Reply::TerminateCancel;
+        if !PENDING.replace(true) && request.try_send(()).is_err() {
+            PENDING.set(false);
+            return Reply::TerminateCancel;
+        }
+        return Reply::TerminateLater;
     }
     Reply::TerminateNow
+}
+
+fn reply(allow: bool) -> bool {
+    if !PENDING.replace(false) {
+        return false;
+    }
+    // As in GPUI's own quit path, release the borrow of App before AppKit
+    // calls back into the application to close its windows.
+    dispatch2::DispatchQueue::main().exec_async(move || {
+        let mtm = MainThreadMarker::new().expect("AppKit reply on the main queue");
+        NSApplication::sharedApplication(mtm).replyToApplicationShouldTerminate(allow);
+    });
+    true
 }
 
 pub(super) fn install() -> anyhow::Result<()> {
@@ -59,6 +77,7 @@ pub(super) fn watch(desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App
         .spawn(cx, async move |cx| {
             while rx.recv().await.is_ok() {
                 let result = cx.update(|window, cx| {
+                    let desktop = desktop.upgrade()?;
                     desktop.update(cx, |this, cx| {
                         if !window.is_visible() {
                             cx.activate(true);
@@ -67,18 +86,32 @@ pub(super) fn watch(desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App
                         if !window.has_active_prompt() {
                             this.request_close(true, window, cx);
                         }
-                    })
+                    });
+                    if !desktop.read(cx).closing() {
+                        return None;
+                    }
+                    // Only watch while AppKit is waiting. A refusal can arrive
+                    // after a prompt or after the final panel save.
+                    let (cancel, cancelled) = async_channel::bounded(1);
+                    let watch = cx.observe(&desktop, move |desktop, cx| {
+                        if !desktop.read(cx).closing() {
+                            let _ = cancel.try_send(());
+                        }
+                    });
+                    Some((watch, cancelled))
                 });
-                if !matches!(result, Ok(Ok(()))) {
-                    break;
+                if let Ok(Some((_watch, cancelled))) = result {
+                    let _ = cancelled.recv().await;
                 }
+                reply(false);
             }
         })
         .detach();
 }
 
-pub(super) fn permit() {
+pub(super) fn permit() -> bool {
     if let Some(request) = REQUEST.get() {
         request.close();
     }
+    reply(true)
 }

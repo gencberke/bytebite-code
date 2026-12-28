@@ -33,7 +33,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn closing(&self) -> bool {
+    pub(crate) fn closing(&self) -> bool {
         self.close_phase != Phase::Open
     }
 

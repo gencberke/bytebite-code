@@ -123,7 +123,9 @@ const WINDOW_APP_ID: &str = if cfg!(target_os = "linux") {
 
 fn finish_quit(cx: &App) {
     #[cfg(target_os = "macos")]
-    mac_quit::permit();
+    if mac_quit::permit() {
+        return;
+    }
     cx.quit();
 }
 
