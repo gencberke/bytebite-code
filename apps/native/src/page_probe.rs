@@ -9,6 +9,11 @@ use preview::PageHost;
 
 #[cfg(any(windows, target_os = "macos"))]
 fn main() -> anyhow::Result<()> {
+    // The standalone Windows probe also owns deferred profile cleanup.
+    #[cfg(windows)]
+    let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+    #[cfg(windows)]
+    let _guard = runtime.enter();
     probe::run()
 }
 

@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -52,11 +52,14 @@ function peerScenario() {
 const program =
   journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
 const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : tmpdir()
-const root = await realpath(await mkdtemp(join(temp, 'byte-rust-')))
+// WebView2 may keep its profile locked beyond controller close. Give the
+// driver its own temporary parent so the check can never see another run.
+const scratch = windows ? await mkdtemp(join(temp, 'bb-')) : temp
+const root = await realpath(await mkdtemp(join(scratch, 'byte-rust-')))
 const path = (name) => join(root, name)
 console.log(root)
 const directory = path('bin')
-for (const sub of ['bin', 'trace', 'control', 'template']) await mkdir(path(sub), { mode: 0o700 })
+for (const sub of ['bin', 'trace', 'control', 'template', 'home']) await mkdir(path(sub), { mode: 0o700 })
 const binary = (part) => 'bytebite-code-' + part + (windows ? '.exe' : '')
 const host = join(directory, binary('native'))
 const peer = join(directory, binary('scripted-codex'))
@@ -85,14 +88,20 @@ const workspace = path('workspace')
 const steps = path('steps.json')
 const control = path('control')
 const trace = path('trace')
+const home = path('home')
 const env = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) => !/^(?:GIT_|BYTEBITE_CODE_|CODEX_|OPENAI_|ANTHROPIC_)/i.test(k))
+  Object.entries(process.env).filter(
+    ([k]) => !/^(?:GIT_|BYTEBITE_CODE_|CODEX_|OPENAI_|ANTHROPIC_|HOME$|USERPROFILE$|CFFIXED_USER_HOME$|XDG_)/i.test(k)
+  )
 )
+// Extension discovery also consults the user's home independently of CODEX_HOME.
 Object.assign(env, {
+  HOME: home,
+  ...(windows ? { USERPROFILE: home } : { CFFIXED_USER_HOME: home }),
   GIT_CONFIG_NOSYSTEM: '1',
   GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
-  TEMP: temp,
-  TMP: temp,
+  TEMP: scratch,
+  TMP: scratch,
   BYTEBITE_CODE_DATA_DIR: path('store'),
   BYTEBITE_CODE_WORKSPACE: workspace,
   BYTEBITE_CODE_CODEX_EXECUTABLE: peer,
@@ -241,6 +250,10 @@ try {
       events.every(({ state: { pages: p } }) => p.hosts <= 1 && p.children <= 1 && p.failed === 0),
       'overlapping or failed preview'
     )
+    if (windows) {
+      const profiles = (await readdir(scratch)).filter((entry) => entry.startsWith('bytebite-native-card-'))
+      assert.equal(profiles.length, 0, 'WebView2 profiles remained after exit')
+    }
   } else {
     assert.ok(
       events.every((e) => e.state.pages.hosts === 0 && e.state.pages.children === 0),

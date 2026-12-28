@@ -3,6 +3,7 @@
 //! The conversation calls hide() when a menu or another surface covers it.
 
 mod isolation;
+mod profile;
 mod protocol;
 
 use gpui::{AnyElement, AsyncWindowContext, Bounds, IntoElement, Pixels, Styled, canvas};
@@ -28,7 +29,8 @@ pub(crate) struct PageHost {
     child: Rc<Child>,
     _targets: ICoreWebView2DevToolsProtocolEventReceiver,
     _context: WebContext,
-    _profile: tempfile::TempDir,
+    // Drop last, after Wry closes the child and releases the context.
+    _profile: profile::Profile,
 }
 
 struct Child {
@@ -46,12 +48,8 @@ impl PageHost {
         let gate = Arc::new(Mutex::new(Gate::new(failure)));
         let documents = gate.clone();
         let navigation = gate.clone();
-        // Never point a test or a second card at the installed browser profile.
-        let profile = tempfile::Builder::new()
-            .prefix("bytebite-native-card-")
-            .tempdir()
-            .map_err(|_| UNAVAILABLE)?;
-        let mut context = WebContext::new(Some(profile.path().to_owned()));
+        let (mut profile, directory) = profile::Profile::create().map_err(|_| UNAVAILABLE)?;
+        let mut context = WebContext::new(Some(directory));
         // WebView2 initialization pumps Windows messages. A GPUI update or
         // draw must not hold App borrowed when those messages are dispatched.
         let raw = cx
@@ -94,6 +92,7 @@ impl PageHost {
             })
             .build_as_child(&parent)
             .map_err(|_| UNAVAILABLE)?;
+        profile.observe(&view);
         let view = Rc::new(view);
         let targets = isolation::install(&view, gate.clone()).map_err(|_| UNAVAILABLE)?;
         Ok(Self {
