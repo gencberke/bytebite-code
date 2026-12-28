@@ -2,7 +2,7 @@
 //! model and provider instance confirmed by the engine.
 use super::*;
 use bytebite_code_contracts::ModelInfo;
-use gpui_component::input::{Escape, Input, InputState, MoveDown, MoveUp};
+use gpui_component::input::{Input, InputState, MoveDown, MoveUp};
 
 mod effort;
 mod providers;
@@ -337,19 +337,7 @@ impl Desktop {
             .capture_action(
                 cx.listener(move |this, _: &MoveDown, _, cx| this.move_model(count, false, cx)),
             )
-            .capture_action(cx.listener(|this, _: &Escape, w, cx| {
-                if this
-                    .model_picker
-                    .as_ref()
-                    .is_some_and(|picker| picker.search.read(cx).is_composing())
-                {
-                    return;
-                }
-                if this.dismiss(cx) {
-                    this.focus_editor(w, cx);
-                }
-                cx.stop_propagation();
-            }))
+            .capture_action(cx.listener(Self::dismiss_picker))
             .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
             .child(mark("search", 16., p.muted))
             .child(

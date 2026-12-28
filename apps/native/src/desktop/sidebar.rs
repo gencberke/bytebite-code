@@ -1,3 +1,4 @@
+mod archive_undo;
 mod computers;
 mod filters;
 mod indicator;
@@ -8,6 +9,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) undo: archive_undo::Undo,
     computers: computers::Computers,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
@@ -412,7 +414,7 @@ impl Desktop {
         self.save_setting(SIDEBAR, setting, cx);
     }
 
-    fn sidebar_row(&self, index: usize, cx: &Cx) -> AnyElement {
+    fn sidebar_row(&self, index: usize, touch: bool, cx: &Cx) -> AnyElement {
         let p = sidebar_palette(self.palette);
         match self.sidebar_rows.get(index) {
             Some(Row::Heading {
@@ -586,7 +588,7 @@ impl Desktop {
                 column()
                     .w_full()
                     .pb(px(2.))
-                    .child(self.sidebar_session(s, owner, *background, layout, p, cx))
+                    .child(self.sidebar_session(s, owner, *background, layout, touch, cx))
                     .into_any_element()
             }
             Some(Row::Page {
@@ -647,9 +649,10 @@ impl Desktop {
         owner: Option<&crate::peer::ActivityComputer>,
         background: bool,
         layout: &str,
-        p: Palette,
+        touch: bool,
         cx: &Cx,
     ) -> Div {
+        let p = sidebar_palette(self.palette);
         let selected = owner.is_none()
             && !self.library
             && self.tabs.get(&self.active).and_then(|t| t.session.as_ref()) == Some(&s.id);
@@ -701,7 +704,10 @@ impl Desktop {
             .w_full()
             .gap(px(8.))
             .child(caption(name, p).text_color(secondary).flex_1().truncate());
-        // The first line's trailing marks give way to the menu on hover.
+        // Only the local menu has a command route here. A peer owns its own Session IDs.
+        let quick_archive = self.activity && owner.is_none() && !self.editing_session();
+        let show_actions = menu_open || touch;
+        let action_width = if quick_archive { 48. } else { 24. };
         let mut end = row().flex_shrink_0().justify_end().gap(px(6.));
         if details_first || (self.activity && compact && status.is_none()) {
             end = end.child(age);
@@ -711,12 +717,14 @@ impl Desktop {
         if let Some(indicator) = status {
             end = end.child(indicator.render());
         }
-        if owner.is_none() {
-            end = end
-                .when(self.activity, |d| d.min_w(px(24.)))
-                .opacity(if menu_open { 0. } else { 1. })
-                .group_hover("session-row", |s| s.opacity(0.));
-        }
+        let end = if owner.is_none() {
+            end.id(format!("session-marks-{}", s.id))
+                .when(show_actions, |d| d.min_w(px(action_width)).opacity(0.))
+                .group_hover("session-row", |d| d.min_w(px(action_width)).opacity(0.))
+                .into_any_element()
+        } else {
+            end.into_any_element()
+        };
         if details_first {
             details = details.child(end);
         } else if self.activity || status.is_some() {
@@ -804,6 +812,52 @@ impl Desktop {
                 .hover(move |d| d.bg(p.hover))
                 .child(control);
         }
+        let position = |button: Stateful<Div>, right: f32| {
+            button
+                .size(px(24.))
+                .absolute()
+                .right(px(right))
+                .top(px(menu_top))
+                .opacity(if show_actions { 1. } else { 0. })
+                .group_hover("session-row", |style| style.opacity(1.))
+                .focus_visible(|style| {
+                    style
+                        .opacity(1.)
+                        .bg(p.sidebar)
+                        .border_1()
+                        .border_color(p.accent)
+                })
+        };
+        let archive = quick_archive.then(|| {
+            let target = s.id.clone();
+            let title = s.title.clone();
+            let epoch = self.model.snapshot.epoch.clone();
+            let button = icon(
+                format!("session-archive-{target}"),
+                format!("Archive {title}"),
+                "archive",
+                p,
+                cx,
+                move |this, w, cx| {
+                    // A first tap must not activate an action that was hidden at rest.
+                    if (w.last_input_was_touch() && !touch)
+                        || !this.activity
+                        || this.closing()
+                        || this.popover.is_some()
+                        || this.model.snapshot.epoch != epoch
+                        || !this
+                            .model
+                            .session(&target)
+                            .is_some_and(|row| row.archive.is_none() && row.title == title)
+                    {
+                        return;
+                    }
+                    this.toggle(Popover::Session(target.clone()), w, cx);
+                    this.request_session_archive(&target, w, cx);
+                },
+            );
+            position(button, 32.)
+        });
         let target = s.id.clone();
         let menu = icon(
             format!("session-menu-{target}"),
@@ -812,20 +866,7 @@ impl Desktop {
             p,
             cx,
             move |this, w, cx| this.toggle(Popover::Session(target.clone()), w, cx),
-        )
-        .size(px(24.))
-        .absolute()
-        .right(px(8.))
-        .top(px(menu_top))
-        .opacity(if menu_open { 1. } else { 0. })
-        .group_hover("session-row", |style| style.opacity(1.))
-        .focus_visible(|style| {
-            style
-                .opacity(1.)
-                .bg(p.sidebar)
-                .border_1()
-                .border_color(p.accent)
-        });
+        );
         let target = s.id.clone();
         row()
             .group("session-row")
@@ -842,7 +883,8 @@ impl Desktop {
                 }),
             )
             .child(control)
-            .child(menu)
+            .children(archive)
+            .child(position(menu, 8.))
     }
 
     pub(super) fn sidebar_view(&self, _window: &mut Window, cx: &mut Cx) -> Div {
@@ -938,6 +980,20 @@ impl Desktop {
                         }
                     },
                 )
+                .when(activity && self.activity, |tab| {
+                    tab.on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(|this, _, w, cx| {
+                            cx.stop_propagation();
+                            if this.activity && this.popover.is_none() {
+                                this.toggle(Popover::Activity, w, cx);
+                                if this.popover == Some(Popover::Activity) {
+                                    this.menu_trigger = Some("activity-options".into());
+                                }
+                            }
+                        }),
+                    )
+                })
                 .group("sidebar-tab")
                 .h(px(24.))
                 .text_size(px((p.ui_size - 2.).max(10.)))
@@ -993,8 +1049,9 @@ impl Desktop {
             )
         };
         let weak = cx.weak_entity();
-        let sessions = list(self.sidebar_list.clone(), move |index, _, cx| {
-            weak.update(cx, |this, cx| this.sidebar_row(index, cx))
+        let sessions = list(self.sidebar_list.clone(), move |index, window, cx| {
+            let touch = window.last_input_was_touch();
+            weak.update(cx, |this, cx| this.sidebar_row(index, touch, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         })
         .min_h_0()
@@ -1097,10 +1154,12 @@ impl Desktop {
                 gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
             }),
         );
+        let undo = self.archive_undo_row(p, cx);
         let archive = column()
             .mx(px(8.))
             .my(px(12.))
-            .h(px(36.))
+            .gap(px(4.))
+            .h(px(if undo.is_some() { 64. } else { 36. }))
             .rounded(px(8.))
             .bg(p.foreground.opacity(if p.dark { 0.065 } else { 0.08 }))
             .flex_shrink_0()
@@ -1129,7 +1188,8 @@ impl Desktop {
                     16.,
                     p.muted,
                 )),
-            );
+            )
+            .children(undo);
         column()
             .w(px(self.sidebar_width))
             .h_full()

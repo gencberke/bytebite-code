@@ -443,7 +443,10 @@ impl Desktop {
         if self.queue_receipt(token, &result, window, cx) {
             return;
         }
-        if self.session_action_receipt(token, &result, cx) {
+        if self.sidebar_state.undo.receipt(token, &result) {
+            self.settle_archive_undo(window, cx);
+        }
+        if self.session_action_receipt(token, &result, window, cx) {
             return;
         }
         self.responses.receipt(token, &result);

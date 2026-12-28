@@ -44,6 +44,10 @@ impl Desktop {
                 return;
             };
             if event.keystroke.key == "escape" {
+                if window.has_active_prompt() || window.has_active_dialog(cx) {
+                    desktop.update(cx, Self::disarm_stop);
+                    return;
+                }
                 desktop.update(cx, |this, cx| {
                     // GPUI's input Escape action clears marked text and
                     // propagates. Sample it before dispatch, while it exists.
@@ -1046,6 +1050,23 @@ impl Desktop {
         }
     }
 
+    pub(super) fn dismiss_picker(
+        &mut self,
+        _: &gpui_component::input::Escape,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        // The input clears marked text on the first press. Its key repeats
+        // must not dismiss the picker after the marked text is gone.
+        if matches!(self.escape_press, EscapePress::Preedit) || composing(window, cx) {
+            return;
+        }
+        if !matches!(self.escape_press, EscapePress::Repeated) && self.dismiss(cx) {
+            self.focus_editor(window, cx);
+        }
+        cx.stop_propagation();
+    }
+
     fn capture(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Cx) {
         let key = event.keystroke.key.as_str();
         // Replayed downs can lack the repeat flag. Ignore them for Stop but
@@ -1171,6 +1192,7 @@ impl Desktop {
         self.external.is_none()
             && !self.onboarding()
             && !self.attachment_open()
+            && (self.search.is_none() || self.visible_find(cx))
             && self.peer.is_none()
             && (!self.settings || self.preferences.read(cx).can_close())
     }
@@ -1236,7 +1258,9 @@ impl Desktop {
             return;
         }
         if self.popover.is_some() {
-            self.dismiss(cx);
+            if self.dismiss(cx) {
+                self.focus_editor(window, cx);
+            }
             return;
         }
         if self.search.is_some() {
@@ -1322,8 +1346,11 @@ impl Render for Desktop {
                     s.begin_file_drag(e, w, cx)
                 }),
             )
-            .on_action(frame_action(cx, |s, _: &Quit, w, cx| {
-                s.request_close(true, w, cx)
+            .on_action(cx.listener(|s, _: &Quit, w, cx| {
+                s.disarm_stop(cx);
+                if !w.has_active_prompt() {
+                    s.request_close(true, w, cx);
+                }
             }))
             .on_action(frame_action(cx, |s, _: &NewSession, w, cx| {
                 if s.can_select_tab(cx) {

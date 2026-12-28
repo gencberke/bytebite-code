@@ -369,7 +369,6 @@ impl Desktop {
         }
         let generation = tab.generation;
         let copy = matches!(action, Action::Copy(..));
-        let intent = copy.then(|| crate::clipboard::CopyIntent::begin(cx));
         let snapshot = !matches!(action, Action::Install);
         let revision = match &action {
             Action::Page(value, ..) => Some(value.text_ref.revision.clone()),
@@ -377,14 +376,20 @@ impl Desktop {
         };
         let Some(history) = tab.history.as_ref().filter(|h| {
             tab.opening.is_none()
+                && (!copy || h.control.epoch == self.model.snapshot.epoch)
                 && (h.current_tool(&request) || (snapshot && h.current_output_prefix(&request)))
         }) else {
             if copy {
+                // Even a rejected Copy supersedes an earlier pending request.
+                crate::clipboard::cancel(cx);
                 state.update(cx, |s, _| s.error = Some(COPY_CHANGED.into()));
                 cx.notify();
             }
             return;
         };
+        let intent = copy.then(|| {
+            crate::clipboard::CopyIntent::begin_mounted(state, cx, Desktop::copy_cancelled)
+        });
         let epoch = history.control.epoch.clone();
         let session = history.control.session_id.clone();
         let lease = Arc::downgrade(&state.read(cx).lease);
@@ -438,6 +443,9 @@ impl Desktop {
                 };
                 // Release the slot even when the tab is reopening or the
                 // requested field disappeared while the worker was running.
+                if let Some(intent) = &intent {
+                    intent.read_finished(cx);
+                }
                 state.update(cx, |s, _| s.job = None);
                 cx.notify();
                 let Some(history) = this
@@ -446,7 +454,9 @@ impl Desktop {
                     .filter(|t| t.generation == generation && t.opening.is_none())
                     .and_then(|t| t.history.as_mut())
                     .filter(|h| {
-                        h.current_tool(&request) || (snapshot && h.current_output_prefix(&request))
+                        (!copy || h.control.epoch == this.model.snapshot.epoch)
+                            && (h.current_tool(&request)
+                                || (snapshot && h.current_output_prefix(&request)))
                     })
                 else {
                     if copy {

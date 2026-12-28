@@ -41,6 +41,7 @@ const copyReply = (parts) => {
   return [wait({ copy_sha256: null }), hitOutput('reply_copy'), wait({ copy_sha256: hash.digest('hex') })]
 }
 const hitArchive = (control) => ({ op: 'click_archive', control })
+const sidebar = (control) => ({ op: 'sidebar', control })
 const archivedCommand = 'sh scripts/read-fixture.sh --write'
 const question = 'Acceptance flow'
 // A normal send settlement would consume this shared prefix.
@@ -359,7 +360,119 @@ const idleActivity = {
   turns: 1
 }
 
+const listedReply = {
+  visible: true,
+  sidebar: true,
+  activity: true,
+  activity_current: true,
+  sessions: 1,
+  session: true,
+  history: true,
+  status: 'completed',
+  turns: 1,
+  final_reply_bytes: '9',
+  archive_tab: false,
+  archive_history: false,
+  sending: false,
+  menu: null
+}
+
+const undoOffered = {
+  visible: true,
+  sidebar: true,
+  activity: true,
+  sessions: 0,
+  session: false,
+  menu: null,
+  archive_pending: false,
+  archive_undo: true
+}
+const undoSettled = { archive_pending: false, archive_undo: false, fault: false }
+const archiveToOffer = [
+  sidebar('hover'),
+  sidebar('session_menu'),
+  wait({ menu: 'session' }),
+  hitArchive('archive'),
+  wait(undoOffered)
+]
+
 export const journeys = {
+  'archive-undo': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ visible: true, sidebar: true, activity: false, menu: null }),
+      sidebar('activity'),
+      wait({ ...listedReply, ...undoSettled }),
+      capture,
+      // Find is non-modal. Undo still owns the previously selected Session.
+      { op: 'action', action: 'find' },
+      wait({ search: true, search_field: true }),
+      ...archiveToOffer,
+      capture,
+      // With no new choice, Undo should reopen the original conversation.
+      sidebar('undo'),
+      wait({ ...listedReply, ...undoSettled, tabs: 2 }),
+      capture,
+      // Prepare the other tab before archiving again. Typing after the
+      // archive would mask a missed New Session action on the fallback tab.
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, editor: true, tabs: 2, draft_bytes: 0 }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent, new_session: true },
+      { op: 'action', action: 'next_tab' },
+      wait({ ...listedReply, tabs: 2 }),
+      ...archiveToOffer,
+      { op: 'action', action: 'new_session' },
+      wait({ ...undoOffered, editor: true, tabs: 1, draft_bytes: unsent.length }),
+      capture,
+      sidebar('undo'),
+      // A Session event can arrive before the restore receipt. Check the
+      // selected draft only once both have been processed.
+      wait({ ...undoSettled, visible: true, sessions: 1, session: false, tabs: 1, draft_bytes: unsent.length }),
+      { op: 'check_draft', text: unsent, new_session: true },
+      capture,
+      sidebar('open'),
+      wait({ ...listedReply, ...undoSettled }),
+      ...copyReply(['Completed']),
+      capture
+    ]
+  },
+  'activity-archive': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ visible: true, sidebar: true, activity: false, menu: null }),
+      sidebar('activity'),
+      wait(listedReply),
+      // Right-click the active tab and locate a painted filter in its settings.
+      sidebar('settings'),
+      wait({ ...listedReply, menu: 'activity' }),
+      sidebar('status'),
+      capture,
+      press('escape'),
+      wait(listedReply),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, sessions: 1, editor: true }),
+      // Give hover a frame to reveal the local row's direct archive button.
+      sidebar('hover'),
+      capture,
+      sidebar('quick_archive'),
+      wait({ visible: true, sessions: 0, session: false, editor: true, activity_current: false, menu: null }),
+      sidebar('archived'),
+      wait({ visible: true, menu: 'archive', archived_rows: 1, sessions: 0 }),
+      sidebar('restore'),
+      wait({ visible: true, menu: null, sessions: 1, activity: true }),
+      sidebar('open'),
+      wait(listedReply),
+      ...copyReply(['Completed']),
+      hitArchive('composer'),
+      wait({ editor: true }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent },
+      capture
+    ]
+  },
   'activity-idle': {
     reply: 'Completed',
     steps: [
@@ -750,6 +863,10 @@ export const journeys = {
       // Model search handles Escape as an action before the editor receives repeats.
       click(999, 813),
       wait({ menu: 'model' }),
+      press('preedit'),
+      wait({ menu: 'model', composing: true }),
+      press('escape_repeat'),
+      wait({ menu: 'model', composing: false, stop_armed: false }),
       press('escape_repeat'),
       wait({ menu: null, editor: true, stop_armed: false }),
       press('escape'),
@@ -851,7 +968,13 @@ export const journeys = {
       wait({ search: true, search_field: true }),
       // Close the active Session from its tab, bypassing the Find shortcut.
       click(498, 18),
-      wait({ session: false, tabs: 1, search: false, editor: true })
+      wait({ session: false, tabs: 1, search: false, editor: true }),
+      { op: 'action', action: 'search' },
+      wait({ search: true, search_field: true }),
+      { op: 'action', action: 'keyboard_shortcuts' },
+      wait({ search: true, search_field: true, menu: null }),
+      press('escape'),
+      wait({ search: false, menu: null, editor: true })
     ]
   },
   'offline-stop': { steps: disconnectedStop(true) },
@@ -1054,6 +1177,10 @@ export const journeys = {
       wait({ search: true, menu: 'detail', details_ready: true }),
       click(370, 415),
       wait({ search: true, menu: null }),
+      click(999, 813),
+      wait({ search: true, menu: 'model', search_field: false }),
+      press('escape_repeat'),
+      wait({ search: true, menu: null, search_field: true }),
       { op: 'action', action: 'find' },
       wait({ search: true, search_field: true }),
       press('escape'),
@@ -1076,11 +1203,23 @@ export const journeys = {
       { op: 'mark', name: 'continue' },
       wait({ sessions: 1, status: 'completed', history: true, turns: 1, archive_tab: false, draft_bytes: 0 }),
       capture,
+      hitArchive('composer'),
+      wait({ editor: true }),
+      { op: 'text', text: question },
+      { op: 'check_draft', text: question },
       // Same tab menu and Settings navigation as screens.mjs at 1280 × 850.
       click(475, 18),
       wait({ menu: 'session' }),
+      // Commit while the subscription is down so only the snapshot can close the tab.
+      { op: 'hold_ordinary' },
       hitArchive('archive'),
-      wait({ sessions: 0, session: false, menu: null }),
+      wait({ archive_pending: true }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, session: true }),
+      { op: 'release_dispatch' },
+      wait({ online: true, sessions: 0, session: false, menu: null, editor: true, draft_bytes: 0 }),
+      // Verify the replacement editor after it mounts, before directing actions to it.
+      { op: 'check_draft', text: '', new_session: true },
       { op: 'action', action: 'settings' },
       wait({ settings_page: 'General' }),
       click(384, 414),
@@ -1096,8 +1235,12 @@ export const journeys = {
         archive_history: true,
         editor: false,
         question: null,
-        draft_bytes: 0
+        draft_bytes: question.length
       }),
+      // An explicit Open from the archive survives the same reconnect.
+      { op: 'subscription_gaps' },
+      wait({ online: false, archive_tab: true }),
+      wait({ online: true, archive_tab: true, archive_history: true, history: true }),
       { op: 'check_no_composer' },
       capture,
       hitArchive('activity'),
@@ -1123,7 +1266,9 @@ export const journeys = {
       }),
       hitArchive('composer'),
       wait({ editor: true }),
-      { op: 'text', text: unsent },
+      { op: 'check_draft', text: question },
+      press('end'),
+      { op: 'text', text: unsent.slice(question.length) },
       { op: 'check_draft', text: unsent },
       capture
     ]
@@ -1201,6 +1346,8 @@ export const journeys = {
 // The UI and the provider have separate identifiers. Hold each pair stable
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
+  ['activity-archive', 3],
+  ['archive-undo', 6],
   ['large-output', 6],
   ['question-receipt', 3],
   ['archive-session', 6],
@@ -1216,6 +1363,7 @@ function checkSingleTurn(name, trace, events, params, threadId) {
   const { session_id: session, turn_id: turn } = frames[0]
   assert.ok(typeof session === 'string' && session.trim() && typeof turn === 'string' && turn.trim())
   for (const frame of frames) {
+    if ((name === 'archive-undo' || name === 'activity-archive') && !frame.session) continue
     assert.equal(frame.session_id, session, 'capture changed session')
     assert.equal(frame.turn_id, turn, 'capture changed turn')
   }
@@ -1340,6 +1488,74 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
     const single = singleTurnCaptures.has(name) ? checkSingleTurn(name, trace, events, params, ids[0]) : null
+    if (name === 'activity-archive' || name === 'archive-undo') {
+      assert.equal(starts[0].input.length, 1)
+      const replies = trace
+        .filter((e) => e.direction === 'in' && e.message.method === 'item/completed')
+        .map((e) => e.message.params)
+        .filter((p) => p.item.type === 'agentMessage')
+      assert.equal(replies.length, 1)
+      assert.equal(replies[0].threadId, ids[0])
+      assert.equal(replies[0].turnId, single.providerTurn)
+      assert.equal(replies[0].item.text, journeys[name].reply)
+    }
+    if (name === 'archive-undo') {
+      const [original, firstOffer, reopened, secondOffer, kept, restored] = single.frames
+      assert.deepEqual(
+        events.filter((e) => e.op === 'sidebar').map((e) => e.state.sidebar_action),
+        ['activity', 'hover', 'session_menu', 'undo', 'hover', 'session_menu', 'undo', 'open']
+      )
+      assert.equal(events.filter((e) => e.op === 'click_archive').length, 2)
+      for (const frame of [original, reopened, restored]) {
+        for (const [key, value] of Object.entries({ ...listedReply, ...undoSettled })) {
+          assert.equal(frame[key], value, key)
+        }
+      }
+      for (const offer of [firstOffer, secondOffer]) {
+        for (const [key, value] of Object.entries(undoOffered)) assert.equal(offer[key], value, key)
+        assert.equal(offer.archive_undo_id, original.session_id, 'Undo offered for another session')
+      }
+      for (const frame of [firstOffer, secondOffer, kept]) {
+        assert.equal(frame.session_id, null)
+        assert.equal(frame.turn_id, null)
+      }
+      assert.equal(secondOffer.draft_bytes, unsent.length)
+      assert.equal(kept.active, secondOffer.active, 'Undo took over the selected draft')
+      assert.equal(kept.session, false)
+      assert.equal(kept.sessions, 1)
+      assert.equal(kept.draft_bytes, unsent.length)
+      assert.equal(kept.archive_pending, false)
+      assert.equal(kept.archive_undo, false)
+      assert.equal(restored.copy_sha256, createHash('sha256').update(journeys[name].reply).digest('hex'))
+    }
+    if (name === 'activity-archive') {
+      const { frames } = single
+      const [settings, hovered, restored] = frames
+      assert.deepEqual(
+        events.filter((e) => e.op === 'sidebar').map((e) => e.state.sidebar_action),
+        ['activity', 'settings', 'status', 'hover', 'quick_archive', 'archived', 'restore', 'open']
+      )
+      const archived = events.find((e) => e.op === 'wait' && e.state.menu === 'archive')?.state
+      assert.equal(archived?.archived_id, settings.session_id, 'wrong session in Archived')
+      assert.equal(archived.archived_rows, 1)
+      assert.equal(archived.sessions, 0)
+      for (const frame of [settings, restored]) {
+        for (const [key, value] of Object.entries(listedReply)) {
+          assert.equal(frame[key], frame === settings && key === 'menu' ? 'activity' : value, key)
+        }
+      }
+      assert.equal(hovered.session_id, null)
+      assert.equal(hovered.turn_id, null)
+      assert.equal(hovered.session, false)
+      assert.equal(hovered.sessions, 1)
+      assert.equal(hovered.menu, null)
+      assert.equal(hovered.activity, true)
+      assert.equal(hovered.editor, true)
+      assert.equal(hovered.draft_bytes, 0)
+      assert.equal(restored.copy_sha256, createHash('sha256').update(journeys[name].reply).digest('hex'))
+      assert.equal(restored.draft_bytes, unsent.length)
+      assert.equal(restored.editor, true)
+    }
     if (name === 'stream-reply' || name === 'delta-reply') {
       const incoming = (method) =>
         trace.filter((e) => e.direction === 'in' && e.message.method === method).map((e) => e.message.params)
@@ -1591,7 +1807,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           assert.equal(frame.archive_history, frame.archive_tab)
           if (frame.archive_tab) {
             assert.equal(frame.editor, false)
-            assert.equal(frame.draft_bytes, 0)
+            assert.equal(frame.draft_bytes, question.length)
             assert.equal(frame.sending, false)
           }
         }

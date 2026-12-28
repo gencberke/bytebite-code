@@ -22,6 +22,8 @@ pub(super) enum TabDrag {
 // place until the engine accepts the request, even when tabs change quickly.
 #[derive(Default)]
 pub(super) struct Navigation {
+    // An archive undo may return focus only while the user stays put.
+    pub(super) revision: u64,
     // Only defer an actual change. Re-selecting on every subscription
     // would mark a deliberately unread session as read.
     deferred_selection: bool,
@@ -38,7 +40,41 @@ struct Traversal {
     superseded: bool,
 }
 
+impl Tab {
+    pub(super) fn ordinary_session(&self) -> Option<&str> {
+        self.session.as_deref().filter(|_| self.archive.is_none())
+    }
+}
+
+impl Navigation {
+    pub(super) fn cancel_unavailable(&mut self, active: Option<&str>, gone: impl Fn(&str) -> bool) {
+        // Ordinary selection follows the visible editor, even when it is
+        // waiting for dispatch capacity. A guarded close may leave it open.
+        if active.is_some_and(&gone) {
+            self.pending = None;
+            self.deferred_selection = false;
+        } else if let Some((_, Some(traversal))) = &self.pending
+            && self
+                .places
+                .get(traversal.index)
+                .and_then(Option::as_deref)
+                .is_some_and(gone)
+        {
+            // Back/Forward can point to a closed tab. Ignore its late receipt
+            // even if the Session is restored, then reconcile the visible tab.
+            self.pending = None;
+            self.deferred_selection = true;
+        }
+    }
+}
+
 impl Desktop {
+    pub(super) fn cancel_selection_for(&mut self, session: &str) {
+        let active = self.tabs.get(&self.active).and_then(Tab::ordinary_session);
+        self.navigation
+            .cancel_unavailable(active, |id| id == session);
+    }
+
     pub(super) fn visible_tabs(&self) -> impl Iterator<Item = TabId> {
         self.layout.panes.iter().map(|p| p.current)
     }
@@ -221,6 +257,13 @@ impl Desktop {
     }
 
     pub(super) fn focus_editor(&self, window: &mut Window, cx: &mut Cx) {
+        if self.popover.is_none()
+            && self.visible_find(cx)
+            && let Some(search) = &self.search
+        {
+            search.update(cx, |view, cx| view.focus(window, cx));
+            return;
+        }
         if self.covered() || self.pages.is_expanded() {
             return;
         }
@@ -367,6 +410,11 @@ impl Desktop {
         self.settings = false;
         self.library = false;
         self.search = None;
+        // New session (including a project shortcut) may reuse the active
+        // draft. That is still an explicit choice after archiving a Session.
+        if self.active == key {
+            self.navigation.revision += 1;
+        }
         self.activate_place(key, destination, window, cx);
         self.focus_editor(window, cx);
     }
@@ -404,6 +452,7 @@ impl Desktop {
             }
             self.clear_selection_bar(self.active, cx);
             self.branches.navigated();
+            self.navigation.revision += 1;
             let returning = self.active != 0;
             self.active = key;
             self.reveal_sidebar_selection();
@@ -431,6 +480,7 @@ impl Desktop {
     // A fresh launch selects the session, a replayed receipt does not.
     // A newer Back or Forward is already in the FIFO and takes precedence.
     pub(super) fn session_started(&mut self, cx: &mut Cx) {
+        self.navigation.revision += 1;
         let nav = &mut self.navigation;
         if let Some((_, Some(traversal))) = &nav.pending {
             // The draft in this tab became a Session while Back was in flight.
@@ -454,10 +504,11 @@ impl Desktop {
     // Typing after clicking Back must not move later keystrokes to a
     // different editor. Reconcile only once, when the old selection settles.
     pub(super) fn edit_in_place(&mut self, key: TabId) {
-        if self.active_conversation(key)
-            && let Some((_, Some(traversal))) = &mut self.navigation.pending
-        {
-            traversal.superseded = true;
+        if self.active_conversation(key) {
+            self.navigation.revision += 1;
+            if let Some((_, Some(traversal))) = &mut self.navigation.pending {
+                traversal.superseded = true;
+            }
         }
     }
 
@@ -640,6 +691,7 @@ impl Desktop {
             return;
         };
         if self.can_select_tab(cx) && self.dismiss(cx) {
+            self.navigation.revision += 1;
             self.request_selection(self.navigation.places[index].clone(), Some(index), cx);
         }
     }

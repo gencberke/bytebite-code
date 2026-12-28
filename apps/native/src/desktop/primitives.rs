@@ -33,8 +33,16 @@ pub(super) fn action(
 ) -> Stateful<Div> {
     let handler = std::rc::Rc::new(handler);
     let pressed = handler.clone();
+    let name: SharedString = name.into();
+    #[cfg(feature = "driver")]
+    let target = acceptance::sidebar_target(&name, cx);
     row()
-        .id(name.into())
+        .id(name)
+        .map(|button| {
+            #[cfg(feature = "driver")]
+            let button = button.children(target);
+            button
+        })
         .role(Role::Button)
         .aria_label(label.into())
         .tab_index(0)

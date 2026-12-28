@@ -83,6 +83,9 @@ impl Desktop {
     }
 
     pub(super) fn toggle(&mut self, which: Popover, window: &mut Window, cx: &mut Cx) {
+        if self.search.is_some() && !self.visible_find(cx) {
+            return;
+        }
         let closing = self.popover.as_ref() == Some(&which);
         if !self.dismiss(cx) {
             return;

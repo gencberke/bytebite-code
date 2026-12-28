@@ -109,6 +109,9 @@ enum Step {
     ClickArchive {
         control: ArchiveControl,
     },
+    Sidebar {
+        control: SidebarControl,
+    },
     CheckNoComposer,
     CheckMessageCollapsed,
     CheckDiffCollapsed,
@@ -177,6 +180,7 @@ enum Action {
     Split,
     Settings,
     Search,
+    KeyboardShortcuts,
     Find,
     TogglePanel,
     ToggleSidebar,
@@ -433,6 +437,7 @@ impl Plan {
                             control,
                             window: window.window_handle(),
                             key,
+                            sidebar_id: None,
                             center: None,
                         })
                     })?;
@@ -594,6 +599,7 @@ impl Plan {
                 | Step::ClickRemoveQueued
                 | Step::ClickQuestion { .. }
                 | Step::ClickArchive { .. }
+                | Step::Sidebar { .. }
                 | Step::ClickOutput { .. }
                 | Step::ClickRetry
                 | Step::ClickExport
@@ -616,6 +622,7 @@ impl Plan {
                             Step::ClickRemoveQueued => Control::RemoveQueued,
                             Step::ClickQuestion { control } => Control::Question(*control),
                             Step::ClickArchive { control } => Control::Archive(*control),
+                            Step::Sidebar { control } => Control::Sidebar(*control),
                             Step::ClickOutput { control } => Control::Output(*control),
                             Step::ClickRetry => Control::Retry,
                             Step::ClickExport => Control::ExportCommand,
@@ -623,12 +630,15 @@ impl Plan {
                             Step::ClickWorkspace => Control::Workspace,
                             _ => unreachable!(),
                         };
-                        let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
+                        let (key, sidebar_id) = cx.update(|_, cx| {
+                            desktop.read_with(cx, |d, cx| (d.active, control.sidebar_id(d, cx)))
+                        })??;
                         cx.update(|window, cx| {
                             cx.set_global(ControlTarget {
                                 control,
                                 window: window.window_handle(),
                                 key,
+                                sidebar_id,
                                 center: None,
                             })
                         })?;
@@ -648,16 +658,23 @@ impl Plan {
                             ensure!(Instant::now() < deadline, "{control:?} was not painted");
                         }
                         cx.update(|_, cx| -> Result<Point<Pixels>> {
-                            let point = cx
-                                .remove_global::<ControlTarget>()
+                            let target = cx.remove_global::<ControlTarget>();
+                            let point = target
                                 .center
                                 .with_context(|| format!("{control:?} was not painted"))?;
                             let enabled = desktop.read_with(cx, |d, cx| {
                                 d.active == key
+                                    && control.sidebar_id(d, cx) == target.sidebar_id
                                     && d.settings
                                         == (control == Control::Archive(ArchiveControl::Open))
                                     && !d.onboarding()
                                     && (d.search.is_none()
+                                        || (d.visible_find(cx)
+                                            && matches!(
+                                                control,
+                                                Control::Sidebar(_)
+                                                    | Control::Archive(ArchiveControl::Archive)
+                                            ))
                                         || control == Control::QueueEditor
                                         || control == Control::Output(OutputControl::ReplyCopy))
                                     && control.enabled(d, cx)
@@ -680,10 +697,19 @@ impl Plan {
                             }),
                             cx,
                         );
+                        let button = match step {
+                            Step::Sidebar {
+                                control: SidebarControl::Hover | SidebarControl::Status,
+                            } => return Ok(()),
+                            Step::Sidebar {
+                                control: SidebarControl::Settings,
+                            } => MouseButton::Right,
+                            _ => MouseButton::Left,
+                        };
                         w.dispatch_event(
                             PlatformInput::MouseDown(MouseDownEvent {
                                 position: point,
-                                button: MouseButton::Left,
+                                button,
                                 click_count: 1,
                                 ..Default::default()
                             }),
@@ -692,7 +718,7 @@ impl Plan {
                         w.dispatch_event(
                             PlatformInput::MouseUp(MouseUpEvent {
                                 position: point,
-                                button: MouseButton::Left,
+                                button,
                                 click_count: 1,
                                 ..Default::default()
                             }),
@@ -900,6 +926,7 @@ impl Plan {
                         Action::Split => Box::new(crate::Split),
                         Action::Settings => Box::new(crate::Settings),
                         Action::Search => Box::new(crate::Search),
+                        Action::KeyboardShortcuts => Box::new(crate::KeyboardShortcuts),
                         Action::Find => Box::new(crate::Find),
                         Action::TogglePanel => Box::new(crate::TogglePanel),
                         Action::ToggleSidebar => Box::new(crate::ToggleSidebar),
@@ -910,6 +937,9 @@ impl Plan {
             let mut state = cx.update(|window, cx| snapshot(desktop, window, cx))??;
             if let Some(output) = painted_output {
                 state["painted_output"] = output;
+            }
+            if let Step::Sidebar { control } = step {
+                state["sidebar_action"] = json!(control);
             }
             if let Some(offset) = retry_offset {
                 state["wire_bytes_before_retry"] = json!(offset);
@@ -997,6 +1027,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         })
     });
     let session = turn.and_then(|t| d.model.session(&t.session_id));
+    let undo = &d.sidebar_state.undo;
+    let offer = undo.driver_offer();
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -1085,6 +1117,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 ),
             ),
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
+            ("archive_pending".into(), json!(undo.driver_pending())),
+            ("archive_undo".into(), json!(offer.is_some())),
+            ("archive_undo_id".into(), json!(offer.map(|(session, _)| session))),
+            ("archived_rows".into(), json!(d.archives.as_ref().map(|page| page.sessions.len()))),
+            ("archived_id".into(), json!(d.archives.as_ref().and_then(|page| page.sessions.first()).map(|row| &row.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
             ("idle_only".into(), json!(d.sidebar_state.driver_idle_only())),
             ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar_state.driver_kept(&s.id)))),
@@ -1301,6 +1338,21 @@ pub(super) enum ArchiveControl {
     Composer,
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum SidebarControl {
+    Activity,
+    Settings,
+    Status,
+    Hover,
+    QuickArchive,
+    SessionMenu,
+    Undo,
+    Archived,
+    Restore,
+    Open,
+}
+
 fn archive_open_target(cx: &App) -> Option<gpui::AnyElement> {
     let target = cx.try_global::<ControlTarget>()?;
     (target.control == Control::Archive(ArchiveControl::Open))
@@ -1392,6 +1444,7 @@ pub(super) enum Control {
     Question(QuestionControl),
     Output(OutputControl),
     Archive(ArchiveControl),
+    Sidebar(SidebarControl),
     Stop,
     EditQueued,
     QueueEditor,
@@ -1403,15 +1456,66 @@ pub(super) enum Control {
 }
 
 impl Control {
+    // Resolve the sole local row again after painting, before dispatching
+    // input. A peer with the same Session ID never has this control name.
+    fn sidebar_id(self, d: &Desktop, cx: &App) -> Option<String> {
+        let Self::Sidebar(control) = self else {
+            return None;
+        };
+        use SidebarControl::*;
+        if !d.sidebar || (d.covered() && !d.visible_find(cx)) || !d.online || d.closing() {
+            return None;
+        }
+        let tab = d.tabs.get(&d.active)?;
+        let rows = &d.model.snapshot.sessions;
+        match control {
+            Activity if !d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
+            Settings if d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
+            Status
+                if d.popover == Some(super::Popover::Activity)
+                    && d.menu_trigger.as_deref() == Some("activity-options") =>
+            {
+                Some("field-Status".into())
+            }
+            Archived if d.popover.is_none() && rows.is_empty() => Some("archive".into()),
+            Undo if d.popover.is_none()
+                && rows.is_empty()
+                && !d.sidebar_state.undo.driver_pending() =>
+            {
+                let (_, token) = d.sidebar_state.undo.driver_offer()?;
+                Some(format!("undo-archive-{token}"))
+            }
+            Restore if d.popover == Some(super::Popover::Archive) && rows.is_empty() => {
+                let [entry] = d.archives.as_ref()?.sessions.as_slice() else {
+                    return None;
+                };
+                Some(format!("restore-{}", entry.session_id))
+            }
+            Hover | QuickArchive | SessionMenu | Open if d.activity && d.popover.is_none() => {
+                let [row] = rows.as_slice() else { return None };
+                if control == SessionMenu && tab.session.as_ref() != Some(&row.id) {
+                    return None;
+                }
+                Some(match control {
+                    QuickArchive => format!("session-archive-{}", row.id),
+                    SessionMenu => format!("session-menu-{}", row.id),
+                    _ => format!("session-{}", row.id),
+                })
+            }
+            _ => None,
+        }
+    }
+
     fn enabled(self, d: &Desktop, cx: &App) -> bool {
         let Some(tab) = d.tabs.get(&d.active) else {
             return false;
         };
         match self {
+            Self::Sidebar(_) => self.sidebar_id(d, cx).is_some(),
             Self::Workspace => d.popover.is_none() && tab.session.is_none() && !d.covered(),
             Self::Archive(ArchiveControl::Archive) => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
-                    && !d.covered()
+                    && (!d.covered() || d.visible_find(cx))
                     && tab.archive.is_none()
             }
             Self::Archive(ArchiveControl::Open) => d.settings && d.popover.is_none(),
@@ -1500,9 +1604,16 @@ struct ControlTarget {
     control: Control,
     window: gpui::AnyWindowHandle,
     key: TabId,
+    sidebar_id: Option<String>,
     center: Option<Point<Pixels>>,
 }
 impl Global for ControlTarget {}
+
+pub(super) fn sidebar_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
+    let target = cx.try_global::<ControlTarget>()?;
+    (target.sidebar_id.as_deref() == Some(id))
+        .then(|| control_target(target.key, target.control).into_any_element())
+}
 
 pub(super) fn stop_target(key: TabId) -> impl IntoElement {
     control_target(key, Control::Stop)

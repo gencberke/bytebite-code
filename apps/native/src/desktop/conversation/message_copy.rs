@@ -107,14 +107,14 @@ fn with_skills(prefix: &str, text: String) -> Result<String, String> {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn cancel_copy_on_blur(&mut self, cx: &mut Cx) {
+    pub(in crate::desktop) fn cancel_pending_copies(&mut self, cx: &mut Cx) {
         let mut interrupted = false;
         for tab in self.tabs.values_mut() {
             if let Some(pending) = tab.conversation.copying.take() {
                 interrupted |= pending.intent.is_current();
             }
         }
-        crate::clipboard::cancel(cx);
+        interrupted |= crate::clipboard::cancel_pending(cx);
         if interrupted {
             self.copy_cancelled(cx);
         }

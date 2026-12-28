@@ -29,7 +29,8 @@ assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run'
 const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
-if (name === 'activity-idle') assert.ok(!values.occluded, 'Activity needs a visible window')
+if (name === 'activity-idle' || name === 'activity-archive' || name === 'archive-undo')
+  assert.ok(!values.occluded, 'Activity needs a visible window')
 const reply = journey.reply ?? values.reply
 const questionPair = name === 'question-pair' || name === 'question-receipt'
 const largeOutput = name === 'large-output' || name === 'archive-session'

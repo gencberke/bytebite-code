@@ -177,7 +177,13 @@ impl Desktop {
         };
         let archive = matches!(edit.action, SessionAction::Archive(_));
         let token = command.id().to_owned();
-        if self.send(command, cx) {
+        // Delegated-task choices use their own confirmation and can register a wait.
+        let sent = if matches!(&command, Command::ArchiveSession { .. }) {
+            self.send_archive(command, edit.title.clone(), cx)
+        } else {
+            self.send(command, cx)
+        };
+        if sent {
             if archive {
                 let edit = self.sidebar_state.session_edit.as_mut().unwrap();
                 edit.pending = Some(token);
@@ -194,6 +200,7 @@ impl Desktop {
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
+        window: &mut Window,
         cx: &mut Cx,
     ) -> bool {
         let Some(edit) = self.sidebar_state.session_edit.as_mut() else {
@@ -202,8 +209,12 @@ impl Desktop {
         if !edit.resolve(token, result) {
             return false;
         }
-        if edit.error.is_none() && result.as_ref().is_ok_and(|r| r.accepted) {
-            self.dismiss(cx);
+        if edit.error.is_none()
+            && result.as_ref().is_ok_and(|r| r.accepted)
+            && self.dismiss(cx)
+            && self.focus.is_focused(window)
+        {
+            self.focus_editor(window, cx);
         }
         cx.notify();
         true
@@ -366,6 +377,17 @@ impl Desktop {
         );
     }
 
+    pub(super) fn request_session_archive(&mut self, session: &str, w: &mut Window, cx: &mut Cx) {
+        if self.editing_session()
+            || !matches!(&self.popover, Some(Popover::Session(id)) if id == session)
+        {
+            return;
+        }
+        self.focus.focus(w, cx);
+        self.begin_session_action(session, SessionAction::Archive(Vec::new()), cx);
+        self.submit_session_action(Submit::Archive, cx);
+    }
+
     pub(in crate::desktop) fn palette_session_dialog(
         &mut self,
         session: &str,
@@ -377,11 +399,7 @@ impl Desktop {
         match action {
             PaletteAction::Rename => self.rename_session_input(session, w, cx),
             PaletteAction::Delete => self.begin_deletion(session, w, cx),
-            PaletteAction::Archive => {
-                self.focus.focus(w, cx);
-                self.begin_session_action(session, SessionAction::Archive(Vec::new()), cx);
-                self.submit_session_action(Submit::Archive, cx);
-            }
+            PaletteAction::Archive => self.request_session_archive(session, w, cx),
             _ => {}
         }
     }
@@ -578,9 +596,7 @@ impl Desktop {
         let delete = s.id.clone();
         menu.child(
             action("session-archive", "Archive", p, cx, move |this, w, cx| {
-                this.focus.focus(w, cx);
-                this.begin_session_action(&target, SessionAction::Archive(Vec::new()), cx);
-                this.submit_session_action(Submit::Archive, cx);
+                this.request_session_archive(&target, w, cx);
             })
             .w_full()
             .px_2()

@@ -81,11 +81,14 @@ impl Desktop {
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline => {
                             this.online = false;
+                            // No receipt after a gap can establish an undoable transition.
+                            this.sidebar_state.undo = Default::default();
                             this.responses.cancel_question_advances();
                             let mut interrupted = false;
                             for tab in this.tabs.values_mut() {
                                 interrupted |= tab.cancel_message_copies();
                             }
+                            interrupted |= crate::clipboard::cancel_pending(cx);
                             if interrupted {
                                 this.copy_cancelled(cx);
                             }
@@ -142,11 +145,10 @@ impl Desktop {
         // A subscription gap does not cancel an interrupt in the local
         // engine. Hold duplicate clicks until its normal deadline or rejection.
         if self.model.snapshot.epoch != model.snapshot.epoch {
+            self.cancel_pending_copies(cx);
             self.stops.clear();
-            self.search = None;
+            self.close_search(window, cx);
         }
-        let reload_history = self.model.snapshot.epoch != model.snapshot.epoch
-            || self.model.snapshot.sequence != model.snapshot.sequence;
         self.recovery.backoff.subscribed = Some(Instant::now());
         self.responses.reconnect(&model.snapshot.epoch);
 
@@ -164,6 +166,21 @@ impl Desktop {
             &model.snapshot,
             chrono::Utc::now().timestamp_millis(),
         );
+        // A new Session can still be waiting for its first listing. Only
+        // retire ordinary tabs and selections that were previously listed.
+        let gone = |id: &str| self.model.session(id).is_some() && model.session(id).is_none();
+        let active = self.tabs.get(&self.active).and_then(Tab::ordinary_session);
+        self.navigation.cancel_unavailable(active, gone);
+        let missing: HashSet<_> = self
+            .tabs
+            .iter()
+            .filter_map(|(&key, tab)| tab.ordinary_session().is_some_and(gone).then_some(key))
+            .collect();
+        let reload_history = !missing.is_empty()
+            || self.model.snapshot.epoch != model.snapshot.epoch
+            || self.model.snapshot.sequence != model.snapshot.sequence;
+        // A snapshot gap can hide a restore and a second archive of the same ID.
+        self.sidebar_state.undo = Default::default();
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
@@ -177,9 +194,24 @@ impl Desktop {
         }
         if reload_history {
             self.pages.clear();
+            // Close the active tab last so its fallback is a surviving neighbor.
+            let active = self.active;
+            for key in missing
+                .iter()
+                .copied()
+                .filter(|&k| k != active)
+                .chain(missing.get(&active).copied())
+            {
+                if let Some(tab) = self.tabs.get_mut(&key) {
+                    tab.cancel_loading();
+                    tab.loading.behind = false;
+                }
+                self.close_tab(key, window, cx);
+            }
             for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                 if let Some(tab) = self.tabs.get_mut(&key)
                     && tab.session.is_some()
+                    && !missing.contains(&key)
                 {
                     if tab.archive.is_some()
                         && tab

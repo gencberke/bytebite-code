@@ -541,7 +541,7 @@ impl Desktop {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
-                this.cancel_copy_on_blur(cx);
+                this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
                 if this.pages.close_files() || disarmed {
@@ -654,8 +654,10 @@ impl Desktop {
         let mut refresh = false;
         let mut retry = HashSet::new();
         let mut controls = HashSet::new();
+        let mut archived_while_loading = HashSet::new();
         for event in events {
             self.observe_request_change(&event, window, cx);
+            self.sidebar_state.undo.observe(&event);
             use EngineUpdate::*;
             match &event.update {
                 CheckoutSwitched { .. } => self.before_checkout(cx),
@@ -682,6 +684,7 @@ impl Desktop {
                 }
                 TurnChanged { session_id, turn } => self.stops.observe(session_id, turn),
                 SessionRemoved { session_id } | SessionArchived { session_id } => {
+                    self.cancel_selection_for(session_id);
                     self.stops.remove(session_id)
                 }
                 _ => {}
@@ -723,6 +726,17 @@ impl Desktop {
                     refresh = true;
                 }
                 if self.model.session(&session.id).is_none() {
+                    // If closing was deferred while a draft was being saved,
+                    // a later Restore must also restart the first transcript.
+                    for (&key, tab) in &self.tabs {
+                        if tab.session.as_ref() == Some(&session.id)
+                            && tab.history.is_none()
+                            && tab.archive.is_none()
+                            && tab.opening.is_none()
+                        {
+                            retry.insert(key);
+                        }
+                    }
                     self.preferences
                         .update(cx, |prefs, cx| prefs.refresh_archive(cx));
                 }
@@ -782,7 +796,14 @@ impl Desktop {
                     if tab.session.as_ref() != Some(session) {
                         continue;
                     }
-                    if matches!(event.update, SessionArchived { .. }) {
+                    if matches!(event.update, SessionArchived { .. }) && tab.archive.is_none() {
+                        // A first read has no History yet. Only an explicit archive
+                        // can retire that tab before the first transcript arrives.
+                        // The same event can mark an already open archive as read.
+                        if tab.history.is_none() {
+                            archived_while_loading.insert(key);
+                            retry.remove(&key);
+                        }
                         tab.cancel_loading();
                         tab.loading.behind = false;
                     }
@@ -856,14 +877,19 @@ impl Desktop {
                         .filter(|s| {
                             t.archive.is_none()
                                 && self.model.session(s).is_none()
-                                && t.history.is_some()
+                                && (t.history.is_some() || archived_while_loading.contains(&k))
                         })
                         .map(|_| k)
                 })
                 .collect();
             for k in gone {
+                let before = self.navigation.revision;
                 self.close_tab(k, window, cx);
+                self.sidebar_state
+                    .undo
+                    .follow_close(k, before, self.navigation.revision);
             }
+            self.settle_archive_undo(window, cx);
         }
         if sidebar {
             self.sync_branches(window, cx);

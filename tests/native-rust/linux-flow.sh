@@ -39,7 +39,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  activity-idle|attachments|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+  activity-idle|activity-archive|archive-undo|attachments|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
@@ -207,7 +207,10 @@ if [[ $journey == main-stop || $journey == side-stop ]]; then
 fi
 case "$journey" in
   large-output|archive-session) captures=6 ;;
-  question-receipt) captures=3 ;;
+  # Undo also captures three draft frames without a selected Session.
+  question-receipt|archive-undo) captures=3 ;;
+  # Hover the only row while editing a different draft.
+  activity-archive) captures=2 ;;
   stream-reply|delta-reply) captures=5 ;;
   long-reply|large-diff) captures=4 ;;
   *) captures=0 ;;
@@ -226,6 +229,17 @@ if (( captures > 0 )); then
     ids=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE "\"$field\":\"[^\"]+\"")
     [[ $(wc -l <<<"$ids") == "$captures" && $(sort -u <<<"$ids" | wc -l) == 1 ]]
   done
+  if [[ $journey == activity-archive ]]; then
+    [[ $(grep -Fc '"capture":{' evidence/events.jsonl) == 3 ]]
+    session=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE '"session_id":"[^"]+"' | sort -u)
+    grep -F '"op":"wait"' evidence/events.jsonl | grep -F '"menu":"archive"' | grep -F "${session/session_id/archived_id}" >/dev/null
+  fi
+  if [[ $journey == archive-undo ]]; then
+    session=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE '"session_id":"[^"]+"' | sort -u)
+    [[ $(grep -Fc '"capture":{' evidence/events.jsonl) == 6 ]]
+    [[ $(grep -F '"capture":{' evidence/events.jsonl | grep -Fc "${session/session_id/archive_undo_id}") == 2 ]]
+    [[ $(grep -Fc '"sidebar_action":"undo"' evidence/events.jsonl) == 2 ]]
+  fi
 fi
 if [[ $scenario == large-output || $scenario == stream-reply ]]; then
   # Compare the peer's own thread/turn payloads for both appends and Stop.
