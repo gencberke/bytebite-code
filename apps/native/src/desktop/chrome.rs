@@ -1231,7 +1231,7 @@ impl Render for Desktop {
         self.pages.retain_current(&self.tabs, &self.model);
         self.prune_file_pages(cx);
         let p = self.palette;
-        let mut root = column()
+        let mut root = crate::clipboard::capture_editor_copies(column())
             .size_full()
             .relative()
             .overflow_hidden()

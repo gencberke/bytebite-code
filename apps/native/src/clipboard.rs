@@ -1,6 +1,7 @@
 //! Order copies by user intent across the app, even when reading the text
 //! takes longer than a later copy. Never sample the clipboard to detect changes.
-use gpui::{App, ClipboardItem, Global};
+use gpui::{App, ClipboardItem, Div, Global, InteractiveElement};
+use gpui_base::input;
 use std::sync::{Arc, Weak};
 
 #[derive(Default)]
@@ -53,7 +54,14 @@ pub fn write(text: String, cx: &mut App) {
     cx.write_to_clipboard(ClipboardItem::new_string(text));
 }
 
-// Focused editors can handle Copy and Cut internally. Leave dispatch alone.
+// Native menus dispatch actions without a keystroke. Cancel before the
+// focused editor handles the action and writes its selection directly.
+pub fn capture_editor_copies(root: Div) -> Div {
+    root.capture_action(|_: &input::Copy, _, cx| cancel(cx))
+        .capture_action(|_: &input::Cut, _, cx| cancel(cx))
+}
+
+// Some controls handle raw shortcuts without dispatching an editor action.
 pub fn watch_shortcuts(cx: &mut App) {
     cx.intercept_keystrokes(|event, _, cx| {
         let stroke = &event.keystroke;
@@ -106,6 +114,50 @@ mod tests {
                 cx.read_from_clipboard().unwrap().text().as_deref(),
                 Some(expected)
             );
+        }
+    }
+
+    #[gpui::test]
+    fn editor_menu_actions_supersede_a_pending_copy(cx: &mut TestAppContext) {
+        use gpui::{Entity, Window, div, prelude::*};
+
+        struct Editor(Entity<input::TextareaState>);
+
+        impl Render for Editor {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                capture_editor_copies(div())
+                    .size_full()
+                    .child(self.0.clone())
+            }
+        }
+
+        cx.update(gpui_base::init);
+        let (editor, cx) = cx.add_window_view(|window, cx| {
+            Editor(cx.new(|cx| input::TextareaState::new(window, cx).default_value("draft")))
+        });
+        let input = cx.update(|window, cx| {
+            let input = editor.read(cx).0.clone();
+            input.update(cx, |state, cx| state.focus(window, cx));
+            input
+        });
+        cx.run_until_parked();
+        cx.dispatch_action(input::SelectAll);
+        for cut in [false, true] {
+            cx.cx
+                .write_to_clipboard(ClipboardItem::new_string("old".into()));
+            let pending = cx.update(|_, cx| CopyIntent::begin(cx));
+            if cut {
+                cx.dispatch_action(input::Cut);
+            } else {
+                cx.dispatch_action(input::Copy);
+            }
+            cx.update(|_, cx| pending.write("late".into(), cx));
+            assert_eq!(
+                cx.cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("draft")
+            );
+            let value = cx.update(|_, cx| input.read(cx).value());
+            assert_eq!(value, if cut { "" } else { "draft" });
         }
     }
 
