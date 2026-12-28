@@ -10,7 +10,24 @@ use local::{Picked, Staged};
 use protocol::{Page, Route, Transfer, Upload};
 use std::sync::Arc;
 
+pub(super) const UNCONFIRMED: &str =
+    "Upload not confirmed. Check the remote destination before retrying.";
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum UploadPhase {
+    #[default]
+    Idle,
+    Uploading,
+    Committing,
+}
+
 impl PeerView {
+    pub(super) fn upload_in_progress(&self, cx: &App) -> bool {
+        self.files
+            .as_ref()
+            .is_some_and(|panel| panel.read(cx).writing())
+    }
+
     pub(super) fn files_allowed(&self) -> bool {
         !self.disconnected
             && self.peer.permits(Scope::Read)
@@ -26,11 +43,14 @@ impl PeerView {
     }
 
     pub(super) fn toggle_files(&mut self, cx: &mut Context<Self>) {
+        if self.upload_in_progress(cx) {
+            return;
+        }
         if self.files.is_some() {
             self.close_files(cx);
             return;
         }
-        if !self.files_allowed() {
+        if self.sending || !self.files_allowed() {
             return;
         }
         self.close_terminal(cx);
@@ -42,18 +62,35 @@ impl PeerView {
             epoch: view.control.epoch.clone(),
             workspace: view.control.summary.workspace.clone(),
         };
-        self.files = Some(cx.new(|cx| Files::new(route, self.palette, cx)));
+        let panel = cx.new(|cx| Files::new(route, self.palette, cx));
+        // Refresh navigation only at transfer boundaries, not for every chunk.
+        let mut writing = false;
+        cx.observe(&panel, move |peer, panel, cx| {
+            // Only the peer displays uncertain outcomes, even while Files is open.
+            if panel.read(cx).unconfirmed {
+                panel.update(cx, |files, _| files.unconfirmed = false);
+                peer.upload_unconfirmed = true;
+                cx.notify();
+            }
+            let active = panel.read(cx).writing();
+            if active != writing {
+                writing = active;
+                cx.notify();
+            }
+        })
+        .detach();
+        self.files = Some(panel);
         cx.notify();
     }
 
     pub(super) fn close_files(&mut self, cx: &mut Context<Self>) {
         if let Some(files) = self.files.take() {
-            if files.read(cx).committing {
-                self.notice = Some(
-                    "Upload confirmation pending. Check the remote folder before retrying.".into(),
-                );
-            }
+            // Revocation or disconnect must still release the panel. Its usual
+            // notice is replaced on reconnect, so keep the uncertain outcome.
             files.update(cx, |panel, cx| {
+                // The reply can arrive before the observer delivers its warning.
+                self.upload_unconfirmed |=
+                    panel.write == UploadPhase::Committing || panel.unconfirmed;
                 panel.closed = true;
                 panel.cancel(cx);
             });
@@ -113,7 +150,8 @@ pub(super) struct Files {
     notice: Option<String>,
     pausable: bool,
     pause: bool,
-    committing: bool,
+    write: UploadPhase,
+    unconfirmed: bool,
     stale: bool,
     closed: bool,
 }
@@ -132,21 +170,32 @@ impl Files {
             notice: None,
             pausable: false,
             pause: false,
-            committing: false,
+            write: UploadPhase::Idle,
+            unconfirmed: false,
             stale: false,
             closed: false,
         };
         panel.refresh(cx);
         panel
     }
+    pub(super) fn needs_connection(&self) -> bool {
+        self.task.is_some() || matches!(&self.view, View::Paused(_))
+    }
+
+    fn writing(&self) -> bool {
+        self.write != UploadPhase::Idle || matches!(&self.view, View::Paused(t) if t.upload())
+    }
     fn clear_task(&mut self) {
         self.task = None;
         self.progress.clear();
         self.pausable = false;
         self.pause = false;
-        self.committing = false;
+        self.write = UploadPhase::Idle;
     }
     fn cancel(&mut self, cx: &mut Context<Self>) {
+        if !self.closed && self.write == UploadPhase::Committing {
+            return;
+        }
         let transfer = self.pausable || matches!(self.view, View::Paused(_));
         self.clear_task();
         self.view = View::Browse;
@@ -265,6 +314,9 @@ impl Files {
     }
 
     fn upload(&mut self, cx: &mut Context<Self>) {
+        if self.closed || self.task.is_some() {
+            return;
+        }
         let View::Upload { destination, .. } = &self.view else {
             return;
         };
@@ -279,6 +331,7 @@ impl Files {
         };
         let route = self.route.clone();
         let target = path.clone();
+        self.write = UploadPhase::Uploading;
         self.job(
             "Checking file and destination…",
             cx,
@@ -307,6 +360,12 @@ impl Files {
         preview: bool,
         cx: &mut Context<Self>,
     ) {
+        if self.closed || self.task.is_some() {
+            return;
+        }
+        if upload.is_some() {
+            self.write = UploadPhase::Uploading;
+        }
         let route = self.route.clone();
         self.job(
             "Checking transfer…",
@@ -316,11 +375,22 @@ impl Files {
         );
     }
 
+    fn publish(&mut self, cx: &mut Context<Self>) -> protocol::Result<()> {
+        if self.closed || self.write != UploadPhase::Uploading {
+            return Err("Files closed.".into());
+        }
+        self.write = UploadPhase::Committing;
+        self.progress = "Waiting for upload confirmation…".into();
+        cx.notify();
+        Ok(())
+    }
+
     fn drive(&mut self, mut transfer: Transfer, resume: bool, cx: &mut Context<Self>) {
         if self.closed || self.task.is_some() {
             return;
         }
         let label = if transfer.upload() {
+            self.write = UploadPhase::Uploading;
             "Uploading"
         } else if transfer.preview {
             "Reading preview"
@@ -353,9 +423,8 @@ impl Files {
                 let writing = transfer.upload();
                 this.update(cx, |files, cx| {
                     files.pausable = false;
-                    files.committing = writing;
                     files.progress = if writing {
-                        "Committing upload…"
+                        "Checking upload destination…"
                     } else {
                         "Verifying file…"
                     }
@@ -364,7 +433,12 @@ impl Files {
                 })
                 .map_err(|_| "Files closed.")?;
                 if writing {
-                    transfer.commit().await?;
+                    transfer
+                        .commit(|| {
+                            this.update(cx, |files, cx| files.publish(cx))
+                                .map_err(|_| "Files closed.")?
+                        })
+                        .await?;
                     return Ok(View::Browse);
                 }
                 let (preview, size) = (transfer.preview, transfer.size);
@@ -383,23 +457,27 @@ impl Files {
                     })
                 }
             };
-            let result: protocol::Result<View> = operation.await;
-            let _ = this.update(cx, |files, cx| {
-                files.clear_task();
-                if files.closed {
-                    return;
-                }
-                match result {
-                    Ok(View::Browse) => {
-                        files.refresh(cx);
-                        files.notice = Some("Upload complete.".into());
-                    }
-                    Ok(view) => files.view = view,
-                    Err(error) => files.notice = Some(error),
-                }
-                cx.notify();
-            });
+            let result = operation.await;
+            let _ = this.update(cx, |files, cx| files.finish_transfer(result, cx));
         }));
+        cx.notify();
+    }
+
+    fn finish_transfer(&mut self, result: protocol::Result<View>, cx: &mut Context<Self>) {
+        let committing = self.write == UploadPhase::Committing;
+        self.clear_task();
+        if self.closed {
+            return;
+        }
+        match result {
+            Ok(View::Browse) => {
+                self.refresh(cx);
+                self.notice = Some("Upload complete.".into());
+            }
+            Ok(view) => self.view = view,
+            Err(_) if committing => self.unconfirmed = true,
+            Err(error) => self.notice = Some(error),
+        }
         cx.notify();
     }
 
@@ -449,3 +527,6 @@ impl Files {
         );
     }
 }
+
+#[cfg(all(test, feature = "driver"))]
+mod tests;

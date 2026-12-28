@@ -384,7 +384,7 @@ impl Plan {
                                     tab.input.read(cx).value().as_ref() == text.as_str(),
                                     "editor content changed"
                                 );
-                                if tab.saving.is_some() || tab.sending.is_some() {
+                                if tab.saving.pending() || tab.sending.is_some() {
                                     return Ok(false);
                                 }
                                 let (stored, pending) = d

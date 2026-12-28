@@ -1,5 +1,7 @@
 //! Make the first interactive frame and the final admission check explicit.
 use super::*;
+mod quit;
+use quit::QuitRisks;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub(super) enum Phase {
@@ -10,6 +12,52 @@ pub(super) enum Phase {
 }
 
 impl Desktop {
+    pub(super) fn sync_sidebar_clock(&mut self, cx: &mut Cx) {
+        self.sidebar_clock = self.usage_watch.visible.then(|| {
+            cx.spawn(async move |view, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(Duration::from_secs(30))
+                        .await;
+                    if view
+                        .update(cx, |this, cx| this.refresh_sidebar_time(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+        });
+    }
+
+    fn refresh_sidebar_time(&mut self, cx: &mut Cx) {
+        if self.sidebar && !self.covered() && !self.sidebar_rows.is_empty() {
+            self.rebuild_sidebar();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn sync_window_reads(&mut self, visible: bool, cx: &mut Cx) {
+        if self.usage_watch.visible == visible {
+            return;
+        }
+        self.usage_watch.visible = visible;
+        self.sync_usage_watch(cx);
+        self.sync_sidebar_clock(cx);
+        self.preferences.update(cx, |prefs, cx| {
+            prefs.set_account_window_visible(visible, cx)
+        });
+        if let Some(peer) = &self.peer {
+            peer.update(cx, |view, cx| view.set_window_visible(visible, cx));
+        }
+        if visible {
+            self.refresh_sidebar_time(cx);
+        } else {
+            self.sync_activity_computers(false, cx);
+            self.pages.clear();
+        }
+    }
+
     pub(super) fn closing(&self) -> bool {
         self.close_phase != Phase::Open
     }
@@ -23,7 +71,12 @@ impl Desktop {
     // Recheck just before the irreversible admission lock as well as before
     // asking. A pending account operation can deliver a one-time code while
     // waiting for a panel receipt, even with all editors off screen.
-    fn can_finish_close(&mut self, cx: &mut Cx) -> bool {
+    fn can_finish_close(&mut self, hide: bool, cx: &mut Cx) -> bool {
+        if !hide && self.preferences.read(cx).signing_out() {
+            self.notice = Some("Wait for sign-out to finish before quitting.".into());
+            cx.notify();
+            return false;
+        }
         !self.switching_peer
             && !self.importing()
             && self
@@ -31,7 +84,8 @@ impl Desktop {
                 .keys()
                 .into_iter()
                 .all(|key| self.allow_queue_close(key, cx))
-            && self.peer.as_ref().is_none_or(|v| v.read(cx).can_close())
+            // Hiding keeps the transfer alive. Quit asks before abandoning it.
+            && self.peer.as_ref().is_none_or(|v| v.read(cx).can_hide())
             && self
                 .checkout
                 .as_ref()
@@ -87,15 +141,6 @@ impl Desktop {
             .child(button("quit-unavailable","Quit",p,cx,|s,w,cx|s.request_close(true,w,cx))))
     }
 
-    fn flush_changed_drafts(&mut self) -> bool {
-        for key in self.layout.keys() {
-            if self.tabs[&key].saving.is_some() && !self.persist(key) {
-                return false;
-            }
-        }
-        true
-    }
-
     fn has_remote_work(&self, cx: &Cx) -> bool {
         !self.remote_drafts.is_empty()
             || self
@@ -105,29 +150,26 @@ impl Desktop {
     }
 
     pub(crate) fn request_close(&mut self, quit: bool, window: &mut Window, cx: &mut Cx) {
-        if self.closing() || !self.can_finish_close(cx) {
-            return;
-        }
-        self.end_import(window, cx);
-        if cfg!(target_os = "macos")
+        let hide = cfg!(target_os = "macos")
             && !quit
             && self
                 .model
                 .setting("general.keepRunning")
                 .and_then(|v| v.as_bool())
-                != Some(false)
-        {
+                != Some(false);
+        if self.closing() || !self.can_finish_close(hide, cx) {
+            return;
+        }
+        self.end_import(window, cx);
+        if hide {
             if !self.flush_drafts() {
                 cx.notify();
                 return;
             }
-            self.pages.clear();
             self.scene.update(cx, |scene, cx| {
                 scene.configure(&self.model.settings, self.palette.dark, false, cx)
             });
-            self.usage_watch.visible = false;
-            self.sync_usage_watch(cx);
-            self.sync_activity_computers(false, cx);
+            self.sync_window_reads(false, cx);
             cx.hide();
             return;
         }
@@ -135,50 +177,24 @@ impl Desktop {
     }
 
     fn confirm_quit(&mut self, raced: bool, window: &mut Window, cx: &mut Cx) {
-        let working = raced
-            || self.host.engine.has_live_work()
-            || self.host.remote.has_live_work()
-            || self
-                .tabs
-                .values()
-                .any(|tab| tab.sending.is_some() || tab.intake.busy());
-        let unsaved = self.has_remote_work(cx);
-        let (title, detail, confirm) = match (working, unsaved) {
-            (false, false) => return self.quit(false, false, window, cx),
-            (true, false) => (
-                "Stop work and quit ByteBite Code?",
-                "Running tasks will stop. Your saved sessions and drafts will remain.",
-                "Stop and quit",
-            ),
-            (false, true) => (
-                "Discard unsaved remote work and quit?",
-                surfaces::REMOTE_LOSS,
-                "Discard and quit",
-            ),
-            (true, true) => (
-                "Stop running tasks, discard unsaved remote work and quit?",
-                surfaces::REMOTE_LOSS,
-                "Stop, discard and quit",
-            ),
+        let risks = self.quit_risks(raced, cx);
+        let Some((title, detail, confirm)) = risks.prompt() else {
+            return self.quit(risks, window, cx);
         };
         self.set_close_phase(Phase::Confirming, cx);
         let answer = window.prompt(
             PromptLevel::Warning,
             title,
-            Some(detail),
+            Some(&detail),
             &[PromptButton::cancel("Cancel"), PromptButton::new(confirm)],
             cx,
         );
         cx.spawn_in(window, async move |this, cx| {
-            let stop = answer.await == Ok(1);
+            let confirmed = answer.await == Ok(1);
             let _ = this.update_in(cx, |this, window, cx| {
                 this.set_close_phase(Phase::Open, cx);
-                if stop && this.can_finish_close(cx) {
-                    if !unsaved && this.has_remote_work(cx) {
-                        this.confirm_quit(raced, window, cx);
-                    } else {
-                        this.quit(working, unsaved, window, cx);
-                    }
+                if confirmed && this.can_finish_close(false, cx) {
+                    this.quit(risks, window, cx);
                 }
                 cx.notify();
             });
@@ -186,12 +202,8 @@ impl Desktop {
         .detach();
     }
 
-    fn quit(&mut self, stop_work: bool, discard_remote: bool, window: &mut Window, cx: &mut Cx) {
+    fn quit(&mut self, approved: QuitRisks, window: &mut Window, cx: &mut Cx) {
         if self.closing() {
-            return;
-        }
-        if !self.flush_drafts() {
-            cx.notify();
             return;
         }
         let previous = window.focused(cx);
@@ -212,25 +224,20 @@ impl Desktop {
             // Panel persistence may have taken a while. A remote admission
             // or newly parked edit during that wait needs its own decision.
             let ok = this.update_in(cx, |this, w, cx| {
-                let local_pending = this
-                    .tabs
-                    .values()
-                    .any(|t| t.sending.is_some() || t.intake.busy());
-                if !this.can_finish_close(cx) || !this.flush_changed_drafts() {
+                let can_close = this.can_finish_close(false, cx);
+                let changed = can_close && !approved.permits(&this.quit_risks(false, cx));
+                // Reserving admission is irreversible. All draft and panel
+                // checks must finish first, including after a discard prompt.
+                let raced =
+                    can_close && !changed && !approved.stop_work && !host.reserve_idle_quit();
+                if !can_close || changed || raced {
                     this.set_close_phase(Phase::Open, cx);
                     if let Some(focus) = previous {
                         focus.focus(w, cx);
                     }
-
-                    return false;
-                }
-                let new_remote = !discard_remote && this.has_remote_work(cx);
-                if new_remote || (!stop_work && (local_pending || !host.reserve_idle_quit())) {
-                    this.set_close_phase(Phase::Open, cx);
-                    if let Some(focus) = previous {
-                        focus.focus(w, cx);
+                    if changed || raced {
+                        this.confirm_quit(raced, w, cx);
                     }
-                    this.confirm_quit(!new_remote, w, cx);
                     cx.notify();
                     return false;
                 }

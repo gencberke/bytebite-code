@@ -657,7 +657,10 @@ impl Desktop {
         } else {
             0.
         };
-        self.sync_activity_computers(sidebar > 0. && self.activity && window.is_visible(), cx);
+        self.sync_activity_computers(
+            sidebar > 0. && self.activity && self.usage_watch.visible && window.is_visible(),
+            cx,
+        );
         let surface = p.background.opacity(self.style.surface_opacity);
         let mut main = row().size_full().items_stretch().overflow_hidden();
         if sidebar > 0. {

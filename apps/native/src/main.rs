@@ -23,7 +23,7 @@ use gpui::{
 };
 use gpui_component::Root;
 use host::Host;
-use std::{sync::Arc, time::Duration};
+use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
 
 actions!(
     bytebite,
@@ -141,11 +141,16 @@ fn main() -> anyhow::Result<()> {
     let _guard = runtime.enter();
     let opening = runtime
         .block_on(tokio::task::spawn_blocking(|| {
-            let host = Arc::new(Host::open()?);
-            let store = drafts::DraftStore::open(&host.directory)?;
+            let (host, store) = Host::open()?;
+            let stream = match Connection::start(host.engine.clone()) {
+                Ok(stream) => stream,
+                Err(error) => {
+                    tokio::runtime::Handle::current().block_on(host.shutdown());
+                    return Err(error);
+                }
+            };
             let remote = remote::Remote::new(&host);
-            let stream = Connection::start(host.engine.clone())?;
-            Ok::<_, String>((host, store, remote, stream))
+            Ok::<_, String>((Arc::new(host), store, remote, stream))
         }))
         .map_err(anyhow::Error::from)
         .and_then(|result| result.map_err(anyhow::Error::msg));
@@ -177,15 +182,22 @@ fn main() -> anyhow::Result<()> {
     app.run(move |cx: &mut App| {
         #[cfg(feature = "driver")]
         if plan.is_some() && cx.graphical_environment().is_none() {
+            tokio::runtime::Handle::current().block_on(app_host.shutdown());
             eprintln!("native_driver: headless");
             std::process::exit(2);
         }
         gpui_component::init(cx);
         keybindings(cx);
-        // An OS-initiated quit can bypass the menu. GPUI gives async observers
-        // only 200 ms; wait here for the host's own bounded provider cleanup.
+        // OS quit can bypass the menu or arrive before a window opens.
+        // Flush the live editor first, in the same synchronous callback:
+        // GPUI gives the returned futures only 200 ms for cleanup.
+        let desktop_slot = Rc::new(Cell::new(None::<gpui::WeakEntity<Desktop>>));
+        let quit_desktop = desktop_slot.clone();
         let quit_host = app_host.clone();
-        cx.on_app_quit(move |_| {
+        cx.on_app_quit(move |cx| {
+            if let Some(desktop) = quit_desktop.take() {
+                let _ = desktop.update(cx, |this, _| this.prepare_for_quit());
+            }
             tokio::runtime::Handle::current().block_on(quit_host.shutdown());
             std::future::ready(())
         })
@@ -210,6 +222,7 @@ fn main() -> anyhow::Result<()> {
         };
         let opening = cx.open_window(window_options, move |window, cx| {
             let desktop = cx.new(|cx| Desktop::new(app_host, store, remote, stream, window, cx));
+            desktop_slot.set(Some(desktop.downgrade()));
             #[cfg(feature = "driver")]
             if let Some(plan) = plan {
                 plan.start(&desktop, window, cx);

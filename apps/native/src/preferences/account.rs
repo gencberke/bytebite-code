@@ -16,6 +16,7 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Busy {
+    SigningOut,
     Enrollment,
     Enabling,
     Disabling,
@@ -80,7 +81,9 @@ pub(super) struct Account {
     error: Option<String>,
     google: Option<String>,
     busy: Option<Busy>,
+    window_visible: bool,
     poll: Option<Task<()>>,
+    checking_reset: bool,
     revision: u64,
     signing_out: Option<SignOutTarget>,
     pub(super) outgoing: Option<RemotePairRequest>,
@@ -185,7 +188,9 @@ impl Account {
             error: None,
             google: None,
             busy: None,
+            window_visible: window.visibility() == WindowVisibility::Visible,
             poll: None,
+            checking_reset: false,
             revision: 0,
             signing_out: None,
             outgoing: None,
@@ -219,6 +224,7 @@ impl Account {
 
     pub(super) fn pause(&mut self) {
         self.poll = None;
+        self.checking_reset = false;
         self.google_probe = None;
         self.google_available = None;
         self.password = None;
@@ -229,7 +235,7 @@ impl Account {
     }
 
     pub(super) fn locked(&self) -> bool {
-        self.recovery.is_some() || self.busy == Some(Busy::Enrollment)
+        self.recovery.is_some() || self.busy == Some(Busy::Enrollment) || self.checking_reset
     }
 
     pub(super) fn busy(&self) -> bool {
@@ -267,6 +273,12 @@ impl Account {
             )
         }
     }
+}
+
+// An outgoing request needs a live lease until its comparison code expires.
+// A confirmed reset must finish its identity check even when the window hides.
+fn needs_background_status(reset: bool, outgoing: Option<&RemotePairRequest>) -> bool {
+    reset || outgoing.is_some_and(|request| super::pairing::remaining(request) > 0)
 }
 
 fn reconcile_pairing(
@@ -320,6 +332,10 @@ fn valid_login(username: &str, password: &str) -> Result<(), &'static str> {
 }
 
 impl Preferences {
+    pub fn signing_out(&self) -> bool {
+        self.account.busy == Some(Busy::SigningOut)
+    }
+
     pub(super) fn account_visible(&self) -> bool {
         self.visible
             && if self.onboarding {
@@ -327,6 +343,25 @@ impl Preferences {
             } else {
                 self.page == Page::Remote
             }
+    }
+
+    pub fn set_account_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let account = &mut self.account;
+        account.window_visible = visible;
+        if account.poll.is_some()
+            && needs_background_status(account.checking_reset, account.outgoing.as_ref())
+        {
+            return;
+        }
+        if !visible {
+            account.poll = None;
+        } else if self.account_visible() && !self.account.busy() {
+            if self.account.signed_in() {
+                self.account.status = None;
+            }
+            self.refresh_account_if_visible(cx);
+            cx.notify();
+        }
     }
 
     pub(super) fn refresh_account_if_visible(&mut self, cx: &mut Context<Self>) {
@@ -339,21 +374,28 @@ impl Preferences {
         reset: Option<SignOutTarget>,
         cx: &mut Context<Self>,
     ) {
-        if !self.account_visible() || self.account.busy() {
+        if !self.account_visible()
+            || self.account.busy()
+            || (!self.account.window_visible
+                && !needs_background_status(reset.is_some(), self.account.outgoing.as_ref()))
+        {
             return;
         }
+        self.account.checking_reset = reset.is_some();
         let remote = self.account.remote.clone();
         let revision = self.account.revision;
         self.account.poll = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let result = tokio::spawn(async move { remote.status().await }).await;
+            let result = crate::remote::owned_read(async move { remote.status().await }).await;
             let _ = this.update(cx, |this, cx| {
                 if !this.account_visible() || this.account.revision != revision {
                     return;
                 }
                 let account = &mut this.account;
+                account.poll = None;
+                account.checking_reset = false;
                 match result {
                     Ok(Ok(status)) => {
                         if let Some(target) = reset {
@@ -424,6 +466,7 @@ impl Preferences {
     pub(super) fn run_remote(&mut self, request: Request, cx: &mut Context<Self>) {
         let account = &mut self.account;
         let busy = match &request {
+            Request::SignOut => Busy::SigningOut,
             Request::Incoming(Host::Allow | Host::Resume) => Busy::Enabling,
             Request::Incoming(Host::Disable) => Busy::Disabling,
             Request::Setup { .. } => Busy::Enrollment,
@@ -436,7 +479,8 @@ impl Preferences {
             || account.busy()
                 && !(busy == Busy::Disabling
                     && account.busy != Some(Busy::Disabling)
-                    && account.busy != Some(Busy::Enrollment))
+                    && account.busy != Some(Busy::Enrollment)
+                    && account.busy != Some(Busy::SigningOut))
         {
             return;
         }
@@ -446,9 +490,10 @@ impl Preferences {
         account.error = None;
         account.revision = account.revision.wrapping_add(1);
         account.poll = None;
+        account.checking_reset = false;
         let revision = account.revision;
         let remote = account.remote.clone();
-        if matches!(request, Request::SignOut) {
+        if busy == Busy::SigningOut {
             cx.emit(PreferencesEvent::SigningOut);
             account.stage = None;
             account.setup_name = None;
@@ -999,6 +1044,24 @@ mod tests {
         ));
         status.host.host_id = None;
         assert!(!first.matches(Some(&status)));
+    }
+
+    #[::core::prelude::v1::test]
+    fn hidden_account_only_checks_a_confirmed_reset_or_unexpired_pairing() {
+        assert!(!needs_background_status(false, None));
+        assert!(needs_background_status(true, None));
+        let mut request = RemotePairRequest {
+            request_id: "pair".into(),
+            client_id: "client".into(),
+            host_id: "host".into(),
+            label: "Desktop".into(),
+            digits: "123456".into(),
+            scopes: vec![RemoteScope::Read],
+            expires_at_ms: u64::MAX,
+        };
+        assert!(needs_background_status(false, Some(&request)));
+        request.expires_at_ms = 0;
+        assert!(!needs_background_status(false, Some(&request)));
     }
 
     #[::core::prelude::v1::test]

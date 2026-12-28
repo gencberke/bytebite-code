@@ -62,7 +62,7 @@ impl Desktop {
                     .map_err(|err| format!("Could not save the draft. {err}"))?;
             }
             let tab = self.tabs.get_mut(&key).unwrap();
-            tab.saving = None;
+            tab.saving = Default::default();
             tab.draft = next;
         }
         Ok(())

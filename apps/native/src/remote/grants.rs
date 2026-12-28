@@ -142,6 +142,14 @@ impl Directory {
         !self.bindings.is_empty()
     }
 
+    /// An approved host can still be dialing. It cannot supply rows until
+    /// the live route also passes lists().
+    pub fn has_read_grant(&self) -> bool {
+        self.bindings
+            .iter()
+            .any(|((_, id), scopes)| id != "local" && scopes.contains(&RemoteScope::Read))
+    }
+
     pub fn has_readable(&self) -> bool {
         !self.readable.is_empty()
     }

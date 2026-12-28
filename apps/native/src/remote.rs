@@ -20,6 +20,22 @@ use bytebite_code_contracts::{
 use bytebite_code_remote::{RemoteClient, RemoteHost};
 pub use devices::{Device, Peer};
 
+// Dropping a Tokio JoinHandle detaches its job. Keep remote read chains
+// owned by their GPUI task, including while changing computers or cancelling.
+pub(crate) async fn owned_read<T: Send + 'static>(
+    read: impl Future<Output = T> + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    struct AbortRead(tokio::task::AbortHandle);
+    impl Drop for AbortRead {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+    let job = tokio::spawn(read);
+    let _abort = AbortRead(job.abort_handle());
+    job.await
+}
+
 const UNAVAILABLE: &str = "Local data is unavailable. Reopen ByteBite Code to reconnect.";
 
 /// Status readers share a queue. Revocation bypasses that queue and
@@ -246,6 +262,24 @@ mod tests {
             client: Some(RemoteClient::new(&root)),
         };
         (remote, engine, root)
+    }
+
+    #[cfg(feature = "driver")]
+    impl Remote {
+        pub(crate) fn with_local_account(run: impl FnOnce(Remote)) {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(async {
+                    let (remote, engine, root) = local_account();
+                    run(remote.clone());
+                    remote.host.shutdown();
+                    drop(remote);
+                    engine.shutdown().await;
+                    fs::remove_dir_all(root).unwrap();
+                });
+        }
     }
 
     #[tokio::test]

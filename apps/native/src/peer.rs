@@ -39,21 +39,7 @@ pub use retention::Retained;
 use std::time::Duration;
 use uuid::Uuid;
 
-// Dropping a Tokio JoinHandle detaches its job. Keep remote read chains
-// owned by their GPUI task, including while changing computers or cancelling.
-async fn owned_read<T: Send + 'static>(
-    read: impl Future<Output = T> + Send + 'static,
-) -> Result<T, tokio::task::JoinError> {
-    struct AbortRead(tokio::task::AbortHandle);
-    impl Drop for AbortRead {
-        fn drop(&mut self) {
-            self.0.abort();
-        }
-    }
-    let job = tokio::spawn(read);
-    let _abort = AbortRead(job.abort_handle());
-    job.await
-}
+use crate::remote::owned_read;
 
 pub enum PeerEvent {
     Close,
@@ -63,6 +49,7 @@ pub enum PeerEvent {
 pub struct PeerView {
     remote: Remote,
     files: Option<Entity<files::Files>>,
+    upload_unconfirmed: bool,
     terminal: Option<Entity<crate::terminal::Terminal>>,
     peer: Peer,
     label: String,
@@ -103,6 +90,8 @@ pub struct PeerView {
     sending: bool,
     activity: bool,
     scroll: ScrollHandle,
+    window_visible: bool,
+    reader_paused: bool,
     lease: Option<Task<()>>,
     watch: Option<Task<()>>,
     loading: Option<Task<()>>,
@@ -123,6 +112,7 @@ impl PeerView {
     ) -> Self {
         let mut view = Self {
             files: None,
+            upload_unconfirmed: false,
             terminal: None,
             remote,
             peer,
@@ -163,6 +153,8 @@ impl PeerView {
             sending: false,
             activity: false,
             scroll: ScrollHandle::new(),
+            window_visible: true,
+            reader_paused: false,
             lease: None,
             watch: None,
             loading: None,
@@ -180,13 +172,24 @@ impl PeerView {
         }
     }
 
-    pub fn can_close(&self) -> bool {
+    pub fn upload_at_risk(&self, cx: &App) -> bool {
+        self.upload_unconfirmed || self.upload_in_progress(cx)
+    }
+
+    pub fn can_close(&self, cx: &App) -> bool {
+        self.can_hide() && !self.upload_in_progress(cx)
+    }
+
+    pub fn can_hide(&self) -> bool {
         !self.sending && self.stopping.is_none() && !self.import_busy()
     }
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.terminal.is_some() {
             self.close_terminal(cx);
+            return;
+        }
+        if self.upload_in_progress(cx) {
             return;
         }
         self.close_files(cx);
@@ -255,7 +258,7 @@ impl PeerView {
     }
 
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
-        if !self.can_close() || self.disconnected {
+        if !self.can_close(cx) || self.disconnected {
             return;
         }
         if !self.snapshot.as_ref().is_some_and(|s| {
@@ -276,7 +279,7 @@ impl PeerView {
     }
 
     fn can_act(&self) -> bool {
-        self.can_close()
+        self.can_hide()
             && !self.disconnected
             && !self.archived
             && self.jump.is_none()

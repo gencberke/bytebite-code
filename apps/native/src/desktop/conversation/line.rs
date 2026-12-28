@@ -96,7 +96,38 @@ fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
 }
 
 struct Clock {
-    _timer: Task<()>,
+    timer: Option<Task<()>>,
+    _visibility: gpui::Subscription,
+}
+
+impl Clock {
+    fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let visibility = cx.observe_window_visibility(window, |clock, state, window, cx| {
+            clock.sync(state, window, cx);
+        });
+        let mut clock = Self {
+            timer: None,
+            _visibility: visibility,
+        };
+        clock.sync(window.visibility(), window, cx);
+        clock
+    }
+
+    fn sync(&mut self, state: WindowVisibility, window: &mut Window, cx: &mut Context<Self>) {
+        if state != WindowVisibility::Visible {
+            // No frame may run to unmount this row while the window is hidden.
+            self.timer = None;
+        } else if self.timer.is_none() {
+            self.timer = Some(cx.spawn_in(window, async move |clock, cx| {
+                loop {
+                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    if clock.update_in(cx, |_, _, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            }));
+        }
+    }
 }
 
 impl Desktop {
@@ -132,28 +163,8 @@ impl Desktop {
         let current = self.tabs[&key]
             .active_turn()
             .is_some_and(|t| t.id == turn.id);
-        if current && turn.settled_at_ms.is_none() {
-            window.use_keyed_state(
-                format!("clock-{key}-{}", turn.id),
-                cx,
-                |window, cx: &mut Context<Clock>| Clock {
-                    _timer: cx.spawn_in(window, async move |clock, cx| {
-                        loop {
-                            cx.background_executor().timer(Duration::from_secs(1)).await;
-                            if clock
-                                .update_in(cx, |_, w, cx| {
-                                    if w.is_visible() {
-                                        cx.notify()
-                                    }
-                                })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    }),
-                },
-            );
+        if live && current && turn.settled_at_ms.is_none() {
+            window.use_keyed_state(format!("clock-{key}-{}", turn.id), cx, Clock::new);
         }
         if turn.settled_at_ms.is_some() || current {
             let end = turn

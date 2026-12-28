@@ -18,6 +18,32 @@ pub(super) struct Cards {
 }
 
 impl Desktop {
+    // Initial and follow-up editors are deliberately window-local.
+    pub(in crate::desktop) fn unsaved_side_drafts(&self) -> HashMap<String, Draft> {
+        let initial = self
+            .branches
+            .cards
+            .drafts
+            .iter()
+            .filter(|(parent, _)| self.branches.pending(parent, false).is_none())
+            .map(|(parent, editor)| (drafts::draft_key(parent), &editor.draft));
+        let followups = self
+            .tabs
+            .iter()
+            .filter(|(key, tab)| {
+                tab.archive.is_none()
+                    && tab.sending.is_none()
+                    && !tab.uncertain
+                    && self.is_side(**key)
+            })
+            .map(|(_, tab)| (tab.key(), &tab.draft));
+        initial
+            .chain(followups)
+            .filter(|(_, draft)| *draft != &Draft::default())
+            .map(|(id, draft)| (id, draft.clone()))
+            .collect()
+    }
+
     pub(super) fn side_row(&self, parent: &str, closed: bool) -> Option<&SessionSummary> {
         relative(&self.model.snapshot.sessions, parent, closed)
     }

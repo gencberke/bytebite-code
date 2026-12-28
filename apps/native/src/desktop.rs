@@ -83,7 +83,7 @@ struct Tab {
     media: Entity<crate::media::Media>,
     conversation: conversation::ConversationState,
     sending: Option<String>,
-    saving: Option<Task<()>>,
+    saving: delivery::DraftSave,
     intake: intake::Intake,
     file_names: HashMap<String, String>,
     uncertain: bool,
@@ -232,6 +232,7 @@ pub struct Desktop {
     show_counts: HashMap<String, usize>,
     sidebar_state: sidebar::State,
     sidebar_rows: Vec<sidebar::Row>,
+    sidebar_clock: Option<Task<()>>,
     sidebar_list: ListState,
     #[cfg(feature = "driver")]
     render_count: u64,
@@ -258,6 +259,12 @@ pub struct Desktop {
 }
 
 impl Desktop {
+    pub(crate) fn prepare_for_quit(&mut self) {
+        self.flush_drafts();
+        self.pages.clear();
+        self.awake.end();
+    }
+
     pub fn new(
         host: Arc<Host>,
         store: DraftStore,
@@ -346,13 +353,6 @@ impl Desktop {
         let (dispatch, results) =
             bytebite_code_native::dispatch::Dispatch::start(host.engine.clone());
         let awake = Awake::new(&model.settings, &model.snapshot);
-        cx.on_app_quit(|this, _| {
-            this.flush_drafts();
-            this.pages.clear();
-            this.awake.end();
-            std::future::ready(())
-        })
-        .detach();
         cx.spawn_in(window, async move |this, cx| {
             while let Ok((token, result)) = results.recv().await {
                 if this
@@ -485,6 +485,7 @@ impl Desktop {
             collapsed: HashSet::new(),
             show_counts: HashMap::new(),
             sidebar_rows: vec![],
+            sidebar_clock: None,
             sidebar_state: Default::default(),
             sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
             #[cfg(feature = "driver")]
@@ -511,25 +512,7 @@ impl Desktop {
             focus,
         };
         this.rebuild_sidebar();
-        cx.spawn_in(window, async move |view, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_secs(30))
-                    .await;
-                if view
-                    .update_in(cx, |this, _, cx| {
-                        if this.sidebar && !this.covered() && !this.sidebar_rows.is_empty() {
-                            this.rebuild_sidebar();
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        this.sync_sidebar_clock(cx);
         this.connect_panels(cx);
         this.open(None, true, window, cx);
         this.restore_project(true, cx);
@@ -539,14 +522,9 @@ impl Desktop {
         cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.sync_attachments(window, cx);
             let visible = visibility == WindowVisibility::Visible;
-            this.usage_watch.visible = visible;
-            this.sync_usage_watch(cx);
+            this.sync_window_reads(visible, cx);
             this.notifications
                 .foreground(visible && window.is_window_active());
-            if !visible {
-                this.sync_activity_computers(false, cx);
-                this.pages.clear();
-            }
             // The next visible paint reconsiders only cards in the viewport.
             cx.notify();
         })

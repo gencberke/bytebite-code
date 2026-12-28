@@ -10,7 +10,7 @@ impl Desktop {
             return false;
         }
         if let Some(peer) = &self.peer {
-            if !peer.read(cx).can_close() {
+            if !peer.read(cx).can_close(cx) {
                 return false;
             }
             self.remote_drafts = peer.update(cx, |view, cx| view.leave(cx));
@@ -167,6 +167,7 @@ impl Desktop {
             if let Some((epoch, session)) = target {
                 view.open_listed(epoch, session);
             }
+            view.set_window_visible(self.usage_watch.visible, cx);
             view
         });
         cx.subscribe_in(

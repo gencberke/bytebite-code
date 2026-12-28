@@ -213,7 +213,7 @@ impl Render for Files {
                         })),
                 );
             }
-            if !self.committing {
+            if self.write != UploadPhase::Committing {
                 controls = controls.child(self.back(cx, "Cancel"));
             }
             return body.child(controls);

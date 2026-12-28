@@ -5,11 +5,18 @@ use crate::peer::{ActivityComputer, ActivityInventory, ActivityLease, ActivitySo
 use crate::remote::Peer;
 use bytebite_code_contracts::Snapshot;
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+enum Access {
+    #[default]
+    None,
+    Granted,
+    Connected,
+}
+
 #[derive(Default)]
 pub(super) struct Computers {
     active: bool,
-    suspended: bool,
-    readable: bool,
+    access: Access,
     lease: Option<Task<()>>,
     watchers: HashMap<Peer, Task<()>>,
     pub(super) items: Vec<ActivityComputer>,
@@ -17,6 +24,23 @@ pub(super) struct Computers {
 }
 
 impl Computers {
+    fn reset(&mut self, active: bool) -> bool {
+        let had_rows = !self.items.is_empty();
+        *self = Self {
+            active,
+            ..Default::default()
+        };
+        had_rows
+    }
+
+    fn should_wake(&mut self, next: Access, signing_out: bool) -> bool {
+        // A queued pre-sign-out result must not restart the old visit.
+        // Wake once for a new grant even while its route is still dialing.
+        let previous = self.access;
+        self.access = if signing_out { Access::None } else { next };
+        self.access > previous && self.lease.is_none()
+    }
+
     pub(super) fn source(&self, source: usize) -> Option<&ActivityComputer> {
         self.items.get(source.checked_sub(1)?)
     }
@@ -39,10 +63,8 @@ impl Desktop {
         if visible == computers.active {
             return;
         }
-        let had_rows = !computers.items.is_empty();
-        *computers = Computers::default();
-        if visible {
-            computers.active = true;
+        let had_rows = computers.reset(visible);
+        if visible && !self.preferences.read(cx).signing_out() {
             self.start_activity_lease(cx);
         }
         if had_rows {
@@ -51,11 +73,11 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn suspend_activity_for_sign_out(&mut self, cx: &mut Cx) {
-        let visible = self.sidebar_state.computers.active;
-        self.sync_activity_computers(false, cx);
-        // Do not let a pending pre-sign-out directory wake this visit.
-        self.sidebar_state.computers.active = visible;
-        self.sidebar_state.computers.suspended = visible;
+        let computers = &mut self.sidebar_state.computers;
+        // Keep the visit open without starting another read on the next paint.
+        if computers.reset(computers.active) {
+            self.rebuild_sidebar();
+        }
         cx.notify();
     }
 
@@ -151,19 +173,25 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let computers = &mut self.sidebar_state.computers;
-        if !computers.active || computers.suspended {
+        if !computers.active {
             return;
         }
         let old = computers.watchers.len();
         computers.watchers.retain(|peer, _| directory.lists(peer));
         computers.items.retain(|item| directory.lists(&item.peer));
-        let became_readable = !computers.readable && directory.has_readable();
-        computers.readable = directory.has_readable();
+        let signing_out = self.preferences.read(cx).signing_out();
+        let access = if directory.has_readable() {
+            Access::Connected
+        } else if directory.has_read_grant() {
+            Access::Granted
+        } else {
+            Access::None
+        };
+        let wake = computers.should_wake(access, signing_out);
         if !directory.has_bindings() {
             // Confirmed removal has no reason to run another status read.
             computers.lease = None;
         }
-        let wake = became_readable && computers.lease.is_none();
         if computers.watchers.len() != old || (!directory.has_bindings() && computers.incomplete) {
             computers.incomplete = directory.has_bindings();
             self.rebuild_sidebar();
@@ -230,5 +258,27 @@ impl Desktop {
                 cx,
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Access::*, Computers};
+
+    #[test]
+    fn visible_activity_ignores_queued_grants_then_wakes_once_after_sign_in() {
+        let mut visit = Computers {
+            active: true,
+            ..Default::default()
+        };
+        assert!(visit.should_wake(Connected, false));
+        visit.reset(visit.active);
+        assert!(visit.active);
+        assert!(!visit.should_wake(Connected, true));
+        assert!(!visit.should_wake(None, false));
+        assert!(visit.should_wake(Granted, false));
+        assert!(!visit.should_wake(Granted, false));
+        assert!(visit.should_wake(Connected, false));
+        assert!(!visit.should_wake(Connected, false));
     }
 }

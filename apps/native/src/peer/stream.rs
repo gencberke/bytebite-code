@@ -77,6 +77,47 @@ impl Overview {
 }
 
 impl PeerView {
+    pub fn set_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        if self.window_visible == visible {
+            return;
+        }
+        self.window_visible = visible;
+        if !visible {
+            self.pause_idle_reader(cx);
+        } else if self.reader_paused && self.lease.is_none() {
+            // Check the exact grant and fetch a full overview before showing
+            // cached controls. Do not restart a cancelled or exhausted retry.
+            self.check_lease(true, cx);
+        }
+        cx.notify();
+    }
+
+    fn pause_idle_reader(&mut self, cx: &App) -> bool {
+        // File transfers, terminals and command receipts share the live route.
+        // Reconsider at the next renewal once active work has settled.
+        if self.window_visible
+            || self.lease.is_none()
+            || !self.can_hide()
+            || self
+                .files
+                .as_ref()
+                .is_some_and(|panel| panel.read(cx).needs_connection())
+            || self
+                .terminal
+                .as_ref()
+                .is_some_and(|terminal| terminal.read(cx).needs_connection())
+            || self.upload.is_some()
+            || self.loading.is_some()
+            || self.reading.is_some()
+        {
+            return false;
+        }
+        self.lease = None;
+        self.watch = None;
+        self.reader_paused = true;
+        true
+    }
+
     fn disconnect(&mut self, cx: &mut Context<Self>) {
         self.offline(cx);
         self.schedule_retry(cx);
@@ -117,6 +158,7 @@ impl PeerView {
     }
 
     fn offline(&mut self, cx: &mut Context<Self>) {
+        self.reader_paused = false;
         self.lease = None;
         self.watch = None;
         self.loading = None;
@@ -159,9 +201,12 @@ impl PeerView {
         cx.notify();
     }
 
-    // Lease renewal is independent of a pending long poll. Both tasks are
-    // dropped with this view and never start another request while hidden.
+    // Lease renewal is independent of a pending long poll. Both tasks
+    // belong to the view unless a live operation still needs the route.
     fn check_lease(&mut self, first: bool, cx: &mut Context<Self>) {
+        if self.pause_idle_reader(cx) {
+            return;
+        }
         let remote = self.remote.clone();
         let peer = self.peer.clone();
         self.lease = Some(cx.spawn(async move |this, cx| {
@@ -203,7 +248,9 @@ impl PeerView {
                 };
                 if first {
                     this.disconnected = false;
-                    this.notice = None;
+                    if !this.reader_paused || this.snapshot.is_none() {
+                        this.notice = None;
+                    }
                     this.reload(None, cx);
                     this.watch(cursor, cx);
                 }
@@ -227,6 +274,9 @@ impl PeerView {
                     this.disconnect(cx);
                     return;
                 };
+                if this.pause_idle_reader(cx) {
+                    return;
+                }
                 if cursor != previous {
                     this.reload(ids, cx);
                 }
@@ -483,8 +533,12 @@ impl PeerView {
                     this.open_match(hit, cx);
                 }
                 this.sync_import(cx);
+                this.reader_paused = false;
                 this.retry_count = 0;
                 this.sync_files(refreshed, cx);
+                if this.pause_idle_reader(cx) {
+                    return;
+                }
                 if this.reload_due {
                     this.reload(None, cx);
                 }

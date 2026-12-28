@@ -232,14 +232,14 @@ impl PeerView {
                 {
                     entry = entry.child(self.note(project.name.clone()).truncate());
                 }
-                if self.can_close() {
+                if self.can_close(cx) {
                     entry =
                         entry
                             .cursor_pointer()
                             .hover(move |d| d.bg(hover))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if this.disconnected
-                                    || !this.can_close()
+                                    || !this.can_close(cx)
                                     || this.snapshot.as_ref().is_none_or(|s| {
                                         s.epoch != epoch || s.sessions.iter().any(|r| r.id == id)
                                     })
@@ -313,7 +313,7 @@ impl PeerView {
             if let Some(message) = hit {
                 entry = entry.child(self.note(message.snippet.clone()));
             }
-            if self.can_close() {
+            if self.can_close(cx) {
                 let epoch = results.epoch.clone();
                 let id = id.clone();
                 let hit = hit.cloned();
@@ -322,7 +322,7 @@ impl PeerView {
                     .cursor_pointer()
                     .hover(move |d| d.bg(hover))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if !this.can_close()
+                        if !this.can_close(cx)
                             || this.disconnected
                             || this.snapshot.as_ref().is_none_or(|s| {
                                 s.epoch != epoch

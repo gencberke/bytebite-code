@@ -6,6 +6,7 @@ mod agent_endpoint;
 mod providers;
 mod store;
 
+use crate::drafts::DraftStore;
 use bytebite_code_agent_endpoint::AgentEndpoint;
 use bytebite_code_engine::{Engine, ErrorLog, LocalError};
 use bytebite_code_remote::RemoteHost;
@@ -27,7 +28,7 @@ pub struct Host {
 impl Host {
     /// Call on a worker with the application's Tokio runtime entered. Storage
     /// and runtime recovery must be owned before provider discovery begins.
-    pub fn open() -> Result<Self, String> {
+    pub fn open() -> Result<(Self, DraftStore), String> {
         #[cfg(feature = "acceptance")]
         let launch = acceptance::Launch::read()?;
         #[cfg(feature = "acceptance")]
@@ -42,6 +43,9 @@ impl Host {
         let (providers, workspace) = (providers::installed()?, PathBuf::new());
 
         let retained = crate::drafts::attachments::retained(&directory)?;
+        // Keep the ownership scan read-only, then verify writable composer
+        // setup before starting the engine, its workers or external access.
+        let store = DraftStore::open(&directory)?;
         let errors = ErrorLog::start(&directory).ok();
         let engine = Engine::open_with_managed_drafts(
             workspace,
@@ -59,7 +63,7 @@ impl Host {
             .is_ok()
             .then_some(directory.as_path());
         let remote = RemoteHost::new(engine.clone(), folder);
-        Ok(Self {
+        let host = Self {
             engine,
             directory,
             remote,
@@ -68,7 +72,8 @@ impl Host {
             started: std::sync::Once::new(),
             stopped: OnceCell::new(),
             _ownership: ownership,
-        })
+        };
+        Ok((host, store))
     }
 
     /// Startup checks arm the engine's automatic resume timers. The first

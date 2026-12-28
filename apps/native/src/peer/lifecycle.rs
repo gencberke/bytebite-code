@@ -248,7 +248,7 @@ impl PeerView {
     }
 
     pub(super) fn management_ready(&self) -> bool {
-        self.can_close()
+        self.can_hide()
             && self.loading.is_none()
             && self.reading.is_none()
             && self.jump.is_none()

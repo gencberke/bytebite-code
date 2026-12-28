@@ -156,6 +156,14 @@ async fn outcome<T>(task: tokio::task::JoinHandle<Result<T, String>>) -> Result<
 }
 
 impl Terminal {
+    pub(crate) fn needs_connection(&self) -> bool {
+        self.busy
+            || self
+                .pane
+                .as_ref()
+                .is_some_and(|pane| !pane.exited && pane.lease.is_some())
+    }
+
     pub fn new(
         remote: Remote,
         peer: Peer,

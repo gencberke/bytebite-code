@@ -159,7 +159,7 @@ impl Desktop {
                 _listen: listen,
                 draft,
                 sending: None,
-                saving: None,
+                saving: Default::default(),
                 intake: Default::default(),
                 file_names: HashMap::new(),
                 uncertain,

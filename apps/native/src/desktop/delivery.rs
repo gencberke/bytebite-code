@@ -4,6 +4,23 @@ use super::*;
 use bytebite_code_engine::LocalTarget;
 pub(super) mod stop;
 
+/// A completed debounce timer does not imply a successful write.
+#[derive(Default)]
+pub(super) enum DraftSave {
+    #[default]
+    Saved,
+    Scheduled {
+        _timer: Task<()>,
+    },
+    Failed,
+}
+
+impl DraftSave {
+    pub(super) fn pending(&self) -> bool {
+        !matches!(self, Self::Saved)
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Mode {
     Send,
@@ -48,7 +65,7 @@ impl Desktop {
             });
         });
         if let Some(tab) = self.tabs.get_mut(&key) {
-            tab.saving = Some(timer);
+            tab.saving = DraftSave::Scheduled { _timer: timer };
         }
     }
 
@@ -62,21 +79,24 @@ impl Desktop {
         if tab.archive.is_some() {
             return true;
         }
-        tab.saving = None;
         if let Err(error) = self.store.save(LOCAL, &tab.key(), &tab.draft) {
+            tab.saving = DraftSave::Failed;
             self.notice = Some(format!("Draft could not be saved. {error}"));
             return false;
         }
+        tab.saving = DraftSave::Saved;
         true
     }
 
     pub(super) fn flush_drafts(&mut self) -> bool {
+        let mut saved = true;
         for key in self.layout.keys() {
-            if !self.persist(key) {
-                return false;
+            // Try every modified tab even if another write failed.
+            if self.tabs[&key].saving.pending() {
+                saved &= self.persist(key);
             }
         }
-        true
+        saved
     }
 
     pub(super) fn mode(&self, key: TabId, alternate: bool) -> Mode {

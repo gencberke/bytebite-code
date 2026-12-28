@@ -337,7 +337,7 @@ impl Desktop {
         {
             return;
         }
-        if self.tabs[&key].saving.is_some() && !self.persist(key) {
+        if self.tabs[&key].saving.pending() && !self.persist(key) {
             cx.notify();
             return;
         }

@@ -34,7 +34,7 @@ fn choose(mut scopes: Vec<Scope>, scope: Scope, enabled: bool) -> Vec<Scope> {
     scopes
 }
 
-fn remaining(request: &RemotePairRequest) -> u64 {
+pub(super) fn remaining(request: &RemotePairRequest) -> u64 {
     request
         .expires_at_ms
         .saturating_sub(chrono::Utc::now().timestamp_millis().max(0) as u64)

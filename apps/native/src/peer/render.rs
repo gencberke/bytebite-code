@@ -33,9 +33,9 @@ impl PeerView {
                             .small()
                             .ghost()
                             .label("This computer")
-                            .disabled(!self.can_close())
+                            .disabled(!self.can_close(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if this.can_close() {
+                                if this.can_close(cx) {
                                     cx.emit(PeerEvent::Close);
                                 }
                             })),
@@ -45,9 +45,9 @@ impl PeerView {
                             .small()
                             .ghost()
                             .label("Settings")
-                            .disabled(!self.can_close())
+                            .disabled(!self.can_close(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if this.can_close() {
+                                if this.can_close(cx) {
                                     cx.emit(PeerEvent::Settings);
                                 }
                             })),
@@ -69,6 +69,9 @@ impl PeerView {
                             .child(self.label.clone()),
                     ),
             );
+        if self.reader_paused {
+            return sidebar;
+        }
         let Some(snapshot) = &self.snapshot else {
             return sidebar;
         };
@@ -151,7 +154,7 @@ impl PeerView {
                 } else if row.unread {
                     entry = entry.child(self.note("New").text_color(p.accent));
                 }
-                if self.can_close() {
+                if self.can_close(cx) {
                     entry = entry
                         .cursor_pointer()
                         .hover(move |d| d.bg(p.hover))
@@ -175,6 +178,19 @@ impl Render for PeerView {
             .min_h_0()
             .h_full()
             .overflow_hidden();
+        if self.reader_paused {
+            return div()
+                .size_full()
+                .flex()
+                .bg(p.background)
+                .text_color(p.foreground)
+                .child(self.sidebar(cx))
+                .child(
+                    main.items_center()
+                        .justify_center()
+                        .child(self.note("Connecting…")),
+                );
+        }
         let title = self
             .session
             .as_ref()
@@ -269,6 +285,7 @@ impl Render for PeerView {
                     .ghost()
                     .label("Files")
                     .selected(self.files.is_some())
+                    .disabled(self.upload_in_progress(cx) || (self.files.is_none() && self.sending))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_files(cx))),
             );
         }
@@ -283,6 +300,7 @@ impl Render for PeerView {
                     .ghost()
                     .label("Terminal")
                     .selected(self.terminal.is_some())
+                    .disabled(self.upload_in_progress(cx))
                     .on_click(cx.listener(|this, _, w, cx| this.toggle_terminal(w, cx))),
             );
         }
@@ -327,6 +345,27 @@ impl Render for PeerView {
             main = main.child(self.note(message).px_4().py_2().text_color(p.warning));
         } else if self.stopping.is_some() && self.session.is_none() {
             main = main.child(self.note("Stopping turn…").px_4().py_2());
+        }
+        if self.upload_unconfirmed {
+            main = main.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .px_4()
+                    .py_2()
+                    .child(self.note(files::UNCONFIRMED).text_color(p.warning))
+                    .child(
+                        Button::new("dismiss-upload-warning")
+                            .small()
+                            .ghost()
+                            .label("Dismiss")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.upload_unconfirmed = false;
+                                cx.notify();
+                            })),
+                    ),
+            );
         }
         if let Some(notice) = self.notice.as_ref() {
             main = main.child(

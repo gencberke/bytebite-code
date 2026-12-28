@@ -405,12 +405,13 @@ impl Transfer {
         }
         Ok(())
     }
-    pub async fn commit(mut self) -> Result<()> {
+    pub async fn commit(mut self, publishing: impl FnOnce() -> Result<()>) -> Result<()> {
         if !self.upload() || self.more() {
             return Err(INVALID.into());
         }
         let route = &self.lease.route;
         route.check().await?;
+        publishing()?;
         if matches!(
             route
                 .call(Call::UploadCommit {
@@ -423,7 +424,7 @@ impl Transfer {
             self.lease.committed = true;
             Ok(())
         } else {
-            Err("Upload not confirmed. Check the destination before retrying.".into())
+            Err(super::UNCONFIRMED.into())
         }
     }
     pub async fn verified(self) -> Result<Vec<u8>> {
