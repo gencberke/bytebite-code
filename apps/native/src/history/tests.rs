@@ -160,6 +160,84 @@ fn buffered_fragment_uses_item_fence_and_keeps_a_matching_final_answer() {
 }
 
 #[test]
+fn an_empty_reply_growing_past_512_kib_stays_paged_after_settlement() {
+    let mut h = view();
+    let mut sequence = 20;
+    let mut answer = h.items["turn-1"][0].clone();
+    answer.text = value("", &sequence.to_string());
+    h.apply(&EngineEvent {
+        sequence,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(answer.clone()),
+        },
+    });
+    h.recount();
+
+    let mut text = String::new();
+    let mut append = |h: &mut History, fragment: &str| {
+        let previous_revision = sequence.to_string();
+        sequence += 1;
+        text.push_str(fragment);
+        h.apply(&EngineEvent {
+            sequence,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: "reply".into(),
+                field: ContentField::Text,
+                previous_revision,
+                value: value(&text, &sequence.to_string()),
+                fragment: fragment.into(),
+                trim_start_bytes: 0,
+                output_dropped_bytes: None,
+            },
+        });
+    };
+    let page = "a".repeat(16 * 1024);
+    for _ in 0..32 {
+        append(&mut h, &page);
+    }
+    let at_limit = &h.items["turn-1"][0].text;
+    assert!(at_limit.complete);
+    assert_eq!(at_limit.preview.len(), 512 * 1024);
+
+    append(&mut h, "🦈");
+    let expected = value(&text, &sequence.to_string());
+    let live = &h.items["turn-1"][0].text;
+    assert!(!live.complete);
+    assert_eq!(live, &expected);
+    assert_eq!(History::text_pages(live), Some(33));
+    let charged = h.bytes;
+    h.recount();
+    assert_eq!(charged, h.bytes);
+
+    // Settlement repeats the same revision in both the item and turn header.
+    answer.completed = true;
+    answer.text = expected.clone();
+    h.apply(&EngineEvent {
+        sequence: sequence + 1,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(answer.clone()),
+        },
+    });
+    let mut settled = turn(1);
+    settled.status = TurnStatus::Completed;
+    settled.final_assistant_message = Some(answer);
+    h.apply(&EngineEvent {
+        sequence: sequence + 2,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(settled),
+        },
+    });
+    assert_eq!(h.items["turn-1"][0].text, expected);
+    let final_reply = h.turns[0].final_assistant_message.as_ref().unwrap();
+    assert_eq!(final_reply.text, expected);
+    assert!(History::needs_message_pages(&final_reply.text));
+}
+
+#[test]
 fn older_page_cannot_demote_control_or_restore_a_closed_request() {
     let mut view = view();
     let request = serde_json::from_value(json!({
@@ -912,15 +990,16 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
     );
     assert!(!h.has_newer);
 
-    // Now grow a fully retained message beyond the budget. Escaped control
-    // bytes take six bytes each when encoded, even though the text fits.
+    // Keep the message under 512 KiB while the escaped NULs make its
+    // encoded body 2024 KiB. Appending another 120 KiB encoded forces eviction.
     let activity = h.items.get_mut("turn-1").unwrap().last_mut().unwrap();
-    let mut next = activity.text.clone();
-    activity.text.preview.truncate(2 * 1024 * 1024 - 24 * 1024);
+    activity.text.preview = "a".repeat(8 * 1024) + &"\0".repeat(336 * 1024);
     activity.text.byte_length = activity.text.preview.len().to_string();
+    let fragment = "\0".repeat(20 * 1024);
+    let mut next = activity.text.clone();
     next.preview.truncate(512);
     next.complete = false;
-    next.byte_length = (2 * 1024 * 1024 - 4 * 1024).to_string();
+    next.byte_length = (activity.text.preview.len() + fragment.len()).to_string();
     next.text_ref.revision = "next".into();
     let id = activity.id.clone();
     h.recount();
@@ -933,7 +1012,7 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
                 field: ContentField::Text,
                 previous_revision: "current".into(),
                 value: next,
-                fragment: "\0".repeat(20 * 1024),
+                fragment,
                 trim_start_bytes: 0,
                 output_dropped_bytes: None,
             },

@@ -269,7 +269,9 @@ pub(super) fn append(
         && old.text_ref.revision == previous
         && old.byte_length == old.preview.len().to_string()
         && let Some(end) = (old.preview.len() + fragment.len()).checked_sub(trim)
-        && end <= MESSAGE_LIMIT
+        // Keep a growing reply subject to the same layout budget as a
+        // restored one. The durable field remains readable in full by page.
+        && end <= OPEN_BUDGET
         && value.byte_length == end.to_string()
     {
         let original = old.preview.len();
