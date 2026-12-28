@@ -422,10 +422,21 @@ impl Plan {
                 }
                 #[cfg(target_os = "macos")]
                 Step::SystemQuit => {
+                    use objc2_foundation::NSObjectNSThreadPerformAdditions;
                     let app = objc2_app_kit::NSApplication::sharedApplication(
                         objc2::MainThreadMarker::new().expect("main window thread"),
                     );
-                    app.terminate(None);
+                    // AppKit waits for the termination reply in a nested run
+                    // loop. Start it from that loop, outside the main dispatch
+                    // queue that must run both the desktop and this driver.
+                    // SAFETY: NSApplication implements terminate: with a nullable sender.
+                    unsafe {
+                        app.performSelectorOnMainThread_withObject_waitUntilDone(
+                            objc2::sel!(terminate:),
+                            None,
+                            false,
+                        );
+                    }
                 }
                 #[cfg(target_os = "macos")]
                 Step::CancelQuit => loop {
