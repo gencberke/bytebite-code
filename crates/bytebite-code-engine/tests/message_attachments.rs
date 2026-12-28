@@ -891,6 +891,7 @@ async fn checking_attachment_delivery_never_starts_work_or_mistakes_deletion_for
     let receipt = engine.dispatch(send.clone());
     assert!(receipt.accepted, "{receipt:?}");
     let session = receipt.session_id.clone().unwrap();
+    assert!(engine.session_is_active(&session).unwrap());
     assert_eq!(
         engine.check_attachment_delivery(&send).unwrap(),
         Some(receipt)
@@ -916,10 +917,11 @@ async fn checking_attachment_delivery_never_starts_work_or_mistakes_deletion_for
     .await;
     let deleted = engine.dispatch(Command::DeleteSession {
         command_id: "delete".into(),
-        session_id: session,
+        session_id: session.clone(),
         remove_worktree: false,
     });
     assert!(deleted.accepted, "{deleted:?}");
+    assert!(!engine.session_is_active(&session).unwrap());
     assert!(engine.check_attachment_delivery(&send).is_err());
     assert!(engine.subscribe().snapshot.sessions.is_empty());
     assert_eq!(peer.requests.lock().unwrap().len(), 1);

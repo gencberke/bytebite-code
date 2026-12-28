@@ -1397,6 +1397,16 @@ impl Engine {
     pub fn event_sequence(&self) -> Result<u32, String> {
         Ok(self.0.lock_state()?.sequence)
     }
+    /// A first-message receipt can predate an archive or the current event
+    /// subscription. The UI cannot infer availability from a missing event.
+    pub fn session_is_active(&self, id: &str) -> Result<bool, String> {
+        let state = self.0.lock_state()?;
+        Ok(state
+            .sessions
+            .get(id)
+            .is_some_and(|s| s.summary.archive.is_none()))
+    }
+
     pub fn read_settings(&self) -> Result<SettingsSnapshot, String> {
         let state = self.0.lock_state()?;
         if state.store.is_none() {
