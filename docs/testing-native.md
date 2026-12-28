@@ -507,8 +507,8 @@ Run from the repository root:
 | `pnpm lint` / `pnpm format:check` | Focused static checks. `format:check` runs Prettier only, on the paths in `scripts/format-paths.mjs` (no Rust, no unrelated bulk reformat of the existing UI); Rust format is `cargo fmt --all --check`, a separate `pnpm check` step. |
 
 Install with `pnpm install`. Verified locally on 2026-11-11: macOS arm64,
-Rust/Cargo 1.99.1 with rustfmt/clippy (pinned by `rust-toolchain.toml`, so a newer
-stable cannot change lint or format results without a source change), Xcode, Node 26.9.0, pnpm 12.18.0,
+Rust/Cargo 1.99.1 with rustfmt/clippy (the current `rust-toolchain.toml` pin
+is 1.101.0), Xcode, Node 26.9.0, pnpm 12.18.0,
 Tauri 2.12.5 / CLI 2.12.4, ts-rs 12.0.1, Tokio 1.54.1,
 `@wdio/tauri-service` and `tauri-plugin-wdio-webdriver` 1.5.1,
 WebdriverIO 9.31.9. Native capabilities report WebKit 605.1.15 and macOS.

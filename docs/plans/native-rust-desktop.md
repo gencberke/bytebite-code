@@ -1,6 +1,6 @@
 # Move the desktop to native Rust
 
-Status: queued
+Status: active
 
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
@@ -11,12 +11,13 @@ Status: queued
 Provider processes remain independent. Ordinary use must never start a web
 context. Preserve browser and phone access.
 
-**Authority.** On 2026-12-28 the owner requested this plan and research.
-There is no overnight deadline. When assigned to execute GEN-410, the main agent
-owns the comparison and decides whether the migration is worthwhile. If yes,
-continue through every step without a second kickoff. The prototype is part
-of this plan. Existing [owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
-still apply to design changes, data risk, live quota and publication.
+**Scope.** The owner authorized an isolated, private candidate and test
+packages on 2026-12-28, including live cards on Linux when isolation holds.
+Keep the installed beta and its data separate. Replacement and general
+release still require owner acceptance. The main agent owns the comparison
+and records the decision on GEN-410. Existing
+[owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
+apply to design changes, data risk, live quota and publication.
 
 ## 1. Pin the reference and compare a working slice
 
@@ -119,6 +120,13 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **State:** not reviewed
-- **Last review:** none. Research and planning only.
-- **Open findings:** not assessed
+- **State:** findings open
+- **Last review:** Independent Codex QA agent `uzak_mesajlari_denetle`,
+  2026-12-28, native `peer`, `remote`, `desktop` and `preferences` modules at
+  `ba06baa4`. The follow-up found races in remote session removal, a
+  delayed Send after the target changed and work arriving during Quit.
+  See `ae7bf6ac` and `bbaa4068` for the corresponding source changes.
+- **Open findings:** [GEN-410](https://linear.app/gencberke/issue/GEN-410).
+  Verify those changes on the assembled candidate. Keep Stop available and
+  bound to the intended Turn during failed or superseded history reads.
+  Repeat independent review before handoff.
