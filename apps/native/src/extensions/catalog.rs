@@ -87,9 +87,9 @@ impl Extensions {
                 entry.title,
                 format!("Browse {}", entry.title),
                 cx,
-                move |view, _, cx| {
+                move |view, window, cx| {
                     view.collection = Some(entry);
-                    cx.notify();
+                    view.change_page(window, cx);
                 },
             )
             .hover(move |style| style.bg(p.hover))
@@ -157,7 +157,7 @@ impl Extensions {
                     view.tab = Tab::Installed;
                     view.detail = Some(index);
                     view.page = 0;
-                    cx.notify();
+                    view.change_page(window, cx);
                 } else {
                     setup(view, window, cx);
                 }
@@ -218,9 +218,8 @@ impl Extensions {
                             "back-directory",
                             "All extensions",
                             cx,
-                            |view, _, cx| {
-                                view.collection = None;
-                                cx.notify();
+                            |view, window, cx| {
+                                view.back(window, cx);
                             },
                         )
                         .icon(gpui_component::IconName::ArrowLeft),
@@ -269,7 +268,7 @@ impl Extensions {
                             view.collection = None;
                             view.search
                                 .update(cx, |input, cx| input.set_value("", window, cx));
-                            cx.notify();
+                            view.change_page(window, cx);
                         },
                     )),
             );

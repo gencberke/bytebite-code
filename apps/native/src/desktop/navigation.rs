@@ -506,9 +506,13 @@ impl Desktop {
     pub(super) fn edit_in_place(&mut self, key: TabId) {
         if self.active_conversation(key) {
             self.navigation.revision += 1;
-            if let Some((_, Some(traversal))) = &mut self.navigation.pending {
-                traversal.superseded = true;
-            }
+            self.supersede_traversal();
+        }
+    }
+
+    pub(super) fn supersede_traversal(&mut self) {
+        if let Some((_, Some(traversal))) = &mut self.navigation.pending {
+            traversal.superseded = true;
         }
     }
 
@@ -919,9 +923,10 @@ impl Desktop {
             return;
         }
         self.search = None;
+        self.supersede_traversal();
         self.library = false;
         self.settings = true;
-        self.track_section(chrome::Section::Settings);
+        self.settings_tab = true;
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);
         if providers {

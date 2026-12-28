@@ -39,7 +39,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  activity-idle|activity-archive|archive-undo|attachments|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
+  activity-idle|activity-archive|archive-undo|attachments|extensions|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection)
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
@@ -107,7 +107,7 @@ HTML
     head=$(git -C "$root/workspace" rev-parse HEAD)
     printf "create refs/heads/topic%s $head\n" {00..31} | git -C "$root/workspace" update-ref --stdin
     ;;
-  import-session|import-read-only|export-session|launch-menus|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
+  import-session|import-read-only|export-session|launch-menus|whats-new|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
   *) scenario=$journey ;;
 esac
 number=$((200 + RANDOM % 25000))

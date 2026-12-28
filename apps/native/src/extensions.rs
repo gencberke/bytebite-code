@@ -64,6 +64,7 @@ struct Setup {
 
 pub struct Extensions {
     engine: Engine,
+    focus: gpui::FocusHandle,
     palette: Palette,
     scope: Scope,
     visible: bool,
@@ -113,6 +114,7 @@ impl Extensions {
         });
         Self {
             engine,
+            focus: cx.focus_handle(),
             palette: Palette::new(false, false),
             scope: Scope::default(),
             visible: false,
@@ -265,6 +267,44 @@ impl Extensions {
             self.proposal = proposal.cloned();
             cx.notify();
         }
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_page(&self) -> &'static str {
+        if self.loading {
+            "loading"
+        } else if self.detail.is_some() {
+            "detail"
+        } else if self.collection.is_some() {
+            "collection"
+        } else {
+            "browse"
+        }
+    }
+
+    // The focused button disappears when the page changes. Keep the key path
+    // attached to the window so the next Back or Escape still reaches it.
+    fn change_page(&self, window: &mut Window, cx: &mut Context<Self>) {
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    /// Keep the window page open while a decision is pending or a nested view owns Back.
+    pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.writing || self.review.is_some() || self.setup.is_some() || self.waiting.is_some() {
+            return true;
+        }
+        if self.detail.take().is_some() {
+            self.page = 0;
+            self.notice = None;
+            if self.collection.is_some() {
+                self.tab = Tab::Discover;
+            }
+        } else if self.collection.take().is_none() {
+            return false;
+        }
+        self.change_page(window, cx);
+        true
     }
 
     pub fn hide(&mut self, cx: &mut Context<Self>) {

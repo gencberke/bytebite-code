@@ -135,30 +135,14 @@ const BAR: f32 = 36.;
 const MIN_CHAT: f32 = 240.;
 const MIN_PANEL: f32 = 320.;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Section {
-    Settings,
-    Extensions,
-}
-
 impl Desktop {
-    pub(super) fn track_section(&mut self, section: Section) {
-        if !self.auxiliary.contains(&section) {
-            self.auxiliary.push(section);
-        }
-    }
-
-    fn close_section(&mut self, section: Section, w: &mut Window, cx: &mut Cx) {
-        if section == Section::Settings && !self.preferences.read(cx).can_close() {
+    fn close_settings(&mut self, w: &mut Window, cx: &mut Cx) {
+        if !self.preferences.read(cx).can_close() {
             return;
         }
-        self.auxiliary.retain(|s| *s != section);
-        let visible = match section {
-            Section::Settings => &mut self.settings,
-            Section::Extensions => &mut self.library,
-        };
-        if *visible {
-            *visible = false;
+        self.settings_tab = false;
+        if self.settings {
+            self.settings = false;
             self.sync_surface(w, cx);
             self.focus_editor(w, cx);
         }
@@ -239,8 +223,8 @@ impl Desktop {
         let current = pane.current;
         let focused = current == self.active;
         let session_tools = !self.library && !self.settings && self.summary(current).is_some();
-        let slots =
-            (pane.tabs.len() + if focused { self.auxiliary.len() } else { 0 }).max(1) as f32;
+        let settings_tab = focused && self.settings_tab;
+        let slots = (pane.tabs.len() + usize::from(settings_tab)).max(1) as f32;
         let limit = (width - if session_tools { 119. } else { 55. } - if split { 32. } else { 0. })
             .max(48.);
         let tab_width = (limit / slots - 4.).clamp(96., 224.);
@@ -384,43 +368,27 @@ impl Desktop {
             }
             tabs = tabs.child(tab);
         }
-        for &section in self.auxiliary.iter().filter(|_| focused) {
-            let (name, glyph, current) = match section {
-                Section::Settings => ("Settings", "settings", self.settings),
-                Section::Extensions => ("Extensions", "blocks", self.library),
-            };
-            let close = if section == Section::Settings {
-                "Close settings"
-            } else {
-                "Close extensions"
-            };
+        if settings_tab {
             tabs = tabs.child(
-                action(
-                    format!("section-{name}"),
-                    name,
-                    p,
-                    cx,
-                    move |this, w, cx| match section {
-                        Section::Settings => this.show_settings(false, w, cx),
-                        Section::Extensions => this.show_extensions(None, w, cx),
-                    },
-                )
+                action("section-Settings", "Settings", p, cx, |this, w, cx| {
+                    this.show_settings(false, w, cx)
+                })
                 .w(px(tab_width))
                 .pl(px(9.))
                 .pr(px(4.))
                 .gap(px(8.))
                 .text_size(px(p.ui_size))
-                .when(current, |el| el.bg(p.selected))
-                .child(mark(glyph, 15., p.foreground))
-                .child(div().flex_1().truncate().child(name))
+                .when(self.settings, |el| el.bg(p.selected))
+                .child(mark("settings", 15., p.foreground))
+                .child(div().flex_1().truncate().child("Settings"))
                 .child(
                     icon(
-                        format!("section-close-{name}"),
-                        close,
+                        "section-close-Settings",
+                        "Close settings",
                         "x",
                         p,
                         cx,
-                        move |s, w, cx| s.close_section(section, w, cx),
+                        Self::close_settings,
                     )
                     .size(px(20.)),
                 ),
@@ -855,7 +823,7 @@ impl Desktop {
             bar
         };
         if !sessions || self.layout.panes.is_empty() {
-            let pane = if self.peer.is_some() {
+            let pane = if self.peer.is_some() || self.library {
                 None
             } else {
                 self.layout.pane(self.active)
@@ -1121,6 +1089,15 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        if self.library
+            && key == "escape"
+            && !event.keystroke.modifiers.modified()
+            && window.focused_input(cx).is_none()
+        {
+            self.close_surface(window, cx);
+            cx.stop_propagation();
+            return;
+        }
         if self.covered() || event.keystroke.modifiers.modified() {
             return;
         }
@@ -1214,6 +1191,14 @@ impl Desktop {
         !self.covered() && !self.attachment_open() && self.dismiss(cx)
     }
 
+    fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
+        if self.library {
+            self.can_select_tab(cx) && self.search.is_none() && self.dismiss(cx)
+        } else {
+            self.ready_for_navigation(cx)
+        }
+    }
+
     pub(super) fn can_go_back(&self) -> bool {
         self.settings
             || self.library
@@ -1265,10 +1250,12 @@ impl Desktop {
             self.close_search(window, cx);
             return;
         } else if self.library {
-            self.close_section(Section::Extensions, window, cx);
-            return;
+            if self.extensions.update(cx, |view, cx| view.back(window, cx)) {
+                return;
+            }
+            self.library = false;
         } else if self.settings {
-            self.close_section(Section::Settings, window, cx);
+            self.close_settings(window, cx);
             return;
         } else if self.peer.is_some() {
             if !self.leave_peer(cx) {
@@ -1394,12 +1381,12 @@ impl Render for Desktop {
                 s.close_surface(w, cx)
             }))
             .on_action(frame_action(cx, |s, _: &Settings, w, cx| {
-                if s.ready_for_navigation(cx) {
+                if s.ready_for_window_navigation(cx) {
                     s.show_settings(false, w, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &ToggleSidebar, _, cx| {
-                if s.ready_for_navigation(cx) {
+                if s.ready_for_window_navigation(cx) {
                     s.sidebar = !s.sidebar;
                     cx.notify();
                 }

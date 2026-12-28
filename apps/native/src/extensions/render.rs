@@ -495,10 +495,10 @@ impl Extensions {
             body = body.child(
                 self.card().child(
                     row().child(summary).child(
-                        button(("inspect", i), "Manage", cx, move |v, _, cx| {
+                        button(("inspect", i), "Manage", cx, move |v, window, cx| {
                             v.detail = Some(i);
                             v.page = 0;
-                            cx.notify();
+                            v.change_page(window, cx);
                         })
                         .icon(IconName::ChevronRight),
                     ),
@@ -516,10 +516,8 @@ impl Extensions {
             .child(
                 row()
                     .child(
-                        button("back", "Installed", cx, |view, _, cx| {
-                            view.detail = None;
-                            view.page = 0;
-                            cx.notify();
+                        button("back", "Installed", cx, |view, window, cx| {
+                            view.back(window, cx);
                         })
                         .icon(IconName::ArrowLeft),
                     )
@@ -821,6 +819,7 @@ impl Render for Extensions {
             self.review.is_some()
         );
         div()
+            .track_focus(&self.focus)
             .size_full()
             .min_w_0()
             .flex()

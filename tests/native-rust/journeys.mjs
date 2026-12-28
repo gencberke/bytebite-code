@@ -672,6 +672,69 @@ export const journeys = {
       wait({ menu: null, export: null, sessions: 1, turns: 1, fault: false })
     ]
   },
+  extensions: {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      click(140, 126),
+      wait({ extensions: true, extension_page: 'browse' }),
+      capture,
+      // The window page has no extension tab or new-draft button.
+      click(758, 18),
+      wait({ extensions: true, session: true, tabs: 1 }),
+      click(486, 219),
+      wait({ extension_page: 'collection' }),
+      capture,
+      press('escape'),
+      wait({ extensions: true, extension_page: 'browse', tabs: 1 }),
+      { op: 'resize', width: 960, height: 700 },
+      wait({ width: 960, height: 700 }),
+      capture,
+      press('escape'),
+      wait({ extensions: false, session: true, status: 'completed', editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      click(140, 126),
+      wait({ extensions: true }),
+      { op: 'action', action: 'settings' },
+      wait({ extensions: false, settings: true }),
+      click(140, 126),
+      wait({ extensions: true, settings: false }),
+      // The existing Settings tab stays available when a Session is reopened.
+      click(228, 18),
+      wait({ extensions: false, session: true, status: 'completed', editor: true }),
+      click(570, 18),
+      wait({ settings: true }),
+      press('escape'),
+      wait({ settings: false, session: true, editor: true, tabs: 1 }),
+      capture
+    ]
+  },
+  'whats-new': {
+    steps: [
+      ...completedSession().slice(0, 3),
+      click(20, 831),
+      wait({ settings_page: 'General' }),
+      click(1168, 406),
+      wait({ dialog: true }),
+      capture,
+      { op: 'scroll', x: 661, y: 520, delta: -450 },
+      capture,
+      press('escape'),
+      wait({ dialog: false, settings_page: 'General' }),
+      press('escape'),
+      wait({ settings: false }),
+      click(46, 832),
+      wait({ menu: 'updates' }),
+      click(99, 719),
+      wait({ dialog: true, menu: null }),
+      { op: 'resize', width: 960, height: 700 },
+      wait({ width: 960, height: 700, dialog: true }),
+      capture,
+      press('escape'),
+      wait({ dialog: false, settings: false, sessions: 0 })
+    ]
+  },
   attachments: {
     reply: 'Scripted answer.',
     steps: [
@@ -1575,8 +1638,8 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(returned.turn_id, before.turn_id, 'earlier send changed the first turn')
     return starts.length
   }
-  if (name === 'launch-menus' || name === 'draft-branch') {
-    assert.equal(starts.length, 0, 'a workspace or permissions choice must not send a turn')
+  if (name === 'launch-menus' || name === 'draft-branch' || name === 'whats-new') {
+    assert.equal(starts.length, 0, 'browsing desktop settings must not send a turn')
     assert.equal(interrupts.length, 0)
     return 0
   }

@@ -195,7 +195,7 @@ pub struct Desktop {
     model_picker: Option<choices::model::Picker>,
     projects: choices::workspace::Preferences,
     style: appearance::Style,
-    auxiliary: Vec<chrome::Section>,
+    settings_tab: bool,
     environment: choices::Environment,
     host: Arc<Host>,
     store: DraftStore,
@@ -420,8 +420,7 @@ impl Desktop {
                 }
                 this.settings = false;
                 if matches!(event, PreferencesEvent::Close) {
-                    this.auxiliary
-                        .retain(|section| *section != chrome::Section::Settings);
+                    this.settings_tab = false;
                 }
                 this.preferences.update(cx, |prefs, cx| prefs.hide(cx));
                 if let PreferencesEvent::OpenArchive(entry) = event {
@@ -445,7 +444,7 @@ impl Desktop {
             model_picker: None,
             projects: choices::workspace::Preferences::open(&host.directory),
             style,
-            auxiliary: Vec::new(),
+            settings_tab: false,
             environment: Default::default(),
             branches,
             stops: Default::default(),

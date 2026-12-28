@@ -1402,6 +1402,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).focused(w,cx)),
         "inspector":d.show_inspector,"side_chat":d.side_shown(d.active),
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
+        "extension_page":d.library.then(|| d.extensions.read(cx).driver_page()),
         "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
         "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.visible_tabs().count(),
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),

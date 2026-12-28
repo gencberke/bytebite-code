@@ -237,8 +237,9 @@ impl Desktop {
         {
             return;
         }
+        // A delayed Back must not replace the session after this page closes.
+        self.supersede_traversal();
         self.library = true;
-        self.track_section(chrome::Section::Extensions);
         self.settings = false;
         self.search = None;
         self.focus.focus(window, cx);
