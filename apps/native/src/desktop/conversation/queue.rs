@@ -5,6 +5,7 @@ use bytebite_code_contracts::{
     ChildRequestKind, InteractionMode, MessageAttachmentKind, QueuedMessage, SkillSelection,
     SteerStatus,
 };
+use bytebite_code_engine::LocalTarget;
 
 #[derive(Default)]
 pub(super) struct Tray {
@@ -114,7 +115,7 @@ impl Desktop {
         false
     }
 
-    fn queue_command(&mut self, key: TabId, command: Command, cx: &mut Cx) {
+    fn queue_command(&mut self, key: TabId, command: Command, observed: &LocalTarget, cx: &mut Cx) {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
@@ -186,13 +187,13 @@ impl Desktop {
             }
             _ => false,
         };
-        if !current {
+        if !current || self.model.queue_target(&session.id) != Some(observed) {
             self.notice =
                 Some("The queue changed. Review the current message before trying again.".into());
             cx.notify();
             return;
         }
-        if self.send(command.clone(), cx) {
+        if self.send_observed(command.clone(), Some(observed.clone()), cx) {
             self.tabs.get_mut(&key).unwrap().conversation.queue.pending = Some(command);
             cx.notify();
         }
@@ -335,6 +336,12 @@ impl Desktop {
             cx.notify();
             return;
         }
+        let Some(observed) = self.model.queue_target(&edit.session).cloned() else {
+            self.notice =
+                Some("The queue changed. Check the current message before trying again.".into());
+            cx.notify();
+            return;
+        };
         let changed = edit.original.skills.as_deref().unwrap_or_default() != edit.skills.as_slice();
         self.queue_command(
             key,
@@ -346,6 +353,7 @@ impl Desktop {
                 attachment_ids: edit.attachments.clone(),
                 skills: changed.then(|| edit.skills.clone()),
             },
+            &observed,
             cx,
         );
     }
@@ -421,7 +429,8 @@ impl Desktop {
         let turn = self.tabs.get(&key)?.active_turn()?;
         let target = session.steerable_turn_id.as_deref()?;
         let caps = &self.model.check(&session.provider_instance)?.capabilities;
-        if !waiting(message)
+        if self.stops.stopping_turn_id(&session.id, turn).is_some()
+            || !waiting(message)
             || steering(session, message)
             || !caps.steering
             || session.steering_unavailable == Some(true)
@@ -487,11 +496,13 @@ impl Desktop {
             return None;
         }
         let busy = tray.pending.is_some();
-        let managed = !busy
-            && session.archive.is_none()
-            && tab.opening.is_none()
-            && tab.history.is_some()
-            && self.online;
+        let managed = self.model.queue_target(&session.id).filter(|_| {
+            !busy
+                && session.archive.is_none()
+                && tab.opening.is_none()
+                && tab.history.is_some()
+                && self.online
+        });
         let mut header = row()
             .gap(px(4.))
             .child(icon(
@@ -529,7 +540,7 @@ impl Desktop {
             paused && (session.latest_turn_status.is_active() || tab.active_turn().is_some());
         if busy {
             header = header.child(caption("Updating…", p));
-        } else if managed && !resume_blocked {
+        } else if let Some(observed) = managed.filter(|_| !resume_blocked).cloned() {
             let session_id = session.id.clone();
             header = header.child(button(
                 format!("pause-{key}"),
@@ -551,6 +562,7 @@ impl Desktop {
                                 session_id,
                             }
                         },
+                        &observed,
                         cx,
                     );
                 },
@@ -575,7 +587,7 @@ impl Desktop {
                     .flex_1()
                     .truncate(),
             );
-            if managed {
+            if let Some(observed) = managed.cloned() {
                 let command = Command::StopAllBackgroundTasks {
                     command_id: id(),
                     session_id: session.id.clone(),
@@ -585,7 +597,7 @@ impl Desktop {
                     "Stop tasks and send",
                     p,
                     cx,
-                    move |this, _, cx| this.queue_command(key, command.clone(), cx),
+                    move |this, _, cx| this.queue_command(key, command.clone(), &observed, cx),
                 ));
             }
             frame = frame.child(line);
@@ -604,8 +616,9 @@ impl Desktop {
                     line = line.child(caption("Steering…", p));
                 } else if entry.delivery_turn_id.is_some() {
                     line = line.child(caption("Sending…", p));
-                } else if managed {
+                } else if let Some(observed) = managed {
                     if let Some(target) = self.queue_steer_target(key, session, entry) {
+                        let observed = observed.clone();
                         let cmd = Command::SteerQueuedMessage {
                             command_id: id(),
                             session_id: session.id.clone(),
@@ -618,7 +631,7 @@ impl Desktop {
                             "Steer",
                             p,
                             cx,
-                            move |this, _, cx| this.queue_command(key, cmd.clone(), cx),
+                            move |this, _, cx| this.queue_command(key, cmd.clone(), &observed, cx),
                         ));
                     }
                     if waiting(entry) {
@@ -632,6 +645,7 @@ impl Desktop {
                             move |this, w, cx| this.start_queue_edit(key, &message, w, cx),
                         ));
                     }
+                    let observed = observed.clone();
                     let command = Command::RemoveQueuedMessage {
                         command_id: id(),
                         session_id: session.id.clone(),
@@ -643,7 +657,7 @@ impl Desktop {
                         "x",
                         p,
                         cx,
-                        move |this, _, cx| this.queue_command(key, command.clone(), cx),
+                        move |this, _, cx| this.queue_command(key, command.clone(), &observed, cx),
                     ));
                 }
                 let mut details = Vec::new();

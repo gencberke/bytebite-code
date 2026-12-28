@@ -525,6 +525,66 @@ async fn stop_between_the_last_permit_read_and_the_write_prevents_the_write() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_queue_actions_cannot_use_a_message_changed_by_another_client() {
+    let fx = Fixture::working("work").await;
+    let session = &fx.session;
+    let snapshot = || fx.engine.read_session_control(session).unwrap();
+    let queued = fx.engine.dispatch(Command::QueueMessage {
+        command_id: "waiting".into(),
+        stopping_turn_id: None,
+        session_id: session.clone(),
+        text: "shown".into(),
+        model_selection: snapshot().summary.latest_model_selection,
+    });
+    assert!(queued.accepted, "{queued:?}");
+    let observed = snapshot();
+    let target = LocalTarget::queue(&observed.epoch, &observed.summary).unwrap();
+    fx.peer.0.reads.add_permits(2);
+    let entry = &observed.summary.queue.entries[0];
+    let edit = |id: &str, text: &str| Command::EditQueuedMessage {
+        command_id: id.into(),
+        session_id: session.clone(),
+        message_id: entry.id.clone(),
+        text: text.into(),
+        attachment_ids: vec![],
+        skills: None,
+    };
+    // Another client saves while the local command is waiting for admission.
+    let changed = fx.engine.dispatch(edit("remote", "replacement"));
+    assert!(changed.accepted, "{changed:?}");
+    let remove = Command::RemoveQueuedMessage {
+        command_id: "remove".into(),
+        session_id: session.clone(),
+        message_id: entry.id.clone(),
+    };
+    for command in [
+        Command::SteerQueuedMessage {
+            command_id: "steer".into(),
+            session_id: session.clone(),
+            expected_turn_id: fx.turn.clone(),
+            expected_provider_instance: observed.summary.provider_instance.clone(),
+            message_id: entry.id.clone(),
+        },
+        edit("overwrite", "stale"),
+        remove.clone(),
+    ] {
+        let receipt = fx.engine.dispatch_current(command, &target);
+        assert!(!receipt.accepted, "{receipt:?}");
+        assert_eq!(snapshot().summary.queue.entries[0].text, "replacement");
+    }
+    assert!(snapshot().summary.latest_steer.is_none());
+    assert!(fx.peer.0.steers.lock().unwrap().is_empty());
+    // A fresh review admits the same action. The receipt still wins after removal.
+    let refreshed = snapshot();
+    let fresh_target = LocalTarget::queue(&refreshed.epoch, &refreshed.summary).unwrap();
+    let accepted = fx.engine.dispatch_current(remove.clone(), &fresh_target);
+    assert!(accepted.accepted, "{accepted:?}");
+    assert!(snapshot().summary.queue.entries.is_empty());
+    assert_eq!(fx.engine.dispatch_current(remove, &fresh_target), accepted);
+    fx.engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn quit_preserves_a_revoked_queued_steer_before_cleanup() {
     let fx = Fixture::working("work").await;
     let selection = fx.engine.detail(&fx.session).unwrap().session.turns[0]

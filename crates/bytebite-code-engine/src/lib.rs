@@ -2179,7 +2179,7 @@ impl Engine {
     pub fn dispatch(&self, command: Command) -> CommandReceipt {
         self.dispatch_guarded(command, None)
     }
-    /// Admit a local message or Stop only while its observed target is current.
+    /// Admit a local message, queue action or Stop only while its observed target is current.
     pub fn dispatch_current(&self, command: Command, target: &LocalTarget) -> CommandReceipt {
         self.dispatch_guarded(command, Some(target))
     }

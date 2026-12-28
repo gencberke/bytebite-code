@@ -3,13 +3,14 @@
 use async_channel::{Receiver, Sender};
 use bytebite_code_contracts::*;
 use bytebite_code_engine::{Engine, LocalTarget, Subscription};
-use std::time::Duration;
+use std::{collections::HashMap, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
 pub struct Model {
     pub snapshot: Snapshot,
     pub settings: SettingsSnapshot,
     pub resources: Option<Box<ResourceUsageSample>>,
+    queue_targets: HashMap<String, LocalTarget>,
 }
 
 pub enum Delivery {
@@ -52,8 +53,14 @@ fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
             Err(error)
         }
     })?;
+    let queue_targets = snapshot
+        .sessions
+        .iter()
+        .filter_map(|row| LocalTarget::queue(&snapshot.epoch, row).map(|t| (row.id.clone(), t)))
+        .collect();
     Ok((
         Model {
+            queue_targets,
             snapshot,
             settings,
             resources: None,
@@ -149,6 +156,11 @@ impl Model {
             .find(|session| session.id == id)
     }
 
+    /// Capture at render time. A click may arrive after the row has changed.
+    pub fn queue_target(&self, session: &str) -> Option<&LocalTarget> {
+        self.queue_targets.get(session)
+    }
+
     pub fn check(&self, instance: &str) -> Option<&ProviderCheck> {
         self.snapshot
             .provider_checks
@@ -171,8 +183,32 @@ impl Model {
         s.sequence = sequence;
         use EngineUpdate::*;
         match update {
-            SessionChanged { session } => replace(&mut s.sessions, session, |a, b| a.id == b.id),
+            SessionChanged { session } => {
+                // Hash only on a queue change. Text fragments, timers and
+                // repaints must never rescan a queue of large prompts.
+                let old = s.sessions.iter_mut().find(|row| row.id == session.id);
+                if old.as_ref().is_none_or(|row| {
+                    row.queue != session.queue
+                        || row.provider_instance != session.provider_instance
+                        || row.archive.is_some() != session.archive.is_some()
+                }) {
+                    match LocalTarget::queue(&s.epoch, &session) {
+                        Some(target) => {
+                            self.queue_targets.insert(session.id.clone(), target);
+                        }
+                        None => {
+                            self.queue_targets.remove(&session.id);
+                        }
+                    }
+                }
+                if let Some(row) = old {
+                    *row = session;
+                } else {
+                    s.sessions.push(session);
+                }
+            }
             SessionRemoved { session_id } | SessionArchived { session_id } => {
+                self.queue_targets.remove(&session_id);
                 s.sessions.retain(|item| item.id != session_id);
                 s.restart_continuations
                     .retain(|item| item.session_id != session_id);

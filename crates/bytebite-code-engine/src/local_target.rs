@@ -16,6 +16,9 @@ pub struct LocalTarget {
 enum Action {
     Stop,
     ReceiptOnly,
+    Queue {
+        revision: [u8; 32],
+    },
     Message {
         status: TurnStatus,
         paused: bool,
@@ -38,6 +41,20 @@ impl LocalTarget {
             epoch: epoch.into(),
             action: Action::Stop,
         }
+    }
+
+    /// Bind queue controls to the complete queue shown by the client.
+    /// Editing an entry preserves its id, and Resume can run more than one.
+    pub fn queue(epoch: &str, row: &SessionSummary) -> Option<Self> {
+        if row.archive.is_some() || (!row.queue.paused && row.queue.entries.is_empty()) {
+            return None;
+        }
+        Some(Self {
+            epoch: epoch.into(),
+            action: Action::Queue {
+                revision: digest((&row.id, &row.provider_instance, &row.queue))?,
+            },
+        })
     }
 
     pub fn message(
@@ -98,6 +115,15 @@ impl LocalTarget {
                     && (status.is_active() || (!row.queue.paused && !row.queue.entries.is_empty()))
             }
             (
+                Action::Queue { .. },
+                Command::SteerQueuedMessage { .. }
+                | Command::EditQueuedMessage { .. }
+                | Command::RemoveQueuedMessage { .. }
+                | Command::ResumeQueue { .. }
+                | Command::PauseQueue { .. }
+                | Command::StopAllBackgroundTasks { .. },
+            ) => Self::queue(&state.epoch, row).as_ref() == Some(self),
+            (
                 Action::Message {
                     status: observed,
                     paused,
@@ -140,24 +166,24 @@ impl LocalTarget {
 }
 
 fn revision(row: &SessionSummary, turn_id: Option<&str>, paused: bool) -> Option<[u8; 32]> {
-    // Edits preserve entry ids. Stream the contents into a fixed-size digest
-    // without copying queued messages into the target or a temporary buffer.
+    digest((
+        &row.id,
+        turn_id,
+        &row.provider_instance,
+        (&row.workspace, &row.project_id, &row.worktree),
+        &row.side_chat_parent_id,
+        &row.latest_model_selection,
+        &row.next_model_selection,
+        &row.next_work_modes,
+        &row.queue.entries,
+        paused.then_some(&row.queue.pause_reason),
+    ))
+}
+
+// Stream the contents without copying queued messages into the target or
+// allocating a second buffer for their serialized form.
+fn digest(value: impl Serialize) -> Option<[u8; 32]> {
     let mut hash = Sha256::new();
-    serde_json::to_writer(
-        &mut hash,
-        &(
-            &row.id,
-            turn_id,
-            &row.provider_instance,
-            (&row.workspace, &row.project_id, &row.worktree),
-            &row.side_chat_parent_id,
-            &row.latest_model_selection,
-            &row.next_model_selection,
-            &row.next_work_modes,
-            &row.queue.entries,
-            paused.then_some(&row.queue.pause_reason),
-        ),
-    )
-    .ok()?;
+    serde_json::to_writer(&mut hash, &value).ok()?;
     Some(hash.finalize().into())
 }
