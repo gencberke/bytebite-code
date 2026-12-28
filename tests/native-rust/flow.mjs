@@ -223,8 +223,7 @@ try {
   let beforeRetry
   if (journey.retry) {
     const clicks = events.filter((e) => e.op === 'click_retry')
-    assert.equal(clicks.length, name === 'main-retry-empty' ? 2 : 1, 'unexpected retry clicks')
-    const offset = clicks.at(-1).state.wire_bytes_before_retry
+    const offset = clicks.at(-1)?.state.wire_bytes_before_retry
     assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing retry boundary')
     beforeRetry = parseLines(wire.subarray(0, offset))
   }

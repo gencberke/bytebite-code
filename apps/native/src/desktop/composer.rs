@@ -571,6 +571,8 @@ impl Desktop {
             outer = outer.child(caption("Preparing attachments…", p).px(px(8.)));
         } else if tab.recalling() {
             outer = outer.child(caption("Restoring message…", p).px(px(8.)));
+        } else if tab.retry_preparing() {
+            outer = outer.child(caption("Preparing message…", p).px(px(8.)));
         }
         if self.file_drag_over(key) {
             body = body.border_color(p.accent).child(

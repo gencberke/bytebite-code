@@ -1,6 +1,7 @@
 //! A manual retry owns its command and attachment copies for the life of
 //! this pane. It never submits, settles, or subtracts from the composer.
 use super::*;
+use crate::history::MessageCopy;
 use bytebite_code_contracts::{ProviderUpdateState, RequestStatus, SessionControl};
 use bytebite_code_engine::{Engine, LocalTarget};
 use gpui_component::WindowExt;
@@ -81,8 +82,13 @@ impl Target {
     }
 
     fn prepare(&self, engine: Engine, cancelled: &dyn Fn() -> bool) -> Result<Prepared, String> {
-        let prepared =
-            Prepared::copy_message(engine.clone(), &self.epoch, &self.message, cancelled)?;
+        let prepared = Prepared::copy_message(
+            engine.clone(),
+            &self.epoch,
+            &self.message,
+            MessageCopy::Retry,
+            cancelled,
+        )?;
         if cancelled() {
             return Err("Message copy cancelled.".into());
         }
@@ -126,7 +132,6 @@ impl Pending {
 }
 
 impl Tab {
-    #[cfg(feature = "driver")]
     pub(in crate::desktop) fn retry_preparing(&self) -> bool {
         self.conversation.retry.preparing.is_some()
     }
@@ -321,9 +326,27 @@ impl Desktop {
                 tab.conversation.retry.preparing = None;
                 cx.notify();
                 if tab.generation != generation
-                    || this.retry_target(key, cx).as_ref() != Some(target.as_ref())
+                    || tab.session.as_ref() != Some(&target.message.session_id)
+                    || this.model.snapshot.epoch != target.epoch
+                {
+                    return;
+                }
+                if this.retry_target(key, cx).as_ref() != Some(target.as_ref())
                     || w.has_active_dialog(cx)
                 {
+                    let tab = this.tabs.get_mut(&key).unwrap();
+                    if tab
+                        .history
+                        .as_ref()
+                        .and_then(|h| h.control.latest_turn.as_ref())
+                        .is_some_and(|turn| {
+                            turn.id == target.message.turn_id && turn.status == TurnStatus::Failed
+                        })
+                    {
+                        tab.fault.get_or_insert_with(|| {
+                            "Message not sent. Review the conversation and try again.".into()
+                        });
+                    }
                     return;
                 }
                 match result {

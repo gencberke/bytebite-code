@@ -242,6 +242,58 @@ pub(super) fn append(
     *old = value.clone();
 }
 
+// A retry can stream a larger original into one outgoing command. A draft
+// also has to fit the editor layout and remain cheap to reopen on startup.
+#[derive(Clone, Copy)]
+pub enum MessageCopy {
+    Draft,
+    Retry,
+}
+
+impl MessageCopy {
+    pub fn read(
+        self,
+        engine: &Engine,
+        epoch: &str,
+        session: &str,
+        value: &HistoryTextValue,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<String, String> {
+        self.assemble(epoch, session, value, |start| {
+            chunk(engine, session, value, start, cancelled)
+        })
+    }
+
+    fn assemble(
+        self,
+        epoch: &str,
+        session: &str,
+        value: &HistoryTextValue,
+        fetch: impl FnMut(usize) -> Result<HistoryTextChunk, HistoryReadError>,
+    ) -> Result<String, String> {
+        const UNREADABLE: &str = "The original message could not be read in full.";
+        let total: usize = value.byte_length.parse().map_err(|_| UNREADABLE)?;
+        let (limit, error) = match self {
+            Self::Draft => (
+                MESSAGE_LIMIT,
+                "Messages over 2 MiB cannot be restored to the editor.",
+            ),
+            Self::Retry => (super::BYTE_LIMIT, "Messages over 16 MiB cannot be retried."),
+        };
+        if total > limit {
+            return Err(error.into());
+        }
+        if value.complete {
+            return if value.preview.len() == total {
+                Ok(value.preview.clone())
+            } else {
+                Err(UNREADABLE.into())
+            };
+        }
+        read_span(epoch, session, value, None, limit, fetch).map_err(|e| e.message)
+    }
+}
+
 impl History {
     pub fn expand(
         engine: &Engine,
@@ -249,17 +301,7 @@ impl History {
         session_id: &str,
         value: &HistoryTextValue,
     ) -> Result<HistoryTextValue, String> {
-        Self::expand_cancellable(engine, epoch, session_id, value, || false)
-    }
-
-    pub fn expand_cancellable(
-        engine: &Engine,
-        epoch: &str,
-        session_id: &str,
-        value: &HistoryTextValue,
-        cancelled: impl Fn() -> bool,
-    ) -> Result<HistoryTextValue, String> {
-        read(engine, epoch, session_id, value, cancelled).map_err(|e| e.message)
+        read(engine, epoch, session_id, value, || false).map_err(|e| e.message)
     }
 
     /// Accept a completed read only while the exact field revision is mounted.
@@ -401,6 +443,32 @@ mod tests {
                 "ordinary expansion must stay bounded"
             ))
             .is_err()
+        );
+    }
+
+    #[test]
+    fn retry_can_copy_a_large_message_without_expanding_the_editor_or_history() {
+        let text = format!("{}🦈é", "x".repeat(MESSAGE_LIMIT - 1));
+        let value = descriptor(&text);
+        let copy = MessageCopy::Retry
+            .assemble("epoch", "session", &value, |start| {
+                Ok(part(&value, &text, start))
+            })
+            .unwrap();
+        assert_eq!(copy, text);
+        assert!(!value.complete);
+        assert!(
+            MessageCopy::Draft
+                .assemble("epoch", "session", &value, |_| panic!("draft too large"))
+                .is_err()
+        );
+
+        let mut huge = value;
+        huge.byte_length = (super::super::BYTE_LIMIT + 1).to_string();
+        assert!(
+            MessageCopy::Retry
+                .assemble("epoch", "session", &huge, |_| panic!("retry too large"))
+                .is_err()
         );
     }
 

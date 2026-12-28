@@ -95,26 +95,23 @@ impl Prepared {
         engine: Engine,
         epoch: &str,
         message: &HistoryItem,
+        destination: crate::history::MessageCopy,
         cancelled: impl Fn() -> bool,
     ) -> Result<Self, String> {
-        let text = if message.text.complete {
-            message.text.clone()
-        } else {
-            History::expand_cancellable(
-                &engine,
-                epoch,
-                &message.session_id,
-                &message.text,
-                &cancelled,
-            )?
-        };
-        if !text.complete || text.preview.len().to_string() != text.byte_length {
-            return Err("The original message could not be read in full.".into());
+        let text = destination.read(
+            &engine,
+            epoch,
+            &message.session_id,
+            &message.text,
+            &cancelled,
+        )?;
+        if cancelled() {
+            return Err("Message copy cancelled.".into());
         }
         let mut prepared = Prepared {
             engine,
             session: message.session_id.clone(),
-            text: text.preview,
+            text,
             files: vec![],
         };
         for file in message.attachments.iter().flatten() {

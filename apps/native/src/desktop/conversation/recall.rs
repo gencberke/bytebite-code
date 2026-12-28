@@ -1,6 +1,7 @@
 //! Up restores the latest user input only while this exact editor stays empty.
 //! The composer keeps its current settings. Skills and delivery are separate actions.
 use super::*;
+use crate::history::MessageCopy;
 use sent::Prepared;
 use stopped::review_comments;
 
@@ -84,7 +85,7 @@ impl Desktop {
         if item.text.complete && item.attachments.as_ref().is_none_or(Vec::is_empty) {
             self.install_recall(
                 key,
-                Prepared::copy_message(engine, &epoch, &item, || false),
+                Prepared::copy_message(engine, &epoch, &item, MessageCopy::Draft, || false),
                 w,
                 cx,
             );
@@ -96,8 +97,13 @@ impl Desktop {
             w,
             cx,
             move |cancelled| {
-                let prepared =
-                    Prepared::copy_message(engine.clone(), &read_epoch, &read, cancelled)?;
+                let prepared = Prepared::copy_message(
+                    engine.clone(),
+                    &read_epoch,
+                    &read,
+                    MessageCopy::Draft,
+                    cancelled,
+                )?;
                 if cancelled() {
                     return Err("Message copy cancelled.".into());
                 }

@@ -167,11 +167,26 @@ function retryMessage(withFiles, text) {
       wait({ session: false, tabs: 2 }),
       { op: 'action', action: 'previous_tab' },
       wait({ ...failed, draft_bytes: text.length, retry_preparing: false }),
-      ...(!text ? [{ op: 'release_message_copy' }] : []),
+      // The cancelled copy cannot send a message. If the model picker opens
+      // during the next copy, reveal the refusal before another deliberate try.
+      ...(!text
+        ? [
+            { op: 'release_message_copy' },
+            { op: 'hold_message_copy' },
+            { op: 'click_retry' },
+            wait({ ...failed, retry_preparing: true, fault: false }),
+            click(999, 813),
+            wait({ menu: 'model', retry_preparing: true }),
+            { op: 'release_message_copy' },
+            wait({ ...failed, retry_preparing: false, fault: true, menu: 'model' }),
+            press('escape'),
+            wait({ ...failed, menu: null, fault: true })
+          ]
+        : []),
       draft,
       capture,
       { op: 'click_retry' },
-      wait({ sessions: 1, turns: 2, status: 'working', reply: true }),
+      wait({ sessions: 1, turns: 2, status: 'working', reply: true, fault: false }),
       draft,
       capture,
       { op: 'mark', name: 'release-retry' },
@@ -841,6 +856,8 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
   if (journeys[name]?.retry) {
+    const clicks = events.filter((e) => e.op === 'click_retry')
+    assert.equal(clicks.length, name === 'main-retry-empty' ? 3 : 1, 'unexpected retry clicks')
     const attempts = (lines) =>
       lines.flatMap(({ direction, message }) => {
         if (direction === 'out' && ['turn/start', 'turn/steer', 'turn/interrupt'].includes(message.method)) {

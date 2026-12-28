@@ -7,6 +7,7 @@ pub use live::control_event;
 #[cfg(test)]
 mod tests;
 mod text;
+pub use text::MessageCopy;
 pub mod tools;
 
 use bytebite_code_contracts::{
