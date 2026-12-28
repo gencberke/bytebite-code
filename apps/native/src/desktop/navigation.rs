@@ -121,6 +121,7 @@ impl Desktop {
             window.defer(cx, move |window, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if scrolled {
+                        this.reader_scrolled(key, window, cx);
                         this.clear_selection_bar(key, cx);
                     }
                     if older {
@@ -620,12 +621,24 @@ impl Desktop {
     }
 
     pub(super) fn load(&mut self, key: TabId, position: Option<u32>, window: &Window, cx: &mut Cx) {
+        self.load_destination(key, position, None, window, cx);
+    }
+
+    pub(super) fn load_destination(
+        &mut self,
+        key: TabId,
+        position: Option<u32>,
+        destination: Option<conversation::navigator::Destination>,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
         let Some(session) = tab.session.clone() else {
             return;
         };
+        tab.conversation.navigator.begin(destination.is_some());
         tab.generation += 1;
         let generation = tab.generation;
         tab.opening = Some(Vec::new());
@@ -649,6 +662,9 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await.map_err(|e| e.to_string()).and_then(|x| x);
             let _ = this.update_in(cx, |this, _, cx| {
+                let cancelled = destination
+                    .as_ref()
+                    .is_some_and(|d| !d.valid(this, key, generation));
                 let Some(tab) = this
                     .tabs
                     .get_mut(&key)
@@ -657,6 +673,18 @@ impl Desktop {
                     return;
                 };
                 let events = tab.opening.take().unwrap_or_default();
+                if let Some(d) = &destination {
+                    tab.conversation.navigator.begin(false);
+                    if cancelled {
+                        cx.notify();
+                        return;
+                    }
+                    if !result.as_ref().is_ok_and(|h| d.accepts(h)) {
+                        tab.fault = Some("Could not open this turn. Select it to retry.".into());
+                        cx.notify();
+                        return;
+                    }
+                }
                 match result {
                     Ok(mut history) => {
                         for event in events {
@@ -676,6 +704,15 @@ impl Desktop {
                             tab.list.reset(0);
                             cx.notify();
                             return;
+                        }
+                        if let Some(d) = &destination {
+                            if !d.accepts(&history) {
+                                tab.fault =
+                                    Some("Could not open this turn. Select it to retry.".into());
+                                cx.notify();
+                                return;
+                            }
+                            tab.conversation.navigator.choose(d.position);
                         }
                         tab.list.reset(history.turns.len());
                         if let Some(index) = position

@@ -85,6 +85,8 @@ impl Style {
             _ => self.mono.clone(),
         };
         Theme::update(cx, |t| {
+            // Keep the idle caret visible without repainting the window twice a second.
+            t.cursor_blink = t.cursor_blink.with_idle_timeout(Duration::from_secs(5));
             t.font_family = ui;
             t.mono_font_family = mono;
             t.mono_font_size = px(p.code_size);

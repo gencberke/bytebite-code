@@ -8,9 +8,12 @@ mod archive;
 mod attachments;
 pub(super) use attachments::size_label;
 mod line;
+pub(super) mod navigator;
 mod queue;
 pub(super) mod quote;
+mod receipt;
 pub(super) mod restart;
+mod retry;
 mod selection;
 mod stopped;
 mod work;
@@ -21,8 +24,10 @@ pub(super) struct ConversationState {
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
     gallery: GalleryOrder,
+    pub(super) navigator: navigator::State,
     live_turn: Option<String>,
     queue: queue::Tray,
+    retry: retry::State,
     copied: Option<(String, Instant)>,
 }
 
@@ -262,10 +267,31 @@ impl Desktop {
                 .w_full()
                 .flex_1()
                 .min_h_0();
-                area = area.child(timeline);
+                if let Some(nav) = self.turn_navigator(key, history, width, window, cx) {
+                    let right = (width - COLUMN - 48.).clamp(12., 48.);
+                    area = area
+                        .child(
+                            column()
+                                .flex_1()
+                                .min_h_0()
+                                .w_full()
+                                .pl(px(36.))
+                                .pr(px(right - 12.))
+                                .child(timeline),
+                        )
+                        .child(nav);
+                } else {
+                    area = area.child(timeline);
+                }
             }
-            if history.has_newer || !tab.list.is_scrolled_to_end().unwrap_or(true) {
+            if history.has_newer
+                || !tab
+                    .list
+                    .is_scrolled_to_end()
+                    .unwrap_or_else(|| tab.list.is_following_tail())
+            {
                 let reload = history.has_newer;
+                let generation = tab.generation;
                 area = area.child(
                     row()
                         .absolute()
@@ -280,9 +306,20 @@ impl Desktop {
                                 p,
                                 cx,
                                 move |this, w, cx| {
+                                    if !this.visible_conversation(key)
+                                        || this.covered()
+                                        || this
+                                            .tabs
+                                            .get(&key)
+                                            .is_none_or(|t| t.generation != generation)
+                                    {
+                                        return;
+                                    }
                                     if reload {
                                         this.load(key, None, w, cx);
-                                    } else if let Some(tab) = this.tabs.get(&key) {
+                                    } else if let Some(tab) = this.tabs.get_mut(&key) {
+                                        tab.cancel_turn_jump();
+                                        tab.conversation.navigator.begin(false);
                                         tab.list.set_follow_mode(FollowMode::Tail);
                                         tab.list.scroll_to_end();
                                         cx.notify();
@@ -517,11 +554,9 @@ impl Desktop {
                     .iter()
                     .filter(|r| r.status != bytebite_code_contracts::RequestStatus::Pending)
                 {
-                    let result = r
-                        .selected_option_label
-                        .as_ref()
-                        .map_or_else(|| format!("{:?}", r.status), |value| value.preview.clone());
-                    work = work.child(caption(format!("{} · {result}", r.title.preview), p));
+                    if r.turn_id == turn.id && turn.session_id == h.control.session_id {
+                        work = work.child(self.history_receipt(key, r, window, cx));
+                    }
                 }
             }
             if let Some(tasks) = turn.progress.as_ref().and_then(|p| p.tasks.as_ref()) {
@@ -579,7 +614,9 @@ impl Desktop {
         let shows_limit = turn.limit.is_some() && recovery.is_some();
         body = body.children(recovery);
         if !shows_limit && let Some(error) = &turn.error {
-            body = body.child(div().text_color(p.danger).child(error.preview.clone()));
+            body = body
+                .child(div().text_color(p.danger).child(error.preview.clone()))
+                .children(self.try_again(key, turn, cx));
         }
         if let Some(last) = final_message
             && let Some(reply) = self.render_item(key, last, pref, Some(turn), window, cx)

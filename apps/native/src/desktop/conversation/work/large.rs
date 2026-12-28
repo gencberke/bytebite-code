@@ -62,7 +62,8 @@ impl Desktop {
         } else if read.page.is_none() {
             if let Some(error) = read.error.clone() {
                 let field = value.clone();
-                return row().child(caption(error, p).flex_1()).child(button(
+                // Keep navigation usable even if this particular chunk is unreadable.
+                let retry = row().child(caption(error, p).flex_1()).child(button(
                     format!("retry-{id}"),
                     "Retry",
                     p,
@@ -78,6 +79,9 @@ impl Desktop {
                         );
                     },
                 ));
+                return body
+                    .child(retry)
+                    .child(pager(&id, page, index, count, p, cx));
             }
             self.start_tool_read(
                 key,

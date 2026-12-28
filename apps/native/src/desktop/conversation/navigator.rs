@@ -1,0 +1,594 @@
+//! A short window of absolute Turn positions, independent of the resident history page.
+use super::*;
+use bytebite_code_contracts::HistoryWindow;
+
+fn positions(current: u32, last: u32) -> std::ops::RangeInclusive<u32> {
+    let first = current.saturating_sub(4).min(last.saturating_sub(8));
+    first..=first.saturating_add(8).min(last)
+}
+
+#[derive(Default)]
+pub(in crate::desktop) struct State {
+    pending: bool,
+    chosen: Option<u32>,
+    scrolling: Option<Task<()>>,
+}
+
+impl State {
+    pub(in crate::desktop) fn begin(&mut self, pending: bool) {
+        *self = Self {
+            pending,
+            ..Self::default()
+        };
+    }
+
+    pub(in crate::desktop) fn choose(&mut self, position: u32) {
+        self.chosen = Some(position);
+    }
+}
+
+fn current(tab: &Tab, history: &History, last: u32) -> u32 {
+    if let Some(position) = tab.conversation.navigator.chosen {
+        return position.min(last);
+    }
+    if !history.has_newer && tab.list.is_following_tail() {
+        return last;
+    }
+    let viewport = tab.list.viewport_bounds();
+    let line = viewport.top() + viewport.size.height / 4.;
+    let mut index = tab
+        .list
+        .logical_scroll_top()
+        .item_ix
+        .min(history.turns.len() - 1);
+    while index + 1 < history.turns.len()
+        && tab
+            .list
+            .bounds_for_item(index + 1)
+            .is_some_and(|b| b.top() <= line)
+    {
+        index += 1;
+    }
+    history.turns[index].position.min(last)
+}
+
+#[derive(Clone)]
+pub(in crate::desktop) struct Destination {
+    session: String,
+    epoch: String,
+    pub(in crate::desktop) position: u32,
+    id: Option<String>,
+}
+
+impl Destination {
+    fn matches(&self, turn: &TurnOverview) -> bool {
+        turn.position == self.position
+            && turn.session_id == self.session
+            && self.id.as_ref().is_none_or(|id| *id == turn.id)
+    }
+
+    fn same_session(&self, h: &History) -> bool {
+        h.control.session_id == self.session
+            && h.control.summary.id == self.session
+            && h.control.epoch == self.epoch
+            && h.control.summary.archive.is_none()
+            && h.control.latest_turn.as_ref().is_some_and(|last| {
+                last.session_id == self.session && last.position >= self.position
+            })
+    }
+
+    pub(in crate::desktop) fn accepts(&self, h: &History) -> bool {
+        self.same_session(h) && h.turns.iter().any(|t| self.matches(t))
+    }
+
+    pub(in crate::desktop) fn valid(&self, desktop: &Desktop, key: TabId, generation: u64) -> bool {
+        !desktop.covered()
+            && desktop.visible_conversation(key)
+            && desktop.model.snapshot.epoch == self.epoch
+            && desktop.summary(key).is_some_and(|row| {
+                row.id == self.session
+                    && row.archive.is_none()
+                    && row.side_chat_expires_at_ms.is_none()
+            })
+            && desktop.tabs.get(&key).is_some_and(|tab| {
+                tab.generation == generation
+                    && tab.archive.is_none()
+                    && tab.session.as_ref() == Some(&self.session)
+                    && (tab.opening.is_none() || tab.conversation.navigator.pending)
+                    && tab.history.as_ref().is_some_and(|h| self.same_session(h))
+            })
+    }
+}
+
+struct Preview {
+    id: String,
+    prompt: String,
+    reply: String,
+}
+
+// Expanded messages can be megabytes long. Bound even whitespace scanning
+// before trimming or copying text for the nine accessible names.
+fn excerpt(text: &str) -> Option<String> {
+    const LIMIT: usize = 160;
+    let end = text.char_indices().nth(LIMIT).map(|(at, _)| at);
+    let prefix = text[..end.unwrap_or(text.len())].trim();
+    if prefix.is_empty() {
+        return None;
+    }
+    let mut short = String::with_capacity(prefix.len() + 3);
+    for word in prefix.split_whitespace() {
+        if !short.is_empty() {
+            short.push(' ');
+        }
+        short.push_str(word);
+    }
+    if end.is_some() {
+        if short.chars().count() == LIMIT {
+            short.pop();
+            // Prefer whole words, but keep a useful prefix of long paths and code.
+            if let Some((head, tail)) = short.rsplit_once(' ')
+                && tail.chars().count() < 32
+            {
+                short.truncate(head.len());
+            }
+        }
+        short.push('…');
+    }
+    Some(short)
+}
+
+fn prompt(turn: &TurnOverview) -> String {
+    let user = turn.user_message.as_ref();
+    user.and_then(|m| m.child_request.as_ref())
+        .map(|c| c.task_title.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| {
+            user.map(|m| m.text.preview.as_str())
+                .filter(|s| !s.is_empty())
+        })
+        .or_else(|| {
+            turn.opening_notice
+                .as_ref()
+                .map(|m| m.text.preview.as_str())
+        })
+        .and_then(excerpt)
+        .unwrap_or_else(|| {
+            if user
+                .and_then(|m| m.attachments.as_ref())
+                .is_some_and(|a| !a.is_empty())
+            {
+                "Attachment".into()
+            } else {
+                "Turn".into()
+            }
+        })
+}
+
+fn reply(turn: &TurnOverview) -> String {
+    turn.final_assistant_message
+        .as_ref()
+        .map(|m| m.text.preview.as_str())
+        .filter(|s| !s.is_empty())
+        .or_else(|| turn.error.as_ref().map(|e| e.preview.as_str()))
+        .and_then(excerpt)
+        .unwrap_or_else(|| {
+            match turn.status {
+                TurnStatus::Working => "Working…",
+                TurnStatus::Stopping => "Stopping…",
+                TurnStatus::Completed => "Completed",
+                TurnStatus::Interrupted => "Interrupted",
+                TurnStatus::Failed => "Failed",
+            }
+            .into()
+        })
+}
+
+fn preview(turn: &TurnOverview) -> Preview {
+    Preview {
+        id: turn.id.clone(),
+        prompt: prompt(turn),
+        reply: reply(turn),
+    }
+}
+
+fn turn_label(position: u32, prompt: Option<&str>, active: bool) -> String {
+    let mut label = format!("Turn {}", u64::from(position) + 1);
+    if let Some(text) = prompt {
+        label.push_str(": ");
+        label.push_str(text);
+    }
+    if active {
+        label.push_str(", current turn");
+    }
+    label
+}
+
+// Mounted marks own their hover jobs. Moving off the mark or unmounting
+// the pane drops the job, even if the blocking read has already started.
+#[derive(Default)]
+struct Hover {
+    job: Option<Task<()>>,
+    open: bool,
+    result: Option<Option<Preview>>,
+}
+
+impl Tab {
+    pub(super) fn cancel_turn_jump(&mut self) -> bool {
+        if !self.conversation.navigator.pending {
+            return false;
+        }
+        // The resident history also receives every event during a jump.
+        self.generation += 1;
+        self.opening = None;
+        self.conversation.navigator.begin(false);
+        true
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn reader_scrolled(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get_mut(&key) else {
+            return;
+        };
+        if tab.cancel_turn_jump() {
+            cx.notify();
+        }
+        let Some(h) = tab.history.as_ref().filter(|h| !h.turns.is_empty()) else {
+            return;
+        };
+        let Some(last) = h.control.latest_turn.as_ref().filter(|t| t.position > 0) else {
+            return;
+        };
+        let frozen = current(tab, h, last.position);
+        let state = &mut tab.conversation.navigator;
+        state.choose(frozen);
+        state.scrolling = Some(cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(140))
+                .await;
+            let _ = this.update_in(cx, |this, _, cx| {
+                if let Some(tab) = this.tabs.get_mut(&key) {
+                    tab.conversation.navigator.chosen = None;
+                    cx.notify();
+                }
+            });
+        }));
+    }
+
+    fn scroll_marks(
+        &mut self,
+        key: TabId,
+        generation: u64,
+        delta: Pixels,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        if self.covered() || !self.visible_conversation(key) || delta == px(0.) {
+            return;
+        }
+        let Some(tab) = self.tabs.get(&key).filter(|t| t.generation == generation) else {
+            return;
+        };
+        let older = delta < px(0.) && tab.list.logical_scroll_top().item_ix <= 2;
+        self.reader_scrolled(key, window, cx);
+        self.clear_selection_bar(key, cx);
+        self.tabs[&key].list.scroll_by(delta);
+        if older {
+            self.older(key, window, cx);
+        }
+        self.prune_pages(key, cx);
+        cx.notify();
+    }
+
+    fn navigate_turn(
+        &mut self,
+        key: TabId,
+        generation: u64,
+        target: Destination,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !target.valid(self, key, generation) || !self.allow_passage_close(key, cx) {
+            return;
+        }
+        let tab = self.tabs.get_mut(&key).unwrap();
+        let history = tab.history.as_ref().unwrap();
+        let index = history
+            .turns
+            .iter()
+            .position(|t| t.position == target.position);
+        if let Some(index) = index {
+            if !target.matches(&history.turns[index]) {
+                return;
+            }
+            tab.cancel_turn_jump();
+            tab.conversation.navigator.begin(false);
+            tab.conversation.navigator.choose(target.position);
+            tab.list.set_follow_mode(FollowMode::Normal);
+            tab.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: px(0.),
+            });
+            self.clear_selection_bar(key, cx);
+            cx.notify();
+        } else {
+            self.load_destination(key, Some(target.position), Some(target), window, cx);
+        }
+    }
+
+    fn hover_turn(
+        &self,
+        key: TabId,
+        generation: u64,
+        target: Destination,
+        state: &Entity<Hover>,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        let weak = state.downgrade();
+        let job = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor()
+                .timer(Duration::from_millis(80))
+                .await;
+            let engine = this.update_in(cx, |this, _, cx| {
+                let state = weak.upgrade()?;
+                if !target.valid(this, key, generation) {
+                    return None;
+                }
+                state.update(cx, |s, _| s.open = true);
+                cx.notify();
+                target.id.is_none().then(|| this.host.engine.clone())
+            });
+            let Ok(Some(engine)) = engine else { return };
+            let request = target.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let mut page = engine
+                    .read_session_history(
+                        &request.session,
+                        HistoryWindow::AtTurn {
+                            position: request.position,
+                        },
+                    )
+                    .ok()?;
+                if page.session_id != request.session
+                    || page.epoch != request.epoch
+                    || page.parent_id.is_some()
+                    || page.entries.len() != 1
+                {
+                    return None;
+                }
+                let turn = page.entries.pop()?;
+                request.matches(&turn).then(|| preview(&turn))
+            })
+            .await
+            .ok()
+            .flatten();
+            let _ = this.update_in(cx, |this, _, cx| {
+                if let Some(state) = weak.upgrade()
+                    && target.valid(this, key, generation)
+                {
+                    state.update(cx, |s, _| s.result = Some(result));
+                    cx.notify();
+                }
+            });
+        });
+        state.update(cx, |s, _| s.job = Some(job));
+    }
+
+    pub(super) fn turn_navigator(
+        &self,
+        key: TabId,
+        h: &History,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<Div> {
+        let last = h.control.latest_turn.as_ref()?.position;
+        if last == 0 || h.turns.is_empty() {
+            return None;
+        }
+        let tab = &self.tabs[&key];
+        let generation = tab.generation;
+        let reading = current(tab, h, last);
+        let left = ((width - COLUMN) / 2. - 48.).max(0.);
+        let p = Palette {
+            hover: transparent_black(),
+            ..self.palette
+        };
+        let mut marks = column()
+            .id(format!("turn-nav-{key}"))
+            .role(Role::Group)
+            .aria_label("Conversation turns")
+            .on_scroll(cx.listener(move |this, e: &ScrollEvent, w, cx| {
+                cx.stop_propagation();
+                this.scroll_marks(key, generation, -e.delta.pixel_delta(px(16.)).y, w, cx);
+            }))
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                if event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let Some(tab) = this.tabs.get(&key) else {
+                    return;
+                };
+                let delta = match event.keystroke.key.as_str() {
+                    "up" => px(-40.),
+                    "down" => px(40.),
+                    "pageup" => -tab.list.viewport_bounds().size.height,
+                    "pagedown" => tab.list.viewport_bounds().size.height,
+                    _ => return,
+                };
+                cx.stop_propagation();
+                this.scroll_marks(key, generation, delta, w, cx);
+            }));
+        let mut tip = None;
+        let range = positions(reading, last);
+        let center = i64::from(*range.start()) + i64::from(*range.end());
+        for position in range {
+            let id = format!("turn-mark-{key}-{generation}-{position}");
+            let state = window.use_keyed_state(format!("hover-{id}"), cx, |_, _| Hover::default());
+            let hover = state.read(cx);
+            let resident = h
+                .turns
+                .iter()
+                .find(|t| t.position == position && t.session_id == h.control.session_id);
+            let cached = hover.result.as_ref().and_then(Option::as_ref);
+            let resident_prompt = resident.map(prompt);
+            let title = resident_prompt
+                .as_deref()
+                .or_else(|| cached.map(|e| e.prompt.as_str()));
+            let target = Destination {
+                session: h.control.session_id.clone(),
+                epoch: h.control.epoch.clone(),
+                position,
+                id: resident
+                    .map(|t| t.id.clone())
+                    .or_else(|| cached.map(|e| e.id.clone())),
+            };
+            let active = position == reading;
+            let label = turn_label(position, title, active);
+            if hover.open && target.valid(self, key, generation) {
+                let prompt = title
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| turn_label(position, None, false));
+                let reply = resident
+                    .map(reply)
+                    .or_else(|| cached.map(|e| e.reply.clone()))
+                    .unwrap_or_else(|| {
+                        if hover.result.is_some() {
+                            "Could not load this turn.".into()
+                        } else {
+                            "Loading…".into()
+                        }
+                    });
+                tip = Some(
+                    column()
+                        .absolute()
+                        .left(px(44.))
+                        .mt(px((2 * i64::from(position) - center) as f32 * 16.))
+                        .w(px((width - left - 52.).clamp(0., 320.)))
+                        .bg(p.popover)
+                        .rounded(px(8.))
+                        .p(px(12.))
+                        .shadow_md()
+                        .gap(px(4.))
+                        .text_size(px(p.ui_size))
+                        .line_height(px(18.))
+                        .text_color(p.foreground)
+                        .child(
+                            div()
+                                .line_clamp(2)
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(prompt),
+                        )
+                        .child(div().line_clamp(3).text_color(p.muted).child(reply)),
+                );
+            }
+            let click = target.clone();
+            marks = marks.child(
+                action(id, label, p, cx, move |this, w, cx| {
+                    this.navigate_turn(key, generation, click.clone(), w, cx)
+                })
+                .group("turn-mark")
+                .h(px(16.))
+                .w(px(40.))
+                .justify_center()
+                .on_hover(cx.listener(move |this, hovered: &bool, w, cx| {
+                    if *hovered {
+                        this.hover_turn(key, generation, target.clone(), &state, w, cx);
+                    } else {
+                        state.update(cx, |s, _| *s = Hover::default());
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .h(px(2.))
+                        .rounded_full()
+                        .w(px(if active { 16. } else { 12. }))
+                        .bg(p.foreground.opacity(if active { 1. } else { 0.3 }))
+                        .when(!active, |d| {
+                            d.group_hover("turn-mark", move |s| s.bg(p.foreground.opacity(0.6)))
+                        }),
+                ),
+            );
+        }
+        Some(
+            column()
+                .absolute()
+                .left(px(left))
+                .top_0()
+                .bottom_0()
+                .justify_center()
+                .w(px(40.))
+                .child(marks)
+                .children(tip),
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Destination, TurnOverview, excerpt, positions, preview, turn_label};
+    use serde_json::json;
+
+    #[test]
+    fn marks_follow_absolute_positions_at_both_edges_of_a_paged_conversation() {
+        assert_eq!(positions(1, 1), 0..=1);
+        assert_eq!(positions(1, 120), 0..=8);
+        assert_eq!(positions(60, 120), 56..=64);
+        assert_eq!(positions(119, 120), 112..=120);
+        assert_eq!(positions(u32::MAX, u32::MAX).count(), 9);
+    }
+
+    #[test]
+    fn long_unicode_names_keep_the_turn_number_and_current_location() {
+        let question = format!("  What\n  about  {}", "🦊".repeat(524_288));
+        let title = excerpt(&question).unwrap();
+        assert!(title.starts_with("What about 🦊"));
+        assert!(title.ends_with('…'));
+        assert!(title.chars().count() <= 160);
+        assert_eq!(
+            turn_label(41, Some(&title), true),
+            format!("Turn 42: {title}, current turn")
+        );
+        assert_eq!(turn_label(41, None, false), "Turn 42");
+        assert_eq!(excerpt(&"界".repeat(160)), Some("界".repeat(160)));
+        let words = format!("{} example nextword", "界".repeat(150));
+        assert_eq!(
+            excerpt(&words),
+            Some(format!("{} example…", "界".repeat(150)))
+        );
+    }
+
+    #[test]
+    fn a_previewed_destination_rejects_replacements_at_the_same_ordinal() {
+        let field = json!({"preview":"test","complete":true,"byteLength":"4","textRef":{"id":"field","revision":"1"}});
+        let mut turn: TurnOverview = serde_json::from_value(json!({
+            "id":"expected","sessionId":"first","position":12,
+            "origin":"user","status":"failed","startedAtMs":1,
+            "modelProvider":field,"modelId":field,"runtimeMode":field,
+            "itemCount":1,"requestCount":0,"noticeCount":0,"planCount":0,
+            "hasUnfinishedContent":false,"hasUnfinishedMessageContent":false,
+            "userMessage":{"id":"message","sessionId":"first","turnId":"expected",
+              "position":0,"kind":"userMessage","createdAtMs":1,"completed":true,"text":field}
+        }))
+        .unwrap();
+        let shared_prefix = "界".repeat(200);
+        turn.id = format!("{shared_prefix}-original");
+        let shown = preview(&turn);
+        assert_eq!(shown.prompt, "test");
+        assert_eq!(shown.reply, "Failed");
+        let target = Destination {
+            session: "first".into(),
+            epoch: "engine".into(),
+            position: 12,
+            id: Some(shown.id),
+        };
+        assert!(target.matches(&turn));
+        turn.session_id = "second".into();
+        assert!(!target.matches(&turn));
+        turn.session_id = "first".into();
+        turn.id = format!("{shared_prefix}-replacement");
+        assert!(!target.matches(&turn));
+    }
+}
