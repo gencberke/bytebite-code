@@ -32,7 +32,10 @@ fn current(tab: &Tab, history: &History, last: u32) -> u32 {
         return position.min(last);
     }
     if !history.has_newer && tab.list.is_following_tail() {
-        return last;
+        return history
+            .turns
+            .last()
+            .map_or(last, |turn| turn.position.min(last));
     }
     let viewport = tab.list.viewport_bounds();
     let line = viewport.top() + viewport.size.height / 4.;

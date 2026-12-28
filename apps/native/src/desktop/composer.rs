@@ -42,6 +42,20 @@ impl Desktop {
         self.storage_unavailable() || self.continuation_block(key).is_some()
     }
 
+    pub(super) fn offline_stop_hint(&self, tab: &Tab, p: Palette) -> Option<Div> {
+        (!self.online
+            && tab
+                .history
+                .as_ref()
+                .is_some_and(History::latest_outside_page))
+        .then(|| {
+            caption(
+                "Stop applies to a newer turn. Jump to latest to view it.",
+                p,
+            )
+        })
+    }
+
     fn composer_stopping(&self, turn: &TurnOverview) -> bool {
         self.stops
             .stopping_turn_id(&turn.session_id, turn)
@@ -464,6 +478,11 @@ impl Desktop {
             tools = tools.child(send);
         }
         let mut outer = column().w_full().gap(px(6.));
+        if tab.active_turn().is_some()
+            && let Some(hint) = self.offline_stop_hint(tab, p)
+        {
+            outer = outer.child(hint.px(px(8.)));
+        }
         if let Some(status) = blocked {
             outer = outer.child(caption(status, p).px(px(8.)));
         }

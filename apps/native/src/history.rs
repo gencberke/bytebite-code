@@ -204,6 +204,19 @@ impl History {
         history
     }
 
+    /// A control read can see a newer turn than the transcript. While online,
+    /// the buffered event can still append it. Do not mark the page as detached.
+    pub fn needs_latest_read(&self, online: bool) -> bool {
+        self.has_newer || (!online && self.latest_outside_page())
+    }
+
+    pub fn latest_outside_page(&self) -> bool {
+        self.control
+            .latest_turn
+            .as_ref()
+            .is_some_and(|latest| self.turns.last().is_none_or(|turn| turn.id != latest.id))
+    }
+
     /// Stable logical indices within this load, including while an insertion
     /// at one edge evicts an equal number of rows at the other edge.
     pub fn window(&self) -> std::ops::Range<i64> {

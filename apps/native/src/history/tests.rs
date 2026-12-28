@@ -82,6 +82,26 @@ fn view() -> History {
 }
 
 #[test]
+fn offline_jump_can_reach_a_turn_read_after_the_transcript() {
+    let mut history = view();
+    // The transcript saw turn 1 at sequence 10, the control saw turn 2 at 15.
+    history.control.latest_turn = Some(turn(2));
+    assert!(!history.needs_latest_read(true));
+    assert!(history.needs_latest_read(false));
+
+    // A late event can still fill the gap even if it predates the control.
+    history.apply(&EngineEvent {
+        sequence: 14,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(2)),
+        },
+    });
+    assert_eq!(history.turns.last().unwrap().id, "turn-2");
+    assert!(!history.needs_latest_read(false));
+}
+
+#[test]
 fn buffered_fragment_uses_item_fence_and_keeps_a_matching_final_answer() {
     let mut view = view();
     let full = format!("{}🦈", "a".repeat(512));

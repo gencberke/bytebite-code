@@ -526,7 +526,9 @@ impl Desktop {
             .as_ref()
             .ok()
             .filter(|r| r.command_id == token && r.accepted);
-        if self.closing() {
+        // Only a traversal could have selected a place we cannot open
+        // behind Quit. A refused ordinary selection is already settled.
+        if self.closing() && destination.is_some() {
             self.navigation.deferred_selection = true;
             return;
         }

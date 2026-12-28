@@ -243,6 +243,9 @@ impl Desktop {
         }) {
             controls = controls.child(caption("Stopping…", p));
         } else if let Some(turn) = active.filter(|t| t.status == TurnStatus::Working) {
+            if let Some(hint) = self.offline_stop_hint(tab, p) {
+                body = body.child(hint);
+            }
             let turn = turn.id.clone();
             controls = controls.child(button(
                 format!("side-stop-{key}"),

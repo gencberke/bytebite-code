@@ -284,13 +284,13 @@ impl Desktop {
                     area = area.child(timeline);
                 }
             }
-            if history.has_newer
+            let reload = history.needs_latest_read(self.online);
+            if reload
                 || !tab
                     .list
                     .is_scrolled_to_end()
                     .unwrap_or_else(|| tab.list.is_following_tail())
             {
-                let reload = history.has_newer;
                 let generation = tab.generation;
                 area = area.child(
                     row()
