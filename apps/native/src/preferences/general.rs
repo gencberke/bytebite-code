@@ -113,8 +113,8 @@ impl Preferences {
     }
 
     pub(super) fn track_change(&mut self, command: &Command) -> Option<String> {
-        if self.onboarding
-            || !matches!(
+        if !self.onboarding
+            && !matches!(
                 self.page,
                 Page::Sessions
                     | Page::Transcript
@@ -163,7 +163,7 @@ impl Preferences {
             return false;
         };
         let (_, action) = self.general_state.pending.remove(index);
-        if !self.visible || self.onboarding {
+        if !self.visible {
             return false;
         }
         let restore = matches!(action, Change::Restore(_));

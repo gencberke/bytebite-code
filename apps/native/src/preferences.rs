@@ -120,6 +120,7 @@ pub struct Preferences {
     dispatch: Dispatch,
     scene: Entity<Scene>,
     focus: FocusHandle,
+    step_focus: [FocusHandle; 4],
     palette: Palette,
     settings: SettingsSnapshot,
     appearance: AppearancePreferences,
@@ -137,6 +138,7 @@ pub struct Preferences {
     step: onboarding::Step,
     visible: bool,
     onboarding: bool,
+    setup_read_only: bool,
     notice: Option<String>,
 }
 
@@ -181,6 +183,7 @@ impl Preferences {
             dispatch,
             scene,
             focus: cx.focus_handle(),
+            step_focus: std::array::from_fn(|_| cx.focus_handle()),
             palette: Palette::new(false, false),
             settings: SettingsSnapshot {
                 sequence: 0,
@@ -199,6 +202,7 @@ impl Preferences {
             step: onboarding::Step::Welcome,
             visible: false,
             onboarding: false,
+            setup_read_only: false,
             notice: None,
         }
     }
@@ -222,7 +226,9 @@ impl Preferences {
             self.appearance = appearance_from_settings(&self.settings);
         }
         let snapshot = &model.snapshot;
-        let mut redraw = opening || changed || dark_changed;
+        let read_only = onboarding && snapshot.storage.as_ref().is_some_and(|s| s.error.is_some());
+        let mut redraw = opening || changed || dark_changed || self.setup_read_only != read_only;
+        self.setup_read_only = read_only;
         if self.checks != snapshot.provider_checks {
             self.checks.clone_from(&snapshot.provider_checks);
             redraw = true;
@@ -242,7 +248,7 @@ impl Preferences {
         }
         let mut counts = std::collections::HashMap::<&str, usize>::new();
         for session in &snapshot.sessions {
-            if session.archive.is_none() && session.side_chat_parent_id.is_none() {
+            if onboarding || (session.archive.is_none() && session.side_chat_parent_id.is_none()) {
                 *counts.entry(&session.provider_instance).or_default() += 1;
             }
         }
@@ -267,7 +273,11 @@ impl Preferences {
         }
         if opening {
             self.enter_scene(cx);
-            window.focus(&self.focus, cx);
+            if onboarding {
+                window.focus(&self.step_focus[self.step as usize], cx);
+            } else {
+                window.focus(&self.focus, cx);
+            }
             self.account.register = onboarding;
             self.refresh_account_if_visible(cx);
             self.refresh_notifications(cx);
@@ -340,6 +350,9 @@ impl Preferences {
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        if self.onboarding && self.setup_read_only {
+            return;
+        }
         let tracked = self.track_change(&command);
         self.notice = if self.dispatch.send(command) {
             None
@@ -612,6 +625,7 @@ impl Render for Preferences {
             .flex_col()
             .min_h_0()
             .bg(p.panel)
+            .when(self.onboarding, |panel| panel.rounded(px(16.)))
             .text_color(p.foreground)
             .text_size(px(p.ui_size))
             .line_height(px(p.ui_size + 6.))
@@ -628,9 +642,5 @@ impl Render for Preferences {
                 }
             }))
             .child(div().flex_1().min_h_0().child(body))
-            .when_some(
-                self.notice.clone().filter(|_| self.onboarding),
-                |root, message| root.child(self.error(message).px_6().py_2()),
-            )
     }
 }

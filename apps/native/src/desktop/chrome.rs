@@ -1504,7 +1504,28 @@ impl Render for Desktop {
             }))
             .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
         let standalone = if self.onboarding() {
-            Some(div().size_full().child(self.preferences.clone()))
+            Some(
+                column()
+                    .size_full()
+                    .bg(p.sidebar)
+                    .px(px(8.))
+                    .pb(px(8.))
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(BAR))
+                            .flex_none()
+                            .window_control_area(WindowControlArea::Drag),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .rounded(px(16.))
+                            .overflow_hidden()
+                            .child(self.preferences.clone()),
+                    ),
+            )
         } else {
             self.expanded_page(cx)
         };

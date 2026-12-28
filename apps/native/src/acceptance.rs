@@ -1290,6 +1290,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "width":f32::from(viewport.width).round() as u32,
         "height":f32::from(viewport.height).round() as u32,
         "online":d.online,"onboarding":d.onboarding(),"settings":d.settings,
+        "setup_step":d.onboarding().then(||d.preferences.read(cx).onboarding_step()),
+        "setup_focused":d.onboarding() && d.preferences.read(cx).setup_heading_focused(w),
+        "storage_blocked":d.storage_unavailable(),
+        "default_removed":d.model.snapshot.removed_providers.iter().any(|p|p.provider_instance=="default"),
+        "setup_dark":d.model.setting(bytebite_code_contracts::APPEARANCE_SETTING_KEY).and_then(|v|v.get("mode")).and_then(Value::as_str)==Some("dark"),
+        "cursor_editor":d.model.setting("editor").and_then(Value::as_str)==Some("cursor"),
         "settings_page":d.settings.then(||d.preferences.read(cx).active_page()),
         "menu":d.popover.as_ref().map(|menu|match menu{
             super::Popover::Model(_)=>"model",super::Popover::Permissions(_)=>"permissions",

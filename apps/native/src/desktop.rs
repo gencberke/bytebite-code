@@ -258,6 +258,7 @@ pub struct Desktop {
     scene: Entity<Scene>,
     preferences: Entity<Preferences>,
     settings: bool,
+    setup_pending: bool,
     inspector: Entity<Inspector>,
     show_inspector: bool,
     panel_store: crate::inspector::PanelStore,
@@ -444,6 +445,20 @@ impl Desktop {
         let focus = cx.focus_handle();
         let branches = branches::State::open(&host.directory);
         let pages = pages::Cards::open(&host.directory);
+        // Only a readable startup snapshot can establish that setup is
+        // needed. A later write failure is not evidence of completion.
+        let skip_setup = cfg!(feature = "acceptance")
+            && std::env::var_os("BYTEBITE_CODE_NATIVE_FIRST_RUN").is_none();
+        let setup_pending = !skip_setup
+            && model
+                .snapshot
+                .storage
+                .as_ref()
+                .is_none_or(|s| s.error.is_none())
+            && model
+                .setting("firstRun.completed")
+                .and_then(|v| v.as_bool())
+                != Some(true);
         let mut this = Self {
             external: None,
             responses: Default::default(),
@@ -517,6 +532,7 @@ impl Desktop {
             scene,
             preferences,
             settings: false,
+            setup_pending,
             inspector,
             show_inspector: false,
             panel_store: Default::default(),
@@ -846,6 +862,7 @@ impl Desktop {
                 &event.update,
                 SettingChanged { .. }
                     | SettingRemoved { .. }
+                    | StorageChanged { .. }
                     | ProviderCheckChanged { .. }
                     | ProviderCheckRemoved { .. }
                     | ProviderProfilesChanged { .. }
@@ -912,15 +929,7 @@ impl Desktop {
     }
 
     fn onboarding(&self) -> bool {
-        let skip = cfg!(feature = "acceptance")
-            && std::env::var_os("BYTEBITE_CODE_NATIVE_FIRST_RUN").is_none();
-        !skip
-            && !self.storage_unavailable()
-            && self
-                .model
-                .setting("firstRun.completed")
-                .and_then(|v| v.as_bool())
-                != Some(true)
+        self.setup_pending
     }
 
     fn sync_surface(&mut self, window: &mut Window, cx: &mut Cx) {
@@ -938,6 +947,22 @@ impl Desktop {
         }
         self.style.sync(&self.model, palette, window, cx);
         self.palette = palette;
+        let finished_setup = self.setup_pending
+            && self
+                .model
+                .setting("firstRun.completed")
+                .and_then(|v| v.as_bool())
+                == Some(true);
+        if finished_setup
+            || self
+                .model
+                .snapshot
+                .storage
+                .as_ref()
+                .is_some_and(|s| s.fault == Some(bytebite_code_contracts::StorageFault::Unreadable))
+        {
+            self.setup_pending = false;
+        }
         let onboarding = self.onboarding();
         let covered = self.covered();
         if !covered {
@@ -1022,6 +1047,9 @@ impl Desktop {
         }
         self.sync_usage_watch(cx);
         self.sync_other_panel(covered, window, cx);
+        if finished_setup {
+            self.focus_editor(window, cx);
+        }
         self.suggest(window, cx);
         cx.notify();
     }

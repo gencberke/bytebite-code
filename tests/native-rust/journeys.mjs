@@ -396,7 +396,60 @@ const archiveToOffer = [
   wait(undoOffered)
 ]
 
+function onboarding(blockFinish = false) {
+  const saved = { setup_dark: true, cursor_editor: true, sessions: 0 }
+  return {
+    firstRun: true,
+    blockFinish,
+    steps: [
+      wait({ online: true, onboarding: true, setup_step: 'Welcome' }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      capture,
+      click(84, 500),
+      wait({ setup_step: 'Agents', setup_focused: true, model_ready: true, default_removed: false }),
+      capture,
+      click(462, 450),
+      wait({ setup_step: 'Agents', default_removed: true }),
+      capture,
+      click(65, 796),
+      wait({ setup_step: 'Welcome', setup_focused: true }),
+      click(84, 500),
+      wait({ setup_step: 'Agents', default_removed: true }),
+      click(201, 501),
+      wait({ setup_step: 'Agents', default_removed: false, model_ready: true }),
+      capture,
+      click(437, 796),
+      wait({ setup_step: 'Account', setup_focused: true }),
+      capture,
+      click(420, 796),
+      wait({ setup_step: 'Basics', setup_focused: true }),
+      capture,
+      click(442, 421),
+      wait({ setup_step: 'Basics', setup_dark: true }),
+      click(434, 516),
+      wait({ setup_step: 'Basics', cursor_editor: true }),
+      capture,
+      ...(blockFinish
+        ? [
+            { op: 'mark', name: 'before-finish' },
+            { op: 'await_signal', name: 'finish-blocked' }
+          ]
+        : []),
+      click(362, 796),
+      wait(
+        blockFinish
+          ? { ...saved, onboarding: true, setup_step: 'Basics', storage_blocked: true, editor: false }
+          : { ...saved, onboarding: false, editor: true }
+      ),
+      capture
+    ]
+  }
+}
+
 export const journeys = {
+  onboarding: onboarding(),
+  'onboarding-write-error': onboarding(true),
   'panel-button-keys': {
     reply: 'Completed',
     steps: [
@@ -1753,7 +1806,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(returned.turn_id, before.turn_id, 'earlier send changed the first turn')
     return starts.length
   }
-  if (name === 'launch-menus' || name === 'draft-branch' || name === 'whats-new') {
+  if (journeys[name]?.firstRun) {
+    for (const method of ['thread/start', 'thread/resume', 'thread/inject_items', 'turn/steer']) {
+      assert.equal(params(method).length, 0, 'setup caused unexpected work')
+    }
+  }
+  if (journeys[name]?.firstRun || name === 'launch-menus' || name === 'draft-branch' || name === 'whats-new') {
     assert.equal(starts.length, 0, 'browsing desktop settings must not send a turn')
     assert.equal(interrupts.length, 0)
     return 0

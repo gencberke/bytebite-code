@@ -122,16 +122,16 @@ impl Preferences {
             .flex_wrap()
             .flex_shrink_0()
             .items_center()
-            .min_h(px(52.))
+            .min_h(px(if self.onboarding { 48. } else { 52. }))
             .gap_x_4()
             .gap_y_2()
             .px_4()
-            .py_3()
+            .py(px(if self.onboarding { 8. } else { 12. }))
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .flex_basis(px(176.))
+                    .flex_basis(px(if self.onboarding { 136. } else { 176. }))
                     .flex_grow(1.)
                     .min_w_0()
                     .gap_0p5()
@@ -280,6 +280,45 @@ impl Preferences {
         cx: &Context<Self>,
         change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
     ) -> AnyElement {
+        if self.onboarding && self.step == onboarding::Step::Basics {
+            let p = self.palette;
+            let mut group = gpui_component::button::ButtonGroup::new(title)
+                .small()
+                .ghost()
+                .disabled(self.setup_read_only)
+                .p(px(2.))
+                .rounded(px(8.))
+                .bg(p.code);
+            for (index, (value, label)) in choices.iter().enumerate() {
+                let active = value == &selected;
+                group = group.child(
+                    Button::new((title, index))
+                        .h(px(24.))
+                        .px(px(12.))
+                        .selected(active)
+                        .toggled(active)
+                        .when(active, |b| b.bg(if p.dark { p.input } else { p.panel }))
+                        .accessibility_label(format!("{title}, {label}"))
+                        .child(
+                            self.note(*label)
+                                .when(active, |text| text.text_color(p.foreground)),
+                        ),
+                );
+            }
+            let options = choices.to_vec();
+            return group
+                .on_click(cx.listener(move |this, selection: &Vec<usize>, _, cx| {
+                    if this.visible
+                        && this.onboarding
+                        && this.step == onboarding::Step::Basics
+                        && let Some((value, _)) = selection.first().and_then(|&i| options.get(i))
+                        && value != &selected
+                    {
+                        change(this, value.clone(), cx);
+                    }
+                }))
+                .into_any_element();
+        }
         let items = choices
             .iter()
             .map(|(value, label)| (value.clone(), label.to_string(), true))

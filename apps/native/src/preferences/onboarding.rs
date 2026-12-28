@@ -23,15 +23,38 @@ impl Step {
 }
 
 impl Preferences {
+    #[cfg(feature = "driver")]
+    pub fn onboarding_step(&self) -> &'static str {
+        self.step.label()
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn setup_heading_focused(&self, window: &Window) -> bool {
+        self.step_focus[self.step as usize].is_focused(window)
+    }
+
+    fn setup_busy(&self) -> bool {
+        self.setup_read_only || self.general_state.saving_settings() || !self.can_close()
+    }
+
     fn advance(&mut self, step: Step, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.can_close() {
+        if !self.visible || !self.onboarding || self.setup_busy() {
             return;
+        }
+        if self.step == Step::Agents
+            && step != Step::Agents
+            && matches!(
+                &self.profile_form,
+                Some(super::providers::ProfileForm::Remove { saving: None, .. })
+            )
+        {
+            self.profile_form = None;
         }
         self.step = step;
         self.notice = None;
         self.account.pause();
         self.refresh_account_if_visible(cx);
-        window.focus(&self.focus, cx);
+        window.focus(&self.step_focus[step as usize], cx);
         cx.notify();
     }
 
@@ -48,12 +71,17 @@ impl Preferences {
         let (label, blocked) = match self.step {
             Agents if !ready && !checking => ("Continue without an agent", false),
             Agents => ("Continue", !ready),
-            Account if !self.account.signed_in() => ("Skip for now", !self.can_close()),
-            Account => ("Continue", !self.can_close()),
+            Account if !self.account.signed_in() => ("Skip for now", false),
+            Account => ("Continue", false),
             Basics => ("Start using ByteBite Code", false),
             Welcome => unreachable!(),
         };
-        let next = button("setup-next", label, cx, |this, window, cx| {
+        let busy = self.setup_busy();
+        let step = self.step;
+        let next = button("setup-next", label, cx, move |this, window, cx| {
+            if !this.visible || !this.onboarding || this.step != step || this.setup_busy() {
+                return;
+            }
             match this.step {
                 Agents => this.advance(Account, window, cx),
                 Account => this.advance(Basics, window, cx),
@@ -62,7 +90,10 @@ impl Preferences {
                 Welcome => {}
             }
         })
-        .disabled(blocked);
+        .disabled(blocked || busy);
+        let next = next.when(self.step == Basics, |button| {
+            button.child(gpui_component::Icon::new(IconName::ArrowRight).size(px(16.)))
+        });
         let secondary =
             (self.step == Agents && !ready) || (self.step == Account && !self.account.signed_in());
         div()
@@ -74,10 +105,12 @@ impl Preferences {
             .flex_shrink_0()
             .child(
                 button("setup-back", "Back", cx, move |this, window, cx| {
-                    this.advance(previous, window, cx)
+                    if this.step == step {
+                        this.advance(previous, window, cx)
+                    }
                 })
                 .ghost()
-                .disabled(!self.can_close()),
+                .disabled(busy),
             )
             .child(if secondary {
                 next.secondary()
@@ -145,11 +178,24 @@ impl Preferences {
                             .flex()
                             .flex_col()
                             .gap_1()
-                            .child(self.heading(title))
+                            .child(
+                                self.heading(title)
+                                    .id(("setup-heading", self.step as usize))
+                                    .track_focus(&self.step_focus[self.step as usize])
+                                    .tab_stop(false)
+                                    .role(Role::Heading)
+                                    .aria_level(1)
+                                    .aria_label(title),
+                            )
                             .child(div().text_color(p.muted).child(description)),
                     )
                     .child(body),
             );
+        let notice = self
+            .notice
+            .clone()
+            .filter(|_| !self.setup_read_only)
+            .map(|message| self.error(message).px_8().flex_shrink_0());
         div()
             .size_full()
             .flex()
@@ -166,6 +212,7 @@ impl Preferences {
                     .py_8()
                     .child(steps)
                     .child(page)
+                    .when_some(notice, |col, notice| col.child(notice))
                     .when(self.step != Welcome, |col| col.child(self.footer(cx))),
             )
             .child(

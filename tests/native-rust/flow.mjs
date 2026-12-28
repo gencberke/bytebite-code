@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -131,7 +131,7 @@ Object.assign(env, {
 })
 if (values.occluded || values.background) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
 if (values.background) env.BYTEBITE_CODE_NATIVE_BACKGROUND = '1'
-if (values['first-run']) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
+if (values['first-run'] || journey.firstRun) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
 const git = (...args) => execFileSync('git', args, { env, cwd: root, windowsHide: true })
 const project = remote ? join(workspace, 'remote-workbench') : workspace
 git('init', '-q', '-b', 'main', '--template=' + path('template'), project)
@@ -235,6 +235,18 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
+  if (journey.blockFinish && (await observed(eventsFile, '"name":"before-finish"'))) {
+    // Only this new, private profile can reach the trigger. Earlier choices still save.
+    const { DatabaseSync } = await import('node:sqlite')
+    const db = new DatabaseSync(path('store/history.sqlite3'), { timeout: 5000 })
+    try {
+      db.exec(`CREATE TRIGGER refuse_finish BEFORE INSERT ON settings
+         WHEN NEW.key='firstRun.completed' BEGIN SELECT RAISE(ABORT, 'Failed to save setup'); END`)
+    } finally {
+      db.close()
+    }
+    await writeFile(join(control, 'finish-blocked'), '', { flag: 'wx' })
+  }
   if (journey.retry && (await observed(eventsFile, '"name":"release-retry"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
   }
@@ -301,6 +313,55 @@ try {
       events.every((e) => e.state.pages.hosts === 0 && e.state.pages.children === 0),
       'unexpected web content in an ordinary flow'
     )
+  }
+  if (journey.firstRun) {
+    if (journey.blockFinish) {
+      const { DatabaseSync } = await import('node:sqlite')
+      const db = new DatabaseSync(path('store/history.sqlite3'))
+      try {
+        db.exec('DROP TRIGGER refuse_finish')
+        assert.equal(db.prepare("SELECT value FROM settings WHERE key = 'firstRun.completed'").get(), undefined)
+      } finally {
+        db.close()
+      }
+    }
+    // Keep first-run enabled. Only the persisted choice can skip it on relaunch.
+    const expected = journey.blockFinish
+      ? { onboarding: true, setup_step: 'Welcome' }
+      : { onboarding: false, editor: true }
+    const reopen = [
+      {
+        op: 'wait',
+        state: { online: true, storage_blocked: false, setup_dark: true, cursor_editor: true, sessions: 0, ...expected }
+      },
+      { op: 'capture' }
+    ]
+    const script = path('reopen.json')
+    await writeFile(script, JSON.stringify(reopen), { flag: 'wx' })
+    await rename(path('evidence'), path('first-open'))
+    try {
+      execFileSync(host, ['--acceptance-steps', script], {
+        cwd: root,
+        env,
+        timeout: 45000,
+        killSignal: 'SIGKILL'
+      })
+      const log = await lines('evidence/events.jsonl')
+      assert.equal(log.pop()?.result, 'passed')
+      assert.equal(log.length, reopen.length)
+      for (const [i, e] of log.entries()) {
+        assert.equal(e.index, i)
+        assert.equal(e.op, reopen[i].op)
+        assert.equal(e.protocol, protocol)
+        assert.equal(e.state.pages.hosts + e.state.pages.children, 0)
+        if (values.background) assert.ok(!e.state.active_window && !e.state.visible)
+      }
+    } finally {
+      await rename(path('evidence'), path('reopened')).catch((error) => {
+        if (error.code !== 'ENOENT') throw error
+      })
+      await rename(path('first-open'), path('evidence'))
+    }
   }
   const wire = await readFile(path('trace/codex.jsonl')).catch((err) => {
     if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)

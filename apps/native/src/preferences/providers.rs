@@ -695,10 +695,41 @@ impl Preferences {
                 Button::new(format!("remove-{instance}"))
                     .xsmall()
                     .ghost()
+                    .disabled(self.setup_read_only)
                     .icon(IconName::X)
                     .flex_shrink_0()
                     .accessibility_label(format!("Remove {name}"))
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if !this.visible
+                            || this.setup_read_only
+                            || !this.onboarding
+                            || this.step != onboarding::Step::Agents
+                            || this.profile_form.is_some()
+                            || !this
+                                .checks
+                                .iter()
+                                .any(|c| c.provider_instance == selected && idle(c))
+                            || this
+                                .profiles
+                                .iter()
+                                .find(|p| p.provider_instance == selected)
+                                != profile.as_ref()
+                        {
+                            return;
+                        }
+                        // A built-in can be added back without changing its binding.
+                        // Never skip confirmation for accounts or existing work.
+                        if profile.is_none() && !this.provider_sessions.contains_key(&selected) {
+                            window.focus(&this.step_focus[this.step as usize], cx);
+                            this.send(
+                                Command::RemoveProvider {
+                                    command_id: id(),
+                                    provider_instance: selected.clone(),
+                                },
+                                cx,
+                            );
+                            return;
+                        }
                         this.profile_form = Some(ProfileForm::Remove {
                             saving: None,
                             name: label.clone(),
@@ -720,7 +751,18 @@ impl Preferences {
             |p| format!("{command} · {}", p.config_home),
         );
         let mut row = div().flex().flex_col().child(if self.onboarding {
-            self.row(name, "", controls)
+            div()
+                .flex()
+                .flex_wrap()
+                .flex_none()
+                .items_center()
+                .min_h(px(50.))
+                .gap_2()
+                .px_4()
+                .py_2()
+                .child(self.settings_provider_mark(&check.provider))
+                .child(div().min_w_0().truncate().child(name))
+                .child(controls)
         } else {
             div()
                 .flex()
@@ -843,7 +885,7 @@ impl Preferences {
         let mut controls = actions();
         let checkable = self.checks.iter().any(|p| idle(p) && p.check_required)
             && !self.checks.iter().any(|c| c.checking);
-        if !self.onboarding || checkable {
+        if !self.onboarding || checkable || !self.removed.is_empty() {
             controls = controls.child(
                 button(
                     "providers-recheck",
@@ -874,7 +916,8 @@ impl Preferences {
                         }
                     },
                 )
-                .disabled(!checkable)
+                .disabled(!checkable || self.setup_read_only)
+                .when(self.onboarding, |b| b.ghost().px(px(6.)))
                 .icon(IconName::RotateCw),
             );
         }
@@ -883,9 +926,18 @@ impl Preferences {
             controls = controls.child(
                 button(
                     format!("restore-{instance}"),
-                    format!("Add {}", provider_name(&removed.provider)),
+                    provider_name(&removed.provider).to_owned(),
                     cx,
-                    move |this, _, cx| {
+                    move |this, window, cx| {
+                        if !this.visible
+                            || this.setup_read_only
+                            || !this.onboarding
+                            || this.step != onboarding::Step::Agents
+                            || !this.removed.iter().any(|r| r.provider_instance == instance)
+                        {
+                            return;
+                        }
+                        window.focus(&this.step_focus[this.step as usize], cx);
                         this.send(
                             Command::RestoreProvider {
                                 command_id: id(),
@@ -895,6 +947,8 @@ impl Preferences {
                         );
                     },
                 )
+                .disabled(self.setup_read_only)
+                .accessibility_label(format!("Add {}", provider_name(&removed.provider)))
                 .ghost()
                 .icon(IconName::Plus),
             );
