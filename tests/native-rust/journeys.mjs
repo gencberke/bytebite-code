@@ -449,6 +449,29 @@ function onboarding(blockFinish = false) {
 }
 
 export const journeys = {
+  'mac-focus-login': {
+    steps: [
+      wait({ online: true, active_window: true, primary_signed_out: true, editor: true }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', new_session: true, text: unsent },
+      capture,
+      { op: 'hide_and_reopen' },
+      { op: 'await_signal', name: 'auth-ready' },
+      wait({ active_window: true, primary_signed_out: true }),
+      // A burst of activations must not keep launching the CLI.
+      { op: 'hide_and_reopen' },
+      wait({ visible: true, active_window: true }),
+      { op: 'sleep', ms: 10100 },
+      wait({ primary_signed_out: true, sessions: 0 }),
+      { op: 'hide_and_reopen' },
+      wait({ active_window: true, primary_signed_out: false, model_ready: true, sessions: 0 }),
+      { op: 'check_draft', new_session: true, text: unsent },
+      capture,
+      { op: 'hide_and_reopen' },
+      wait({ visible: true, active_window: true, editor: true, model_ready: true, sessions: 0 }),
+      capture
+    ]
+  },
   'initial-provider': {
     twoAccounts: true,
     reply: 'Completed',
@@ -1847,6 +1870,16 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(returned.session_id, before.session_id, 'earlier send replaced Back')
     assert.equal(returned.turn_id, before.turn_id, 'earlier send changed the first turn')
     return starts.length
+  }
+  if (name === 'mac-focus-login') {
+    const accounts = trace.filter((e) => e.direction === 'in' && e.message.id === 'bytebite-code:account')
+    assert.deepEqual(
+      accounts.map((e) => e.message.result.signedIn),
+      [false, false, true]
+    )
+    assert.equal(params('model/list').length, 1)
+    assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
+    return 0
   }
   if (journeys[name]?.firstRun) {
     for (const method of ['thread/start', 'thread/resume', 'thread/inject_items', 'turn/steer']) {

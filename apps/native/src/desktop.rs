@@ -198,7 +198,8 @@ pub struct Desktop {
     external: Option<external::Import>,
     responses: requests::Responses,
     configuration: choices::configuration::Configuration,
-    initial_provider: choices::initial_provider::InitialProvider,
+    initial_provider: choices::accounts::InitialProvider,
+    focus_checks: choices::accounts::FocusChecks,
     model_picker: Option<choices::model::Picker>,
     projects: choices::workspace::Preferences,
     style: appearance::Style,
@@ -471,6 +472,7 @@ impl Desktop {
             responses: Default::default(),
             configuration: Default::default(),
             initial_provider: Default::default(),
+            focus_checks: Default::default(),
             model_picker: None,
             projects: choices::workspace::Preferences::open(&host.directory),
             style,
@@ -582,6 +584,9 @@ impl Desktop {
                 if this.pages.close_files() || disarmed {
                     cx.notify();
                 }
+            }
+            if window.is_window_active() {
+                this.check_accounts_on_focus();
             }
             if window.is_window_active() && !cfg!(feature = "acceptance") {
                 this.preferences

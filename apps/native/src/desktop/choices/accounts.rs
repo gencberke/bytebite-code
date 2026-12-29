@@ -1,7 +1,46 @@
-//! Initial new-session selection only. Existing sessions stay bound to their account.
+//! Initial draft selection and passive checks after returning from a terminal.
+//! Existing sessions stay bound to their own account.
 use bytebite_code_contracts::{
-    ProviderCheck, ProviderCheckFailure, ProviderCompatibility, Snapshot,
+    ProviderCheck, ProviderCheckFailure, ProviderCompatibility, ProviderUpdateState, Snapshot,
 };
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub(in crate::desktop) struct FocusChecks {
+    last: Option<Instant>,
+}
+
+impl FocusChecks {
+    pub(super) fn due(&mut self, now: Instant, snapshot: &Snapshot) -> Vec<String> {
+        if self
+            .last
+            .is_some_and(|last| now.duration_since(last) < Duration::from_secs(10))
+        {
+            return Vec::new();
+        }
+        let mut due = Vec::new();
+        for check in &snapshot.provider_checks {
+            // A passive login probe may still succeed after a real prompt was
+            // rejected. Leave that state visible until an explicit check.
+            if check.check_required
+                && status(check) == Status::Failed
+                && check.failure != Some(ProviderCheckFailure::AuthenticationRejected)
+                && !check.sign_in.as_ref().is_some_and(|job| job.running)
+                && !check.install.as_ref().is_some_and(|job| job.running)
+                && !snapshot.provider_updates.entries.iter().any(|update| {
+                    update.provider_instance == check.provider_instance
+                        && update.state == ProviderUpdateState::Updating
+                })
+            {
+                due.push(check.provider_instance.clone());
+            }
+        }
+        if !due.is_empty() {
+            self.last = Some(now);
+        }
+        due
+    }
+}
 
 #[derive(Default)]
 pub(in crate::desktop) struct InitialProvider {
@@ -247,6 +286,61 @@ mod tests {
                 runtime_mode: "full".into(),
             }),
         }
+    }
+
+    #[test]
+    fn focus_only_probes_failed_accounts_once_per_burst() {
+        use bytebite_code_contracts::{ProviderInstall, ProviderSignIn};
+        let now = Instant::now();
+        let mut focus = FocusChecks::default();
+        let mut snap = snapshot(
+            vec![check("default", "Codex"), older(check("older", "Claude"))],
+            &[],
+            "default",
+        );
+        let failed_check = |id| failed(check(id, "Claude"), ProviderCheckFailure::SignedOut);
+        let mut busy = failed_check("busy");
+        busy.checking = true;
+        let mut login = failed_check("login");
+        login.sign_in = Some(ProviderSignIn {
+            running: true,
+            url: None,
+            error: None,
+        });
+        let mut installing = failed_check("install");
+        installing.install = Some(ProviderInstall {
+            running: true,
+            error: None,
+        });
+        let mut passive_disabled = failed_check("disabled");
+        passive_disabled.check_required = false;
+        snap.provider_checks.extend([
+            busy,
+            login,
+            installing,
+            passive_disabled,
+            failed(
+                check("rejected", "Claude"),
+                ProviderCheckFailure::AuthenticationRejected,
+            ),
+        ]);
+        assert!(focus.due(now, &snap).is_empty());
+        snap.provider_checks.push(failed_check("stale"));
+        let mut broken = check("broken", "OpenCode");
+        broken.availability.as_mut().unwrap().compatibility = ProviderCompatibility::Broken {
+            message: "broken".into(),
+        };
+        snap.provider_checks.push(broken);
+        assert_eq!(focus.due(now, &snap), ["stale", "broken"]);
+        assert!(
+            focus
+                .due(now + Duration::from_millis(9999), &snap)
+                .is_empty()
+        );
+        assert_eq!(
+            focus.due(now + Duration::from_secs(10), &snap),
+            ["stale", "broken"]
+        );
     }
 
     #[test]

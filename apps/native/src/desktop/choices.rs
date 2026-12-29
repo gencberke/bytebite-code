@@ -1,7 +1,7 @@
 //! The composer submits engine revisions captured by the visible controls.
 //! Never carry a workspace or a provider choice into an unrelated session.
+pub(super) mod accounts;
 pub(super) mod configuration;
-pub(super) mod initial_provider;
 pub(super) mod model;
 pub(super) mod permissions;
 pub(super) mod workspace;
@@ -9,6 +9,28 @@ use super::*;
 use bytebite_code_contracts::ProviderCheck;
 
 impl Desktop {
+    pub(super) fn check_accounts_on_focus(&mut self) {
+        let snapshot = &self.model.snapshot;
+        if !self.online
+            || self.closing()
+            || self.storage_unavailable()
+            || snapshot.runtime_recovery_error.is_some()
+            || self.configuration.changing_draft()
+        {
+            return;
+        }
+        for provider_instance in self.focus_checks.due(Instant::now(), snapshot) {
+            // These checks are passive. Do not queue retries or replace a user's
+            // notice if the ordinary lane is already full.
+            if !self.dispatch.send(Command::RecheckProvider {
+                command_id: id(),
+                provider_instance,
+            }) {
+                break;
+            }
+        }
+    }
+
     pub(super) fn sync_initial_provider(&mut self, cx: &mut Cx) {
         if let Some(draft) = &self.model.snapshot.draft
             && self.projects.pinned(draft)

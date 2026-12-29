@@ -29,7 +29,7 @@ assert.ok(windows || process.platform === 'darwin', 'use linux-flow.sh for a pri
 assert.ok(values.bin, 'pass the directory containing a driver build and scripted peer')
 assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run']), 'use --case on its own')
 const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
-assert.ok(name !== 'mac-quit' || process.platform === 'darwin', 'mac-quit needs AppKit')
+assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' needs AppKit')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const remote = name === 'remote'
@@ -39,9 +39,15 @@ if (name === 'idle-composer') {
 if (
   values.background &&
   (journey.html ||
-    ['question-pair', 'question-receipt', 'mac-quit', 'activity-idle', 'activity-archive', 'archive-undo'].includes(
-      name
-    ))
+    [
+      'question-pair',
+      'question-receipt',
+      'mac-quit',
+      'mac-focus-login',
+      'activity-idle',
+      'activity-archive',
+      'archive-undo'
+    ].includes(name))
 ) {
   throw new Error('This journey requires a visible window')
 }
@@ -53,6 +59,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (name === 'mac-focus-login') return 'setup'
   if (remote) return 'ordinary'
   if (journey.retry) return 'usage-limit-superseded'
   if (reply) return 'measure-reply'
@@ -166,6 +173,7 @@ if (name === 'draft-branch') {
 }
 if (name === 'activity-idle') await writeFile(join(control, 'idle-filter'), '')
 if (journey.twoAccounts) await writeFile(join(control, 'primary-signed-out'), '')
+if (name === 'mac-focus-login') await writeFile(join(control, 'protocol-ready'), '')
 if (name === 'initial-provider-edit') await writeFile(join(control, 'hold-second'), '')
 if (name === 'tail-reply') await writeFile(join(control, 'partial-tail'), '')
 if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
@@ -237,6 +245,10 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'mac-focus-login' && (await observed(join(trace, 'codex.jsonl'), '"signedIn":false', 2))) {
+    // The terminal login completes only after the first passive recheck failed.
+    await writeFile(join(control, 'auth-ready'), '', { flag: 'wx' })
+  }
   if (name === 'initial-provider-edit' && (await observed(eventsFile, '"name":"release-check"'))) {
     await writeFile(join(control, 'release-check'), '', { flag: 'wx' })
   }
