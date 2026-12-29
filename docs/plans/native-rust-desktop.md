@@ -24,6 +24,34 @@ cards. Check the current assignment before running them or starting CI.
 Follow the [owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
 for design, data, cost and release decisions.
 
+## Start or resume
+
+Read the current assignment, [GEN-410](https://linear.app/gencberke/issue/GEN-410)
+and its latest signed handoff. Check `git worktree list`, `git status -sb`
+and `git log -3` against the recorded checkout and revision. Use the plan
+in the active candidate. The original `main` plan and Windows recovery plan
+predate reconciliation. Follow [tracking](../workflows/tracking.md#working-an-issue)
+to take ownership. If work already exists, inspect it before replaying a
+patch or rerunning a check.
+
+The six items on GEN-410 correspond to the sections below. Within the
+assigned scope, continue to the next ready action without waiting for a new
+kickoff. Update **Now** and leave a signed comment at each transition,
+handoff or pause. Record progress within long steps at completed batches.
+
+| Record on GEN-410 | Include |
+| --- | --- |
+| Position | Step, checkout, branch, tested SHA, pending files or patch digest and last completed unit, such as a Windows commit or a screen and state. |
+| Evidence | What passed, failed or was skipped, on which host and build, with paths to results. Keep source, runtime, visual match and owner acceptance distinct. |
+| Next action | First unresolved unit, the check that would settle it and any missing input, access or decision. |
+
+Check off a step only with its exit evidence. If a host, permission or
+review is missing, leave the affected item open and proceed with independent
+work. Preserve the input revision for deferred checks. Reopen affected
+claims if later changes invalidate their evidence. Never treat a plan,
+past run or phase transition as permission to run restricted checks,
+spend live quota, move live data, push or publish.
+
 ## 1. Reconcile the two histories
 
 The main agent owns the combined result and serializes shared
@@ -31,21 +59,28 @@ checks. Get the latest handoff and input hashes from GEN-410. Preserve both
 original checkouts. In a fresh comparison worktree, start from the Mac
 `gen-410-native-rust` history. Keep its packaging and test tooling.
 
-1. Preserve the menu work in `7a773a41` and account for the pending
-   20-file archive change separately. The matching patch is `tray-f.diff`.
-   Check for newer work before using it. Never apply the patch twice.
+1. Locate the source handoff directory in the issue. Verify `SHA256SUMS`
+   and both bundles against beta.1, then follow its README in a clean tree.
+   Preserve the menu work in `7a773a41`. Check the 20 pending archive
+   files against `tray-f.diff` and the recorded tree ID. Never apply the
+   patch twice. Review and checkpoint the Mac work separately before
+   importing Windows changes.
 2. Windows `85e5ac3c` recovered 1,029 build inputs from Mac `8677ebe3`
    over beta.1. Exclude that synthetic commit. Compare the 54 subsequent
-   commits through `3287105d` in order. Record the resulting commit or
-   why each change was already covered or superseded. Keep both Windows
-   evidence documents and reconcile their links with this plan.
-3. Resolve the overlapping behavior first. Preserve archive reading, copy,
+   commits through `3287105d` in `series.json` order. Start with account
+   selection (`9d1aa1bb`), then archive recovery (`a5e300f2`). Record the
+   resulting commit or why each change was already covered or superseded.
+   Keep both Windows evidence documents and reconcile their links here.
+3. Resolve overlaps by behavior. Preserve archive reading, copy,
    paging, Undo and focus across a disconnect. A delayed Restore must only
    affect its original archive entry. Keep keyboard controls, Stop and
    saved panel layout working. Check the combined journeys, including
    `archive-tray` and `archive-restore-offline`, on the available desktop.
-4. Record one clean integrated SHA, the checks on that SHA and outstanding
-   target gaps. Keep integration separate from structural changes.
+   Use `offline-followup` for a pending send and `offline-stop` for Stop.
+   Inspect the actual draft and dispatch counts alongside the UI.
+
+**Exit.** All 54 changes are accounted for. The combined flows pass on a
+clean integrated SHA. Record that SHA and target gaps before restructuring.
 
 ### Switching development machines
 
@@ -85,6 +120,12 @@ Show both raw values, paired differences, run count and spread. Label missing
 features and unequal workloads. Compare with [current optimization work](resource-stability.md).
 An empty shell cannot establish savings.
 
+**Exit.** Save the baseline inputs, build identities, paired samples,
+recovery results and known differences. Use the [Mac measurement
+procedure](../../tests/native-rust/README.md) on a suitable host. If it is
+unavailable, keep the pinned builds or reproducible inputs, do the portable
+checks and start the source audit. Leave missing measurements open.
+
 ## 3. Audit the shared implementation and simplify by workflow
 
 Start with a draft sent as the connection drops. Trace the edit through
@@ -120,6 +161,12 @@ file layout or incidental widget structure. When reviewing tests, identify
 the distinct failure each protects before consolidating duplicates.
 Repeat only for changed inputs, failed checks or a specific unresolved risk.
 Keep broad platform runs out of the per-edit loop.
+
+**Exit.** Link the independent findings and their disposition. Demonstrate
+that a delayed receipt preserves a newer edit, recovery never resends
+uncertain work, and both Archive surfaces use the same restore rules.
+Verify fixes in the assembled app. Keep unresolved work, control or cost
+risks visible and block dependent changes until resolved.
 
 ## 4. Compare behavior and screens with beta.1
 
@@ -158,6 +205,10 @@ on existing checks. Real windows and storage still need direct evidence.
   separately. A lingering helper remains an open discrepancy until resolved.
   Never terminate unrelated system processes.
 
+**Exit.** Every reference state has a result or an explicit gap. Fix and
+recheck shared mismatches. Carry remaining target-specific rows into the
+platform checks with reproduction steps. A captured image alone is unreviewed.
+
 ## 5. Qualify each target and stabilize the candidate
 
 During development, trace all targets, verify on the current host and
@@ -170,6 +221,11 @@ what each environment could actually exercise. Fix shared defects once,
 repeat affected cases and compare against the baseline under matched load.
 Report energy and latency gaps explicitly. Reassess gains against variation,
 remaining risks and maintenance of both clients before switching.
+
+**Exit.** Link results for all five targets to the candidate revision,
+including resource deltas, recovery and web lifetime. Resolve discrepancies
+and missing evidence before claiming parity. Preserve the tested revision
+and identify exactly which results a subsequent fix invalidates.
 
 ## 6. Prove upgrades and obtain acceptance
 
@@ -185,8 +241,12 @@ target before distribution. Use [real app comparisons](../workflows/ui-parity.md
 Include independent design review for new composites and independent QA
 for work, control and allowance risks. Use both for the milestone audit.
 Repeat the comparison on the complete candidate. Report matched, mismatched
-and unverified states separately. Require every supported row to match,
-zero unresolved discrepancies and owner acceptance before replacement.
+and unverified states separately.
+
+**Exit.** Attach the upgrade and rollback results, exact build and comparisons
+to GEN-410. When only the owner's decision remains, move to In Review with
+the build to try and the decision needed. Require every supported row to
+match, zero unresolved discrepancies and owner acceptance before replacement.
 Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
