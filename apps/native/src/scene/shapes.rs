@@ -26,13 +26,15 @@ pub struct ShapeSheet {
     pub width: usize,
     /// Each picture's largest distance inside, in body lengths.
     pub deepest: Vec<f64>,
+    red_ceiling: Vec<u8>,
 }
 
 impl ShapeSheet {
+    /// Skip blocks whose entire support is outside the outline and its halo.
     /// Bilinear sample with clamp-to-edge, matching `LINEAR` filtering on the WebGL texture.
     /// `u` covers the picture slots `[0, 1)` across the whole sheet; `v` runs top to bottom.
     #[inline]
-    pub fn sample(&self, u: f32, v: f32) -> [f32; 4] {
+    pub fn sample_near(&self, u: f32, v: f32, cutoff: u8) -> Option<[f32; 4]> {
         let width = self.width as i32;
         let height = SIZE as i32;
         let x = u * self.width as f32 - 0.5;
@@ -47,6 +49,9 @@ impl ShapeSheet {
         let ix1 = (x0 as i32 + 1).clamp(0, max_x) as usize;
         let iy0 = (y0 as i32).clamp(0, max_y) as usize;
         let iy1 = (y0 as i32 + 1).clamp(0, max_y) as usize;
+        if self.red_ceiling[(iy0 / BLOCK) * (self.width / BLOCK) + ix0 / BLOCK] <= cutoff {
+            return None;
+        }
         let texel = |ix: usize, iy: usize| -> [f32; 4] {
             let at = (iy * self.width + ix) * 4;
             [
@@ -66,7 +71,7 @@ impl ShapeSheet {
             let bottom = c01[channel] + (c11[channel] - c01[channel]) * fx;
             out[channel] = top + (bottom - top) * fy;
         }
-        out
+        Some(out)
     }
 }
 
@@ -251,6 +256,35 @@ fn byte(unit: f64) -> u8 {
     js_round(127.5 + 127.5 * unit.clamp(-1.0, 1.0)).clamp(0.0, 255.0) as u8
 }
 
+const BLOCK: usize = 8;
+
+// Include the row and column reached by bilinear filtering across a block boundary.
+fn red_ceiling(pixels: &[u8], width: usize) -> Vec<u8> {
+    let mut bounds = Vec::with_capacity(width * SIZE / (BLOCK * BLOCK));
+    for top in (0..SIZE).step_by(BLOCK) {
+        for left in (0..width).step_by(BLOCK) {
+            let mut red = 0;
+            let mut lo = [u8::MAX; 2];
+            let mut hi = [0; 2];
+            for y in top..=(top + BLOCK).min(SIZE - 1) {
+                for x in left..=(left + BLOCK).min(width - 1) {
+                    let i = 4 * (y * width + x);
+                    red = red.max(pixels[i]);
+                    for axis in 0..2 {
+                        let component = pixels[i + 1 + axis];
+                        lo[axis] = lo[axis].min(component);
+                        hi[axis] = hi[axis].max(component);
+                    }
+                }
+            }
+            // Keep the exact path if both normal components could vanish.
+            let nonzero = (0..2).any(|axis| lo[axis] >= 128 || hi[axis] < 128);
+            bounds.push(if red <= 2 || nonzero { red } else { u8::MAX });
+        }
+    }
+    bounds
+}
+
 pub fn draw_shapes(shapes: &[Vec<Part>]) -> ShapeSheet {
     let count = shapes.len();
     let width = SIZE * count;
@@ -295,6 +329,7 @@ pub fn draw_shapes(shapes: &[Vec<Part>]) -> ShapeSheet {
         deepest.push(most);
     }
     ShapeSheet {
+        red_ceiling: red_ceiling(&pixels, width),
         pixels,
         width,
         deepest,

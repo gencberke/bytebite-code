@@ -238,7 +238,16 @@ pub fn render_cells(
             let radius = 0.8 * placement[4];
             let start = xs.partition_point(|&x| x - placement[0] < -radius);
             let end = xs.partition_point(|&x| x - placement[0] <= radius);
-            (start < end).then_some((placement, radius, start..end))
+            // With no wing compression depth = signed distance * length, and a
+            // unit normal bounds three half-bands by 1.5 times the cell sum.
+            // Keep an extra byte for rounding. Bytes 0..=2 always decode below -0.98.
+            let cutoff = if placement[10] == 1.0 && placement[4] > 0.0 {
+                (126.5 - 127.5 * 1.5 * (cell_size_x + cell_size_y) / (placement[4] * REACH as f32))
+                    .max(2.) as u8
+            } else {
+                2
+            };
+            (start < end).then_some((placement, radius, start..end, cutoff))
         })
         .collect();
     let mut remaining = vec![1.0; cols];
@@ -262,7 +271,7 @@ pub fn render_cells(
         }
         // A hit replaces the entire previous glyph, including an empty outline
         // halo. In reverse cast order the first hit therefore decides the cell.
-        for &(placement, radius, ref span) in &spans {
+        for &(placement, radius, ref span, cutoff) in &spans {
             let dy = py - placement[1];
             if dy.abs() > radius {
                 continue;
@@ -303,7 +312,10 @@ pub fn render_cells(
                 if !(0.0..=1.0).contains(&ux) || !(0.0..=1.0).contains(&uy) {
                     continue;
                 }
-                let texel = sheet.sample((picture as f32 + ux) / shapes_len, uy);
+                let Some(texel) = sheet.sample_near((picture as f32 + ux) / shapes_len, uy, cutoff)
+                else {
+                    continue;
+                };
                 let decoded_x = (texel[0] * 255.0 - 127.5) / 127.5;
                 if decoded_x < -0.98 {
                     continue;
