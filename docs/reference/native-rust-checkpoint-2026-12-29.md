@@ -37,6 +37,31 @@ in use. No live provider, live profile, migration or distribution is involved.
 
 Local evidence names above are relative to `artifacts/gen-410/resume76/`.
 
+## Setup and account selection
+
+- On `b0dd7df6`, removing the built-in agent left a confirmation visible
+  after Back and Get started. A successful Finish left the editor unfocused.
+  A rejected SQLite write to `firstRun.completed` still left setup. See
+  `native-first-red`, `setup-focus-old` and `setup-finish-old`.
+  `5aea291d` clears obsolete confirmations, waits for a successful save
+  and returns focus to the editor. A failed save keeps Finish available.
+  The five targets ran 18 journeys and eight relaunches, including real
+  write failures on Mac, Windows and Ubuntu. See `r76-5aea291d/matrix.json`.
+  `6a7f5513` adjusts only a click for a Linux line wrap.
+- On a fresh draft with a signed-out primary, `239b3340` chooses an
+  available account. A saved draft, an edit or an explicit selection
+  blocks the automatic change. Sending during a pending selection leaves
+  the text intact and requires another deliberate send. Compare
+  `initial-provider-red` and `initial-edit-red` with
+  `account-b-initial-provider` and `account-b-initial-provider-edit`.
+  `account-b-retained` reopened the saved draft with the original account
+  and no work requests. A failed selection leaves a manual choice.
+- `8677ebe3` detects terminal sign-in when the window regains focus.
+  Passive checks are at least ten seconds apart and skip busy accounts,
+  pending installation and rejected credentials. The Mac check
+  `focus-burst-a` hid and showed the window four times. A 37-byte draft
+  remained in the editor and on disk without starting a thread or turn.
+
 ## Paired resource measurements
 
 The Mac ran two pairs in alternating order, on AC, dark appearance, 2×
@@ -66,6 +91,15 @@ A first-tab caret timer previously kept repainting after Stop. The focused
 editor regression dropped from nine repaints in five seconds to zero and
 accepted the next edit. The separate scene comparison checked 32,692,725
 cells for equal output, recorded in `scene-bench/run-2.log`.
+
+After `239b3340`, the tile bounds in `6de05f0f` avoided sampling shapes
+outside their outline. All 136,596,250 cells matched across 6,875 frames
+in five scenes (`scene-bench/production.log`). In two alternating Mac
+pairs on the same scripted workload, the first moving window used 9.313%
+and 9.710% CPU before, 8.304% and 8.909% after. CPU time per observed frame
+fell from 13.416 to 12.362 ms and from 13.854 to 13.505 ms. Frame counts
+differed (63 to 61 and 64 to 60). See `tile-pairs.log`. These estimates
+include host work and do not establish parity with the beta.
 
 Driver observations include target lookup and polling. In a separate native
 diagnostic (`stop-observed76`) the driver logged the click at 16 ms, the
@@ -112,6 +146,36 @@ On the laptop a transient guard checked AC, two fans, CPU and battery
 during the Arch run. Peak observed temperatures were 63 °C and 30.9 °C
 respectively. The guard was stopped after collection.
 
+### Account and draft checks at `8677ebe3`
+
+The same 1,029 source inputs reached Mac, interactive Windows 11 and
+Ubuntu. Debian and Arch used the verified Ubuntu executables. See
+`r76-8677ebe3/source.json`, SHA-256
+`9449bf4165cb9ca7ff015708a0fb87a8389778cca696c7fa3e08fcc3bb7bf0c5`.
+Mac ran in the background. Each target passed seven journeys (355 steps,
+60 captures, five scripted starts) and a two-step setup relaunch. Both
+two-account journeys had zero thread starts, resumes, injections, turns
+or steering before the explicit send. Each then sent one turn using the
+second account. The other journeys covered branch drafts, offline
+selection, recovery, setup and the screen tour. The AppKit focus check
+above remains Mac-only. See `verify.py` and `matrix.json` in that folder.
+The laptop was on AC with both fans active. The periodic guard recorded
+61 °C CPU and 30.7 °C battery peaks. A separate collection reading reached
+63 °C CPU. The guard stopped and the temporary Windows task was removed.
+
+The Mac tour also exposed two local interaction gaps. Pressing Down and
+Enter from Rename opened Rename instead of Pin (`tab-pin-red-a`). The
+Archived popover could restore a session but clicking its title did not
+open its history (`tray-open-red-a`). Settings already offered Open.
+
+The Mac comparison of the 11 top-level Settings pages against the pinned
+beta shows similar layouts in Sidebar, Sessions, Transcript and Usage.
+The archive count is absent from the native sidebar. Appearance and Scene
+show different motion frames. General reports disabled app updates,
+Providers disables Add and update checks, and Notifications has no host
+in this build. The Remote capture shows a pending device check. These
+states still need equivalent evidence. No owner acceptance is implied.
+
 ## What the comparison establishes
 
 The paired memory and streaming gains justify continuing the private
@@ -125,12 +189,8 @@ verification time. Current evidence does not justify replacing the beta.
   pixels differed by more than 24 in at least one 8-bit RGB channel.
   Resources differed most (5.580%). Motion, live values and incomplete
   states affect this measure. It cannot establish design acceptance.
-- First run needs work. On the same revision, removing the built-in agent
-  left an extra confirmation visible after Back and Get started. Finishing
-  successfully opened the workspace without editor focus. Forcing a
-  SQLite write failure on `firstRun.completed` left the setup screen
-  without saving completion. See `native-first-red`, `setup-focus-old`
-  and `setup-finish-old` in the parent evidence folder.
+  The setup failures from this revision are covered by the later
+  [setup checks](#setup-and-account-selection).
 - Physical clipboard, IME, OS close paths across targets, Wayland,
   full desktop Linux sessions, sustained interaction and broad visual
   comparison remain open. Recall still limits text to 2 MiB and Retry to
