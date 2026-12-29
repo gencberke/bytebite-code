@@ -3,68 +3,81 @@
 Status: active
 
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) ·
-[28 December checkpoint and restart order](../reference/native-rust-checkpoint-2026-12-28.md) ·
+[28 December checkpoint](../reference/native-rust-checkpoint-2026-12-28.md) ·
+[29 December measurements](../reference/native-rust-checkpoint-2026-12-29.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
-
-**Current direction, 29 December 2026.** The owner resumed the private
-`gen-410-native-rust` candidate. Keep the installed beta as the working
-product. The [28 December record](../reference/native-rust-checkpoint-2026-12-28.md)
-is historical. See the [29 December evidence](../reference/native-rust-checkpoint-2026-12-29.md)
-and GEN-410 for the current comparison.
-
-Prioritize the beta's local workflows, preserving work and control, reducing
-CPU, memory and provider cost, and recovering from interruptions. Keep the
-connected browser path working. Further Remote work may be deferred where
-it would displace local coverage. Record deferred states as unverified.
-The owner moved the 24-hour endurance test and its pass criterion to a
-separate task. Keep focused recovery checks and paired measurements here.
 
 **Goal.** Preserve 100% of the screens and interactions in ByteBite Code
 `0.4.1-beta.1`. Run the native Rust UI and engine in one desktop process.
 Provider processes remain independent. Ordinary use must never start a web
-context. Preserve browser and phone access.
+context. Preserve browser and phone access. A new layout for an existing
+workflow should leave its commands, persistence and recovery unchanged.
 
-**Scope.** The owner authorized an isolated, private candidate and test
-packages on 2026-12-28, including live cards on Linux when isolation holds.
-Keep the installed beta and its data separate. Replacement and general
-release still require owner acceptance. The main agent owns the comparison
-and records the decision on GEN-410. Existing
-[owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
-apply to design changes, data risk, live quota and publication.
+**Decision.** The paired Mac results justify continuing privately. They
+do not establish final savings or parity. Keep the installed beta, live
+profiles and providers separate. Use disposable stores and scripted peers.
+Prioritize local work and user control. Keep deferred Remote cases open.
+The 24-hour endurance run and its pass criterion remain a separate task.
+The 28 December scope covered private test packages and isolated Linux
+cards. Check the current assignment before running them or starting CI.
+Follow the [owner boundaries](../working-agreement.md#owner-decisions-and-agent-decisions)
+for design, data, cost and release decisions.
 
-## 1. Pin the reference and compare a working slice
+## 1. Reconcile the two histories
 
-First verify the release tag, source commit, package hashes, installed version
-and platform for each [beta artifact](../workflows/release.md#verify-each-package).
-At planning time publication was in progress. Neither a moving checkout nor
-the research snapshot substitutes for the released app. Record any unavailable
-build as missing evidence. Keep the reference immutable.
+The main agent owns the combined result and serializes shared
+checks. Get the latest handoff and input hashes from GEN-410. Preserve both
+original checkouts. In a fresh comparison worktree, start from the Mac
+`gen-410-native-rust` history. Keep its packaging and test tooling.
 
-Build a coverage table on the issue or in its evidence bundle. One row per
-surface, state and supported platform. Record the route, seed data, viewport,
-scale, appearance, expected interaction, beta capture, candidate revision and
-capture, comparison result and owner decision. Include loading, empty, error,
-disabled, hover, focus, narrow, split, motion and recovery states. Check
-against the [design checkpoint](../design/ui-implementation-checkpoint.md).
-Flag conflicts with approved behavior separately. Never silently change the target.
+1. Preserve the menu work in `7a773a41` and account for the pending
+   20-file archive change separately. The matching patch is `tray-f.diff`.
+   Check for newer work before using it. Never apply the patch twice.
+2. Windows `85e5ac3c` recovered 1,029 build inputs from Mac `8677ebe3`
+   over beta.1. Exclude that synthetic commit. Compare the 54 subsequent
+   commits through `3287105d` in order. Record the resulting commit or
+   why each change was already covered or superseded. Keep both Windows
+   evidence documents and reconcile their links with this plan.
+3. Resolve the overlapping behavior first. Preserve archive reading, copy,
+   paging, Undo and focus across a disconnect. A delayed Restore must only
+   affect its original archive entry. Keep keyboard controls, Stop and
+   saved panel layout working. Check the combined journeys, including
+   `archive-tray` and `archive-restore-offline`, on the available desktop.
+4. Record one clean integrated SHA, the checks on that SHA and outstanding
+   target gaps. Keep integration separate from structural changes.
 
-Try GPUI first in an isolated candidate using the real engine, temporary
-stores and scripted peers. Keep the existing app usable. Match the beta's
-sidebar, split conversation, Composer, scene and a diff. Stream while typing,
-prepend history without losing position, Stop the intended Turn and reconnect.
-Scroll a live HTML card under a menu, expand and return with its state intact.
-Check the [web boundary](#web-content-only-while-needed) before broad porting.
+### Switching development machines
+
+One machine owns the next change. Before switching, checkpoint finished
+work and record the base, tip, outstanding edits, evidence and next action
+on GEN-410. Transfer a Git bundle from a shared base, plus any unfinished
+patch and new files separately. Check hashes, prerequisites and ancestry
+at the destination. Restore in a clean worktree and verify the resulting
+tree before handing over. Preserve divergent work for reconciliation.
+Copy source and required evidence only. Recreate build outputs and private
+test profiles locally. An offline machine can resume its last verified copy.
+
+## 2. Establish the baseline before restructuring
+
+Pin beta.1 source to `8e353f04` and the candidate to the integrated SHA.
+Verify the tag, package hash, installed version and platform for each
+[beta artifact](../workflows/release.md#verify-each-package). Label missing
+builds and differences between measurement, driver and shipped builds.
+Use the same scripted workload on both sides. Exercise streaming while
+typing, history prepend, Stop on the intended Turn and reconnect. Fail a
+draft write, retry and reopen. Scroll a live card under a menu, expand and
+return with state intact. Check [web lifetime](#web-content-only-while-needed).
 
 Use [release measurement builds](../testing-native.md#measurement-runs) of
-the pinned source and candidate. Document instrumentation differences from
-the shipped package. Pair repeated runs on the same hardware, power, window,
+the pinned source and candidate. Defer host-specific measurements to the
+relevant machine. Pair repeated runs on the same hardware, power, window,
 theme, motion and data. Start with 200 Sessions, sidebar toggles, a 2,000-item
 history, two active panes and preview open/close cycles. Alternate run order.
 
 | Report together | Evidence |
 | --- | --- |
-| Resource use | Whole-app physical memory in MiB at idle, peak and 30/60 seconds after use. Include helpers and show provider costs separately. CPU during scrolling, streaming and hidden idle. |
+| Resource use | Whole-app physical memory in MiB at idle, peak and 30/60 seconds after use. Include helpers and show provider costs separately. CPU and available energy measurements during scrolling, streaming and hidden idle. |
 | Responsiveness | Launch to usable UI, p95 frame interval, keystroke to paint and Stop to acknowledgement in ms. Include missed frames and stalls. |
 | Reliability | Crashes, hangs, lost drafts, duplicate dispatches, retries and recovery after interruption. Check that a failed UI cannot silently abandon agent work. |
 
@@ -72,22 +85,53 @@ Show both raw values, paired differences, run count and spread. Label missing
 features and unequal workloads. Compare with [current optimization work](resource-stability.md).
 An empty shell cannot establish savings.
 
-## 2. Decide and act
+## 3. Audit the shared implementation and simplify by workflow
 
-Record **worthwhile**, **inconclusive** or **not worthwhile** on GEN-410
-with evidence, remaining risks and maintenance cost, including two clients.
-Proceed when repeatable user-visible gains exceed run variation, justify
-the port and leave a credible path to full parity, isolation and safe recovery.
-Speed cannot compensate for a broken control or missing feature. Resolve an
-inconclusive result with the smallest discriminating experiment. If the cost
-outweighs the benefit, retain the existing app and record why. A negative
-decision ends the attempt without claiming migration or acceptance.
+Start with a draft sent as the connection drops. Trace the edit through
+SQLite, command admission, the engine event and the visible result after
+restart. Repeat with a newer edit and a late receipt. Identify who owns
+each transition, how long work can queue and which screen updates. Use
+the same questions for archive, history, settings and Remote.
 
-## 3. Complete the migration on a positive decision
+| Responsibility | What to establish |
+| --- | --- |
+| Engine and contracts · `crates/` | One authoritative outcome per command. Preserve order, distinguish admission from completion, recover gaps from a consistent snapshot and keep Stop reachable under load. |
+| Storage · engine history and `apps/native/src/drafts*` | Trace transaction and schema ownership, write failures, restart and rollback. No lost edits, resurrected drafts or second dispatch on an unknown receipt. Measure the UI delay of synchronous saves under slow or locked storage before changing scheduling. |
+| Client state · `connection.rs`, `dispatch.rs`, `desktop/` | Derive bounded views from engine events. Keep pending edits and delivery identity alive across screen replacement. Look for duplicate state, broad invalidation and unbounded work. |
+| Presentation · `apps/native/src/` | Keep layout, styling and focus local. Use shared controls, theme values and preferences. Read available actions and options from capabilities. Screens compose views and map actions. Rendering must not dispatch work or write to SQLite. |
+| Platform integration · host and preview implementations | Keep OS APIs, paths, process lifetime and capability checks behind their existing platform boundaries. Shared behavior must be exercisable on any development host. |
 
-One main agent owns the combined result, serialized checks and handoff.
-Work in dependency order. The following areas seed the inventory. Reconcile
-them with the installed beta before claiming full coverage.
+For each finding record a concrete failure, cost or change that crosses
+unrelated owners. Rank work loss, duplicate paid work and loss of control
+first. Seek independent review of the combined implementation. Change one
+workflow at a time. Check that rearranging its controls or opening the
+same action from a second surface preserves the command, stored state and
+outcome without editing the engine or schema. Reuse existing surfaces such
+as Archive in Settings and the sidebar. Avoid speculative frameworks and
+line-count targets.
+
+### Evidence per change
+
+Follow [check selection](../testing.md#change-to-check-selection). Use the
+smallest existing check that observes the failure. For a regression, show
+it failing before the fix. Assert user-visible outcomes, durable data,
+dispatch counts or measured bounds. Avoid assertions about source text,
+file layout or incidental widget structure. When reviewing tests, identify
+the distinct failure each protects before consolidating duplicates.
+Repeat only for changed inputs, failed checks or a specific unresolved risk.
+Keep broad platform runs out of the per-edit loop.
+
+## 4. Compare behavior and screens with beta.1
+
+Use the [design checkpoint](../design/ui-implementation-checkpoint.md)
+and the real beta. Keep one row per surface, state and target with route,
+seed, viewport, scale, theme, interactions, both revisions and captures,
+result and owner decision. Include loading, empty, error, disabled, hover,
+focus, narrow, split, motion and recovery states. Flag design conflicts.
+Evaluate `erkamyaman/rust-anything` on `updateNotes` and `update_notes`
+using identical fenced Markdown and line endings. Check that a deliberate
+mismatch in a scratch copy is detected. Keep the tool only if it improves
+on existing checks. Real windows and storage still need direct evidence.
 
 | Owner and paths | Work and proof |
 | --- | --- |
@@ -114,7 +158,20 @@ them with the installed beta before claiming full coverage.
   separately. A lingering helper remains an open discrepancy until resolved.
   Never terminate unrelated system processes.
 
-## 4. Prove upgrade, rollback and parity
+## 5. Qualify each target and stabilize the candidate
+
+During development, trace all targets, verify on the current host and
+[record target gaps](../workflows/platform-maintenance.md#record-only-outstanding-work).
+Exercise OS-specific risks early where possible. At qualification use
+the same integrated revision on macOS, Windows 11, Debian, Ubuntu and Arch.
+Distinguish real Wayland, X11 and virtual displays. Include physical input,
+clipboard, notifications, window lifetime and helper teardown. Record
+what each environment could actually exercise. Fix shared defects once,
+repeat affected cases and compare against the baseline under matched load.
+Report energy and latency gaps explicitly. Reassess gains against variation,
+remaining risks and maintenance of both clients before switching.
+
+## 6. Prove upgrades and obtain acceptance
 
 Before removing the old renderer, rehearse a versioned, repeatable transfer
 of WebView state with disposable profiles. Retain local and per-grant scope,
@@ -123,10 +180,10 @@ channel. Verify interruption mid-transfer, retry with the same ID, revoked
 access, prior-version recovery and unchanged history. Keep a reversible
 upgrade path. Never run both writers on the same live store.
 
-Use [focused checks](../testing.md#change-to-check-selection) per changed
-behavior, equivalent native interaction tests and [real app comparisons](../workflows/ui-parity.md)
-on macOS, Windows and Linux. Include independent design review for new
-composites and independent QA for work, control and allowance risks.
+Verify package identity, signing, installer, update and relaunch on each
+target before distribution. Use [real app comparisons](../workflows/ui-parity.md).
+Include independent design review for new composites and independent QA
+for work, control and allowance risks. Use both for the milestone audit.
 Repeat the comparison on the complete candidate. Report matched, mismatched
 and unverified states separately. Require every supported row to match,
 zero unresolved discrepancies and owner acceptance before replacement.
@@ -134,8 +191,8 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **State:** reviewed in part. The integrated candidate still needs
-  application evidence and owner acceptance.
+- **State:** review required for later Mac work, the Windows changes and
+  the integrated candidate. Application evidence and owner acceptance remain open.
 - **Last reviews:** The combined Gemini Neon review covered
   `a799e60f..18758839`. Independent Claude Opus QA covered attachment
   intake, Quit and Remote receipts. Its findings led to checks for

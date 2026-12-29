@@ -191,9 +191,10 @@ for each package.
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) targets a native Rust
 desktop with 100% visual and interaction parity to `0.4.1-beta.1` across all
 surfaces. Keep Remote working and reserve embedded web views for isolated
-content on demand. The [migration plan](plans/native-rust-desktop.md) starts
-with a comparison against the exact beta. The executing agent decides whether
-the benefits justify the cost and, if so, continues through the entire migration.
+content on demand. The [migration plan](plans/native-rust-desktop.md) brings
+the private builds together, checks that screens can change independently
+of the engine and storage, then compares one candidate across platforms.
+Keep the installed beta until parity, recovery and owner acceptance are clear.
 
 ## M2 delivery order
 
