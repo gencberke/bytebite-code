@@ -323,11 +323,18 @@ paired workload from step 2 with Full Motion and transparency unchanged.
 
 | Metric | Beta, paired runs | Rust, 29 December | Target |
 | --- | ---: | ---: | ---: |
-| App memory, peak | 451–456 MiB | 102–103 MiB | 100–150 MiB, stable over repeated use |
+| App memory, median in use | Record in step 2 | Record in step 2 | 60–100 MiB, stable. 100–150 MiB is acceptable if stable |
+| App memory, peak | 451–456 MiB | 102–103 MiB | Report per screen. Returns to the median range after use |
+| App memory, 60 s after use | 204–222 MiB | 94–95 MiB | Within the median range |
 | CPU while text streams | 27–30% | 16–18% | 5–7% |
 | CPU, animated new session | 5.3–5.6% | 9.0–10.1%, later 8.3–8.9% | Clearly below beta |
 | GPU | Not recorded | Not recorded | Near zero. No frames when nothing visible changes |
 | Latency and launch | Remeasure in step 2 | Remeasure in step 2 | Clearly below beta |
+
+Memory may vary between screens. Judge the median over the whole workload,
+show each screen's own median and peak, and check that repeated rounds do not
+raise them. Aim for the lower range first. If the median settles in the
+100–150 MiB range, record what holds the remainder and why it stays.
 
 GPUI draws with the GPU, so motion has some cost. Measure it, then remove
 redundant frames and invalidation first. Fix costs caused by ownership or
