@@ -186,7 +186,7 @@ impl Desktop {
                     p,
                     cx,
                     |s, _, cx| {
-                        s.sidebar = !s.sidebar;
+                        s.toggle_sidebar(cx);
                         cx.notify();
                     },
                 )
@@ -1407,7 +1407,7 @@ impl Render for Desktop {
             }))
             .on_action(frame_action(cx, |s, _: &ToggleSidebar, _, cx| {
                 if s.ready_for_window_navigation(cx) {
-                    s.sidebar = !s.sidebar;
+                    s.toggle_sidebar(cx);
                     cx.notify();
                 }
             }))

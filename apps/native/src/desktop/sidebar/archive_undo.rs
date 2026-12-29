@@ -304,7 +304,9 @@ impl Desktop {
         let Some(offer) = undo.offered(now).filter(|p| p.token == expected) else {
             return;
         };
-        if self.model.session(&offer.session).is_some() {
+        if self.model.session(&offer.session).is_some()
+            || self.preferences.read(cx).restoring(&offer.session)
+        {
             return;
         }
         if undo.busy() {
@@ -312,10 +314,17 @@ impl Desktop {
             cx.notify();
             return;
         }
+        let session = offer.session.clone();
         if let Some((command, target)) =
             undo.begin_restore(expected, &self.model.snapshot.epoch, now)
         {
+            let token = command.id().to_owned();
             let sent = self.send_observed(command, Some(target), cx);
+            if sent {
+                self.preferences.update(cx, |prefs, cx| {
+                    prefs.track_restore(token, &session, None, cx)
+                });
+            }
             self.sidebar_state.undo.restore_submitted(sent);
         }
     }
@@ -324,6 +333,7 @@ impl Desktop {
         let archived = self.sidebar_state.undo.offered(Instant::now())?;
         let token = archived.token.clone();
         let text = format!("Archived “{}”", archived.title);
+        let pending = self.preferences.read(cx).restoring(&archived.session);
         Some(
             row()
                 .pl(px(8.))
@@ -343,10 +353,14 @@ impl Desktop {
                         "Undo",
                         p,
                         cx,
-                        move |this, _, cx| {
+                        move |this, window, cx| {
+                            // The offer vanishes on restore or expiry. Keep window
+                            // shortcuts routed through a control that survives it.
+                            this.archive_heading.focus(window, cx);
                             this.undo_archive(&token, cx);
                         },
                     )
+                    .when(pending, |b| b.tab_stop(false).cursor_default().opacity(0.5))
                     .h(px(24.))
                     .text_size(px((p.ui_size - 2.).max(10.))),
                 ),

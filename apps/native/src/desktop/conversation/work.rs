@@ -1335,20 +1335,22 @@ pub(super) fn pager(
     controls
 }
 
+pub(super) const PAGE_BYTES: usize = 16 * 1024;
+
 pub(super) fn segments(text: &str) -> Vec<usize> {
     let mut starts = vec![0];
     let mut start = 0;
-    while text.len() - start > 16 * 1024 {
-        let mut end = start + 16 * 1024;
+    while text.len() - start > PAGE_BYTES {
+        let mut end = start + PAGE_BYTES;
         while !text.is_char_boundary(end) {
             end -= 1;
         }
         if let Some(last) = text
             .as_bytes()
-            .get(start + 8192..end)
+            .get(start + PAGE_BYTES / 2..end)
             .and_then(|s| s.iter().rposition(|b| *b == b'\n'))
         {
-            end = start + 8192 + last + 1;
+            end = start + PAGE_BYTES / 2 + last + 1;
         }
         starts.push(end);
         start = end;

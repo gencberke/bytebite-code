@@ -1312,7 +1312,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             super::Popover::Workspace(_)=>"workspace",super::Popover::Session(_)=>"session",
             super::Popover::Project(_)=>"project",
             super::Popover::Detail=>"detail",super::Popover::Usage=>"usage",super::Popover::Resources=>"resources",
-            super::Popover::Updates=>"updates",super::Popover::Activity=>"activity",super::Popover::Archive=>"archive",
+            super::Popover::Updates=>"updates",super::Popover::Activity=>"activity",super::Popover::ArchiveIds(..)=>"archive_ids",
             super::Popover::Shortcuts=>"shortcuts",super::Popover::Awake=>"awake",
             super::Popover::Checkout=>"checkout",super::Popover::Environment=>"environment",
         }),
@@ -1384,8 +1384,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("archive_pending".into(), json!(undo.driver_pending())),
             ("archive_undo".into(), json!(offer.is_some())),
             ("archive_undo_id".into(), json!(offer.map(|(session, _)| session))),
-            ("archived_rows".into(), json!(d.archives.as_ref().map(|page| page.sessions.len()))),
-            ("archived_id".into(), json!(d.archives.as_ref().and_then(|page| page.sessions.first()).map(|row| &row.session_id))),
+            ("archive_open".into(), json!(d.preferences.read(cx).tray().is_some())),
+            ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
+            ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.session_id))))),
+            ("archived_rows".into(), json!(d.preferences.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
+            ("archived_id".into(), json!(d.preferences.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
             ("idle_only".into(), json!(d.sidebar_state.driver_idle_only())),
             ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar_state.driver_kept(&s.id)))),
@@ -1617,6 +1620,7 @@ pub(super) enum SidebarControl {
     SessionMenu,
     Undo,
     Archived,
+    ReadArchived,
     Restore,
     Open,
 }
@@ -1762,11 +1766,17 @@ impl Control {
                 let (_, token) = d.sidebar_state.undo.driver_offer()?;
                 Some(format!("undo-archive-{token}"))
             }
-            Restore if d.popover == Some(super::Popover::Archive) && rows.is_empty() => {
-                let [entry] = d.archives.as_ref()?.sessions.as_slice() else {
+            ReadArchived | Restore if d.popover.is_none() && rows.is_empty() => {
+                let page = d.preferences.read(cx).tray().filter(|page| !page.loading)?;
+                let [entry] = page.rows.as_slice() else {
                     return None;
                 };
-                Some(format!("restore-{}", entry.session_id))
+                let action = if control == Restore {
+                    "restore"
+                } else {
+                    "open-archived"
+                };
+                Some(format!("{action}-{}", entry.session_id))
             }
             Hover | QuickArchive | SessionMenu | Open if d.activity && d.popover.is_none() => {
                 let [row] = rows.as_slice() else { return None };
@@ -1799,7 +1809,9 @@ impl Control {
             Self::Archive(ArchiveControl::Composer) => {
                 tab.archive.is_none() && d.popover.is_none() && !d.covered()
             }
-            Self::Archive(_) | Self::Output(OutputControl::Next) if tab.archive.is_some() => {
+            Self::Archive(_) | Self::Output(OutputControl::Next | OutputControl::ReplyCopy)
+                if tab.archive.is_some() =>
+            {
                 d.popover.is_none()
                     && !d.covered()
                     && d.visible_tabs().count() == 1

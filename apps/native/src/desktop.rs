@@ -187,7 +187,7 @@ enum Popover {
     Resources,
     Updates,
     Activity,
-    Archive,
+    ArchiveIds(String, u64),
     Shortcuts,
     Awake,
     Checkout,
@@ -276,8 +276,7 @@ pub struct Desktop {
     search: Option<Entity<SearchView>>,
     search_picks: crate::search::Picks,
     pages: pages::Cards,
-    archive_generation: u64,
-    archives: Option<bytebite_code_contracts::ArchivedSessionPage>,
+    archive_heading: FocusHandle,
     focus: FocusHandle,
 }
 
@@ -419,8 +418,13 @@ impl Desktop {
                 cx,
             )
         });
-        cx.observe(&preferences, |this, _, cx| this.sync_usage_watch(cx))
-            .detach();
+        cx.observe(&preferences, |this, prefs, cx| {
+            this.sync_usage_watch(cx);
+            if prefs.read(cx).archive_watched() {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.subscribe_in(
             &preferences,
             window,
@@ -552,8 +556,7 @@ impl Desktop {
             search: None,
             search_picks: Default::default(),
             pages,
-            archives: None,
-            archive_generation: 0,
+            archive_heading: cx.focus_handle().tab_stop(true),
             focus,
         };
         this.rebuild_sidebar();

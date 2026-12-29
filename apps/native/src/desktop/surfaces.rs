@@ -74,10 +74,6 @@ impl Desktop {
                 self.environment.dismiss();
             }
             Some(Popover::Usage | Popover::Resources) => self.sync_usage_watch(cx),
-            Some(Popover::Archive) => {
-                self.archives = None;
-                self.archive_generation += 1;
-            }
             None => return true,
             _ => {}
         }
@@ -488,54 +484,5 @@ impl Desktop {
             editor.update(cx, |v, cx| v.focus_workspace(window, cx));
         }
         cx.notify();
-    }
-
-    pub(super) fn open_archive(
-        &mut self,
-        cursor: Option<String>,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        if cursor.is_none() {
-            self.toggle(Popover::Archive, window, cx);
-            if self.popover != Some(Popover::Archive) {
-                return;
-            }
-        }
-        self.archive_generation += 1;
-        let generation = self.archive_generation;
-        let engine = self.host.engine.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            engine.read_archived_sessions(bytebite_code_contracts::ArchivedSessionQuery {
-                cursor,
-                limit: Some(40),
-            })
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let result = job
-                .await
-                .unwrap_or_else(|_| Err("Failed to open the archive.".into()));
-            let _ = this.update_in(cx, |this, _, cx| {
-                if generation != this.archive_generation || this.popover != Some(Popover::Archive) {
-                    return;
-                }
-                match result {
-                    Ok(page) => {
-                        if let Some(old) = &mut this.archives {
-                            old.sessions.extend(page.sessions);
-                            old.next_cursor = page.next_cursor;
-                        } else {
-                            this.archives = Some(page);
-                        }
-                    }
-                    Err(error) => {
-                        this.dismiss(cx);
-                        this.notice = Some(error);
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
     }
 }

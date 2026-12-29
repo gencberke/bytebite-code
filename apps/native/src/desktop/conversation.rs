@@ -647,20 +647,7 @@ impl Desktop {
         if let Some(last) = final_message
             && let Some(reply) = self.render_item(key, last, pref, Some(turn), window, cx)
         {
-            let mut actions = row()
-                .h(px(24.))
-                .ml(px(-4.))
-                .gap(px(4.))
-                .text_size(px((p.ui_size - 2.).max(10.)))
-                .text_color(faint(p));
-            let copy = self.message_copy(key, last, "Copy reply", String::new(), window, cx);
-            #[cfg(feature = "driver")]
-            let copy = copy.relative().child(acceptance::control_target(
-                key,
-                acceptance::Control::Output(acceptance::OutputControl::ReplyCopy),
-            ));
-            actions = actions.child(copy);
-            let actions = actions.child(timestamp(last.created_at_ms));
+            let actions = self.reply_footer(key, last, window, cx);
             let actions = actions.when_some(self.quote_reply(key, last, cx), |row, button| {
                 row.child(button)
             });
@@ -727,6 +714,30 @@ impl Desktop {
             .pb(px(if index + 1 == h.turns.len() { 40. } else { 24. }))
             .child(body)
             .into_any_element()
+    }
+
+    fn reply_footer(
+        &self,
+        key: TabId,
+        last: &HistoryItem,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let p = transcript(self.palette);
+        let copy = self.message_copy(key, last, "Copy reply", String::new(), window, cx);
+        #[cfg(feature = "driver")]
+        let copy = copy.relative().child(acceptance::control_target(
+            key,
+            acceptance::Control::Output(acceptance::OutputControl::ReplyCopy),
+        ));
+        row()
+            .h(px(24.))
+            .ml(px(-4.))
+            .gap(px(4.))
+            .text_size(px((p.ui_size - 2.).max(10.)))
+            .text_color(faint(p))
+            .child(copy)
+            .child(timestamp(last.created_at_ms))
     }
 
     fn user_bubble(

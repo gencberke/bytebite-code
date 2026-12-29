@@ -38,16 +38,17 @@ impl Desktop {
             body = body.child(caption(error.clone(), p).text_color(p.danger).p_3());
         }
         let generation = tab.generation;
-        let mut bar = row()
-            .w_full()
-            .gap_2()
-            .p_3()
-            .child(caption("This session is archived. Restore it before sending.", p).flex_1());
-        if tab.archive_restore.is_some() {
+        let mut bar = row().w_full().gap_2();
+        if tab.archive_restore.is_some()
+            || tab
+                .session
+                .as_deref()
+                .is_some_and(|session| self.preferences.read(cx).restoring(session))
+        {
             bar = bar.child(caption("Restoring…", p));
         } else if self.online && tab.opening.is_none() {
             if tab.history.is_some() {
-                let restore = button(
+                let restore = action(
                     format!("restore-archive-{key}"),
                     "Restore",
                     p,
@@ -70,7 +71,8 @@ impl Desktop {
                         let (Some(archive), Some(history)) = (&tab.archive, &tab.history) else {
                             return;
                         };
-                        if history.control.session_id != archive.session_id
+                        if this.preferences.read(cx).restoring(&archive.session_id)
+                            || history.control.session_id != archive.session_id
                             || history.control.epoch != this.model.snapshot.epoch
                             || history
                                 .control
@@ -81,17 +83,25 @@ impl Desktop {
                             return;
                         }
                         let token = id();
+                        let session = archive.session_id.clone();
                         let command = Command::RestoreSession {
                             command_id: token.clone(),
-                            session_id: archive.session_id.clone(),
+                            session_id: session.clone(),
                         };
                         if this.send(command, cx) {
+                            this.preferences.update(cx, |prefs, cx| {
+                                prefs.track_restore(token.clone(), &session, None, cx)
+                            });
                             let tab = this.tabs.get_mut(&key).unwrap();
                             tab.archive_restore = Some(token);
                             tab.fault = None;
                         }
                     },
-                );
+                )
+                .px(px(9.))
+                .text_size(px(p.ui_size))
+                .child(mark("archive", 16., p.muted))
+                .child("Restore");
                 #[cfg(feature = "driver")]
                 let restore = restore.relative().child(acceptance::control_target(
                     key,
@@ -116,7 +126,25 @@ impl Desktop {
                 ));
             }
         }
-        body.child(bar)
+        let frame = self
+            .composer_frame()
+            .gap(px(8.))
+            .child(
+                div()
+                    .p(px(8.))
+                    .text_size(px(p.ui_size))
+                    .text_color(p.muted)
+                    .child("This session is archived. Restore it before sending."),
+            )
+            .child(bar);
+        body.child(
+            row()
+                .w_full()
+                .justify_center()
+                .flex_shrink_0()
+                .p_3()
+                .child(frame.max_w(px(COLUMN))),
+        )
     }
 
     fn archive_turn(
@@ -215,13 +243,21 @@ impl Desktop {
             }
             block
         };
+        // Keep the bounded pager for long messages. A slice may start in the
+        // middle of a fence or a table, so only parse intact messages.
+        let single_page =
+            |item: &HistoryItem| item.text.complete && item.text.preview.len() <= work::PAGE_BYTES;
         if let Some(user) = user {
-            body = body.child(text(
-                user,
-                format!("You · {}", timestamp(user.created_at_ms)),
-                window,
-                cx,
-            ))
+            body = if single_page(user) {
+                body.child(self.user_bubble(key, user, window, cx))
+            } else {
+                body.child(text(
+                    user,
+                    format!("You · {}", timestamp(user.created_at_ms)),
+                    window,
+                    cx,
+                ))
+            };
         }
         let work = items.iter().filter(|item| {
             item.child_item_id.is_none()
@@ -291,12 +327,28 @@ impl Desktop {
             }
         }
         if let Some(reply) = reply {
-            body = body.child(text(
-                reply,
-                format!("Assistant · {}", timestamp(reply.created_at_ms)),
-                window,
-                cx,
-            ))
+            let content = if single_page(reply) && reply.kind == ItemKind::AssistantMessage {
+                message::assistant(
+                    &format!(
+                        "archive-reply-{key}-{}-{}",
+                        reply.id, reply.text.text_ref.revision
+                    ),
+                    &reply.text.preview,
+                    reply.completed,
+                    p,
+                    window,
+                    cx,
+                )
+            } else {
+                text(reply, "Assistant".into(), window, cx).into_any_element()
+            };
+            body = body.child(
+                column()
+                    .w_full()
+                    .gap(px(4.))
+                    .child(content)
+                    .child(self.reply_footer(key, reply, window, cx)),
+            );
         }
         body = body.children(outcome::unsaved_message(turn, p));
         body = body.children(self.failure_notice(key, turn, false, window, cx));

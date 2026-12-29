@@ -80,22 +80,29 @@ impl Desktop {
         }
     }
 
+    fn composer_surface(&self) -> Hsla {
+        let p = self.palette;
+        p.background
+            .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }))
+    }
+
+    pub(super) fn composer_frame(&self) -> Div {
+        column()
+            .w_full()
+            .rounded(px(23.))
+            .bg(self.composer_surface().opacity(self.style.composer_opacity))
+            .border_1()
+            .border_color(self.palette.border)
+            .p(px(8.))
+    }
+
     pub(super) fn composer(&self, key: TabId, narrow: bool, cx: &Cx) -> Div {
         let p = self.palette;
         if let Some(side) = self.side_composer(key, p, cx) {
             return side;
         }
         let tab = &self.tabs[&key];
-        let surface = p
-            .background
-            .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }));
-        let mut body = column()
-            .w_full()
-            .rounded(px(23.))
-            .bg(surface.opacity(self.style.composer_opacity))
-            .border_1()
-            .border_color(p.border)
-            .p(px(8.));
+        let mut body = self.composer_frame();
         if !tab.draft.comments.is_empty()
             || !tab.draft.attachment_ids.is_empty()
             || !tab.draft.skills.is_empty()
@@ -385,7 +392,7 @@ impl Desktop {
             hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
             ..p
         };
-        let disabled_ink = surface.blend(p.accent_text.opacity(0.5));
+        let disabled_ink = self.composer_surface().blend(p.accent_text.opacity(0.5));
         if let Some(turn) = tab.active_turn() {
             let stopping = self.composer_stopping(turn);
             let turn_id = turn.id.clone();

@@ -43,6 +43,7 @@ const copyReply = (parts) => {
 const hitArchive = (control) => ({ op: 'click_archive', control })
 const sidebar = (control) => ({ op: 'sidebar', control })
 const archivedCommand = 'sh scripts/read-fixture.sh --write'
+const archivedReply = '## Result\n\n- Saved locally\n\n```rust\nlet total = 42;\n```'
 const question = 'Acceptance flow'
 // A normal send settlement would consume this shared prefix.
 const unsent = question + ' keep this unsent note'
@@ -671,6 +672,41 @@ export const journeys = {
       capture
     ]
   },
+  'archive-tray': {
+    reply: archivedReply,
+    steps: [
+      ...completedSession(),
+      click(475, 18),
+      wait({ menu: 'session' }),
+      hitArchive('archive'),
+      wait({ sessions: 0, session: false, menu: null, editor: true }),
+      { op: 'text', text: unsent },
+      sidebar('archived'),
+      wait({ archive_open: true, menu: null, archived_rows: 1 }),
+      capture,
+      sidebar('read_archived'),
+      wait({ archive_tab: true, archive_history: true, editor: false, sessions: 0, history: true }),
+      { op: 'check_no_composer' },
+      capture,
+      ...copyReply([archivedReply]),
+      wait({ archive_tab: true, editor: false, sessions: 0 }),
+      sidebar('archived'),
+      wait({ archive_open: false, archived_rows: null, archive_tab: true }),
+      sidebar('archived'),
+      wait({ archive_open: true, archived_rows: 1, sessions: 0 }),
+      { op: 'hold_ordinary' },
+      sidebar('restore'),
+      wait({ tray_restoring: true, archive_undo: true }),
+      sidebar('undo'),
+      wait({ tray_restoring: true, archive_pending: false, archive_heading_focused: true }),
+      { op: 'release_dispatch' },
+      wait({ fault: false, archive_tab: false, history: true, archived_rows: 0, sessions: 1, turns: 1 }),
+      capture,
+      { op: 'action', action: 'previous_tab' },
+      wait({ session: false, editor: true, draft_bytes: unsent.length }),
+      { op: 'check_draft', text: unsent, new_session: true }
+    ]
+  },
   'activity-archive': {
     reply: 'Completed',
     steps: [
@@ -693,9 +729,9 @@ export const journeys = {
       sidebar('quick_archive'),
       wait({ visible: true, sessions: 0, session: false, editor: true, activity_current: false, menu: null }),
       sidebar('archived'),
-      wait({ visible: true, menu: 'archive', archived_rows: 1, sessions: 0 }),
+      wait({ visible: true, menu: null, archive_open: true, archived_rows: 1, sessions: 0 }),
       sidebar('restore'),
-      wait({ visible: true, menu: null, sessions: 1, activity: true }),
+      wait({ visible: true, menu: null, archived_rows: 0, sessions: 1, activity: true }),
       sidebar('open'),
       wait(listedReply),
       ...copyReply(['Completed']),
@@ -1760,6 +1796,7 @@ export const journeys = {
 const singleTurnCaptures = new Map([
   ['session-menu-keys', 4],
   ['activity-archive', 3],
+  ['archive-tray', 4],
   ['archive-undo', 6],
   ['large-output', 6],
   ['question-receipt', 3],
@@ -1777,7 +1814,7 @@ function checkSingleTurn(name, trace, events, params, threadId) {
   const { session_id: session, turn_id: turn } = frames[0]
   assert.ok(typeof session === 'string' && session.trim() && typeof turn === 'string' && turn.trim())
   for (const frame of frames) {
-    if ((name === 'archive-undo' || name === 'activity-archive') && !frame.session) continue
+    if (['archive-undo', 'activity-archive', 'archive-tray'].includes(name) && !frame.session) continue
     assert.equal(frame.session_id, session, 'capture changed session')
     assert.equal(frame.turn_id, turn, 'capture changed turn')
   }
@@ -1977,6 +2014,16 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(kept.archive_undo, false)
       assert.equal(restored.copy_sha256, createHash('sha256').update(journeys[name].reply).digest('hex'))
     }
+    if (name === 'archive-tray') {
+      const [original, tray, reading, restored] = single.frames
+      assert.equal(tray.archived_id, original.session_id)
+      assert.equal(reading.archived_id, original.session_id)
+      assert.equal(reading.archive_history, true)
+      assert.equal(restored.archive_history, false)
+      assert.equal(restored.session_id, original.session_id)
+      assert.equal(params('thread/start').length, 1)
+      assert.deepEqual(params('thread/resume'), [])
+    }
     if (name === 'activity-archive') {
       const { frames } = single
       const [settings, hovered, restored] = frames
@@ -1984,7 +2031,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         events.filter((e) => e.op === 'sidebar').map((e) => e.state.sidebar_action),
         ['activity', 'settings', 'status', 'hover', 'quick_archive', 'archived', 'restore', 'open']
       )
-      const archived = events.find((e) => e.op === 'wait' && e.state.menu === 'archive')?.state
+      const archived = events.find((e) => e.op === 'wait' && e.state.archived_rows === 1)?.state
       assert.equal(archived?.archived_id, settings.session_id, 'wrong session in Archived')
       assert.equal(archived.archived_rows, 1)
       assert.equal(archived.sessions, 0)

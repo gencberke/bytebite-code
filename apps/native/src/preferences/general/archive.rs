@@ -1,34 +1,73 @@
 use super::*;
 use bytebite_code_contracts::{ArchivedSession, ArchivedSessionQuery};
-use chrono::{DateTime, Datelike, Local};
+
 use std::collections::{HashMap, HashSet};
+
+use chrono::Datelike;
+
+pub fn archived_label(archived_at_ms: f64) -> String {
+    chrono::DateTime::from_timestamp_millis(archived_at_ms as i64).map_or_else(
+        || "Archived".to_owned(),
+        |date| {
+            let date = date.with_timezone(&chrono::Local);
+            let format = if chrono::Local::now().year() == date.year() {
+                "%b %-d, %-I:%M %p"
+            } else {
+                "%b %-d, %Y, %-I:%M %p"
+            };
+            format!("Archived {}", date.format(format))
+        },
+    )
+}
 
 const PAGE_SIZE: usize = 50;
 
 #[derive(Default)]
-pub(super) struct Archive {
-    rows: Vec<ArchivedSession>,
-    next: Option<String>,
-    loading: bool,
+pub struct Archive {
+    pub rows: Vec<ArchivedSession>,
+    pub next: Option<String>,
+    pub loading: bool,
+    tray_open: bool,
+    generation: u64,
     loaded: bool,
     refresh_again: bool,
     active_count: Option<usize>,
-    error: Option<String>,
+    pub error: Option<String>,
     restore: Option<(String, u64)>,
     restore_errors: HashMap<String, (u64, String)>,
     retry_cursor: Option<String>,
 }
 
 impl Archive {
-    pub(super) fn restore_result(&mut self, target: &str, error: Option<&str>) {
-        self.restore_errors.remove(target);
-        if let Some(error) = error
-            && let Some(row) = self.rows.iter().find(|r| r.session_id == target)
+    pub(super) fn leave_settings(&mut self) {
+        self.cancel_restore();
+        if !self.tray_open {
+            *self = Self {
+                generation: self.generation + 1,
+                ..Self::default()
+            };
+        }
+    }
+
+    pub fn restore_error(&self, row: &ArchivedSession) -> Option<&str> {
+        self.restore_errors
+            .get(&row.session_id)
+            .filter(|(stamp, _)| *stamp == row.archived_at_ms.to_bits())
+            .map(|(_, message)| message.as_str())
+    }
+
+    pub(super) fn restore_result(&mut self, target: &str, stamp: u64, error: Option<&str>) {
+        if !self
+            .rows
+            .iter()
+            .any(|r| r.session_id == target && r.archived_at_ms.to_bits() == stamp)
         {
-            self.restore_errors.insert(
-                target.to_owned(),
-                (row.archived_at_ms.to_bits(), error.into()),
-            );
+            return;
+        }
+        self.restore_errors.remove(target);
+        if let Some(error) = error {
+            self.restore_errors
+                .insert(target.to_owned(), (stamp, error.into()));
         }
     }
 
@@ -76,6 +115,76 @@ fn read_rows(
 }
 
 impl Preferences {
+    pub fn archive_watched(&self) -> bool {
+        self.general_state.archive.tray_open
+            || (self.visible && !self.onboarding && self.page == Page::Archive)
+    }
+
+    pub fn tray(&self) -> Option<&Archive> {
+        let state = &self.general_state.archive;
+        state.tray_open.then_some(state)
+    }
+
+    pub fn archive_count(&self) -> Option<String> {
+        let state = &self.general_state.archive;
+        (state.loaded && state.error.is_none()).then(|| {
+            format!(
+                "{}{}",
+                state.rows.len(),
+                if state.next.is_some() { "+" } else { "" }
+            )
+        })
+    }
+
+    pub fn set_tray(&mut self, open: bool, cx: &mut Context<Self>) {
+        if self.general_state.archive.tray_open == open {
+            return;
+        }
+        self.general_state.archive.tray_open = open;
+        if !self.archive_watched() {
+            self.general_state.archive.leave_settings();
+        } else if open && !self.general_state.archive.loaded && !self.general_state.archive.loading
+        {
+            self.refresh_archive(cx);
+        }
+        cx.notify();
+    }
+
+    pub fn tray_more(&mut self, cx: &mut Context<Self>) {
+        let Some(state) = self.tray() else { return };
+        let cursor = if state.error.is_some() {
+            state.retry_cursor.clone()
+        } else if state.next.is_some() {
+            state.next.clone()
+        } else {
+            return;
+        };
+        self.read_archives(cursor, cx);
+    }
+
+    pub fn restoring(&self, session: &str) -> bool {
+        self.general_state
+            .pending
+            .iter()
+            .any(|(_, action)| matches!(action, Change::Restore(id, _) if id == session))
+    }
+
+    pub fn track_restore(
+        &mut self,
+        token: String,
+        session: &str,
+        stamp: Option<u64>,
+        cx: &mut Context<Self>,
+    ) {
+        let state = &mut self.general_state;
+        state.archive.cancel_restore();
+        state.archive.restore_errors.remove(session);
+        state
+            .pending
+            .push((token, Change::Restore(session.to_owned(), stamp)));
+        cx.notify();
+    }
+
     pub(in crate::preferences) fn sync_archive(&mut self, model: &Model, cx: &mut Context<Self>) {
         if self.page != Page::Archive || self.onboarding || !self.visible {
             return;
@@ -93,7 +202,7 @@ impl Preferences {
     }
 
     pub fn refresh_archive(&mut self, cx: &mut Context<Self>) {
-        if self.page != Page::Archive || self.onboarding || !self.visible {
+        if !self.archive_watched() {
             return;
         }
         if self.general_state.archive.loading {
@@ -104,7 +213,7 @@ impl Preferences {
     }
 
     fn read_archives(&mut self, cursor: Option<String>, cx: &mut Context<Self>) {
-        if !self.visible || self.onboarding || self.page != Page::Archive {
+        if !self.archive_watched() {
             return;
         }
         let state = &mut self.general_state.archive;
@@ -115,7 +224,7 @@ impl Preferences {
         state.error = None;
         state.retry_cursor = cursor.clone();
         state.cancel_restore();
-        let generation = self.general_state.generation;
+        let generation = state.generation;
         let engine = self.general_state.engine.clone();
         let more = cursor.is_some();
         let requested = if more {
@@ -131,7 +240,7 @@ impl Preferences {
         cx.spawn(async move |this, cx| {
             let result = read.await;
             let _ = this.update(cx, |this, cx| {
-                if this.general_state.generation != generation {
+                if this.general_state.archive.generation != generation {
                     return;
                 }
                 let state = &mut this.general_state.archive;
@@ -171,23 +280,14 @@ impl Preferences {
     pub(super) fn archived_sessions(&self, cx: &Context<Self>) -> Div {
         let state = &self.general_state.archive;
         let mut card = self.card();
-        let now = Local::now();
         for row in &state.rows {
             let stamp = row.archived_at_ms.to_bits();
             let generation = self.general_state.generation;
             let session = row.session_id.clone();
             let project = row.project_name.as_deref().unwrap_or("Without a project");
-            let detail = DateTime::from_timestamp_millis(row.archived_at_ms as i64).map_or_else(
-                || project.to_owned(),
-                |date| {
-                    let date = date.with_timezone(&Local);
-                    let fmt = if now.year() == date.year() {
-                        "%b %-d, %H:%M"
-                    } else {
-                        "%b %-d, %Y, %H:%M"
-                    };
-                    format!("{project} · Archived {}", date.format(fmt))
-                },
+            let detail = format!(
+                "{project} · {}",
+                crate::preferences::archived_label(row.archived_at_ms)
             );
             let mut group = actions().child(
                 button(
@@ -217,11 +317,7 @@ impl Preferences {
                 }),
             );
             let target = row.session_id.clone();
-            let pending = self
-                .general_state
-                .pending
-                .iter()
-                .any(|(_, action)| matches!(action,Change::Restore(id) if id==&target));
+            let pending = self.restoring(&target);
             let confirming = state.restore.as_ref() == Some(&(target.clone(), stamp));
             if confirming {
                 group = group.child(
@@ -252,9 +348,7 @@ impl Preferences {
                     move |this, _, cx| {
                         if this.general_state.generation != generation
                             || !this.general_state.archive.current(&target, stamp)
-                            || this.general_state.pending.iter().any(
-                                |(_, action)| matches!(action,Change::Restore(id) if id==&target),
-                            )
+                            || this.restoring(&target)
                         {
                             return;
                         }
@@ -284,10 +378,8 @@ impl Preferences {
                 .accessibility_label(format!("{label} {}", row.title)),
             );
             card = card.child(self.row(row.title.clone(), &detail, group));
-            if let Some((at, error)) = state.restore_errors.get(&row.session_id)
-                && *at == stamp
-            {
-                card = card.child(self.error(error.clone()).px_4().pb_2());
+            if let Some(error) = state.restore_error(row) {
+                card = card.child(self.error(error.to_owned()).px_4().pb_2());
             }
         }
         if state.loading {
@@ -357,6 +449,32 @@ mod tests {
             }))
             .is_err()
         );
+    }
+
+    #[::core::prelude::v1::test]
+    fn closing_settings_keeps_the_open_tray_but_a_late_receipt_cannot_mark_a_new_archive() {
+        let mut archive = Archive {
+            rows: vec![entry(1)],
+            tray_open: true,
+            loaded: true,
+            next: Some("next".into()),
+            ..Default::default()
+        };
+        let original = archive.rows[0].archived_at_ms.to_bits();
+        archive.leave_settings();
+        assert!(archive.current("1", original));
+        assert_eq!(archive.next.as_deref(), Some("next"));
+        archive.rows[0].archived_at_ms += 100.;
+        archive.restore_result("1", original, Some("Old refusal"));
+        assert_eq!(archive.restore_error(&archive.rows[0]), None);
+        let current = archive.rows[0].archived_at_ms.to_bits();
+        archive.restore_result("1", current, Some("New refusal"));
+        assert_eq!(archive.restore_error(&archive.rows[0]), Some("New refusal"));
+        let generation = archive.generation;
+        archive.tray_open = false;
+        archive.leave_settings();
+        assert_ne!(archive.generation, generation);
+        assert!(archive.rows.is_empty() && archive.next.is_none());
     }
 
     #[::core::prelude::v1::test]

@@ -181,6 +181,8 @@ impl Desktop {
             || self.model.snapshot.sequence != model.snapshot.sequence;
         // A snapshot gap can hide a restore and a second archive of the same ID.
         self.sidebar_state.undo = Default::default();
+        self.preferences
+            .update(cx, |prefs, cx| prefs.refresh_archive(cx));
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);

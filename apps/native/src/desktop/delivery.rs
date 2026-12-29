@@ -428,6 +428,12 @@ impl Desktop {
                 .view
                 .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
         }
+        if self.preferences.update(cx, |prefs, cx| {
+            prefs.notification_receipt(token, &result, cx);
+            prefs.general_receipt(token, &result, cx)
+        }) {
+            return;
+        }
         if let Some(tab) = self
             .tabs
             .values_mut()
@@ -450,15 +456,6 @@ impl Desktop {
         }
         if self.stops.receipt(token, &result) {
             cx.notify();
-        }
-        self.preferences.update(cx, |prefs, cx| {
-            prefs.notification_receipt(token, &result, cx)
-        });
-        if self
-            .preferences
-            .update(cx, |prefs, cx| prefs.general_receipt(token, &result, cx))
-        {
-            return;
         }
         if self.branch_receipt(token, &result, window, cx) {
             return;

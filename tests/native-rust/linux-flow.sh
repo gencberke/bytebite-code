@@ -40,13 +40,14 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  initial-provider|initial-provider-edit|activity-idle|activity-archive|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|extension-button-keys|session-menu-keys)
+  initial-provider|initial-provider-edit|activity-idle|activity-archive|archive-tray|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|extension-button-keys|session-menu-keys)
     if [[ $journey == initial-provider* ]]; then touch "$root/control/primary-signed-out"; fi
     if [[ $journey == initial-provider-edit ]]; then touch "$root/control/hold-second"; fi
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
     scenario=measure-reply
     reply=Completed
+    if [[ $journey == archive-tray ]]; then reply='## Result\n\n- Saved locally\n\n```rust\nlet total = 42;\n```'; fi
     if [[ $journey == attachments ]]; then reply='Scripted answer.'; fi
     printf '{"reply":"%s","fragments":1,"perTick":1}' "$reply" >"$root/control/measure-stream.json"
     touch "$root/control/continue"
@@ -216,7 +217,7 @@ fi
 case "$journey" in
   large-output|archive-session) captures=6 ;;
   # Undo also captures three draft frames without a selected Session.
-  question-receipt|archive-undo) captures=3 ;;
+  question-receipt|archive-undo|archive-tray) captures=3 ;;
   # Hover the only row while editing a different draft.
   activity-archive) captures=2 ;;
   stream-reply|delta-reply) captures=5 ;;
@@ -238,10 +239,10 @@ if (( captures > 0 )); then
     ids=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE "\"$field\":\"[^\"]+\"")
     [[ $(wc -l <<<"$ids") == "$captures" && $(sort -u <<<"$ids" | wc -l) == 1 ]]
   done
-  if [[ $journey == activity-archive ]]; then
-    [[ $(grep -Fc '"capture":{' evidence/events.jsonl) == 3 ]]
+  if [[ $journey == activity-archive || $journey == archive-tray ]]; then
+    [[ $(grep -Fc '"capture":{' evidence/events.jsonl) == "$((captures + 1))" ]]
     session=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE '"session_id":"[^"]+"' | sort -u)
-    grep -F '"op":"wait"' evidence/events.jsonl | grep -F '"menu":"archive"' | grep -F "${session/session_id/archived_id}" >/dev/null
+    grep -F '"op":"wait"' evidence/events.jsonl | grep -F '"archive_open":true' | grep -F "${session/session_id/archived_id}" >/dev/null
   fi
   if [[ $journey == archive-undo ]]; then
     session=$(grep -F '"capture":{' evidence/events.jsonl | grep -oE '"session_id":"[^"]+"' | sort -u)

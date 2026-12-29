@@ -1,6 +1,7 @@
 //! Host-bound application preferences. No independent profile discovery or
 //! provider calls. The local engine owns the saved values and diagnostics.
 mod archive;
+pub use archive::archived_label;
 mod releases;
 mod retention;
 mod titles;
@@ -35,7 +36,9 @@ enum Log {
 
 enum Change {
     Setting(String, Option<Value>),
-    Restore(String),
+    // Only a list action owns a row error. The conversation and Undo
+    // handle their own receipts but all four controls share pending state.
+    Restore(String, Option<u64>),
 }
 
 impl GeneralState {
@@ -57,7 +60,7 @@ impl GeneralState {
         self.generation += 1;
         self.log = Log::Closed;
         self.opening_folder = false;
-        self.archive = Default::default();
+        self.archive.leave_settings();
         self.usage.leave();
         self.retention = None;
     }
@@ -137,7 +140,15 @@ impl Preferences {
                 bytebite_code_contracts::INACTIVITY_ARCHIVE_SETTING_KEY.into(),
                 None,
             ),
-            Command::RestoreSession { session_id, .. } => Change::Restore(session_id.clone()),
+            Command::RestoreSession { session_id, .. } => {
+                let row = self
+                    .general_state
+                    .archive
+                    .rows
+                    .iter()
+                    .find(|row| row.session_id == *session_id)?;
+                Change::Restore(session_id.clone(), Some(row.archived_at_ms.to_bits()))
+            }
             _ => return None,
         };
         let token = command.id().to_owned();
@@ -163,10 +174,14 @@ impl Preferences {
             return false;
         };
         let (_, action) = self.general_state.pending.remove(index);
-        if !self.visible {
+        if matches!(action, Change::Restore(_, None)) {
+            cx.notify();
             return false;
         }
-        let restore = matches!(action, Change::Restore(_));
+        let restore = matches!(action, Change::Restore(..));
+        if !self.visible && !(restore && self.archive_watched()) {
+            return false;
+        }
         let error = match result {
             Ok(r) if r.command_id == command_id && r.accepted => None,
             Ok(r) if r.command_id == command_id => Some(format!(
@@ -182,12 +197,12 @@ impl Preferences {
                 "Could not confirm the change. Check the saved value before trying again.".into(),
             ),
         };
-        if let Change::Restore(session) = action
-            && self.page == Page::Archive
+        if let Change::Restore(session, Some(stamp)) = action
+            && self.archive_watched()
         {
             self.general_state
                 .archive
-                .restore_result(&session, error.as_deref());
+                .restore_result(&session, stamp, error.as_deref());
             if error.is_none() {
                 self.refresh_archive(cx);
             }

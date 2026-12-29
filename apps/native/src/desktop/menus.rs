@@ -23,69 +23,6 @@ pub(super) fn awake_status(status: &KeepAwakeStatus) -> String {
 }
 
 impl Desktop {
-    fn archive_menu(&self, p: Palette, cx: &Cx) -> Div {
-        let mut body = panel(p)
-            .w(px(356.))
-            .child(caption("Archived sessions", p).p(px(6.)));
-        let Some(page) = &self.archives else {
-            return body.child(caption("Loading…", p).p(px(8.)));
-        };
-        if page.sessions.is_empty() {
-            return body.child(caption("No archived sessions", p).p(px(8.)));
-        }
-        let mut list = column()
-            .id("archive-list")
-            .overflow_y_scroll()
-            .max_h(px(368.));
-        for entry in &page.sessions {
-            let target = entry.session_id.clone();
-            let workspace = entry
-                .project_name
-                .clone()
-                .unwrap_or_else(|| folder(&entry.workspace));
-            list = list.child(
-                row()
-                    .gap(px(6.))
-                    .px(px(6.))
-                    .py(px(4.))
-                    .child(
-                        column()
-                            .flex_1()
-                            .child(div().truncate().child(entry.title.clone()))
-                            .child(caption(workspace, p).truncate()),
-                    )
-                    .child(icon(
-                        format!("restore-{target}"),
-                        "Restore session",
-                        "archive-restore",
-                        p,
-                        cx,
-                        move |s, _, cx| {
-                            s.dismiss(cx);
-                            s.send(
-                                Command::RestoreSession {
-                                    command_id: id(),
-                                    session_id: target.clone(),
-                                },
-                                cx,
-                            );
-                        },
-                    )),
-            );
-        }
-        if let Some(next) = page.next_cursor.clone() {
-            list = list.child(button(
-                "archive-more",
-                "Show more",
-                p,
-                cx,
-                move |s, w, cx| s.open_archive(Some(next.clone()), w, cx),
-            ));
-        }
-        body = body.child(list);
-        body
-    }
-
     fn awake_menu(&self, p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
         const TITLE: &str = "Keep computer awake";
         const OPTIONS: [(KeepAwakeMode, &str, &str); 3] = [
@@ -274,9 +211,9 @@ impl Desktop {
                 attachment = Some((Anchor::BottomCenter, Anchor::TopCenter, 6.));
                 self.environment_menu(p, cx)
             }
-            Popover::Archive => {
-                attachment = Some((Anchor::TopLeft, Anchor::BottomLeft, -6.));
-                self.archive_menu(p, cx)
+            Popover::ArchiveIds(id, stamp) => {
+                attachment = Some((Anchor::TopLeft, Anchor::TopLeft, 0.));
+                self.archived_ids_menu(id, *stamp, p, cx)
             }
             Popover::Awake => {
                 attachment = Some((Anchor::TopRight, Anchor::BottomRight, -6.));

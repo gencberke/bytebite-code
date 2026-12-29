@@ -4,6 +4,7 @@ mod account;
 mod appearance;
 mod controls;
 mod general;
+pub use general::archived_label;
 mod notifications;
 mod onboarding;
 mod pairing;

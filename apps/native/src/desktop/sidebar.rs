@@ -1,3 +1,4 @@
+mod archive_tray;
 mod archive_undo;
 mod computers;
 mod filters;
@@ -866,7 +867,7 @@ impl Desktop {
             .child(position(menu, 8.))
     }
 
-    pub(super) fn sidebar_view(&self, _window: &mut Window, cx: &mut Cx) -> Div {
+    pub(super) fn sidebar_view(&self, window: &mut Window, cx: &mut Cx) -> Div {
         let p = sidebar_palette(self.palette);
         let new_session = !self.library
             && self
@@ -1128,42 +1129,7 @@ impl Desktop {
                 gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
             }),
         );
-        let undo = self.archive_undo_row(p, cx);
-        let archive = column()
-            .mx(px(8.))
-            .my(px(12.))
-            .gap(px(4.))
-            .h(px(if undo.is_some() { 64. } else { 36. }))
-            .rounded(px(8.))
-            .bg(p.foreground.opacity(if p.dark { 0.065 } else { 0.08 }))
-            .flex_shrink_0()
-            .child(
-                menu_action("archive", "Archived", p, cx, |this, w, cx| {
-                    if this.popover == Some(Popover::Archive) {
-                        this.dismiss(cx);
-                    } else if this.dismiss(cx) {
-                        this.open_archive(None, w, cx);
-                    }
-                })
-                .w_full()
-                .h(px(32.))
-                .px(px(8.))
-                .gap(px(8.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(p.foreground.opacity(0.8))
-                .child(mark("archive", 16., p.muted))
-                .child(fill().child("Archived"))
-                .child(mark(
-                    if self.popover == Some(Popover::Archive) {
-                        "chevron-down"
-                    } else {
-                        "chevron-right"
-                    },
-                    16.,
-                    p.muted,
-                )),
-            )
-            .children(undo);
+        let archive = self.archive_tray(p, window, cx);
         column()
             .w(px(self.sidebar_width))
             .h_full()
