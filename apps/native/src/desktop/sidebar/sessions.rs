@@ -5,6 +5,7 @@ use bytebite_code_contracts::{
 use gpui_component::input::{Input, InputState};
 
 mod deletion;
+mod keys;
 use deletion::Deletion;
 
 pub(super) struct Edit {
@@ -403,7 +404,29 @@ impl Desktop {
             _ => {}
         }
     }
-    pub(in crate::desktop) fn session_menu(&self, session: &str, p: Palette, cx: &Cx) -> Div {
+    pub(in crate::desktop) fn toggle_session_actions(
+        &mut self,
+        target: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let focus = w.focused(cx);
+        self.toggle(Popover::Session(target.to_owned()), w, cx);
+        if w.last_input_was_keyboard()
+            && matches!(&self.popover, Some(Popover::Session(id)) if id == target)
+        {
+            self.session_menu_return = focus;
+            self.session_menu_rename.focus(w, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn session_menu(
+        &self,
+        session: &str,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
         if let Some(edit) = &self.sidebar_state.session_edit {
             return self.session_dialog(edit, p, cx);
         }
@@ -434,14 +457,8 @@ impl Desktop {
         .h(px(28.))
         .child(mark("pencil", 16., p.muted))
         .child("Rename");
-        let rename = if from_tab {
-            rename
-                .track_focus(&self.session_menu_rename)
-                .focus(move |style| style.bg(p.hover))
-        } else {
-            rename
-        };
-        menu = menu.child(rename);
+        let mut keys = keys::MenuKeys::new(window, p);
+        menu = menu.child(keys.item(rename, "rename", Some(&self.session_menu_rename), cx));
         let target = s.id.clone();
         let pinned = s.pinned;
         menu = menu.child(
@@ -462,7 +479,8 @@ impl Desktop {
                     );
                 },
             )
-            .h(px(28.)),
+            .h(px(28.))
+            .map(|button| keys.item(button, "pin", None, cx)),
         );
         let target = s.id.clone();
         let unread = s.unread;
@@ -488,7 +506,8 @@ impl Desktop {
                     );
                 },
             )
-            .h(px(28.)),
+            .h(px(28.))
+            .map(|button| keys.item(button, "mark", None, cx)),
         );
 
         let key = self.active;
@@ -506,7 +525,8 @@ impl Desktop {
                     cx,
                     move |this, _, cx| this.create_fork(key, &source, &point, false, cx),
                 )
-                .h(px(28.)),
+                .h(px(28.))
+                .map(|button| keys.item(button, "fork", None, cx)),
             );
         }
         if !from_tab {
@@ -522,7 +542,8 @@ impl Desktop {
                         this.open(Some(target.clone()), true, w, cx);
                     },
                 )
-                .h(px(28.)),
+                .h(px(28.))
+                .map(|button| keys.item(button, "new-tab", None, cx)),
             );
         }
         if s.project_id.is_none() {
@@ -554,10 +575,11 @@ impl Desktop {
                         }
                     },
                 )
-                .h(px(28.)),
+                .h(px(28.))
+                .map(|button| keys.item(button, "promote", None, cx)),
             );
         }
-        menu = menu.child(separator(p).my(px(4.)).mx(px(-4.)));
+        menu = menu.child(keys.separator());
         for (key, label, value) in [
             ("copy-session", "Copy session ID", Some(&s.id)),
             (
@@ -571,11 +593,12 @@ impl Desktop {
                     menu_item(key, label, "copy", p, cx, move |_, _, cx| {
                         crate::clipboard::write(value.clone(), cx)
                     })
-                    .h(px(28.)),
+                    .h(px(28.))
+                    .map(|button| keys.item(button, key, None, cx)),
                 );
             }
         }
-        menu = menu.child(separator(p).my(px(4.)).mx(px(-4.)));
+        menu = menu.child(keys.separator());
         if waiting(s) {
             let session_id = s.id.clone();
             menu = menu.child(
@@ -595,42 +618,46 @@ impl Desktop {
                         );
                     },
                 )
-                .h(px(28.)),
+                .h(px(28.))
+                .map(|button| keys.item(button, "cancel-archive", None, cx)),
             );
         }
         let target = s.id.clone();
         let delete = s.id.clone();
-        menu.child(
-            action("session-archive", "Archive", p, cx, move |this, w, cx| {
-                this.request_session_archive(&target, w, cx);
-            })
-            .w_full()
-            .px_2()
-            .gap_2()
-            .h(px(28.))
-            .child(mark("archive", 16., p.muted))
-            .child("Archive")
-            .map(|button| {
-                #[cfg(feature = "driver")]
-                let button = button.relative().child(acceptance::control_target(
-                    self.active,
-                    acceptance::Control::Archive(acceptance::ArchiveControl::Archive),
-                ));
-                button
-            }),
-        )
-        .child(
-            action("session-delete", "Delete…", p, cx, move |this, w, cx| {
-                this.begin_deletion(&delete, w, cx)
-            })
-            .w_full()
-            .px_2()
-            .gap_2()
-            .h(px(28.))
-            .text_color(p.danger)
-            .child(mark("trash", 16., p.danger))
-            .child("Delete…"),
-        )
+        let menu = menu
+            .child(
+                action("session-archive", "Archive", p, cx, move |this, w, cx| {
+                    this.request_session_archive(&target, w, cx);
+                })
+                .w_full()
+                .px_2()
+                .gap_2()
+                .h(px(28.))
+                .child(mark("archive", 16., p.muted))
+                .child("Archive")
+                .map(|button| {
+                    #[cfg(feature = "driver")]
+                    let button = button.relative().child(acceptance::control_target(
+                        self.active,
+                        acceptance::Control::Archive(acceptance::ArchiveControl::Archive),
+                    ));
+                    keys.item(button, "archive", None, cx)
+                }),
+            )
+            .child(
+                action("session-delete", "Delete…", p, cx, move |this, w, cx| {
+                    this.begin_deletion(&delete, w, cx)
+                })
+                .w_full()
+                .px_2()
+                .gap_2()
+                .h(px(28.))
+                .text_color(p.danger)
+                .child(mark("trash", 16., p.danger))
+                .child("Delete…")
+                .map(|button| keys.item(button, "delete", None, cx)),
+            );
+        keys.finish(menu, cx)
     }
 }
 

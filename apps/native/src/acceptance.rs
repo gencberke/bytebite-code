@@ -190,6 +190,7 @@ enum Key {
     Left,
     Right,
     Tab,
+    ShiftTab,
     Space,
     ShiftSpace,
     Enter,
@@ -1095,10 +1096,9 @@ impl Plan {
                         }
                         Key::MenuEnter => {
                             ensure!(
-                                w.context_stack()
-                                    .iter()
-                                    .any(|c| c.contains("DriverTabMenu")
-                                        || c.contains("DriverRename")),
+                                w.context_stack().iter().any(|c| c.contains("DriverTabMenu")
+                                    || c.contains("DriverRename")
+                                    || c.contains("DriverPin")),
                                 "not a session menu control"
                             );
                             "enter"
@@ -1132,6 +1132,7 @@ impl Plan {
                         Key::Right => "right",
                         Key::Escape | Key::EscapeRepeat => "escape",
                         Key::Tab => "tab",
+                        Key::ShiftTab => "shift-tab",
                         Key::Space => "space",
                         Key::ShiftSpace => {
                             ensure!(
@@ -1321,6 +1322,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
             ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),
             ("rename_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverRename")))),
+            ("pin_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverPin")))),
+            ("delete_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverDelete")))),
+            ("session_pinned".into(), json!(session.map(|s| s.pinned))),
             ("session_editing".into(), json!(d.editing_session())),
             (
                 "suggestions".into(),

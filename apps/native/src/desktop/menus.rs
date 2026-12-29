@@ -294,7 +294,7 @@ impl Desktop {
                         .id("session-dialog")
                         .max_h(px((height - top - 12.).max(80.)))
                         .overflow_y_scroll()
-                        .child(self.session_menu(target, p, cx).flex_shrink_0()),
+                        .child(self.session_menu(target, p, window, cx).flex_shrink_0()),
                 )
             }
             Popover::Session(session)
@@ -304,23 +304,9 @@ impl Desktop {
                     .is_some_and(|id| id.starts_with("tab-actions-")) =>
             {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
-                let available = (height - target.bottom().as_f32() - 14.).max(28.);
-                let menu = self
-                    .session_menu(session, p, cx)
+                self.session_menu(session, p, window, cx)
                     .max_w(px((width - 16.).max(1.)))
-                    .flex_shrink_0();
-                // Keep the shadow outside the scroll clip when all ten possible rows fit.
-                if available >= 10. * 28. + 28. {
-                    menu
-                } else {
-                    column().child(
-                        column()
-                            .id("session-tab-actions")
-                            .max_h(px(available))
-                            .overflow_y_scroll()
-                            .child(menu),
-                    )
-                }
+                    .flex_shrink_0()
             }
             Popover::Project(target) | Popover::Session(target) => {
                 let is_project = matches!(which, Popover::Project(_));
@@ -333,7 +319,7 @@ impl Desktop {
                 if is_project {
                     self.project_menu(target, p, cx)
                 } else {
-                    self.session_menu(target, p, cx)
+                    self.session_menu(target, p, window, cx)
                 }
             }
             Popover::Checkout if self.menu_trigger.as_deref() == Some("select-branch") => {

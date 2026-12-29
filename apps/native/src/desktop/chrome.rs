@@ -328,14 +328,7 @@ impl Desktop {
                 let label = format!("Session actions: {title}");
                 tab = tab.child(
                     menu_icon(trigger, label, "ellipsis", p, cx, move |this, w, cx| {
-                        let focus = w.focused(cx);
-                        this.toggle(Popover::Session(target.clone()), w, cx);
-                        if w.last_input_was_keyboard()
-                            && matches!(&this.popover, Some(Popover::Session(id)) if id == &target)
-                        {
-                            this.session_menu_return = focus;
-                            this.session_menu_rename.focus(w, cx);
-                        }
+                        this.toggle_session_actions(&target, w, cx);
                     })
                     .size(px(20.))
                     .mr(px(-4.))

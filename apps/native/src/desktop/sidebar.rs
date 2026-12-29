@@ -654,7 +654,10 @@ impl Desktop {
             s.title,
             status.map_or(if s.unread { "Unread" } else { "Idle" }, |mark| mark.label)
         );
-        let menu_open = self.menu_trigger.is_none()
+        let menu_open = self
+            .menu_trigger
+            .as_ref()
+            .is_none_or(|id| id.starts_with("session-menu-"))
             && matches!(&self.popover,Some(Popover::Session(id)) if id==&s.id);
         let mut title = row().w_full().gap_1().child(
             div()
@@ -835,13 +838,13 @@ impl Desktop {
             position(button, 32.)
         });
         let target = s.id.clone();
-        let menu = icon(
+        let menu = menu_icon(
             format!("session-menu-{target}"),
             format!("Actions for {}", s.title),
             "ellipsis",
             p,
             cx,
-            move |this, w, cx| this.toggle(Popover::Session(target.clone()), w, cx),
+            move |this, w, cx| this.toggle_session_actions(&target, w, cx),
         );
         let target = s.id.clone();
         row()

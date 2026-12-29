@@ -85,6 +85,9 @@ fn keybindings(cx: &mut App) {
         KeyBinding::new(shortcut!("\\"), Split, None),
         KeyBinding::new("ctrl-tab", NextTab, None),
         KeyBinding::new("ctrl-shift-tab", PreviousTab, None),
+        // The root otherwise advances focus before a menu can handle Tab.
+        KeyBinding::new("tab", gpui::NoAction, Some("SessionActions")),
+        KeyBinding::new("shift-tab", gpui::NoAction, Some("SessionActions")),
     ]);
     cx.set_menus([
         Menu::new("ByteBite Code Native").items([

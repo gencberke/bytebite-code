@@ -40,7 +40,12 @@ pub(super) fn action(
     } else if name == "toggle-sidebar" {
         Some("DriverSidebarToggle")
     } else {
-        (name == "session-rename").then_some("DriverRename")
+        match name.as_ref() {
+            "session-rename" => Some("DriverRename"),
+            "session-pin" => Some("DriverPin"),
+            "session-delete" => Some("DriverDelete"),
+            _ => None,
+        }
     };
     row()
         .id(name)
@@ -95,18 +100,21 @@ pub(super) fn menu_action(
     action(name.clone(), label, p, cx, move |this, w, cx| {
         click(this, w, cx)
     })
-    .when(name.starts_with("tab-actions-"), |button| {
-        button.on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
-            if event.keystroke.key == "down"
-                && !event.is_held
-                && !event.keystroke.modifiers.modified()
-            {
-                cx.stop_propagation();
-                w.prevent_default();
-                open(this, w, cx);
-            }
-        }))
-    })
+    .when(
+        name.starts_with("tab-actions-") || name.starts_with("session-menu-"),
+        |button| {
+            button.on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                if event.keystroke.key == "down"
+                    && !event.is_held
+                    && !event.keystroke.modifiers.modified()
+                {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    open(this, w, cx);
+                }
+            }))
+        },
+    )
     .relative()
     .child(
         canvas(
@@ -211,8 +219,12 @@ pub(super) fn menu_item(
 ) -> Stateful<Div> {
     let label = label.into();
     action(key, label.clone(), p, cx, move |this, window, cx| {
+        let restore = this.session_menu_return.clone();
         if !this.dismiss(cx) {
             return;
+        }
+        if let Some(focus) = restore.filter(|handle| handle.is_rendered(window)) {
+            focus.focus(window, cx);
         }
         handler(this, window, cx);
         cx.notify();
