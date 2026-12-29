@@ -121,6 +121,12 @@ source and use the assembled app. Screenshots can wait for step 5. The
 [29 December record](../reference/native-rust-checkpoint-2026-12-29.md#what-the-comparison-establishes)
 mapped captures to 250 of 1,690 platform and state rows, some partial.
 
+Keep beta.1 as the visual and behavioral reference. Separately check fixes
+on `main` since beta.1 against the candidate. Start with the beta.2 Linux
+memory change (`bde14a7f`). Measure whether an arena limit still helps GPUI,
+respect user overrides and check that app-only limits stay out of child
+tools. Record what to retain, adapt or skip and why.
+
 **Inputs.** Pin beta.1 source to `8e353f04` and the candidate to the
 integrated SHA. Verify the tag, package hash, installed version and platform
 for each [beta artifact](../workflows/release.md#verify-each-package). Label
@@ -144,15 +150,23 @@ motion and data. Alternate run order. Check [web lifetime](#web-content-only-whi
 
 | Report together | Evidence |
 | --- | --- |
-| Resource use | Whole-app physical memory in MiB at idle, peak and 30/60 seconds after use. CPU, GPU time, wakeups and available energy measurements during scrolling, streaming and hidden idle. Include helpers. Show provider processes separately. |
+| Resource use | Whole-app physical memory in MiB during active use, at idle, at peak and 30/60 seconds after use. CPU, GPU time, wakeups and available energy measurements during scrolling, streaming and hidden idle. Include helpers. Show provider processes separately. |
 | Responsiveness | Launch to usable UI, p95 frame interval, keystroke to paint, send to first visible partial and Stop to acknowledgement in ms. Include missed frames and stalls. |
 | Reliability | Crashes, hangs, lost drafts, duplicate dispatches, retries and recovery after interruption. Check that a failed UI cannot silently abandon agent work. |
+
+Mark active intervals and the visible screen in both drivers. At a fixed
+sample cadence take the median of the active samples per run and per
+screen. Report peaks separately. Exclude setup, idle and recovery waits
+from active medians. Repeat the same route in one process after warm-up.
+Compare like screens and settled memory across rounds against the measured
+run-to-run variation. Investigate sustained growth even below the target.
 
 Show both raw values, paired differences, run count and spread. Label missing
 features and unequal workloads. Compare with [current optimization work](resource-stability.md).
 An empty shell cannot establish savings.
 
 **Exit.** Every beta.1 surface has a gap-list entry assigned to a workflow.
+Record the disposition of relevant later fixes and any pending host checks.
 Save the baseline inputs, build identities, paired samples and known
 differences. Use the [Mac measurement procedure](../../tests/native-rust/README.md)
 on a suitable host. If it is unavailable, keep reproducible inputs, leave
@@ -169,24 +183,33 @@ between packages. Counts at `18e682f6` with the 20 pending archive files:
 | One type owns most client state | `Desktop` has 82 fields. 74 files add methods to it, so splitting files did not split responsibility. |
 | Screens open SQLite | `desktop/choices/workspace.rs` and `desktop/branches/pending.rs`. |
 | Presentation calls the engine crate | 11 files import both GPUI and `bytebite_code_engine`. |
-| Saving runs in the UI update | `desktop/delivery.rs` waits 110 ms, then writes the draft to SQLite with `synchronous=FULL` on the UI thread. The delay is unmeasured. |
+| Saving runs in the UI update | `desktop/delivery.rs` schedules a save after 110 ms, then writes to SQLite on the UI thread. Measure the actual write delay and the live connection's durability settings. |
 | Much of the client is already separate | `drafts`, `dispatch`, `connection`, `history`, `host` and `remote` do not import GPUI. |
 
 Start from that last row. Move the GPUI-free modules into a client package
 that owns drafts, dispatch, delivery identity, the connection and bounded
 views of engine events. The presentation package depends on it and on GPUI.
-It must not depend on the engine or SQLite. The application binary connects
-the two. Add these forbidden edges, with a failing case, to the boundary
-check. Confirm the final names and split with the independent review.
+Forbid direct presentation dependencies on the engine and SQLite. Keep
+GPUI out of the client. The application binary wires up the process.
+Check both directions with failing examples in the boundary check.
+
+The client may use the engine and storage internally. Keep their handles
+private. Today `Host.engine` is public and `Desktop` holds a `DraftStore`.
+Expose actions and bounded results to screens. A screen must have no way
+to obtain the engine, write a draft row or settle a receipt itself. Prove
+the boundary on the first send and recovery path before widening the split.
+Confirm the final names and split with the independent review.
 
 Then divide `Desktop` by responsibility as each workflow moves in step 4.
 Give every piece of state one owner. The window keeps layout, focus and
 composition. Add an abstraction only for a current need. Line counts are
 evidence of nothing by themselves and are never a target.
 
-**Exit.** The packages build on the available hosts and the boundary check
-rejects a presentation edge to the engine or SQLite. The step 1 journeys
-still pass. An independent architecture review covers the combined
+**Exit.** The packages build on the available hosts and the forbidden
+dependencies fail the check. Review the public API for indirect access.
+Exercise send, late receipt and recovery through the client without a
+window, then verify the affected step 1 journeys in the assembled app.
+An independent architecture review covers the combined
 implementation, and each finding is assigned to a workflow. GEN-410 has a
 one-page map of the packages and who owns which state.
 
@@ -244,8 +267,12 @@ test, if any. Replace fixed sleeps with the awaited event where possible.
 | When | What runs | Proposed budget |
 | --- | --- | ---: |
 | Each change | The affected behavior | 1–2 min |
-| Closing a workflow or step | Draft, send, Stop, recovery and Archive journeys, plus the workflow's own | 10 min |
-| Release candidate | All engine and platform checks, in parallel | 15 min |
+| Closing a workflow or step | Its acceptance cases and adjacent journeys affected by shared changes or unresolved risks | 10 min |
+| Release candidate | Required release checks, parallel across independent hosts when authorized | 15 min |
+
+Reuse evidence for unchanged inputs at closure. For example, a shared
+dispatch change can affect send, Stop and recovery. A color change alone
+needs the affected visual states. Record the reason for broadening coverage.
 
 The budgets are goals and have not been measured. Record actual times,
 separating compilation from execution, before changing the runners. Meet
@@ -328,13 +355,12 @@ paired workload from step 2 with Full Motion and transparency unchanged.
 | App memory, 60 s after use | 204–222 MiB | 94–95 MiB | Within the median range |
 | CPU while text streams | 27–30% | 16–18% | 5–7% |
 | CPU, animated new session | 5.3–5.6% | 9.0–10.1%, later 8.3–8.9% | Clearly below beta |
-| GPU | Not recorded | Not recorded | Near zero. No frames when nothing visible changes |
+| GPU | Not recorded | Not recorded | Near zero at rest. No frames when nothing visible changes. Compare GPU time per frame and missed frames during motion |
 | Latency and launch | Remeasure in step 2 | Remeasure in step 2 | Clearly below beta |
 
-Memory may vary between screens. Judge the median over the whole workload,
-show each screen's own median and peak, and check that repeated rounds do not
-raise them. Aim for the lower range first. If the median settles in the
-100–150 MiB range, record what holds the remainder and why it stays.
+Use the active medians and repeated rounds from step 2. Aim for the lower
+range first. If the median settles in the 100–150 MiB range, record what
+holds the remainder and why it stays.
 
 GPUI draws with the GPU, so motion has some cost. Measure it, then remove
 redundant frames and invalidation first. Fix costs caused by ownership or
