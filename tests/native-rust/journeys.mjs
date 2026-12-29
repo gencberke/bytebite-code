@@ -397,6 +397,58 @@ const archiveToOffer = [
   wait(undoOffered)
 ]
 
+function openSettingsArchive() {
+  return [
+    ...completedSession(),
+    click(475, 18),
+    wait({ menu: 'session' }),
+    hitArchive('archive'),
+    wait({ sessions: 0, session: false, archive_pending: false, menu: null }),
+    { op: 'action', action: 'settings' },
+    wait({ settings_page: 'General' }),
+    click(384, 414),
+    wait({ settings_page: 'Archive', settings_archive: { reads: 1, rows: 1, settled: true, confirming: false } })
+  ]
+}
+
+function delayedAccount(steps) {
+  return {
+    twoAccounts: true,
+    holdSecond: true,
+    reply: 'Completed',
+    steps: [
+      wait({ editor: true, primary_signed_out: true, second_ready: false, draft_provider: 'default' }),
+      ...steps,
+      wait({
+        menu: null,
+        settings: false,
+        draft_provider: 'second',
+        model_ready: true,
+        target_blocked: false,
+        editor: true
+      }),
+      { op: 'text', text: question },
+      { op: 'mark', name: 'before-send' },
+      press('enter'),
+      wait({ session_provider: 'second', sessions: 1, turns: 1, status: 'completed', reply: true }),
+      capture
+    ]
+  }
+}
+
+function delayedPicker(menu, open) {
+  return delayedAccount([
+    open,
+    wait(menu === 'checkout' ? { menu, workspace_ready: true } : { menu }),
+    { op: 'mark', name: 'release-check' },
+    wait({ menu, second_ready: true }),
+    capture,
+    // A background account check cannot invalidate the open picker.
+    wait({ menu, draft_provider: 'default', target_blocked: false, sessions: 0 }),
+    press('escape')
+  ])
+}
+
 function onboarding(blockFinish = false) {
   const saved = { setup_dark: true, cursor_editor: true, sessions: 0 }
   return {
@@ -489,6 +541,7 @@ export const journeys = {
   },
   'initial-provider-edit': {
     twoAccounts: true,
+    holdSecond: true,
     reply: 'Completed',
     steps: [
       wait({ editor: true, primary_signed_out: true, second_ready: false, draft_provider: 'default' }),
@@ -514,6 +567,45 @@ export const journeys = {
       capture
     ]
   },
+  'initial-provider-permissions': {
+    twoAccounts: true,
+    holdSecond: true,
+    reply: 'Completed',
+    steps: [
+      wait({
+        editor: true,
+        primary_signed_out: true,
+        second_ready: false,
+        draft_provider: 'default',
+        permission: 'manual'
+      }),
+      { op: 'click_permissions' },
+      wait({ menu: 'permissions' }),
+      press('space'),
+      wait({ menu: null, permission: 'read-only', target_blocked: false }),
+      { op: 'mark', name: 'release-check' },
+      wait({ second_ready: true }),
+      capture,
+      wait({ draft_provider: 'default', permission: 'read-only', target_blocked: false, sessions: 0, notice: null })
+    ]
+  },
+  'initial-provider-checkout': delayedPicker('checkout', { op: 'click_workspace' }),
+  'initial-provider-model': delayedPicker('model', { op: 'click_model' }),
+  'initial-provider-busy': delayedAccount([
+    { op: 'hold_ordinary' },
+    { op: 'fill_ordinary' },
+    { op: 'mark', name: 'release-check' },
+    wait({ second_ready: true, ordinary_full: true }),
+    capture,
+    // An automatic choice refused at admission leaves neither a user-facing
+    // error nor a failed workspace guard. Reconsider on returning to the draft.
+    wait({ draft_provider: 'default', target_blocked: false, notice: null, sessions: 0 }),
+    { op: 'action', action: 'settings' },
+    wait({ settings_page: 'General' }),
+    { op: 'release_dispatch' },
+    wait({ ordinary_full: false, draft_provider: 'default', target_blocked: false }),
+    press('escape')
+  ]),
   onboarding: onboarding(),
   'onboarding-write-error': onboarding(true),
   'panel-button-keys': {
@@ -631,6 +723,54 @@ export const journeys = {
       capture
     ]
   },
+  'archive-offline': {
+    reply: 'Completed',
+    steps: [
+      ...openSettingsArchive(),
+      { op: 'subscription_gaps' },
+      wait({ online: false, settings_page: 'Archive' }),
+      { op: 'hold_reconnect' },
+      hitArchive('open'),
+      wait({ online: false, settings_page: 'Archive', session: false }),
+      capture,
+      { op: 'release_reconnect' },
+      wait({ online: true, settings_page: 'Archive' }),
+      hitArchive('open'),
+      wait({ settings: false, archive_history: true, sessions: 0, turns: 1 }),
+      { op: 'check_no_composer' },
+      capture
+    ]
+  },
+  'archive-refresh': {
+    reply: 'Completed',
+    steps: [
+      ...openSettingsArchive(),
+      hitArchive('settings_restore'),
+      wait({ settings_archive: { reads: 1, rows: 1, settled: true, confirming: true } }),
+      capture,
+      hitArchive('settings_restore'),
+      // The receipt, Session event and settings sync describe the same restore.
+      wait({ sessions: 1, settings_archive: { reads: 2, rows: 0, settled: true, confirming: false } }),
+      capture
+    ]
+  },
+  'archive-restore-offline': {
+    reply: 'Completed',
+    steps: [
+      ...openSettingsArchive(),
+      hitArchive('settings_restore'),
+      wait({ settings_archive: { reads: 1, rows: 1, settled: true, confirming: true } }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, settings_page: 'Archive' }),
+      { op: 'hold_reconnect' },
+      hitArchive('settings_restore'),
+      wait({ online: false, settings_archive: { reads: 1, rows: 0, settled: true, confirming: false } }),
+      capture,
+      { op: 'release_reconnect' },
+      wait({ online: true, sessions: 1, settings_archive: { reads: 2, rows: 0, settled: true, confirming: false } }),
+      capture
+    ]
+  },
   'archive-undo': {
     reply: 'Completed',
     steps: [
@@ -694,6 +834,18 @@ export const journeys = {
       wait({ archive_open: false, archived_rows: null, archive_tab: true }),
       sidebar('archived'),
       wait({ archive_open: true, archived_rows: 1, sessions: 0 }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, archive_tab: true, archive_history: true }),
+      { op: 'hold_reconnect' },
+      { op: 'release_reconnect' },
+      wait({
+        online: true,
+        archive_undo: true,
+        archive_open: true,
+        archived_rows: 1,
+        archive_tab: true,
+        archive_history: true
+      }),
       { op: 'hold_ordinary' },
       sidebar('restore'),
       wait({ tray_restoring: true, archive_undo: true }),
@@ -1948,6 +2100,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
     return 0
   }
+  if (name === 'initial-provider-permissions') {
+    assert.equal(starts.length + interrupts.length, 0)
+    assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
+    return 0
+  }
   if (journeys[name]?.firstRun) {
     for (const method of ['thread/start', 'thread/resume', 'thread/inject_items', 'turn/steer']) {
       assert.equal(params(method).length, 0, 'setup caused unexpected work')
@@ -1973,6 +2130,15 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(params('thread/start').length, 1)
       assert.equal(params('thread/resume').length, 0)
       assert.equal(params('thread/inject_items').length + params('turn/steer').length, 0)
+    }
+    if (name === 'archive-offline' || name === 'archive-refresh' || name === 'archive-restore-offline') {
+      assert.equal(params('thread/start').length, 1)
+      assert.equal(
+        params('thread/resume').length + params('thread/inject_items').length + params('turn/steer').length,
+        0
+      )
+      const [original, , after] = events.filter((e) => e.capture).map((e) => e.state)
+      if (name === 'archive-offline') assert.equal(after.session_id, original.session_id)
     }
     if (name === 'activity-archive' || name === 'archive-undo') {
       assert.equal(starts[0].input.length, 1)

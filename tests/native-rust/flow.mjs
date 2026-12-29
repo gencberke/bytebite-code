@@ -174,7 +174,7 @@ if (name === 'draft-branch') {
 if (name === 'activity-idle') await writeFile(join(control, 'idle-filter'), '')
 if (journey.twoAccounts) await writeFile(join(control, 'primary-signed-out'), '')
 if (name === 'mac-focus-login') await writeFile(join(control, 'protocol-ready'), '')
-if (name === 'initial-provider-edit') await writeFile(join(control, 'hold-second'), '')
+if (journey.holdSecond) await writeFile(join(control, 'hold-second'), '')
 if (name === 'tail-reply') await writeFile(join(control, 'partial-tail'), '')
 if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
@@ -249,7 +249,7 @@ try {
     // The terminal login completes only after the first passive recheck failed.
     await writeFile(join(control, 'auth-ready'), '', { flag: 'wx' })
   }
-  if (name === 'initial-provider-edit' && (await observed(eventsFile, '"name":"release-check"'))) {
+  if (journey.holdSecond && (await observed(eventsFile, '"name":"release-check"'))) {
     await writeFile(join(control, 'release-check'), '', { flag: 'wx' })
   }
   if (journey.blockFinish && (await observed(eventsFile, '"name":"before-finish"'))) {
@@ -385,7 +385,7 @@ try {
     throw err
   })
   let beforeRetry
-  if (journey.twoAccounts) {
+  if (journey.twoAccounts && name !== 'initial-provider-permissions') {
     const offset = events.find((e) => e.name === 'before-send')?.state.wire_bytes_before_send
     assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing send boundary')
     const before = parseLines(wire.subarray(0, offset))

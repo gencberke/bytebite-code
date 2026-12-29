@@ -136,6 +136,23 @@ impl Dispatch {
         Some(release)
     }
 
+    /// Fill a held lane with already-released barriers. They exercise real
+    /// backpressure without issuing commands or manufacturing receipts.
+    #[cfg(feature = "driver")]
+    pub fn fill_ordinary(&self) -> bool {
+        for _ in 0..self.ordinary.capacity().unwrap_or_default() {
+            if self.hold_lane(false).is_none() {
+                break;
+            }
+        }
+        self.ordinary.is_full()
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn ordinary_full(&self) -> bool {
+        self.ordinary.is_full()
+    }
+
     pub fn send(&self, command: Command) -> bool {
         self.submit(command, None)
     }

@@ -438,15 +438,15 @@ impl Desktop {
                     this.open_peer(peer.clone(), label.clone(), window, cx);
                     return;
                 }
+                if let PreferencesEvent::OpenArchive(entry) = event {
+                    this.open_archived(entry.clone(), window, cx);
+                    return;
+                }
                 this.settings = false;
                 if matches!(event, PreferencesEvent::Close) {
                     this.settings_tab = false;
                 }
                 this.preferences.update(cx, |prefs, cx| prefs.hide(cx));
-                if let PreferencesEvent::OpenArchive(entry) = event {
-                    this.open_archived(entry.clone(), window, cx);
-                    return;
-                }
                 this.sync_surface(window, cx);
                 this.focus_editor(window, cx);
             },
@@ -695,6 +695,7 @@ impl Desktop {
         self.update_detail_agents(&events, cx);
         let mut sidebar = false;
         let mut refresh = false;
+        let mut archive_changed = false;
         let mut retry = HashSet::new();
         let mut controls = HashSet::new();
         let mut archived_while_loading = HashSet::new();
@@ -746,13 +747,10 @@ impl Desktop {
                 event.update,
                 DraftChanged { .. } | CommandCatalogChanged { .. } | CommandCatalogRemoved { .. }
             );
-            if matches!(
+            archive_changed |= matches!(
                 &event.update,
                 SessionArchived { .. } | SessionRemoved { .. }
-            ) {
-                self.preferences
-                    .update(cx, |prefs, cx| prefs.refresh_archive(cx));
-            }
+            );
             if let SessionChanged { session } = &event.update
                 && session.archive.is_none()
             {
@@ -780,8 +778,7 @@ impl Desktop {
                             retry.insert(key);
                         }
                     }
-                    self.preferences
-                        .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+                    archive_changed = true;
                 }
             }
             if let SessionChanged { session } = &event.update
@@ -900,6 +897,10 @@ impl Desktop {
                 self.reset_panels(cx);
             }
         }
+        if archive_changed {
+            self.preferences
+                .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+        }
         self.sync_configuration(cx);
         self.pages.retain_current(&self.tabs, &self.model);
         for key in retry {
@@ -984,6 +985,7 @@ impl Desktop {
         let covered = self.covered();
         if !covered {
             self.sync_panel_owner(window, cx);
+            self.resume_initial_provider(cx);
         }
         self.retain_inherited();
         let revision = self
@@ -1083,6 +1085,23 @@ impl Desktop {
         target: Option<bytebite_code_engine::LocalTarget>,
         cx: &mut Cx,
     ) -> bool {
+        let token = command.id().to_owned();
+        let result = self.try_submit(command, target);
+        if let Err(message) = result {
+            self.configuration.rejected(&token);
+            self.notice = Some(message.into());
+        }
+        cx.notify();
+        result.is_ok()
+    }
+
+    // Only explicit choices leave a failed configuration guard and a notice.
+    // The caller rolls back a refused automatic choice without blocking input.
+    fn try_submit(
+        &mut self,
+        command: Command,
+        target: Option<bytebite_code_engine::LocalTarget>,
+    ) -> Result<(), &'static str> {
         if !matches!(
             &command,
             Command::SelectSession { .. } | Command::RestoreSession { .. }
@@ -1091,27 +1110,16 @@ impl Desktop {
                 .values()
                 .any(|t| t.archive.as_ref().is_some_and(|row| row.session_id == id))
         }) {
-            self.notice = Some("This session is archived. Restore it first.".into());
-            cx.notify();
-            return false;
+            return Err("This session is archived. Restore it first.");
         }
-        if let Err(message) = self.configuration.begin(&command) {
-            self.notice = Some(message.into());
-            cx.notify();
-            return false;
-        }
-        let token = command.id().to_owned();
+        self.configuration.begin(&command)?;
         // A broken event subscription must not strand a running provider.
         // The in-process engine still validates the runtime and epoch.
         let stop = target.is_some() && matches!(&command, Command::Interrupt { .. });
         if (!self.online && !stop) || self.closing() || !self.dispatch.submit(command, target) {
-            self.configuration.rejected(&token);
-            self.notice = Some("The engine is busy or disconnected. Nothing was sent.".into());
-            cx.notify();
-            false
+            Err("The engine is busy or disconnected. Nothing was sent.")
         } else {
-            cx.notify();
-            true
+            Ok(())
         }
     }
 

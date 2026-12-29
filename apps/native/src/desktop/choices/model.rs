@@ -147,7 +147,15 @@ impl Desktop {
         };
         let mut picker = self.model_picker.take().unwrap_or_else(|| {
             let mut picker = Picker::new(key, window, cx);
-            if let (Some(check), Some(selection)) = (self.check(key), self.selection(key))
+            let searchable = self.check(key).filter(|check| {
+                unavailable(check).is_none()
+                    && self.tabs.get(&key).is_some_and(|tab| {
+                        tab.session.is_none()
+                            || (check.catalog_revision.is_some()
+                                && self.summary(key).is_none_or(|s| s.archive.is_none()))
+                    })
+            });
+            if let (Some(check), Some(selection)) = (searchable, self.selection(key))
                 && check.availability.as_ref().is_some_and(|a| {
                     a.models
                         .iter()
@@ -158,10 +166,14 @@ impl Desktop {
                     instance: check.provider_instance.clone(),
                     model: selection.model.clone(),
                 });
-            } else {
+            } else if searchable.is_some() {
                 picker
                     .search
                     .update(cx, |input, cx| input.focus(window, cx));
+            } else {
+                // A notice has no search field. Keep Escape on the rendered
+                // desktop while the user inspects an unavailable account.
+                self.focus.focus(window, cx);
             }
             picker
         });

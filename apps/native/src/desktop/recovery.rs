@@ -81,8 +81,7 @@ impl Desktop {
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline => {
                             this.online = false;
-                            // No receipt after a gap can establish an undoable transition.
-                            this.sidebar_state.undo = Default::default();
+                            this.sidebar_state.undo.disconnect();
                             this.responses.cancel_question_advances();
                             let mut interrupted = false;
                             for tab in this.tabs.values_mut() {
@@ -179,10 +178,10 @@ impl Desktop {
         let reload_history = !missing.is_empty()
             || self.model.snapshot.epoch != model.snapshot.epoch
             || self.model.snapshot.sequence != model.snapshot.sequence;
-        // A snapshot gap can hide a restore and a second archive of the same ID.
-        self.sidebar_state.undo = Default::default();
-        self.preferences
-            .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+        // An unchanged subscription cannot hide a different archive occurrence.
+        if reload_history {
+            self.sidebar_state.undo = Default::default();
+        }
         self.model = model;
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
@@ -196,6 +195,10 @@ impl Desktop {
         }
         if reload_history {
             self.pages.clear();
+            // A gap may have hidden a restore and an archive with no net
+            // change in the active session count.
+            self.preferences
+                .update(cx, |prefs, cx| prefs.refresh_archive(cx));
             // Close the active tab last so its fallback is a surviving neighbor.
             let active = self.active;
             for key in missing

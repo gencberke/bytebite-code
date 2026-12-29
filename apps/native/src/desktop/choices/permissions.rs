@@ -79,7 +79,7 @@ impl Target {
             cx.notify();
             return;
         }
-        desktop.send(
+        let sent = desktop.send(
             Command::ConfigureWorkModes {
                 command_id: id(),
                 session_id: self.session.clone(),
@@ -89,6 +89,11 @@ impl Target {
             },
             cx,
         );
+        if sent && self.session.is_none() {
+            // Switching accounts would replace the user's chosen permissions
+            // with the other provider's defaults.
+            desktop.initial_provider.picked();
+        }
     }
 
     fn select(
@@ -104,6 +109,9 @@ impl Target {
             self.apply(desktop, key, modes, cx);
             return;
         }
+        if self.session.is_none() {
+            desktop.initial_provider.confirming_permissions = true;
+        }
         let prompt = window.prompt(
             PromptLevel::Warning,
             &format!("Allow {}?", mode.label),
@@ -113,12 +121,19 @@ impl Target {
         );
         let target = self.clone();
         cx.spawn_in(window, async move |this, cx| {
-            if prompt.await == Ok(1)
-                && let Some(modes) =
-                    approved_modes(&target.current, &target.catalog.runtime_modes[index], true)
-            {
-                let _ = this.update_in(cx, |desktop, _, cx| target.apply(desktop, key, modes, cx));
-            }
+            let allowed = prompt.await == Ok(1);
+            let _ = this.update_in(cx, |desktop, _, cx| {
+                if target.session.is_none() {
+                    desktop.initial_provider.confirming_permissions = false;
+                    desktop.resume_initial_provider(cx);
+                }
+                if allowed
+                    && let Some(modes) =
+                        approved_modes(&target.current, &target.catalog.runtime_modes[index], true)
+                {
+                    target.apply(desktop, key, modes, cx);
+                }
+            });
         })
         .detach();
     }

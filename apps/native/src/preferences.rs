@@ -33,13 +33,16 @@ use gpui_kit_assets::IconName;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
-/// The driver measures the real Open button without introducing a dependency
+/// The driver measures real archive buttons without introducing a dependency
 /// from Settings on the application's window or dispatch types.
 #[cfg(feature = "driver")]
-pub struct ArchiveOpenProbe(pub fn(&App) -> Option<AnyElement>);
+pub struct ArchiveProbe {
+    pub open: fn(&App) -> Option<AnyElement>,
+    pub restore: fn(&App) -> Option<AnyElement>,
+}
 
 #[cfg(feature = "driver")]
-impl Global for ArchiveOpenProbe {}
+impl Global for ArchiveProbe {}
 
 pub enum PreferencesEvent {
     SigningOut,
@@ -286,7 +289,7 @@ impl Preferences {
         if opening || changed || dark_changed {
             self.configure_scene(cx);
         }
-        self.sync_archive(model, cx);
+        self.sync_archive(cx);
         if redraw {
             self.sync_limits(model);
             cx.notify();

@@ -417,6 +417,12 @@ impl Desktop {
         }
         let unavailable = outcome.as_ref().is_ok_and(|r| r.destination_unavailable);
         let result = outcome.map(|r| r.receipt);
+        if self.initial_provider.declined_initial(token, &result) {
+            self.configuration.cancel_initial(token);
+            self.sync_configuration(cx);
+            cx.notify();
+            return;
+        }
         self.configuration.receipt(token, &result, through);
         self.sync_configuration(cx);
         self.selection_receipt(token, &result, window, cx);

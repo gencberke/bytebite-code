@@ -288,9 +288,6 @@ impl Desktop {
             return;
         }
         if let Some(row) = self.tray_entry(session, stamp, cx).cloned() {
-            self.settings = false;
-            self.library = false;
-            self.search = None;
             self.open_archived(row, w, cx);
         }
     }

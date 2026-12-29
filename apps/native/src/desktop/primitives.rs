@@ -33,7 +33,7 @@ pub(super) fn action(
 ) -> Stateful<Div> {
     let name: SharedString = name.into();
     #[cfg(feature = "driver")]
-    let target = acceptance::sidebar_target(&name, cx);
+    let target = acceptance::action_target(&name, cx);
     #[cfg(feature = "driver")]
     let context = if name.starts_with("tab-actions-") {
         Some("DriverTabMenu")

@@ -140,15 +140,10 @@ impl Preferences {
                 bytebite_code_contracts::INACTIVITY_ARCHIVE_SETTING_KEY.into(),
                 None,
             ),
-            Command::RestoreSession { session_id, .. } => {
-                let row = self
-                    .general_state
-                    .archive
-                    .rows
-                    .iter()
-                    .find(|row| row.session_id == *session_id)?;
-                Change::Restore(session_id.clone(), Some(row.archived_at_ms.to_bits()))
-            }
+            Command::RestoreSession { session_id, .. } => Change::Restore(
+                session_id.clone(),
+                Some(self.general_state.archive.stamp(session_id)?),
+            ),
             _ => return None,
         };
         let token = command.id().to_owned();
@@ -203,9 +198,6 @@ impl Preferences {
             self.general_state
                 .archive
                 .restore_result(&session, stamp, error.as_deref());
-            if error.is_none() {
-                self.refresh_archive(cx);
-            }
         } else if error.is_some() {
             self.notice = error;
         }

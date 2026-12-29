@@ -262,6 +262,16 @@ impl Configuration {
         }
     }
 
+    /// Withdraw only the pending draft provider change for a passive initial
+    /// selection refused at admission or by the engine. Explicit failures stay guarded.
+    pub(in crate::desktop) fn cancel_initial(&mut self, token: &str) {
+        self.changes.retain(|change| {
+            !(change.session.is_none()
+                && change.kind == Kind::Provider
+                && matches!(&change.state, State::Sent { token: id, .. } if id == token))
+        });
+    }
+
     pub(in crate::desktop) fn receipt(
         &mut self,
         token: &str,
@@ -570,5 +580,27 @@ mod tests {
                 .is_none()
         );
         assert!(state.blocked(None).is_some());
+    }
+
+    #[test]
+    fn passive_cancel_removes_only_its_pending_initial_provider_change() {
+        let mut state = Configuration::default();
+        state.begin(&provider()).unwrap();
+        assert!(state.blocked(None).is_some());
+        assert!(state.changing_draft());
+        state.cancel_initial("other");
+        assert!(state.blocked(None).is_some());
+        state.cancel_initial("provider");
+        assert!(state.blocked(None).is_none());
+        assert!(!state.changing_draft());
+
+        // An explicit rejection keeps its guard even for a matching token.
+        state.begin(&provider()).unwrap();
+        state.rejected("provider");
+        state.cancel_initial("provider");
+        assert_eq!(
+            state.blocked(None),
+            Some("Choose the provider again before sending.")
+        );
     }
 }

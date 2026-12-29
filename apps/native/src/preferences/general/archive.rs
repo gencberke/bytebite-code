@@ -31,11 +31,13 @@ pub struct Archive {
     generation: u64,
     loaded: bool,
     refresh_again: bool,
-    active_count: Option<usize>,
     pub error: Option<String>,
     restore: Option<(String, u64)>,
     restore_errors: HashMap<String, (u64, String)>,
+    restored_during_read: HashMap<String, u64>,
     retry_cursor: Option<String>,
+    #[cfg(feature = "driver")]
+    reads: usize,
 }
 
 impl Archive {
@@ -56,27 +58,33 @@ impl Archive {
             .map(|(_, message)| message.as_str())
     }
 
-    pub(super) fn restore_result(&mut self, target: &str, stamp: u64, error: Option<&str>) {
-        if !self
-            .rows
+    pub(super) fn stamp(&self, id: &str) -> Option<u64> {
+        self.rows
             .iter()
-            .any(|r| r.session_id == target && r.archived_at_ms.to_bits() == stamp)
-        {
+            .find(|row| row.session_id == id)
+            .map(|row| row.archived_at_ms.to_bits())
+    }
+
+    pub(super) fn restore_result(&mut self, target: &str, stamp: u64, error: Option<&str>) {
+        if self.stamp(target) != Some(stamp) {
             return;
         }
-        self.restore_errors.remove(target);
         if let Some(error) = error {
             self.restore_errors
                 .insert(target.to_owned(), (stamp, error.into()));
+            return;
+        }
+        // A local receipt can precede an event gap. Retire only that archive
+        // occurrence now. The event or recovery snapshot owns the prefix read.
+        self.restore_errors.remove(target);
+        self.rows.retain(|row| row.session_id != target);
+        if self.loading {
+            self.restored_during_read.insert(target.to_owned(), stamp);
         }
     }
 
     fn current(&self, id: &str, stamp: u64) -> bool {
-        !self.loading
-            && self
-                .rows
-                .iter()
-                .any(|row| row.session_id == id && row.archived_at_ms.to_bits() == stamp)
+        !self.loading && self.stamp(id) == Some(stamp)
     }
 
     pub(super) fn cancel_restore(&mut self) -> bool {
@@ -185,18 +193,27 @@ impl Preferences {
         cx.notify();
     }
 
-    pub(in crate::preferences) fn sync_archive(&mut self, model: &Model, cx: &mut Context<Self>) {
+    #[cfg(feature = "driver")]
+    pub fn archive_evidence(&self) -> Value {
+        let state = &self.general_state.archive;
+        serde_json::json!({
+            "reads": state.reads,
+            "rows": state.rows.len(),
+            "settled": state.loaded && !state.loading && state.error.is_none()
+                && !self.general_state.pending.iter().any(|(_, change)| matches!(change, Change::Restore(..))),
+            "confirming": state.restore.is_some()
+        })
+    }
+
+    pub(in crate::preferences) fn sync_archive(&mut self, cx: &mut Context<Self>) {
         if self.page != Page::Archive || self.onboarding || !self.visible {
             return;
         }
         self.invalidate_proposal();
-        let state = &mut self.general_state.archive;
-        let count = model.snapshot.sessions.len();
-        let changed = state
-            .active_count
-            .replace(count)
-            .is_some_and(|old| old != count);
-        if changed || (!state.loading && !state.loaded) {
+        // Membership changes are handled by the subscription, independently
+        // of surface redraws and the number of active sessions.
+        let state = &self.general_state.archive;
+        if !state.loading && !state.loaded {
             self.refresh_archive(cx);
         }
     }
@@ -221,6 +238,10 @@ impl Preferences {
             return;
         }
         state.loading = true;
+        #[cfg(feature = "driver")]
+        {
+            state.reads += 1;
+        }
         state.error = None;
         state.retry_cursor = cursor.clone();
         state.cancel_restore();
@@ -246,6 +267,7 @@ impl Preferences {
                 let state = &mut this.general_state.archive;
                 state.loading = false;
                 state.loaded = true;
+                let restored = std::mem::take(&mut state.restored_during_read);
                 match result {
                     Ok(Ok(page)) => {
                         if !more {
@@ -259,6 +281,10 @@ impl Preferences {
                         state.rows.extend(
                             page.sessions
                                 .into_iter()
+                                .filter(|row| {
+                                    restored.get(&row.session_id)
+                                        != Some(&row.archived_at_ms.to_bits())
+                                })
                                 .filter(|row| seen.insert(row.session_id.clone())),
                         );
                         state.next = page.next_cursor;
@@ -310,8 +336,8 @@ impl Preferences {
                 .map(|open| {
                     #[cfg(feature = "driver")]
                     let open = open.relative().children(
-                        cx.try_global::<crate::preferences::ArchiveOpenProbe>()
-                            .and_then(|probe| (probe.0)(cx)),
+                        cx.try_global::<crate::preferences::ArchiveProbe>()
+                            .and_then(|probe| (probe.open)(cx)),
                     );
                     open
                 }),
@@ -375,7 +401,15 @@ impl Preferences {
                     },
                 )
                 .disabled(pending || state.loading)
-                .accessibility_label(format!("{label} {}", row.title)),
+                .accessibility_label(format!("{label} {}", row.title))
+                .map(|restore| {
+                    #[cfg(feature = "driver")]
+                    let restore = restore.relative().children(
+                        cx.try_global::<crate::preferences::ArchiveProbe>()
+                            .and_then(|probe| (probe.restore)(cx)),
+                    );
+                    restore
+                }),
             );
             card = card.child(self.row(row.title.clone(), &detail, group));
             if let Some(error) = state.restore_error(row) {
@@ -489,5 +523,15 @@ mod tests {
         archive.loading = false;
         archive.rows[0].archived_at_ms += 100.;
         assert!(!archive.current("1", stamp));
+        archive.restore_result("1", stamp, Some("older error"));
+        archive.restore_result("1", stamp, None);
+        assert!(archive.restore_errors.is_empty());
+        assert_eq!(archive.rows.len(), 2);
+        let current = archive.stamp("1").unwrap();
+        archive.restore_result("1", current, Some("current error"));
+        assert_eq!(archive.restore_errors["1"].0, current);
+        archive.restore_result("1", current, None);
+        assert_eq!(archive.stamp("1"), None);
+        assert_eq!(archive.rows.len(), 1);
     }
 }

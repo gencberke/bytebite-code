@@ -122,9 +122,12 @@ enum Step {
     HoldMessageCopy,
     ReleaseMessageCopy,
     HoldOrdinary,
+    FillOrdinary,
     HoldControl,
     ReleaseDispatch,
     SubscriptionGaps,
+    HoldReconnect,
+    ReleaseReconnect,
     ClickStop,
     ClickEditQueued,
     ClickQueueEditor,
@@ -160,6 +163,8 @@ enum Step {
     ClickExport,
     ClickRefresh,
     ClickWorkspace,
+    ClickPermissions,
+    ClickModel,
     Click {
         x: u16,
         y: u16,
@@ -315,7 +320,10 @@ impl Plan {
     }
 
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
-        cx.set_global(crate::preferences::ArchiveOpenProbe(archive_open_target));
+        cx.set_global(crate::preferences::ArchiveProbe {
+            open: |cx| archive_target(cx, ArchiveControl::Open),
+            restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
+        });
         cx.set_global(crate::clipboard::CopyDigest(None));
         let desktop = desktop.downgrade();
         window.spawn(cx, async move |cx| {
@@ -426,6 +434,22 @@ impl Plan {
             let mut retry_offset = None;
             let mut painted_output = None;
             match step {
+                Step::HoldReconnect | Step::ReleaseReconnect => {
+                    cx.update(|window, cx| -> Result<()> {
+                        desktop.update(cx, |d, cx| -> Result<()> {
+                            ensure!(
+                                !d.online && !d.recovery.connecting(),
+                                "no offline retry to control"
+                            );
+                            if matches!(step, Step::HoldReconnect) {
+                                d.recovery.cancel_wait();
+                            } else {
+                                d.reconnect(window, cx);
+                            }
+                            Ok(())
+                        })?
+                    })??;
+                }
                 Step::SubscriptionGaps => {
                     let injected = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| d._connection.lose_events())
@@ -531,6 +555,15 @@ impl Plan {
                         .send(())
                         .map_err(|_| anyhow::anyhow!("dispatch hold expired"))?;
                 }
+                Step::FillOrdinary => {
+                    ensure!(held.is_some(), "hold dispatch before filling the lane");
+                    ensure!(
+                        cx.update(
+                            |_, cx| desktop.read_with(cx, |d, _| d.dispatch.fill_ordinary())
+                        )??,
+                        "ordinary lane was not full"
+                    );
+                }
                 Step::Mark { name } => ensure!(valid_marker(name), "invalid marker"),
                 Step::Sleep { ms } => {
                     ensure!(
@@ -575,7 +608,7 @@ impl Plan {
                             control,
                             window: window.window_handle(),
                             key,
-                            sidebar_id: None,
+                            action_id: None,
                             center: None,
                         })
                     })?;
@@ -760,6 +793,8 @@ impl Plan {
                 | Step::ClickExport
                 | Step::ClickRefresh
                 | Step::ClickWorkspace
+                | Step::ClickPermissions
+                | Step::ClickModel
                 | Step::Click { .. } => {
                     let point = if let Step::Click { x, y } = step {
                         let point = gpui::point(px(*x as f32), px(*y as f32));
@@ -783,17 +818,19 @@ impl Plan {
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
                             Step::ClickWorkspace => Control::Workspace,
+                            Step::ClickPermissions => Control::Permissions,
+                            Step::ClickModel => Control::Model,
                             _ => unreachable!(),
                         };
-                        let (key, sidebar_id) = cx.update(|_, cx| {
-                            desktop.read_with(cx, |d, cx| (d.active, control.sidebar_id(d, cx)))
+                        let (key, action_id) = cx.update(|_, cx| {
+                            desktop.read_with(cx, |d, cx| (d.active, control.action_id(d, cx)))
                         })??;
                         cx.update(|window, cx| {
                             cx.set_global(ControlTarget {
                                 control,
                                 window: window.window_handle(),
                                 key,
-                                sidebar_id,
+                                action_id,
                                 center: None,
                             })
                         })?;
@@ -805,7 +842,9 @@ impl Plan {
                                 control,
                                 Control::Output(
                                     OutputControl::Receipt | OutputControl::MessageRetry
-                                ) | Control::Archive(ArchiveControl::Open)
+                                ) | Control::Archive(
+                                    ArchiveControl::Open | ArchiveControl::SettingsRestore
+                                )
                             ) || cx
                                 .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
                             {
@@ -820,9 +859,15 @@ impl Plan {
                                 .with_context(|| format!("{control:?} was not painted"))?;
                             let enabled = desktop.read_with(cx, |d, cx| {
                                 d.active == key
-                                    && control.sidebar_id(d, cx) == target.sidebar_id
+                                    && control.action_id(d, cx) == target.action_id
                                     && d.settings
-                                        == (control == Control::Archive(ArchiveControl::Open))
+                                        == matches!(
+                                            control,
+                                            Control::Archive(
+                                                ArchiveControl::Open
+                                                    | ArchiveControl::SettingsRestore
+                                            )
+                                        )
                                     && !d.onboarding()
                                     && (d.search.is_none()
                                         || (d.visible_find(cx)
@@ -1319,6 +1364,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
+            ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
+            ("settings_archive".into(), d.preferences.read(cx).archive_evidence()),
             ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
             ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),
             ("rename_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverRename")))),
@@ -1603,6 +1650,7 @@ pub(super) enum OutputControl {
 pub(super) enum ArchiveControl {
     Archive,
     Open,
+    SettingsRestore,
     Activity,
     Command,
     Restore,
@@ -1625,9 +1673,9 @@ pub(super) enum SidebarControl {
     Open,
 }
 
-fn archive_open_target(cx: &App) -> Option<gpui::AnyElement> {
+fn archive_target(cx: &App, control: ArchiveControl) -> Option<gpui::AnyElement> {
     let target = cx.try_global::<ControlTarget>()?;
-    (target.control == Control::Archive(ArchiveControl::Open))
+    (target.control == Control::Archive(control))
         .then(|| control_target(target.key, target.control).into_any_element())
 }
 
@@ -1734,14 +1782,19 @@ pub(super) enum Control {
     ExportCommand,
     HistoryCheck,
     Workspace,
+    Permissions,
+    Model,
 }
 
 impl Control {
     // Resolve the sole local row again after painting, before dispatching
     // input. A peer with the same Session ID never has this control name.
-    fn sidebar_id(self, d: &Desktop, cx: &App) -> Option<String> {
-        let Self::Sidebar(control) = self else {
-            return None;
+    fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
+        let control = match self {
+            Self::Model => return Some(format!("model-{}", d.active)),
+            Self::Permissions => return Some(format!("permissions-{}", d.active)),
+            Self::Sidebar(control) => control,
+            _ => return None,
         };
         use SidebarControl::*;
         if !d.sidebar || (d.covered() && !d.visible_find(cx)) || !d.online || d.closing() {
@@ -1798,14 +1851,18 @@ impl Control {
             return false;
         };
         match self {
-            Self::Sidebar(_) => self.sidebar_id(d, cx).is_some(),
-            Self::Workspace => d.popover.is_none() && tab.session.is_none() && !d.covered(),
+            Self::Sidebar(_) => self.action_id(d, cx).is_some(),
+            Self::Workspace | Self::Permissions | Self::Model => {
+                d.popover.is_none() && tab.session.is_none() && !d.covered()
+            }
             Self::Archive(ArchiveControl::Archive) => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     && (!d.covered() || d.visible_find(cx))
                     && tab.archive.is_none()
             }
-            Self::Archive(ArchiveControl::Open) => d.settings && d.popover.is_none(),
+            Self::Archive(ArchiveControl::Open | ArchiveControl::SettingsRestore) => {
+                d.settings && d.popover.is_none()
+            }
             Self::Archive(ArchiveControl::Composer) => {
                 tab.archive.is_none() && d.popover.is_none() && !d.covered()
             }
@@ -1896,14 +1953,14 @@ struct ControlTarget {
     control: Control,
     window: gpui::AnyWindowHandle,
     key: TabId,
-    sidebar_id: Option<String>,
+    action_id: Option<String>,
     center: Option<Point<Pixels>>,
 }
 impl Global for ControlTarget {}
 
-pub(super) fn sidebar_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
+pub(super) fn action_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
     let target = cx.try_global::<ControlTarget>()?;
-    (target.sidebar_id.as_deref() == Some(id))
+    (target.action_id.as_deref() == Some(id))
         .then(|| control_target(target.key, target.control).into_any_element())
 }
 

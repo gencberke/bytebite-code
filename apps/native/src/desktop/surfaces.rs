@@ -77,6 +77,7 @@ impl Desktop {
             None => return true,
             _ => {}
         }
+        self.resume_initial_provider(cx);
         cx.notify();
         true
     }
@@ -470,6 +471,7 @@ impl Desktop {
                         }
                     }
                 }
+                this.resume_initial_provider(cx);
                 this.focus_editor(window, cx);
                 cx.notify();
             },

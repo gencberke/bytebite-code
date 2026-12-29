@@ -285,8 +285,15 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let session = entry.session_id.clone();
-        if !self.online || self.model.session(&session).is_some() || !self.dismiss(cx) {
-            self.notice = Some("The archive changed. Reopen Archived sessions.".into());
+        // Keep the user's current surface and selection on any refusal. The
+        // connection bar or the in-progress action already explains a block.
+        if !self.online || !self.dismiss(cx) {
+            return;
+        }
+        if self.model.session(&session).is_some() {
+            self.preferences
+                .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+            self.notice = Some("This session has already been restored.".into());
             self.sync_surface(w, cx);
             cx.notify();
             return;
@@ -316,6 +323,9 @@ impl Desktop {
         tab.history = None;
         tab.list.reset(0);
         self.load(key, None, w, cx);
+        self.settings = false;
+        self.library = false;
+        self.search = None;
         self.activate(key, w, cx);
         self.focus_editor(w, cx);
     }

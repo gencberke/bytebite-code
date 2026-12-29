@@ -45,6 +45,13 @@ impl Undo {
         self.busy()
     }
 
+    pub(in crate::desktop) fn disconnect(&mut self) {
+        // Receipts after a gap cannot establish a new offer or reclaim focus.
+        // An already confirmed offer keeps its original expiry across a retry.
+        self.archive = None;
+        self.restore = None;
+    }
+
     fn busy(&self) -> bool {
         self.archive.is_some() || self.restore.is_some()
     }

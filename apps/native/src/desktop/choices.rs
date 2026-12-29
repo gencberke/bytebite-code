@@ -31,6 +31,22 @@ impl Desktop {
         }
     }
 
+    pub(super) fn resume_initial_provider(&self, cx: &mut Cx) {
+        if !self.initial_provider.deferred {
+            return;
+        }
+        // Closing one menu can open another or apply a manual choice in the
+        // same event. Observe only the resulting surface and draft.
+        let desktop = cx.weak_entity();
+        cx.defer(move |cx| {
+            let _ = desktop.update(cx, |this, cx| {
+                if this.initial_provider.deferred && !this.covered() && this.popover.is_none() {
+                    this.sync_initial_provider(cx);
+                }
+            });
+        });
+    }
+
     pub(super) fn sync_initial_provider(&mut self, cx: &mut Cx) {
         if let Some(draft) = &self.model.snapshot.draft
             && self.projects.pinned(draft)
@@ -38,11 +54,17 @@ impl Desktop {
             self.initial_provider.picked();
         }
         // Observe account removal and readiness even while a draft is
-        // protected. Only a clean, visible new-session tab can change.
+        // protected or covered. Only a clean, visible new-session tab can
+        // change, and passive admission stays quiet on rejection.
+        self.initial_provider.deferred = self.covered()
+            || self.popover.is_some()
+            || self.initial_provider.confirming_permissions;
         let can_select = self.online
             && !self.closing()
             && !self.storage_unavailable()
+            && self.model.snapshot.runtime_recovery_error.is_none()
             && self.configuration.blocked(None).is_none()
+            && !self.initial_provider.deferred
             && self.tabs.get(&self.active).is_some_and(|tab| {
                 tab.session.is_none()
                     && !tab.uncertain
@@ -52,17 +74,23 @@ impl Desktop {
                     && tab.pending_branch.is_none()
                     && tab.empty_composer(cx)
             });
-        if let Some(provider_instance) = self
+        let Some(selection) = self
             .initial_provider
             .observe(can_select, &self.model.snapshot)
-        {
-            self.send(
-                Command::SelectProvider {
-                    command_id: id(),
-                    provider_instance,
-                },
-                cx,
-            );
+        else {
+            return;
+        };
+        let token = id();
+        let command = Command::SelectProvider {
+            command_id: token.clone(),
+            provider_instance: selection.provider_instance.clone(),
+        };
+        if self.try_submit(command, None).is_ok() {
+            self.initial_provider.submitted(token, selection);
+            cx.notify();
+        } else {
+            self.configuration.cancel_initial(&token);
+            self.initial_provider.deferred = true;
         }
     }
 

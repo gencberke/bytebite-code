@@ -1,9 +1,13 @@
 //! Initial draft selection and passive checks after returning from a terminal.
 //! Existing sessions stay bound to their own account.
 use bytebite_code_contracts::{
-    ProviderCheck, ProviderCheckFailure, ProviderCompatibility, ProviderUpdateState, Snapshot,
+    CommandReceipt, ProviderCheck, ProviderCheckFailure, ProviderCompatibility,
+    ProviderUpdateState, Snapshot,
 };
-use std::time::{Duration, Instant};
+use std::{
+    collections::HashSet,
+    time::{Duration, Instant},
+};
 
 #[derive(Default)]
 pub(in crate::desktop) struct FocusChecks {
@@ -44,9 +48,19 @@ impl FocusChecks {
 
 #[derive(Default)]
 pub(in crate::desktop) struct InitialProvider {
+    pub(super) deferred: bool,
+    pub(super) confirming_permissions: bool,
     primary: Option<String>,
     locked: bool,
     named: Option<String>,
+    leaving: Option<String>,
+    pending: Option<(String, InitialSelection)>,
+    declined: HashSet<String>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct InitialSelection {
+    pub(super) provider_instance: String,
     leaving: Option<String>,
 }
 
@@ -55,12 +69,23 @@ impl InitialProvider {
         self.locked = true;
     }
 
-    pub(in crate::desktop) fn observe(
+    /// Readiness matters even under a picker. Only an accepted switch
+    /// can lock in the account or mark a removed account as left.
+    pub(super) fn observe(
         &mut self,
         can_select: bool,
         snapshot: &Snapshot,
-    ) -> Option<String> {
+    ) -> Option<InitialSelection> {
         let draft = snapshot.draft.as_ref()?;
+        // A removed account may still be visible until its event arrives.
+        // Never requeue it in response to its own negative receipt.
+        self.declined.retain(|id| {
+            snapshot
+                .provider_checks
+                .iter()
+                .any(|c| &c.provider_instance == id && !c.checking)
+        });
+        let can_select = can_select && self.pending.is_none() && !self.confirming_permissions;
         let selected = draft.provider_instance.as_str();
         let current = snapshot
             .provider_checks
@@ -81,10 +106,11 @@ impl InitialProvider {
             if !can_select || !removed || self.leaving.as_deref() == Some(selected) {
                 return None;
             }
-            let next = choose(snapshot, true)?;
-            self.leaving = Some(selected.to_owned());
-            self.picked();
-            return Some(next);
+            let next = choose(snapshot, true, &self.declined)?;
+            return Some(InitialSelection {
+                provider_instance: next,
+                leaving: Some(selected.to_owned()),
+            });
         }
         self.leaving = None;
         if self.named.as_deref() != Some(selected) {
@@ -105,13 +131,42 @@ impl InitialProvider {
                     && !draft.checking
                     && check.failure != Some(ProviderCheckFailure::InvalidWorkspace) =>
             {
-                let next = choose(snapshot, false)?;
-                self.picked();
-                return Some(next);
+                let next = choose(snapshot, false, &self.declined)?;
+                return Some(InitialSelection {
+                    provider_instance: next,
+                    leaving: None,
+                });
             }
             _ => {}
         }
         None
+    }
+
+    pub(super) fn submitted(&mut self, token: String, selection: InitialSelection) {
+        self.pending = Some((token, selection));
+    }
+
+    /// Only a definite refusal of our automatic command may release its
+    /// configuration guard. Uncertain delivery still needs user attention.
+    pub(in crate::desktop) fn declined_initial(
+        &mut self,
+        token: &str,
+        result: &Result<CommandReceipt, String>,
+    ) -> bool {
+        let Some((_, selection)) = self.pending.take_if(|(id, _)| id == token) else {
+            return false;
+        };
+        let Ok(receipt) = result else { return false };
+        if receipt.command_id != token {
+            return false;
+        }
+        if !receipt.accepted {
+            self.declined.insert(selection.provider_instance);
+            return true;
+        }
+        self.leaving = selection.leaving;
+        self.picked();
+        false
     }
 }
 
@@ -144,15 +199,16 @@ fn status(check: &ProviderCheck) -> Status {
 
 /// Prefer a current release. Wait for outstanding checks before offering an
 /// older one. Only removal can leave a draft on an unavailable replacement.
-fn choose(snapshot: &Snapshot, removed: bool) -> Option<String> {
+fn choose(snapshot: &Snapshot, removed: bool, declined: &HashSet<String>) -> Option<String> {
     let mut pending = false;
     let mut best = None;
     for check in &snapshot.provider_checks {
         let id = check.provider_instance.as_str();
-        if snapshot
-            .removed_providers
-            .iter()
-            .any(|entry| entry.provider_instance == id)
+        if declined.contains(id)
+            || snapshot
+                .removed_providers
+                .iter()
+                .any(|entry| entry.provider_instance == id)
         {
             continue;
         }
@@ -288,6 +344,52 @@ mod tests {
         }
     }
 
+    fn admitted(
+        policy: &mut InitialProvider,
+        can_select: bool,
+        snapshot: &Snapshot,
+    ) -> Option<String> {
+        let selection = policy.observe(can_select, snapshot)?;
+        let provider_instance = selection.provider_instance.clone();
+        policy.submitted("auto".into(), selection);
+        assert!(!policy.declined_initial("auto", &receipt(true)));
+        Some(provider_instance)
+    }
+
+    fn receipt(accepted: bool) -> Result<CommandReceipt, String> {
+        Ok(CommandReceipt {
+            command_id: "auto".into(),
+            accepted,
+            provider_profile_id: None,
+            project_id: None,
+            session_id: None,
+            turn_id: None,
+            error: None,
+            archive_blocker: None,
+        })
+    }
+
+    #[test]
+    fn a_removed_candidate_cannot_loop_or_lock_out_the_next_account() {
+        let mut policy = InitialProvider::default();
+        let primary = failed(check("default", "Codex"), ProviderCheckFailure::SignedOut);
+        let snap = snapshot(
+            vec![primary, check("a", "Claude"), check("b", "Claude")],
+            &[],
+            "default",
+        );
+        policy.confirming_permissions = true;
+        assert_eq!(policy.observe(true, &snap), None);
+        policy.confirming_permissions = false;
+        let selection = policy.observe(true, &snap).unwrap();
+        assert_eq!(selection.provider_instance, "a");
+        policy.submitted("auto".into(), selection);
+        assert!(!policy.declined_initial("other", &receipt(false)));
+        assert_eq!(policy.observe(true, &snap), None);
+        assert!(policy.declined_initial("auto", &receipt(false)));
+        assert_eq!(admitted(&mut policy, true, &snap), Some("b".into()));
+    }
+
     #[test]
     fn focus_only_probes_failed_accounts_once_per_burst() {
         use bytebite_code_contracts::{ProviderInstall, ProviderSignIn};
@@ -356,8 +458,8 @@ mod tests {
             &[],
             "default",
         );
-        assert_eq!(policy.observe(true, &snap), Some("claude".into()));
-        assert_eq!(policy.observe(true, &snap), None);
+        assert_eq!(admitted(&mut policy, true, &snap), Some("claude".into()));
+        assert_eq!(admitted(&mut policy, true, &snap), None);
     }
 
     #[test]
@@ -371,13 +473,13 @@ mod tests {
             &[],
             "default",
         );
-        assert_eq!(policy.observe(true, &pending), None);
+        assert_eq!(admitted(&mut policy, true, &pending), None);
         let settled = snapshot(
             vec![signed_out, older(check("claude", "Claude"))],
             &[],
             "default",
         );
-        assert_eq!(policy.observe(true, &settled), Some("claude".into()));
+        assert_eq!(admitted(&mut policy, true, &settled), Some("claude".into()));
     }
 
     #[test]
@@ -391,21 +493,26 @@ mod tests {
             models: vec![],
         });
         let snap = snapshot(vec![signed_out, stale], &[], "default");
-        assert_eq!(policy.observe(true, &snap), None);
+        assert_eq!(admitted(&mut policy, true, &snap), None);
 
         let mut ready_first = InitialProvider::default();
         let ready = check("default", "Codex");
         let claude = check("claude", "Claude");
         assert_eq!(
-            ready_first.observe(
-                true,
+            admitted(
+                &mut ready_first,
+                false,
                 &snapshot(vec![ready.clone(), claude.clone()], &[], "default")
             ),
             None
         );
         let later = failed(ready, ProviderCheckFailure::SignedOut);
         assert_eq!(
-            ready_first.observe(true, &snapshot(vec![later, claude], &[], "default")),
+            admitted(
+                &mut ready_first,
+                true,
+                &snapshot(vec![later, claude], &[], "default")
+            ),
             None
         );
     }
@@ -419,7 +526,8 @@ mod tests {
         );
         let claude = check("claude", "Claude");
         assert_eq!(
-            workspace.observe(
+            admitted(
+                &mut workspace,
                 true,
                 &snapshot(vec![invalid, claude.clone()], &[], "default")
             ),
@@ -429,7 +537,11 @@ mod tests {
         picked.picked();
         let signed_out = failed(check("default", "Codex"), ProviderCheckFailure::SignedOut);
         assert_eq!(
-            picked.observe(true, &snapshot(vec![signed_out, claude], &[], "default")),
+            admitted(
+                &mut picked,
+                true,
+                &snapshot(vec![signed_out, claude], &[], "default")
+            ),
             None
         );
     }
@@ -456,18 +568,18 @@ mod tests {
             let mut policy = InitialProvider::default();
             // Observe while the draft contains work. Neither half of the
             // removal alone nor a nonempty draft permits a switch.
-            assert_eq!(policy.observe(false, &snap), None);
+            assert_eq!(admitted(&mut policy, false, &snap), None);
             if profile_first {
                 snap.provider_profiles.clear();
             } else {
                 snap.provider_checks.pop();
             }
-            assert_eq!(policy.observe(true, &snap), None);
+            assert_eq!(admitted(&mut policy, true, &snap), None);
             snap.provider_profiles.clear();
             snap.provider_checks.truncate(1);
-            assert_eq!(policy.observe(false, &snap), None);
-            assert_eq!(policy.observe(true, &snap), Some("default".into()));
-            assert_eq!(policy.observe(true, &snap), None);
+            assert_eq!(admitted(&mut policy, false, &snap), None);
+            assert_eq!(admitted(&mut policy, true, &snap), Some("default".into()));
+            assert_eq!(admitted(&mut policy, true, &snap), None);
         }
     }
 
@@ -476,7 +588,11 @@ mod tests {
         let mut policy = InitialProvider::default();
         let claude = check("claude", "Claude");
         assert_eq!(
-            policy.observe(true, &snapshot(vec![claude.clone()], &[], "default")),
+            admitted(
+                &mut policy,
+                true,
+                &snapshot(vec![claude.clone()], &[], "default")
+            ),
             None
         );
 
@@ -489,8 +605,8 @@ mod tests {
             &["default"],
             "default",
         );
-        assert_eq!(removed.observe(true, &snap), Some("claude".into()));
-        assert_eq!(removed.observe(true, &snap), None);
+        assert_eq!(admitted(&mut removed, true, &snap), Some("claude".into()));
+        assert_eq!(admitted(&mut removed, true, &snap), None);
 
         let mut fallback = InitialProvider::default();
         let all_failed = snapshot(
@@ -501,6 +617,26 @@ mod tests {
             &["default"],
             "default",
         );
-        assert_eq!(fallback.observe(true, &all_failed), Some("z-codex".into()));
+        assert_eq!(
+            admitted(&mut fallback, true, &all_failed),
+            Some("z-codex".into())
+        );
+    }
+
+    #[test]
+    fn a_declined_switch_can_be_reconsidered_until_admitted() {
+        let signed_out = failed(check("default", "Codex"), ProviderCheckFailure::SignedOut);
+        let other = check("other", "Claude");
+        for snap in [
+            snapshot(vec![signed_out, other.clone()], &[], "default"),
+            snapshot(vec![other], &["default"], "default"),
+        ] {
+            let mut policy = InitialProvider::default();
+            let declined = policy.observe(true, &snap).unwrap();
+            assert_eq!(declined.provider_instance, "other");
+            assert_eq!(policy.observe(false, &snap), None);
+            assert_eq!(admitted(&mut policy, true, &snap), Some("other".into()));
+            assert_eq!(policy.observe(true, &snap), None);
+        }
     }
 }
