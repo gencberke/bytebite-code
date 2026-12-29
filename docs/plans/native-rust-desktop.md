@@ -13,6 +13,18 @@ Status: active
 Provider processes remain independent. Ordinary use must never start a web
 context. Preserve browser and phone access. A new layout for an existing
 workflow should leave its commands, persistence and recovery unchanged.
+Use clearly fewer resources than the beta, against the
+[owner's targets](#6-meet-the-resource-targets).
+
+**Order.** Reconcile, list the gaps, set the package boundaries, then move
+and complete one workflow at a time. A closed workflow reopens only for a
+defect or an optimization. This is a restructuring of working code. Rewrite
+a part only when a recorded finding shows that moving it is not enough.
+
+**Phone and browser.** Remote runs in the visitor's own browser and adds no
+web process to the desktop. It shares most React source with the beta
+desktop. Keep that source for Remote after the desktop switches. Replacing
+it with a Rust/WASM client is a separate later decision.
 
 **Decision.** The paired Mac results justify continuing privately. They
 do not establish final savings or parity. Keep the installed beta, live
@@ -34,10 +46,17 @@ predate reconciliation. Follow [tracking](../workflows/tracking.md#working-an-is
 to take ownership. If work already exists, inspect it before replaying a
 patch or rerunning a check.
 
-The six items on GEN-410 correspond to the sections below. Within the
+The seven items on GEN-410 correspond to the sections below. Within the
 assigned scope, continue to the next ready action without waiting for a new
 kickoff. Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
+
+Progress is autonomous, and the owner must be able to follow it afterwards.
+Close each step, and each workflow in step 4, with a runnable build, one
+contiguous commit range and a half-page note on GEN-410 in Turkish. Say what
+changed, how to try it and what remains open, in product terms. Stop and ask
+only for a risk to user data, a new visual direction, missing authority or a
+resource target that cannot be met without a visible tradeoff.
 
 | Record on GEN-410 | Include |
 | --- | --- |
@@ -93,46 +112,103 @@ tree before handing over. Preserve divergent work for reconciliation.
 Copy source and required evidence only. Recreate build outputs and private
 test profiles locally. An offline machine can resume its last verified copy.
 
-## 2. Establish the baseline before restructuring
+## 2. List the gaps and make the measurements comparable
 
-Pin beta.1 source to `8e353f04` and the candidate to the integrated SHA.
-Verify the tag, package hash, installed version and platform for each
-[beta artifact](../workflows/release.md#verify-each-package). Label missing
-builds and differences between measurement, driver and shipped builds.
-Use the same scripted workload on both sides. Exercise streaming while
-typing, history prepend, Stop on the intended Turn and reconnect. Fail a
-draft write, retry and reopen. Scroll a live card under a menu, expand and
-return with state intact. Check [web lifetime](#web-content-only-while-needed).
+**Gap list.** Before restructuring, list every beta.1 surface and workflow
+once as present, partial or missing in the integrated candidate. Name the
+missing behavior and the workflow in step 4 that will complete it. Read the
+source and use the assembled app. Screenshots can wait for step 5. The
+[29 December record](../reference/native-rust-checkpoint-2026-12-29.md#what-the-comparison-establishes)
+mapped captures to 250 of 1,690 platform and state rows, some partial.
 
-Use [release measurement builds](../testing-native.md#measurement-runs) of
-the pinned source and candidate. Defer host-specific measurements to the
-relevant machine. Pair repeated runs on the same hardware, power, window,
-theme, motion and data. Start with 200 Sessions, sidebar toggles, a 2,000-item
-history, two active panes and preview open/close cycles. Alternate run order.
+**Inputs.** Pin beta.1 source to `8e353f04` and the candidate to the
+integrated SHA. Verify the tag, package hash, installed version and platform
+for each [beta artifact](../workflows/release.md#verify-each-package). Label
+missing builds and differences between measurement, driver and shipped builds.
+
+**Fair timing.** The recorded first partial (200 and 222 ms in beta, 386 and
+344 ms in Rust) and Stop (32 and 28 ms, 97 and 97 ms) cannot be compared.
+The GPUI driver polls every 25 ms and also waits for the session and turn
+counts. The WebDriver path checks other conditions. Time both clients from
+the same input event to the same visible result, using timestamps taken in
+the app. Keep the old values as history. Add GPU time and wakeups, which the
+paired runs did not record.
+
+**Workload.** Use [release measurement builds](../testing-native.md#measurement-runs)
+and the same script on both sides. Start with 200 Sessions, sidebar toggles,
+a 2,000-item history, streaming with Full Motion, two active panes and
+preview open/close cycles. Exercise typing during a stream, history prepend,
+Stop on the intended Turn, reconnect, and a failed draft write with retry
+and reopen. Pair repeated runs on the same hardware, power, window, theme,
+motion and data. Alternate run order. Check [web lifetime](#web-content-only-while-needed).
 
 | Report together | Evidence |
 | --- | --- |
-| Resource use | Whole-app physical memory in MiB at idle, peak and 30/60 seconds after use. Include helpers and show provider costs separately. CPU and available energy measurements during scrolling, streaming and hidden idle. |
-| Responsiveness | Launch to usable UI, p95 frame interval, keystroke to paint and Stop to acknowledgement in ms. Include missed frames and stalls. |
+| Resource use | Whole-app physical memory in MiB at idle, peak and 30/60 seconds after use. CPU, GPU time, wakeups and available energy measurements during scrolling, streaming and hidden idle. Include helpers. Show provider processes separately. |
+| Responsiveness | Launch to usable UI, p95 frame interval, keystroke to paint, send to first visible partial and Stop to acknowledgement in ms. Include missed frames and stalls. |
 | Reliability | Crashes, hangs, lost drafts, duplicate dispatches, retries and recovery after interruption. Check that a failed UI cannot silently abandon agent work. |
 
 Show both raw values, paired differences, run count and spread. Label missing
 features and unequal workloads. Compare with [current optimization work](resource-stability.md).
 An empty shell cannot establish savings.
 
-**Exit.** Save the baseline inputs, build identities, paired samples,
-recovery results and known differences. Use the [Mac measurement
-procedure](../../tests/native-rust/README.md) on a suitable host. If it is
-unavailable, keep the pinned builds or reproducible inputs, do the portable
-checks and start the source audit. Leave missing measurements open.
+**Exit.** Every beta.1 surface has a gap-list entry assigned to a workflow.
+Save the baseline inputs, build identities, paired samples and known
+differences. Use the [Mac measurement procedure](../../tests/native-rust/README.md)
+on a suitable host. If it is unavailable, keep reproducible inputs, leave
+the measurements open and continue with the portable work.
 
-## 3. Audit the shared implementation and simplify by workflow
+## 3. Set the package boundaries
 
-Start with a draft sent as the connection drops. Trace the edit through
-SQLite, command admission, the engine event and the visible result after
-restart. Repeat with a newer edit and a late receipt. Identify who owns
-each transition, how long work can queue and which screen updates. Use
-the same questions for archive, history, settings and Remote.
+The native app is one Rust package, so nothing stops a screen from reaching
+into storage or the engine. `pnpm check:rust-boundaries` only sees edges
+between packages. Counts at `18e682f6` with the 20 pending archive files:
+
+| Finding | Evidence in `apps/native/src` |
+| --- | --- |
+| One type owns most client state | `Desktop` has 82 fields. 74 files add methods to it, so splitting files did not split responsibility. |
+| Screens open SQLite | `desktop/choices/workspace.rs` and `desktop/branches/pending.rs`. |
+| Presentation calls the engine crate | 11 files import both GPUI and `bytebite_code_engine`. |
+| Saving runs in the UI update | `desktop/delivery.rs` waits 110 ms, then writes the draft to SQLite with `synchronous=FULL` on the UI thread. The delay is unmeasured. |
+| Much of the client is already separate | `drafts`, `dispatch`, `connection`, `history`, `host` and `remote` do not import GPUI. |
+
+Start from that last row. Move the GPUI-free modules into a client package
+that owns drafts, dispatch, delivery identity, the connection and bounded
+views of engine events. The presentation package depends on it and on GPUI.
+It must not depend on the engine or SQLite. The application binary connects
+the two. Add these forbidden edges, with a failing case, to the boundary
+check. Confirm the final names and split with the independent review.
+
+Then divide `Desktop` by responsibility as each workflow moves in step 4.
+Give every piece of state one owner. The window keeps layout, focus and
+composition. Add an abstraction only for a current need. Line counts are
+evidence of nothing by themselves and are never a target.
+
+**Exit.** The packages build on the available hosts and the boundary check
+rejects a presentation edge to the engine or SQLite. The step 1 journeys
+still pass. An independent architecture review covers the combined
+implementation, and each finding is assigned to a workflow. GEN-410 has a
+one-page map of the packages and who owns which state.
+
+## 4. Move and complete one workflow at a time
+
+Take them in this order unless a finding shows a greater risk to work or
+control. Finish one before starting the next.
+
+1. Draft, send, late receipt, Stop and recovery
+2. Conversation, history, queue, Side chat and forks
+3. Shell, Sessions, sidebar, tabs, Projects, Activity, search and Archive
+4. Approvals, questions and delegation
+5. Files, Changes, terminal, media and previews
+6. Onboarding, Settings, appearance, providers, accounts, Usage and Extensions
+7. Remote on the host side, notifications and updates
+
+For each workflow fix the ownership, complete its gap-list entries, reduce
+its tests to those that protect something, then close it. In the first one
+trace the edit through SQLite, command admission, the engine event and the
+visible result after restart. Repeat with a newer edit and a late receipt.
+Identify who owns each transition, how long work can queue and which screen
+updates.
 
 | Responsibility | What to establish |
 | --- | --- |
@@ -144,12 +220,10 @@ the same questions for archive, history, settings and Remote.
 
 For each finding record a concrete failure, cost or change that crosses
 unrelated owners. Rank work loss, duplicate paid work and loss of control
-first. Seek independent review of the combined implementation. Change one
-workflow at a time. Check that rearranging its controls or opening the
-same action from a second surface preserves the command, stored state and
-outcome without editing the engine or schema. Reuse existing surfaces such
-as Archive in Settings and the sidebar. Avoid speculative frameworks and
-line-count targets.
+first. Check that rearranging a workflow's controls or opening the same
+action from a second surface preserves the command, stored state and outcome
+without editing the engine or schema. Reuse existing surfaces such as
+Archive in Settings and the sidebar.
 
 ### Evidence per change
 
@@ -157,18 +231,34 @@ Follow [check selection](../testing.md#change-to-check-selection). Use the
 smallest existing check that observes the failure. For a regression, show
 it failing before the fix. Assert user-visible outcomes, durable data,
 dispatch counts or measured bounds. Avoid assertions about source text,
-file layout or incidental widget structure. When reviewing tests, identify
-the distinct failure each protects before consolidating duplicates.
-Repeat only for changed inputs, failed checks or a specific unresolved risk.
+file layout or incidental widget structure. Repeat only for changed inputs,
+failed checks or a specific unresolved risk.
 Keep broad platform runs out of the per-edit loop.
 
-**Exit.** Link the independent findings and their disposition. Demonstrate
-that a delayed receipt preserves a newer edit, recovery never resends
+Review each workflow's tests as it moves. Name the failure a test protects.
+Keep those for lost work, duplicate dispatch, Stop, recovery, permissions and
+data migration. Merge duplicates. Remove tests that only restate copy, layout
+or internal structure, and say in the commit which failure no longer has a
+test, if any. Replace fixed sleeps with the awaited event where possible.
+
+| When | What runs | Proposed budget |
+| --- | --- | ---: |
+| Each change | The affected behavior | 1–2 min |
+| Closing a workflow or step | Draft, send, Stop, recovery and Archive journeys, plus the workflow's own | 10 min |
+| Release candidate | All engine and platform checks, in parallel | 15 min |
+
+The budgets are goals and have not been measured. Record actual times,
+separating compilation from execution, before changing the runners. Meet
+them by removing waste. Never skip a check that protects work or control.
+
+**Exit.** Every workflow is closed, with no gap-list entry left unexplained.
+Link the independent findings and their disposition. Demonstrate that a
+delayed receipt preserves a newer edit, recovery never resends
 uncertain work, and both Archive surfaces use the same restore rules.
 Verify fixes in the assembled app. Keep unresolved work, control or cost
 risks visible and block dependent changes until resolved.
 
-## 4. Compare behavior and screens with beta.1
+## 5. Compare with beta.1 and qualify each target
 
 Use the [design checkpoint](../design/ui-implementation-checkpoint.md)
 and the real beta. Keep one row per surface, state and target with route,
@@ -205,11 +295,11 @@ on existing checks. Real windows and storage still need direct evidence.
   separately. A lingering helper remains an open discrepancy until resolved.
   Never terminate unrelated system processes.
 
-**Exit.** Every reference state has a result or an explicit gap. Fix and
-recheck shared mismatches. Carry remaining target-specific rows into the
-platform checks with reproduction steps. A captured image alone is unreviewed.
+Every reference state needs a result or an explicit gap. Fix and recheck
+shared mismatches. Carry remaining target-specific rows into the platform
+checks with reproduction steps. A captured image alone is unreviewed.
 
-## 5. Qualify each target and stabilize the candidate
+### Platform checks
 
 During development, trace all targets, verify on the current host and
 [record target gaps](../workflows/platform-maintenance.md#record-only-outstanding-work).
@@ -219,15 +309,44 @@ Distinguish real Wayland, X11 and virtual displays. Include physical input,
 clipboard, notifications, window lifetime and helper teardown. Record
 what each environment could actually exercise. Fix shared defects once,
 repeat affected cases and compare against the baseline under matched load.
-Report energy and latency gaps explicitly. Reassess gains against variation,
-remaining risks and maintenance of both clients before switching.
+Report energy and latency gaps explicitly.
 
 **Exit.** Link results for all five targets to the candidate revision,
 including resource deltas, recovery and web lifetime. Resolve discrepancies
 and missing evidence before claiming parity. Preserve the tested revision
 and identify exactly which results a subsequent fix invalidates.
 
-## 6. Prove upgrades and obtain acceptance
+## 6. Meet the resource targets
+
+The owner set these on 30 December. Matching the beta is not enough. Use the
+paired workload from step 2 with Full Motion and transparency unchanged.
+
+| Metric | Beta, paired runs | Rust, 29 December | Target |
+| --- | ---: | ---: | ---: |
+| App memory, peak | 451–456 MiB | 102–103 MiB | 100–150 MiB, stable over repeated use |
+| CPU while text streams | 27–30% | 16–18% | 5–7% |
+| CPU, animated new session | 5.3–5.6% | 9.0–10.1%, later 8.3–8.9% | Clearly below beta |
+| GPU | Not recorded | Not recorded | Near zero. No frames when nothing visible changes |
+| Latency and launch | Remeasure in step 2 | Remeasure in step 2 | Clearly below beta |
+
+GPUI draws with the GPU, so motion has some cost. Measure it, then remove
+redundant frames and invalidation first. Fix costs caused by ownership or
+scheduling in step 4 and check these metrics when a workflow closes. Keep
+the remaining tuning here. Change one cause at a time and keep the evidence.
+
+**Provider processes.** Reducing their memory and CPU is a stretch goal.
+ByteBite controls how many run, what they share and when idle ones close.
+It cannot change a provider's own use. Report them separately and preserve
+the [lifetime rules](../specs/provider-runtime-lifetime.md). A process with
+running or pending work never closes to save memory.
+
+**Exit.** Paired runs on the candidate meet every target, and repeated use
+shows no memory growth. Recovery and control checks still pass. Repeat the
+step 5 results that tuning invalidated. If a target
+is missed, attribute the remaining cost and bring the choice to the owner.
+Never lower a target, reduce motion or weaken durability to pass.
+
+## 7. Prove upgrades and obtain acceptance
 
 Before removing the old renderer, rehearse a versioned, repeatable transfer
 of WebView state with disposable profiles. Retain local and per-grant scope,

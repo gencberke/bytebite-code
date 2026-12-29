@@ -192,9 +192,10 @@ for each package.
 desktop with 100% visual and interaction parity to `0.4.1-beta.1` across all
 surfaces. Keep Remote working and reserve embedded web views for isolated
 content on demand. The [migration plan](plans/native-rust-desktop.md) brings
-the private builds together, checks that screens can change independently
-of the engine and storage, then compares one candidate across platforms.
-Keep the installed beta until parity, recovery and owner acceptance are clear.
+the private builds together, separates screens from the engine and storage,
+completes one workflow at a time, then compares one candidate across
+platforms. It must use clearly fewer resources than the beta. Keep the
+installed beta until parity, recovery and owner acceptance are clear.
 
 ## M2 delivery order
 
