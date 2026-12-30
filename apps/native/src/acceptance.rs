@@ -417,7 +417,8 @@ impl Plan {
                     pairing.as_slice(),
                     [Phase::HostA]
                         | [Phase::HostB]
-                        | [Phase::BindSibling, Phase::Finish]
+                        | [Phase::HostSibling]
+                        | [Phase::BindSibling, Phase::RevokeSibling, Phase::Finish]
                         | [Phase::BindA, Phase::BindB, Phase::Finish]
                         | [Phase::Host, Phase::HostArchive, Phase::HostRestore]
                         | [
@@ -1613,7 +1614,20 @@ impl Plan {
                 })??,
                 Step::DesktopPair { phase } => {
                     let phase = *phase;
-                    let remote = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.remote.clone()))??;
+                    let (remote, mounted) = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, cx| {
+                            let mounted = if matches!(phase, desktop_pair::Phase::RevokeSibling)
+                                && d.remote_tab_count() == 2
+                                && matches!((sibling_rows(d), sibling_editors(d, cx)),
+                                    (Some([a, b]), Some([left, right])) if [left, right] == [b, a])
+                            {
+                                d.readers.selected().map(|(peer, _)| peer.clone())
+                            } else {
+                                None
+                            };
+                            (d.remote.clone(), mounted)
+                        })
+                    })??;
                     let remaining = (start + Duration::from_secs(235))
                         .saturating_duration_since(Instant::now());
                     let limit = if matches!(
@@ -1621,6 +1635,7 @@ impl Plan {
                         desktop_pair::Phase::Host
                             | desktop_pair::Phase::HostA
                             | desktop_pair::Phase::HostB
+                            | desktop_pair::Phase::HostSibling
                             | desktop_pair::Phase::HostArchive
                             | desktop_pair::Phase::HostRestore
                     ) {
@@ -1629,7 +1644,7 @@ impl Plan {
                         remaining.min(Duration::from_secs(30))
                     };
                     tokio::spawn(async move {
-                        tokio::time::timeout(limit, desktop_pair::run(phase, remote)).await
+                        tokio::time::timeout(limit, desktop_pair::run(phase, remote, mounted)).await
                     })
                     .await
                     .context("desktop pairing driver stopped")?
@@ -2374,6 +2389,31 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     // Local editor bookkeeping omits remote tabs. Read the actual strip and
     // current pane keys, including parked tabs without a mounted reader.
     let remote_tabs = d.remote_tab_count();
+    if remote_tabs == 0
+        && d.sidebar
+        && !d.activity
+        && d.tabs.len() == 1
+        && d.model.snapshot.sessions.len() == 1
+    {
+        use super::sidebar::Row;
+        if matches!(d.layout.panes.as_slice(),
+            [p] if p.current == d.active && p.tabs.as_slice() == [d.active])
+            && d.sidebar_rows
+                .iter()
+                .any(|row| matches!(row, Row::Session { source: 0, .. }))
+            && !d.sidebar_rows.iter().any(|row| {
+                matches!(
+                    row,
+                    Row::Computer { .. }
+                        | Row::Heading { source: 1.., .. }
+                        | Row::Session { source: 1.., .. }
+                )
+            })
+        {
+            state["local_only"] = json!(true);
+            state["focused_key"] = json!(d.focused_tab().to_string());
+        }
+    }
     if remote_tabs > 0 {
         let panes = d.layout.panes.iter().map(|pane| pane.current);
         state["remote_tabs"] = json!(remote_tabs);

@@ -246,7 +246,7 @@ export async function desktopPair({ driverFiles, binary, gateway, readerCase }) 
       await host.expect('online', Date.now() + 30000)
       return host
     }
-    const host = await startHost(primary, dual || siblings ? 'host_a' : 'host')
+    const host = await startHost(primary, siblings ? 'host_sibling' : dual ? 'host_a' : 'host')
     const second = other && (await startHost(other, 'host_b'))
     const reader = desktop(secondary, launch, deadline)
     async function connect(host, phase, enroll) {
@@ -273,7 +273,14 @@ export async function desktopPair({ driverFiles, binary, gateway, readerCase }) 
         'expected one reader and two independent hosts'
       )
     } else if (siblings) {
-      await connect(host, 'bind_sibling', true)
+      const request = await connect(host, 'bind_sibling', true)
+      await reader.expect('revoke_sibling')
+      const until = Date.now() + 30000
+      const mounted = await reader.read(until, 'mounted grant')
+      assert.ok(typeof mounted === 'string' && mounted && mounted === request.requestId, 'unexpected sibling grant')
+      host.send(mounted)
+      await host.expect('revoked', until)
+      reader.send('revoked')
     } else {
       await connect(host, 'read', true)
       await connect(host, 'manage', false)

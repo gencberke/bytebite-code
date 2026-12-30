@@ -6,7 +6,7 @@ use bytebite_code_contracts::{
     RemoteClientAction as Client, RemoteClientResult as Reply, RemoteHostAction as Host,
     RemoteHostMode, RemotePairRequest as Pair, RemoteScope as Scope,
 };
-use bytebite_code_native::remote::Remote;
+use bytebite_code_native::remote::{Peer, Remote};
 use bytebite_code_native_client::remote_access::Request;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
@@ -22,9 +22,11 @@ pub(super) enum Phase {
     Host,
     HostA,
     HostB,
+    HostSibling,
     BindA,
     BindB,
     BindSibling,
+    RevokeSibling,
     HostArchive,
     HostRestore,
     Offered,
@@ -178,12 +180,84 @@ async fn host(remote: &Remote, phase: Phase) -> Result<()> {
             first = Some(reader);
         }
         send("granted").await?;
+        if matches!(phase, Phase::HostSibling) {
+            let origin = online.origin.as_deref().context("missing test origin")?;
+            revoke_sibling(remote, pair, origin).await?;
+        }
     }
     ensure!(
         receive::<String>().await? == if archive { "restored" } else { "finish" },
         "unexpected coordinator command"
     );
     Ok(())
+}
+
+async fn revoke_sibling(remote: &Remote, pair: &Pair, origin: &str) -> Result<()> {
+    // Revoke takes only a client ID. Refuse any drift from the sole prompt
+    // just approved in this fresh loopback profile.
+    ensure!(
+        !pair.request_id.is_empty() && receive::<String>().await? == pair.request_id,
+        "expected the confirmed sibling grant"
+    );
+    let current = remote
+        .status()
+        .await
+        .map_err(|_| anyhow::anyhow!("host status failed"))?
+        .host;
+    ensure!(
+        matches!(current.mode, RemoteHostMode::Online)
+            && current.origin.as_deref() == Some(origin)
+            && current.host_id.as_ref() == Some(&pair.host_id)
+            && current.pending.is_empty()
+            && current.pending_revocations == 0
+            && matches!(current.grants.as_slice(), [g] if g.request_id == pair.request_id
+                && g.client_id == pair.client_id && g.label == pair.label
+                && g.scopes == pair.scopes && g.session_controls == Some(true)),
+        "expected exactly the freshly approved sibling reader"
+    );
+    let revoke = Host::Revoke {
+        client_id: pair.client_id.clone(),
+    };
+    ensure!(matches!(
+        submit(remote, Request::Incoming(revoke)).await?,
+        Reply::Ok
+    ));
+    wait_status(remote, |s| {
+        matches!(s.mode, RemoteHostMode::Online)
+            && s.origin.as_deref() == Some(origin)
+            && s.host_id.as_ref() == Some(&pair.host_id)
+            && s.pending.is_empty()
+            && s.grants.is_empty()
+            && s.pending_revocations == 0
+    })
+    .await?;
+    send("revoked").await
+}
+
+async fn observe_revoke(remote: &Remote, peer: Peer) -> Result<()> {
+    // Subscribe before releasing the host. Never refresh or sign out to
+    // provoke cleanup. Losing the transport alone must not pass this check.
+    let mut changes = remote.grant_changes();
+    ensure!(
+        peer.manage()
+            && changes
+                .borrow_and_update()
+                .as_ref()
+                .is_some_and(|d| { d.lists(&peer) && d.read_access().len() == 1 }),
+        "expected the original live sibling grant"
+    );
+    send(peer.activity_id()).await?;
+    ensure!(receive::<String>().await? == "revoked");
+    while changes.changed().await.is_ok() {
+        if changes
+            .borrow_and_update()
+            .as_ref()
+            .is_some_and(|d| d.revoked(&peer) && !d.has_read_grant())
+        {
+            return Ok(());
+        }
+    }
+    bail!("reader grant watch closed before revocation")
 }
 
 async fn reader(remote: &Remote, phase: Phase) -> Result<()> {
@@ -282,11 +356,14 @@ async fn reader(remote: &Remote, phase: Phase) -> Result<()> {
     }
 }
 
-pub(super) async fn run(phase: Phase, remote: Remote) -> Result<()> {
+pub(super) async fn run(phase: Phase, remote: Remote, mounted: Option<Peer>) -> Result<()> {
     send(phase).await?;
     match phase {
         Phase::Host => return host(&remote, phase).await,
-        Phase::HostA | Phase::HostB => host(&remote, phase).await?,
+        Phase::HostA | Phase::HostB | Phase::HostSibling => host(&remote, phase).await?,
+        Phase::RevokeSibling => {
+            return observe_revoke(&remote, mounted.context("expected two sibling editors")?).await;
+        }
         Phase::Restored => return Ok(()),
         Phase::HostArchive | Phase::Offered => {
             let expected = if matches!(phase, Phase::HostArchive) {
