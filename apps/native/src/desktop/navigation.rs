@@ -5,7 +5,7 @@ mod history;
 use history::Place;
 mod layout;
 mod loading;
-pub(super) use loading::Loading;
+pub(super) use loading::{Destination, Loading};
 mod paging;
 mod panels;
 mod references;

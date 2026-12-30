@@ -899,6 +899,7 @@ impl Desktop {
             let relevant = match &event.update {
                 SessionChanged { session } => Some(&session.id),
                 TurnChanged { session_id, .. }
+                | BackgroundTaskChanged { session_id, .. }
                 | ItemChanged { session_id, .. }
                 | RequestChanged { session_id, .. }
                 | ContentAppended { session_id, .. }

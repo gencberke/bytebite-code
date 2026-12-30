@@ -6,6 +6,7 @@ use bytebite_code_contracts::{ReasoningDetail, SessionViewPreferences, ToolDetai
 
 mod archive;
 mod attachments;
+pub(super) mod background;
 pub(super) use attachments::size_label;
 mod history_page;
 mod line;
@@ -648,9 +649,20 @@ impl Desktop {
                     .self_start(),
                 );
             }
+            let jobs = background::by_item(h, &turn.id);
             let mut offset = 0;
             while offset < items.len() {
                 let item = &items[offset];
+                if let Some(tasks) = jobs
+                    .get(item.id.as_str())
+                    .filter(|_| background::standalone(item))
+                {
+                    for task in tasks {
+                        work = work.child(self.background_row(key, task, window, cx));
+                    }
+                    offset += 1;
+                    continue;
+                }
                 if item.kind == ItemKind::FileChange
                     && item.work.is_some()
                     && item.child_item_id.is_none()
@@ -661,7 +673,10 @@ impl Desktop {
                 }
                 if work::tool(item) {
                     let start = offset;
-                    while offset < items.len() && work::tool(&items[offset]) {
+                    while offset < items.len()
+                        && work::tool(&items[offset])
+                        && (offset == start || !jobs.contains_key(items[offset].id.as_str()))
+                    {
                         offset += 1;
                     }
                     work = work.child(self.tool_run(key, &items[start..offset], pref, window, cx));

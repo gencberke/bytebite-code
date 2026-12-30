@@ -122,9 +122,13 @@ impl Desktop {
             || control.epoch != state.epoch
             || &control.summary != self.summary(state.key)?
             || !state.agents_idle
-            || !state.tasks.ready
-            || state.tasks.failed
-            || state.tasks.headers.iter().any(|task| task.state.is_live())
+            || !state.tasks.ready()
+            || state.tasks.failed()
+            || state
+                .tasks
+                .headers()
+                .iter()
+                .any(|task| task.state.is_live())
         {
             return None;
         }

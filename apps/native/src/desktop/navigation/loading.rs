@@ -1,10 +1,15 @@
 //! One physical read per tab. Replacing a destination invalidates its result,
 //! but the running blocking task still owns the slot until it returns.
 use super::*;
-use conversation::navigator::Destination;
+use conversation::{background, navigator};
 use std::collections::VecDeque;
 
 const REPLAY_LIMIT: usize = 256;
+
+pub(in crate::desktop) enum Destination {
+    Turn(navigator::Destination),
+    Task(background::Origin),
+}
 
 struct Intent {
     generation: u64,
@@ -214,6 +219,10 @@ impl Desktop {
         let engine = self.host.workspace.clone();
         let session = intent.session.clone();
         let position = intent.position;
+        let origin = match &intent.destination {
+            Some(Destination::Task(target)) => Some(target.address.clone()),
+            _ => None,
+        };
         #[cfg(feature = "driver")]
         let fail_history = if self.is_side(key) {
             acceptance::side_history_fault()
@@ -224,6 +233,15 @@ impl Desktop {
             #[cfg(feature = "driver")]
             if fail_history {
                 return Err("The transcript could not be read.".to_owned());
+            }
+            if let Some(origin) = origin {
+                return History::jump_item(
+                    &engine,
+                    &session,
+                    &origin.epoch,
+                    &origin.turn,
+                    &origin.item,
+                );
             }
             match position {
                 None => History::load(&engine, &session),
@@ -244,7 +262,7 @@ impl Desktop {
         key: TabId,
         intent: Intent,
         result: Result<History, String>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Cx,
     ) {
         // An event subscription failure does not invalidate a bounded read
@@ -261,10 +279,10 @@ impl Desktop {
                     .and_then(|s| s.read(cx).reveal())
                     .is_some_and(|live| request.as_ptr() == std::rc::Rc::as_ptr(live))
         });
-        let destination_valid = intent
-            .destination
-            .as_ref()
-            .is_none_or(|d| d.valid(self, key, intent.generation));
+        let destination_valid = intent.destination.as_ref().is_none_or(|d| match d {
+            Destination::Turn(turn) => turn.valid(self, key, intent.generation),
+            Destination::Task(task) => task.valid(self, key, window, cx),
+        });
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
@@ -420,7 +438,10 @@ impl Tab {
         let transcript = replay.transcript();
         if let Some(events) = transcript {
             for event in events {
-                history.apply_visible(event, intent.position.is_none());
+                history.apply_visible(
+                    event,
+                    intent.position.is_none() && intent.destination.is_none(),
+                );
             }
         } else {
             // Even control events can overflow. Do not replace a newer
@@ -439,16 +460,23 @@ impl Tab {
                 crate::history::control_event(&mut history.control, event);
             }
         }
-        if let Some(d) = intent.destination {
-            if !d.accepts(&history) {
-                return Err("Could not open this turn. Select it to retry.".into());
+        let anchor = match intent.destination {
+            Some(Destination::Turn(turn)) => {
+                if !turn.accepts(&history) {
+                    return Err("Could not open this turn. Select it to retry.".into());
+                }
+                self.conversation.navigator.choose(turn.position);
+                Some((turn.position, px(0.)))
             }
-            self.conversation.navigator.choose(d.position);
-        }
-        let anchor = if intent.refresh {
-            self.reader_anchor()
-        } else {
-            intent.position.map(|p| (p, px(0.)))
+            Some(Destination::Task(task)) => {
+                let position = task
+                    .position(&history)
+                    .ok_or("The original task activity is unavailable.")?;
+                self.reveal_task(key, task, position);
+                Some((position, px(0.)))
+            }
+            None if intent.refresh => self.reader_anchor(),
+            None => intent.position.map(|p| (p, px(0.))),
         };
         if intent.refresh && (self.paging || anchor.is_none() != intent.position.is_none()) {
             return Ok(());

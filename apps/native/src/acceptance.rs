@@ -2414,6 +2414,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ) && matches!(two.state, BackgroundTaskState::Running)
         );
     }
+    if let Some(id) = d.driver_focused_task(w) {
+        state["task_focused"] = json!(true);
+        state["focused_task_id"] = json!(id);
+    }
     if d.sidebar && sibling_rows(d).is_some() {
         state["sibling_rows"] = json!(true);
     }
@@ -2735,6 +2739,7 @@ pub(super) fn next_output_target(cx: &App, id: &str) -> Option<(TabId, Control)>
 pub(super) enum TaskControl {
     Hover,
     Stop,
+    Show,
 }
 
 // The scripted peer names its jobs. The task IDs and their display order
@@ -2790,7 +2795,12 @@ impl Control {
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
             Self::TaskRow(action) => {
-                let [job, _] = task_pair(d)?;
+                let [first, second] = task_pair(d)?;
+                let job = if action == TaskControl::Show {
+                    second
+                } else {
+                    first
+                };
                 if !matches!(
                     job.state,
                     bytebite_code_contracts::BackgroundTaskState::Running

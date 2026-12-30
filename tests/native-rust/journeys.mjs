@@ -1193,6 +1193,9 @@ function taskDetails() {
       { op: 'task_row', control: 'stop' },
       wait({ menu: 'detail', only_second_running: true }),
       capture,
+      { op: 'task_row', control: 'show' },
+      wait({ menu: null, inspector: false, task_focused: true }),
+      capture,
       { op: 'mark', name: 'tasks-observed' }
     ]
   }
@@ -4026,7 +4029,8 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(replied?.message.result?.terminated, true)
 
     const frames = events.filter((e) => e.capture).map((e) => e.state)
-    const [working, interrupted, stopped] = frames
+    const [working, interrupted, stopped, jumped] = frames
+    assert.equal(jumped.focused_task_id, working.task_ids[1])
     assert.ok(working.session_id && working.turn_id && working.both_running && interrupted.both_running)
     assert.ok(stopped.only_second_running && stopped.menu === 'detail')
     for (const frame of frames) {

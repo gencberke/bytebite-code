@@ -13,7 +13,7 @@ struct Pending {
 pub(in crate::desktop) struct TaskStops(HashMap<String, Pending>);
 
 impl TaskStops {
-    fn pending(&self, session: &str, task: &str) -> bool {
+    pub(in crate::desktop) fn pending(&self, session: &str, task: &str) -> bool {
         self.0
             .values()
             .any(|p| p.session == session && p.task == task)
@@ -79,8 +79,10 @@ impl Desktop {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_detail_tasks(&self) -> Option<&[BackgroundTask]> {
         self.valid_details()
-            .filter(|s| self.popover == Some(Popover::Detail) && s.tasks.ready && !s.tasks.failed)
-            .map(|s| s.tasks.headers.as_slice())
+            .filter(|s| {
+                self.popover == Some(Popover::Detail) && s.tasks.ready() && !s.tasks.failed()
+            })
+            .map(|s| s.tasks.headers())
     }
 
     fn task_controls_ready(&self, state: &State, cx: &Cx) -> bool {
@@ -91,9 +93,28 @@ impl Desktop {
             && self.popover == Some(Popover::Detail)
             && state.agent_read.is_none()
             && state.agent_items.is_some()
-            && state.tasks.ready
-            && !state.tasks.failed
+            && state.tasks.ready()
+            && !state.tasks.failed()
             && self.summary(state.key).is_some_and(|s| s.archive.is_none())
+    }
+
+    fn show_detail_task(&mut self, panel: Uuid, id: &str, w: &mut Window, cx: &mut Cx) {
+        let Some(state) = self
+            .valid_details()
+            .filter(|s| s.panel == panel && self.popover == Some(Popover::Detail))
+        else {
+            return;
+        };
+        let Some(task) = state
+            .tasks
+            .headers()
+            .iter()
+            .find(|t| t.id == id && state.standalone(t))
+            .cloned()
+        else {
+            return;
+        };
+        self.jump_to_task(state.key, &task, w, cx);
     }
 
     fn stop_detail_task(&mut self, panel: Uuid, task_id: &str, cx: &mut Cx) {
@@ -105,7 +126,7 @@ impl Desktop {
         };
         if !state
             .tasks
-            .headers
+            .headers()
             .iter()
             .any(|t| t.id == task_id && t.state == Status::Running && state.standalone(t))
         {
@@ -137,7 +158,7 @@ impl Desktop {
         let mut clock = false;
         let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
         let ready = self.task_controls_ready(state, cx);
-        for task in tasks.headers.iter().filter(|t| state.standalone(t)) {
+        for task in tasks.headers().iter().filter(|t| state.standalone(t)) {
             let pending = self.task_stops.pending(&state.session, &task.id);
             let (meta, can_stop) = match task.state {
                 Status::Ended { .. } => {
@@ -164,13 +185,14 @@ impl Desktop {
             } else {
                 meta.clone()
             };
+            let panel = state.panel;
             let mut row = row().relative().group("detail-task").child(
                 action(
                     format!("details-task-{id}"),
-                    format!("{label}, {spoken}. View background task"),
+                    format!("{label}, {spoken}. Show in the conversation"),
                     p,
                     cx,
-                    move |s, w, cx| s.detail_target(Destination::Task(id.clone()), w, cx),
+                    move |s, w, cx| s.show_detail_task(panel, &id, w, cx),
                 )
                 .tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(command.clone()).build(window, cx)
@@ -186,7 +208,6 @@ impl Desktop {
             );
             if can_stop {
                 let id = task.id.clone();
-                let panel = state.panel;
                 row = row.child(
                     icon(
                         format!("details-stop-{id}"),
@@ -218,10 +239,10 @@ impl Desktop {
                     .child(format!("{ended} ended")),
             );
         }
-        if tasks.failed {
+        if tasks.failed() {
             section = section.child(line().text_color(p.muted).child("Tasks unavailable"));
         }
-        (live + ended > 0 || tasks.failed).then_some(section)
+        (live + ended > 0 || tasks.failed()).then_some(section)
     }
 }
 

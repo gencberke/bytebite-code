@@ -862,7 +862,7 @@ fn verb(kind: ToolActionKind, status: WorkStatus) -> String {
 impl Desktop {
     /// A multi-megabyte reply or diff must not create millions of native
     /// text layouts. The pager is local to the mounted, expanded field.
-    fn tool_text(
+    pub(super) fn tool_text(
         &self,
         id: String,
         text: &str,

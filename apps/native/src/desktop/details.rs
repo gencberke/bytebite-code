@@ -1,11 +1,12 @@
 //! Read the overview only while its popover is open. The view owns its
 //! pending reads, so closing it also retires the callbacks for that session.
+use crate::history::TaskRoster;
 mod export;
 mod tasks;
 use super::*;
 use bytebite_code_contracts::{
-    BackgroundTask, BackgroundTasksSnapshot, MessageAttachment, MessageAttachmentKind,
-    SessionAttachmentPage, TurnContextUsage,
+    BackgroundTask, MessageAttachment, MessageAttachmentKind, SessionAttachmentPage,
+    TurnContextUsage,
 };
 pub(super) use tasks::TaskStops;
 
@@ -53,42 +54,6 @@ impl Files {
     }
 }
 
-#[derive(Default)]
-struct Tasks {
-    headers: Vec<BackgroundTask>,
-    pending: HashMap<String, (u32, BackgroundTask)>,
-    snapshot_through: Option<u32>,
-    ready: bool,
-    failed: bool,
-}
-
-impl Tasks {
-    fn change(&mut self, task: &BackgroundTask, sequence: u32) {
-        // The blocking read can see a task finish before the corresponding
-        // ordered event batch has reached the UI.
-        if self.snapshot_through.is_some_and(|end| sequence <= end) {
-            return;
-        }
-        if !self.ready {
-            self.pending
-                .insert(task.id.clone(), (sequence, task.clone()));
-        } else if let Some(old) = self.headers.iter_mut().find(|t| t.id == task.id) {
-            *old = task.clone();
-        } else {
-            self.headers.push(task.clone());
-        }
-    }
-    fn accept(&mut self, snapshot: Option<BackgroundTasksSnapshot>) {
-        self.ready = true;
-        self.failed = snapshot.is_none();
-        self.snapshot_through = snapshot.as_ref().map(|s| s.sequence);
-        self.headers = snapshot.map(|s| s.tasks).unwrap_or_default();
-        for (_, (seq, task)) in std::mem::take(&mut self.pending) {
-            self.change(&task, seq);
-        }
-    }
-}
-
 pub(super) struct State {
     panel: Uuid,
     key: TabId,
@@ -100,7 +65,7 @@ pub(super) struct State {
     agent_items: Option<HashSet<String>>,
     agents_idle: bool,
     export: export::Feedback,
-    tasks: Tasks,
+    tasks: TaskRoster,
     files: Files,
     _counts: Option<Task<()>>,
     _status: Option<Task<()>>,
@@ -179,14 +144,13 @@ fn context_row(usage: Option<&TurnContextUsage>, p: Palette) -> Div {
 enum Destination {
     Changes,
     Agents,
-    Task(String),
 }
 
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(super) fn details_ready(&self) -> bool {
         self.valid_details().is_some_and(|s| {
-            s.changes.is_some() && s.tasks.ready && s.agent_read.is_none() && !s.files.busy
+            s.changes.is_some() && s.tasks.ready() && s.agent_read.is_none() && !s.files.busy
         })
     }
 
@@ -208,21 +172,42 @@ impl Desktop {
         };
         let session = summary.id.clone();
         let workspace = summary.workspace.clone();
-        let engine = self.host.workspace.clone();
-        let id = session.clone();
         let panel = Uuid::new_v4();
-        let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
-        let status = cx.spawn(async move |this, cx| {
-            let tasks = job.await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
-                if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
-                    state.tasks.accept(
-                        tasks.filter(|s| s.epoch == state.epoch && s.session_id == state.session),
-                    );
-                    cx.notify();
-                }
-            });
-        });
+        // Reuse the current transcript's event-fenced headers. During an
+        // initial load or a gap, the popover can still read independently.
+        let tasks = self
+            .tabs
+            .get(&key)
+            .filter(|tab| !tab.loading.behind)
+            .and_then(|tab| tab.history.as_ref())
+            .filter(|h| {
+                h.control.session_id == session
+                    && h.control.epoch == self.model.snapshot.epoch
+                    && h.tasks.ready()
+                    && !h.tasks.failed()
+            })
+            .map(|h| h.tasks.clone())
+            .unwrap_or_default();
+        let status = if tasks.ready() {
+            None
+        } else {
+            let engine = self.host.workspace.clone();
+            let id = session.clone();
+
+            let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
+            Some(cx.spawn(async move |this, cx| {
+                let tasks = job.await.unwrap_or_default();
+                let _ =
+                    this.update(cx, |this, cx| {
+                        if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
+                            state.tasks.accept(tasks.filter(|s| {
+                                s.epoch == state.epoch && s.session_id == state.session
+                            }));
+                            cx.notify();
+                        }
+                    });
+            }))
+        };
         let changes = self
             .inspector
             .read(cx)
@@ -259,10 +244,10 @@ impl Desktop {
             export: Default::default(),
             agent_read: None,
             agents_changed: false,
-            tasks: Tasks::default(),
+            tasks,
             files: Files::default(),
             _counts: counts,
-            _status: Some(status),
+            _status: status,
             _attachments: None,
         });
         self.read_detail_agents(cx);
@@ -365,7 +350,6 @@ impl Desktop {
         self.inspector.update(cx, |view, cx| match target {
             Destination::Changes => view.show_changes(w, cx),
             Destination::Agents => view.show_subagents(w, cx),
-            Destination::Task(task) => view.show_task(&id, &task, w, cx),
         });
     }
 
@@ -592,57 +576,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        BackgroundTask, BackgroundTasksSnapshot, Files, MessageAttachment, MessageAttachmentKind,
-        SessionAttachmentPage, Tasks,
-    };
-    use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskState};
-    #[test]
-    fn opening_details_cannot_revive_a_finished_task() {
-        let running = BackgroundTask {
-            id: "build".into(),
-            turn_id: None,
-            item_id: None,
-            label: "build".into(),
-            short_label: None,
-            kind: BackgroundTaskKind::Command,
-            started_at_ms: 1,
-            state: BackgroundTaskState::Running,
-            output_revision: "1".into(),
-            output_while_running: false,
-        };
-        let done = BackgroundTask {
-            state: BackgroundTaskState::Ended {
-                reason: BackgroundTaskEnd::Exited,
-                exit_code: Some(0),
-                at_ms: 2,
-                after_turn: None,
-            },
-            ..running.clone()
-        };
-        for sequence in [1, 3] {
-            let mut seen = Tasks::default();
-            let (snapshot, event) = if sequence < 2 {
-                (&running, &done)
-            } else {
-                (&done, &running)
-            };
-            let snapshot = BackgroundTasksSnapshot {
-                epoch: "current".into(),
-                session_id: "chat".into(),
-                sequence,
-                tasks: vec![snapshot.clone()],
-            };
-            seen.change(event, 2);
-            seen.accept(Some(snapshot.clone()));
-            assert_eq!(seen.headers.as_slice(), std::slice::from_ref(&done));
-
-            let mut late = Tasks::default();
-            late.accept(Some(snapshot));
-            late.change(event, 2);
-            assert_eq!(late.headers.as_slice(), std::slice::from_ref(&done));
-        }
-    }
+    use super::{Files, MessageAttachment, MessageAttachmentKind, SessionAttachmentPage};
     #[test]
     fn attachment_pages_can_overlap_when_a_message_arrives_and_retry_does_not_skip_a_page() {
         let entries = |ids: &[&str]| SessionAttachmentPage {

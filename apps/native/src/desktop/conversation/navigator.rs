@@ -10,6 +10,7 @@ fn positions(current: u32, last: u32) -> std::ops::RangeInclusive<u32> {
 #[derive(Default)]
 pub(in crate::desktop) struct State {
     pending: bool,
+    pub(super) task: Option<super::background::Origin>,
     chosen: Option<u32>,
     scrolling: Option<Task<()>>,
 }
@@ -232,6 +233,7 @@ impl Desktop {
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
+        tab.conversation.navigator.task = None;
         if tab.cancel_turn_jump() {
             cx.notify();
         }
@@ -314,7 +316,13 @@ impl Desktop {
             self.clear_selection_bar(key, cx);
             cx.notify();
         } else {
-            self.load_destination(key, Some(target.position), Some(target), window, cx);
+            self.load_destination(
+                key,
+                Some(target.position),
+                Some(navigation::Destination::Turn(target)),
+                window,
+                cx,
+            );
         }
     }
 
