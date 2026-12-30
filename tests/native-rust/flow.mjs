@@ -224,7 +224,7 @@ const project = remote
     ? path('repository')
     : workspace
 const git = await initializeWorkspace(root, project, env, async (run) => {
-  if (name === 'changes-refresh' || name === 'panel-deleted') {
+  if (name === 'changes-refresh' || name === 'panel-deleted' || name === 'panel-editor') {
     await writeFile(join(project, 'review.txt'), 'initial\n', { flag: 'wx' })
     run('-C', project, 'add', 'review.txt')
   }

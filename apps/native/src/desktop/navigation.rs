@@ -268,6 +268,7 @@ impl Desktop {
         self.tabs.insert(
             key,
             Tab {
+                editor_attempt: None,
                 archive: None,
                 archive_restore: None,
                 media,

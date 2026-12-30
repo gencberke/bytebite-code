@@ -144,7 +144,9 @@ impl Desktop {
             return side;
         }
         let tab = &self.tabs[&key];
-        let mut body = self.composer_frame();
+        let mut body = self
+            .composer_frame()
+            .children(self.conversation_editor_notice(key, cx));
         if !tab.draft.comments.is_empty()
             || !tab.draft.attachment_ids.is_empty()
             || !tab.draft.skills.is_empty()

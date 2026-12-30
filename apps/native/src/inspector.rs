@@ -5,6 +5,8 @@ mod document;
 pub(crate) fn render_document() -> bool {
     document::serve()
 }
+mod editor;
+pub use editor::{EditorAttempt, EditorOrigin, EditorStatus};
 mod files;
 mod html;
 pub use html::{HtmlFile, HtmlFrame};
@@ -53,6 +55,7 @@ pub enum InspectorEvent {
         parent: String,
         child: String,
     },
+    RetryEditor(std::rc::Rc<EditorAttempt>),
     OpenEditor {
         session_id: String,
         path: String,
@@ -314,6 +317,7 @@ pub struct Inspector {
     screen: Screen,
     back: Vec<Screen>,
     editor: Option<CommentEditor>,
+    editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
     suspended: std::collections::HashMap<(String, String), CommentEditor>,
     generation: u64,
     task: Option<Task<()>>,
@@ -501,6 +505,7 @@ impl Inspector {
             screen: Screen::new(Location::Root(Tab::New)),
             back: Vec::new(),
             editor: None,
+            editor_attempt: None,
             suspended: Default::default(),
             generation: 0,
             task: None,

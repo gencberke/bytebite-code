@@ -37,7 +37,7 @@ use crate::{
     extensions::{Extensions, ExtensionsEvent},
     history::History,
     host::Host,
-    inspector::{Inspector, InspectorEvent},
+    inspector::{EditorAttempt, EditorOrigin, EditorStatus, Inspector, InspectorEvent},
     message,
     peer::{PeerEvent, PeerView, Retained},
     preferences::{Preferences, PreferencesEvent},
@@ -86,6 +86,7 @@ struct RetainedStop {
 
 struct Tab {
     editor: Editor,
+    editor_attempt: Option<std::rc::Rc<EditorAttempt>>,
     // Archive membership never enters the active session snapshot.
     archive: Option<bytebite_code_native_client::workspace_access::LocalArchiveEntry>,
     archive_restore: Option<String>,
@@ -230,6 +231,8 @@ pub struct Desktop {
     close_phase: lifetime::Phase,
     start_pending: bool,
     upgrade_notice: bool,
+    #[cfg(feature = "driver")]
+    editor_probe: Option<acceptance::EditorProbe>,
     notice: Option<String>,
     palette: Palette,
     tabs: HashMap<TabId, Tab>,
@@ -538,6 +541,8 @@ impl Desktop {
             recovery: Default::default(),
             close_phase: Default::default(),
             start_pending: true,
+            #[cfg(feature = "driver")]
+            editor_probe: None,
             notice: None,
             palette,
             tabs: HashMap::new(),
@@ -742,7 +747,17 @@ impl Desktop {
                         path,
                         line,
                         column,
-                    } => this.open_editor(session_id, path.clone(), *line, *column, cx),
+                    } => this.open_editor(
+                        session_id,
+                        path.clone(),
+                        *line,
+                        *column,
+                        EditorOrigin::Panel,
+                        cx,
+                    ),
+                    InspectorEvent::RetryEditor(attempt) => {
+                        this.retry_editor(this.active, attempt, cx)
+                    }
                     InspectorEvent::OpenChild {
                         epoch,
                         parent,
@@ -1218,6 +1233,12 @@ impl Desktop {
             let side_status = self.side_status(self.active);
             self.inspector.update(cx, |view, cx| {
                 view.set_tools(side, side_status, cx);
+                view.set_editor_attempt(
+                    self.tabs
+                        .get(&self.active)
+                        .and_then(|tab| tab.editor_attempt.as_ref()),
+                    cx,
+                );
                 view.sync(
                     summary,
                     summary.and_then(|s| self.panel_store.get(&s.id)),

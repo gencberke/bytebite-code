@@ -1414,6 +1414,48 @@ export const journeys = {
       capture
     ]
   },
+  'panel-editor': {
+    reply: '[Review the selected line in this file](review.txt:1:3)',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'text', text: 'other' },
+      { op: 'action', action: 'new_tab' },
+      wait({ tabs: 2, session: false, editor: true }),
+      { op: 'text', text: 'Second task' },
+      press('enter'),
+      wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
+      { op: 'text', text: 'keep' },
+      click(475, 203),
+      { ...wait({ panel_loaded: true, file_open: 'review.txt', file_first_line: 'initial' }), timeout_ms: 2000 },
+      wait({ editor_calls: 0, editor_pending: false, editor_opening: false, editor_failure: false }),
+      { op: 'focus_preferred_editor' },
+      press('space'),
+      wait({ editor_calls: 1, editor_pending: true, editor_opening: true, editor_failure: false }),
+      // A second activation while the same target is opening cannot launch it twice.
+      press('space'),
+      wait({ editor_calls: 1, editor_pending: true, editor_opening: true }),
+      capture,
+      // The same file in the same workspace must not inherit the parked Session's feedback.
+      { op: 'action', action: 'previous_tab' },
+      wait({ draft_bytes: 5, inspector: false }),
+      click(475, 203),
+      { ...wait({ panel_loaded: true, file_open: 'review.txt', file_first_line: 'initial' }), timeout_ms: 2000 },
+      wait({ editor_calls: 1, editor_pending: true, editor_opening: false, editor_failure: false, notice: null }),
+      { op: 'check_draft', text: 'other' },
+      { op: 'release_editor' },
+      wait({ editor_calls: 1, editor_pending: false, editor_opening: false, editor_failure: false, notice: null }),
+      capture,
+      { op: 'action', action: 'next_tab' },
+      wait({ draft_bytes: 4, file_open: 'review.txt', editor_calls: 1, editor_opening: false, editor_failure: true }),
+      capture,
+      { op: 'focus_preferred_editor' },
+      press('space'),
+      wait({ editor_calls: 2, editor_pending: false, editor_opening: false, editor_failure: false, notice: null }),
+      wait({ file_open: 'review.txt', file_first_line: 'initial', turns: 1 }),
+      { op: 'check_draft', text: 'keep' },
+      capture
+    ]
+  },
   'changes-refresh': {
     reply: 'Review ready.',
     steps: [
@@ -4769,7 +4811,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
-  if (name === 'changes-refresh') {
+  if (name === 'changes-refresh' || name === 'panel-editor') {
     assert.deepEqual(
       starts.map((start) => start.input.map((part) => part.text)),
       [[question], ['Second task']]
@@ -4777,6 +4819,33 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(ids.every(Boolean) && new Set(ids).size === 2)
     assert.equal(params('thread/start').length, 2)
     assert.equal(params('turn/steer').length + params('thread/inject_items').length + interrupts.length, 0)
+    if (name === 'panel-editor') {
+      const frames = events.filter((e) => e.capture).map((e) => e.state)
+      assert.equal(frames.length, 4)
+      const [opening, other, failed, retried] = frames
+      const owner = opening.session_id
+      assert.ok(owner && other.session_id && owner !== other.session_id)
+      assert.ok(opening.turn_id && other.turn_id && opening.turn_id !== other.turn_id)
+      for (const frame of frames) {
+        assert.equal(frame.file_open, 'review.txt')
+        assert.deepEqual(frame.editor_target, [owner, 'review.txt', 1, 3])
+      }
+      for (const { state } of events) {
+        if (state.session_id === other.session_id && state.editor_calls === 1) {
+          assert.equal(state.editor_failure, false)
+          assert.equal(state.notice, null)
+        }
+      }
+      for (const frame of [failed, retried]) {
+        assert.equal(frame.session_id, owner)
+        assert.equal(frame.turn_id, opening.turn_id)
+      }
+      assert.deepEqual(
+        events.filter((e) => e.op === 'check_draft').map((e) => e.state.session_id),
+        [other.session_id, owner]
+      )
+      return starts.length
+    }
     const [other, owner, saved, returned] = events.filter((e) => e.op === 'check_draft').map((e) => e.state.session_id)
     assert.ok(owner && other && owner !== other && owner === saved && other === returned)
     for (const frame of events.filter((e) => e.capture)) assert.equal(frame.state.session_id, owner)

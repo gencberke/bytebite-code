@@ -6,6 +6,10 @@
 #[path = "acceptance/x11.rs"]
 mod x11;
 
+#[path = "acceptance/editor.rs"]
+mod editor;
+pub(super) use editor::EditorProbe;
+
 #[path = "acceptance/files.rs"]
 mod files;
 
@@ -111,6 +115,7 @@ enum Step {
     },
     HoldIntake,
     ReleaseIntake,
+    ReleaseEditor,
     #[cfg(target_os = "macos")]
     SystemQuit,
     #[cfg(target_os = "macos")]
@@ -136,6 +141,7 @@ enum Step {
     FocusOpenFiles,
     FocusFileTree,
     FocusWrapLines,
+    FocusPreferredEditor,
     FocusExpandFile,
     FocusNextPage,
     FocusPreviewHtml,
@@ -511,6 +517,9 @@ impl Plan {
             open: |cx| archive_target(cx, ArchiveControl::Open),
             restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
         });
+        if self.steps.iter().any(|s| matches!(s, Step::ReleaseEditor)) {
+            desktop.update(cx, |d, _| d.editor_probe = Some(EditorProbe::default()));
+        }
         render::install(window, cx);
         visible::install(window, cx);
         cx.set_global(crate::clipboard::CopyDigest(None));
@@ -694,6 +703,12 @@ impl Plan {
                 Step::HoldIntake => {
                     ensure!(intake_permit.is_none(), "intake already held");
                     intake_permit = Some(INTAKE.try_acquire()?);
+                }
+                Step::ReleaseEditor => {
+                    ensure!(
+                        cx.update(|_, cx| desktop.read_with(cx, |d, _| d.driver_release_editor()))??,
+                        "no pending editor request to release"
+                    );
                 }
                 Step::ReleaseIntake => {
                     drop(intake_permit.take().context("intake not held")?);
@@ -1710,6 +1725,7 @@ impl Plan {
                 | Step::FocusOpenFiles
                 | Step::FocusFileTree
                 | Step::FocusWrapLines
+                | Step::FocusPreferredEditor
                 | Step::FocusExpandFile
                 | Step::FocusNextPage
                 | Step::FocusPreviewHtml
@@ -1743,6 +1759,15 @@ impl Plan {
                         Step::FocusAddReview => "DriverAddReview",
                         Step::FocusOpenFiles => "DriverOpenFiles",
                         Step::FocusFileTree => "DriverFileTree",
+                        Step::FocusPreferredEditor => {
+                            let state = desktop.read_with(cx, |d, cx| d.driver_editor_state(cx))?;
+                            ensure!(state.is_object(), "isolated editor probe is not installed");
+                            if state["editor_failure"] == true {
+                                "DriverRetryEditor"
+                            } else {
+                                "DriverPreferredEditor"
+                            }
+                        }
                         Step::FocusWrapLines => "DriverWrapLines",
                         Step::FocusExpandFile => "DriverExpandFile",
                         Step::FocusNextPage => "DriverNextPage",
@@ -2541,6 +2566,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     d.inspector.read(cx).driver_panel_strip(w, &mut state);
     let panel = d.inspector.read(cx).driver_state(cx);
     if let Value::Object(base) = &mut state {
+        if let Value::Object(editor) = d.driver_editor_state(cx) {
+            base.extend(editor);
+        }
         base.extend([
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),

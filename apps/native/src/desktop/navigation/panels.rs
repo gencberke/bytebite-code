@@ -87,6 +87,11 @@ impl Desktop {
         let side_status = key.map_or("New", |key| self.side_status(key));
         view.update(cx, |panel, cx| {
             panel.set_tools(side, side_status, cx);
+            panel.set_editor_attempt(
+                key.and_then(|id| self.tabs.get(&id))
+                    .and_then(|tab| tab.editor_attempt.as_ref()),
+                cx,
+            );
             panel.sync(
                 summary,
                 summary.and_then(|s| self.panel_store.get(&s.id)),

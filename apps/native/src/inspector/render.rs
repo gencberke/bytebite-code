@@ -909,8 +909,11 @@ impl Render for Inspector {
                 );
             }
             if !page.audio {
+                let preferred = Button::new("preferred-editor");
+                #[cfg(feature = "driver")]
+                let preferred = preferred.key_context("DriverPreferredEditor");
                 tools = tools.child(div().flex_1()).child(
-                    Button::new("preferred-editor")
+                    preferred
                         .small()
                         .ghost()
                         .label("Open in preferred editor")
@@ -920,7 +923,7 @@ impl Render for Inspector {
                             }
                         })),
                 );
-                root = root.child(tools);
+                root = root.child(tools).children(self.editor_notice(cx));
                 if let Some(frame) = frame {
                     return root.child(self.html_body(frame, cx)).into_any_element();
                 }
