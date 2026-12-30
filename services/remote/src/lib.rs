@@ -7,6 +7,7 @@ mod ingress;
 #[cfg(any(unix, test))]
 mod loopback;
 mod pairing;
+#[cfg(feature = "web-push")]
 mod push;
 mod relay;
 #[cfg(unix)]
@@ -57,6 +58,7 @@ struct Directory {
     limits: Arc<Mutex<Limits>>,
     origin: Arc<str>,
     _lock: Arc<File>,
+    #[cfg(feature = "web-push")]
     push: Option<Arc<push::Push>>,
     google: Option<Arc<google::Google>>,
 }
@@ -85,6 +87,39 @@ impl Limits {
     }
 }
 
+// A loopback-only build can initialize an empty private directory and
+// reopen its own data. Never run migrations or even create a lock file
+// in an existing unmarked directory, including a push-free production one.
+#[cfg(not(feature = "web-push"))]
+fn require_loopback_store(path: &Path) -> anyhow::Result<()> {
+    use std::io::Write;
+    const OWNER: &[u8] = b"ByteBite Code loopback HTTP v1\n";
+    let marker = path.join(".loopback-http");
+    anyhow::ensure!(
+        fs::symlink_metadata(path)?.is_dir(),
+        "expected a private directory"
+    );
+    if fs::read_dir(path)?.next().is_none() {
+        let mut file = File::create_new(&marker)?;
+        file.write_all(OWNER)?;
+        file.sync_all()?;
+    } else {
+        anyhow::ensure!(
+            fs::symlink_metadata(&marker)
+                .is_ok_and(|m| m.is_file() && m.len() == OWNER.len() as u64)
+                && fs::read(marker)? == OWNER,
+            "loopback HTTP requires an empty directory or a previous loopback store"
+        );
+        for entry in fs::read_dir(path)? {
+            anyhow::ensure!(
+                entry?.file_type()?.is_file(),
+                "unexpected entry in loopback data directory"
+            );
+        }
+    }
+    Ok(())
+}
+
 impl Directory {
     fn open(path: &Path, origin: &str) -> anyhow::Result<Self> {
         #[cfg(unix)]
@@ -102,6 +137,13 @@ impl Directory {
         }
         #[cfg(not(unix))]
         fs::create_dir_all(path)?;
+        #[cfg(not(feature = "web-push"))]
+        require_loopback_store(path)?;
+        #[cfg(feature = "web-push")]
+        anyhow::ensure!(
+            !path.join(".loopback-http").try_exists()?,
+            "a loopback HTTP store cannot be used in production"
+        );
         let lock = File::options()
             .write(true)
             .create(true)
@@ -131,6 +173,18 @@ impl Directory {
         if version < 2 {
             tx.execute_batch(include_str!("push.sql"))?;
         }
+        // The isolated HTTP build must never take over a push-enabled store.
+        // Even a normal sign-out could otherwise cascade into its outbox.
+        #[cfg(not(feature = "web-push"))]
+        anyhow::ensure!(
+            !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM vapid) OR EXISTS(SELECT 1 FROM subscriptions)
+                 OR EXISTS(SELECT 1 FROM notifications)",
+                [],
+                |row| row.get::<_, bool>(0),
+            )?,
+            "this directory contains push data and requires the web-push feature"
+        );
         if version < 3 {
             tx.execute_batch(
                 "CREATE TABLE google_links (
@@ -156,6 +210,7 @@ impl Directory {
             limits: Arc::default(),
             origin: origin.into(),
             _lock: Arc::new(lock),
+            #[cfg(feature = "web-push")]
             push: None,
             google: None,
         })
@@ -255,7 +310,19 @@ impl Directory {
                     | Call::Unsubscribe
                     | Call::Notify { .. } => {
                         self.limit(format!("push:{endpoint}"), 120, time)?;
-                        push::command(&tx, &actor, self.push.as_deref(), other, time)
+                        #[cfg(feature = "web-push")]
+                        {
+                            push::command(&tx, &actor, self.push.as_deref(), other, time)
+                        }
+                        #[cfg(not(feature = "web-push"))]
+                        match (actor.role, other) {
+                            (Role::Client, Call::PushKey) => {
+                                Ok(Reply::PushKey { public_key: None })
+                            }
+                            (Role::Client, Call::Subscribe { .. } | Call::Unsubscribe)
+                            | (Role::Host, Call::Notify { .. }) => Err(Error::Unavailable),
+                            _ => Err(Error::Forbidden),
+                        }
                     }
                     Call::ReportUsage { day, run, totals } => {
                         self.limit(format!("usage:{endpoint}"), 6, time)?;

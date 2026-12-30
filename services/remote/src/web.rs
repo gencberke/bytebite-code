@@ -446,7 +446,17 @@ fn router(
 }
 
 pub async fn serve(options: Options) -> anyhow::Result<()> {
+    #[cfg(not(feature = "web-push"))]
+    anyhow::ensure!(
+        options.push_contact.is_none(),
+        "--push-contact requires a build with the web-push feature"
+    );
     let origin = origin(&options.origin, options.allow_loopback_http)?;
+    #[cfg(not(feature = "web-push"))]
+    anyhow::ensure!(
+        origin.starts_with("http://") && options.socket.is_none(),
+        "a build without web-push is restricted to explicit loopback HTTP"
+    );
     anyhow::ensure!(
         options.listen.ip().is_loopback()
             && (options.socket.is_none() || origin.starts_with("https://")),
@@ -456,6 +466,7 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
     anyhow::ensure!(root.join("index.html").is_file(), "missing web index");
     validate_assets(&root)?;
     let mut directory = Directory::open(&options.data_dir, &origin)?;
+    #[cfg(feature = "web-push")]
     if let Some(contact) = options.push_contact {
         let push = push::Push::new(
             &*directory
@@ -502,9 +513,15 @@ pub async fn serve(options: Options) -> anyhow::Result<()> {
         #[cfg(unix)]
         local,
     );
+    #[cfg(feature = "web-push")]
+    let server = async {
+        tokio::select! {
+            result = server => result,
+            result = push::run(directory.clone()) => result,
+        }
+    };
     tokio::select! {
      result=server=>result,
-     result=push::run(directory.clone())=>result,
      _=usage::maintain(directory.clone())=>unreachable!(),
      result=rooms.prune()=>result,
      result=tokio::signal::ctrl_c()=>Ok(result?),
@@ -651,3 +668,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(all(test, not(feature = "web-push")))]
+mod loopback_without_push;
