@@ -117,8 +117,12 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize, number: usize) -> Vec<Row
                     expanded: false,
                 });
             }
-            Kind::File => {
-                row.style = Style::File;
+            Kind::File | Kind::Deleted => {
+                row.style = if entry.kind == Kind::Deleted {
+                    Style::Deleted
+                } else {
+                    Style::File
+                };
                 row.action = Some(Action::Open(Location::File {
                     path: entry.path,
                     line: None,
@@ -126,7 +130,6 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize, number: usize) -> Vec<Row
                     column: None,
                 }));
             }
-            Kind::Deleted => row.style = Style::Deleted,
             Kind::Symlink | Kind::Other => {
                 row.note = match entry.kind {
                     Kind::Symlink => "Unavailable symlink",
@@ -220,6 +223,47 @@ impl Inspector {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Status {
+    Unknown,
+    Seen,
+    Deleted,
+}
+
+pub(super) enum Read {
+    Open(Status),
+    Window(String),
+}
+
+fn check_read(
+    request: &ReadWorkspaceFileRequest,
+    binding: Option<&str>,
+    read: &Read,
+    result: &bytebite_code_contracts::WorkspaceFileRead,
+) -> Result<Option<Page>, String> {
+    if result.session_id != request.session_id
+        || binding.is_some_and(|b| result.workspace_binding.as_deref() != Some(b))
+        || matches!(read, Read::Window(r) if result.revision.as_ref() != Some(r) || result.path != request.path)
+        || matches!(read, Read::Open(Status::Deleted))
+            && (binding.is_none_or(str::is_empty) || result.path != request.path)
+    {
+        return Err(STALE.into());
+    }
+    if !matches!(result.content, Content::Missing) {
+        return Ok(None);
+    }
+    match read {
+        Read::Open(Status::Deleted) => {
+            let mut page = Page::new(&result.path);
+            page.deleted = true;
+            page.message("Deleted from the workspace.");
+            Ok(Some(page))
+        }
+        Read::Open(Status::Seen) => Err("This file is no longer in the workspace.".into()),
+        _ => Err("This file could not be found.".into()),
+    }
+}
+
 pub(super) async fn read(
     engine: LocalWorkspace,
     id: String,
@@ -227,7 +271,7 @@ pub(super) async fn read(
     line: Option<u32>,
     end_line: Option<u32>,
     binding: Option<String>,
-    revision: Option<String>,
+    read: Read,
 ) -> Result<Page, String> {
     // Positioned links still see the whole file when it fits. Only bounded
     // windows need a second, positioned request.
@@ -241,15 +285,8 @@ pub(super) async fn read(
         table_source: line.map(|_| true),
     };
     let mut result = engine.read_workspace_file(request.clone()).await;
-    if result.session_id != id
-        || binding
-            .as_ref()
-            .is_some_and(|b| result.workspace_binding.as_ref() != Some(b))
-        || revision
-            .as_ref()
-            .is_some_and(|r| result.revision.as_ref() != Some(r) || result.path != request.path)
-    {
-        return Err(STALE.into());
+    if let Some(page) = check_read(&request, binding.as_deref(), &read, &result)? {
+        return Ok(page);
     }
     if let Some(number) = line
         && let Content::TextWindow { end_line: last, .. } = &result.content
@@ -608,7 +645,7 @@ impl Inspector {
             line,
             None,
             Some(binding),
-            Some(revision),
+            Read::Window(revision),
         );
         self.run(window, cx, load, move |this, page| {
             this.screen.location = Location::File {
@@ -822,6 +859,49 @@ impl Inspector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_bound_missing_deletion_opens_the_deleted_view() {
+        let request = ReadWorkspaceFileRequest {
+            session_id: "s".into(),
+            path: "src/gone".into(),
+            line: None,
+            end_line: None,
+            cursor: None,
+            known_image_sha256: None,
+            table_source: None,
+        };
+        let mut result = bytebite_code_contracts::WorkspaceFileRead {
+            session_id: request.session_id.clone(),
+            path: request.path.clone(),
+            workspace_binding: Some("workspace".into()),
+            revision: None,
+            size_bytes: None,
+            content: Content::Missing,
+        };
+        let deleted = Read::Open(Status::Deleted);
+        let check = |response: &bytebite_code_contracts::WorkspaceFileRead| {
+            check_read(&request, Some("workspace"), &deleted, response)
+        };
+        let page = check(&result).unwrap().unwrap();
+        assert!(page.deleted && !page.checked);
+        assert_eq!(page.rows[0].text, "Deleted from the workspace.");
+        for status in [Status::Unknown, Status::Seen] {
+            assert!(check_read(&request, Some("workspace"), &Read::Open(status), &result).is_err());
+        }
+        assert!(check_read(&request, Some("other"), &deleted, &result).is_err());
+        result.session_id = "other".into();
+        assert!(check(&result).is_err());
+        result.session_id.clone_from(&request.session_id);
+        result.path = "other/gone".into();
+        assert!(check(&result).is_err());
+        result.path.clone_from(&request.path);
+        // Continue through the ordinary content and error handling.
+        for content in [Content::IoError, Content::TimedOut, Content::Binary] {
+            result.content = content;
+            assert!(check(&result).unwrap().is_none());
+        }
+    }
 
     #[test]
     fn nested_tree_navigation_returns_to_the_direct_parent_and_wraps_typeahead() {

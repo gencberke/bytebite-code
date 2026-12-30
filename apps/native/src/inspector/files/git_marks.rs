@@ -31,6 +31,7 @@ impl GitMarks {
 
     pub(in crate::inspector) fn mark(&self, row: &Row) -> Option<&'static str> {
         match &row.action {
+            _ if matches!(row.style, Style::Deleted) => Some("D"),
             Some(Action::Open(Location::File { path, .. })) => self.0.get(path).copied().flatten(),
             Some(Action::Folder { path, .. }) => {
                 let prefix = format!("{path}/");
@@ -40,7 +41,6 @@ impl GitMarks {
                     .filter(|(key, _)| key.starts_with(&prefix))
                     .map(|_| "•")
             }
-            _ if matches!(row.style, Style::Deleted) => Some("D"),
             _ => None,
         }
     }

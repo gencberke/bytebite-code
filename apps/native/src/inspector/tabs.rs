@@ -102,7 +102,7 @@ struct Deck {
     links: HashMap<Key, FileLink>,
     binding: Option<String>,
     limited: bool,
-    changed_paths: Vec<String>,
+    changed_paths: Vec<(String, bool)>,
     summary: Option<String>,
     tree: files::TreeAnchor,
 }
@@ -124,6 +124,26 @@ impl Default for Deck {
 }
 
 impl Deck {
+    fn deletion_hint(&self, path: &str) -> Option<bool> {
+        self.binding.as_ref()?;
+        // The launcher merges Changes after tree entries. Later layers
+        // describe the working tree, including a recreated untracked file.
+        if self.current == NEW
+            && let Some((_, deleted)) = self
+                .changed_paths
+                .iter()
+                .rev()
+                .find(|(name, _)| name == path)
+        {
+            return Some(*deleted);
+        }
+        self.tree
+            .files
+            .iter()
+            .find(|(name, _)| name == path)
+            .map(|(_, deleted)| *deleted)
+    }
+
     fn can_show(&self, key: &Key) -> bool {
         !matches!(key, Key::File(_))
             || self.order.contains(key)
@@ -478,7 +498,17 @@ impl Inspector {
             cx.notify();
             return;
         }
+        let listed = !positioned
+            && (self.tabs.deck.current == NEW
+                || (self.tabs.deck.current == Key::Tool(Tab::Files)
+                    && self.screen.page.binding.is_some()));
         self.park(cx);
+        // Parking Files captures the latest bound rows before we switch tabs.
+        let deletion = if listed && let Key::File(path) = &key {
+            self.tabs.deck.deletion_hint(path)
+        } else {
+            None
+        };
         self.tabs.deck.show(key.clone());
         if let Location::File {
             line: Some(line),
@@ -507,12 +537,28 @@ impl Inspector {
             screen.table_source = positioned;
             screen.reveal = positioned;
             self.tabs.deck.positions.insert(
-                key,
+                key.clone(),
                 Position {
                     screen,
                     back: Vec::new(),
                 },
             );
+        }
+        if let Some(deleted) = deletion
+            && let Some(pos) = self.tabs.deck.positions.get_mut(&key)
+        {
+            if deleted {
+                // A parked tab can have an absolute link to this same file.
+                // Revalidate the exact relative path from the listing.
+                if let (Key::File(relative), Location::File { path, .. }) =
+                    (&key, &mut pos.screen.location)
+                {
+                    path.clone_from(relative);
+                }
+                pos.screen.file_status = files::Status::Deleted;
+            } else if pos.screen.file_status == files::Status::Deleted {
+                pos.screen.file_status = files::Status::Unknown;
+            }
         }
         self.resume_panel(w, cx);
         self.panel_changed(cx);
@@ -555,7 +601,10 @@ impl Inspector {
             .rows
             .iter()
             .filter_map(|r| match &r.action {
-                Some(Action::Open(Location::Diff(change))) => Some(change.path.clone()),
+                Some(Action::Open(Location::Diff(change))) => Some((
+                    change.path.clone(),
+                    change.change == bytebite_code_contracts::WorkspaceChangeKind::Deleted,
+                )),
                 _ => None,
             })
             .take(10_000)
@@ -566,6 +615,22 @@ impl Inspector {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launcher_respects_replacements_and_discards_hints_on_workspace_change() {
+        let mut deck = Deck {
+            binding: Some("first".into()),
+            ..Deck::default()
+        };
+        deck.tree.files.push(("gone".into(), true));
+        deck.changed_paths
+            .extend([("replacement".into(), true), ("replacement".into(), false)]);
+        assert_eq!(deck.deletion_hint("gone"), Some(true));
+        assert_eq!(deck.deletion_hint("replacement"), Some(false));
+        assert_eq!(deck.deletion_hint("nested/gone"), None);
+        deck.forget_files();
+        assert_eq!(deck.deletion_hint("gone"), None);
+    }
 
     #[test]
     fn new_replaces_its_slot_or_disappears_for_an_existing_tool() {

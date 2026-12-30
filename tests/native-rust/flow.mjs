@@ -222,7 +222,7 @@ const project = remote
     ? path('repository')
     : workspace
 const git = await initializeWorkspace(root, project, env, async (run) => {
-  if (name === 'changes-refresh') {
+  if (name === 'changes-refresh' || name === 'panel-deleted') {
     await writeFile(join(project, 'review.txt'), 'initial\n', { flag: 'wx' })
     run('-C', project, 'add', 'review.txt')
   }
@@ -232,6 +232,7 @@ const git = await initializeWorkspace(root, project, env, async (run) => {
   run('-C', project, 'add', 'fixture.txt')
   await writeFile(join(control, 'continue'), '', { flag: 'wx' })
 })
+if (name === 'panel-deleted') await rm(join(workspace, 'review.txt'))
 if (name === 'changes-refresh') await writeFile(join(workspace, 'review.txt'), 'before\n')
 if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
 if (name === 'reply-gallery') {
@@ -429,6 +430,10 @@ try {
       await writeFile(join(workspace, file), 'output,value\n' + file + ',42\n', { flag: 'wx' })
     }
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+  }
+  if (name === 'panel-deleted' && (await observed(eventsFile, '"name":"restore-file"'))) {
+    await writeFile(join(workspace, 'review.txt'), 'Recreated in the workspace.\n', { flag: 'wx' })
+    await writeFile(join(control, 'file-restored'), '', { flag: 'wx' })
   }
   if (name === 'panel-workspace-keys' && (await observed(eventsFile, '"name":"rename-selection"'))) {
     await rename(join(workspace, 'romeo.txt'), join(workspace, 'romero.txt'))

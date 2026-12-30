@@ -2496,6 +2496,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
             ("table_sample".into(), panel["table_sample"].clone()),
+            ("file_first_line".into(), panel["file_first_line"].clone()),
             ("file_wrap".into(), panel["file_wrap"].clone()),
             ("preview_id".into(), json!(d.inspector.read(cx).html_id())),
             (

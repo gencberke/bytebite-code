@@ -187,6 +187,7 @@ struct Page {
     tree_typeahead: files::TreeTypeAhead,
     notice: String,
     checked: bool,
+    deleted: bool,
     audio: bool,
     highlight: Option<std::ops::Range<usize>>,
     file: Option<String>,
@@ -230,6 +231,7 @@ impl Page {
 struct Screen {
     location: Location,
     file_query: String,
+    file_status: files::Status,
     document_view: Option<(Entity<document::view::View>, gpui::ListState)>,
     document_anchor: Option<document::view::Anchor>,
     office: Option<document::office::Anchor>,
@@ -273,6 +275,7 @@ impl Screen {
             wrapped: None,
             location,
             file_query: String::new(),
+            file_status: files::Status::Unknown,
             document_view: None,
             document_anchor: None,
             office: None,
@@ -416,6 +419,9 @@ impl Inspector {
             "zoom":page.zoom,
             "file_match":self.driver_file_match(), "file_wrap": self.screen.wrap,
             "file_open":match &self.screen.location { Location::File { path, .. } => Some(path), _ => None },
+            "file_first_line":if kind == "file" && !self.loading && self.error.is_none() {
+                page.rows.first().map(|row| row.text.chars().take(96).collect::<String>())
+            } else { None },
             "tree_name":tree_name})
     }
 
@@ -890,6 +896,7 @@ impl Inspector {
         let workspace = session.workspace.clone();
         let location = self.screen.location.clone();
         let binding = self.binding();
+        let status = self.screen.file_status;
         let sheet = self.screen.office.as_ref().and_then(|a| a.bookmark());
         let anchor = matches!(location, Location::Root(Tab::Files)).then(|| {
             self.refresh_file_search(window, cx);
@@ -915,9 +922,16 @@ impl Inspector {
                         end_line,
                         ..
                     } => {
-                        let page =
-                            files::read(engine.clone(), id, path, line, end_line, binding, None)
-                                .await?;
+                        let page = files::read(
+                            engine.clone(),
+                            id,
+                            path,
+                            line,
+                            end_line,
+                            binding,
+                            files::Read::Open(status),
+                        )
+                        .await?;
                         if let Some((revision, binding, index)) = sheet
                             && page.revision.as_ref() == Some(&revision)
                             && page.binding.as_ref() == Some(&binding)
@@ -954,6 +968,15 @@ impl Inspector {
             self.generation += 1;
         }
         self.remember_page(&page);
+        if matches!(self.screen.location, Location::File { .. }) {
+            self.screen.file_status = if page.deleted {
+                files::Status::Deleted
+            } else if page.checked {
+                files::Status::Seen
+            } else {
+                files::Status::Unknown
+            };
+        }
         if page.image.is_some() || page.document.is_some() {
             page.zoom = self.screen.page.zoom;
         }

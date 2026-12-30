@@ -141,7 +141,7 @@ impl Inspector {
                     }
                     this.tabs.deck.binding = root.binding;
                     let paths = &mut this.tabs.deck.tree.files;
-                    paths.retain(|path| path.contains('/'));
+                    paths.retain(|(path, _)| path.contains('/'));
                     paths.extend(names);
                 }
                 let changes = counts.unwrap_or_else(|_| Page::new("Changes unavailable"));

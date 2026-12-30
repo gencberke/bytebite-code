@@ -31,7 +31,7 @@ impl Page {
 pub(in crate::inspector) struct TreeAnchor {
     expanded: HashSet<String>,
     counts: HashMap<String, usize>,
-    pub(in crate::inspector) files: Vec<String>,
+    pub(in crate::inspector) files: Vec<(String, bool)>,
     focus: Option<String>,
     binding: Option<String>,
 }
@@ -74,7 +74,9 @@ impl TreeAnchor {
                 Some(Action::Folder { expanded: true, .. }) => {
                     anchor.expanded.insert(name.to_owned());
                 }
-                Some(Action::Open(Location::File { .. })) => anchor.files.push(name.to_owned()),
+                Some(Action::Open(Location::File { .. })) => anchor
+                    .files
+                    .push((name.to_owned(), matches!(row.style, Style::Deleted))),
                 _ => {}
             }
         }

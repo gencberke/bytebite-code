@@ -2091,6 +2091,54 @@ export const journeys = {
     reply: 'Completed',
     steps: windowCommandSteps(process.platform)
   },
+  'panel-deleted': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      click(932, 18),
+      panel('new'),
+      // The launcher only has Git and the initial directory, no parked file tab.
+      { op: 'focus_panel_search' },
+      { op: 'input', target: 'panel_search', text: 'review', submit: false },
+      { op: 'input', target: 'panel_search', text: '', submit: true },
+      panel('file'),
+      wait({ file_open: 'review.txt', file_first_line: 'Deleted from the workspace.' }),
+      { op: 'focus_panel_tab_close' },
+      press('space'),
+      panel('changes'),
+      { op: 'focus_new_panel' },
+      press('space'),
+      panel('new'),
+      { op: 'focus_open_files' },
+      press('space'),
+      panel('files'),
+      { op: 'focus_file_tree' },
+      press('home'),
+      wait({ tree_name: 'review.txt' }),
+      capture,
+      press('space'),
+      panel('file'),
+      wait({ file_open: 'review.txt', file_first_line: 'Deleted from the workspace.', panel_tab_focused: true }),
+      capture,
+      // Leave the deleted tab parked. Reopening this path must read its new contents.
+      press('left'),
+      press('panel_enter'),
+      panel('files'),
+      { op: 'mark', name: 'restore-file' },
+      { op: 'await_signal', name: 'file-restored' },
+      click(1230, 18),
+      panel('files'),
+      { op: 'focus_file_tree' },
+      press('home'),
+      wait({ tree_name: 'review.txt' }),
+      press('space'),
+      panel('file'),
+      wait({ file_open: 'review.txt', file_first_line: 'Recreated in the workspace.', turns: 1 }),
+      capture
+    ]
+  },
   'panel-workspace-keys': {
     reply: 'Completed',
     steps: [
@@ -4221,6 +4269,7 @@ export const journeys = {
 // The UI and the provider have separate identifiers. Hold each pair stable
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
+  ['panel-deleted', 3],
   ['stop-before-receipt', 3],
   ['intake-queue-race', 3],
   ['stop-before-receipt-locked', 3],

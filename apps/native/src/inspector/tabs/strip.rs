@@ -385,13 +385,17 @@ impl Inspector {
                         .ghost()
                         .small()
                         .icon(IconName::RefreshCw)
-                        .tooltip(if files && self.loading {
-                            "Refreshing files…"
-                        } else if files {
-                            "Refresh files"
-                        } else {
-                            "Refresh"
-                        })
+                        .tooltip(
+                            if matches!(deck.current, Key::File(_)) && self.error.is_some() {
+                                "Retry"
+                            } else if files && self.loading {
+                                "Refreshing files…"
+                            } else if files {
+                                "Refresh files"
+                            } else {
+                                "Refresh"
+                            },
+                        )
                         .on_click(cx.listener(move |this, _, w, cx| {
                             if this.generation == generation && !this.loading {
                                 this.reload(w, cx)
@@ -457,8 +461,8 @@ impl Inspector {
                 Key::File(path) if !key.temporary() => Some(path),
                 _ => None,
             })
-            .chain(deck.changed_paths.iter())
-            .chain(deck.tree.files.iter())
+            .chain(deck.changed_paths.iter().map(|(path, _)| path))
+            .chain(deck.tree.files.iter().map(|(path, _)| path))
             .filter(|path| {
                 path.replace('\\', "/").to_lowercase().contains(&needle)
                     && seen.insert(path.as_str())
