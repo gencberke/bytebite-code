@@ -472,6 +472,11 @@ const pages = (open, expanded = false) => ({
   expanded
 })
 const visibleCard = wait({ pages: pages(true) })
+const resizeExpandedReply = (width, covered) => [
+  { op: 'resize', width, height: 850 },
+  wait({ width, inspector: true, panes: 2, panel_covers_editor: covered, pages: pages(true, true) }),
+  capture
+]
 const empty = pages(false)
 const missingReport = { ...empty, failed: 1 }
 const liveReport = `<!doctype html><html><meta charset="utf-8">
@@ -3470,6 +3475,28 @@ export const journeys = {
       capture,
       hitOutput('page_retry'),
       { ...visibleCard, timeout_ms: 35000 },
+      capture,
+      // Dock Changes beside the reply before crossing the narrow-panel threshold.
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, panes: 2, sidebar: true, pages: pages(true) }),
+      { op: 'action', action: 'toggle_panel' },
+      { ...panel('changes'), timeout_ms: 4500 },
+      wait({ inspector: true, panel_covers_editor: false, pages: pages(true) }),
+      { op: 'focus_expand_reply' },
+      press('space'),
+      wait({ pages: pages(true, true) }),
+      ...resizeExpandedReply(960, true),
+      ...resizeExpandedReply(1280, false),
+      press('escape'),
+      wait({ pages: pages(true), reply_expand_focused: true, editor: false, draft_bytes: 0 }),
+      capture,
+      // Reopen by keyboard, then return while the originating button is absent.
+      press('space'),
+      wait({ pages: pages(true, true), draft_bytes: 0 }),
+      ...resizeExpandedReply(960, true),
+      press('escape'),
+      wait({ pages: empty, inspector: true, panel_covers_editor: true, editor: false, draft_bytes: 0 }),
+      { op: 'check_no_composer' },
       capture
     ]
   },

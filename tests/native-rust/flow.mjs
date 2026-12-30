@@ -691,8 +691,8 @@ try {
   }
   if (retryPage) {
     const frames = events.filter((e) => e.capture).map((e) => e.state)
-    assert.equal(frames.length, 4)
-    const [missing, covered, returned, ready] = frames
+    assert.equal(frames.length, 9)
+    const [missing, covered, returned, ready, narrow, wide, embedded, narrowAgain, released] = frames
     assert.ok(missing.session_id && missing.turn_id && missing.page_starts > 0)
     for (const state of frames) {
       assert.equal(state.session_id, missing.session_id)
@@ -706,6 +706,15 @@ try {
     assert.equal(returned.page_starts, missing.page_starts, 'report restarted before Retry')
     assert.equal(ready.page_starts, missing.page_starts + 1, 'Retry must start one preview')
     assert.equal(ready.pages.ready, 1)
+    // A single admission constructs at most one PageHost. Verify its live
+    // child across both resize directions, collapse, and the second expansion.
+    for (const state of [narrow, wide, embedded, narrowAgain]) {
+      assert.deepEqual(state.pages, { ...ready.pages, expanded: state !== embedded })
+      assert.equal(state.page_starts, ready.page_starts, 'a resize or collapse replaced the preview')
+    }
+    assert.equal(embedded.reply_expand_focused, true)
+    assert.equal(released.focus_rendered, true, 'Escape left focus on an unmounted control')
+    assert.equal(released.reply_expand_focused, false)
     assert.equal(events.at(-1).state.page_starts, ready.page_starts)
   }
   if (journey.html || video) {

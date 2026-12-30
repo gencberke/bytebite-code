@@ -138,6 +138,7 @@ enum Step {
     FocusNextPage,
     FocusPreviewHtml,
     FocusExpandHtml,
+    FocusExpandReply,
     FocusOpenLog,
     FocusCloseLog,
     FocusSessionsPage,
@@ -1674,6 +1675,7 @@ impl Plan {
                 | Step::FocusNextPage
                 | Step::FocusPreviewHtml
                 | Step::FocusExpandHtml
+                | Step::FocusExpandReply
                 | Step::FocusOpenLog
                 | Step::FocusCloseLog
                 | Step::FocusSessionsPage
@@ -1705,6 +1707,7 @@ impl Plan {
                         Step::FocusNextPage => "DriverNextPage",
                         Step::FocusPreviewHtml => "DriverPreviewHtml",
                         Step::FocusExpandHtml => "DriverExpandHtml",
+                        Step::FocusExpandReply => "DriverExpandReply",
                         Step::FocusOpenLog => "DriverOpenLog",
                         Step::FocusCloseLog => "DriverCloseLog",
                         Step::FocusSessionsPage => "DriverSessionsPage",
@@ -2190,6 +2193,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
         "page_starts":d.pages.driver_starts,
+        "panel_covers_editor":d.panel_covers_editor(w),
+        "focus_rendered":w.focused(cx).is_some_and(|focus| focus.is_rendered(w)),
         "reply_expand_focused":w.context_stack().iter().any(|c| c.contains("DriverExpandReply")),
         "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),

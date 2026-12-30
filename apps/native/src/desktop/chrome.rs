@@ -871,8 +871,12 @@ impl Desktop {
     // A hidden editor cannot receive the next shortcut. Use the same
     // geometry as the frame, including the sidebar and stacked panes.
     pub(super) fn panel_covers_editor(&self, window: &Window) -> bool {
-        let panel = self.panel_for(self.active).is_some();
-        let side = self.side_shown(self.active);
+        self.panel_covers_chat(self.active, window)
+    }
+
+    pub(super) fn panel_covers_chat(&self, key: TabId, window: &Window) -> bool {
+        let panel = self.panel_for(key).is_some();
+        let side = self.side_shown(key);
         if !panel && !side {
             return false;
         }

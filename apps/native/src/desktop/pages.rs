@@ -348,7 +348,19 @@ impl Desktop {
             host.focus_parent();
         }
         match card {
-            Some(card) if !card.page.is_file() => card.expand.focus(window, cx),
+            Some(card) if !card.page.is_file() => {
+                let key = card.page.tab;
+                // The workbench was unmounted while expanded. Its next layout
+                // can replace this chat entirely, or omit the original Turn.
+                self.prune_pages(key, cx);
+                if let Some(card) = self.pages.entries.get(&id)
+                    && !self.panel_covers_chat(key, window)
+                {
+                    card.expand.focus(window, cx);
+                } else {
+                    self.focus.focus(window, cx);
+                }
+            }
             Some(_)
                 if self
                     .inspector
@@ -400,6 +412,9 @@ impl Desktop {
                 cx.notify();
                 return;
             }
+            // Run and Retry unmount immediately. Keep shortcuts on the
+            // window without moving focus again when the async read ends.
+            self.focus.focus(window, cx);
             self.pages.entries.remove(&page.id);
             self.start_page(page.clone(), true, window, cx);
         }

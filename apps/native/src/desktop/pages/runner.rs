@@ -33,7 +33,7 @@ impl Desktop {
         let stamp = id();
         let card = Card {
             page: page.clone(),
-            expand: cx.focus_handle(),
+            expand: cx.focus_handle().tab_stop(true),
             stamp: stamp.clone(),
             host: None,
             error: marker.as_ref().err().cloned(),
