@@ -1,6 +1,6 @@
 //! Only a saved opening receipt can settle a local Side chat or fork.
 //! Its source owns the receipt even after the child has been removed.
-use super::Engine;
+use super::{Engine, history_store::HistoryStore};
 use bytebite_code_contracts::{Command, CommandReceipt, ItemKind, SessionFork, SessionSummary};
 
 pub struct LocalBranchReceipt {
@@ -147,6 +147,21 @@ pub enum LocalForkProgress {
     Failed { item: String },
 }
 
+fn bound_for(
+    store: &HistoryStore,
+    row: &SessionSummary,
+    lineage: &SessionFork,
+    turn: &str,
+) -> Result<bool, String> {
+    let Some(reference) = &row.provider_conversation_reference else {
+        return Ok(false);
+    };
+    if reference.is_empty() || reference == &lineage.source_reference {
+        return Err("Could not verify the fork conversation.".into());
+    }
+    store.fork_bound_for(&row.id, turn)
+}
+
 impl Engine {
     /// Only session Sends can open a new provider conversation on a fork.
     pub fn pending_local_fork(
@@ -157,7 +172,7 @@ impl Engine {
         let session = receipt.session_id.as_ref().ok_or(UNKNOWN)?;
         let state = self.0.lock_state()?;
         let row = &state.sessions.get(session).ok_or(UNKNOWN)?.summary;
-        let (Some(lineage), None) = (&row.fork, &row.provider_conversation_reference) else {
+        let Some(lineage) = &row.fork else {
             return Ok(None);
         };
         let turn = receipt
@@ -165,17 +180,15 @@ impl Engine {
             .as_ref()
             .filter(|id| !id.is_empty())
             .ok_or(UNKNOWN)?;
+        let store = state.store.as_ref().ok_or(UNKNOWN)?;
         if !receipt.accepted
             || !Self::history_readable(&state)
-            || state
-                .store
-                .as_ref()
-                .ok_or(UNKNOWN)?
-                .receipt(&receipt.command_id)?
-                .as_ref()
-                != Some(receipt)
+            || store.receipt(&receipt.command_id)?.as_ref() != Some(receipt)
         {
             return Err(UNKNOWN.into());
+        }
+        if bound_for(store, row, lineage, turn)? {
+            return Ok(None);
         }
         Ok(Some(LocalForkOpening {
             session: session.clone(),
@@ -197,16 +210,11 @@ impl Engine {
         if !Self::history_readable(&state) || !opening.matches(row, &state.epoch) {
             return Err(UNKNOWN.into());
         }
-        if let Some(reference) = &row.provider_conversation_reference {
-            if reference.is_empty() || reference == &opening.lineage.source_reference {
-                return Err(UNKNOWN.into());
-            }
+        let store = state.store.as_ref().ok_or(UNKNOWN)?;
+        if bound_for(store, row, &opening.lineage, &opening.turn)? {
             return Ok(LocalForkProgress::Bound);
         }
-        let turn = state
-            .store
-            .as_ref()
-            .ok_or(UNKNOWN)?
+        let turn = store
             .read_one_turn(&opening.session, &opening.turn)
             .map_err(|_| UNKNOWN)?;
         if turn.session_id != opening.session || turn.id != opening.turn {

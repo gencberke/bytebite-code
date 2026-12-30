@@ -1971,6 +1971,7 @@ impl Engine {
             let result = match state.store.as_ref() {
                 Some(store) => {
                     store.commit_with(sequence, changes, receipt, agent, |store, changes| {
+                        state.record_fork_bindings(store, &changes)?;
                         if let Some((id, prefix)) = opening {
                             store
                                 .connection

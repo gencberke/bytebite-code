@@ -142,7 +142,10 @@ impl Desktop {
         tab.draft = restored.draft;
         tab.sending = None;
         tab.set_uncertain(restored.uncertain, &self.composers);
-        tab.fault = Some("The fork did not connect. Review the draft before sending again.".into());
+        tab.fault = Some(
+            "This message did not connect to the fork. Review the draft before sending again."
+                .into(),
+        );
         cx.notify();
         Ok(())
     }

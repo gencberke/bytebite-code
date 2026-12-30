@@ -7,6 +7,31 @@ use bytebite_code_provider::{RuntimeGeneration, execution::NativeFork, protocol:
 use std::sync::Arc;
 
 impl State {
+    /// The admitted Turn is still current under the publication lock. Keep
+    /// its identity with the first binding even if a later writer sends next.
+    pub(super) fn record_fork_bindings(
+        &self,
+        store: &super::history_store::HistoryStore,
+        updates: &[EntityUpdate],
+    ) -> Result<(), String> {
+        for update in updates {
+            if let EntityUpdate::SessionChanged { session } = update
+                && session.fork.is_some()
+                && session.provider_conversation_reference.is_some()
+                && let Some(previous) = self.sessions.get(&session.id)
+                && previous.summary.provider_conversation_reference.is_none()
+            {
+                let turn = previous
+                    .detail
+                    .turns
+                    .last()
+                    .ok_or("Missing fork opening.")?;
+                store.save_fork_binding(&session.id, &turn.id)?;
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn fork_available(&self, source: &bytebite_code_contracts::SessionSummary) -> bool {
         source.provider_conversation_reference.is_some()
             && !self.deleting_sessions.contains(&source.id)

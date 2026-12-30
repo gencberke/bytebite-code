@@ -583,6 +583,9 @@ impl HistoryStore {
                 "CREATE TABLE IF NOT EXISTS side_chat_openings (
                 session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, prefix TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS fork_bindings (
+                session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, turn_id TEXT NOT NULL
+             );
              CREATE TABLE IF NOT EXISTS side_chat_usage (
                 session_id TEXT NOT NULL, conversation TEXT, settled_at REAL NOT NULL, header TEXT NOT NULL
              );
@@ -998,6 +1001,41 @@ impl HistoryStore {
             .optional()
             .map_err(|e| e.to_string())?;
         Self::decode_receipt(command_id, payload)
+    }
+
+    /// Called inside the transaction that first publishes a fork's distinct
+    /// provider conversation. Never infer a binding from later Session updates.
+    pub(super) fn save_fork_binding(&self, session: &str, turn: &str) -> Result<(), String> {
+        self.connection
+            .execute(
+                "INSERT INTO fork_bindings(session_id,turn_id) VALUES(?1,?2)",
+                [session, turn],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// A pre-upgrade fork can be bound without a recorded boundary. Only
+    /// its latest Turn is certain to be at or beyond that boundary.
+    pub(super) fn fork_bound_for(&self, session: &str, turn: &str) -> Result<bool, String> {
+        // NULL leaves the receipt pending if a binding row is damaged or an
+        // older client did not record enough to classify an earlier Turn.
+        self.connection
+            .query_row(
+                "SELECT CASE WHEN f.turn_id IS NULL THEN
+                   CASE WHEN t.position=(SELECT MAX(position) FROM paging_turns WHERE session_id=?1)
+                        THEN 1 END
+                 ELSE t.position >= b.position END
+                 FROM paging_turns t
+                 LEFT JOIN fork_bindings f ON f.session_id=t.session_id
+                 LEFT JOIN paging_turns b ON b.id=f.turn_id AND b.session_id=t.session_id
+                 WHERE t.session_id=?1 AND t.id=?2",
+                [session, turn],
+                |row| row.get(0),
+            )
+            .map_err(|_| {
+                "Cannot verify which message connected this fork. Review the session.".into()
+            })
     }
 
     pub(super) fn opening_receipt(

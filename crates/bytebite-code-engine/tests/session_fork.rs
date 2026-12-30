@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use bytebite_code_contracts::{
     Command, CommandReceipt, HistoryWindow, ProviderCapabilities, TurnStatus,
 };
-use bytebite_code_engine::{Engine, ProviderRegistry};
+use bytebite_code_engine::{Engine, LocalForkProgress, ProviderRegistry};
 use bytebite_code_provider::{
     Provider, ProviderDescriptor, ProviderRuntime, RuntimeLaunch,
     protocol::{Outcome, ProviderEvent},
@@ -32,6 +32,7 @@ impl Provider for Peer {
             runtime_mode: "test".into(),
             capabilities: ProviderCapabilities {
                 continuation: true,
+                attachments: true,
                 fork: true,
                 ..Default::default()
             },
@@ -116,22 +117,21 @@ async fn settle(engine: &Engine, receipt: CommandReceipt) -> String {
     id
 }
 async fn wait_completed(engine: &Engine, id: &str) {
+    let turn = settled_turn(engine, id).await;
+    assert_eq!(turn.status, TurnStatus::Completed, "{turn:?}");
+}
+async fn settled_turn(engine: &Engine, id: &str) -> bytebite_code_contracts::TurnOverview {
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let view = engine.read_session_control(id).unwrap();
             if !view.summary.latest_turn_status.is_active() && !view.runtime_present {
-                assert_eq!(
-                    view.summary.latest_turn_status,
-                    TurnStatus::Completed,
-                    "{view:?}"
-                );
-                break;
+                break view.latest_turn.unwrap();
             }
             tokio::task::yield_now().await;
         }
     })
     .await
-    .unwrap();
+    .unwrap()
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -177,11 +177,21 @@ async fn fork_is_lazy_idempotent_and_independent_across_restarts() {
             .is_empty()
     );
     assert_eq!(peer.prompts.lock().unwrap().len(), 2);
-    settle(&engine, send(&engine, &fork, "C")).await;
+    let bound = send(&engine, &fork, "C");
+    settle(&engine, bound.clone()).await;
+    assert!(engine.pending_local_fork(&bound).unwrap().is_none());
     engine.shutdown().await;
     drop(engine);
+    // Older stores retain the reference but have no binding Turn. The latest
+    // send is still safe to settle. A later send must not fabricate provenance.
+    rusqlite::Connection::open(dir.path().join("store/history.sqlite3"))
+        .unwrap()
+        .execute_batch("DROP TABLE fork_bindings")
+        .unwrap();
     let engine = open(&dir, &peer);
+    assert!(engine.pending_local_fork(&bound).unwrap().is_none());
     settle(&engine, send(&engine, &fork, "D")).await;
+    assert!(engine.pending_local_fork(&bound).is_err());
     assert_eq!(
         engine
             .read_session_history(&source, HistoryWindow::Latest)
@@ -319,22 +329,11 @@ async fn multiline_fork_refusal_leaves_history_readable_and_writable() {
         .session_id
         .unwrap();
     assert!(send(&engine, &fork, "branch").accepted);
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        loop {
-            let view = engine.read_session_control(&fork).unwrap();
-            if !view.summary.latest_turn_status.is_active() && !view.runtime_present {
-                let turn = view.latest_turn.unwrap();
-                assert_eq!(turn.status, TurnStatus::Failed);
-                let detail = turn.failure_detail.unwrap();
-                assert!(detail.contains("Fork refused: provider busy"), "{detail}");
-                assert!(detail.len() <= 512 && !detail.chars().any(char::is_control));
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-    })
-    .await
-    .unwrap();
+    let turn = settled_turn(&engine, &fork).await;
+    assert_eq!(turn.status, TurnStatus::Failed);
+    let detail = turn.failure_detail.unwrap();
+    assert!(detail.contains("Fork refused: provider busy"), "{detail}");
+    assert!(detail.len() <= 512 && !detail.chars().any(char::is_control));
     settle(&engine, send(&engine, &source, "still writable")).await;
     engine.shutdown().await;
 }
@@ -405,11 +404,42 @@ async fn remote_fork_and_first_send_recover_across_host_restarts() {
     drop(engine);
 
     // The phone has only the request from the previous host epoch.
-    let engine = open(&dir, &peer);
+    let engine = open(
+        &dir,
+        &Peer {
+            reject_fork: true,
+            ..peer.clone()
+        },
+    );
     assert_eq!(fork(&engine, create).await, branch);
-    let (draft, revision) = view(&engine, &branch).await;
+    let (draft, _) = view(&engine, &branch).await;
     assert!(!draft.summary.remote_fork.unwrap().bound);
     assert!(draft.latest_turn.is_none());
+
+    // The host loses the receipt for a local opening that failed before
+    // binding. The phone can still send independently after reconnecting.
+    let file = engine
+        .prepare_message_attachment(Some(&branch), "note.txt", b"unsent".to_vec())
+        .unwrap();
+    let missed = engine.dispatch(Command::SubmitAttachedMessage {
+        command_id: "local opening".into(),
+        target: bytebite_code_contracts::AttachedMessageTarget::Session {
+            session_id: branch.clone(),
+        },
+        text: "local opening".into(),
+        attachment_ids: vec![file.id.clone()],
+        skills: None,
+    });
+    assert!(missed.accepted);
+    let failed = settled_turn(&engine, &branch).await;
+    assert_eq!(failed.status, TurnStatus::Failed);
+    let original = failed.user_message.unwrap().id;
+    engine.shutdown().await;
+    drop(engine);
+
+    let engine = open(&dir, &peer);
+    let held = engine.pending_local_fork(&missed).unwrap().unwrap();
+    let (_, revision) = view(&engine, &branch).await;
     let first = Call::Send {
         session_id: branch.clone(),
         intent_id: "first-message".into(),
@@ -427,10 +457,26 @@ async fn remote_fork_and_first_send_recover_across_host_restarts() {
         panic!("first message refused")
     };
     wait_completed(&engine, &branch).await;
+    let still_failed = |progress| {
+        assert!(
+            matches!(
+                progress, LocalForkProgress::Failed { item } if item == original
+            ),
+            "the phone's binding consumed the failed local opening"
+        )
+    };
+    still_failed(engine.local_fork_progress(&held).unwrap());
     engine.shutdown().await;
     drop(engine);
 
     let engine = open(&dir, &peer);
+    let checked = engine.pending_local_fork(&missed).unwrap().unwrap();
+    still_failed(engine.local_fork_progress(&checked).unwrap());
+    let copy = engine
+        .prepare_saved_attachment(&branch, &original, &file.id)
+        .unwrap();
+    assert_ne!(file.id, copy.id);
+    assert_eq!((file.name, file.size_bytes), (copy.name, copy.size_bytes));
     for request in [
         Call::Receipt {
             intent_id: "first-message".into(),
