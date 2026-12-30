@@ -428,9 +428,7 @@ impl Desktop {
         tab.history = None;
         tab.list.reset(0);
         self.load(key, None, w, cx);
-        self.settings = false;
-        self.library = false;
-        self.search = None;
+        self.reveal_tab();
         self.activate(key, w, cx);
         self.focus_editor(w, cx);
     }
@@ -534,9 +532,7 @@ impl Desktop {
             }
             key
         };
-        self.settings = false;
-        self.library = false;
-        self.search = None;
+        self.reveal_tab();
         // New session (including a project shortcut) may reuse the active
         // draft. That is still an explicit choice after archiving a Session.
         if self.active == key {
@@ -544,6 +540,15 @@ impl Desktop {
         }
         self.activate_place(key, activation, window, cx);
         self.focus_editor(window, cx);
+    }
+
+    pub(super) fn reveal_tab(&mut self) {
+        // Choosing the tab underneath a page is a new decision even if it
+        // doesn't change the active key or enqueue another selection.
+        self.supersede_traversal();
+        self.settings = false;
+        self.library = false;
+        self.search = None;
     }
 
     pub(super) fn activate(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {

@@ -159,9 +159,7 @@ impl Desktop {
         if self.settings && !self.preferences.read(cx).can_close() || !self.dismiss(cx) {
             return;
         }
-        self.settings = false;
-        self.library = false;
-        self.search = None;
+        self.reveal_tab();
         self.activate(key, w, cx);
         self.focus_editor(w, cx);
     }
