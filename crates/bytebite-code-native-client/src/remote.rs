@@ -1,5 +1,6 @@
 //! Local account and consent controls. A remote computer only supplies the
 //! restricted history projection, never a local command or a provider path.
+pub mod archive;
 pub mod attachments;
 pub mod branch;
 pub mod delivery;

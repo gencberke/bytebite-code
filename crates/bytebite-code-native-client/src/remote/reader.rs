@@ -1,6 +1,6 @@
 //! The remote overview has the same rows as the local sidebar. It does not
 //! expose local Settings, installed providers, drafts or a writable workspace.
-use super::{Peer, Remote};
+use super::{Peer, Remote, archive::ArchivePage};
 use bytebite_code_contracts::{
     HistoryItem, HistoryItemCollection, HistoryPage, HistoryTextChunk, HistoryTextRef,
     HistoryTextWindow, HistoryWindow, Project, ProviderUpdates, RemoteAgentCall as Call,
@@ -9,6 +9,7 @@ use bytebite_code_contracts::{
 };
 use std::collections::HashSet;
 
+pub(super) const OVERVIEW_WIDTH: u32 = 32;
 const CHANGED: &str = "The remote session list changed. Refresh this computer.";
 const INVALID: &str = "The remote computer returned an unexpected response.";
 
@@ -255,7 +256,25 @@ impl Remote {
         }
     }
 
-    pub const ACTIVITY_LIMIT: usize = 16 * 32;
+    /// Read exactly one page on the selected route. No dial, retry, or active
+    /// snapshot read is needed to open the archive from Projects.
+    pub async fn archived_page(&self, peer: &Peer, offset: u32) -> Result<ArchivePage, String> {
+        if !offset.is_multiple_of(OVERVIEW_WIDTH) || !self.readable(peer) {
+            return Err(CHANGED.into());
+        }
+        let reply = self
+            .agent(
+                peer,
+                Call::Overview {
+                    archived: true,
+                    offset,
+                },
+            )
+            .await?;
+        ArchivePage::decode(peer, offset, reply)
+    }
+
+    pub const ACTIVITY_LIMIT: usize = 16 * OVERVIEW_WIDTH as usize;
 
     /// A combined list reads a bounded overview per computer. Never publish
     /// partial or moving pages under a single sidebar revision.
@@ -472,7 +491,7 @@ async fn checked_overview<F: Future<Output = Result<Reply, String>>>(
 async fn activity_overview<F: Future<Output = Result<Reply, String>>>(
     mut page: impl FnMut(u32) -> F,
 ) -> Result<Snapshot, String> {
-    const WIDTH: usize = 32;
+    const WIDTH: usize = OVERVIEW_WIDTH as usize;
     let mut first = None;
     let mut tail = None;
     let mut projects = Vec::new();
@@ -777,6 +796,119 @@ mod tests {
             "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"working",
             "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":1
         })).unwrap()
+    }
+
+    fn archived(offset: u32, end: u32, sequence: u32, next_offset: Option<u32>) -> Reply {
+        use bytebite_code_contracts::{ArchiveReason, SessionArchive};
+
+        Reply::Overview {
+            epoch: "host".into(),
+            sequence,
+            projects: vec![],
+            sessions: (offset..end)
+                .map(|i| {
+                    let mut session = row(i.to_string());
+                    session.archive = Some(SessionArchive {
+                        archived_at_ms: i as f64,
+                        reason: ArchiveReason::Manual,
+                    });
+                    session
+                })
+                .collect(),
+            next_offset,
+        }
+    }
+
+    #[test]
+    fn archive_retries_only_the_failed_page_and_refresh_replaces_the_prefix() {
+        use crate::remote::archive::{Archive, ArchivePage};
+
+        let peer = crate::remote::devices::test_peer();
+        let page = |offset, reply| ArchivePage::decode(&peer, offset, reply);
+        let mut archive = Archive::default();
+        assert!(!archive.loading());
+        assert_eq!(archive.refresh(), 0);
+        archive.finish(&peer, None, page(0, archived(0, 32, 10, Some(32))));
+        assert_eq!(archive.more(), Some(32));
+        assert_eq!(archive.more(), None);
+        archive.finish(&peer, Some("host"), Err("offline".into()));
+        assert!(archive.error().is_some());
+        assert_eq!(archive.rows().len(), 32);
+        assert_eq!(archive.more(), None);
+        assert_eq!(archive.retry(), Some(32));
+        archive.finish(&peer, None, page(32, archived(32, 33, 10, None)));
+        assert_eq!(archive.rows()[0].session_id, "0");
+        assert_eq!(archive.rows()[32].session_id, "32");
+        assert!(!archive.has_more());
+        archive.refresh();
+        assert_eq!(archive.rows().len(), 33);
+        archive.finish(&peer, None, page(0, archived(0, 1, 11, None)));
+        assert_eq!(archive.rows().len(), 1);
+        assert_eq!(archive.sequence(), Some(11));
+    }
+
+    #[test]
+    fn archive_rejects_moving_or_duplicate_tails_and_forgets_an_old_epoch() {
+        use crate::remote::archive::{Archive, ArchivePage};
+
+        let peer = crate::remote::devices::test_peer();
+        let page = |offset, reply| ArchivePage::decode(&peer, offset, reply);
+        assert!(page(0, archived(0, 32, 10, Some(33))).is_err());
+        assert!(page(0, archived(0, 31, 10, Some(32))).is_err());
+        let mut archive = Archive::default();
+        for tail in [archived(32, 33, 11, None), archived(31, 33, 10, None)] {
+            archive.refresh();
+            archive.finish(&peer, None, page(0, archived(0, 32, 10, Some(32))));
+            assert_eq!(archive.more(), Some(32));
+            archive.finish(&peer, None, page(32, tail));
+            assert_eq!(archive.rows().len(), 32);
+            assert_eq!(archive.sequence(), Some(10));
+            assert_eq!(archive.retry(), Some(0));
+        }
+        archive.finish(
+            &peer,
+            Some("replacement"),
+            page(0, archived(0, 1, 10, None)),
+        );
+        assert!(!archive.ready());
+        assert!(archive.rows().is_empty());
+        assert_eq!(archive.retry(), Some(0));
+        archive.cancel();
+        archive.finish(&peer, None, page(0, archived(0, 1, 10, None)));
+        assert!(!archive.ready());
+    }
+
+    #[test]
+    fn archive_projects_can_outlast_sessions_and_supply_a_missing_name() {
+        use crate::remote::archive::{Archive, ArchivePage};
+
+        let peer = crate::remote::devices::test_peer();
+        let mut first = archived(0, 1, 42, Some(32));
+        let Reply::Overview {
+            projects: folders,
+            sessions,
+            ..
+        } = &mut first
+        else {
+            unreachable!()
+        };
+        sessions[0].project_id = Some("32".into());
+        folders.extend((0..32).map(|i| Project {
+            id: i.to_string(),
+            name: "Earlier".into(),
+            root: "Folder".into(),
+            pinned: false,
+            position: i,
+        }));
+        let mut archive = Archive::default();
+        archive.refresh();
+        archive.finish(&peer, None, ArchivePage::decode(&peer, 0, first));
+        assert_eq!(archive.more(), Some(32));
+        let tail = projects("host", 32, None);
+        archive.finish(&peer, None, ArchivePage::decode(&peer, 32, tail));
+        assert_eq!(archive.rows().len(), 1);
+        assert_eq!(archive.rows()[0].project_name.as_deref(), Some("Folder"));
+        assert!(!archive.has_more());
     }
 
     #[tokio::test]
