@@ -4,6 +4,7 @@ use bytebite_code_contracts::{
 };
 use gpui_component::input::{Input, InputState};
 
+mod archive_wait;
 mod deletion;
 mod keys;
 use deletion::Deletion;
@@ -292,11 +293,24 @@ impl Desktop {
                         .child(format!("Archive “{}”?", edit.title)),
                 );
                 if !tasks.is_empty() {
-                    body=body.child("Delegated tasks are running. With either choice their results won’t be sent to this session’s agent.");
+                    let one = tasks.len() == 1;
+                    body = body.child(if one {
+                        "This session has a delegated task running.".to_owned()
+                    } else {
+                        format!("This session has {} delegated tasks running.", tasks.len())
+                    });
                     if self.model.session(&edit.session).is_some_and(waiting) {
-                        body =
-                            body.child(caption("This session is already waiting to archive.", p));
+                        body = body.child(if one {
+                            "Its archive already waits for it to end."
+                        } else {
+                            "Its archive already waits for them to end."
+                        });
                     }
+                    body = body.child(if one {
+                        "Either way, its result is not sent to this session’s agent."
+                    } else {
+                        "Either way, their results are not sent to this session’s agent."
+                    });
                     let mut rows = column()
                         .id("archive-tasks")
                         .max_h(px(124.))
@@ -645,23 +659,21 @@ impl Desktop {
         }
         menu = menu.child(keys.separator());
         if waiting(s) {
-            let session_id = s.id.clone();
             menu = menu.child(
                 menu_item(
-                    "cancel-archive",
+                    format!(
+                        "cancel-archive-menu-{}-{}-{:?}",
+                        self.model.snapshot.epoch,
+                        s.id,
+                        s.archive_wait
+                            .as_ref()
+                            .and_then(|wait| wait.turn_id.as_deref())
+                    ),
                     "Cancel archive",
                     "archive-restore",
                     p,
                     cx,
-                    move |this, _, cx| {
-                        this.send(
-                            Command::CancelArchiveWait {
-                                command_id: id(),
-                                session_id: session_id.clone(),
-                            },
-                            cx,
-                        );
-                    },
+                    self.cancel_wait(s, None),
                 )
                 .h(px(28.))
                 .map(|button| keys.item(button, "cancel-archive", None, cx)),

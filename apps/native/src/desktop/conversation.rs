@@ -308,6 +308,10 @@ impl Desktop {
                     },
                     p,
                 )));
+                area = area.children(
+                    self.archive_wait_line(key, None, cx)
+                        .map(|line| line.mx(px(12.))),
+                );
             } else {
                 let timeline = list(tab.list.clone(), move |index, window, cx| {
                     weak.update(cx, |this, cx| this.turn(key, index, window, cx))
@@ -836,7 +840,10 @@ impl Desktop {
             .px(px(12.))
             .pt(px(if index == 0 { 32. } else { 0. }))
             .pb(px(if index + 1 == h.turns.len() { 40. } else { 24. }))
-            .child(body.children(self.standalone_task_ends(key, turn, window, cx)))
+            .child(
+                body.children(self.standalone_task_ends(key, turn, window, cx))
+                    .children(self.archive_wait_line(key, Some(index), cx)),
+            )
             .into_any_element()
     }
 

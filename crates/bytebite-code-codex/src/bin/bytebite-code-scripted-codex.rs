@@ -1185,6 +1185,26 @@ async fn serve() {
                             let reply = agent_endpoint::call(&server, "extensions", serde_json::from_str(&arguments).unwrap());
                             journal(&dir,"proposal-call",json!({"thread":thread,"reply":reply}));
                         }
+                        if scenario == "delegate-wait" {
+                            // Every thread uses this same peer. Only the original parent
+                            // may delegate, once across all processes of the test profile.
+                            if p["input"][0]["text"] == "Delegate two checks"
+                                && thread_state.prompt_count == 1 && !thread_state.resumed
+                                && std::fs::File::create_new(dir.join("parent-claimed")).is_ok()
+                            {
+                                let server = agent_servers.iter().find(|(owner, _)| owner == thread)
+                                    .map(|(_,server)| server.clone()).unwrap_or_default();
+                                for name in ["A","B"] {
+                                    let args = json!({"brief":format!("Hold archive child {name}"),"title":format!("Check {name}")});
+                                    let reply = agent_endpoint::call(&server, "delegate", args);
+                                    journal(&dir,"delegate-call",json!({"thread":thread,"reply":reply}));
+                                }
+                                notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                                thread_state.active=false;
+                                journal(&dir,"terminal",json!("completed"));
+                            }
+                            continue;
+                        }
                         // GEN-69: a thread's first Turn delegates through the app's
                         // endpoint with the arguments in `delegate.json`, as Codex
                         // calls an approved server's tool; every later prompt, such
@@ -1610,6 +1630,14 @@ async fn serve() {
                     }
                     // A held `delegate` Turn only waits: it asks for nothing.
                     if scenario == "delegate" { continue; }
+                    if scenario == "delegate-wait" {
+                        if thread_state.interrupted {
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;
+                            thread_state.active = false;
+                            journal(&dir,"terminal",json!("interrupted"));
+                        }
+                        continue;
+                    }
                     if background {
                         if !thread_state.background_tasks.is_empty() && dir.join("lose-background").exists() {
                             std::process::exit(23);

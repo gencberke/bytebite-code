@@ -1250,6 +1250,7 @@ impl Plan {
                                     | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
+                                        | ArchiveControl::AfterTasks | ArchiveControl::CancelWait
                                 )
                             ) || cx
                                 .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
@@ -2395,6 +2396,30 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    if let Some(parent) = session.filter(|s| {
+        s.archive.is_none() && s.delegated_by.is_none() && s.running_delegated_tasks == Some(2)
+    }) {
+        let children: Vec<_> = d
+            .model
+            .snapshot
+            .sessions
+            .iter()
+            .filter_map(|child| {
+                let link = child.delegated_by.as_ref()?;
+                (link.parent_session_id == parent.id
+                    && child.archive.is_none()
+                    && child.latest_turn_status == super::TurnStatus::Working)
+                    .then_some((&child.id, &link.task_id))
+            })
+            .collect();
+        state["working_children"] = json!(children.len());
+        state["delegate_ids"] = json!(children);
+        state["archive_wait"] = json!(parent.archive_wait);
+        state["waiting_for_children"] = json!(parent.archive_wait.as_ref().is_some_and(|wait| {
+            wait.state == bytebite_code_contracts::ArchiveWaitState::Waiting
+                && wait.turn_id.as_deref() == turn.map(|t| t.id.as_str())
+        }));
+    }
     if let Some([one, two]) = task_pair(d) {
         use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskState};
         state["task_ids"] = json!([one.id, two.id]);
@@ -2595,6 +2620,8 @@ enum AccessControl {
 #[serde(rename_all = "snake_case")]
 pub(super) enum ArchiveControl {
     Archive,
+    AfterTasks,
+    CancelWait,
     Open,
     SettingsRestore,
     Activity,
@@ -2839,6 +2866,28 @@ impl Control {
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::Fork => return Some("session-fork".into()),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
+            Self::Archive(ArchiveControl::AfterTasks) => return Some("archive-after".into()),
+            Self::Archive(ArchiveControl::CancelWait) => {
+                let session = d.summary(d.active)?;
+                let wait = session.archive_wait.as_ref()?;
+                let anchor = wait.turn_id.as_deref();
+                if wait.state != bytebite_code_contracts::ArchiveWaitState::Waiting
+                    || anchor?
+                        != d.tabs
+                            .get(&d.active)?
+                            .control()?
+                            .latest_turn
+                            .as_ref()?
+                            .id
+                            .as_str()
+                {
+                    return None;
+                }
+                return Some(format!(
+                    "cancel-archive-{}-{}-{}-{anchor:?}",
+                    d.active, d.model.snapshot.epoch, session.id
+                ));
+            }
             Self::Sidebar(control) => control,
             _ => return None,
         };
@@ -3017,6 +3066,20 @@ impl Control {
             }
             Self::Workspace | Self::Permissions | Self::Model => {
                 d.popover.is_none() && tab.session.is_none() && !d.covered()
+            }
+            Self::Archive(ArchiveControl::AfterTasks | ArchiveControl::CancelWait) => {
+                d.online
+                    && !d.covered()
+                    && tab.archive.is_none()
+                    && d.summary(d.active).is_some_and(|s| {
+                        s.archive.is_none() && s.running_delegated_tasks == Some(2)
+                    })
+                    && if self == Self::Archive(ArchiveControl::AfterTasks) {
+                        d.editing_session()
+                            && matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
+                    } else {
+                        d.popover.is_none() && self.action_id(d, cx).is_some()
+                    }
             }
             Self::Archive(ArchiveControl::Archive) => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))

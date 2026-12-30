@@ -53,6 +53,7 @@ if (video) assert.ok(windows && !values.occluded, 'panel-video requires a visibl
 const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
+const delegateWait = name === 'delegate-wait'
 if (journey.taskDetails || ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)) {
   assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
 }
@@ -73,6 +74,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (delegateWait) return 'delegate-wait'
   if (journey.taskDetails) return 'multiplexed-background'
   if (name === 'mac-focus-login') return 'setup'
   if (remote) return 'ordinary'
@@ -310,6 +312,9 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (delegateWait && (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 3))) {
+    await writeFile(join(control, 'children-started'), '', { flag: 'wx' })
+  }
   if (journey.forkProbe && (await observed(eventsFile, '"name":"refuse-fork"'))) {
     // Only after the source completed. Refuse the real thread/fork, then
     // remove the refusal only after the failed Turn and its journal are visible.
@@ -605,13 +610,58 @@ try {
     if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)
     throw err
   })
-  if (journey.taskDetails) {
+  if (delegateWait || journey.taskDetails) {
     // Releasing the attachment on Quit can legitimately clean remaining terminals.
     const end = events.at(-1).state.wire_bytes_before_quit
     assert.ok(Number.isSafeInteger(end) && end > 0 && end <= wire.length, 'missing task check boundary')
     const during = parseLines(wire.subarray(0, end))
-    for (const method of ['thread/backgroundTerminals/clean', 'thread/unsubscribe']) {
-      assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === method), method)
+    if (delegateWait) {
+      // Quit can interrupt both children. Neither may end before the user cancels the wait.
+      const starts = during.filter((e) => e.direction === 'out' && e.message.method === 'turn/start')
+      assert.equal(starts.length, 3)
+      const parent = starts[0].message.params.threadId
+      for (const { direction, message } of during) {
+        if (direction !== 'out') continue
+        assert.notEqual(message.method, 'turn/interrupt')
+        if (message.method === 'thread/unsubscribe') assert.equal(message.params.threadId, parent)
+      }
+      const ends = during.filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+      assert.deepEqual(
+        ends.map((e) => e.message.params.threadId),
+        [parent]
+      )
+      const calls = (await lines('control/peer.jsonl')).filter((e) => e.stage === 'delegate-call')
+      assert.equal(calls.length, 2)
+      const children = calls
+        .map(({ value }) => {
+          assert.equal(value.thread, parent)
+          assert.equal(value.reply.status, 200)
+          const child = value.reply.body.result.structuredContent
+          assert.ok(child.session_id && child.task_id && child.turn_id && child.replayed === false)
+          return [child.session_id, child.task_id]
+        })
+        .sort()
+      assert.notEqual(children[0][0], children[1][0])
+      assert.notEqual(children[0][1], children[1][1])
+      const frames = events.filter((e) => e.capture).map((e) => e.state)
+      assert.equal(frames.length, 3)
+      const [dialog, waiting, cancelled] = frames
+      assert.ok(dialog.session_id && dialog.turn_id && dialog.session_editing && dialog.archive_wait === null)
+      assert.equal(waiting.archive_wait.state.kind, 'waiting')
+      assert.equal(waiting.archive_wait.turnId, dialog.turn_id)
+      assert.equal(cancelled.archive_wait, null)
+      for (const frame of frames) {
+        assert.equal(frame.session_id, dialog.session_id)
+        assert.equal(frame.turn_id, dialog.turn_id)
+        assert.equal(frame.active, dialog.active)
+        assert.equal(frame.active_window, !values.background)
+        assert.ok(!frame.archive_tab && !frame.archive_undo)
+        assert.deepEqual(frame.delegate_ids.toSorted(), children)
+      }
+    } else {
+      for (const method of ['thread/backgroundTerminals/clean', 'thread/unsubscribe']) {
+        assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === method), method)
+      }
     }
   }
   let beforeRetry

@@ -1211,8 +1211,44 @@ function taskDetails() {
   }
 }
 
+const delegatePrompt = 'Delegate two checks'
+const heldChildren = {
+  sessions: 3,
+  status: 'completed',
+  turns: 1,
+  history: true,
+  working_children: 2,
+  archive_tab: false,
+  archive_history: false,
+  archive_pending: false,
+  archive_undo: false
+}
+
 export const journeys = {
   'inspector-tasks': taskDetails(),
+  'delegate-wait': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: delegatePrompt },
+      press('enter'),
+      { op: 'await_signal', name: 'children-started' },
+      wait({ ...heldChildren, archive_wait: null }),
+      click(475, 18),
+      wait({ menu: 'session' }),
+      hitArchive('archive'),
+      wait({ ...heldChildren, menu: 'session', session_editing: true, archive_wait: null }),
+      capture,
+      hitArchive('after_tasks'),
+      wait({ ...heldChildren, menu: null, session_editing: false, waiting_for_children: true }),
+      capture,
+      hitArchive('cancel_wait'),
+      wait({ ...heldChildren, menu: null, archive_wait: null }),
+      capture,
+      { op: 'mark', name: 'tasks-observed' }
+    ]
+  },
   'sibling-host': {
     reply: 'Completed sibling review.',
     steps: [
@@ -4006,6 +4042,22 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (name === 'delegate-wait') {
+    assert.equal(params('thread/start').length, 3)
+    assert.ok(ids.every(Boolean) && new Set(ids).size === 3)
+    assert.equal(starts[0].input[0].text, delegatePrompt)
+    assert.deepEqual(
+      starts
+        .slice(1)
+        .map((p) => p.input[0].text)
+        .sort(),
+      ['Hold archive child A', 'Hold archive child B']
+    )
+    for (const method of ['thread/resume', 'thread/fork', 'thread/inject_items', 'turn/steer']) {
+      assert.equal(params(method).length, 0, method)
+    }
+    return starts.length
+  }
   if (journeys[name]?.taskDetails) {
     assert.deepEqual(
       starts.map((p) => p.input[0].text),
