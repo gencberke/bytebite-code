@@ -10,8 +10,8 @@ use bytebite_code_contracts::{
 use std::collections::HashSet;
 
 pub(super) const OVERVIEW_WIDTH: u32 = 32;
-const CHANGED: &str = "The remote session list changed. Refresh this computer.";
-const INVALID: &str = "The remote computer returned an unexpected response.";
+pub(super) const CHANGED: &str = "The remote session list changed. Refresh this computer.";
+pub(super) const INVALID: &str = "The remote computer returned an unexpected response.";
 
 pub struct SessionView {
     pub control: Box<SessionControl>,

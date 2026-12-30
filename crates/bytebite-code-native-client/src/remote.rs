@@ -13,9 +13,11 @@ pub use grants::{Directory, ReadGrant};
 mod launch;
 pub mod lifecycle;
 mod reader;
+mod search;
 pub use drafts::{Draft, DraftKey};
 pub use launch::{Catalogs, Choice};
 pub use reader::{AccessChange, SessionView};
+pub use search::SearchHit;
 
 use crate::host::Host;
 use bytebite_code_contracts::{

@@ -1,8 +1,8 @@
 //! Find returns a message and occurrence, not a byte position. Locate the
 //! displayed spelling in its versioned Markdown, retaining only a short
 //! overlap between the host's 64 KiB text pages.
-use super::{Call, HistoryTextChunk, HistoryTextWindow, Peer, Remote, Reply};
-use bytebite_code_contracts::{SessionFindPosition, SessionFindQuery, SessionMessageMatch};
+use super::{HistoryTextChunk, HistoryTextWindow, Peer, Remote};
+use crate::remote::SearchHit;
 use pulldown_cmark::{Event, Options, Parser, TagEnd};
 use std::ops::Range;
 
@@ -70,49 +70,11 @@ pub(super) async fn message(
     remote: &Remote,
     peer: &Peer,
     epoch: &str,
-    hit: SessionMessageMatch,
+    mut target: SearchHit,
 ) -> Result<(HistoryTextChunk, Range<usize>), String> {
+    let query = target.confirm(remote, peer, epoch).await?;
+    let hit = target.hit();
     let id = &hit.session_id;
-    let query = hit
-        .find_query
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if query.is_empty() || query.chars().count() > 200 {
-        return Err(INVALID.into());
-    }
-    let start = SessionFindPosition {
-        item_id: hit.message_id.clone(),
-        occurrence: 0,
-    };
-    let Reply::Find { results } = remote
-        .peer_request(
-            peer,
-            Call::Find {
-                query: SessionFindQuery {
-                    session_id: id.clone(),
-                    query: query.clone(),
-                    start: Some(start.clone()),
-                    expected_text: Some(hit.text_ref.clone()),
-                    offset: 0,
-                },
-            },
-        )
-        .await?
-    else {
-        return Err(INVALID.into());
-    };
-    if results.epoch != epoch
-        || results.query != query
-        || results.session_id != *id
-        || results.target.is_none_or(|target| {
-            target.turn_id != hit.turn_id
-                || target.text_ref != hit.text_ref
-                || target.position != start
-        })
-    {
-        return Err(INVALID.into());
-    }
     let mut window = HistoryTextWindow::Head;
     let mut expected = 0;
     let mut carry = String::new();
@@ -140,7 +102,7 @@ pub(super) async fn message(
                     .text(
                         peer,
                         id,
-                        hit.text_ref,
+                        hit.text_ref.clone(),
                         HistoryTextWindow::Around {
                             byte_offset: (base + context).to_string(),
                         },

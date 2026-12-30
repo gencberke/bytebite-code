@@ -1,4 +1,5 @@
 use super::*;
+use crate::remote::SearchHit;
 use bytebite_code_contracts::{HistoryTextRef, ItemKind, MessageAuthor, SessionMessageMatch};
 
 #[derive(Clone)]
@@ -89,8 +90,9 @@ async fn matched_message(
     remote: &Remote,
     peer: &Peer,
     id: &str,
-    hit: SessionMessageMatch,
+    target: SearchHit,
 ) -> Result<Page, String> {
+    let hit = target.hit();
     let invalid = "This message changed. Search again.";
     if hit.session_id != id {
         return Err(invalid.into());
@@ -106,10 +108,10 @@ async fn matched_message(
             },
         )
         .await?;
-    if !page.entries.iter().any(|item| matches_hit(item, &hit)) {
+    if !page.entries.iter().any(|item| matches_hit(item, hit)) {
         return Err(invalid.into());
     }
-    let (chunk, range) = locate::message(remote, peer, &page.epoch, hit).await?;
+    let (chunk, range) = locate::message(remote, peer, &page.epoch, target).await?;
     Ok(Page::Text(chunk, Some(range)))
 }
 
@@ -117,7 +119,7 @@ async fn matched_message(
 enum Read {
     Timeline(HistoryWindow),
     Activity(Source, HistoryWindow),
-    Match(SessionMessageMatch),
+    Match(SearchHit),
     Text(HistoryTextRef, HistoryTextWindow),
 }
 
@@ -147,7 +149,7 @@ impl PeerView {
         )
     }
 
-    pub(super) fn open_match(&mut self, hit: SessionMessageMatch, cx: &mut Context<Self>) {
+    pub(super) fn open_match(&mut self, hit: SearchHit, cx: &mut Context<Self>) {
         self.read(Read::Match(hit), cx);
     }
 

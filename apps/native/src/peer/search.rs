@@ -21,6 +21,21 @@ pub(super) struct Search {
 }
 
 impl PeerView {
+    /// The reader revalidates the grant and epoch before loading the selected
+    /// Session. Its ordinary match reader also checks Turn, Item and text ref.
+    pub fn open_search(
+        &mut self,
+        epoch: String,
+        session: String,
+        hit: Option<crate::remote::SearchHit>,
+    ) {
+        self.open_listed(epoch.clone(), session.clone(), false);
+        if self.reconnect_epoch.as_ref() == Some(&epoch) && self.selected.as_ref() == Some(&session)
+        {
+            self.jump = hit.filter(|m| m.hit().session_id == session);
+        }
+    }
+
     pub(super) fn toggle_search(
         &mut self,
         archived: bool,
@@ -335,7 +350,7 @@ impl PeerView {
                             return;
                         }
                         this.select(id.clone(), cx);
-                        this.jump = hit.clone();
+                        this.jump = hit.clone().map(crate::remote::SearchHit::new);
                     }));
             }
             list = list.child(entry);

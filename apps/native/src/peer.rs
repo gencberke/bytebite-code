@@ -84,7 +84,7 @@ pub struct PeerView {
     timeline_scroll: Option<ScrollHandle>,
     text_return: Option<ScrollHandle>,
     search: Option<search::Search>,
-    jump: Option<bytebite_code_contracts::SessionMessageMatch>,
+    jump: Option<crate::remote::SearchHit>,
     chunk: Option<HistoryTextChunk>,
     highlight: Option<std::ops::Range<usize>>,
     locating: bool,
@@ -197,6 +197,22 @@ impl PeerView {
 
     pub fn upload_at_risk(&self, cx: &App) -> bool {
         self.upload_unconfirmed || self.upload_in_progress(cx)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_search_hit(&self) -> Option<(&str, &str)> {
+        let view = &self.session.as_ref()?.control;
+        let chunk = self.chunk.as_ref()?;
+        let matched = chunk.text.get(self.highlight.clone()?)?;
+        (!matched.is_empty()
+            && !self.archived
+            && !self.disconnected
+            && self.remote.readable(&self.peer)
+            && view.summary.archive.is_none()
+            && self.selected.as_ref() == Some(&view.session_id)
+            && chunk.session_id == view.session_id
+            && chunk.epoch == view.epoch)
+            .then_some((&view.session_id, matched))
     }
 
     #[cfg(feature = "driver")]
