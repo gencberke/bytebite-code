@@ -148,7 +148,7 @@ fn reopened_first_message_only_moves_the_later_edit() {
 }
 
 #[test]
-fn a_newer_unconfirmed_edit_cannot_hide_a_committed_receipt() {
+fn paged_checks_reach_older_receipts_without_blocking_new_edits() {
     recover(false, "unrelated draft");
 }
 
@@ -157,7 +157,7 @@ fn a_missing_first_receipt_never_recreates_the_deleted_session() {
     recover(true, EDIT);
 }
 
-async fn pending(client: &Composers, editor: &super::Editor) -> Result<CommandOutcome, String> {
+async fn pending(client: &Composers, editor: &mut super::Editor) -> Result<CommandOutcome, String> {
     let proof = client.check_pending(editor)?.wait(LIMIT).await?;
     match client.finish_check(editor, proof)? {
         super::CheckStatus::Received(receipt) => Ok(receipt),
@@ -232,7 +232,7 @@ fn recover(delete: bool, edit: &str) {
     launch(async {
         let (engine, model, client, results) = open(path, &peer);
         assert!(model.session(session).is_some());
-        let reopened = client.open_editor(None, &model).unwrap();
+        let mut reopened = client.open_editor(None, &model).unwrap();
         assert!(reopened.uncertain);
         assert_eq!(reopened.draft, draft(edit));
         let earlier = client
@@ -251,14 +251,35 @@ fn recover(delete: bool, edit: &str) {
             let deleted = result(&results, "delete").await.unwrap();
             assert!(deleted.receipt().accepted, "{:?}", deleted.receipt());
         }
+        // Simulate crashes after committing distinct corrections but before
+        // dispatch. Two full pages of misses must not strand the first Send.
+        let lookup = async |editor: &mut super::Editor| {
+            if replaced {
+                for _ in 0..2 {
+                    assert!(pending(&client, editor).await.is_err());
+                    assert!(editor.has_earlier_checks());
+                }
+            }
+            let result = pending(&client, editor).await;
+            assert!(!editor.has_earlier_checks());
+            result
+        };
         let check = if replaced {
-            // A later attempt was recorded just before a crash. No receipt
-            // exists for it, but the committed older message is recoverable.
-            client
-                .store
-                .prepare(super::LOCAL, reopened.editor.key(), first(edit))
-                .unwrap();
-            pending(&client, &reopened.editor).await
+            for n in 0..32 {
+                let text = format!("correction-{n:02}");
+                client.edit(&reopened.editor, &draft(&text)).unwrap();
+                let op = Command::StartSession {
+                    command_id: format!("lost-{n}"),
+                    text,
+                    expected_draft_revision: None,
+                };
+                client
+                    .store
+                    .prepare(super::LOCAL, reopened.editor.key(), op)
+                    .unwrap();
+            }
+            client.edit(&reopened.editor, &draft(edit)).unwrap();
+            lookup(&mut reopened.editor).await
         } else {
             let checking = client
                 .check_earlier(&reopened.editor, Mode::Send, None, &token)
@@ -269,7 +290,7 @@ fn recover(delete: bool, edit: &str) {
         };
         if delete {
             assert!(check.is_err(), "absence is not a refusal");
-            assert!(pending(&client, &reopened.editor).await.is_err());
+            assert!(pending(&client, &mut reopened.editor).await.is_err());
             // Ordinary Send on the continuing edit must choose the same
             // pending identity and perform only another receipt lookup.
             let repeated = client
@@ -289,7 +310,7 @@ fn recover(delete: bool, edit: &str) {
         } else {
             // Another consumer may already have asked for the same receipt.
             // Obtain a second real proof while the original is still pending.
-            let duplicate = pending(&client, &reopened.editor).await.unwrap();
+            let duplicate = lookup(&mut reopened.editor).await.unwrap();
             assert_eq!(duplicate.receipt(), &original);
             let delivered = client.received(&reopened.editor, check.unwrap()).unwrap();
             assert_eq!(delivered.receipt, original);

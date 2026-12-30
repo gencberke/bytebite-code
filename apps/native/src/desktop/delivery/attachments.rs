@@ -65,10 +65,8 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let target = self.tabs[&key].editor.clone();
-        let pending = self.composers.check_pending(&target);
         let tab = self.tabs.get_mut(&key).unwrap();
-        let read = match pending {
+        let read = match self.composers.check_pending(&mut tab.editor) {
             Ok(pending) => pending,
             Err(error) => {
                 tab.fault = Some(error);
@@ -76,6 +74,7 @@ impl Desktop {
                 return;
             }
         };
+        let target = tab.editor.clone();
         let token = read.token().to_owned();
         tab.sending = Some(token.clone());
         tab.checking_delivery = true;

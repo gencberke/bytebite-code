@@ -613,7 +613,11 @@ impl Desktop {
                     .child(caption(warning, p).text_color(p.warning))
                     .child(button(
                         format!("check-attachment-delivery-{key}"),
-                        "Check delivery",
+                        if tab.editor.has_earlier_checks() {
+                            "Check earlier deliveries"
+                        } else {
+                            "Check delivery"
+                        },
                         p,
                         cx,
                         move |this, window, cx| this.check_delivery(key, window, cx),

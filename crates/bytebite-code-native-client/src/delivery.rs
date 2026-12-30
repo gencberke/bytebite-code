@@ -41,6 +41,7 @@ pub struct Editor {
     session: Option<String>,
     side: bool,
     loaded: bool,
+    checked_through: Option<String>,
 }
 
 impl Editor {
@@ -49,6 +50,9 @@ impl Editor {
     }
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
+    }
+    pub fn has_earlier_checks(&self) -> bool {
+        self.checked_through.is_some()
     }
     pub fn loaded(&self) -> bool {
         self.loaded
@@ -132,6 +136,7 @@ impl Composers {
             session: session.map(str::to_owned),
             side,
             loaded: true,
+            checked_through: None,
         }
     }
 
@@ -253,13 +258,29 @@ impl Composers {
 
     /// A check is independent of a particular send. A unique token lets
     /// the window ignore late results after a different request starts.
-    pub fn check_pending(&self, editor: &Editor) -> Result<PendingRead, String> {
+    /// Bound work on the shared dispatch lane, not the number of distinct
+    /// drafts a user may send. A lost result never frees a journal entry.
+    pub fn check_pending(&self, editor: &mut Editor) -> Result<PendingRead, String> {
+        const PAGE: usize = 16;
         self.verify(editor)?;
         let commands = self.store.pending_checks(editor.key())?;
+        let start = editor
+            .checked_through
+            .as_deref()
+            .and_then(|last| commands.iter().position(|c| c.id() == last))
+            .map_or(0, |i| i + 1);
+        // A previous check may have settled the last command on a page.
+        // Start at visible file conflicts again when the cursor disappears.
+        let start = if start < commands.len() { start } else { 0 };
+        let more = commands.len() - start > PAGE;
+        let page: Vec<_> = commands.into_iter().skip(start).take(PAGE).collect();
+        let through = more.then(|| page[PAGE - 1].id().to_owned());
+        let result = self.dispatch.check_pending(page)?;
+        editor.checked_through = through;
         Ok(PendingRead {
             editor: editor.clone(),
             token: crate::dispatch::delivery_id(),
-            result: self.dispatch.check_pending(commands)?,
+            result,
         })
     }
 

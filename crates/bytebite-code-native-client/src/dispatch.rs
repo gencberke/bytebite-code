@@ -78,9 +78,8 @@ fn check_pending(commands: Vec<Command>, read: impl Fn(&Command) -> CheckResult)
             _ => {}
         }
     }
-    Err(failure.unwrap_or_else(|| {
-        "Delivery is unconfirmed. Review the session before sending a new message.".into()
-    }))
+    Err(failure
+        .unwrap_or_else(|| "No receipt found in this check. Delivery is still unconfirmed.".into()))
 }
 
 fn has_files(command: &Command) -> bool {

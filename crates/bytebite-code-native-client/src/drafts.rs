@@ -60,10 +60,6 @@ pub struct Settlement {
     pub keep_editor: bool,
 }
 
-// A receipt scan shares the ordinary lane with user actions. Limit the
-// number of read-only lookups one editor can require in a single pass.
-const MAX_PENDING_DELIVERIES: usize = 16;
-
 pub struct DraftStore {
     db: Connection,
 }
@@ -409,11 +405,6 @@ impl DraftStore {
             && proposed.files.is_empty()
         {
             return Err("The draft is empty.".into());
-        }
-        // Keep receipt checks bounded. Never make room by forgetting an
-        // outcome the engine may already have committed.
-        if attempts.len() >= MAX_PENDING_DELIVERIES {
-            return Err("Check earlier deliveries before sending another message.".into());
         }
         attempts.push(Attempt {
             command,
