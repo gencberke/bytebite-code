@@ -858,6 +858,18 @@ export function windowCommandSteps(platform) {
 }
 
 export const journeys = {
+  'workspace-notice': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'resize', width: 800, height: 850 },
+      wait({ width: 800, height: 850, status: 'completed', history: true }),
+      capture,
+      { op: 'hover_workspace_notice' },
+      { op: 'sleep', ms: 1000 },
+      capture
+    ]
+  },
   'mac-focus-login': {
     steps: [
       wait({ online: true, active_window: true, primary_signed_out: true, editor: true }),

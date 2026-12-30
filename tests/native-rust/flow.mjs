@@ -159,6 +159,11 @@ Object.assign(env, {
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
+if (name === 'workspace-notice') {
+  assert.ok(!values.occluded && !values.background, 'Capture a visible workspace tooltip')
+  delete env.BYTEBITE_CODE_WORKSPACE
+  await writeFile(join(control, 'managed-workspace'), '', { flag: 'wx' })
+}
 if (values.occluded || values.background) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
 if (values.background) env.BYTEBITE_CODE_NATIVE_BACKGROUND = '1'
 if (values['first-run'] || journey.firstRun) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
@@ -584,6 +589,12 @@ try {
     assert.deepEqual(saved, { ...sample, grants: [], revocations: [sample.grants[0].clientId] })
   }
   const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
+  if (name === 'workspace-notice') {
+    const [folder, ...extra] = await readdir(path('store/scratch'))
+    assert.ok(folder && extra.length === 0, 'expected one managed workspace')
+    const turn = parseLines(wire).find((e) => e.direction === 'out' && e.message.method === 'turn/start')
+    assert.equal(await realpath(turn.message.params.cwd), await realpath(join(path('store/scratch'), folder)))
+  }
   console.log(
     JSON.stringify({
       result: 'passed',

@@ -212,6 +212,7 @@ enum Step {
     ClickExport,
     ClickRefresh,
     ClickWorkspace,
+    HoverWorkspaceNotice,
     ClickPermissions,
     ClickModel,
     Click {
@@ -323,6 +324,13 @@ impl Plan {
             ("BYTEBITE_CODE_CODEX_TRACE_DIR", "trace"),
         ] {
             let value = env::var_os(key);
+            // This isolated run lets the engine allocate under the validated store.
+            if name == "workspace"
+                && value.is_none()
+                && root.join("control/managed-workspace").is_file()
+            {
+                continue;
+            }
             if name == "trace" && value.is_none() {
                 continue;
             }
@@ -1014,6 +1022,7 @@ impl Plan {
                 | Step::ClickExport
                 | Step::ClickRefresh
                 | Step::ClickWorkspace
+                | Step::HoverWorkspaceNotice
                 | Step::ClickPermissions
                 | Step::ClickModel
                 | Step::Click { .. } => {
@@ -1043,6 +1052,7 @@ impl Plan {
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
                             Step::ClickWorkspace => Control::Workspace,
+                            Step::HoverWorkspaceNotice => Control::WorkspaceNotice,
                             Step::ClickPermissions => Control::Permissions,
                             Step::ClickModel => Control::Model,
                             _ => unreachable!(),
@@ -1124,6 +1134,7 @@ impl Plan {
                             cx,
                         );
                         let button = match step {
+                            Step::HoverWorkspaceNotice => return Ok(()),
                             Step::Sidebar {
                                 control: SidebarControl::Hover | SidebarControl::Status,
                             } => return Ok(()),
@@ -2245,6 +2256,7 @@ pub(super) enum Control {
     ExportCommand,
     HistoryCheck,
     Workspace,
+    WorkspaceNotice,
     Permissions,
     Model,
 }
@@ -2332,6 +2344,16 @@ impl Control {
         };
         match self {
             Self::Sidebar(_) => self.action_id(d, cx).is_some(),
+            Self::WorkspaceNotice => {
+                !d.covered()
+                    && d.popover.is_none()
+                    && tab.archive.is_none()
+                    && tab.control().is_some_and(|c| {
+                        tab.session.as_ref() == Some(&c.session_id)
+                            && c.summary.project_id.is_none()
+                            && !c.summary.workspace.is_empty()
+                    })
+            }
             Self::Workspace | Self::Permissions | Self::Model => {
                 d.popover.is_none() && tab.session.is_none() && !d.covered()
             }

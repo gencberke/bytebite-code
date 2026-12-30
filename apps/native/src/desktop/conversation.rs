@@ -409,12 +409,68 @@ impl Desktop {
         if let Some(edit) = self.edit_stopped(key, cx) {
             foot = foot.child(edit);
         }
-        column()
-            .size_full()
-            .min_h_0()
-            .items_center()
-            .child(area)
-            .child(foot)
+        let mut pane = column().size_full().min_h_0().items_center();
+        // Empty forks and controls-only reads have no first list row.
+        if tab.history.as_ref().is_none_or(|h| h.turns.is_empty())
+            && let Some(notice) = self.workspace_notice(key, transcript(p))
+        {
+            pane = pane.child(
+                column()
+                    .w_full()
+                    .items_center()
+                    .px(px(12.))
+                    .pt(px(32.))
+                    .pb(px(24.))
+                    .flex_shrink_0()
+                    .child(notice),
+            );
+        }
+        pane.child(area).child(foot)
+    }
+
+    fn workspace_notice(&self, key: TabId, p: Palette) -> Option<Div> {
+        let tab = self.tabs.get(&key)?;
+        let control = tab.control()?;
+        let session = &control.summary;
+        if !choices::workspace::managed()
+            || tab.session.as_ref() != Some(&session.id)
+            || control.session_id != session.id
+            || session.project_id.is_some()
+            || session.side_chat_parent_id.is_some()
+        {
+            return None;
+        }
+        let path = SharedString::from(session.workspace.clone());
+        Some(
+            row()
+                .w_full()
+                .max_w(px(COLUMN))
+                .gap(px(6.))
+                .child(mark("folder", 12., faint(p)))
+                .child(
+                    caption(path.clone(), p)
+                        .id(format!("workspace-notice-{key}"))
+                        .map(|label| {
+                            #[cfg(feature = "driver")]
+                            let label = label.relative().child(acceptance::control_target(
+                                key,
+                                acceptance::Control::WorkspaceNotice,
+                            ));
+                            label
+                        })
+                        .role(Role::Label)
+                        .aria_label(path.clone())
+                        .min_w_0()
+                        .truncate()
+                        .line_height(relative(4. / 3.))
+                        .text_color(faint(p))
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(path.clone())
+                                .max_w(px(COLUMN))
+                                .build(w, cx)
+                        }),
+                ),
+        )
     }
 
     fn turn(&self, key: TabId, index: usize, window: &mut Window, cx: &mut Cx) -> AnyElement {
@@ -434,13 +490,6 @@ impl Desktop {
             .gap(px(12.))
             .text_size(px(p.chat_size))
             .line_height(relative(1.6));
-        if index == 0
-            && turn.position == 0
-            && h.before.is_none()
-            && let Some(inherited) = self.inherited_view(key, p, window, cx)
-        {
-            body = body.child(inherited);
-        }
         if index == 0 && h.before.is_some() {
             body = body.child(row().justify_center().child(button(
                 format!("earlier-{key}"),
@@ -453,6 +502,19 @@ impl Desktop {
                 cx,
                 move |this, w, cx| this.older(key, w, cx),
             )));
+        }
+        // Scroll with the loaded window, after its paging control and before lineage.
+        if index == 0
+            && let Some(notice) = self.workspace_notice(key, p)
+        {
+            body = body.child(notice.mb(px(12.)));
+        }
+        if index == 0
+            && turn.position == 0
+            && h.before.is_none()
+            && let Some(inherited) = self.inherited_view(key, p, window, cx)
+        {
+            body = body.child(inherited);
         }
         if turn.origin == bytebite_code_contracts::TurnOrigin::Provider
             && let Some(task_id) = turn.background_task_id.clone()

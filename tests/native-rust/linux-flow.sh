@@ -58,7 +58,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|archive-restore-race|activity-idle|activity-archive|activity-worktree|archive-tray|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|session-menu-keys|session-keys|window-commands)
+  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|archive-restore-race|activity-idle|activity-archive|activity-worktree|archive-tray|archive-undo|attachments|extensions|workspace-notice|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|session-menu-keys|session-keys|window-commands)
     if [[ $journey == initial-provider* ]]; then touch "$root/control/primary-signed-out"; fi
     if [[ $journey == initial-provider-* ]]; then touch "$root/control/hold-second"; fi
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
@@ -169,6 +169,10 @@ done
 echo "Private Xvfb process $server is $(readlink "/proc/$server/exe")"
 export BYTEBITE_CODE_DRIVER_XVFB_PID="$server"
 export BYTEBITE_CODE_DATA_DIR="$root/store" BYTEBITE_CODE_WORKSPACE="$root/workspace"
+if [[ $journey == workspace-notice ]]; then
+  unset BYTEBITE_CODE_WORKSPACE
+  touch "$root/control/managed-workspace"
+fi
 export BYTEBITE_CODE_CODEX_EXECUTABLE="$root/bin/bytebite-code-scripted-codex"
 export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_DIR="$root/control"
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
