@@ -75,7 +75,7 @@ impl Desktop {
             return;
         };
         let generation = tab.generation;
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         tab.paging = true;
         let request = before.clone();
         let read = tokio::task::spawn_blocking(move || match request.turn {

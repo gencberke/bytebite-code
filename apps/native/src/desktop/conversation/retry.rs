@@ -1,11 +1,15 @@
 //! A manual retry owns its command and attachment copies for the life of
 //! this pane. It never submits, settles, or subtracts from the composer.
 use super::*;
-use crate::history::MessageCopy;
-use bytebite_code_contracts::{ProviderUpdateState, RequestStatus, SessionControl};
-use bytebite_code_engine::{Engine, LocalTarget};
+use bytebite_code_contracts::ProviderUpdateState;
+use bytebite_code_native_client::{
+    connection::CommandOutcome,
+    workspace_access::{
+        LocalTarget,
+        retry::{Resolution, Retry as Pending, Target},
+    },
+};
 use gpui_component::WindowExt;
-use sent::Prepared;
 
 #[derive(Default)]
 pub(super) struct State {
@@ -17,117 +21,8 @@ pub(super) struct State {
 impl State {
     pub(super) fn blocks_recall(&self, turn: &str) -> bool {
         self.preparing.is_some()
-            || self.pending.as_ref().is_some_and(|p| p.turn == turn)
+            || self.pending.as_ref().is_some_and(|p| p.turn() == turn)
             || self.accepted.as_deref() == Some(turn)
-    }
-}
-
-#[derive(Clone, PartialEq)]
-struct Target {
-    epoch: String,
-    provider: String,
-    workspace: String,
-    observed: LocalTarget,
-    modes: WorkModes,
-    message: HistoryItem,
-}
-
-impl Target {
-    fn from_control(control: &SessionControl) -> Option<Self> {
-        let turn = control.latest_turn.as_ref()?;
-        let message = sent::original(control)?;
-        let row = &control.summary;
-        let modes = row.next_work_modes.as_ref().or(turn.work_modes.as_ref())?;
-        if turn.status != TurnStatus::Failed
-            || turn.error.is_none()
-            || turn.limit.is_some()
-            || turn.compaction.is_some()
-            || control.runtime_present
-            || turn.text_only_retry == Some(false)
-            || control
-                .pending_requests
-                .iter()
-                .any(|r| r.status == RequestStatus::Pending)
-            || control.restart_continuation.is_some()
-            || control.waiting_for_background_tasks == Some(true)
-        {
-            return None;
-        }
-        let target = Self {
-            epoch: control.epoch.clone(),
-            provider: control.summary.provider_instance.clone(),
-            workspace: control.summary.workspace.clone(),
-            observed: LocalTarget::message(&control.epoch, row, Some(turn))?,
-            modes: modes.clone(),
-            message: message.clone(),
-        };
-        target.matches(&control.summary).then_some(target)
-    }
-
-    fn matches(&self, row: &SessionSummary) -> bool {
-        row.id == self.message.session_id
-            && row.provider_instance == self.provider
-            && row.workspace == self.workspace
-            && self.message.skills.iter().flatten().all(|skill| {
-                skill.workspace == row.workspace && skill.provider_instance == row.provider_instance
-            })
-            && row.latest_turn_status == TurnStatus::Failed
-            && row.limit.is_none()
-            && row.archive.is_none()
-            && row.side_chat_parent_id.is_none()
-            && row.continuation_unavailable_reason.is_none()
-            && row.pending_requests == 0
-            && row.queue.entries.is_empty()
-            && !row.queue.paused
-    }
-
-    fn prepare(&self, engine: Engine, cancelled: &dyn Fn() -> bool) -> Result<Prepared, String> {
-        let prepared = Prepared::copy_message(
-            engine.clone(),
-            &self.epoch,
-            &self.message,
-            MessageCopy::Retry,
-            cancelled,
-        )?;
-        if cancelled() {
-            return Err("Message copy cancelled.".into());
-        }
-        // A new Turn, mode or queue can arrive while attachment copies are made.
-        let current = engine
-            .read_session_control(&self.message.session_id)
-            .map_err(|e| e.message)?;
-        if Self::from_control(&current).as_ref() != Some(self) {
-            return Err("This session changed. Review the latest turn before sending.".into());
-        }
-        Ok(prepared)
-    }
-}
-
-// A lost reply never authorizes a fresh command. Only the same user action
-// in the same pane can submit this exact command again, with its old guard.
-struct Pending {
-    turn: String,
-    observed: LocalTarget,
-    command: Command,
-    copies: Prepared,
-}
-
-impl Pending {
-    fn new(target: Target, mut copies: Prepared) -> Self {
-        let skills = target.message.skills.filter(|skills| !skills.is_empty());
-        let command = delivery::follow_up(
-            id(),
-            copies.session.clone(),
-            std::mem::take(&mut copies.text),
-            copies.files.iter().map(|file| file.id.clone()).collect(),
-            skills,
-        );
-        Self {
-            turn: target.message.turn_id,
-            observed: target.observed,
-            command,
-            copies,
-        }
     }
 }
 
@@ -146,34 +41,24 @@ impl Tab {
     pub(in crate::desktop) fn retry_receipt(
         &mut self,
         token: &str,
-        result: &Result<CommandReceipt, String>,
+        outcome: Option<&CommandOutcome>,
     ) -> bool {
         let retry = &mut self.conversation.retry;
-        let Some(pending) = retry.pending.as_mut().filter(|p| p.command.id() == token) else {
+        let Some(pending) = retry.pending.as_mut().filter(|p| p.token() == token) else {
             return false;
         };
         self.sending = None;
-        let Some(receipt) = result.as_ref().ok().filter(|r| {
-            r.command_id == token
-                && r.session_id
-                    .as_ref()
-                    .is_none_or(|id| id == &pending.copies.session)
-                && (!r.accepted || r.session_id.is_some())
-        }) else {
-            self.fault = Some("Delivery unconfirmed. Try again repeats the same message.".into());
-            return true;
-        };
-        if receipt.accepted {
-            pending.copies.files.clear();
-            retry.accepted = Some(std::mem::take(&mut pending.turn));
-            self.fault = None;
-        } else {
-            self.fault = Some(
-                receipt
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "Your message was not accepted.".into()),
-            );
+        match outcome.map(|result| pending.confirm(result)) {
+            Some(Resolution::Accepted) => {
+                retry.accepted = Some(pending.turn().to_owned());
+                self.fault = None;
+            }
+            Some(Resolution::Refused(error)) => self.fault = Some(error),
+            Some(Resolution::Unconfirmed) | None => {
+                self.fault =
+                    Some("Delivery unconfirmed. Try again checks the earlier delivery.".into());
+                return true;
+            }
         }
         retry.pending = None;
         true
@@ -181,11 +66,24 @@ impl Tab {
 }
 
 impl Desktop {
-    fn dispatch_retry(&mut self, key: TabId, pending: Box<Pending>, repeating: bool, cx: &mut Cx) {
-        let sent = self.send_observed(pending.command.clone(), Some(pending.observed.clone()), cx);
+    fn dispatch_retry(
+        &mut self,
+        key: TabId,
+        mut pending: Box<Pending>,
+        repeating: bool,
+        cx: &mut Cx,
+    ) {
+        let sent = self.online && !self.closing() && pending.submit(&self.dispatch);
+        if !sent {
+            self.notice = Some(if repeating {
+                "The engine is busy or disconnected. Could not check delivery.".into()
+            } else {
+                "The engine is busy or disconnected. Nothing was sent.".into()
+            });
+        }
         let tab = self.tabs.get_mut(&key).unwrap();
         if sent {
-            tab.sending = Some(pending.command.id().to_owned());
+            tab.sending = Some(pending.token().to_owned());
             tab.fault = None;
             tab.list.scroll_to_end();
         }
@@ -308,11 +206,11 @@ impl Desktop {
             .retry
             .pending
             .take();
-        if let Some(pending) = previous.filter(|p| p.turn == target.message.turn_id) {
+        if let Some(pending) = previous.filter(|p| p.turn() == target.message.turn_id) {
             self.dispatch_retry(key, pending, true, cx);
             return;
         }
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let target = Arc::new(target.clone());
         let source = target.clone();
         let job = sent::CopyJob::start(
@@ -350,12 +248,7 @@ impl Desktop {
                     return;
                 }
                 match result {
-                    Ok(prepared) => this.dispatch_retry(
-                        key,
-                        Box::new(Pending::new(Arc::unwrap_or_clone(target), prepared)),
-                        false,
-                        cx,
-                    ),
+                    Ok(prepared) => this.dispatch_retry(key, Box::new(prepared), false, cx),
                     Err(error) => this.tabs.get_mut(&key).unwrap().fault = Some(error),
                 }
             },
@@ -373,6 +266,7 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytebite_code_contracts::SessionControl;
     use serde_json::json;
 
     fn failed() -> SessionControl {

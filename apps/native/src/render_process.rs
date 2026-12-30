@@ -115,16 +115,11 @@ pub(crate) async fn bounded<T>(
     let watch = async move {
         loop {
             tokio::time::sleep(Duration::from_millis(80)).await;
-            let bytes = tokio::task::spawn_blocking(move || {
-                bytebite_code_runtime::process_usage::read_owned(&Default::default(), Some(pid))
-                    .ok()?
-                    .readings
-                    .into_iter()
-                    .find(|p| p.pid == pid)
-                    .map(|p| p.footprint)
+            let over_limit = tokio::task::spawn_blocking(move || {
+                bytebite_code_native_client::platform::renderer_over_limit(pid)
             })
             .await;
-            if matches!(bytes, Ok(Some(n)) if n > 640 * 1024 * 1024) {
+            if matches!(over_limit, Ok(true)) {
                 break;
             }
         }

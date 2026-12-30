@@ -540,7 +540,9 @@ try {
   }
   if (offlineGrant) {
     const saved = JSON.parse(await readFile(path('store/remote-host.json'), 'utf8'))
-    const sample = JSON.parse(await readFile(resolve('apps/native/src/host/disabled-host.json'), 'utf8'))
+    const sample = JSON.parse(
+      await readFile(resolve('crates/bytebite-code-native-client/src/host/disabled-host.json'), 'utf8')
+    )
     assert.deepEqual(saved, { ...sample, grants: [], revocations: [sample.grants[0].clientId] })
   }
   const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)

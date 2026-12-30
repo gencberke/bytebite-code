@@ -2,7 +2,7 @@
 //! filename nor text supplied by the attachment is a local path or an instruction.
 use super::*;
 use base64::Engine as _;
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use image::{AnimationDecoder, Frame, ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
 use tokio::sync::Semaphore;
@@ -63,7 +63,7 @@ impl Sample {
 
     pub fn mount(
         &mut self,
-        engine: Engine,
+        engine: LocalWorkspace,
         request: Request,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -119,7 +119,7 @@ impl Sample {
     }
 }
 
-fn read(engine: Engine, request: Request) -> Option<Content> {
+fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     let tile = !matches!(request, Request::Viewer(_));
     let draft = matches!(request, Request::Draft { .. });
     let compact = matches!(request, Request::Detail(_));

@@ -119,7 +119,7 @@ impl PeerView {
         let remote = self.remote.clone();
         let peer = self.peer.clone();
         search.task = Some(cx.spawn(async move |this, cx| {
-            let reply = owned_read(async move { remote.agent(&peer, call).await }).await;
+            let reply = owned_read(async move { remote.peer_request(&peer, call).await }).await;
             let _ = this.update(cx, |this, cx| {
                 let Some(search) = this.search.as_mut().filter(|s| s.input == input) else {
                     return;

@@ -29,7 +29,7 @@ impl Overview {
                 sequence: next,
                 sessions,
             } = remote
-                .agent(
+                .peer_request(
                     peer,
                     Call::SessionRows {
                         session_ids: ids.clone(),

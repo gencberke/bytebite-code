@@ -326,7 +326,7 @@ impl Desktop {
                     through: self.model.snapshot.sequence,
                 },
             );
-            let engine = self.host.engine.clone();
+            let engine = self.host.workspace.clone();
             let child = session.clone();
             let task =
                 tokio::task::spawn_blocking(move || engine.read_session_control(&child).ok());

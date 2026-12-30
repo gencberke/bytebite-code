@@ -157,12 +157,12 @@ impl Desktop {
             return;
         }
         let connection = self.panel_store.connection;
-        let engine = self.host.engine.clone();
+        let workspace = self.host.workspace.clone();
         let job = tokio::task::spawn_blocking(move || {
             let mut ids = HashSet::new();
             let mut cursor = None;
             for _ in 0..50 {
-                let page = engine
+                let page = workspace
                     .read_archived_sessions(bytebite_code_contracts::ArchivedSessionQuery {
                         cursor,
                         limit: Some(200),
@@ -325,24 +325,14 @@ impl Desktop {
         {
             return;
         }
-        let Some(command) = self.panel_store.start() else {
+        let Some(job) = self.host.local_settings.save_panels(&mut self.panel_store) else {
             return;
         };
-        let token = command.id().to_owned();
-        let pending = token.clone();
-        let engine = self.host.engine.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            let receipt = engine.dispatch(command);
-            if receipt.accepted && receipt.command_id == token {
-                engine.event_sequence().ok()
-            } else {
-                None
-            }
-        });
         cx.spawn(async move |this, cx| {
-            let through = job.await.ok().flatten();
+            let result = job.await;
             let _ = this.update(cx, |this, cx| {
-                if this.panel_store.finish(&pending, through) {
+                let failed = result.failed();
+                if this.panel_store.complete(result) {
                     this.save_panels(cx);
                 }
                 if !this.panel_store.saving()
@@ -350,7 +340,7 @@ impl Desktop {
                 {
                     let _ = tx.try_send(());
                 }
-                if through.is_none() {
+                if failed {
                     this.notice = Some(
                         "Could not save the panel layout. Your open tabs have not changed.".into(),
                     );

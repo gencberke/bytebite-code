@@ -16,8 +16,12 @@ fn effective<'a>(
     next.unwrap_or(latest)
 }
 
-impl SessionView {
-    pub(super) fn next_selection(&self) -> &ModelSelection {
+pub(super) trait NextSelection {
+    fn next_selection(&self) -> &ModelSelection;
+}
+
+impl NextSelection for SessionView {
+    fn next_selection(&self) -> &ModelSelection {
         let summary = &self.control.summary;
         effective(
             summary.next_model_selection.as_ref(),
@@ -216,7 +220,7 @@ impl PeerView {
                     Call::SetModel {
                         session_id: key.session.clone(),
                         revision: revision.clone(),
-                        intent_id: Uuid::new_v4().to_string(),
+                        intent_id: String::new(),
                         selection: review.selection.clone(),
                     },
                     None,

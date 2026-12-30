@@ -90,15 +90,15 @@ impl Desktop {
         }
         if let Some(op) = self.branches.pending(&parent, false) {
             let mut info = column().px(px(12.)).pt(px(8.)).gap(px(8.));
-            if let Command::StartSideChat { text, .. } = &op.command {
-                info = info.child(div().truncate().child(text.clone()));
+            if let Some(text) = op.question() {
+                info = info.child(div().truncate().child(text.to_owned()));
             }
-            if op.sending || op.destination.is_some() {
+            if op.sending() || op.destination().is_some() {
                 info = info.child(caption("Opening side chat…", p));
             } else if let Some(block) = self.configuration.blocked(Some(&parent)) {
                 info = info.child(caption(block, p));
             } else {
-                let token = op.command.id().to_owned();
+                let token = op.token().to_owned();
                 info=info.child(caption("Delivery is unknown. Retry checks the original message and sends it if it was not received.",p)).child(button(
                     format!("retry-side-{key}"),"Retry original message",p,cx,move|s,_,cx|{
                         if s.side_shown(key){s.send_launch(key,&token,cx);}
@@ -210,8 +210,7 @@ impl Desktop {
             .and_then(|d| {
                 if !d.text.trim().is_empty() {
                     Some(d.text.as_str())
-                } else if let Some(drafts::ReviewComment::Reply { quote, .. }) = d.comments.first()
-                {
+                } else if let Some(edits::ReviewComment::Reply { quote, .. }) = d.comments.first() {
                     Some(quote.as_str())
                 } else {
                     None

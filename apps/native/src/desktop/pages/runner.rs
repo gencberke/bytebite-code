@@ -113,7 +113,7 @@ impl Desktop {
             }
             _ => None,
         };
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         cx.spawn_in(window, async move |this, cx| {
             // The native child may enter its own message loop while opening.
             // Reserve and revalidate the attempt on both sides of that call.
@@ -307,7 +307,7 @@ impl Desktop {
                     .get_mut(&key, &stamp)
                     .and_then(|card| card.pending.take())
                 {
-                    this.pages.recovery.responsive(&target, note);
+                    this.pages.recovery.responsive(note);
                     cx.notify();
                 }
             });

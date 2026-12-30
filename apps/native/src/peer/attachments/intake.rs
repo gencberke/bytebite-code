@@ -61,7 +61,7 @@ impl PeerView {
             c.key.starting,
             self.session.as_ref().map(|s| s.revision.as_str()),
         );
-        c.unsaved = self.remote.drafts.edit(&c.key, &c.draft).err();
+        c.unsaved = self.remote.edit_composer(&c.key, &c.draft).err();
         cx.notify();
     }
 

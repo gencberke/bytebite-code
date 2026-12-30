@@ -2,12 +2,17 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { checkRustBoundaries } from '../../scripts/rust-boundaries.mjs'
 
+const presentation = 'bytebite-code-native'
+const client = 'bytebite-code-native-client'
+
 function workspace(extra = []) {
   const names = [
     'bytebite-code-engine',
     'bytebite-code-codex',
     'bytebite-code-claude',
     'bytebite-code-queue',
+    presentation,
+    client,
     'bridge',
     ...extra
   ]
@@ -108,4 +113,62 @@ test('keeps the agent endpoint and the engine apart in both directions', () => {
   assert.ok(violations.includes('bytebite-code-agent-endpoint -> bridge -> bytebite-code-codex'), violations.join('\n'))
   assert.ok(violations.includes('bytebite-code-engine -> bytebite-code-agent-endpoint'), violations.join('\n'))
   assert.ok(violations.includes('bytebite-code-agent-endpoint -> tauri'), violations.join('\n'))
+})
+
+test('presentation can reach native services only through the client, even under aliases', () => {
+  const metadata = workspace(['bytebite-code-remote', 'bytebite-code-contracts', 'bytebite-code-opencode'])
+  dependency(metadata, presentation, client, { rename: 'app' })
+  dependency(metadata, presentation, 'gpui', { path: null })
+  dependency(metadata, presentation, 'bytebite-code-contracts')
+  dependency(metadata, presentation, 'rusqlite', { path: null, rename: 'storage', kind: 'dev' })
+  const services = ['bytebite-code-engine', 'bytebite-code-remote', 'bytebite-code-opencode']
+  for (const name of services) dependency(metadata, client, name)
+  dependency(metadata, client, 'rusqlite', { path: null })
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+
+  for (const name of services) dependency(metadata, presentation, name, { rename: 'alias-' + name })
+  dependency(metadata, presentation, 'rusqlite', { path: null, rename: 'storage', kind: 'build' })
+  assert.deepEqual(
+    checkRustBoundaries(metadata),
+    [...services, 'rusqlite'].map((name) => presentation + ' -> ' + name)
+  )
+})
+
+test('a shared local dependency cannot bypass the native client', () => {
+  const metadata = workspace(['bytebite-code-runtime'])
+  dependency(metadata, presentation, client, { rename: 'app' })
+  dependency(metadata, client, 'bytebite-code-runtime')
+  dependency(metadata, 'bytebite-code-runtime', 'rusqlite', { path: null, rename: 'db' })
+  dependency(metadata, 'bridge', 'bytebite-code-runtime')
+  dependency(metadata, 'bridge', 'bytebite-code-codex')
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+
+  dependency(metadata, presentation, 'bridge', { optional: true, target: 'cfg(windows)', rename: client })
+  assert.deepEqual(checkRustBoundaries(metadata), [
+    'bytebite-code-native -> bridge -> bytebite-code-codex',
+    'bytebite-code-native -> bridge -> bytebite-code-runtime -> rusqlite'
+  ])
+})
+
+test('native client stays windowless across normal, build and target-specific dependency paths', () => {
+  const metadata = workspace()
+  dependency(metadata, client, 'bridge')
+  dependency(metadata, client, 'gpui', { path: null, rename: 'window', kind: 'dev' })
+  dependency(metadata, 'bridge', 'tauri', { path: null, kind: 'dev' })
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+
+  dependency(metadata, client, 'gpui', { path: null, rename: 'window' })
+  dependency(metadata, client, 'tauri', { path: null, rename: 'shell' })
+  dependency(metadata, 'bridge', presentation, { rename: 'screens' })
+  dependency(metadata, 'bridge', 'gpui_platform', { path: null, target: 'cfg(unix)' })
+  dependency(metadata, 'bridge', 'gpui-component', { path: null, optional: true })
+  dependency(metadata, 'bridge', 'tauri-build', { path: null, kind: 'build', rename: 'bundle' })
+  assert.deepEqual(checkRustBoundaries(metadata), [
+    'bytebite-code-native-client -> gpui',
+    'bytebite-code-native-client -> tauri',
+    'bytebite-code-native-client -> bridge -> bytebite-code-native',
+    'bytebite-code-native-client -> bridge -> gpui_platform',
+    'bytebite-code-native-client -> bridge -> gpui-component',
+    'bytebite-code-native-client -> bridge -> tauri-build'
+  ])
 })

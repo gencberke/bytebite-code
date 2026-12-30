@@ -5,7 +5,7 @@ use bytebite_code_contracts::{
     ChildRequestKind, InteractionMode, MessageAttachmentKind, QueuedMessage, SkillSelection,
     SteerStatus,
 };
-use bytebite_code_engine::LocalTarget;
+use bytebite_code_native_client::workspace_access::LocalTarget;
 
 #[derive(Default)]
 pub(super) struct Tray {

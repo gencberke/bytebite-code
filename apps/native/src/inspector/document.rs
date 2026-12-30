@@ -11,7 +11,7 @@ pub(super) use stream::Frame;
 pub(super) fn serve() -> bool {
     stream::serve().is_some()
 }
-use super::{Engine, Page, Row, Style, worker};
+use super::{LocalWorkspace, Page, Row, Style, worker};
 use bytebite_code_contracts::{WorkspaceFileRead, WorkspacePreviewFormat as Format};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -96,7 +96,7 @@ impl Position {
         })
     }
 
-    pub async fn read(mut self, engine: Engine, index: usize) -> Result<Page, String> {
+    pub async fn read(mut self, engine: LocalWorkspace, index: usize) -> Result<Page, String> {
         if index >= self.count {
             return Err(INVALID.into());
         }
@@ -181,7 +181,7 @@ impl Budget {
 }
 
 struct Ranges {
-    engine: Engine,
+    engine: LocalWorkspace,
     source: Arc<Source>,
     budget: Budget,
     runtime: tokio::runtime::Handle,
@@ -191,7 +191,7 @@ struct Ranges {
     reads: usize,
 }
 impl Ranges {
-    fn new(engine: Engine, source: Arc<Source>, budget: Budget) -> Self {
+    fn new(engine: LocalWorkspace, source: Arc<Source>, budget: Budget) -> Self {
         Self {
             engine,
             source,

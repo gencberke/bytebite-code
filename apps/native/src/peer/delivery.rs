@@ -1,7 +1,7 @@
 //! Delivery lookup belongs to a grant, not the session currently displayed.
 //! Neither a check nor a Stop can construct or replay a message.
-use super::actions::{Outcome, check_delivery};
 use super::*;
+use crate::remote::delivery::{Completion, Outcome};
 
 type Delivery = (DraftKey, String, bool);
 
@@ -56,34 +56,9 @@ impl PeerView {
                     let turn_id = turn_id.clone();
                     this.stop_notice = None;
                     this.stopping = Some(cx.spawn(async move |this, cx| {
-                        let result = owned_read(async move {
-                            remote.cursor(&key.peer).await.ok()?;
-                            let current = remote
-                                .control(&key.peer, &key.session, &key.epoch)
-                                .await
-                                .ok()?;
-                            let latest = current.control.latest_turn.as_ref()?;
-                            if current.control.epoch != key.epoch
-                                || current.control.session_id != key.session
-                                || latest.session_id != key.session
-                                || current.control.summary.archive.is_some()
-                                || latest.id != turn_id
-                                || latest.status != TurnStatus::Working
-                            {
-                                return None;
-                            }
-                            remote
-                                .agent(
-                                    &key.peer,
-                                    Call::Stop {
-                                        session_id: key.session,
-                                        turn_id,
-                                    },
-                                )
-                                .await
-                                .ok()
-                        })
-                        .await;
+                        let result =
+                            owned_read(async move { remote.stop_peer_turn(&key, &turn_id).await })
+                                .await;
                         let _ = this.update(cx, |this, cx| {
                             this.stopping = None;
                             this.stop_notice =
@@ -108,7 +83,7 @@ impl PeerView {
         if self.disconnected || !self.peer.permits(Scope::Operate) {
             return;
         }
-        match self.remote.drafts.deliveries(&self.peer, &snapshot.epoch) {
+        match self.remote.deliveries(&self.peer, &snapshot.epoch) {
             Ok(rows) => {
                 self.deliveries = Some(Deliveries {
                     rows,
@@ -128,7 +103,7 @@ impl PeerView {
         {
             return;
         }
-        match self.remote.drafts.set_aside(key, intent) {
+        match self.remote.set_aside(key, intent) {
             Ok(()) => {
                 self.park_composer();
                 self.notice=Some("Previous message saved in Deliveries. Check the host before sending the same request again.".into());
@@ -249,7 +224,7 @@ impl PeerView {
             return;
         };
         if !panel.reading.take().is_some_and(|(old, _)| old == *row) {
-            match self.remote.drafts.held_text(&row.0, &row.1) {
+            match self.remote.held_message(&row.0, &row.1) {
                 Ok(text) => panel.reading = Some((row.clone(), text.into())),
                 Err(error) => self.notice = Some(error.into()),
             }
@@ -276,7 +251,7 @@ impl PeerView {
             let _ = this.update(cx, |this, cx| {
                 if this.sending
                     || !this.held_visible(&row)
-                    || this.remote.drafts.held_text(&row.0, &row.1).is_err()
+                    || this.remote.held_message(&row.0, &row.1).is_err()
                 {
                     return;
                 }
@@ -296,23 +271,17 @@ impl PeerView {
                 .snapshot
                 .as_ref()
                 .is_none_or(|s| s.epoch != row.0.epoch)
-            || !self
-                .remote
-                .drafts
-                .deliveries(&self.peer, &row.0.epoch)
-                .is_ok_and(|rows| rows.contains(&row))
         {
             return;
         }
         let (key, intent, held) = row;
+        let Ok(action) = self.remote.check_delivery(&key, &intent, held) else {
+            return;
+        };
         self.sending = true;
-        let job = tokio::spawn(check_delivery(
-            self.remote.clone(),
-            key.clone(),
-            intent.clone(),
-        ));
+        let job = tokio::spawn(action.run());
         cx.spawn(async move |this, cx| {
-            let result = job.await.unwrap_or(Outcome::Unknown);
+            let result = job.await.ok();
             let _ = this.update(cx, |this, cx| {
                 this.sending = false;
                 if this.disconnected
@@ -339,14 +308,16 @@ impl PeerView {
         key: &DraftKey,
         intent: &str,
         held: bool,
-        result: Outcome,
+        result: Option<Completion>,
     ) -> &'static str {
-        let accepted = match result {
+        let uncertain = "Delivery remains uncertain or the receipt has expired. Check the host before sending the same request again.";
+        let Some(result) = result else {
+            return uncertain;
+        };
+        let accepted = match result.outcome() {
             Outcome::Accepted(_) => true,
             Outcome::Refused => false,
-            _ => {
-                return "Delivery remains uncertain or the receipt has expired. Check the host before sending the same request again.";
-            }
+            _ => return uncertain,
         };
         if held
             && !accepted
@@ -358,13 +329,7 @@ impl PeerView {
         {
             return "Save or finish the newer draft before restoring this message.";
         }
-        let db = &self.remote.drafts;
-        let settled = if held {
-            db.settle_aside(key, intent, accepted)
-        } else {
-            db.settle(key, intent, accepted)
-        };
-        if let Err(error) = settled {
+        if let Err(error) = result.publish() {
             return error;
         }
         if accepted {

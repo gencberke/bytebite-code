@@ -9,7 +9,7 @@ pub use video::{VideoPlayback, VideoPosition};
 
 use crate::theme::Palette;
 use bytebite_code_contracts::ReadWorkspaceFileRequest;
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{
     AnyElement, App, Context, Entity, EventEmitter, RenderImage, Subscription, Task, Window, div,
     prelude::*,
@@ -50,7 +50,7 @@ struct Playback {
 }
 
 pub struct Media {
-    engine: Engine,
+    engine: LocalWorkspace,
     session: Option<String>,
     workspace: String,
     generation: u64,
@@ -72,7 +72,7 @@ pub struct Media {
 }
 
 impl Media {
-    pub fn new(engine: Engine, cx: &mut Context<Self>) -> Self {
+    pub fn new(engine: LocalWorkspace, cx: &mut Context<Self>) -> Self {
         let seek = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.1));
         let volume = cx.new(|_| {
             SliderState::new()

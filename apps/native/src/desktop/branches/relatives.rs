@@ -69,7 +69,7 @@ impl Desktop {
             return;
         };
         self.open_archived(
-            bytebite_code_engine::LocalArchiveEntry {
+            bytebite_code_native_client::workspace_access::LocalArchiveEntry {
                 details: entry,
                 epoch: control.epoch.clone(),
                 observed: control.sequence,

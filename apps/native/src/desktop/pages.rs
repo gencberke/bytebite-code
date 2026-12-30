@@ -4,7 +4,7 @@
 use super::*;
 
 mod file;
-mod recovery;
+use bytebite_code_native_client::page_recovery as recovery;
 mod runner;
 use gpui_component::WindowExt;
 use recovery::{Pending, Recovery};
@@ -52,7 +52,7 @@ struct Card {
 }
 
 impl Page {
-    fn target(&self) -> String {
+    fn target(&self) -> recovery::Target {
         recovery::target(&self.session, &self.workspace, &self.path)
     }
 
@@ -88,9 +88,9 @@ impl Drop for Card {
 }
 
 impl Cards {
-    pub(super) fn open(directory: &std::path::Path) -> Self {
+    pub(super) fn open(recovery: Recovery) -> Self {
         Self {
-            recovery: Recovery::open(directory),
+            recovery,
             entries: HashMap::new(),
             expanded: None,
             #[cfg(feature = "driver")]

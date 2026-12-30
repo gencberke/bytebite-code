@@ -11,24 +11,24 @@ pub(in crate::desktop) enum AttachmentCheck {
 impl AttachmentCheck {
     pub(in crate::desktop) fn for_target(
         uncertain: bool,
-        key: &str,
-        store: &DraftStore,
+        editor: &Editor,
+        composers: &Composers,
     ) -> Option<Self> {
-        (uncertain && store.attachment_to_check(key).is_ok()).then_some(Self::Ready)
+        (uncertain && composers.can_check_files(editor)).then_some(Self::Ready)
     }
 }
 
 impl Tab {
-    pub(in crate::desktop) fn set_uncertain(&mut self, uncertain: bool, store: &DraftStore) {
+    pub(in crate::desktop) fn set_uncertain(&mut self, uncertain: bool, composers: &Composers) {
         self.uncertain = uncertain;
-        self.attachment_check = AttachmentCheck::for_target(uncertain, &self.key(), store);
+        self.attachment_check = AttachmentCheck::for_target(uncertain, &self.editor, composers);
     }
 }
 
 impl Desktop {
     /// An explicit receipt check never dispatches the saved message. Stay on
     /// the ordinary lane so an earlier workspace check cannot race this read.
-    pub(in crate::desktop) fn check_attachment_delivery(
+    pub(in crate::desktop) fn check_delivery(
         &mut self,
         key: TabId,
         window: &mut Window,
@@ -40,9 +40,9 @@ impl Desktop {
             || self.attachment_open()
             || self.popover.is_some()
             || !self.visible_conversation(key)
-            || self.is_side(key)
             || !self.tabs.get(&key).is_some_and(|tab| {
-                tab.attachment_check == Some(AttachmentCheck::Ready)
+                tab.uncertain
+                    && tab.attachment_check != Some(AttachmentCheck::Checking)
                     && tab.sending.is_none()
                     && !tab.intake.busy()
                     && tab.archive.is_none()
@@ -54,15 +54,22 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let target = self.tabs[&key].key();
-        let pending = self.store.attachment_to_check(&target).and_then(|command| {
-            let token = command.id().to_owned();
-            self.dispatch
-                .check_attachment(command)
-                .map(|read| (token, read))
-        });
+        let target = self.tabs[&key].editor.clone();
+        if self.tabs[&key].attachment_check.is_none() {
+            let tab = self.tabs.get_mut(&key).unwrap();
+            match self.composers.check_latest(&target) {
+                Ok(token) => {
+                    tab.sending = Some(token);
+                    tab.fault = None;
+                }
+                Err(error) => tab.fault = Some(error),
+            }
+            cx.notify();
+            return;
+        }
+        let pending = self.composers.check_files(&target);
         let tab = self.tabs.get_mut(&key).unwrap();
-        let (token, read) = match pending {
+        let read = match pending {
             Ok(pending) => pending,
             Err(error) => {
                 tab.fault = Some(error);
@@ -70,6 +77,7 @@ impl Desktop {
                 return;
             }
         };
+        let token = read.token().to_owned();
         tab.sending = Some(token.clone());
         tab.attachment_check = Some(AttachmentCheck::Checking);
         tab.fault = None;
@@ -78,20 +86,22 @@ impl Desktop {
             let checked = read.wait(Duration::from_secs(10)).await;
             let _ = this.update_in(cx, |this, window, cx| {
                 let Some(tab) = this.tabs.get_mut(&key).filter(|tab| {
-                    tab.key() == target && tab.sending.as_deref() == Some(&token)
-                }) else { return };
+                    tab.editor.same_editor(&target) && tab.sending.as_deref() == Some(&token)
+                }) else {
+                    return;
+                };
                 tab.attachment_check = Some(AttachmentCheck::Ready);
-                match checked {
-                    Ok(Some(receipt)) => this.received(&token, Ok(receipt), window, cx),
-                    Ok(None) => {
+                match checked.and_then(|proof| this.composers.files_checked(&target, proof)) {
+                    Ok(edits::AttachmentStatus::Received(receipt)) => {
+                        this.received(&token, Ok(receipt), window, cx)
+                    }
+                    Ok(edits::AttachmentStatus::Unclaimed { remaining }) => {
                         tab.sending = None;
-                        match this.store.release_unclaimed(&target, &token) {
-                            Ok(remaining) => {
-                                tab.set_uncertain(remaining, &this.store);
-                                this.notice = Some("The earlier message was not sent. Review your draft before sending.".into());
-                            }
-                            Err(error) => tab.fault = Some(error),
-                        }
+                        tab.set_uncertain(remaining, &this.composers);
+                        this.notice = Some(
+                            "The earlier message was not sent. Review your draft before sending."
+                                .into(),
+                        );
                     }
                     Err(error) => {
                         tab.sending = None;
@@ -100,6 +110,7 @@ impl Desktop {
                 }
                 cx.notify();
             });
-        }).detach();
+        })
+        .detach();
     }
 }

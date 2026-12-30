@@ -2,7 +2,7 @@
 //! request carries the typed text or repository and nothing about this computer.
 // Adapted from apps/desktop/src-tauri/src/extension_sources.rs at v0.4.1-beta.1.
 use bytebite_code_contracts::{RegistrySearch, RegistryServer, RepositorySkill, SkillRepository};
-use bytebite_code_engine::NewSkillFile;
+use bytebite_code_native_client::workspace_access::NewSkillFile;
 use bytebite_code_provider::extensions::valid_server;
 use serde::Deserialize;
 use std::time::Duration;

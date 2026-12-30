@@ -1,5 +1,5 @@
 mod tasks;
-use super::{Action, Engine, Location, Page, Row, Style};
+use super::{Action, LocalWorkspace, Location, Page, Row, Style};
 use crate::history::History;
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskKind, HistoryItemCollection, HistoryTextValue, HistoryWindow,
@@ -20,7 +20,7 @@ fn detail_link(label: String, style: Style, note: String, target: Detail) -> Row
         .action(Action::Open(Location::Detail(target)))
 }
 
-pub(super) fn load(engine: &Engine, id: &str) -> Result<Page, String> {
+pub(super) fn load(engine: &LocalWorkspace, id: &str) -> Result<Page, String> {
     let control = engine.read_session_control(id).map_err(|e| e.message)?;
     let summary = control.summary;
     let mut page = Page::new(summary.title);
@@ -187,7 +187,7 @@ fn lines(page: &mut Page, text: &str) {
     }
 }
 
-fn body(page: &mut Page, engine: &Engine, epoch: &str, id: &str, value: &HistoryTextValue) {
+fn body(page: &mut Page, engine: &LocalWorkspace, epoch: &str, id: &str, value: &HistoryTextValue) {
     if value.complete {
         lines(page, &value.preview)
     } else if let Ok(full) = History::expand(engine, epoch, id, value) {
@@ -198,7 +198,7 @@ fn body(page: &mut Page, engine: &Engine, epoch: &str, id: &str, value: &History
     }
 }
 
-pub(super) fn detail(engine: &Engine, id: &str, target: Detail) -> Result<Page, String> {
+pub(super) fn detail(engine: &LocalWorkspace, id: &str, target: Detail) -> Result<Page, String> {
     let mut page = Page {
         code: true,
         ..Default::default()

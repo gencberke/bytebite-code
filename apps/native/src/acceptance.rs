@@ -517,8 +517,9 @@ impl Plan {
                             && profile.canonicalize()? == profile,
                         "expected the private offline sample"
                     );
-                    let mut expected: Value =
-                        serde_json::from_slice(include_bytes!("host/disabled-host.json"))?;
+                    let mut expected: Value = serde_json::from_slice(include_bytes!(
+                        "../../../crates/bytebite-code-native-client/src/host/disabled-host.json"
+                    ))?;
                     expected["revocations"] = json!([expected["grants"][0]["clientId"]]);
                     expected["grants"] = json!([]);
                     let bytes = fs::read(profile)?;
@@ -681,42 +682,13 @@ impl Plan {
                     ensure!(held.is_some(), "could not hold dispatch");
                 }
                 Step::RearchiveSession => {
-                    use bytebite_code_contracts::{ArchivedSessionQuery, Command};
-
                     ensure!(held.is_some(), "hold Restore before the competing writes");
-                    let engine =
-                        cx.update(|_, cx| desktop.read_with(cx, |d, _| d.host.engine.clone()))??;
-                    // Another writer uses this same isolated store, bypassing only
-                    // the desktop queue. Both transitions go through engine admission.
-                    tokio::task::spawn_blocking(move || -> Result<()> {
-                        let page = engine
-                            .read_archived_sessions(ArchivedSessionQuery {
-                                cursor: None,
-                                limit: Some(2),
-                            })
-                            .map_err(anyhow::Error::msg)?;
-                        let [entry] = page.sessions.as_slice() else {
-                            anyhow::bail!("expected one archived session");
-                        };
-                        for command in [
-                            Command::RestoreSession {
-                                command_id: super::id(),
-                                session_id: entry.session_id.clone(),
-                            },
-                            Command::ArchiveSession {
-                                command_id: super::id(),
-                                session_id: entry.session_id.clone(),
-                            },
-                        ] {
-                            let receipt = engine.dispatch(command);
-                            ensure!(
-                                receipt.accepted
-                                    && receipt.session_id.as_ref() == Some(&entry.session_id),
-                                "competing archive transition failed: {:?}",
-                                receipt.error
-                            );
-                        }
-                        Ok(())
+                    let workspace =
+                        cx.update(|_, cx| desktop.read_with(cx, |d, _| d.host.workspace.clone()))??;
+                    tokio::task::spawn_blocking(move || {
+                        workspace
+                            .rearchive_only_session()
+                            .map_err(anyhow::Error::msg)
                     })
                     .await??;
                 }
@@ -936,13 +908,13 @@ impl Plan {
                                 return Ok(false);
                             }
                             let (stored, pending) = d
-                                .store
-                                .composer(super::LOCAL, &tab.key())
+                                .composers
+                                .saved_edit(&tab.editor)
                                 .map_err(anyhow::Error::msg)?;
                             ensure!(stored == expected, "saved draft changed");
                             if *pending_first {
                                 ensure!(*new_session && pending, "missing pending first send");
-                                let commands = d.store.pending(super::LOCAL, &tab.key()).map_err(anyhow::Error::msg)?;
+                                let commands = d.composers.pending_messages(&tab.editor).map_err(anyhow::Error::msg)?;
                                 let [bytebite_code_contracts::Command::StartSession { command_id, .. }] =
                                     commands.as_slice() else {
                                         anyhow::bail!("expected exactly one pending first send")

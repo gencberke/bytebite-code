@@ -81,7 +81,7 @@ impl Desktop {
         self.edit_in_place(key);
         let item = source.clone();
         let epoch = self.model.snapshot.epoch.clone();
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         if item.text.complete && item.attachments.as_ref().is_none_or(Vec::is_empty) {
             self.install_recall(
                 key,
@@ -174,16 +174,21 @@ impl Desktop {
         let tab = self.tabs.get_mut(&key).unwrap();
         let draft = Draft {
             text: std::mem::take(&mut copies.text),
-            attachment_ids: copies.files.iter().map(|f| f.id.clone()).collect(),
+            attachment_ids: copies
+                .files
+                .metadata()
+                .iter()
+                .map(|f| f.id.clone())
+                .collect(),
             ..Default::default()
         };
         // Transfer every handle together, only after the draft is durable.
-        if let Err(error) = self.store.save(LOCAL, &tab.key(), &draft) {
+        if let Err(error) = self.composers.edit(&tab.editor, &draft) {
             self.notice = Some(format!("Draft could not be saved. {error}"));
             return;
         }
         tab.file_names
-            .extend(copies.files.drain(..).map(|f| (f.id, f.name)));
+            .extend(copies.files.adopt().into_iter().map(|f| (f.id, f.name)));
         tab.saving = Default::default();
         tab.draft = draft;
         let visible = navigation::editor_text(&tab.draft.text);

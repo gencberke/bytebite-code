@@ -5,12 +5,13 @@ mod credentials;
 
 use anyhow::{Context, Result, bail, ensure};
 use bytebite_code_contracts::{
-    ItemKind, RemoteClientAction, RemoteClientResult, RemoteHostAction as Action, RemoteHostMode,
-    RemoteHostStatus, RemotePairRequest, RemoteScope as Scope, Session, TurnStatus,
+    RemoteClientAction, RemoteClientResult, RemoteHostAction as Action, RemoteHostMode,
+    RemoteHostStatus, RemotePairRequest, RemoteScope as Scope,
 };
 use bytebite_code_native::{host::Host, remote::Remote};
+use bytebite_code_native_client::remote_access::Request as Access;
 use serde::Deserialize;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{io::IsTerminal, sync::Arc, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
@@ -77,23 +78,6 @@ async fn wait_status(
     bail!("Remote status did not converge")
 }
 
-fn receipt(session: &Session, text: &str) -> Result<Value> {
-    let mut messages = session
-        .items
-        .iter()
-        .filter(|i| i.kind == ItemKind::UserMessage && i.text == text);
-    let item = messages.next().context("missing message in host history")?;
-    ensure!(messages.next().is_none(), "duplicate message");
-    ensure!(
-        session
-            .turns
-            .iter()
-            .any(|t| t.id == item.turn_id && t.status == TurnStatus::Completed),
-        "incomplete turn"
-    );
-    Ok(json!({"session":session.id,"turn":item.turn_id}))
-}
-
 fn allowed(label: &str, scopes: &[Scope]) -> bool {
     let expected = match label {
         "Reader" => &[Scope::Read][..],
@@ -112,13 +96,7 @@ fn allowed(label: &str, scopes: &[Scope]) -> bool {
 }
 
 async fn serve(host: &Host, remote: &Remote) -> Result<()> {
-    let snapshot = host.engine.snapshot();
-    let [seed] = snapshot.sessions.as_slice() else {
-        bail!("expected one seed session")
-    };
-    let prompt = "Read fixture.txt and summarize this project.";
-    receipt(seed, prompt)?;
-    ensure!(seed.project_id.is_some() && seed.workspace.ends_with("remote-workbench"));
+    let seed = host.workspace.remote_seed().map_err(anyhow::Error::msg)?;
     let mut pending: Option<RemotePairRequest> = None;
     let mut input = BufReader::new(tokio::io::stdin());
     let mut output = tokio::io::stdout();
@@ -140,25 +118,28 @@ async fn serve(host: &Host, remote: &Remote) -> Result<()> {
             } => {
                 ensure!(port > 0 && username.starts_with("native-") && password.len() == 48);
                 let label = "Native host";
-                let enrolled = remote
-                    .client(RemoteClientAction::Enable {
-                        origin: format!("http://127.0.0.1:{port}"),
-                        label: label.into(),
-                        username,
-                        password,
-                        register: true,
-                    })
-                    .await;
+                let enrolled = Access::Outgoing(RemoteClientAction::Enable {
+                    origin: format!("http://127.0.0.1:{port}"),
+                    label: label.into(),
+                    username,
+                    password,
+                    register: true,
+                })
+                .submit(remote.clone())
+                .await;
                 ensure!(
-                    matches!(enrolled, Ok(RemoteClientResult::Enabled { .. })),
+                    matches!(enrolled, Ok(Ok(RemoteClientResult::Enabled { .. }))),
                     "loopback registration failed"
                 );
                 ensure!(
-                    remote.host(Action::Allow).await.is_ok(),
+                    matches!(
+                        Access::Incoming(Action::Allow).submit(remote.clone()).await,
+                        Ok(Ok(RemoteClientResult::Ok))
+                    ),
                     "loopback hosting failed"
                 );
                 wait_status(remote, |s| matches!(s.mode, RemoteHostMode::Online)).await?;
-                json!({"label":label,"session":seed.id,"title":seed.title,"prompt":prompt})
+                json!({"label":label,"session":seed.id(),"title":seed.title(),"prompt":seed.prompt()})
             }
             Request::Pending { label } => {
                 ensure!(pending.is_none());
@@ -191,7 +172,15 @@ async fn serve(host: &Host, remote: &Remote) -> Result<()> {
                     scopes,
                     session_controls: Some(false),
                 };
-                ensure!(remote.host(action).await.is_ok(), "pairing failed");
+                ensure!(
+                    matches!(
+                        Access::Decision(pair.clone(), action)
+                            .submit(remote.clone())
+                            .await,
+                        Ok(Ok(RemoteClientResult::Ok))
+                    ),
+                    "pairing failed"
+                );
                 let status = wait_status(remote, |s| {
                     s.grants.iter().any(|g| g.request_id == pair.request_id)
                 })
@@ -215,12 +204,14 @@ async fn serve(host: &Host, remote: &Remote) -> Result<()> {
                 let grant = grants.next().context("missing device")?;
                 ensure!(grants.next().is_none());
                 ensure!(
-                    remote
-                        .host(Action::Revoke {
+                    matches!(
+                        Access::Incoming(Action::Revoke {
                             client_id: grant.client_id.clone()
                         })
-                        .await
-                        .is_ok(),
+                        .submit(remote.clone())
+                        .await,
+                        Ok(Ok(RemoteClientResult::Ok))
+                    ),
                     "revoke failed"
                 );
                 wait_status(remote, |s| {
@@ -232,14 +223,8 @@ async fn serve(host: &Host, remote: &Remote) -> Result<()> {
             Request::ExpectPrompt { text } => {
                 let mut result = None;
                 for _ in 0..100 {
-                    let data = host.engine.snapshot();
-                    let session = data
-                        .sessions
-                        .iter()
-                        .find(|s| s.id == seed.id)
-                        .context("missing seed session")?;
-                    if let Ok(value) = receipt(session, &text) {
-                        result = Some(value);
+                    if let Some(turn) = seed.follow_up(&text).map_err(anyhow::Error::msg)? {
+                        result = Some(json!({"session":seed.id(),"turn":turn}));
                         break;
                     }
                     tokio::time::sleep(Duration::from_millis(200)).await;
@@ -247,21 +232,12 @@ async fn serve(host: &Host, remote: &Remote) -> Result<()> {
                 result.context("missing completed follow-up")?
             }
             Request::ExpectNewSession { session: id, text } => {
-                let data = host.engine.snapshot();
-                ensure!(id != seed.id && data.sessions.len() == 2);
-                let session = data
-                    .sessions
-                    .iter()
-                    .find(|s| s.id == id)
-                    .context("missing session")?;
-                ensure!(
-                    session.project_id == seed.project_id && session.workspace == seed.workspace
-                );
-                receipt(session, &text)?
+                let turn = seed.new_session(&id, &text).map_err(anyhow::Error::msg)?;
+                json!({"session":id,"turn":turn})
             }
             Request::Activity => {
                 let status = wait_status(remote, |s| s.activity.is_empty()).await?;
-                ensure!(status.grants.is_empty() && !host.remote.has_live_work());
+                ensure!(status.grants.is_empty() && !host.remote_has_live_work());
                 json!({"activity":status.activity})
             }
             Request::Close => {

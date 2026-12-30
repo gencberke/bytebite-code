@@ -6,18 +6,14 @@ mod desktop;
 mod icons;
 #[cfg(target_os = "macos")]
 mod mac_quit;
-// Reuse the platform editor launcher, which has no dependency on Tauri.
-#[path = "../../desktop/src-tauri/src/editor.rs"]
-mod editor;
 mod preview;
 #[cfg(not(feature = "driver"))]
 mod startup;
 use bytebite_code_native::{
-    activity, awake, checkout, clipboard, commands, connection, drafts, extensions, history, host,
+    activity, awake, checkout, clipboard, commands, connection, extensions, history, host,
     inspector, links, media, message, peer, preferences, remote, scene, search, theme, usage,
 };
 
-use connection::Connection;
 use desktop::Desktop;
 use gpui::{
     App, AppContext, KeyBinding, Menu, MenuItem, TitlebarOptions, WindowOptions, actions, point,
@@ -198,10 +194,10 @@ fn main() -> anyhow::Result<()> {
     let _guard = runtime.enter();
     let opening = runtime
         .block_on(tokio::task::spawn_blocking(|| {
-            let Some((host, store)) = Host::open_or_activate()? else {
+            let Some((host, messages)) = Host::open_or_activate()? else {
                 return Ok(None);
             };
-            let stream = match Connection::start(host.engine.clone()) {
+            let stream = match host.connect() {
                 Ok(stream) => stream,
                 Err(error) => {
                     tokio::runtime::Handle::current().block_on(host.shutdown());
@@ -209,12 +205,12 @@ fn main() -> anyhow::Result<()> {
                 }
             };
             let remote = remote::Remote::new(&host);
-            let layout = desktop::WindowLayout::load(&host.directory);
-            Ok::<_, String>(Some((Arc::new(host), store, remote, stream, layout)))
+            let layout = desktop::WindowLayout::load(&host.device_preferences());
+            Ok::<_, String>(Some((Arc::new(host), messages, remote, stream, layout)))
         }))
         .map_err(anyhow::Error::from)
         .and_then(|result| result.map_err(anyhow::Error::msg));
-    let (host, store, remote, stream, layout) = match opening {
+    let (host, messages, remote, stream, layout) = match opening {
         Ok(Some(ready)) => ready,
         Ok(None) => return Ok(()),
         Err(error) => {
@@ -300,7 +296,7 @@ fn main() -> anyhow::Result<()> {
         };
         let opening = cx.open_window(window_options, move |window, cx| {
             let desktop =
-                cx.new(|cx| Desktop::new(app_host, store, remote, stream, layout, window, cx));
+                cx.new(|cx| Desktop::new(app_host, messages, remote, stream, layout, window, cx));
             desktop_slot.replace(Some((desktop.downgrade(), window.window_handle())));
             #[cfg(target_os = "macos")]
             mac_quit::watch(&desktop, window, cx);

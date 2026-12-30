@@ -8,7 +8,7 @@ pub(super) struct Overview {
     pub deletions: u64,
 }
 
-async fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool), String> {
+async fn agents(engine: LocalWorkspace, id: String, all: bool) -> Result<(String, bool), String> {
     // Own pagination in the panel task. Closing it can leave at most the
     // current page on the blocking pool, never a scan of the remaining pages.
     let page = |window| {
@@ -67,16 +67,19 @@ async fn agents(engine: Engine, id: String, all: bool) -> Result<(String, bool),
 }
 
 impl Inspector {
-    pub async fn agent_summary(engine: Engine, session: String) -> Result<(String, bool), String> {
+    pub async fn agent_summary(
+        engine: LocalWorkspace,
+        session: String,
+    ) -> Result<(String, bool), String> {
         agents(engine, session, true).await
     }
 
     pub async fn workspace_summary(
-        engine: Engine,
+        engine: LocalWorkspace,
         id: String,
         workspace: String,
     ) -> Result<String, String> {
-        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         let page = changes::load(engine, id, workspace, deadline, changes::Read::Summary).await?;
         Ok(if page.subtitle.is_empty() {
             page.title
@@ -120,7 +123,7 @@ impl Inspector {
         let id = session.id.clone();
         let workspace = session.workspace.clone();
         let engine = self.engine.clone();
-        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         self.tabs.overview = Default::default();
         self.run(
             window,

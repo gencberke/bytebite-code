@@ -90,8 +90,8 @@ impl Desktop {
             .collect();
         QuitRisks {
             stop_work: raced
-                || self.host.engine.has_live_work()
-                || self.host.remote.has_live_work()
+                || self.host.workspace.has_live_work()
+                || self.host.remote_has_live_work()
                 || self
                     .tabs
                     .values()
@@ -100,7 +100,7 @@ impl Desktop {
             access: self
                 .preferences
                 .read(cx)
-                .access_quit_risk(self.host.remote.has_unsaved_access().unwrap_or(true)),
+                .access_quit_risk(self.host.remote_access_at_risk()),
             upload: self
                 .peer
                 .as_ref()

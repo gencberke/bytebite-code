@@ -1,5 +1,6 @@
 use super::{
-    Action, Engine, Instant, Location, Page, ReviewComment, Row, Style, WorkspaceFileChange, worker,
+    Action, Instant, LocalWorkspace, Location, Page, ReviewComment, Row, Style,
+    WorkspaceFileChange, worker,
 };
 use bytebite_code_contracts::{
     WorkspaceChangeKind as Kind, WorkspaceChangeLayer as Layer, WorkspaceChangesData,
@@ -38,7 +39,7 @@ pub(super) enum Read {
 }
 
 pub(super) async fn load(
-    engine: Engine,
+    engine: LocalWorkspace,
     id: String,
     workspace: String,
     deadline: Instant,
@@ -73,7 +74,7 @@ pub(super) async fn load(
     });
     tokio::time::timeout_at(deadline.into(), read)
         .await
-        .map_err(|_| Engine::WORKSPACE_CHANGES_TIMED_OUT.to_owned())?
+        .map_err(|_| LocalWorkspace::WORKSPACE_CHANGES_TIMED_OUT.to_owned())?
 }
 
 fn layer(layer: &Layer) -> &'static str {

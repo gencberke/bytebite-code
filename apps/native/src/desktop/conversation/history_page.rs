@@ -2,7 +2,7 @@
 //! never install expanded text or answer collections into Session control.
 use super::*;
 use bytebite_code_contracts::{HistoryPage, HistoryReadError, HistoryTextRef, HistoryWindow};
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 
 #[derive(Clone, Debug)]
 pub(super) enum Revision {
@@ -203,7 +203,9 @@ impl Scope {
         id: &str,
         window: &mut Window,
         cx: &mut Cx,
-        load: impl FnOnce(&Engine, &Scope, &dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+        load: impl FnOnce(&LocalWorkspace, &Scope, &dyn Fn() -> bool) -> Result<T, String>
+        + Send
+        + 'static,
         finish: impl FnOnce(&mut Desktop, T) -> U + 'static,
     ) -> Result<(Arc<U>, Option<Div>), Div> {
         let p = transcript(desktop.palette);
@@ -267,7 +269,7 @@ impl Scope {
             let weak = state.downgrade();
             let lease = Arc::downgrade(&state.read(cx).lease);
             let scope = self.clone();
-            let engine = desktop.host.engine.clone();
+            let engine = desktop.host.workspace.clone();
             let job = cx.spawn_in(window, async move |this, cx| {
                 let Ok(permit) = work::READS.acquire().await else {
                     return;
@@ -563,7 +565,7 @@ impl Scope {
         window: &mut Window,
         cx: &mut Cx,
         read: impl FnOnce(
-            &Engine,
+            &LocalWorkspace,
             &str,
             &str,
             HistoryWindow,

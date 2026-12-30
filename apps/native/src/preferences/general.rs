@@ -15,13 +15,13 @@ use super::{
     *,
 };
 use bytebite_code_contracts::{CommandReceipt, LocalErrorLogSnapshot};
-use bytebite_code_engine::{Engine, ErrorLog};
+use bytebite_code_native_client::{host::Diagnostics, workspace_access::LocalWorkspace};
 
 pub(super) struct GeneralState {
-    engine: Engine,
+    engine: LocalWorkspace,
     usage: usage::Usage,
     imported_channel: Option<crate::app_updates::Channel>,
-    errors: Option<ErrorLog>,
+    diagnostics: Diagnostics,
     generation: u64,
     log: Log,
     log_opener: FocusHandle,
@@ -52,10 +52,10 @@ enum Change {
 impl GeneralState {
     pub(super) fn new(host: &crate::host::Host, cx: &App) -> Self {
         Self {
-            engine: host.engine.clone(),
+            engine: host.workspace.clone(),
             usage: Default::default(),
             imported_channel: host.imported_channel,
-            errors: host.errors.clone(),
+            diagnostics: host.diagnostics.clone(),
             generation: 0,
             log: Log::Closed,
             log_opener: cx.focus_handle().tab_stop(true),
@@ -93,10 +93,6 @@ impl GeneralState {
             .iter()
             .any(|(_, action)| matches!(action,Change::Setting(name, _) if name == key))
     }
-}
-
-fn read_errors(errors: Option<&ErrorLog>) -> Result<LocalErrorLogSnapshot, String> {
-    errors.ok_or("The local error log is unavailable.")?.read()
 }
 
 impl Preferences {
@@ -273,8 +269,8 @@ impl Preferences {
         state.log_scroll.set_offset(point(px(0.), px(0.)));
         state.log_reader.focus(window, cx);
         let generation = state.generation;
-        let errors = state.errors.clone();
-        let read = tokio::task::spawn_blocking(move || read_errors(errors.as_ref()));
+        let diagnostics = state.diagnostics.clone();
+        let read = tokio::task::spawn_blocking(move || diagnostics.read());
         cx.spawn(async move |this, cx| {
             let result = read
                 .await
@@ -438,24 +434,5 @@ impl Preferences {
                 ),
             ),
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[::core::prelude::v1::test]
-    fn diagnostic_reader_is_bound_to_the_supplied_profile_and_has_no_fallback() {
-        let one = tempfile::tempdir().unwrap();
-        let two = tempfile::tempdir().unwrap();
-        let first = ErrorLog::start(one.path()).unwrap();
-        let second = ErrorLog::start(two.path()).unwrap();
-        first.record(bytebite_code_engine::LocalError::HostOperation);
-        let snapshot = read_errors(Some(&first)).unwrap();
-        assert!(snapshot.content.contains("[host.operation]"));
-        assert!(std::path::Path::new(&snapshot.path).starts_with(one.path()));
-        assert!(read_errors(Some(&second)).unwrap().content.is_empty());
-        assert!(read_errors(None).is_err());
     }
 }

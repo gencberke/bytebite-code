@@ -1,0 +1,383 @@
+//! Workspace selection and configuration must preserve order. Interrupt and
+//! human responses cannot wait behind a filesystem read in another session.
+use crate::connection::{self, CommandOutcome};
+use async_channel::{Receiver, Sender, bounded};
+use bytebite_code_contracts::{Command, MessageScope};
+use bytebite_code_engine::{Engine, LocalTarget};
+use std::future::Future;
+
+// A generic command must never consume a new journal entry's idempotency key.
+// Older entries keep their exact ids and can only be looked up as saved.
+const DELIVERY_PREFIX: &str = "desktop-delivery-";
+
+pub(crate) fn delivery_id() -> String {
+    format!("{DELIVERY_PREFIX}{}", uuid::Uuid::new_v4())
+}
+
+/// Actions in the Usage, Updates and Resources popovers can wait for
+/// ordinary queue capacity. Only the composer may admit a message.
+pub enum StatusAction {
+    RefreshUsage,
+    RefreshUpdates,
+    Update(Option<String>),
+    Dismiss(String),
+    OpenSession(String),
+}
+
+pub type ResultMessage = (String, Result<CommandOutcome, String>);
+
+type CheckResult = Result<Option<CommandOutcome>, String>;
+
+pub struct DeliveryCheck(tokio::sync::oneshot::Receiver<CheckResult>);
+
+impl DeliveryCheck {
+    pub async fn wait(self, limit: std::time::Duration) -> CheckResult {
+        match tokio::time::timeout(limit, self.0).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(_)) => Err("Could not check delivery. Check again.".into()),
+            Err(_) => Err("The check timed out. Delivery is still unconfirmed.".into()),
+        }
+    }
+}
+
+// A driver can own exactly one real accepted result. The worker stays free
+// to process later messages. Dropping this value simulates lost delivery.
+#[cfg(feature = "driver")]
+pub struct HeldFirstReceipt {
+    token: String,
+    outcome: CommandOutcome,
+    results: Sender<ResultMessage>,
+}
+
+#[cfg(feature = "driver")]
+impl HeldFirstReceipt {
+    pub fn receipt(&self) -> &bytebite_code_contracts::CommandReceipt {
+        &self.outcome.receipt
+    }
+
+    pub fn release(self) -> bool {
+        self.results
+            .try_send((self.token, Ok(self.outcome)))
+            .is_ok()
+    }
+}
+
+enum Submission {
+    #[cfg(feature = "driver")]
+    HoldFirstReceipt(tokio::sync::oneshot::Sender<HeldFirstReceipt>),
+    #[cfg(feature = "driver")]
+    Hold(tokio::sync::oneshot::Receiver<()>),
+    Deliver(Command, Option<LocalTarget>),
+    CheckAttachment(Command, tokio::sync::oneshot::Sender<CheckResult>),
+}
+
+#[derive(Clone)]
+pub struct Dispatch {
+    ordinary: Sender<Submission>,
+    control: Sender<Submission>,
+}
+
+impl Dispatch {
+    pub(crate) fn start(engine: Engine) -> (Self, Receiver<ResultMessage>) {
+        let reader = engine.clone();
+        Self::with(
+            move |command, target| connection::dispatch(engine.clone(), command, target),
+            move |command| {
+                reader
+                    .check_attachment_delivery(command)?
+                    .map(|receipt| {
+                        CommandOutcome::resolve(
+                            &reader,
+                            receipt,
+                            0,
+                            command.message_scope() == Some(MessageScope::New),
+                            CommandOutcome::origin(command),
+                        )
+                    })
+                    .transpose()
+            },
+        )
+    }
+
+    fn with<F, T, R>(dispatch: F, read: R) -> (Self, Receiver<ResultMessage>)
+    where
+        F: Fn(Command, Option<LocalTarget>) -> T + Clone + Send + 'static,
+        R: Fn(&Command) -> CheckResult + Clone + Send + 'static,
+        T: Future<Output = Result<CommandOutcome, String>> + Send + 'static,
+    {
+        let (receipts, results) = bounded(64);
+        let lane = || {
+            let (sender, inbox) = bounded::<Submission>(32);
+            let results = receipts.clone();
+            let dispatch = dispatch.clone();
+            let read = read.clone();
+            tokio::spawn(async move {
+                #[cfg(feature = "driver")]
+                let mut first_receipt = None;
+                while let Ok(submission) = inbox.recv().await {
+                    match submission {
+                        #[cfg(feature = "driver")]
+                        Submission::HoldFirstReceipt(reply) => first_receipt = Some(reply),
+                        #[cfg(feature = "driver")]
+                        Submission::Hold(release) => {
+                            let _ =
+                                tokio::time::timeout(std::time::Duration::from_secs(30), release)
+                                    .await;
+                        }
+                        Submission::Deliver(command, target) => {
+                            let token = command.id().to_owned();
+                            #[cfg(feature = "driver")]
+                            let first = matches!(&command, Command::StartSession { .. });
+                            let result = dispatch(command, target).await;
+                            #[cfg(feature = "driver")]
+                            let result = match result {
+                                Ok(outcome)
+                                    if first
+                                        && outcome.receipt.accepted
+                                        && outcome.receipt.command_id == token =>
+                                {
+                                    if let Some(reply) = first_receipt.take() {
+                                        let _ = reply.send(HeldFirstReceipt {
+                                            token,
+                                            outcome,
+                                            results: results.clone(),
+                                        });
+                                        continue;
+                                    }
+                                    Ok(outcome)
+                                }
+                                other => other,
+                            };
+                            if results.send((token, result)).await.is_err() {
+                                break;
+                            }
+                        }
+                        Submission::CheckAttachment(command, reply) => {
+                            if reply.is_closed() {
+                                continue;
+                            }
+                            let check = read.clone();
+                            if let Ok(result) =
+                                tokio::task::spawn_blocking(move || check(&command)).await
+                            {
+                                let _ = reply.send(result);
+                            }
+                        }
+                    }
+                }
+            });
+            sender
+        };
+        (
+            Self {
+                ordinary: lane(),
+                control: lane(),
+            },
+            results,
+        )
+    }
+
+    fn lane(&self, command: &Command) -> &Sender<Submission> {
+        match command {
+            Command::Interrupt { .. }
+            | Command::StopBackgroundTask { .. }
+            | Command::StopAllBackgroundTasks { .. }
+            | Command::AnswerRequest { .. }
+            | Command::AnswerQuestion { .. }
+            | Command::CancelProviderInstall { .. }
+            | Command::CancelProviderSignIn { .. } => &self.control,
+            _ => &self.ordinary,
+        }
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn hold_first_receipt(&self) -> Option<tokio::sync::oneshot::Receiver<HeldFirstReceipt>> {
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        self.ordinary
+            .try_send(Submission::HoldFirstReceipt(reply))
+            .ok()?;
+        Some(wait)
+    }
+
+    /// Delay a real action without synthesizing its receipt. Dropping the
+    /// sender also releases the lane when the acceptance run fails.
+    #[cfg(feature = "driver")]
+    pub fn hold_lane(&self, control: bool) -> Option<tokio::sync::oneshot::Sender<()>> {
+        let (release, wait) = tokio::sync::oneshot::channel();
+        let lane = if control {
+            &self.control
+        } else {
+            &self.ordinary
+        };
+        lane.try_send(Submission::Hold(wait)).ok()?;
+        Some(release)
+    }
+
+    /// Fill a held lane with already-released barriers. They exercise real
+    /// backpressure without issuing commands or manufacturing receipts.
+    #[cfg(feature = "driver")]
+    pub fn fill_ordinary(&self) -> bool {
+        for _ in 0..self.ordinary.capacity().unwrap_or_default() {
+            if self.hold_lane(false).is_none() {
+                break;
+            }
+        }
+        self.ordinary.is_full()
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn ordinary_full(&self) -> bool {
+        self.ordinary.is_full()
+    }
+
+    pub fn send(&self, command: Command) -> bool {
+        self.submit(command, None)
+    }
+
+    pub fn submit(&self, command: Command, target: Option<LocalTarget>) -> bool {
+        if command.id().starts_with(DELIVERY_PREFIX)
+            || command.message_scope().is_some()
+            || matches!(
+                command,
+                Command::CreateFork { .. } | Command::StartSideChat { .. }
+            )
+        {
+            return false;
+        }
+        self.enqueue(command, target)
+    }
+
+    pub(crate) fn submit_message(&self, command: Command, target: Option<LocalTarget>) -> bool {
+        command.message_scope().is_some() && self.enqueue(command, target)
+    }
+
+    pub(crate) fn check_message(&self, command: Command) -> bool {
+        self.submit_message(command, Some(LocalTarget::receipt_only()))
+    }
+
+    pub(crate) fn submit_branch(&self, command: Command) -> bool {
+        matches!(
+            command,
+            Command::CreateFork { .. } | Command::StartSideChat { .. }
+        ) && self.enqueue(command, None)
+    }
+
+    fn enqueue(&self, command: Command, target: Option<LocalTarget>) -> bool {
+        self.lane(&command)
+            .try_send(Submission::Deliver(command, target))
+            .is_ok()
+    }
+
+    /// The engine can release its lock while inspecting a workspace. Waiting
+    /// in the same lane proves that prior deliveries finished admission.
+    pub(crate) fn check_attachment(&self, command: Command) -> Result<DeliveryCheck, String> {
+        let (reply, receive) = tokio::sync::oneshot::channel();
+        self.ordinary
+            .try_send(Submission::CheckAttachment(command, reply))
+            .map_err(|_| "The engine is busy. Check delivery again.".to_owned())?;
+        Ok(DeliveryCheck(receive))
+    }
+
+    pub async fn status_action(&self, action: StatusAction) {
+        let command_id = uuid::Uuid::new_v4().to_string();
+        let command = match action {
+            StatusAction::RefreshUsage => Command::RefreshUsageLimits {
+                command_id,
+                provider_instance: None,
+            },
+            StatusAction::RefreshUpdates => Command::RefreshProviderUpdates { command_id },
+            StatusAction::Update(provider_instance) => Command::UpdateProviders {
+                command_id,
+                provider_instance,
+            },
+            StatusAction::Dismiss(provider_instance) => Command::DismissProviderUpdate {
+                command_id,
+                provider_instance,
+            },
+            StatusAction::OpenSession(session) => Command::SelectSession {
+                command_id,
+                session_id: Some(session),
+            },
+        };
+        let _ = self
+            .lane(&command)
+            .send(Submission::Deliver(command, None))
+            .await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+    #[tokio::test]
+    async fn a_blocked_folder_read_does_not_delay_another_sessions_stop() {
+        let (gate, release) = bounded(1);
+        let (began, started) = bounded(1);
+        let (reads, mut checked) = tokio::sync::mpsc::unbounded_channel();
+        let (dispatch, replies) = Dispatch::with(
+            move |command, target| {
+                let release = release.clone();
+                let began = began.clone();
+                async move {
+                    if matches!(command, Command::Interrupt { .. }) {
+                        assert_eq!(target, Some(LocalTarget::stop("engine")));
+                    }
+                    if matches!(command, Command::AddProject { .. }) {
+                        began.send(()).await.unwrap();
+                        release.recv().await.unwrap();
+                    }
+                    Err("test dispatch complete".into())
+                }
+            },
+            move |command| {
+                reads.send(command.id().to_owned()).unwrap();
+                Ok(None)
+            },
+        );
+        assert!(dispatch.send(Command::AddProject {
+            command_id: "folder".into(),
+            folder: "/blocked".into()
+        }));
+        started.recv().await.unwrap();
+        let request = |id: &str| {
+            dispatch
+                .check_attachment(Command::SubmitAttachedMessage {
+                    command_id: id.into(),
+                    target: bytebite_code_contracts::AttachedMessageTarget::Draft {
+                        expected_draft_revision: None,
+                    },
+                    text: "earlier".into(),
+                    attachment_ids: vec!["file".into()],
+                    skills: None,
+                })
+                .unwrap()
+        };
+        assert!(
+            request("expired")
+                .wait(Duration::from_millis(10))
+                .await
+                .is_err()
+        );
+        let check = request("earlier");
+        assert!(dispatch.submit(
+            Command::Interrupt {
+                command_id: "stop".into(),
+                session_id: "b".into(),
+                turn_id: "active".into()
+            },
+            Some(LocalTarget::stop("engine"))
+        ));
+        let (first, _) = tokio::time::timeout(Duration::from_secs(1), replies.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(first, "stop");
+        assert!(checked.try_recv().is_err());
+        gate.send(()).await.unwrap();
+        assert_eq!(replies.recv().await.unwrap().0, "folder");
+        assert!(check.wait(Duration::from_secs(2)).await.unwrap().is_none());
+        assert_eq!(checked.try_recv().unwrap(), "earlier");
+        assert!(replies.is_empty());
+    }
+}

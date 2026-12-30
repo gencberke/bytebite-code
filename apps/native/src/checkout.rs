@@ -8,9 +8,9 @@ mod workspace;
 use crate::theme::Palette;
 use bytebite_code_contracts::{
     BranchList, BranchSwitchOutcome as Outcome, BranchTarget, Command, SwitchBranchRequest,
-    WorkspaceChoice, WorktreeList,
+    WorkspaceChoice,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{prelude::*, *};
 use gpui_component::{
     Sizable,
@@ -32,7 +32,7 @@ pub enum CheckoutEvent {
 impl EventEmitter<CheckoutEvent> for Checkout {}
 
 pub struct Checkout {
-    engine: Engine,
+    engine: LocalWorkspace,
     target: BranchTarget,
     revision: Option<String>,
     palette: Palette,
@@ -55,7 +55,7 @@ pub struct Checkout {
 
 impl Checkout {
     pub fn new(
-        engine: Engine,
+        engine: LocalWorkspace,
         target: BranchTarget,
         revision: Option<String>,
         palette: Palette,

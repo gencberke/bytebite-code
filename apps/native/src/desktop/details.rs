@@ -205,7 +205,7 @@ impl Desktop {
         };
         let session = summary.id.clone();
         let workspace = summary.workspace.clone();
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let id = session.clone();
         let panel = Uuid::new_v4();
         let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
@@ -229,7 +229,7 @@ impl Desktop {
             None
         } else {
             let read = Inspector::workspace_summary(
-                self.host.engine.clone(),
+                self.host.workspace.clone(),
                 session.clone(),
                 workspace.clone(),
             );
@@ -289,7 +289,7 @@ impl Desktop {
         state.agents_changed = false;
         let id = state.session.clone();
         let panel = state.panel;
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         state.agent_read = Some(cx.spawn(async move |this, cx| {
             let (label, active) = Inspector::agent_summary(engine, id)
                 .await
@@ -316,7 +316,7 @@ impl Desktop {
         let id = state.session.clone();
         let panel = state.panel;
         let offset = state.files.next;
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let job = tokio::task::spawn_blocking(move || engine.session_attachments(&id, offset));
         if let Some(state) = &mut self.details {
             state.files.busy = true;

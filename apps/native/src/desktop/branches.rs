@@ -3,7 +3,10 @@
 use super::choices::configuration::Configuration;
 use super::*;
 use bytebite_code_contracts::SessionWorktreeState;
-use pending::{Journal, Launch, STORAGE};
+use bytebite_code_native_client::{
+    branches::{Branches, Destination, Intent, Launch, STORAGE},
+    connection::CommandOutcome,
+};
 
 mod binding;
 mod close;
@@ -11,7 +14,6 @@ mod control;
 pub(super) use control::matches_control;
 mod fork;
 mod inherited;
-mod pending;
 mod relatives;
 mod side;
 
@@ -20,25 +22,23 @@ pub(super) struct State {
     inherited: HashMap<TabId, inherited::Reading>,
     lookup: Option<(String, String)>,
     deleted_forks: HashSet<(String, String)>,
-    journal: Option<Journal>,
-    launches: Vec<Launch>,
+    client: Option<Branches>,
+    origins: HashMap<String, fork::Origin>,
+    verifying: HashSet<String>,
     cards: side::Cards,
     closing: HashMap<String, close::Closing>,
 }
 
 impl State {
-    pub(super) fn open(dir: &std::path::Path) -> Self {
-        let (journal, launches) = match Journal::open(dir) {
-            Ok((journal, launches)) => (Some(journal), launches),
-            Err(_) => (None, vec![]),
-        };
+    pub(super) fn open(client: Result<Branches, String>) -> Self {
         Self {
-            journal,
+            client: client.ok(),
+            origins: HashMap::new(),
+            verifying: HashSet::new(),
             lookup: None,
             deleted_forks: HashSet::new(),
             waits: HashMap::new(),
             inherited: HashMap::new(),
-            launches,
             cards: Default::default(),
             closing: HashMap::new(),
         }
@@ -47,42 +47,32 @@ impl State {
     pub(super) fn navigated(&mut self) {
         self.lookup = None;
         self.deleted_forks.clear();
-        for op in &mut self.launches {
-            op.origin = None;
-        }
+        self.origins.clear();
+    }
+
+    fn launches(&self) -> &[Launch] {
+        self.client.as_ref().map_or(&[], Branches::pending)
     }
 
     fn pending(&self, parent: &str, fork: bool) -> Option<&Launch> {
-        self.launches
+        self.launches()
             .iter()
             .find(|op| op.fork() == fork && op.source() == parent)
     }
 
-    // A queued or failed permission change must not send a branch with
-    // older access. Check before reserving and again on every explicit retry.
-    fn reserve(&self, command: Command, configuration: &Configuration) -> Result<Launch, String> {
-        authorize(&command, configuration)?;
-        self.journal()?.reserve(command)
+    fn client(&self) -> Result<&Branches, String> {
+        self.client.as_ref().ok_or_else(|| STORAGE.into())
     }
 
-    fn journal(&self) -> Result<&Journal, String> {
-        self.journal.as_ref().ok_or_else(|| STORAGE.into())
+    fn client_mut(&mut self) -> Result<&mut Branches, String> {
+        self.client.as_mut().ok_or_else(|| STORAGE.into())
     }
 }
 
-fn authorize<'a>(
-    command: &'a Command,
-    configuration: &Configuration,
-) -> Result<&'a Command, &'static str> {
-    let parent = match command {
-        Command::StartSideChat { session_id, .. } | Command::CreateFork { session_id, .. } => {
-            session_id
-        }
-        _ => return Err("Unknown operation."),
-    };
+fn authorize(parent: &str, configuration: &Configuration) -> Result<(), &'static str> {
     match configuration.blocked(Some(parent)) {
         Some(reason) => Err(reason),
-        None => Ok(command),
+        None => Ok(()),
     }
 }
 
@@ -171,69 +161,72 @@ impl Desktop {
         }
         self.launch(
             key,
-            Command::CreateFork {
-                command_id: id(),
-                session_id: source.into(),
-                turn_id: Some(point.into()),
+            source,
+            Intent::Fork {
+                turn_id: point.into(),
             },
             cx,
         );
     }
 
-    fn launch(&mut self, key: TabId, command: Command, cx: &mut Cx) {
-        if !self.online || self.closing() || self.active != key || self.covered() {
-            return;
-        }
-        match self.branches.reserve(command, &self.configuration) {
-            Ok(op) => {
-                let token = op.command.id().to_owned();
-                self.branches.launches.push(op);
-                self.dispatch_launch(key, &token, true, cx);
-            }
-            Err(error) => {
-                self.notice = Some(error);
-                cx.notify();
-            }
-        }
+    fn launch(&mut self, key: TabId, parent: &str, intent: Intent, cx: &mut Cx) {
+        self.dispatch_launch(key, parent, Some(intent), cx);
     }
 
     fn send_launch(&mut self, key: TabId, token: &str, cx: &mut Cx) {
-        self.dispatch_launch(key, token, false, cx);
+        self.dispatch_launch(key, token, None, cx);
     }
 
-    fn dispatch_launch(&mut self, key: TabId, token: &str, fresh: bool, cx: &mut Cx) {
-        let Some(index) = self
-            .branches
-            .launches
-            .iter()
-            .position(|op| op.command.id() == token)
-        else {
+    fn dispatch_launch(&mut self, key: TabId, id: &str, fresh: Option<Intent>, cx: &mut Cx) {
+        if self.active != key || self.covered() || self.closing() || !self.online {
             return;
+        }
+        let parent = if fresh.is_some() {
+            id
+        } else {
+            let Some(op) = self.branches.launches().iter().find(|op| op.token() == id) else {
+                return;
+            };
+            if op.sending() || op.destination().is_some() {
+                return;
+            }
+            op.source()
         };
-        let op = &self.branches.launches[index];
-        if self.active != key
-            || self.covered()
-            || op.sending
-            || op.destination.is_some()
-            || self.model.session(op.source()).is_none_or(|s| !ready(s))
-            // Only a newly verified menu fork can originate from another tab.
-            || (!(fresh && op.fork()) && self.summary(key).is_none_or(|s| s.id != op.source()))
+        // Only a newly verified menu fork can originate from another tab.
+        if self.model.session(parent).is_none_or(|s| !ready(s))
+            || (!matches!(&fresh, Some(Intent::Fork { .. }))
+                && self.summary(key).is_none_or(|s| s.id != parent))
         {
             return;
         }
-        let command = match authorize(&op.command, &self.configuration) {
-            Ok(command) => command.clone(),
-            Err(message) => {
-                self.notice = Some(message.into());
-                cx.notify();
-                return;
-            }
-        };
+        if let Err(reason) = authorize(parent, &self.configuration) {
+            self.notice = Some(reason.into());
+            cx.notify();
+            return;
+        }
+        if self.tabs.values().any(|tab| {
+            tab.archive
+                .as_ref()
+                .is_some_and(|row| row.details.session_id == parent)
+        }) {
+            self.notice = Some("This session is archived. Restore it first.".into());
+            cx.notify();
+            return;
+        }
         let origin = self.branch_origin();
-        let sending = self.send(command, cx);
-        let op = &mut self.branches.launches[index];
-        op.sending = sending;
-        op.origin = if sending { origin } else { None };
+        let result = self.branches.client_mut().and_then(|client| match fresh {
+            Some(intent) => client.start(id.into(), intent),
+            None => client.retry(id).map(|()| id.to_owned()),
+        });
+        match result {
+            Ok(token) => {
+                self.branches.origins.remove(&token);
+                if let Some(origin) = origin {
+                    self.branches.origins.insert(token, origin);
+                }
+            }
+            Err(error) => self.notice = Some(error),
+        }
         cx.notify();
     }
 
@@ -241,61 +234,51 @@ impl Desktop {
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
+        outcome: Option<&CommandOutcome>,
         window: &mut Window,
         cx: &mut Cx,
     ) -> bool {
         if self.close_receipt(token, result, window, cx) {
             return true;
         }
-        let Some(index) = self
+        let Some(op) = self
             .branches
-            .launches
+            .launches()
             .iter()
-            .position(|op| op.command.id() == token)
+            .find(|op| op.token() == token)
         else {
             return false;
         };
-        if !self.branches.launches[index].sending {
+        if !op.sending() {
             return true;
         }
-        self.branches.launches[index].sending = false;
-        let op = self.branches.launches[index].clone();
-        let settled = (|| -> Result<(), String> {
-            let receipt = result
-                .as_ref()
-                .map_err(|_| "Delivery is unknown. Retry the original operation to check it.")?;
-            if receipt.command_id != token {
-                return Err("Unexpected receipt. Retry the original operation.".into());
-            }
-            if !receipt.accepted {
-                // A retry after reopening may have no in-memory editor yet.
-                // Keep the refused question editable, but retire its durable copy.
-                if !op.fork()
-                    && !self.branches.cards.has_draft(op.source())
-                    && !self.new_side_editor(op.source(), window, cx)
-                {
-                    return Err(STORAGE.into());
+        let side = (!op.fork()).then(|| op.source().to_owned());
+        // A retry after reopening may have no in-memory editor yet.
+        // Restore the question before the client retires a verified refusal.
+        let missing_editor = outcome.is_some_and(|o| {
+            let receipt = o.receipt();
+            receipt.command_id == token && !receipt.accepted
+        }) && side.as_deref().is_some_and(|parent| {
+            !self.branches.cards.has_draft(parent) && !self.new_side_editor(parent, window, cx)
+        });
+        let result = self
+            .branches
+            .client_mut()
+            .and_then(|client| client.received(token, if missing_editor { None } else { outcome }));
+        match result {
+            Ok(()) => {
+                if let Some(parent) = side {
+                    self.branches.cards.accepted(&parent);
                 }
-                self.branches.journal()?.reject(&op)?;
-                self.branches.launches.remove(index);
-                return Err(receipt
-                    .error
-                    .clone()
-                    .unwrap_or_else(|| "The operation was declined.".into()));
             }
-            let dest = receipt
-                .session_id
-                .as_deref()
-                .ok_or("Missing session in receipt. Retry the original operation.")?;
-            self.branches.journal()?.accept(&op, dest)?;
-            if !op.fork() {
-                self.branches.cards.accepted(op.source());
+            Err(error) => {
+                self.branches.origins.remove(token);
+                self.notice = Some(if missing_editor {
+                    STORAGE.into()
+                } else {
+                    error
+                });
             }
-            self.branches.launches[index].destination = Some(dest.into());
-            Ok(())
-        })();
-        if let Err(error) = settled {
-            self.notice = Some(error);
         }
         self.sync_branches(window, cx);
         cx.notify();
@@ -309,11 +292,11 @@ impl Desktop {
         // interrupt and requests available while the original Send is checked.
         let waiting = self
             .branches
-            .launches
+            .launches()
             .iter()
             .filter(|op| {
                 !op.fork()
-                    && op.destination.is_none()
+                    && op.destination().is_none()
                     && self.side_row(op.source(), false).is_some()
             })
             .map(|op| op.source().to_owned())
@@ -321,9 +304,9 @@ impl Desktop {
         for parent in waiting {
             self.mount_sent_side(&parent, window, cx);
         }
-        for index in (0..self.branches.launches.len()).rev() {
-            let op = &self.branches.launches[index];
-            let Some(dest) = op.destination.as_ref() else {
+        for index in (0..self.branches.launches().len()).rev() {
+            let op = &self.branches.launches()[index];
+            let Some(dest) = op.destination() else {
                 continue;
             };
             let Some(row) = self.model.session(dest) else {
@@ -333,31 +316,100 @@ impl Desktop {
                 self.notice = Some("The created session does not match its source.".into());
                 continue;
             }
-            let open = op.origin.as_ref().is_some_and(|o| o.current(self))
-                && !self.covered()
-                && !self.closing()
-                && self.popover.is_none()
-                && row.side_chat_expires_at_ms.is_none()
-                && self
-                    .model
-                    .session(op.source())
-                    .is_some_and(|s| ready(s) && (!op.fork() || relatives::child_of(s, row)));
-            if let Err(error) = self
-                .branches
-                .journal()
-                .and_then(|db| db.finish(op.command.id()))
-            {
-                self.notice = Some(error);
+            let token = op.token().to_owned();
+            if self.branches.verifying.contains(&token) {
                 continue;
             }
-            let op = self.branches.launches.remove(index);
-            if !op.fork() {
-                self.mount_sent_side(op.source(), window, cx);
-            } else if open {
-                self.open(op.destination, true, window, cx);
-            } else {
-                self.session_started(cx);
+            let job = match self
+                .branches
+                .client()
+                .and_then(|client| client.verify_destination(&token))
+            {
+                Ok(job) => job,
+                Err(error) => {
+                    self.notice = Some(error);
+                    continue;
+                }
+            };
+            self.branches.verifying.insert(token.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                let result = job.await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    this.branches.verifying.remove(&token);
+                    match result {
+                        Ok(Ok(checked)) if checked.epoch() == this.model.snapshot.epoch => {
+                            this.open_verified_branch(&token, checked, window, cx);
+                        }
+                        // A later model update can retry verification. Never spin
+                        // if the connection still reports an older epoch.
+                        Ok(Ok(_)) => {
+                            this.notice = Some("Could not verify the created session.".into())
+                        }
+                        Ok(Err(error)) => this.notice = Some(error),
+                        Err(_) => {
+                            this.notice = Some("Could not verify the created session.".into())
+                        }
+                    }
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+    }
+
+    fn open_verified_branch(
+        &mut self,
+        token: &str,
+        checked: Destination,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(op) = self
+            .branches
+            .launches()
+            .iter()
+            .find(|op| op.token() == token)
+        else {
+            return;
+        };
+        let Some(row) = op.destination().and_then(|dest| self.model.session(dest)) else {
+            return;
+        };
+        if !op.matches(row) {
+            self.notice = Some("The created session does not match its source.".into());
+            return;
+        }
+        let open = self
+            .branches
+            .origins
+            .get(token)
+            .is_some_and(|o| o.current(self))
+            && !self.covered()
+            && !self.closing()
+            && self.popover.is_none()
+            && row.side_chat_expires_at_ms.is_none()
+            && self
+                .model
+                .session(op.source())
+                .is_some_and(|s| ready(s) && (!op.fork() || relatives::child_of(s, row)));
+        let op = match self
+            .branches
+            .client_mut()
+            .and_then(|client| client.reconcile(checked))
+        {
+            Ok(op) => op,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
             }
+        };
+        self.branches.origins.remove(token);
+        if !op.fork() {
+            self.mount_sent_side(op.source(), window, cx);
+        } else if open {
+            self.open(op.destination().map(str::to_owned), true, window, cx);
+        } else {
+            self.session_started(cx);
         }
     }
 
@@ -400,10 +452,10 @@ impl Desktop {
             ));
         }
         if let Some(op) = self.branches.pending(&source.id, true) {
-            if op.sending || op.destination.is_some() {
+            if op.sending() || op.destination().is_some() {
                 buttons = buttons.child(caption("Opening fork…", p));
             } else {
-                let token = op.command.id().to_owned();
+                let token = op.token().to_owned();
                 buttons = buttons.child(button(
                     format!("retry-fork-{key}"),
                     "Retry fork",
@@ -498,25 +550,12 @@ impl Desktop {
 
 #[cfg(test)]
 mod permission_tests {
-    use super::{Command, Configuration, State, authorize};
+    use super::{Command, Configuration, authorize};
 
     #[test]
-    fn branch_reservations_and_retries_wait_for_parent_permissions() {
-        let dir = tempfile::tempdir().unwrap();
-        let state = State::open(dir.path());
-        state.journal().unwrap().save("parent", "my draft").unwrap();
+    fn pending_and_failed_permission_changes_block_only_their_parent() {
         let mut config = Configuration::default();
-        let start = Command::StartSideChat {
-            command_id: "start".into(),
-            session_id: "parent".into(),
-            text: "pending".into(),
-        };
-        let fork = |parent: &str| Command::CreateFork {
-            command_id: "fork".into(),
-            session_id: parent.into(),
-            turn_id: None,
-        };
-        assert!(authorize(&start, &config).is_ok());
+        assert!(authorize("parent", &config).is_ok());
         config
             .begin(&Command::ConfigureWorkModes {
                 command_id: "change".into(),
@@ -530,21 +569,11 @@ mod permission_tests {
             })
             .unwrap();
         let blocked = |config: &Configuration| {
-            assert!(state.reserve(start.clone(), config).is_err());
-            assert!(state.reserve(fork("parent"), config).is_err());
-            assert!(authorize(&start, config).is_err());
-            assert!(authorize(&fork("parent"), config).is_err());
-            assert!(authorize(&fork("other"), config).is_ok());
+            assert!(authorize("parent", config).is_err());
+            assert!(authorize("other", config).is_ok());
         };
         blocked(&config);
         config.rejected("change");
         blocked(&config);
-        drop(state);
-        let reopened = State::open(dir.path());
-        assert!(reopened.launches.is_empty());
-        assert_eq!(
-            reopened.journal().unwrap().draft("parent").unwrap(),
-            "my draft"
-        );
     }
 }

@@ -262,7 +262,7 @@ impl Desktop {
         }
         tab.control_reading = true;
         let generation = tab.generation;
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let read = tokio::task::spawn_blocking(move || engine.read_session_activity(&session));
         cx.spawn_in(window, async move |this, cx| {
             let result = read.await;

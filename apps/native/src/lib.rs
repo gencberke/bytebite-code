@@ -1,27 +1,22 @@
 //! In-process desktop state and native presentation shared by the application
 //! and the isolated acceptance driver. The engine remains authoritative.
+pub use bytebite_code_native_client::{
+    answers, app_updates, connection, delivery, dispatch, history, host, remote, workspace_access,
+};
 use reqwest::Url;
 
 pub mod activity;
-pub mod app_updates;
 #[path = "../../desktop/src-tauri/src/external_link.rs"]
 mod browser;
-pub mod connection;
-pub mod drafts;
-pub mod history;
-pub mod host;
 pub mod message;
-pub mod remote;
 pub mod render_process;
 pub mod scene;
 pub mod theme;
 
-pub mod answers;
 pub mod awake;
 pub mod checkout;
 pub mod clipboard;
 pub mod commands;
-pub mod dispatch;
 pub mod extensions;
 pub mod external;
 pub mod inspector;

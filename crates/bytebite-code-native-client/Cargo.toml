@@ -1,0 +1,59 @@
+[package]
+name = "bytebite-code-native-client"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+driver = ["acceptance", "bytebite-code-engine/diagnostics"]
+acceptance = [
+    "bytebite-code-codex/acceptance",
+    "bytebite-code-engine/acceptance",
+    "bytebite-code-remote/acceptance",
+]
+test-support = []
+
+[dependencies]
+base64 = "0.22"
+async-channel = "2"
+async-trait.workspace = true
+dirs = "6"
+chrono = "0.4"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "json"] }
+rusqlite = { version = "=0.41.1", features = ["bundled"] }
+semver = "1"
+minisign-verify = "0.3.2"
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+uuid = { workspace = true, features = ["serde"] }
+tempfile = "3"
+sha2 = "0.10"
+bytebite-code-agent-endpoint = { path = "../bytebite-code-agent-endpoint" }
+bytebite-code-antigravity = { path = "../bytebite-code-antigravity" }
+bytebite-code-claude = { path = "../bytebite-code-claude" }
+bytebite-code-codex = { path = "../bytebite-code-codex" }
+bytebite-code-contracts = { path = "../bytebite-code-contracts" }
+bytebite-code-engine = { path = "../bytebite-code-engine" }
+bytebite-code-opencode = { path = "../bytebite-code-opencode" }
+bytebite-code-provider = { path = "../bytebite-code-provider" }
+bytebite-code-remote = { path = "../bytebite-code-remote" }
+bytebite-code-runtime = { path = "../bytebite-code-runtime" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Threading", "Win32_System_SystemInformation", "Win32_Security", "Win32_System_RemoteDesktop"] }
+
+[target.'cfg(target_os = "windows")'.dev-dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell", "Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gio = "0.18"
+glib = "0.18"
+
+[dev-dependencies]
+bytebite-code-provider-test-support = { path = "../bytebite-code-provider-test-support" }

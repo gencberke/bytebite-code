@@ -26,7 +26,7 @@ impl Desktop {
             .drafts
             .iter()
             .filter(|(parent, _)| self.branches.pending(parent, false).is_none())
-            .map(|(parent, editor)| (drafts::draft_key(parent), &editor.draft));
+            .map(|(parent, editor)| (format!("opening/{parent}"), &editor.draft));
         let followups = self
             .tabs
             .iter()
@@ -36,7 +36,12 @@ impl Desktop {
                     && !tab.uncertain
                     && self.is_side(**key)
             })
-            .map(|(_, tab)| (tab.key(), &tab.draft));
+            .map(|(_, tab)| {
+                (
+                    format!("session/{}", tab.session.as_deref().unwrap()),
+                    &tab.draft,
+                )
+            });
         initial
             .chain(followups)
             .filter(|(_, draft)| *draft != &Draft::default())
@@ -179,8 +184,8 @@ impl Desktop {
         for (index, comment) in tab.draft.comments.iter().enumerate() {
             let expected = comment.clone();
             let label = match comment {
-                drafts::ReviewComment::Reply { quote, .. } => quote,
-                drafts::ReviewComment::Diff { label, .. } => label,
+                edits::ReviewComment::Reply { quote, .. } => quote,
+                edits::ReviewComment::Diff { label, .. } => label,
             };
             body = body.child(
                 row()
@@ -510,8 +515,8 @@ impl Desktop {
         {
             cards.shown.remove(parent);
         }
-        if let Some(db) = &self.branches.journal
-            && db.save(session, "").is_err()
+        if let Some(client) = &self.branches.client
+            && client.discard_initial_question(session).is_err()
         {
             self.notice = Some(STORAGE.into());
         }
@@ -671,7 +676,7 @@ fn can_follow_up(
         && draft
             .comments
             .iter()
-            .all(|c| matches!(c, drafts::ReviewComment::Reply { .. }))
+            .all(|c| matches!(c, edits::ReviewComment::Reply { .. }))
 }
 
 #[cfg(test)]

@@ -164,7 +164,7 @@ impl Source {
         })
     }
 
-    fn archived(&self, engine: &Engine) -> Result<Relative, Failure> {
+    fn archived(&self, engine: &LocalWorkspace) -> Result<Relative, Failure> {
         let lineage = self.anchor();
         let control = engine.read_session_activity(&lineage.source_id)?;
         if control.session_id != lineage.source_id
@@ -195,7 +195,7 @@ impl Source {
             }
     }
 
-    fn read_turn(&self, engine: &Engine, position: u32) -> Result<TurnOverview, Failure> {
+    fn read_turn(&self, engine: &LocalWorkspace, position: u32) -> Result<TurnOverview, Failure> {
         let lineage = self.anchor();
         if position > lineage.position {
             return Err(Failure::Invalid);
@@ -243,7 +243,7 @@ impl Place {
 
     pub fn read(
         &self,
-        engine: &Engine,
+        engine: &LocalWorkspace,
         listed: Option<Relative>,
         lease: std::sync::Weak<()>,
     ) -> Result<Page, Failure> {

@@ -1,7 +1,7 @@
 //! The local archive tray offers one undo. Receipts and session events
 //! arrive independently, and closing the archived tab can dismiss its dialog.
 use super::*;
-use bytebite_code_engine::LocalTarget;
+use bytebite_code_native_client::workspace_access::LocalTarget;
 
 const OFFER: Duration = Duration::from_secs(8);
 const BUSY: &str = "Wait for the previous archive or restore to finish, then try again.";

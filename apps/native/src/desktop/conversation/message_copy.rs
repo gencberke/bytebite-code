@@ -213,7 +213,7 @@ impl Desktop {
             let ticket = intent.clone();
             let pending_name = name.clone();
             let pending_intent = intent.clone();
-            let engine = this.host.engine.clone();
+            let engine = this.host.workspace.clone();
             let epoch = source.epoch.clone();
             let session = source.session.clone();
             let current = source.clone();

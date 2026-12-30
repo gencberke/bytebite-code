@@ -5,12 +5,11 @@
 //! value from the live model.
 
 use std::collections::BTreeSet;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::dispatch::Dispatch;
-use bytebite_code_contracts::{Command, ProviderUpdateState};
+use crate::dispatch::{Dispatch, StatusAction};
+use bytebite_code_contracts::ProviderUpdateState;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
     ParentElement, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement, Styled,
@@ -31,7 +30,6 @@ const MONO_FONT: &str = "Consolas";
 #[cfg(not(any(target_os = "macos", target_os = "windows")))]
 const MONO_FONT: &str = "monospace";
 
-static COMMAND_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 static EXPANDED_PROVIDERS: OnceLock<Mutex<BTreeSet<String>>> = OnceLock::new();
 
 fn expanded_providers() -> &'static Mutex<BTreeSet<String>> {
@@ -61,17 +59,11 @@ fn now_ms() -> f64 {
         .unwrap_or(0.0)
 }
 
-fn command_id(prefix: &str) -> String {
-    let sequence = COMMAND_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-    let millis = now_ms() as u64;
-    format!("native-{prefix}-{millis}-{sequence}")
-}
-
-fn send_command(cx: &mut App, dispatch: &Dispatch, command: Command) {
+fn status_action(cx: &mut App, dispatch: &Dispatch, action: StatusAction) {
     let dispatch = dispatch.clone();
     cx.background_executor()
         .spawn(async move {
-            dispatch.send_wait(command).await;
+            dispatch.status_action(action).await;
         })
         .detach();
 }
@@ -258,14 +250,7 @@ pub(crate) fn usage_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> Any
         false,
         p,
         move |_, _, cx| {
-            send_command(
-                cx,
-                &dispatch_refresh,
-                Command::RefreshUsageLimits {
-                    command_id: command_id("usage-refresh"),
-                    provider_instance: None,
-                },
-            );
+            status_action(cx, &dispatch_refresh, StatusAction::RefreshUsage);
         },
     );
     let refresh = if usage.updated_label.is_some() {
@@ -549,13 +534,7 @@ pub(crate) fn updates_panel(
         busy,
         p,
         move |_, _, cx| {
-            send_command(
-                cx,
-                &dispatch_refresh,
-                Command::RefreshProviderUpdates {
-                    command_id: command_id("updates-refresh"),
-                },
-            );
+            status_action(cx, &dispatch_refresh, StatusAction::RefreshUpdates);
         },
     );
     let header = div()
@@ -637,13 +616,10 @@ pub(crate) fn updates_panel(
                 p,
                 move |_, _, cx| {
                     for instance in &ids {
-                        send_command(
+                        status_action(
                             cx,
                             &dispatch_retry,
-                            Command::UpdateProviders {
-                                command_id: command_id("updates-retry"),
-                                provider_instance: Some(instance.clone()),
-                            },
+                            StatusAction::Update(Some(instance.clone())),
                         );
                     }
                 },
@@ -659,13 +635,10 @@ pub(crate) fn updates_panel(
             p,
             move |_, _, cx| {
                 for instance in &ids {
-                    send_command(
+                    status_action(
                         cx,
                         &dispatch_dismiss,
-                        Command::DismissProviderUpdate {
-                            command_id: command_id("updates-dismiss"),
-                            provider_instance: instance.clone(),
-                        },
+                        StatusAction::Dismiss(instance.clone()),
                     );
                 }
             },
@@ -724,14 +697,7 @@ pub(crate) fn updates_panel(
             busy,
             p,
             move |_, _, cx| {
-                send_command(
-                    cx,
-                    &dispatch_update,
-                    Command::UpdateProviders {
-                        command_id: command_id("updates-all"),
-                        provider_instance: None,
-                    },
-                );
+                status_action(cx, &dispatch_update, StatusAction::Update(None));
             },
         )
         .w_full();
@@ -1068,13 +1034,10 @@ pub(crate) fn resources_panel(
                 .role(Role::Button)
                 .aria_label(session.title.clone())
                 .on_click(move |_, _, cx| {
-                    send_command(
+                    status_action(
                         cx,
                         &dispatch_session,
-                        Command::SelectSession {
-                            command_id: command_id("resources-session"),
-                            session_id: Some(session_id.clone()),
-                        },
+                        StatusAction::OpenSession(session_id.clone()),
                     );
                 });
             list = list.child(row);

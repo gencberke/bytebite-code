@@ -250,7 +250,7 @@ impl Desktop {
             Some(view) => (view.previous, view.focus),
             None => (w.focused(cx), cx.focus_handle()),
         };
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let sample = cx.new(|cx| {
             let mut sample = Sample::empty(w, cx);
             sample.mount(engine, Request::Viewer(target.clone()), w, cx);

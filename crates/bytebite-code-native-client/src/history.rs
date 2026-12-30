@@ -1,0 +1,546 @@
+//! The connection owns event continuity and selection generations. Each engine
+//! read fences only the collection it returned, never the whole conversation.
+pub mod display;
+mod live;
+mod retention;
+pub use live::control_event;
+#[cfg(test)]
+mod tests;
+mod text;
+pub use text::MessageCopy;
+pub mod tools;
+
+use crate::workspace_access::LocalWorkspace;
+use bytebite_code_contracts::{
+    HistoryItem, HistoryItemCollection, HistoryPage, HistoryRequest, HistoryWindow, SessionControl,
+    TurnOverview,
+};
+use std::collections::HashMap;
+
+const ENTRY_LIMIT: usize = 1_000;
+const BYTE_LIMIT: usize = 16 * 1024 * 1024;
+
+/// Opaque engine cursor, or a retained row from which the engine can
+/// issue a new cursor after the original page edge has been evicted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Boundary {
+    Cursor(String),
+    Anchor { id: String, position: u32 },
+    Latest,
+}
+
+pub struct History {
+    pub control: SessionControl,
+    pub turns: Vec<TurnOverview>,
+    // The origin moves only at the front. Engine positions may have gaps.
+    origin: i64,
+    pub items: HashMap<String, Vec<HistoryItem>>,
+    pub requests: HashMap<String, Vec<HistoryRequest>>,
+    pub before: Option<Boundary>,
+    pub item_before: HashMap<String, Boundary>,
+    /// A jump into old work can leave a gap to the live end. Load latest to return.
+    pub has_newer: bool,
+    /// A bounded window may need a fresh anchored read to continue navigating.
+    pub limited: bool,
+    truncated_items: Option<String>,
+    files: HashMap<String, HistoryPage<bytebite_code_contracts::HistoryFileChange>>,
+    fences: HashMap<String, Fences>,
+    item_reads: HashMap<String, u32>,
+    turn_sequence: u32,
+    through: u32,
+    // Evictions fence every read. For unloaded rows, keep only the latest
+    // sequence per ID so a live stream cannot starve unrelated older reads.
+    unseen: u32,
+    unseen_ids: HashMap<String, u32>,
+    bytes: usize,
+}
+
+struct Fences {
+    items: u32,
+    requests: u32,
+    request_floor: usize,
+    turns: u32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PageError {
+    Stale,
+    Full,
+}
+
+impl std::fmt::Display for PageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Stale => "History changed while loading this page. Try again.",
+            Self::Full => "This page exceeds the history size limit.",
+        })
+    }
+}
+
+pub struct Older {
+    cursor: Option<Boundary>,
+    turns: HistoryPage<TurnOverview>,
+    children: Vec<(HistoryPage<HistoryItem>, HistoryPage<HistoryRequest>)>,
+}
+
+pub struct OlderItems {
+    cursor: Boundary,
+    page: HistoryPage<HistoryItem>,
+}
+
+fn previous<T>(page: &HistoryPage<T>) -> Option<Boundary> {
+    page.before_cursor
+        .clone()
+        .filter(|_| page.has_older)
+        .map(Boundary::Cursor)
+}
+
+impl Older {
+    fn read(
+        workspace: &LocalWorkspace,
+        session: &str,
+        window: HistoryWindow,
+    ) -> Result<Self, String> {
+        let cursor = match &window {
+            HistoryWindow::Before { cursor } => Some(Boundary::Cursor(cursor.clone())),
+            _ => None,
+        };
+        let mut turns = workspace
+            .read_session_history(session, window)
+            .map_err(|e| e.message)?;
+        let mut children = Vec::new();
+        let mut budget = text::OPEN_BUDGET;
+        for turn in turns.entries.iter_mut().rev() {
+            let mut items = workspace
+                .read_turn_items(
+                    session,
+                    &turn.id,
+                    HistoryItemCollection::All,
+                    HistoryWindow::Latest,
+                )
+                .map_err(|e| e.message)?;
+            let requests = workspace
+                .read_turn_requests(session, &turn.id, HistoryWindow::First)
+                .map_err(|e| e.message)?;
+            if items.epoch != turns.epoch
+                || requests.epoch != turns.epoch
+                || items.parent_id.as_deref() != Some(turn.id.as_str())
+                || requests.parent_id.as_deref() != Some(turn.id.as_str())
+                || turn.session_id != session
+                || items
+                    .entries
+                    .iter()
+                    .any(|i| i.session_id != session || i.turn_id != turn.id)
+                || items.session_id != session
+                || requests.session_id != session
+                || requests.entries.iter().any(|r| r.turn_id != turn.id)
+            {
+                return Err("History page identity changed during loading.".into());
+            }
+            text::open_messages(
+                workspace,
+                &turns.epoch,
+                turn,
+                &mut items.entries,
+                &mut budget,
+            )?;
+            children.push((items, requests));
+        }
+        children.reverse();
+        Ok(Self {
+            cursor,
+            turns,
+            children,
+        })
+    }
+}
+
+impl History {
+    pub fn load(workspace: &LocalWorkspace, session_id: &str) -> Result<Self, String> {
+        Self::open(workspace, session_id, HistoryWindow::Latest)
+    }
+
+    pub fn jump(
+        workspace: &LocalWorkspace,
+        session_id: &str,
+        position: u32,
+    ) -> Result<Self, String> {
+        let target = workspace
+            .read_session_history(session_id, HistoryWindow::AtTurn { position })
+            .map_err(|e| e.message)?
+            .entries
+            .into_iter()
+            .next()
+            .ok_or("Turn not found.")?;
+        Self::open(
+            workspace,
+            session_id,
+            HistoryWindow::Around {
+                anchor_id: target.id,
+            },
+        )
+    }
+
+    fn open(
+        workspace: &LocalWorkspace,
+        session_id: &str,
+        window: HistoryWindow,
+    ) -> Result<Self, String> {
+        let page = Older::read(workspace, session_id, window)?;
+        let control = workspace
+            .read_session_control(session_id)
+            .map_err(|e| e.message)?;
+        if control.epoch != page.turns.epoch
+            || control.session_id != session_id
+            || page.turns.session_id != session_id
+            || (control.latest_turn.is_none() && control.summary.fork.is_none())
+        {
+            return Err("The Session changed while loading history.".into());
+        }
+        Ok(Self::from_page(control, page))
+    }
+
+    fn from_page(control: SessionControl, page: Older) -> Self {
+        let mut history = Self {
+            control,
+            turns: Vec::new(),
+            origin: 0,
+            items: HashMap::new(),
+            requests: HashMap::new(),
+            before: None,
+            item_before: HashMap::new(),
+            has_newer: page.turns.has_newer,
+            limited: false,
+            truncated_items: None,
+            files: HashMap::new(),
+            fences: HashMap::new(),
+            item_reads: HashMap::new(),
+            turn_sequence: page.turns.sequence,
+            through: 0,
+            unseen: 0,
+            unseen_ids: HashMap::new(),
+            bytes: 0,
+        };
+        history.install(page);
+        history
+    }
+
+    /// A control read can see a newer turn than the transcript. While online,
+    /// the buffered event can still append it. Do not mark the page as detached.
+    pub fn needs_latest_read(&self, online: bool) -> bool {
+        self.has_newer || (!online && self.latest_outside_page())
+    }
+
+    pub fn latest_outside_page(&self) -> bool {
+        self.control
+            .latest_turn
+            .as_ref()
+            .is_some_and(|latest| self.turns.last().is_none_or(|turn| turn.id != latest.id))
+    }
+
+    /// Stable logical indices within this load, including while an insertion
+    /// at one edge evicts an equal number of rows at the other edge.
+    pub fn window(&self) -> std::ops::Range<i64> {
+        self.origin..self.origin + self.turns.len() as i64
+    }
+
+    pub fn older(
+        workspace: &LocalWorkspace,
+        session_id: &str,
+        cursor: Boundary,
+    ) -> Result<Older, String> {
+        let token = match &cursor {
+            Boundary::Cursor(token) => token.clone(),
+            Boundary::Anchor { id, position } => {
+                let edge = workspace
+                    .read_session_history(
+                        session_id,
+                        HistoryWindow::AtTurn {
+                            position: *position,
+                        },
+                    )
+                    .map_err(|e| e.message)?;
+                if edge.session_id != session_id
+                    || !edge.entries.first().is_some_and(|turn| {
+                        turn.id == *id
+                            && turn.position == *position
+                            && turn.session_id == session_id
+                    })
+                {
+                    return Err("History boundary changed.".into());
+                }
+                edge.before_cursor.ok_or("Missing history cursor.")?
+            }
+            Boundary::Latest => return Err("Missing turn boundary.".into()),
+        };
+        let mut page = Older::read(
+            workspace,
+            session_id,
+            HistoryWindow::Before { cursor: token },
+        )?;
+        page.cursor = Some(cursor);
+        Ok(page)
+    }
+
+    fn mark_unseen(&mut self, id: &str, sequence: u32) {
+        if let Some(last) = self.unseen_ids.get_mut(id) {
+            *last = sequence;
+            return;
+        }
+        // Fall back to a shared fence before losing any ID-specific evidence.
+        if self.unseen_ids.len() == 128 {
+            self.unseen_ids.clear();
+            self.unseen = sequence;
+        } else {
+            self.unseen_ids.insert(id.to_owned(), sequence);
+        }
+    }
+
+    fn current(&self, id: &str, sequence: u32) -> bool {
+        self.unseen_ids.get(id).is_none_or(|last| *last <= sequence)
+    }
+
+    pub fn request_sequence(&self, turn: &str) -> Option<u32> {
+        self.fences.get(turn).map(|f| f.requests)
+    }
+
+    // Request headers can be newer than the Turn overview. Preserve the
+    // next-page hint and the highest observed position even after eviction.
+    pub fn request_count(&self, turn: &TurnOverview) -> usize {
+        let minimum = self.fences.get(&turn.id).map_or(0, |f| f.request_floor);
+        minimum.max(turn.request_count as usize)
+    }
+
+    fn accepts_items(&self, page: &HistoryPage<HistoryItem>) -> bool {
+        self.accepts(page)
+            && page
+                .entries
+                .iter()
+                .all(|item| self.current(&item.id, page.sequence))
+    }
+
+    fn accepts<T>(&self, page: &HistoryPage<T>) -> bool {
+        page.epoch == self.control.epoch
+            && page.session_id == self.control.session_id
+            && page.sequence >= self.unseen
+    }
+
+    #[cfg(test)]
+    fn prepend(&mut self, page: Older) -> usize {
+        self.try_prepend(page).unwrap_or(0)
+    }
+
+    pub fn try_prepend(&mut self, page: Older) -> Result<usize, PageError> {
+        if self.before.is_none()
+            || page.cursor != self.before
+            || page.turns.entries.is_empty()
+            || !self.accepts(&page.turns)
+            || page.turns.entries.iter().any(|turn| {
+                !self.current(&turn.id, page.turns.sequence)
+                    || turn
+                        .user_message
+                        .iter()
+                        .chain(&turn.final_assistant_message)
+                        .chain(&turn.opening_notice)
+                        .any(|item| !self.current(&item.id, page.turns.sequence))
+            })
+            || page
+                .children
+                .iter()
+                .any(|(items, _)| !self.accepts_items(items))
+            || page
+                .turns
+                .entries
+                .last()
+                .zip(self.turns.first())
+                .is_some_and(|(a, b)| a.position >= b.position)
+        {
+            return Err(PageError::Stale);
+        }
+        match self.install(page) {
+            0 => Err(PageError::Full),
+            added => Ok(added),
+        }
+    }
+
+    fn install(&mut self, page: Older) -> usize {
+        let count = page.turns.entries.len();
+        let added = count
+            + page
+                .children
+                .iter()
+                .map(|(i, r)| i.entries.len() + r.entries.len())
+                .sum::<usize>();
+        let bytes = encoded(&page.turns.entries) + encoded(&page.children);
+        if !self.reserve_page(added, bytes, None) {
+            return 0;
+        }
+        self.before = previous(&page.turns);
+        for (turn, (items, requests)) in page.turns.entries.iter().zip(page.children) {
+            self.fences.insert(
+                turn.id.clone(),
+                Fences {
+                    items: items.sequence,
+                    requests: requests.sequence,
+                    request_floor: requests.entries.len() + usize::from(requests.has_newer),
+                    turns: page.turns.sequence,
+                },
+            );
+            if let Some(cursor) = previous(&items) {
+                self.item_before.insert(turn.id.clone(), cursor);
+            }
+            self.items.insert(turn.id.clone(), items.entries);
+            self.requests.insert(turn.id.clone(), requests.entries);
+        }
+        self.origin -= count as i64;
+        self.turns.splice(0..0, page.turns.entries);
+        count
+    }
+
+    pub fn older_items(
+        workspace: &LocalWorkspace,
+        session_id: &str,
+        turn_id: &str,
+        cursor: Boundary,
+    ) -> Result<OlderItems, String> {
+        let window = match &cursor {
+            Boundary::Cursor(token) => HistoryWindow::Before {
+                cursor: token.clone(),
+            },
+            Boundary::Latest => HistoryWindow::Latest,
+            Boundary::Anchor { id, position } => {
+                let edge = workspace
+                    .read_turn_items(
+                        session_id,
+                        turn_id,
+                        HistoryItemCollection::All,
+                        HistoryWindow::Around {
+                            anchor_id: id.clone(),
+                        },
+                    )
+                    .map_err(|e| e.message)?;
+                if edge.session_id != session_id
+                    || edge.parent_id.as_deref() != Some(turn_id)
+                    || !edge.entries.first().is_some_and(|item| {
+                        item.id == *id
+                            && item.position == *position
+                            && item.turn_id == turn_id
+                            && item.session_id == session_id
+                    })
+                {
+                    return Err("Activity boundary changed.".into());
+                }
+                HistoryWindow::Before {
+                    cursor: edge.before_cursor.ok_or("Missing activity cursor.")?,
+                }
+            }
+        };
+        let mut page = workspace
+            .read_turn_items(session_id, turn_id, HistoryItemCollection::All, window)
+            .map_err(|e| e.message)?;
+        if page.session_id != session_id
+            || page.parent_id.as_deref() != Some(turn_id)
+            || page
+                .entries
+                .iter()
+                .any(|i| i.session_id != session_id || i.turn_id != turn_id)
+        {
+            return Err("History page identity changed during loading.".into());
+        }
+        let mut budget = text::OPEN_BUDGET;
+        text::open_items(workspace, &page.epoch, &mut page.entries, &mut budget)?;
+        Ok(OlderItems { cursor, page })
+    }
+
+    #[cfg(test)]
+    fn prepend_items(&mut self, older: OlderItems) -> usize {
+        self.try_prepend_items(older).unwrap_or(0)
+    }
+
+    pub fn try_prepend_items(&mut self, older: OlderItems) -> Result<usize, PageError> {
+        let page = older.page;
+        let Some(turn) = page.parent_id.as_deref() else {
+            return Err(PageError::Stale);
+        };
+        if !self.accepts_items(&page)
+            || self.item_before.get(turn) != Some(&older.cursor)
+            || page
+                .entries
+                .iter()
+                .any(|i| i.session_id != page.session_id || i.turn_id != turn)
+        {
+            return Err(PageError::Stale);
+        }
+        let Some(items) = self.items.get(turn) else {
+            return Err(PageError::Stale);
+        };
+        if page
+            .entries
+            .last()
+            .zip(items.first())
+            .is_some_and(|(a, b)| a.position >= b.position)
+        {
+            return Err(PageError::Stale);
+        }
+        let count = page.entries.len();
+        if count == 0 {
+            return Err(PageError::Stale);
+        }
+        if !self.reserve_page(count, encoded(&page.entries), Some(turn)) {
+            return Err(PageError::Full);
+        }
+        for item in &page.entries {
+            self.item_reads.insert(item.id.clone(), page.sequence);
+        }
+        self.item_before.remove(turn);
+        if let Some(cursor) = previous(&page) {
+            self.item_before.insert(turn.to_owned(), cursor);
+        }
+        self.items
+            .entry(turn.to_owned())
+            .or_default()
+            .splice(0..0, page.entries);
+        Ok(count)
+    }
+
+    fn entries(&self) -> usize {
+        self.turns.len()
+            + self.items.values().map(Vec::len).sum::<usize>()
+            + self.requests.values().map(Vec::len).sum::<usize>()
+            + self.files.values().map(|p| p.entries.len()).sum::<usize>()
+    }
+
+    fn recount(&mut self) {
+        self.bytes = encoded(&self.turns)
+            + encoded(&self.items)
+            + encoded(&self.requests)
+            + encoded(&self.files);
+    }
+
+    fn admit(&mut self, entries: usize, bytes: usize) -> bool {
+        if self.bytes + bytes > BYTE_LIMIT {
+            self.recount()
+        }
+        if self.entries() + entries > ENTRY_LIMIT || self.bytes + bytes > BYTE_LIMIT {
+            self.limited = true;
+            return false;
+        }
+        self.bytes += bytes;
+        true
+    }
+}
+
+fn encoded(value: &impl serde::Serialize) -> usize {
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0 += b.len();
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut bytes = Count(0);
+    serde_json::to_writer(&mut bytes, value).map_or(BYTE_LIMIT + 1, |()| bytes.0)
+}

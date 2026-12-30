@@ -57,7 +57,7 @@ fn image_preview(data: &str, size: u32) -> Option<Arc<Image>> {
     )))
 }
 
-fn load(engine: &Engine, session: &str, item: &str, file: &MessageAttachment) -> Content {
+fn load(engine: &LocalWorkspace, session: &str, item: &str, file: &MessageAttachment) -> Content {
     if file.kind == Kind::Image && file.size_bytes > 8 * 1024 * 1024 {
         return Content::Unavailable;
     }
@@ -119,7 +119,7 @@ impl Desktop {
             }
         }
         let weak = Arc::downgrade(&reading.lease);
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let ticket = ticket.to_owned();
         let item = item.to_owned();
         let file = file.to_owned();

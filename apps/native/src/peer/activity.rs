@@ -483,7 +483,7 @@ impl ActivitySource {
             let change = tokio::time::timeout(
                 Duration::from_secs(4),
                 ActivityChange::fetch(ids, remote.activity_snapshot(&peer), |session_ids| {
-                    remote.agent(&peer, Call::SessionRows { session_ids })
+                    remote.peer_request(&peer, Call::SessionRows { session_ids })
                 }),
             )
             .await

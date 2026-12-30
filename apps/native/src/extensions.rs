@@ -17,7 +17,7 @@ use bytebite_code_contracts::{
     MarketplaceRequest, PluginAction, PluginChange, PluginMarket, Project, ProposedChange,
     ProviderProfile, RegistrySearch, ServerAction, ServerSignIn, SessionSummary, SkillRepository,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{Context, Entity, EventEmitter, Task, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use std::collections::BTreeSet;
@@ -66,7 +66,7 @@ struct Setup {
 }
 
 pub struct Extensions {
-    engine: Engine,
+    engine: LocalWorkspace,
     focus: gpui::FocusHandle,
     palette: Palette,
     scope: Scope,
@@ -104,7 +104,7 @@ pub struct Extensions {
 }
 
 impl Extensions {
-    pub fn new(engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(engine: LocalWorkspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let mut input =
             |label: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(label));
         let search = input("Search extensions");

@@ -89,16 +89,11 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Option<TabId> {
-        let target = key_for(session.as_deref());
-        let (draft, uncertain) = match self.store.composer(LOCAL, &target) {
-            Ok((_, false))
-                if session
-                    .as_deref()
-                    .and_then(|id| self.model.session(id))
-                    .is_some_and(|s| s.side_chat_parent_id.is_some()) =>
-            {
-                (Draft::default(), false)
-            }
+        let edits::Opened {
+            editor,
+            draft,
+            uncertain,
+        } = match self.composers.open_editor(session.as_deref(), &self.model) {
             Ok(state) => state,
             Err(error) => {
                 self.notice = Some(format!("Could not open the saved draft. {error}"));
@@ -203,7 +198,7 @@ impl Desktop {
                 });
             });
         });
-        let media = cx.new(|cx| crate::media::Media::new(self.host.engine.clone(), cx));
+        let media = cx.new(|cx| crate::media::Media::new(self.host.workspace.clone(), cx));
         cx.observe(&media, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
             &media,
@@ -234,9 +229,10 @@ impl Desktop {
                 uncertain,
                 attachment_check: delivery::AttachmentCheck::for_target(
                     uncertain,
-                    &target,
-                    &self.store,
+                    &editor,
+                    &self.composers,
                 ),
+                editor,
                 fault: None,
                 history: None,
                 fallback_control: None,
@@ -283,7 +279,7 @@ impl Desktop {
 
     pub(super) fn open_archived(
         &mut self,
-        entry: bytebite_code_engine::LocalArchiveEntry,
+        entry: bytebite_code_native_client::workspace_access::LocalArchiveEntry,
         w: &mut Window,
         cx: &mut Cx,
     ) {

@@ -1,5 +1,5 @@
 //! A separate remote workspace. Only the palette and the account transport
-//! cross the desktop boundary. No Engine, local tabs or file handlers here.
+//! cross the desktop boundary. No LocalWorkspace, local tabs or file handlers here.
 mod actions;
 mod activity;
 pub use activity::{
@@ -15,6 +15,7 @@ mod launch;
 mod lifecycle;
 mod locate;
 mod models;
+use models::NextSelection;
 mod queue;
 mod read_receipt;
 mod render;
@@ -30,7 +31,7 @@ use crate::{
 use bytebite_code_contracts::{
     HistoryItem, HistoryItemCollection, HistoryPage, HistoryTextChunk, HistoryTextValue,
     HistoryTextWindow, HistoryWindow, RemoteAgentCall as Call, RemoteAgentReply as Reply,
-    RemoteScope as Scope, RemoteSendStatus, Snapshot, TurnOverview, TurnStatus,
+    RemoteScope as Scope, Snapshot, TurnOverview, TurnStatus,
 };
 use gpui::{prelude::*, *};
 use gpui_component::{

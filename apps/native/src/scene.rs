@@ -163,9 +163,9 @@ pub struct Scene {
 impl Scene {
     /// Creates the scene with the product defaults: Ocean, dark/light from the caller later, moving,
     /// Standard strength and Clear behind text.
-    pub fn new(directory: &Path, cx: &mut Context<Self>) -> Self {
+    pub fn new(folder: PathBuf, cx: &mut Context<Self>) -> Self {
         let mut scene = Self::still(cx);
-        scene.folder = Some(directory.join("scenes"));
+        scene.folder = Some(folder);
         scene
     }
 

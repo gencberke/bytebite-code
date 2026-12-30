@@ -66,7 +66,6 @@ pub(super) struct State {
     session_edit: Option<sessions::Edit>,
     filter: Option<filters::Field>,
     filters: activity::ActivityFilters,
-    loaded: bool,
     provider_colors: bool,
     opened: Option<String>,
     hidden: usize,
@@ -76,6 +75,13 @@ pub(super) struct State {
 }
 
 impl State {
+    pub(super) fn new(filters: activity::ActivityFilters) -> Self {
+        Self {
+            filters,
+            ..Self::default()
+        }
+    }
+
     pub(super) fn dismiss(&mut self) {
         self.edit = None;
         self.session_edit = None;
@@ -208,9 +214,9 @@ impl Desktop {
             .tabs
             .get(&self.active)
             .and_then(|t| t.session.as_deref());
-        let groups =
-            self.sidebar_state
-                .grouped(&self.model, self.activity, selected, &self.host.directory);
+        let groups = self
+            .sidebar_state
+            .grouped(&self.model, self.activity, selected);
         let mut rows = Vec::new();
         for group in groups {
             let limited = !self.activity && group.id != "pinned";

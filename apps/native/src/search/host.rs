@@ -49,7 +49,7 @@ impl Desktop {
         let session = if current { active.clone() } else { None };
         let search = cx.new(|cx| {
             SearchView::new(
-                self.host.engine.clone(),
+                self.host.workspace.clone(),
                 context,
                 session,
                 self.palette,

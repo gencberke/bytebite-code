@@ -92,7 +92,7 @@ impl TreeAnchor {
 }
 
 pub(in crate::inspector) async fn root(
-    engine: Engine,
+    engine: LocalWorkspace,
     id: String,
     anchor: TreeAnchor,
 ) -> Result<Page, String> {

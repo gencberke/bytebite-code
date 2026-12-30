@@ -199,7 +199,7 @@ impl Desktop {
         if tab.history.is_none() {
             self.read_fallback_control(key, window, cx);
         }
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let session = intent.session.clone();
         let position = intent.position;
         #[cfg(feature = "driver")]

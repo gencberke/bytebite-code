@@ -2,7 +2,7 @@
 //! messages never mount a source composer, control or live event stream.
 use super::*;
 use bytebite_code_contracts::{HistoryItemCollection, HistoryWindow, SessionFork};
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use source::{Failure, Page, Place, Source};
 
 mod attachment;
@@ -99,7 +99,7 @@ impl Desktop {
         let lease = Arc::new(());
         let weak = Arc::downgrade(&lease);
         let listed = place.source.listed(&self.model);
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         self.branches.inherited.insert(
             key,
             Reading {

@@ -1,247 +1,50 @@
-//! Public sidePanels setting shared with the desktop app. Only ordered tab
-//! identities and link positions cross this boundary, never a live Screen.
+//! Map the client's saved tab identities and positions to live inspector screens.
 use super::*;
-use serde::Serialize;
-use serde_json::Value;
-use sha2::{Digest, Sha256};
+use bytebite_code_native_client::local_settings::panels::{Entry, PanelTool, SIDE};
+pub use bytebite_code_native_client::local_settings::panels::{PanelStore, SETTING, SavedPanel};
 
-pub const SETTING: &str = "sidePanels";
-const SIDE: &str = "side-chat";
-
-fn fingerprint(workspace: &str) -> String {
-    format!("{:x}", Sha256::digest(workspace.as_bytes()))
-}
-fn number(value: &Value) -> Option<u32> {
-    value.as_u64()?.try_into().ok().filter(|n| *n > 0)
-}
-fn safe(path: &str) -> bool {
-    !path.is_empty()
-        && path.len() <= 4096
-        && !transient(path)
-        && !path.contains('\\')
-        && !path.contains(':')
-        && !path.chars().any(char::is_control)
-        && path.split('/').all(|p| !matches!(p, "" | "." | ".."))
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Entry {
-    kind: &'static str,
-    id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    path: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    line: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    column: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    end_line: Option<u32>,
-}
-
-impl Entry {
-    fn tool(kind: &'static str) -> Self {
-        Self {
-            kind,
-            id: kind.into(),
-            path: None,
-            line: None,
-            column: None,
-            end_line: None,
-        }
-    }
-    fn file(
-        path: &str,
-        line: Option<u32>,
-        column: Option<u32>,
-        end_line: Option<u32>,
-    ) -> Option<Self> {
-        if !safe(path) {
-            return None;
-        }
-        let line = line.filter(|n| *n > 0);
-        Some(Self {
-            kind: "file",
-            id: format!("file:{path}"),
-            path: Some(path.into()),
-            line,
-            column: column.filter(|n| *n > 0 && line.is_some()),
-            end_line: end_line.filter(|n| line.is_some_and(|start| *n >= start)),
-        })
-    }
-    fn parse(v: &Value) -> Option<Self> {
-        match v["kind"].as_str()? {
-            "new" => Some(Self::tool("new")),
-            "changes" => Some(Self::tool("changes")),
-            "files" => Some(Self::tool("files")),
-            "subagents" => Some(Self::tool("subagents")),
-            SIDE => Some(Self::tool(SIDE)),
-            "file" if v["transient"] != true => Self::file(
-                v["path"].as_str()?,
-                number(&v["line"]),
-                number(&v["column"]),
-                number(&v["endLine"]),
-            ),
-            _ => None,
-        }
-    }
-    fn key(&self) -> Option<Key> {
-        match self.kind {
-            SIDE => Some(Key::SideChat),
-            "new" => Some(NEW),
-            "files" => Some(Key::Tool(Tab::Files)),
-            "changes" => Some(Key::Tool(Tab::Changes)),
-            "subagents" => Some(Key::Tool(Tab::Session)),
-            "file" => Some(Key::file(self.path.as_deref()?)),
-            _ => None,
-        }
+fn entry_key(entry: &Entry) -> Option<Key> {
+    match entry.kind() {
+        SIDE => Some(Key::SideChat),
+        "new" => Some(NEW),
+        "files" => Some(Key::Tool(Tab::Files)),
+        "changes" => Some(Key::Tool(Tab::Changes)),
+        "subagents" => Some(Key::Tool(Tab::Session)),
+        "file" => Some(Key::file(entry.path()?)),
+        _ => None,
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SavedPanel {
-    pub open: bool,
-    tabs: Vec<Entry>,
-    active_tab_id: String,
-    // The beta decoder ignores additional fields. No absolute directory is saved.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    workspace_hash: Option<String>,
+trait PanelDeck {
+    fn deck(&self) -> Deck;
+    fn from_deck(deck: &Deck, workspace: &str) -> Self;
 }
 
-impl SavedPanel {
-    fn normalized(
-        open: bool,
-        items: impl IntoIterator<Item = Entry>,
-        active: &str,
-        workspace_hash: Option<String>,
-    ) -> Self {
-        let mut tabs: Vec<Entry> = Vec::new();
-        let mut files = 0;
-        for entry in items {
-            if tabs.iter().any(|t| t.id == entry.id) {
-                continue;
-            }
-            if entry.kind == "file" {
-                if files >= MAX_FILES {
-                    continue;
-                }
-                files += 1;
-            }
-            tabs.push(entry);
-        }
-        if tabs.len() > 1 && active != "new" {
-            tabs.retain(|t| t.kind != "new");
-        }
-        if tabs.is_empty() {
-            tabs.push(Entry::tool("new"));
-        }
-        let active_tab_id = tabs
-            .iter()
-            .find(|t| t.id == active)
-            .unwrap_or(&tabs[0])
-            .id
-            .clone();
-        Self {
-            open,
-            tabs,
-            active_tab_id,
-            workspace_hash,
-        }
-    }
-    fn parse(v: &Value) -> Option<Self> {
-        let open = v["open"].as_bool()?;
-        let hash = v.get("workspaceHash").map(|v| {
-            v.as_str()
-                .filter(|s| s.len() == 64 && s.bytes().all(|c| c.is_ascii_hexdigit()))
-                .unwrap_or_default()
-                .to_owned()
-        });
-        let active = v["activeTabId"].as_str().unwrap_or_default();
-        Some(if let Some(tabs) = v["tabs"].as_array() {
-            Self::normalized(open, tabs.iter().filter_map(Entry::parse), active, hash)
-        } else {
-            Self::normalized(
-                open,
-                [Entry::tool(if v["tool"] == "changes" {
-                    "changes"
-                } else {
-                    "new"
-                })],
-                active,
-                hash,
-            )
-        })
-    }
-    fn bind(&mut self, workspace: &str) -> bool {
-        let hash = fingerprint(workspace);
-        let changed = self.workspace_hash.as_ref().is_some_and(|h| h != &hash);
-        if changed {
-            self.tabs.retain(|t| t.kind != "file");
-            if self.tabs.is_empty() {
-                self.tabs.push(Entry::tool("new"));
-            }
-            if !self.tabs.iter().any(|t| t.id == self.active_tab_id) {
-                self.active_tab_id = self.tabs[0].id.clone();
-            }
-        }
-        self.workspace_hash = Some(hash);
-        changed
-    }
-    pub fn side(&self) -> bool {
-        self.active_tab_id == SIDE
-    }
-    fn has_side(&self) -> bool {
-        self.tabs.iter().any(|entry| entry.kind == SIDE)
-    }
-    fn close_side(&mut self) -> bool {
-        let Some(index) = self.tabs.iter().position(|t| t.kind == SIDE) else {
-            return false;
-        };
-        self.tabs.remove(index);
-        if self.tabs.is_empty() {
-            self.tabs.push(Entry::tool("new"));
-        }
-        if self.side() {
-            self.active_tab_id = self.tabs[index.min(self.tabs.len() - 1)].id.clone();
-        }
-        true
-    }
-    fn show_side(&mut self) {
-        if self.active_tab_id == "new" {
-            if let Some(i) = self.tabs.iter().position(|t| t.kind == "new") {
-                self.tabs.remove(i);
-                if !self.tabs.iter().any(|t| t.kind == SIDE) {
-                    self.tabs.insert(i, Entry::tool(SIDE));
-                }
-            }
-        }
-        if !self.tabs.iter().any(|t| t.kind == SIDE) {
-            self.tabs.push(Entry::tool(SIDE));
-        }
-        self.active_tab_id = SIDE.into();
-    }
+impl PanelDeck for SavedPanel {
     fn deck(&self) -> Deck {
         let mut deck = Deck::default();
         deck.order.clear();
-        for entry in &self.tabs {
-            let Some(key) = entry.key() else { continue };
-            if let Some(line) = entry.line
+        for entry in self.tabs() {
+            let Some(key) = entry_key(entry) else {
+                continue;
+            };
+            let (line, column, end_line) = entry.position();
+            if let Some(line) = line
                 && let Key::File(path) = &key
             {
                 deck.links.insert(
                     key.clone(),
                     FileLink {
                         line,
-                        column: entry.column,
-                        end_line: entry.end_line,
+                        column,
+                        end_line,
                     },
                 );
                 let mut screen = Screen::new(Location::File {
                     path: path.clone(),
                     line: Some(line),
-                    column: entry.column,
-                    end_line: entry.end_line,
+                    column,
+                    end_line,
                 });
                 screen.reveal = true;
                 screen.table_source = true;
@@ -259,10 +62,8 @@ impl SavedPanel {
             deck.order.push(NEW);
         }
         deck.current = self
-            .tabs
-            .iter()
-            .find(|t| t.id == self.active_tab_id)
-            .and_then(Entry::key)
+            .active()
+            .and_then(entry_key)
             .unwrap_or_else(|| deck.order[0].clone());
         deck
     }
@@ -272,11 +73,11 @@ impl SavedPanel {
         let mut tabs = Vec::new();
         for key in &deck.order {
             let entry = match key {
-                Key::SideChat => Entry::tool(SIDE),
-                Key::Tool(Tab::New) => Entry::tool("new"),
-                Key::Tool(Tab::Files) => Entry::tool("files"),
-                Key::Tool(Tab::Changes) => Entry::tool("changes"),
-                Key::Tool(Tab::Session) => Entry::tool("subagents"),
+                Key::SideChat => Entry::for_tool(PanelTool::SideChat),
+                Key::Tool(Tab::New) => Entry::for_tool(PanelTool::New),
+                Key::Tool(Tab::Files) => Entry::for_tool(PanelTool::Files),
+                Key::Tool(Tab::Changes) => Entry::for_tool(PanelTool::Changes),
+                Key::Tool(Tab::Session) => Entry::for_tool(PanelTool::Subagents),
                 Key::File(path) => {
                     let link = deck.links.get(key);
                     let Some(file) = Entry::file(
@@ -291,20 +92,20 @@ impl SavedPanel {
                 }
             };
             if key == &deck.current {
-                active = entry.id.clone();
+                active = entry.id().to_owned();
             }
             tabs.push(entry);
         }
-        if active.is_empty() && tabs.first().is_some_and(|t| t.kind == SIDE) {
+        if active.is_empty() && tabs.first().is_some_and(|t| t.kind() == SIDE) {
             // A transient file must not activate a conversation on restore.
-            if let Some(entry) = tabs.iter().find(|t| t.kind != SIDE) {
-                active = entry.id.clone();
+            if let Some(entry) = tabs.iter().find(|t| t.kind() != SIDE) {
+                active = entry.id().to_owned();
             } else {
-                tabs.push(Entry::tool("new"));
+                tabs.push(Entry::for_tool(PanelTool::New));
                 active = "new".into();
             }
         }
-        Self::normalized(true, tabs, &active, Some(fingerprint(workspace)))
+        Self::for_workspace(tabs, &active, workspace)
     }
 }
 
@@ -353,16 +154,11 @@ impl Inspector {
             deck.show(Key::SideChat);
         } else {
             if !has_side {
-                let index = saved.tabs.iter().position(|t| t.kind == SIDE).unwrap();
+                let index = saved.tabs().iter().position(|t| t.kind() == SIDE).unwrap();
                 deck.order
                     .insert(index.min(deck.order.len()), Key::SideChat);
             }
-            if let Some(key) = saved
-                .tabs
-                .iter()
-                .find(|t| t.id == saved.active_tab_id)
-                .and_then(Entry::key)
-            {
+            if let Some(key) = saved.active().and_then(entry_key) {
                 deck.show(key);
             }
         }
@@ -378,7 +174,7 @@ impl Inspector {
         let Some(saved) = saved else {
             return;
         };
-        if saved.workspace_hash.as_deref() != Some(fingerprint(&session.workspace).as_str()) {
+        if !saved.matches_workspace(&session.workspace) {
             return;
         }
         let restored = saved.deck();
@@ -395,165 +191,6 @@ impl Inspector {
             return;
         }
         *deck = restored;
-    }
-}
-
-use crate::connection::Model;
-use bytebite_code_contracts::{Command, Setting};
-use std::collections::{BTreeMap, HashSet};
-
-#[derive(Default)]
-pub struct PanelStore {
-    panels: BTreeMap<String, SavedPanel>,
-    gone: HashSet<String>,
-    sequence: u32,
-    pending: Option<String>,
-    changed: bool,
-    pub connection: u64,
-    pub archived: HashSet<String>,
-}
-
-impl PanelStore {
-    pub fn connect(&mut self, model: &Model) {
-        self.connection += 1;
-        self.archived.clear();
-        self.sequence = model.settings.sequence;
-        if self.pending.is_none() && !self.changed {
-            self.load(model);
-        }
-    }
-
-    fn load(&mut self, model: &Model) {
-        let mut panels = BTreeMap::new();
-        if let Some(data) = model.setting(SETTING).and_then(Value::as_object) {
-            for (id, value) in data {
-                if id.is_empty() || id.len() > 512 || self.gone.contains(id) {
-                    continue;
-                }
-                if let Some(mut panel) = SavedPanel::parse(value) {
-                    if let Some(session) = model.session(id) {
-                        if session.side_chat_parent_id.is_some() || session.remote_fork.is_some() {
-                            continue;
-                        }
-                        self.changed |= panel.bind(&session.workspace);
-                    }
-                    panels.insert(id.clone(), panel);
-                }
-            }
-        }
-        self.panels = panels;
-    }
-
-    pub fn setting(&mut self, model: &Model) -> bool {
-        if model.settings.sequence <= self.sequence {
-            return false;
-        }
-        self.sequence = model.settings.sequence;
-        if self.pending.is_some() || self.changed {
-            return false;
-        }
-        let before = std::mem::take(&mut self.panels);
-        self.load(model);
-        self.panels != before
-    }
-
-    pub fn unknown(&self, model: &Model) -> Vec<String> {
-        self.panels
-            .keys()
-            .filter(|id| model.session(id).is_none() && !self.archived.contains(*id))
-            .cloned()
-            .collect()
-    }
-    pub fn remove(&mut self, id: &str) {
-        self.gone.insert(id.to_owned());
-        self.changed |= self.panels.remove(id).is_some();
-    }
-    pub fn bind(&mut self, id: &str, workspace: &str) {
-        if let Some(panel) = self.panels.get_mut(id) {
-            self.changed |= panel.bind(workspace);
-        }
-    }
-    pub fn get(&self, id: &str) -> Option<&SavedPanel> {
-        self.panels.get(id)
-    }
-    pub fn update(&mut self, id: &str, panel: SavedPanel) {
-        if self.gone.contains(id) {
-            return;
-        }
-        if let Some(old) = self.panels.get(id) {
-            // Only Desktop can add or discard the side conversation. Ignore
-            // an inspector snapshot queued before that transition.
-            if old.has_side() != panel.has_side() {
-                return;
-            }
-            if old == &panel {
-                return;
-            }
-        }
-        self.panels.insert(id.to_owned(), panel);
-        self.changed = true;
-    }
-    pub fn close_side(&mut self, id: &str) {
-        if let Some(panel) = self.panels.get_mut(id) {
-            self.changed |= panel.close_side();
-        }
-    }
-    pub fn visibility(&mut self, id: &str, workspace: &str, open: bool, side: bool) {
-        if self.gone.contains(id) {
-            return;
-        }
-        let panel = self.panels.entry(id.into()).or_insert_with(|| {
-            SavedPanel::normalized(false, [], "new", Some(fingerprint(workspace)))
-        });
-        if panel.open == open && (!open || panel.side() == side) {
-            return;
-        }
-        panel.open = open;
-        if side {
-            panel.show_side();
-        } else if open && panel.side() {
-            if let Some(entry) = panel.tabs.iter().find(|t| t.kind != SIDE) {
-                panel.active_tab_id = entry.id.clone();
-            } else {
-                panel.active_tab_id = "new".into();
-                panel.tabs.push(Entry::tool("new"));
-            }
-        }
-        self.changed = true;
-    }
-    pub fn saving(&self) -> bool {
-        self.pending.is_some()
-    }
-    pub fn start(&mut self) -> Option<Command> {
-        if self.pending.is_some() || !self.changed {
-            return None;
-        }
-        let value = serde_json::to_value(&self.panels).ok()?;
-        let command_id = uuid::Uuid::new_v4().to_string();
-        self.pending = Some(command_id.clone());
-        self.changed = false;
-        Some(Command::SaveSetting {
-            command_id,
-            setting: Setting {
-                key: SETTING.into(),
-                value,
-            },
-        })
-    }
-    pub fn finish(&mut self, token: &str, through: Option<u32>) -> bool {
-        if self.pending.as_deref() != Some(token) {
-            return false;
-        }
-        self.pending = None;
-        // The next write is a snapshot of all changes that arrived during
-        // this save. Never replay a failed write in a tight loop.
-        let newer = self.changed;
-        if let Some(seq) = through {
-            self.sequence = self.sequence.max(seq);
-        } else {
-            self.changed = true;
-        }
-        newer
     }
 }
 
@@ -620,7 +257,7 @@ mod tests {
             }
         ));
         let restored = SavedPanel::from_deck(&deck, "/root");
-        assert_eq!(restored.tabs[0].end_line, Some(18));
+        assert_eq!(restored.tabs()[0].position().2, Some(18));
         let written = serde_json::to_value(&panel).unwrap();
         assert_eq!(
             written,
@@ -644,33 +281,6 @@ mod tests {
     }
 
     #[test]
-    fn saves_serialize_and_the_last_visibility_wins_even_when_a_tab_is_deleted() {
-        let mut state = PanelStore::default();
-        state.visibility("a", "/one", true, false);
-        let first = state.start().unwrap();
-        state.visibility("b", "/two", true, false);
-        state.visibility("a", "/one", false, false);
-        state.remove("b");
-        assert!(state.start().is_none());
-        assert!(!state.finish("old", Some(13)));
-        assert!(state.finish(first.id(), Some(20)));
-        let Command::SaveSetting {
-            command_id,
-            setting,
-        } = state.start().unwrap()
-        else {
-            panic!()
-        };
-        assert_eq!(setting.key, "sidePanels");
-        assert_eq!(setting.value["a"]["open"], false);
-        assert!(setting.value.get("b").is_none());
-        assert!(!state.finish(first.id(), Some(21)));
-        assert!(state.saving());
-        assert!(!state.finish(&command_id, Some(23)));
-        assert!(state.start().is_none());
-    }
-
-    #[test]
     fn side_tab_survives_file_selection_and_reordering_without_duplicating() {
         let mut store = PanelStore::default();
         store.visibility("s", "/root", true, true);
@@ -688,35 +298,6 @@ mod tests {
     }
 
     #[test]
-    fn closing_selected_side_preserves_visibility_and_chooses_a_neighbour_or_new() {
-        for open in [true, false] {
-            for (tabs, expected) in [
-                (vec!["files", SIDE, "changes"], Key::Tool(Tab::Changes)),
-                (vec!["files", SIDE], Key::Tool(Tab::Files)),
-                (vec![SIDE], NEW),
-            ] {
-                let mut store = PanelStore::default();
-                let panel =
-                    SavedPanel::normalized(open, tabs.into_iter().map(Entry::tool), SIDE, None);
-                store.update("s", panel.clone());
-                store.update("other", panel.clone());
-                let pending = store.start().unwrap();
-                store.close_side("s");
-                store.update("s", panel.clone());
-                assert!(store.finish(pending.id(), Some(10)));
-                let Command::SaveSetting { setting, .. } = store.start().unwrap() else {
-                    panic!()
-                };
-                let saved = SavedPanel::parse(&setting.value["s"]).unwrap();
-                assert_eq!(saved.open, open);
-                assert_eq!(saved.deck().current, expected);
-                assert!(!saved.has_side());
-                assert_eq!(store.get("other"), Some(&panel));
-            }
-        }
-    }
-
-    #[test]
     fn closing_background_side_preserves_file_selection_and_range() {
         let mut store = PanelStore::default();
         let panel = SavedPanel::parse(&json!({
@@ -730,29 +311,7 @@ mod tests {
         let saved = store.get("s").unwrap();
         assert!(!saved.open);
         assert_eq!(saved.deck().current, Key::file("a"));
-        assert_eq!(saved.tabs[0].end_line, Some(9));
+        assert_eq!(saved.tabs()[0].position().2, Some(9));
         assert!(!saved.has_side());
-    }
-
-    #[test]
-    fn side_chat_keeps_file_order_and_no_failed_save_retries_itself() {
-        let mut store = PanelStore::default();
-        let panel=SavedPanel::parse(&json!({"open":true,"tabs":[{"kind":"files"},{"kind":"file","path":"a"},{"kind":"new"}],"activeTabId":"new"})).unwrap();
-        store.update("s", panel);
-        store.visibility("s", "/root", true, true);
-        let first = store.start().unwrap();
-        assert!(!store.finish(first.id(), None));
-        assert!(!store.saving());
-        store.visibility("s", "/root", false, false);
-        let Command::SaveSetting { setting, .. } = store.start().unwrap() else {
-            panic!()
-        };
-        let saved = SavedPanel::parse(&setting.value["s"]).unwrap();
-        assert_eq!(
-            saved.deck().order,
-            [Key::Tool(Tab::Files), Key::file("a"), Key::SideChat]
-        );
-        assert!(!saved.open);
-        assert!(saved.side());
     }
 }

@@ -2,7 +2,7 @@
 //! watch the same paged read, with no reads when both are closed.
 use super::*;
 use crate::preferences::ArchiveStamp;
-use bytebite_code_engine::LocalArchiveEntry;
+use bytebite_code_native_client::workspace_access::LocalArchiveEntry;
 
 impl Desktop {
     fn archive_card(

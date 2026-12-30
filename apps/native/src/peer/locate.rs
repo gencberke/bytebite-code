@@ -86,7 +86,7 @@ pub(super) async fn message(
         occurrence: 0,
     };
     let Reply::Find { results } = remote
-        .agent(
+        .peer_request(
             peer,
             Call::Find {
                 query: SessionFindQuery {

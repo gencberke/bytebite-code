@@ -46,7 +46,7 @@ impl Desktop {
             return;
         }
         state.reading = true;
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let read = tokio::task::spawn_blocking(move || engine.read_session_checkouts());
         cx.spawn(async move |this, cx| {
             let result = read.await;

@@ -36,7 +36,9 @@ export function checkRustBoundaries(metadata) {
     byName.set(pkg.name, pkg)
     byPath.set(path, pkg)
   }
-  for (const name of ['bytebite-code-engine', 'bytebite-code-codex', 'bytebite-code-claude']) {
+  const presentation = 'bytebite-code-native'
+  const client = 'bytebite-code-native-client'
+  for (const name of ['bytebite-code-engine', 'bytebite-code-codex', 'bytebite-code-claude', presentation, client]) {
     if (!byName.has(name)) throw new Error(`Required workspace package missing: ${name}`)
   }
   const graph = new Map()
@@ -63,18 +65,17 @@ export function checkRustBoundaries(metadata) {
     }
     graph.set(pkg.name, edges)
   }
-  const adapters = new Set(
-    [
-      'bytebite-code-codex',
-      'bytebite-code-claude',
-      'bytebite-code-antigravity',
-      'bytebite-code-opencode',
-      'bytebite-code-acp'
-    ].filter((name) => byName.has(name))
-  )
+  const adapterNames = [
+    'bytebite-code-codex',
+    'bytebite-code-claude',
+    'bytebite-code-antigravity',
+    'bytebite-code-opencode',
+    'bytebite-code-acp'
+  ]
+  const adapters = new Set(adapterNames.filter((name) => byName.has(name)))
   const engineRoots = ['bytebite-code-engine', 'bytebite-code-queue'].filter((name) => byName.has(name))
   const violations = []
-  function traverse(root, forbidden) {
+  function traverse(root, forbidden, stopAt) {
     const seen = new Set([root])
     const pending = [[root, [root]]]
     while (pending.length) {
@@ -82,7 +83,7 @@ export function checkRustBoundaries(metadata) {
       for (const edge of graph.get(name)) {
         const next = [...path, edge.name]
         if (forbidden(edge.name)) violations.push(next.join(' -> '))
-        if (edge.target && !seen.has(edge.name)) {
+        if (edge.target && edge.name !== stopAt && !seen.has(edge.name)) {
           seen.add(edge.name)
           pending.push([edge.name, next])
         }
@@ -96,6 +97,15 @@ export function checkRustBoundaries(metadata) {
     )
   }
   for (const root of adapters) traverse(root, (name) => engineRoots.includes(name))
+  // Only the actual workspace client can hide its implementation from presentation.
+  // Stop at that edge so a second route to the same crate is still checked.
+  // Cargo's dep.name is the package name even when the import is renamed.
+  const internals = new Set([...engineRoots, ...adapterNames, 'bytebite-code-remote', 'rusqlite'])
+  traverse(presentation, (name) => internals.has(name), client)
+  traverse(
+    client,
+    (name) => name === presentation || name === 'bytebite-code-desktop' || /^(gpui|tauri)(?:[-_]|$)/.test(name)
+  )
   // The agent endpoint is a door into the engine that the host wires up; the
   // two never depend on each other, and the endpoint reaches no adapter or UI.
   const endpoint = 'bytebite-code-agent-endpoint'

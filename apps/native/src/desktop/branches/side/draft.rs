@@ -1,7 +1,7 @@
 //! Before a first Send there is no engine Session. Retain this editor in the
 //! window, and reserve the exact outgoing message only on explicit submission.
 use super::*;
-use drafts::ReviewComment;
+use edits::ReviewComment;
 
 pub(super) struct Editor {
     pub input: Entity<TextareaState>,
@@ -16,7 +16,11 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        let text = match self.branches.journal().and_then(|db| db.draft(parent)) {
+        let text = match self
+            .branches
+            .client()
+            .and_then(|client| client.initial_question(parent))
+        {
             Ok(value) => value,
             Err(error) => {
                 self.notice = Some(error);
@@ -158,15 +162,7 @@ impl Desktop {
         // The first editor leaves the tree during admission. Hold focus in
         // the card so the new editor can inherit it only if the user stays.
         let transfer_focus = editor.input.focus_handle(cx).is_focused(w);
-        self.launch(
-            key,
-            Command::StartSideChat {
-                command_id: id(),
-                session_id: session_id.clone(),
-                text,
-            },
-            cx,
-        );
+        self.launch(key, &session_id, Intent::SideChat { text }, cx);
         if transfer_focus
             && self.branches.pending(&session_id, false).is_some()
             && let Some(focus) = self.branches.cards.focus.get(&session_id)
@@ -189,8 +185,8 @@ impl Desktop {
         }
         if self
             .branches
-            .journal()
-            .and_then(|db| db.save(&parent, ""))
+            .client()
+            .and_then(|client| client.discard_initial_question(&parent))
             .is_err()
         {
             self.notice = Some(STORAGE.into());

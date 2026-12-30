@@ -1,134 +1,45 @@
-//! Device-local launch choices. The engine owns provider model and effort
-//! memory; a project default stores only its instance and model, never effort.
+//! Workspace selection, picker focus and project launch defaults.
 use super::configuration::{Step, Target};
 use super::*;
 use bytebite_code_contracts::{DraftState, Project};
+use bytebite_code_native_client::workspace::{LaunchChoice, WorkspacePreferences};
 use gpui_component::input::{Input, InputState, MoveDown, MoveUp};
-use rusqlite::{Connection as Db, OpenFlags, params};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct Choice {
-    instance: String,
-    model: String,
-}
-
-#[derive(Default)]
 pub(in crate::desktop) struct Preferences {
-    db: Option<Db>,
-    defaults: HashMap<String, Choice>,
-    last: Option<String>,
-    draft: Option<String>,
+    saved: WorkspacePreferences,
     picker: Option<Picker>,
     target_generation: u64,
 }
 
 impl Preferences {
+    pub(in crate::desktop) fn new(saved: WorkspacePreferences) -> Self {
+        Self {
+            saved,
+            picker: None,
+            target_generation: 0,
+        }
+    }
+
     pub(super) fn pinned(&self, draft: &DraftState) -> bool {
         draft
             .project_id
-            .as_ref()
-            .and_then(|id| self.defaults.get(id))
+            .as_deref()
+            .and_then(|id| self.saved.project_default(id))
             .is_some_and(|choice| choice.instance == draft.provider_instance)
-    }
-
-    pub(in crate::desktop) fn open(dir: &std::path::Path) -> Self {
-        Self::load(dir).unwrap_or_default()
-    }
-
-    fn load(dir: &std::path::Path) -> rusqlite::Result<Self> {
-        let db = Db::open_with_flags(
-            dir.join("projects.sqlite3"),
-            OpenFlags::default() | OpenFlags::SQLITE_OPEN_NOFOLLOW,
-        )?;
-        db.busy_timeout(Duration::ZERO)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS defaults(project TEXT PRIMARY KEY,instance TEXT NOT NULL,model TEXT NOT NULL);
-           CREATE TABLE IF NOT EXISTS recent(slot INTEGER PRIMARY KEY,project TEXT);")?;
-        let defaults = db
-            .prepare("SELECT project,instance,model FROM defaults")?
-            .query_map([], |row| {
-                Ok((
-                    row.get(0)?,
-                    Choice {
-                        instance: row.get(1)?,
-                        model: row.get(2)?,
-                    },
-                ))
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        let read = |slot: i32| {
-            db.query_row("SELECT project FROM recent WHERE slot=?", [slot], |row| {
-                row.get(0)
-            })
-            .unwrap_or(None)
-        };
-        Ok(Self {
-            defaults,
-            last: read(0),
-            draft: read(1),
-            db: Some(db),
-            picker: None,
-            target_generation: 0,
-        })
-    }
-
-    fn save(&mut self, project: &str, value: Option<Choice>) -> bool {
-        let Some(db) = &self.db else { return false };
-        if let Some(choice) = value {
-            if db
-                .execute(
-                    "INSERT OR REPLACE INTO defaults VALUES(?,?,?)",
-                    params![project, choice.instance, choice.model],
-                )
-                .is_err()
-            {
-                return false;
-            }
-            self.defaults.insert(project.into(), choice);
-        } else {
-            if db
-                .execute("DELETE FROM defaults WHERE project=?", [project])
-                .is_err()
-            {
-                return false;
-            }
-            self.defaults.remove(project);
-        }
-        true
-    }
-
-    fn remember(&mut self, project: Option<&str>, draft: bool) {
-        let Some(db) = &self.db else { return };
-        for (slot, current) in [(0, &mut self.last), (1, &mut self.draft)] {
-            if (slot == 0 && project.is_none())
-                || (slot == 1 && !draft)
-                || current.as_deref() == project
-            {
-                continue;
-            }
-            if db
-                .execute(
-                    "INSERT OR REPLACE INTO recent VALUES(?,?)",
-                    params![slot, project],
-                )
-                .is_ok()
-            {
-                *current = project.map(str::to_owned);
-            }
-        }
     }
 }
 
-fn current(draft: &DraftState) -> Option<Choice> {
+fn current(draft: &DraftState) -> Option<LaunchChoice> {
     if draft.checking || draft.error.is_some() {
         return None;
     }
-    Some(Choice {
+    Some(LaunchChoice {
         instance: draft.provider_instance.clone(),
         model: draft.selection.as_ref()?.model.clone(),
     })
 }
 
-fn latest(sessions: &[SessionSummary], project: &str) -> Option<Choice> {
+fn latest(sessions: &[SessionSummary], project: &str) -> Option<LaunchChoice> {
     fn used(session: &SessionSummary) -> f64 {
         if session.latest_turn_compaction.is_none() {
             session
@@ -153,7 +64,7 @@ fn latest(sessions: &[SessionSummary], project: &str) -> Option<Choice> {
                 previous
             }
         })?;
-    Some(Choice {
+    Some(LaunchChoice {
         instance: last.provider_instance.clone(),
         model: last.latest_model_selection.model.clone(),
     })
@@ -188,7 +99,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn remember_session_project(&mut self) {
         if let Some(project) = self.summary(self.active).and_then(|s| s.project_id.clone()) {
-            self.projects.remember(Some(&project), false);
+            self.projects.saved.remember_session(&project);
         }
     }
 
@@ -209,16 +120,16 @@ impl Desktop {
             return;
         }
         let saved = if edited {
-            &self.projects.draft
+            self.projects.saved.draft_project()
         } else {
-            &self.projects.last
+            self.projects.saved.last_project()
         };
         if let Some(project) = self
             .model
             .snapshot
             .projects
             .iter()
-            .find(|p| Some(&p.id) == saved.as_ref())
+            .find(|p| Some(p.id.as_str()) == saved)
             && draft.project_id.as_ref() != Some(&project.id)
         {
             self.configure_workspace(project.root.clone(), Some(project.id.clone()), cx);
@@ -240,12 +151,12 @@ impl Desktop {
             && self.configuration.blocked(None).is_none()
             && draft.is_some_and(|d| d.error.is_none())
         {
-            self.projects.remember(project_id.as_deref(), true);
+            self.projects.saved.remember_draft(project_id.as_deref());
             return;
         }
         let mut choice = None;
         if !same && let Some(project) = &project_id {
-            if let Some(pinned) = self.projects.defaults.get(project) {
+            if let Some(pinned) = self.projects.saved.project_default(project) {
                 self.initial_provider.picked();
                 if self.model.check(&pinned.instance).is_some() {
                     choice = Some(pinned.clone());
@@ -336,9 +247,10 @@ impl Desktop {
                 self.configure_workspace(target.workspace, target.project_id, cx)
             }
             Some(Step::Selected(target)) => self.apply_workspace(target, cx),
-            Some(Step::Configured(target)) => {
-                self.projects.remember(target.project_id.as_deref(), true)
-            }
+            Some(Step::Configured(target)) => self
+                .projects
+                .saved
+                .remember_draft(target.project_id.as_deref()),
             Some(Step::Branch {
                 key,
                 mut request,
@@ -365,7 +277,7 @@ impl Desktop {
         }
         let draft = self.model.snapshot.draft.as_ref()?;
         let project = draft.project_id.as_ref()?;
-        let saved = self.projects.defaults.get(project);
+        let saved = self.projects.saved.project_default(project);
         let value = current(draft);
         if value.is_none() && saved.is_none() {
             return None;
@@ -393,14 +305,14 @@ impl Desktop {
             body = body.child(
                 action(label, label, p, cx, move |this, _, cx| {
                     if this.configuration.blocked(None).is_some()
-                        || this.projects.defaults.get(&project) != previous.as_ref()
+                        || this.projects.saved.project_default(&project) != previous.as_ref()
                         || this.model.snapshot.draft.as_ref().is_none_or(|d| {
                             d.project_id.as_ref() != Some(&project) || current(d) != reviewed
                         })
                     {
                         return;
                     }
-                    if !this.projects.save(&project, choice.clone()) {
+                    if !this.projects.saved.save_default(&project, choice.clone()) {
                         this.notice = Some("Could not save the project default.".into());
                     }
                     cx.notify();
@@ -709,30 +621,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Choice, Place, Preferences, Project};
-    #[test]
-    fn project_defaults_are_local_to_the_id_and_never_include_effort() {
-        let directory = tempfile::tempdir().unwrap();
-        // The host resolves the store parent before using SQLite NOFOLLOW.
-        // macOS temporary directories often start with the /var symlink.
-        let root = bytebite_code_contracts::path_spelling::canonical(directory.path()).unwrap();
-        let mut prefs = Preferences::load(&root).unwrap();
-        let choice = Choice {
-            instance: "work".into(),
-            model: "large".into(),
-        };
-        assert!(prefs.save("project-a", Some(choice.clone())));
-        prefs.remember(Some("project-a"), true);
-        prefs.remember(Some("project-b"), false);
-        drop(prefs);
-        let mut prefs = Preferences::load(&root).unwrap();
-        assert_eq!(prefs.defaults.get("project-a"), Some(&choice));
-        assert!(prefs.defaults.get("project-b").is_none());
-        assert_eq!(prefs.last.as_deref(), Some("project-b"));
-        assert_eq!(prefs.draft.as_deref(), Some("project-a"));
-        assert!(prefs.save("project-a", None));
-        assert!(Preferences::load(&root).unwrap().defaults.is_empty());
-    }
+    use super::{Place, Project};
 
     #[test]
     fn project_search_disambiguates_same_named_folders() {

@@ -1,0 +1,487 @@
+//! The native event stream carries typed projections. No local IPC serialization,
+//! polling, or second source of provider/Turn state.
+use async_channel::{Receiver, Sender};
+use bytebite_code_contracts::*;
+use bytebite_code_engine::{Engine, LocalTarget, Subscription};
+use std::{collections::HashMap, time::Duration};
+use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
+
+pub const STABLE_CONNECTION: Duration = Duration::from_secs(30);
+
+pub struct Model {
+    pub snapshot: Snapshot,
+    pub reads: crate::activity::state::ReadTimes,
+    pub settings: SettingsSnapshot,
+    pub resources: Option<Box<ResourceUsageSample>>,
+    queue_targets: HashMap<String, LocalTarget>,
+}
+
+pub enum Delivery {
+    Reconnected(Box<Model>),
+    Events(Vec<EngineEvent>),
+    Offline,
+}
+
+pub struct Connection {
+    task: JoinHandle<()>,
+    #[cfg(feature = "driver")]
+    gaps: Sender<()>,
+}
+
+impl Drop for Connection {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+pub type Connected = (Connection, Model, Receiver<Delivery>);
+
+impl Connection {
+    pub(crate) fn start(engine: Engine) -> Result<Connected, String> {
+        let (model, live) = subscribe(&engine)?;
+        let (tx, rx) = async_channel::bounded(8);
+        #[cfg(feature = "driver")]
+        let (gaps, inject) = async_channel::bounded(3);
+        let task = tokio::spawn(forward(
+            engine,
+            live,
+            model.snapshot.sequence,
+            tx,
+            #[cfg(feature = "driver")]
+            inject,
+        ));
+        Ok((
+            Self {
+                task,
+                #[cfg(feature = "driver")]
+                gaps,
+            },
+            model,
+            rx,
+        ))
+    }
+
+    /// Exercise both recovery subscriptions and then the offline path.
+    #[cfg(feature = "driver")]
+    pub fn lose_events(&self) -> bool {
+        (0..3).all(|_| self.gaps.try_send(()).is_ok())
+    }
+}
+
+type Live = tokio::sync::broadcast::Receiver<EngineEvent>;
+
+fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
+    let Subscription { snapshot, events } = engine.subscribe();
+    let settings = engine.read_settings().or_else(|error| {
+        // Storage failure must still reach the window with its recovery message.
+        if snapshot.storage.as_ref().is_some_and(|s| s.error.is_some()) {
+            Ok(SettingsSnapshot {
+                sequence: snapshot.sequence,
+                settings: vec![],
+            })
+        } else {
+            Err(error)
+        }
+    })?;
+    let queue_targets = snapshot
+        .sessions
+        .iter()
+        .filter_map(|row| LocalTarget::queue(&snapshot.epoch, row).map(|t| (row.id.clone(), t)))
+        .collect();
+    Ok((
+        Model {
+            queue_targets,
+            reads: Default::default(),
+            snapshot,
+            settings,
+            resources: None,
+        },
+        events,
+    ))
+}
+
+async fn forward(
+    engine: Engine,
+    mut live: Live,
+    mut sequence: u32,
+    tx: Sender<Delivery>,
+    #[cfg(feature = "driver")] gaps: Receiver<()>,
+) {
+    let mut recoveries = 0;
+    let mut subscribed = tokio::time::Instant::now();
+    loop {
+        #[cfg(not(feature = "driver"))]
+        let first = live.recv().await;
+        #[cfg(feature = "driver")]
+        let first = tokio::select! {
+            biased;
+            Ok(()) = gaps.recv() => Err(RecvError::Lagged(1)),
+            event = live.recv() => event,
+        };
+        match first {
+            Err(RecvError::Closed) => break,
+            Ok(event) if sequence.checked_add(1) == Some(event.sequence) => {
+                sequence = event.sequence;
+                let append = matches!(event.update, EngineUpdate::ContentAppended { .. });
+                let mut batch = vec![event];
+                // Coalesce a burst, but pass the first control change straight through.
+                if append {
+                    let deadline = tokio::time::Instant::now() + Duration::from_millis(8);
+                    while batch.len() < 24 {
+                        match tokio::time::timeout_at(deadline, live.recv()).await {
+                            Ok(Ok(event)) if sequence.checked_add(1) == Some(event.sequence) => {
+                                sequence = event.sequence;
+                                let control =
+                                    !matches!(event.update, EngineUpdate::ContentAppended { .. });
+                                batch.push(event);
+                                if control {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                            Ok(_) => {
+                                batch.clear();
+                                break;
+                            }
+                        }
+                    }
+                }
+                if !batch.is_empty() {
+                    if tx.send(Delivery::Events(batch)).await.is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        // A replacement subscription is atomic with its snapshot. Never append a
+        // fragment to the pre-gap revision or resubmit an uncertain command.
+        // A single event between bursts of lag is not a healthy stream.
+        // Bound the number of eager full snapshots in a noisy interval.
+        if subscribed.elapsed() >= STABLE_CONNECTION {
+            recoveries = 0;
+        }
+        recoveries += 1;
+        if recoveries > 2 {
+            break;
+        }
+        let source = engine.clone();
+        match tokio::task::spawn_blocking(move || subscribe(&source)).await {
+            Ok(Ok((model, next))) => {
+                subscribed = tokio::time::Instant::now();
+                sequence = model.snapshot.sequence;
+                live = next;
+                if tx
+                    .send(Delivery::Reconnected(Box::new(model)))
+                    .await
+                    .is_err()
+                {
+                    return;
+                }
+            }
+            _ => break,
+        }
+    }
+    let _ = tx.send(Delivery::Offline).await;
+}
+
+fn replace<T>(items: &mut Vec<T>, value: T, same: impl Fn(&T, &T) -> bool) {
+    if let Some(existing) = items.iter_mut().find(|old| same(old, &value)) {
+        *existing = value;
+    } else {
+        items.push(value);
+    }
+}
+
+impl Model {
+    pub fn session(&self, id: &str) -> Option<&SessionSummary> {
+        self.snapshot
+            .sessions
+            .iter()
+            .find(|session| session.id == id)
+    }
+
+    /// Capture at render time. A click may arrive after the row has changed.
+    pub fn queue_target(&self, session: &str) -> Option<&LocalTarget> {
+        self.queue_targets.get(session)
+    }
+
+    pub fn check(&self, instance: &str) -> Option<&ProviderCheck> {
+        self.snapshot
+            .provider_checks
+            .iter()
+            .find(|p| p.provider_instance == instance)
+    }
+
+    pub fn setting(&self, key: &str) -> Option<&serde_json::Value> {
+        self.settings
+            .settings
+            .iter()
+            .find(|s| s.key == key)
+            .map(|s| &s.value)
+    }
+
+    /// The receiver has already checked that the sequence is contiguous.
+    pub fn apply(&mut self, event: EngineEvent) {
+        let EngineEvent { sequence, update } = event;
+        let s = &mut self.snapshot;
+        s.sequence = sequence;
+        use EngineUpdate::*;
+        match update {
+            SessionChanged { session } => {
+                // Hash only on a queue change. Text fragments, timers and
+                // repaints must never rescan a queue of large prompts.
+                let old = s.sessions.iter_mut().find(|row| row.id == session.id);
+                if old.as_ref().is_none_or(|row| {
+                    row.queue != session.queue
+                        || row.provider_instance != session.provider_instance
+                        || row.archive.is_some() != session.archive.is_some()
+                }) {
+                    match LocalTarget::queue(&s.epoch, &session) {
+                        Some(target) => {
+                            self.queue_targets.insert(session.id.clone(), target);
+                        }
+                        None => {
+                            self.queue_targets.remove(&session.id);
+                        }
+                    }
+                }
+                if let Some(row) = old {
+                    self.reads
+                        .changed(row, &session, chrono::Utc::now().timestamp_millis());
+                    *row = session;
+                } else {
+                    s.sessions.push(session);
+                }
+            }
+            SessionRemoved { session_id } | SessionArchived { session_id } => {
+                self.reads.forget(&session_id);
+                self.queue_targets.remove(&session_id);
+                s.sessions.retain(|item| item.id != session_id);
+                s.restart_continuations
+                    .retain(|item| item.session_id != session_id);
+                if let Some(ids) = &mut s.background_task_sessions {
+                    ids.retain(|id| id != &session_id);
+                }
+            }
+            ProjectChanged { project } => replace(&mut s.projects, project, |a, b| a.id == b.id),
+            ProjectRemoved { project_id } => s.projects.retain(|item| item.id != project_id),
+            ProviderCheckChanged { check } => replace(&mut s.provider_checks, check, |a, b| {
+                a.provider_instance == b.provider_instance
+            }),
+            ProviderCheckRemoved { provider_instance } => s
+                .provider_checks
+                .retain(|p| p.provider_instance != provider_instance),
+            ProviderUpdatesChanged { updates } => s.provider_updates = updates,
+            ProviderProfilesChanged { profiles } => {
+                s.provider_checks.retain(|p| {
+                    !s.provider_profiles
+                        .iter()
+                        .any(|old| old.provider_instance == p.provider_instance)
+                        || profiles
+                            .iter()
+                            .any(|active| active.provider_instance == p.provider_instance)
+                });
+                s.command_catalogs.retain(|catalog| {
+                    let instance = &catalog.provider_instance;
+                    s.provider_profiles
+                        .iter()
+                        .find(|p| &p.provider_instance == instance)
+                        .is_none_or(|old| {
+                            profiles.iter().any(|p| {
+                                &p.provider_instance == instance && p.revision == old.revision
+                            })
+                        })
+                });
+                s.provider_profiles = profiles;
+            }
+            RemovedProvidersChanged { removed } => s.removed_providers = removed,
+            UsageLimitsChanged { limits } => replace(&mut s.usage_limits, limits, |a, b| {
+                a.provider_instance == b.provider_instance
+            }),
+            UsageLimitsRemoved { provider_instance } => s
+                .usage_limits
+                .retain(|p| p.provider_instance != provider_instance),
+            CommandCatalogChanged { catalog } => {
+                replace(&mut s.command_catalogs, catalog, |a, b| {
+                    a.provider_instance == b.provider_instance && a.workspace == b.workspace
+                })
+            }
+            CommandCatalogRemoved {
+                provider_instance,
+                workspace,
+            } => s
+                .command_catalogs
+                .retain(|p| p.provider_instance != provider_instance || p.workspace != workspace),
+            SettingChanged { setting } if sequence > self.settings.sequence => {
+                replace(&mut self.settings.settings, setting, |a, b| a.key == b.key);
+                self.settings.sequence = sequence;
+            }
+            SettingRemoved { key } if sequence > self.settings.sequence => {
+                self.settings.settings.retain(|v| v.key != key);
+                self.settings.sequence = sequence;
+            }
+            SessionControlChanged {
+                session_id,
+                has_background_tasks: Some(present),
+                ..
+            } => {
+                let ids = s.background_task_sessions.get_or_insert_default();
+                ids.retain(|id| id != &session_id);
+                if present {
+                    ids.push(session_id);
+                }
+            }
+            RestartContinuationChanged {
+                session_id,
+                continuation,
+            } => {
+                s.restart_continuations
+                    .retain(|item| item.session_id != session_id);
+                s.restart_continuations.extend(continuation);
+            }
+            DraftChanged { draft } => s.draft = draft,
+            StorageChanged { storage } => s.storage = Some(storage),
+            RuntimeRecoveryChanged { error } => s.runtime_recovery_error = error,
+            ResourceUsageChanged { sample } => self.resources = Some(sample),
+            _ => {}
+        }
+    }
+}
+
+pub struct CommandOutcome {
+    pub(crate) receipt: CommandReceipt,
+    pub(crate) through: u32,
+    pub(crate) destination_unavailable: bool,
+    pub(crate) branch: Option<Box<Command>>,
+    pub(crate) fork: Option<(String, Box<SessionFork>)>,
+    pub(crate) message_key: Option<String>,
+}
+
+impl CommandOutcome {
+    pub fn receipt(&self) -> &CommandReceipt {
+        &self.receipt
+    }
+
+    pub fn awaiting_fork(&self) -> bool {
+        self.fork.is_some()
+    }
+
+    pub fn through(&self) -> u32 {
+        self.through
+    }
+
+    pub(crate) fn origin(command: &Command) -> Option<String> {
+        Some(match command.message_scope()? {
+            MessageScope::New => crate::drafts::draft_key("new"),
+            MessageScope::Session(id) => crate::drafts::session_key(id),
+        })
+    }
+
+    pub(crate) fn resolve(
+        engine: &Engine,
+        receipt: CommandReceipt,
+        through: u32,
+        first: bool,
+        message_key: Option<String>,
+    ) -> Result<Self, String> {
+        // A replay can return an accepted receipt for an archived session.
+        // Query the engine on this worker, before the UI settles its draft.
+        let destination_unavailable = first
+            && receipt.accepted
+            && !engine.session_is_active(
+                receipt
+                    .session_id
+                    .as_deref()
+                    .ok_or("Missing first message destination.")?,
+            )?;
+        let fork = if !first && message_key.is_some() && receipt.accepted {
+            let session = receipt
+                .session_id
+                .as_deref()
+                .ok_or("Missing message destination.")?;
+            engine.pending_local_fork(session)?
+        } else {
+            None
+        };
+        Ok(Self {
+            receipt,
+            through,
+            fork,
+            destination_unavailable,
+            message_key,
+            branch: None,
+        })
+    }
+}
+
+/// Admission and completion are different. A join failure cannot establish
+/// rejection; the sender must keep its pending identity for reconciliation.
+pub(crate) async fn dispatch(
+    engine: Engine,
+    command: Command,
+    target: Option<LocalTarget>,
+) -> Result<CommandOutcome, String> {
+    match command {
+        Command::DeleteSession {
+            command_id,
+            session_id,
+            remove_worktree,
+        } if target.is_none() => Ok(CommandOutcome {
+            receipt: engine
+                .dispatch_delete(command_id, session_id, remove_worktree)
+                .await,
+            through: 0,
+            destination_unavailable: false,
+            message_key: None,
+            fork: None,
+            branch: None,
+        }),
+        other => tokio::task::spawn_blocking(move || {
+            let synchronize = matches!(
+                &other,
+                Command::Configure { .. }
+                    | Command::AddProject { .. }
+                    | Command::SelectProvider { .. }
+                    | Command::ConfigureSessionModel { .. }
+                    | Command::ConfigureWorkModes { .. }
+                    | Command::ChooseDraftWorkspace { .. }
+            ) || matches!(&other, Command::SaveSetting { setting, .. }
+                if setting.key == crate::activity::SIDEBAR_SETTING_KEY);
+            let first = other.message_scope() == Some(MessageScope::New);
+            let origin = CommandOutcome::origin(&other);
+            let branch = matches!(
+                &other,
+                Command::CreateFork { .. } | Command::StartSideChat { .. }
+            )
+            .then(|| Box::new(other.clone()));
+            let receipt = if origin.is_some() {
+                if target.as_ref() == Some(&LocalTarget::receipt_only()) {
+                    engine.local_message_receipt(&other)?.ok_or(
+                        "Delivery is unconfirmed. Review the session before sending a new message.",
+                    )?
+                } else {
+                    engine.deliver_local_message(other, target.as_ref())?
+                }
+            } else {
+                match target {
+                    Some(target) => engine.dispatch_current(other, &target),
+                    None => engine.dispatch(other),
+                }
+            };
+            let through = if synchronize && receipt.accepted {
+                engine.event_sequence()?
+            } else {
+                0
+            };
+            let mut outcome = CommandOutcome::resolve(&engine, receipt, through, first, origin)?;
+            outcome.branch = branch;
+            Ok(outcome)
+        })
+        .await
+        .map_err(|_| {
+            "Delivery could not be confirmed. Check the session before retrying.".to_owned()
+        })?,
+    }
+}

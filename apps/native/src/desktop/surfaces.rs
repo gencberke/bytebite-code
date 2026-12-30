@@ -415,7 +415,7 @@ impl Desktop {
         };
         let editor = cx.new(|cx| {
             Checkout::new(
-                self.host.engine.clone(),
+                self.host.workspace.clone(),
                 target,
                 revision.clone(),
                 self.palette,

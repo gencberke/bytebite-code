@@ -1,64 +1,34 @@
 //! Device-local chrome. Keep normal window bounds separate from maximization,
 //! and user-selected widths separate from the current viewport's constraints.
 use super::*;
-use serde::{Deserialize, Serialize};
-use std::{fs, io, path::Path, sync::Mutex};
+use bytebite_code_native_client::device_preferences::{
+    DevicePreferences, SavedBounds, SavedFrame, SavedLayout, SavedOrigin, SavedSize,
+};
+use std::sync::Mutex;
 
-const FILE: &str = "window-layout.json";
-const MAX_BYTES: u64 = 1024 * 1024;
-
-#[derive(Clone, Copy, Deserialize, Serialize)]
-pub(super) struct Frame {
-    display: Option<Uuid>,
-    // Logical coordinates relative to the display, so moving a monitor
-    // doesn't strand the window at its old global desktop coordinates.
-    bounds: Bounds<Pixels>,
-    maximized: bool,
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(default)]
 pub(crate) struct WindowLayout {
-    pub(super) frame: Option<Frame>,
-    pub(super) sidebar: bool,
-    pub(super) sidebar_width: f32,
-    pub(super) panel_width: f32,
-    pub(super) collapsed: HashSet<String>,
-}
-
-impl Default for WindowLayout {
-    fn default() -> Self {
-        Self {
-            frame: None,
-            sidebar: true,
-            sidebar_width: 280.,
-            panel_width: 480.,
-            collapsed: HashSet::new(),
-        }
-    }
+    pub(super) saved: SavedLayout,
+    pub(super) filters: activity::ActivityFilters,
 }
 
 impl WindowLayout {
-    pub(crate) fn load(directory: &Path) -> Self {
-        let path = directory.join(FILE);
-        let mut layout = fs::symlink_metadata(&path)
-            .ok()
-            .filter(|m| m.is_file() && m.len() <= MAX_BYTES)
-            .and_then(|_| fs::read(path).ok())
-            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
-            .unwrap_or_default();
+    pub(crate) fn load(preferences: &DevicePreferences) -> Self {
+        let mut layout = preferences.layout();
         if !(220.0..=500.0).contains(&layout.sidebar_width) {
-            layout.sidebar_width = Self::default().sidebar_width;
+            layout.sidebar_width = SavedLayout::default().sidebar_width;
         }
         if !(chrome::MIN_PANEL..=900.).contains(&layout.panel_width) {
-            layout.panel_width = Self::default().panel_width;
+            layout.panel_width = SavedLayout::default().panel_width;
         }
         layout.collapsed.retain(|key| key.starts_with("projects:"));
-        layout
+        Self {
+            saved: layout,
+            filters: preferences.filters(),
+        }
     }
 
     pub(crate) fn placement(&self, cx: &App) -> (Option<DisplayId>, WindowBounds) {
-        let saved = self.frame.and_then(|f| f.display).and_then(|id| {
+        let saved = self.saved.frame.and_then(|f| f.display).and_then(|id| {
             cx.displays()
                 .into_iter()
                 .find(|d| d.uuid().ok() == Some(id))
@@ -75,19 +45,21 @@ impl WindowLayout {
     }
 
     fn fit(&self, area: Bounds<Pixels>, position: bool) -> WindowBounds {
-        let frame = self.frame.filter(|f| {
+        let frame = self.saved.frame.filter(|f| {
             [f.bounds.size.width, f.bounds.size.height]
                 .into_iter()
-                .all(|n| (1.0..=65535.0).contains(&n.as_f32()))
+                .all(|n| (1.0..=65535.0).contains(&n))
         });
-        let preferred = frame.map_or(size(px(1280.), px(850.)), |f| f.bounds.size);
+        let preferred = frame.map_or(size(px(1280.), px(850.)), |f| {
+            size(px(f.bounds.size.width), px(f.bounds.size.height))
+        });
         let width = preferred.width.max(px(800.)).min(area.size.width);
         let height = preferred.height.max(px(600.)).min(area.size.height);
         let free = size(area.size.width - width, area.size.height - height);
         let offset = if let Some(f) = frame.filter(|_| position) {
             point(
-                f.bounds.origin.x.max(px(0.)).min(free.width),
-                f.bounds.origin.y.max(px(0.)).min(free.height),
+                px(f.bounds.origin.x).max(px(0.)).min(free.width),
+                px(f.bounds.origin.y).max(px(0.)).min(free.height),
             )
         } else {
             point(free.width / 2., free.height / 2.)
@@ -98,17 +70,6 @@ impl WindowLayout {
         } else {
             WindowBounds::Windowed(bounds)
         }
-    }
-
-    fn save(&self, directory: &Path) -> io::Result<()> {
-        let mut file = tempfile::NamedTempFile::new_in(directory)?;
-        serde_json::to_writer(file.as_file_mut(), self)?;
-        if file.as_file().metadata()?.len() > MAX_BYTES {
-            return Err(io::Error::other("Window layout is too large."));
-        }
-        file.as_file().sync_all()?;
-        file.persist(directory.join(FILE))?;
-        Ok(())
     }
 }
 
@@ -140,14 +101,14 @@ fn restore_maximized(window: &Window) -> bool {
 }
 
 pub(super) struct Store {
-    frame: Option<Frame>,
+    frame: Option<SavedFrame>,
     pending: Option<Task<()>>,
     revision: u64,
     written: Arc<Mutex<u64>>,
 }
 
 impl Store {
-    pub(super) fn new(frame: Option<Frame>) -> Self {
+    pub(super) fn new(frame: Option<SavedFrame>) -> Self {
         Self {
             frame,
             pending: None,
@@ -171,15 +132,25 @@ impl Desktop {
         let maximized = matches!(state, WindowBounds::Maximized(_));
         #[cfg(target_os = "windows")]
         let maximized = maximized || restore_maximized(window);
-        self.window_layout.frame = Some(Frame {
+        self.window_layout.frame = Some(SavedFrame {
             display: display.uuid().ok(),
-            bounds,
+            // Coordinates are relative to the display, even if it moves.
+            bounds: SavedBounds {
+                origin: SavedOrigin {
+                    x: bounds.origin.x.as_f32(),
+                    y: bounds.origin.y.as_f32(),
+                },
+                size: SavedSize {
+                    width: bounds.size.width.as_f32(),
+                    height: bounds.size.height.as_f32(),
+                },
+            },
             maximized,
         });
     }
 
     fn layout_write(&mut self) -> impl FnOnce() + Send + 'static + use<> {
-        let layout = WindowLayout {
+        let layout = SavedLayout {
             frame: self.window_layout.frame,
             sidebar: self.sidebar,
             sidebar_width: self.sidebar_width,
@@ -194,14 +165,14 @@ impl Desktop {
         self.window_layout.revision += 1;
         let revision = self.window_layout.revision;
         let written = self.window_layout.written.clone();
-        let directory = self.host.directory.clone();
+        let preferences = self.host.device_preferences();
         move || {
             // A delayed resize must never overwrite the final quit snapshot.
             if let Ok(mut current) = written.lock()
                 && *current < revision
             {
                 *current = revision;
-                let _ = layout.save(&directory);
+                let _ = preferences.save_layout(&layout);
             }
         }
     }
@@ -228,17 +199,26 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Frame, WindowLayout};
+    use super::{
+        DevicePreferences, SavedBounds, SavedFrame, SavedLayout, SavedOrigin, SavedSize,
+        WindowLayout,
+    };
     use gpui::{Bounds, WindowBounds, point, px, size};
     use std::collections::HashSet;
 
     #[test]
     fn fits_changed_displays_without_replacing_the_preferred_widths() {
-        let directory = tempfile::tempdir().unwrap();
-        let layout = WindowLayout {
-            frame: Some(Frame {
+        let (preferences, _directory) = DevicePreferences::temporary();
+        let layout = SavedLayout {
+            frame: Some(SavedFrame {
                 display: None,
-                bounds: Bounds::new(point(px(1900.), px(-80.)), size(px(1000.), px(850.))),
+                bounds: SavedBounds {
+                    origin: SavedOrigin { x: 1900., y: -80. },
+                    size: SavedSize {
+                        width: 1000.,
+                        height: 850.,
+                    },
+                },
                 maximized: true,
             }),
             sidebar: false,
@@ -246,10 +226,10 @@ mod tests {
             panel_width: 790.,
             collapsed: HashSet::from(["projects:recents".into(), "projects:one".into()]),
         };
-        layout.save(directory.path()).unwrap();
-        let saved = WindowLayout::load(directory.path());
+        preferences.save_layout(&layout).unwrap();
+        let restored_layout = WindowLayout::load(&preferences);
         let area = Bounds::new(point(px(-1200.), px(40.)), size(px(1200.), px(700.)));
-        let restored = saved.fit(area, true);
+        let restored = restored_layout.fit(area, true);
         assert_eq!(
             restored.get_bounds(),
             Bounds::new(point(px(-1000.), px(40.)), size(px(1000.), px(700.)))
@@ -259,11 +239,17 @@ mod tests {
             cfg!(target_os = "windows")
         );
         assert_eq!(
-            saved.fit(area, false).get_bounds().origin,
+            restored_layout.fit(area, false).get_bounds().origin,
             point(px(-1100.), px(40.))
         );
-        assert!(!saved.sidebar);
-        assert_eq!((saved.sidebar_width, saved.panel_width), (460., 790.));
-        assert_eq!(saved.collapsed, layout.collapsed);
+        assert!(!restored_layout.saved.sidebar);
+        assert_eq!(
+            (
+                restored_layout.saved.sidebar_width,
+                restored_layout.saved.panel_width
+            ),
+            (460., 790.)
+        );
+        assert_eq!(restored_layout.saved.collapsed, layout.collapsed);
     }
 }

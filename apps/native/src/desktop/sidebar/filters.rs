@@ -2,51 +2,6 @@
 //! project identities, so they stay on the computer displaying the list.
 use super::*;
 use activity::ActivityFilters;
-use std::{
-    fs,
-    io::{self, Write},
-    path::Path,
-};
-
-const FILE: &str = "activity-filters.json";
-
-fn restore(profile: &Path) -> ActivityFilters {
-    let path = profile.join(FILE);
-    if fs::symlink_metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= 1024 * 1024)
-        && let Ok(raw) = fs::read_to_string(path)
-    {
-        return ActivityFilters::from_storage_json(&raw);
-    }
-    ActivityFilters::default()
-}
-
-fn persist(profile: &Path, f: &ActivityFilters) -> io::Result<()> {
-    let bytes = json!({"filters":{"status":f.status,"project":f.project,"provider":f.provider,
-        "worktree":f.worktree,"read":f.read,"date":f.date,"environment":f.environment}})
-    .to_string();
-    if bytes.len() > 1024 * 1024 {
-        return Err(io::Error::other("Filter settings are too large."));
-    }
-    let temp = profile.join(format!(".activity-{}.tmp", id()));
-    let mut options = fs::OpenOptions::new();
-    options.create_new(true).write(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(&temp)?;
-    let result = (|| {
-        file.write_all(bytes.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp, profile.join(FILE))
-    })();
-    if result.is_err() {
-        let _ = fs::remove_file(temp);
-    }
-    result
-}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Field {
@@ -173,12 +128,7 @@ impl State {
         model: &'a Model,
         active: bool,
         selected: Option<&str>,
-        profile: &Path,
     ) -> Vec<activity::Group<activity::ActivityRow<'a>>> {
-        if !self.loaded {
-            self.filters = restore(profile);
-            self.loaded = true;
-        }
         self.hidden = 0;
         self.empty = false;
         if active {
@@ -218,7 +168,12 @@ impl Desktop {
     fn apply_filters(&mut self, cx: &mut Cx) {
         let state = &mut self.sidebar_state;
         state.opened = None;
-        if persist(&self.host.directory, &state.filters).is_err() {
+        if self
+            .host
+            .device_preferences()
+            .save_filters(&state.filters)
+            .is_err()
+        {
             self.notice = Some(
                 "Filters changed for this window, but could not be saved on this computer.".into(),
             );
@@ -516,20 +471,21 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{ActivityFilters, Field, persist, restore};
+    use super::{ActivityFilters, Field};
+    use bytebite_code_native_client::device_preferences::DevicePreferences;
     #[test]
     fn local_filter_replacement_preserves_multiple_selections_but_only_one_period() {
-        let dir = tempfile::tempdir().unwrap();
+        let (preferences, _directory) = DevicePreferences::temporary();
         let mut f = ActivityFilters::default();
         Field::Status.toggle(&mut f, "working");
         Field::Date.toggle(&mut f, "today");
-        persist(dir.path(), &f).unwrap();
+        preferences.save_filters(&f).unwrap();
         Field::Status.toggle(&mut f, "attention");
         Field::Date.toggle(&mut f, "week");
-        persist(dir.path(), &f).unwrap();
-        let saved = restore(dir.path());
+        preferences.save_filters(&f).unwrap();
+        let saved = preferences.filters();
         assert_eq!(saved.status, ["working", "attention"]);
         assert_eq!(saved.date, ["week"]);
-        assert!(restore(tempfile::tempdir().unwrap().path()).is_empty());
+        assert!(DevicePreferences::temporary().0.filters().is_empty());
     }
 }

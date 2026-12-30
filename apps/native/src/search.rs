@@ -25,7 +25,7 @@ use bytebite_code_contracts::{
     HistoryWindow, MessageAuthor, SearchRange, SessionFindPosition, SessionFindQuery,
     SessionMessageMatch, SessionSearchQuery, SessionSearchResults,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, EventEmitter, FontWeight,
     HighlightStyle, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _, Render,
@@ -87,7 +87,7 @@ pub enum SearchEvent {
 /// The native search panel. `session == None` is the search-and-actions
 /// palette; `session == Some(id)` is the Find bar for that Session.
 pub struct SearchView {
-    engine: Engine,
+    engine: LocalWorkspace,
     session: Option<String>,
     palette: Palette,
     input: Entity<InputState>,
@@ -200,7 +200,7 @@ enum OpenOutcome {
 
 impl SearchView {
     pub fn new(
-        engine: Engine,
+        engine: LocalWorkspace,
         context: SearchContext,
         session: Option<String>,
         palette: Palette,
@@ -1535,7 +1535,7 @@ fn highlighted_text(text: &str, ranges: &[Range<usize>], palette: Palette) -> St
     StyledText::new(SharedString::from(text.to_string())).with_highlights(highlights)
 }
 
-// MARK: Engine helpers
+// MARK: LocalWorkspace helpers
 
 async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
@@ -1563,7 +1563,7 @@ fn confirmed_message<'a>(
 
 // Never substitute the latest turn when a delayed message lookup loses its anchor.
 fn turn_position(
-    engine: &Engine,
+    engine: &LocalWorkspace,
     session_id: &str,
     turn_id: &str,
     epoch: &str,

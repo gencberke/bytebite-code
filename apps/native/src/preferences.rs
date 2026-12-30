@@ -1,4 +1,4 @@
-//! First run and Settings share one set of controlled inputs. Engine events
+//! First run and Settings share one set of controlled inputs. LocalWorkspace events
 //! provide the saved values, including after a refused write or a reconnect.
 mod account;
 mod appearance;
@@ -50,7 +50,7 @@ pub enum PreferencesEvent {
     SidebarSubmitted { token: String, value: Value },
     SigningOut,
     Close,
-    OpenArchive(bytebite_code_engine::LocalArchiveEntry),
+    OpenArchive(bytebite_code_native_client::workspace_access::LocalArchiveEntry),
     OpenPeer(crate::remote::Peer, String),
 }
 
@@ -378,7 +378,7 @@ impl Preferences {
     fn send_observed(
         &mut self,
         command: Command,
-        target: Option<bytebite_code_engine::LocalTarget>,
+        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
         cx: &mut Context<Self>,
     ) {
         if self.onboarding && self.setup_read_only {

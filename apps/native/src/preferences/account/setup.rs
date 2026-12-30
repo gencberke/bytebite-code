@@ -1,18 +1,13 @@
 //! Local setup progress. Only an explicit Continue may change incoming access.
 mod server_qr;
 use super::*;
-use bytebite_code_contracts::RemoteClientStatus;
-use bytebite_code_remote::origin;
+use bytebite_code_native_client::remote_access::{origin, same_computer};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Stage {
     SignIn,
     Name,
     Add,
-}
-
-pub(super) fn same_computer(client: &RemoteClientStatus, endpoint: &str, server: &str) -> bool {
-    client.client_id.as_deref() == Some(endpoint) && client.origin.as_deref() == Some(server)
 }
 
 pub(in crate::preferences) fn computer_name(status: &Status) -> &str {
@@ -74,7 +69,7 @@ impl Account {
         };
         // Dropping the task on edits or dismissal also discards a late same-origin result.
         self.google_probe = Some(cx.spawn(async move |this, cx| {
-            let result = tokio::spawn(async move { remote.client(request).await }).await;
+            let result = Request::Outgoing(request).submit(remote).await;
             let Ok(Ok(reply)) = result else {
                 return;
             };

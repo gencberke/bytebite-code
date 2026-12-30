@@ -214,7 +214,7 @@ impl Desktop {
         };
         let generation = Uuid::new_v4();
         state.generation = generation;
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let target = state.target.clone();
         state.job = Some(cx.spawn_in(w, async move |this, cx| {
             for source in target.sources {
@@ -285,7 +285,7 @@ impl Desktop {
             Effect::Import(choice) => {
                 let generation = Uuid::new_v4();
                 state.generation = generation;
-                let engine = self.host.engine.clone();
+                let engine = self.host.workspace.clone();
                 let project = state.target.project.clone();
                 state.job = Some(cx.spawn_in(w, async move |this, cx| {
                     let reviewed = choice.clone();

@@ -399,7 +399,7 @@ impl Desktop {
         let session = history.control.session_id.clone();
         let lease = Arc::downgrade(&state.read(cx).lease);
         let weak = state.downgrade();
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let job = cx.spawn_in(window, async move |this, cx| {
             let Ok(permit) = READS.acquire().await else {
                 return;

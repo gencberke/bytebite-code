@@ -180,7 +180,7 @@ impl PeerView {
                 if !remote.readable(&peer) {
                     return false;
                 }
-                matches!(remote.agent(&peer, call).await, Ok(Reply::Accepted))
+                matches!(remote.peer_request(&peer, call).await, Ok(Reply::Accepted))
             })
             .await;
             let _ = this.update(cx, |this, cx| {

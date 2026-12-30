@@ -94,7 +94,7 @@ impl PeerView {
         c.draft.template_revision =
             Some(choice.map_or_else(|| revision.to_string(), |v| v.encode()));
         c.draft.sync_revision(true, Some(revision));
-        c.unsaved = self.remote.drafts.edit(key, &c.draft).err();
+        c.unsaved = self.remote.edit_composer(key, &c.draft).err();
         cx.notify();
     }
 

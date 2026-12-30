@@ -8,7 +8,7 @@ use gpui::FocusHandle;
 use gpui_component::input::InputState;
 use std::collections::{HashMap, VecDeque};
 
-const MAX_FILES: usize = 32;
+use bytebite_code_native_client::local_settings::panels::MAX_FILES;
 const MAX_SESSIONS: usize = 32;
 const NEW: Key = Key::Tool(Tab::New);
 

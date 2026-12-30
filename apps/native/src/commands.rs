@@ -10,7 +10,7 @@ use crate::{connection::Model, theme::Palette};
 use bytebite_code_contracts::{
     CommandCatalog, CommandCatalogState, ProviderCommand, SessionSummary, SkillSelection,
 };
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{
     Context, EventEmitter, ScrollStrategy, Task, UniformListScrollHandle, Window, prelude::*,
 };
@@ -169,7 +169,7 @@ impl Choices {
 }
 
 pub struct Commands {
-    engine: Engine,
+    engine: LocalWorkspace,
     palette: Palette,
     target: Target,
     expected: String,
@@ -191,7 +191,7 @@ pub struct Commands {
 }
 
 impl Commands {
-    pub fn new(engine: Engine, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
+    pub fn new(engine: LocalWorkspace, _window: &mut Window, _cx: &mut Context<Self>) -> Self {
         Self {
             engine,
             palette: Palette::new(false, false),

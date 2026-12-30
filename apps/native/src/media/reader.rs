@@ -1,6 +1,6 @@
 //! A seekable decoder input with exactly one bounded, revision-pinned window.
 //! No OS path or URL is ever handed to the decoder.
-use super::{Engine, request};
+use super::{LocalWorkspace, request};
 use bytebite_code_contracts::{WorkspaceFileContent, WorkspacePreviewFormat};
 use std::{
     io::{self, Read, Seek, SeekFrom},
@@ -14,7 +14,7 @@ use tokio::runtime::Handle;
 const CHUNK: usize = 256 * 1024;
 
 pub(super) struct Reader {
-    engine: Engine,
+    engine: LocalWorkspace,
     runtime: Handle,
     session: String,
     path: String,
@@ -29,7 +29,7 @@ pub(super) struct Reader {
 
 impl Reader {
     pub fn open(
-        engine: Engine,
+        engine: LocalWorkspace,
         runtime: Handle,
         session: String,
         path: String,

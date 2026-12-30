@@ -338,7 +338,7 @@ impl Desktop {
                 }
                 state.update(cx, |s, _| s.open = true);
                 cx.notify();
-                target.id.is_none().then(|| this.host.engine.clone())
+                target.id.is_none().then(|| this.host.workspace.clone())
             });
             let Ok(Some(engine)) = engine else { return };
             let request = target.clone();

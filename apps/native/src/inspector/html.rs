@@ -58,7 +58,7 @@ impl HtmlFile {
 
     // Only used after isolation. Probe the engine's opaque revision, which
     // also binds the path and workspace, without fetching another body.
-    pub async fn verify_revision(&self, engine: &Engine) -> Result<(), String> {
+    pub async fn verify_revision(&self, engine: &LocalWorkspace) -> Result<(), String> {
         engine
             .read_workspace_file_range(
                 self.session.clone(),

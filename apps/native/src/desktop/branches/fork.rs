@@ -172,11 +172,8 @@ impl Desktop {
             };
             this.launch(
                 this.active,
-                Command::CreateFork {
-                    command_id: id(),
-                    session_id: target.source,
-                    turn_id: Some(point),
-                },
+                &target.source,
+                Intent::Fork { turn_id: point },
                 cx,
             );
         });
@@ -200,9 +197,9 @@ impl Desktop {
         let floor = self.model.snapshot.sequence;
         let ticket = id();
         self.branches.lookup = Some((ticket.clone(), session.clone()));
-        let engine = self.host.engine.clone();
+        let workspace = self.host.workspace.clone();
         let requested = session.clone();
-        let job = tokio::task::spawn_blocking(move || engine.read_session_activity(&requested));
+        let job = tokio::task::spawn_blocking(move || workspace.read_session_activity(&requested));
         cx.spawn_in(window, async move |this, cx| {
             let result = job.await;
             let _ = this.update_in(cx, |this, w, cx| {

@@ -33,7 +33,6 @@ use crate::{
     checkout::{Checkout, CheckoutEvent},
     commands::{Commands, CommandsEvent},
     connection::{Connection, Delivery, Model},
-    drafts::{self, Draft, DraftStore, LOCAL},
     extensions::{Extensions, ExtensionsEvent},
     history::History,
     host::Host,
@@ -53,6 +52,9 @@ use bytebite_code_contracts::{
     AttachedMessageTarget, BranchTarget, Command, CommandReceipt, EngineEvent, EngineUpdate,
     HistoryItem, HistoryTextValue, ItemKind, ModelSelection, QuestionAnswer, SessionSummary,
     Setting, SwitchBranchRequest, TurnOverview, TurnStatus, WorkModes,
+};
+use bytebite_code_native_client::delivery::{
+    self as edits, Composers, Draft, Editor, LocalMessages,
 };
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -82,8 +84,9 @@ struct RetainedStop {
 }
 
 struct Tab {
+    editor: Editor,
     // Archive membership never enters the active session snapshot.
-    archive: Option<bytebite_code_engine::LocalArchiveEntry>,
+    archive: Option<bytebite_code_native_client::workspace_access::LocalArchiveEntry>,
     archive_restore: Option<String>,
     session: Option<String>,
     input: Entity<TextareaState>,
@@ -150,10 +153,6 @@ impl Tab {
         }
     }
 
-    fn key(&self) -> String {
-        key_for(self.session.as_deref())
-    }
-
     fn control(&self) -> Option<&bytebite_code_contracts::SessionControl> {
         self.history
             .as_ref()
@@ -169,12 +168,6 @@ impl Tab {
                 turn.status.is_active() && Some(&turn.session_id) == self.session.as_ref()
             })
     }
-}
-
-fn key_for(session: Option<&str>) -> String {
-    session
-        .map(drafts::session_key)
-        .unwrap_or_else(|| drafts::draft_key("new"))
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -208,7 +201,7 @@ pub struct Desktop {
     settings_tab: bool,
     environment: choices::Environment,
     host: Arc<Host>,
-    store: DraftStore,
+    composers: Composers,
     branches: branches::State,
     stops: delivery::stop::Stops,
     restarts: conversation::restart::Restarts,
@@ -294,7 +287,7 @@ impl Desktop {
 
     pub fn new(
         host: Arc<Host>,
-        store: DraftStore,
+        (composers, results): LocalMessages,
         remote: Remote,
         (connection, model, events): Stream,
         layout: WindowLayout,
@@ -391,9 +384,8 @@ impl Desktop {
             }
         })
         .detach();
-        let scene = cx.new(|cx| Scene::new(&host.directory, cx));
-        let (dispatch, results) =
-            bytebite_code_native::dispatch::Dispatch::start(host.engine.clone());
+        let scene = cx.new(|cx| Scene::new(host.scene_folder(), cx));
+        let dispatch = composers.actions();
         let awake = Awake::new(&model.settings, &model.snapshot);
         cx.spawn_in(window, async move |this, cx| {
             while let Ok((token, result)) = results.recv().await {
@@ -410,14 +402,14 @@ impl Desktop {
         })
         .detach();
         let receive = Self::listen(events, window, cx);
-        let extensions = cx.new(|cx| Extensions::new(host.engine.clone(), window, cx));
+        let extensions = cx.new(|cx| Extensions::new(host.workspace.clone(), window, cx));
         cx.subscribe_in(
             &extensions,
             window,
             |this, _, event: &ExtensionsEvent, window, cx| this.extension_event(event, window, cx),
         )
         .detach();
-        let suggestions = cx.new(|cx| Commands::new(host.engine.clone(), window, cx));
+        let suggestions = cx.new(|cx| Commands::new(host.workspace.clone(), window, cx));
         cx.subscribe_in(
             &suggestions,
             window,
@@ -476,8 +468,8 @@ impl Desktop {
         let inspector = Self::make_inspector(&host, window, cx);
         let activity = sidebar::activity_view(&model);
         let focus = cx.focus_handle();
-        let branches = branches::State::open(&host.directory);
-        let pages = pages::Cards::open(&host.directory);
+        let branches = branches::State::open(host.branches(&dispatch));
+        let pages = pages::Cards::open(host.page_recovery());
         // Only a readable startup snapshot can establish that setup is
         // needed. A later write failure is not evidence of completion.
         let skip_setup = cfg!(feature = "acceptance")
@@ -499,7 +491,7 @@ impl Desktop {
             initial_provider: Default::default(),
             focus_checks: Default::default(),
             model_picker: None,
-            projects: choices::workspace::Preferences::open(&host.directory),
+            projects: choices::workspace::Preferences::new(host.workspace_preferences()),
             style,
             settings_tab: false,
             environment: Default::default(),
@@ -508,12 +500,12 @@ impl Desktop {
             restarts: Default::default(),
             notifications,
             usage_watch: usage_watch::State::new(
-                host.engine.clone(),
+                host.local_settings.watch_usage(),
                 window.visibility() == WindowVisibility::Visible,
             ),
             upgrade_notice: host.upgraded,
             host,
-            store,
+            composers,
             model,
             _connection: connection,
             _receive: receive,
@@ -540,18 +532,18 @@ impl Desktop {
             other_panel: None,
             next_tab: 1,
             navigation: navigation::Navigation::default(),
-            window_layout: window_layout::Store::new(layout.frame),
-            sidebar: layout.sidebar,
-            sidebar_width: layout.sidebar_width,
-            panel_width: layout.panel_width,
+            window_layout: window_layout::Store::new(layout.saved.frame),
+            sidebar: layout.saved.sidebar,
+            sidebar_width: layout.saved.sidebar_width,
+            panel_width: layout.saved.panel_width,
             drag: None,
             file_drag: None,
             activity,
-            collapsed: layout.collapsed,
+            collapsed: layout.saved.collapsed,
             show_counts: HashMap::new(),
             sidebar_rows: vec![],
             sidebar_clock: None,
-            sidebar_state: Default::default(),
+            sidebar_state: sidebar::State::new(layout.filters),
             sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
             session_rows: sidebar::SessionRows::new(cx),
             #[cfg(feature = "driver")]
@@ -620,7 +612,7 @@ impl Desktop {
             if window.is_window_active() && !cfg!(feature = "acceptance") {
                 this.preferences
                     .update(cx, |prefs, cx| prefs.refresh_notifications(cx));
-                let engine = this.host.engine.clone();
+                let engine = this.host.workspace.clone();
                 tokio::spawn(async move {
                     engine.check_provider_updates_on_focus().await;
                 });
@@ -632,7 +624,7 @@ impl Desktop {
     }
 
     fn make_inspector(host: &Host, window: &mut Window, cx: &mut Cx) -> Entity<Inspector> {
-        let inspector = cx.new(|cx| Inspector::new(host.engine.clone(), window, cx));
+        let inspector = cx.new(|cx| Inspector::new(host.workspace.clone(), window, cx));
         cx.observe(&inspector, |this, source, cx| {
             this.prune_file_pages(cx);
             // A native browser child can draw over an ordinary GPUI overlay.
@@ -879,7 +871,7 @@ impl Desktop {
                 {
                     self.forget_tab(key, None, window, cx);
                 }
-                if let Err(error) = self.store.discard_session(LOCAL, session_id) {
+                if let Err(error) = self.composers.session_removed(session_id) {
                     self.notice = Some(error);
                 }
             }
@@ -1145,15 +1137,18 @@ impl Desktop {
     }
 
     fn send(&mut self, command: Command, cx: &mut Cx) -> bool {
-        let target = matches!(&command, Command::Interrupt { .. })
-            .then(|| bytebite_code_engine::LocalTarget::stop(&self.model.snapshot.epoch));
+        let target = matches!(&command, Command::Interrupt { .. }).then(|| {
+            bytebite_code_native_client::workspace_access::LocalTarget::stop(
+                &self.model.snapshot.epoch,
+            )
+        });
         self.send_observed(command, target, cx)
     }
 
     fn send_observed(
         &mut self,
         command: Command,
-        target: Option<bytebite_code_engine::LocalTarget>,
+        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
         cx: &mut Cx,
     ) -> bool {
         let token = command.id().to_owned();
@@ -1171,7 +1166,7 @@ impl Desktop {
     fn try_submit(
         &mut self,
         command: Command,
-        target: Option<bytebite_code_engine::LocalTarget>,
+        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
     ) -> Result<(), &'static str> {
         if !matches!(
             &command,

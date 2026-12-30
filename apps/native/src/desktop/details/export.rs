@@ -143,7 +143,7 @@ impl Desktop {
         }
         state.export.result = None;
         let target = target.clone();
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         state.export.checking = Some(cx.spawn(async move |this, cx| {
             let session = target.session.clone();
             let result = external::update_history(

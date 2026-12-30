@@ -14,9 +14,10 @@ mod tabs;
 mod wrapping;
 pub use tabs::saved::{PanelStore, SETTING as PANEL_SETTING, SavedPanel};
 
-use crate::{drafts::ReviewComment, theme::Palette};
+use crate::theme::Palette;
 use bytebite_code_contracts::{SessionSummary, TurnStatus, WorkspaceFileChange};
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::delivery::ReviewComment;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{
     Context, Entity, EventEmitter, Image, Task, UniformListScrollHandle, Window, prelude::*,
 };
@@ -262,7 +263,7 @@ struct CommentEditor {
 }
 
 pub struct Inspector {
-    engine: Engine,
+    engine: LocalWorkspace,
     media: Entity<crate::media::Media>,
     palette: Palette,
     session: Option<Selection>,
@@ -325,7 +326,7 @@ impl Inspector {
             "tree_name":tree_name})
     }
 
-    pub fn new(engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(engine: LocalWorkspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_visibility(window, |view, visibility, window, cx| {
             view.task_visibility(visibility, window, cx);
         })
@@ -636,7 +637,7 @@ impl Inspector {
             tabs::clear_body(&mut self.screen);
         }
         let engine = self.engine.clone();
-        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         self.run(
             window,
             cx,

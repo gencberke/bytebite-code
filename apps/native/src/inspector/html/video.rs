@@ -1,7 +1,7 @@
 //! A local player, served only after isolation. Media bytes never enter
 //! executable markup or a file URL. The checked MIME and numeric start
 //! offset are the only non-base64 substitutions.
-use super::{Body, Engine, HtmlFile, Inspector, STALE};
+use super::{Body, HtmlFile, Inspector, LocalWorkspace, STALE};
 use crate::media::{VideoPlayback, VideoPosition};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 
@@ -81,7 +81,7 @@ impl HtmlFile {
         matches!(self.body, Body::Player(_))
     }
 
-    pub async fn read_video(&self, engine: &Engine, millis: u64) -> Result<String, String> {
+    pub async fn read_video(&self, engine: &LocalWorkspace, millis: u64) -> Result<String, String> {
         let Body::Player(video) = self.body else {
             return Err(STALE.into());
         };

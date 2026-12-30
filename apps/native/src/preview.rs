@@ -2,7 +2,7 @@
 //! No preview process, shared browser context or provider is started at app launch.
 
 use bytebite_code_contracts::WorkspaceFileContent;
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use std::path::Path;
 
 #[cfg(target_os = "macos")]
@@ -53,7 +53,7 @@ impl PageHost {
 }
 
 pub(crate) async fn read_page(
-    engine: &Engine,
+    engine: &LocalWorkspace,
     session_id: String,
     path: String,
 ) -> Result<String, String> {

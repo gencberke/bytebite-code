@@ -1,6 +1,6 @@
 use super::*;
 use bytebite_code_contracts::ArchivedSessionQuery;
-use bytebite_code_engine::{LocalArchiveEntry, LocalArchivePage};
+use bytebite_code_native_client::workspace_access::{LocalArchiveEntry, LocalArchivePage};
 
 use std::collections::{HashMap, HashSet};
 

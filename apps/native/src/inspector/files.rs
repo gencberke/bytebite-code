@@ -1,5 +1,5 @@
 use super::{
-    Action, Context, Engine, Image, Inspector, Location, Page, Row, Style, Window, worker,
+    Action, Context, Image, Inspector, LocalWorkspace, Location, Page, Row, Style, Window, worker,
 };
 use base64::Engine as _;
 use bytebite_code_contracts::{
@@ -27,7 +27,7 @@ pub(super) struct More {
 }
 
 async fn directory(
-    engine: Engine,
+    engine: LocalWorkspace,
     id: String,
     path: String,
     more: Option<More>,
@@ -221,7 +221,7 @@ impl Inspector {
 }
 
 pub(super) async fn read(
-    engine: Engine,
+    engine: LocalWorkspace,
     id: String,
     path: String,
     line: Option<u32>,

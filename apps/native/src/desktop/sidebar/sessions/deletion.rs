@@ -168,7 +168,7 @@ impl Desktop {
         let Some(request) = request else {
             return;
         };
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let session = session.to_owned();
         let job = tokio::task::spawn_blocking(move || engine.preview_session_deletion(session));
         cx.spawn_in(window, async move |this, cx| {

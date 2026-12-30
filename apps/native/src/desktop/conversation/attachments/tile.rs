@@ -1,12 +1,12 @@
 //! The window owns a sample only while its tile is in the rendered tree.
 //! Scrolled-out tiles release decoded bytes even if their rows remain mounted.
 use super::*;
-use bytebite_code_engine::Engine;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 
 #[derive(IntoElement)]
 struct Tile {
     key: String,
-    engine: Engine,
+    engine: LocalWorkspace,
     request: Request,
     fallback: Div,
     number: Option<(usize, Palette)>,
@@ -106,7 +106,7 @@ impl Desktop {
                 "thumb/{key}/{}/{:?}/{scope}",
                 tab.generation, self.model.snapshot.epoch
             ),
-            engine: self.host.engine.clone(),
+            engine: self.host.workspace.clone(),
             request,
             fallback,
             number: number.map(|index| (index, self.palette)),

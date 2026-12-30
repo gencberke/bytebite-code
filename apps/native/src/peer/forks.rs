@@ -1,8 +1,8 @@
 //! Freeze the visible response before any asynchronous work. The host owns
 //! branch creation and the original session remains untouched.
 use super::*;
-use crate::remote::ForkTicket;
-use bytebite_code_contracts::RemoteSessionAction;
+pub(super) use crate::remote::branch::Recovery;
+use crate::remote::branch::{Outcome, Point, eligible};
 
 fn inline_point(status: TurnStatus, boundary: bool, latest: bool) -> bool {
     status == TurnStatus::Completed && (boundary || latest)
@@ -17,138 +17,6 @@ fn header_point<'a>(
         _ => earlier,
     }
     .filter(|id| !id.is_empty())
-}
-
-fn eligible(view: &SessionView) -> bool {
-    let row = &view.control.summary;
-    row.archive.is_none()
-        && row.delegated_by.is_none()
-        && row.remote_fork.as_ref().is_some_and(|f| f.available)
-        && view.template.is_some()
-        && !view.revision.is_empty()
-}
-
-#[derive(Clone, PartialEq)]
-struct Point {
-    key: DraftKey,
-    turn: String,
-    revision: String,
-}
-
-fn matches_child(source: &str, turn: &str, child: &str, lineage: Option<(&str, &str)>) -> bool {
-    !child.trim().is_empty() && child != source && lineage == Some((source, turn))
-}
-
-// Only an accepted receipt with the exact intent and a distinct child
-// permits the local recovery choice. No branch deletion is inferred.
-#[derive(Clone, PartialEq)]
-pub(super) struct Recovery {
-    key: DraftKey,
-    turn: String,
-    ticket: ForkTicket,
-    child: String,
-    confirming: bool,
-}
-
-impl Recovery {
-    fn accepted(
-        point: &Point,
-        ticket: ForkTicket,
-        receipt: &bytebite_code_contracts::CommandReceipt,
-    ) -> Option<Self> {
-        let id = receipt.session_id.as_ref()?;
-        if !receipt.accepted
-            || receipt.command_id != ticket.intent
-            || id.trim().is_empty()
-            || id == &point.key.session
-        {
-            return None;
-        }
-        Some(Self {
-            key: point.key.clone(),
-            turn: point.turn.clone(),
-            ticket,
-            child: id.clone(),
-            confirming: false,
-        })
-    }
-
-    // Re-check only the destination named by the matching receipt. In
-    // particular this does not reserve another ticket or send SessionAction.
-    async fn check(mut self, remote: Remote) -> Outcome {
-        self.confirming = false;
-        let key = &self.key;
-        if !key.peer.can_fork() || remote.cursor(&key.peer).await.is_err() {
-            return Outcome::Unconfirmed;
-        }
-        let Ok(child) = remote.control(&key.peer, &self.child, &key.epoch).await else {
-            if remote.cursor(&key.peer).await.is_err() {
-                return Outcome::Unconfirmed;
-            }
-            return Outcome::Unavailable(self);
-        };
-        let lineage = child
-            .control
-            .summary
-            .fork
-            .as_ref()
-            .map(|f| (f.source_id.as_str(), f.turn_id.as_str()));
-        if !matches_child(&key.session, &self.turn, &self.child, lineage) {
-            return Outcome::Unconfirmed;
-        }
-        Outcome::Confirmed(self.ticket, Some(self.child))
-    }
-}
-
-enum Outcome {
-    Confirmed(ForkTicket, Option<String>),
-    Unavailable(Recovery),
-    Unconfirmed,
-    Changed,
-    Storage(&'static str),
-}
-
-impl Point {
-    async fn create(&self, remote: Remote) -> Outcome {
-        let key = &self.key;
-        let peer = &key.peer;
-        if !peer.can_fork() || remote.cursor(peer).await.is_err() {
-            return Outcome::Changed;
-        }
-        let Ok(view) = remote.control(peer, &key.session, &key.epoch).await else {
-            return Outcome::Changed;
-        };
-        if !eligible(&view) || view.revision != self.revision {
-            return Outcome::Changed;
-        }
-        // On explicit retry, use the exact saved revision even if a new
-        // epoch was reviewed. A fresh revision would create a different call.
-        let ticket = match remote.drafts.reserve_fork(key, &self.turn, &self.revision) {
-            Ok(ticket) => ticket,
-            Err(error) => return Outcome::Storage(error),
-        };
-        let call = Call::SessionAction {
-            session_id: key.session.clone(),
-            intent_id: ticket.intent.clone(),
-            action: RemoteSessionAction::Fork {
-                revision: ticket.revision.clone(),
-                turn_id: Some(self.turn.clone()),
-            },
-        };
-        let Ok(Reply::SessionAction { receipt }) = remote.agent(peer, call).await else {
-            return Outcome::Unconfirmed;
-        };
-        if !receipt.accepted
-            && receipt.command_id == ticket.intent
-            && receipt.session_id.as_deref() == Some(key.session.as_str())
-        {
-            return Outcome::Confirmed(ticket, None);
-        }
-        let Some(recovery) = Recovery::accepted(self, ticket, &receipt) else {
-            return Outcome::Unconfirmed;
-        };
-        recovery.check(remote).await
-    }
 }
 
 impl PeerView {
@@ -232,15 +100,15 @@ impl PeerView {
 
     fn recovery_visible(&self, expected: &Recovery) -> bool {
         self.fork_recovery.as_ref() == Some(expected)
-            && self.draft_key().as_ref() == Some(&expected.key)
+            && self.draft_key().as_ref() == Some(expected.key())
             && self.peer.can_fork()
             && !self.disconnected
             && !self.archived
-            && self.selected.as_ref() == Some(&expected.key.session)
+            && self.selected.as_ref() == Some(&expected.key().session)
             && self
                 .snapshot
                 .as_ref()
-                .is_some_and(|s| s.epoch == expected.key.epoch)
+                .is_some_and(|s| s.epoch == expected.key().epoch)
             && self.files.is_none()
             && self.terminal.is_none()
     }
@@ -273,7 +141,7 @@ impl PeerView {
                         if !this.management_ready() || !this.recovery_visible(&close) {
                             return;
                         }
-                        match this.remote.drafts.finish_fork(&close.key, &close.turn, &close.ticket) {
+                        match close.close_local(&this.remote) {
                             Ok(()) => {
                                 this.fork_recovery = None;
                                 let message = "Local request closed. No host changes were made. Choose Fork separately to create another branch.";
@@ -301,8 +169,7 @@ impl PeerView {
                             let remote = this.remote.clone();
                             let check = retry.clone();
                             this.await_fork(
-                                retry.key.clone(),
-                                retry.turn.clone(),
+                                retry.key().clone(),
                                 tokio::spawn(check.check(remote)),
                                 cx,
                             );
@@ -349,10 +216,8 @@ impl PeerView {
     fn create_fork(&mut self, point: Point, cx: &mut Context<Self>) {
         let remote = self.remote.clone();
         let key = point.key.clone();
-        let turn = point.turn.clone();
         self.await_fork(
             key,
-            turn,
             tokio::spawn(async move { point.create(remote).await }),
             cx,
         );
@@ -361,7 +226,6 @@ impl PeerView {
     fn await_fork(
         &mut self,
         key: DraftKey,
-        turn: String,
         job: tokio::task::JoinHandle<Outcome>,
         cx: &mut Context<Self>,
     ) {
@@ -376,7 +240,7 @@ impl PeerView {
                     && this.visit == visit
                     && this.draft_key().as_ref() == Some(&key)
                 {
-                    this.finish_fork(&key, &turn, outcome, cx);
+                    this.finish_fork(outcome, cx);
                 }
                 cx.notify();
             });
@@ -385,13 +249,7 @@ impl PeerView {
         cx.notify();
     }
 
-    fn finish_fork(
-        &mut self,
-        key: &DraftKey,
-        turn: &str,
-        outcome: Outcome,
-        cx: &mut Context<Self>,
-    ) {
+    fn finish_fork(&mut self, outcome: Outcome, cx: &mut Context<Self>) {
         // Keep the ticket if this visit ended while the host was replying.
         // A later explicit click can then recover the very same child.
         self.fork_recovery = None;
@@ -400,10 +258,11 @@ impl PeerView {
                 self.fork_recovery = Some(recovery);
                 None
             }
-            Outcome::Confirmed(ticket, child) => {
-                if self.remote.drafts.finish_fork(key, turn, &ticket).is_err() {
+            Outcome::Confirmed(confirmation) => match confirmation.publish() {
+                Err(_) => {
                     Some("Could not save the fork result. Check the same response again.".into())
-                } else if let Some(id) = child {
+                }
+                Ok(Some(id)) => {
                     if self.stopping.is_some() || self.files.is_some() || self.terminal.is_some() {
                         Some("Fork confirmed. Open it from the session list.".into())
                     } else {
@@ -413,13 +272,11 @@ impl PeerView {
                         self.stop_notice = None;
                         None
                     }
-                } else {
-                    Some(
-                        "The host declined this fork. Review the current session and response."
-                            .into(),
-                    )
                 }
-            }
+                Ok(None) => Some(
+                    "The host declined this fork. Review the current session and response.".into(),
+                ),
+            },
             Outcome::Unconfirmed => Some(
                 "Fork unconfirmed. Choose Fork on the same response to check the original request."
                     .into(),
@@ -435,47 +292,7 @@ impl PeerView {
 
 #[cfg(test)]
 mod tests {
-    use super::{TurnStatus::*, header_point, inline_point, matches_child};
-    #[test]
-    fn local_recovery_requires_an_accepted_matching_receipt_with_a_distinct_child() {
-        use super::{DraftKey, ForkTicket, Point, Recovery};
-        let point = Point {
-            key: DraftKey::test_key(),
-            turn: "response".into(),
-            revision: "current".into(),
-        };
-        let ticket = ForkTicket {
-            intent: "first".into(),
-            revision: "original".into(),
-        };
-        let mut receipt = bytebite_code_contracts::CommandReceipt {
-            command_id: "first".into(),
-            session_id: Some("child".into()),
-            accepted: true,
-            project_id: None,
-            provider_profile_id: None,
-            turn_id: None,
-            error: None,
-            archive_blocker: None,
-        };
-        let recover = |r: &bytebite_code_contracts::CommandReceipt| {
-            Recovery::accepted(&point, ticket.clone(), r)
-        };
-        let saved = recover(&receipt).unwrap();
-        assert_eq!(saved.turn, point.turn);
-        assert_eq!(saved.ticket.revision, "original");
-        assert!(!saved.confirming);
-        receipt.accepted = false;
-        assert!(recover(&receipt).is_none());
-        receipt.accepted = true;
-        receipt.command_id = "wrong".into();
-        assert!(recover(&receipt).is_none());
-        receipt.command_id = "first".into();
-        for child in [None, Some(String::new()), Some(point.key.session.clone())] {
-            receipt.session_id = child;
-            assert!(recover(&receipt).is_none());
-        }
-    }
+    use super::{TurnStatus::*, header_point, inline_point};
     #[test]
     fn only_completed_responses_with_a_known_fork_point_are_offered() {
         assert!(inline_point(Completed, false, true));
@@ -491,13 +308,5 @@ mod tests {
             Some("old")
         );
         assert_eq!(header_point(Some(("new", Working)), None), None);
-    }
-    #[test]
-    fn a_receipt_without_the_reviewed_lineage_cannot_open_a_branch() {
-        assert!(matches_child("s", "t", "child", Some(("s", "t"))));
-        for pair in [None, Some(("s", "other")), Some(("other", "t"))] {
-            assert!(!matches_child("s", "t", "child", pair));
-        }
-        assert!(!matches_child("s", "t", "s", Some(("s", "t"))));
     }
 }

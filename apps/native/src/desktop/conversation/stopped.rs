@@ -108,7 +108,7 @@ impl Desktop {
         }
         let session = item.session_id.clone();
         let epoch = self.model.snapshot.epoch.clone();
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let generation = self.tabs[&key].generation;
         let read =
             tokio::task::spawn_blocking(move || History::expand(&engine, &epoch, &session, &value));

@@ -1,7 +1,7 @@
 //! A live PDF has one process. The engine supplies the bytes in revision-checked
 //! chunks. A bounded text layer follows each successful pixel response.
 use super::{
-    CHANGED, Engine, INVALID, LIMIT, MIB, Source, pdf,
+    CHANGED, INVALID, LIMIT, LocalWorkspace, MIB, Source, pdf,
     selection::{self, Glyph},
 };
 use crate::render_process::{Process, Renderer, bounded};
@@ -66,7 +66,7 @@ pub(super) struct Stream {
 }
 
 async fn range(
-    engine: &Engine,
+    engine: &LocalWorkspace,
     source: &Source,
     offset: u64,
     len: usize,
@@ -88,7 +88,7 @@ async fn range(
 }
 
 impl Stream {
-    pub async fn open(engine: &Engine, source: &Source) -> Result<Self, String> {
+    pub async fn open(engine: &LocalWorkspace, source: &Source) -> Result<Self, String> {
         let permit = SLOTS
             .try_acquire()
             .map_err(|_| "Close another document before opening this one.")?;
@@ -102,7 +102,7 @@ impl Stream {
 
     // Only an explicit Retry can restart a dead worker. Never replay a
     // cancelled request or replace a healthy stream after a page error.
-    pub async fn reconnect(&self, engine: &Engine, source: &Source) -> Result<(), String> {
+    pub async fn reconnect(&self, engine: &LocalWorkspace, source: &Source) -> Result<(), String> {
         let mut slot = self.pipe.lock().await;
         if slot.is_none() {
             let (process, count) = Self::start(engine, source).await?;
@@ -114,7 +114,7 @@ impl Stream {
         Ok(())
     }
 
-    async fn start(engine: &Engine, source: &Source) -> Result<(Process, usize), String> {
+    async fn start(engine: &LocalWorkspace, source: &Source) -> Result<(Process, usize), String> {
         if source.size == 0 || source.size > MAX_FILE as u64 {
             return Err(LIMIT.into());
         }
@@ -144,7 +144,7 @@ impl Stream {
 
     pub async fn draw(
         &self,
-        engine: &Engine,
+        engine: &LocalWorkspace,
         source: &Source,
         index: usize,
     ) -> Result<Frame, String> {

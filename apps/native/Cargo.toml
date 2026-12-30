@@ -11,13 +11,9 @@ driver = [
     "gpui_platform/test-support",
     "dep:x11rb",
     "dep:keyring",
-    "bytebite-code-engine/diagnostics",
+    "bytebite-code-native-client/driver",
 ]
-acceptance = [
-    "bytebite-code-codex/acceptance",
-    "bytebite-code-engine/acceptance",
-    "bytebite-code-remote/acceptance",
-]
+acceptance = ["bytebite-code-native-client/acceptance"]
 
 [dependencies]
 anyhow = "1"
@@ -26,7 +22,6 @@ base64 = "0.22"
 image = { version = "0.25", default-features = false, features = ["png"] }
 keyring = { version = "3.6.3", default-features = false, optional = true }
 async-channel = "2"
-async-trait.workspace = true
 dirs = "6"
 chrono = "0.4"
 html5ever = "=0.27.0"
@@ -47,9 +42,6 @@ gpui-base = "=1.1.0"
 gpui_platform = { version = "=0.3.0", features = ["font-kit", "wayland", "x11", "runtime_shaders"] }
 gpui-component = "=1.1.0"
 gpui-kit-assets = { version = "=1.1.0", features = ["bundled"] }
-rusqlite = { version = "=0.41.1", features = ["bundled"] }
-semver = "1"
-minisign-verify = "0.3.2"
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
@@ -62,17 +54,12 @@ qrcode = { version = "=0.14.1", default-features = false }
 quick-xml = "0.42"
 zip = { version = "2.4.2", default-features = false, features = ["deflate"] }
 vt100 = "0.16"
-
-bytebite-code-agent-endpoint = { path = "../../crates/bytebite-code-agent-endpoint" }
-bytebite-code-antigravity = { path = "../../crates/bytebite-code-antigravity" }
-bytebite-code-claude = { path = "../../crates/bytebite-code-claude" }
-bytebite-code-codex = { path = "../../crates/bytebite-code-codex" }
 bytebite-code-contracts = { path = "../../crates/bytebite-code-contracts" }
-bytebite-code-engine = { path = "../../crates/bytebite-code-engine" }
-bytebite-code-opencode = { path = "../../crates/bytebite-code-opencode" }
 bytebite-code-provider = { path = "../../crates/bytebite-code-provider" }
-bytebite-code-remote = { path = "../../crates/bytebite-code-remote" }
-bytebite-code-runtime = { path = "../../crates/bytebite-code-runtime" }
+bytebite-code-native-client = { path = "../../crates/bytebite-code-native-client" }
+
+[dev-dependencies]
+bytebite-code-native-client = { path = "../../crates/bytebite-code-native-client", features = ["test-support"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

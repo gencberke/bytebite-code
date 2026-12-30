@@ -1,7 +1,7 @@
 //! Virtual pages belong to the currently visible tab. Keep only nearby
 //! rasters. A parked tab keeps a revision-bound page and offset, not a worker.
 mod text_layer;
-use super::{Engine, Frame, Position, navigation, selection::Selection};
+use super::{Frame, LocalWorkspace, Position, navigation, selection::Selection};
 use crate::inspector::{Inspector, Screen};
 use gpui::{
     AnyElement, Context, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage, StyledImage,
@@ -26,7 +26,7 @@ pub(in crate::inspector) struct Anchor {
 }
 pub(in crate::inspector) struct View {
     doc: Position,
-    engine: Engine,
+    engine: LocalWorkspace,
     owner: WeakEntity<Inspector>,
     list: ListState,
     keep: Range<usize>,

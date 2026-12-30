@@ -180,7 +180,7 @@ impl Target {
             return None;
         }
         remote.cursor(peer).await.ok()?;
-        let reply = remote.agent(peer, call).await.ok()?;
+        let reply = remote.import_request(&self.key, call).await.ok()?;
         // Do not turn an acknowledged import into an ambiguous failure if
         // the next lease check fails. Revalidate before reading the new row.
         if !matches!(reply, Reply::Imported { .. }) {

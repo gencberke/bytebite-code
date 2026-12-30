@@ -79,13 +79,13 @@ pub(super) fn check_recall(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
         files.len() == 2 && copies.len() == files.len() && copies[0] != copies[1],
         "unexpected recalled files"
     );
-    let engine = &d.host.engine;
+    let workspace = &d.host.workspace;
     for (file, id) in files.iter().zip(copies) {
         ensure!(file.id != *id, "message file handle reused");
-        let saved = engine
+        let saved = workspace
             .read_message_attachment(&original.session_id, &original.id, &file.id)
             .map_err(anyhow::Error::msg)?;
-        let draft = engine
+        let draft = workspace
             .read_draft_attachment(Some(&original.session_id), id)
             .map_err(anyhow::Error::msg)?;
         ensure!(

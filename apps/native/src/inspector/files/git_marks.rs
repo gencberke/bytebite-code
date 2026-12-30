@@ -52,7 +52,7 @@ impl Inspector {
         let id = session.id.clone();
         let workspace = session.workspace.clone();
         let engine = self.engine.clone();
-        let deadline = Instant::now() + Engine::WORKSPACE_CHANGES_LIMIT;
+        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         // A new root read drops this task. Expansion and pagination keep
         // the current snapshot and look up marks as rows become visible.
         self.git_read = Some(cx.spawn(async move |this, cx| {

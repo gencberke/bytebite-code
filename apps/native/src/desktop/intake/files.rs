@@ -11,7 +11,7 @@ impl Desktop {
         };
         let session = tab.session.clone();
         let files = tab.draft.attachment_ids.clone();
-        let engine = self.host.engine.clone();
+        let engine = self.host.workspace.clone();
         let job = tokio::task::spawn_blocking(move || {
             let mut names = HashMap::new();
             for id in files {
@@ -74,7 +74,7 @@ impl Desktop {
             self.remove_chip(key, file, cx);
             return;
         }
-        let target = tab.key();
+        let target = tab.editor.clone();
         let draft = tab.draft.clone();
         let file = file.to_owned();
         let answer = w.prompt(
@@ -89,10 +89,9 @@ impl Desktop {
                 return;
             }
             let _ = this.update_in(cx, |this, _, cx| {
-                if this
-                    .removable_file(key, &file)
-                    .is_some_and(|tab| tab.uncertain && tab.key() == target && tab.draft == draft)
-                {
+                if this.removable_file(key, &file).is_some_and(|tab| {
+                    tab.uncertain && tab.editor.same_editor(&target) && tab.draft == draft
+                }) {
                     this.remove_chip(key, &file, cx);
                 }
             });
@@ -101,41 +100,30 @@ impl Desktop {
     }
 
     fn remove_chip(&mut self, key: TabId, file: &str, cx: &mut Cx) {
+        if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) && !self.persist(key) {
+            cx.notify();
+            return;
+        }
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
         let Some(index) = tab.draft.attachment_ids.iter().position(|id| id == file) else {
             return;
         };
-        let session = tab.session.clone();
-        let unresolved = tab.uncertain;
-        let removed = tab.draft.attachment_ids.remove(index);
-        if !self.persist(key) {
-            self.tabs
-                .get_mut(&key)
-                .unwrap()
-                .draft
-                .attachment_ids
-                .insert(index, removed);
-        } else {
-            self.tabs.get_mut(&key).unwrap().file_names.remove(&removed);
-            // An unresolved command may still own this handle. Keep its
-            // original ids durable until the engine confirms the outcome.
-            if !unresolved {
-                let engine = self.host.engine.clone();
-                tokio::task::spawn_blocking(move || {
-                    engine.remove_draft_attachment(session.as_deref(), &removed)
-                });
+        match self
+            .composers
+            .remove_local_chip(&tab.editor, &tab.draft, index)
+        {
+            Ok(draft) => {
+                tab.draft = draft;
+                tab.file_names.remove(file);
             }
+            Err(error) => self.notice = Some(format!("Could not save draft changes. {error}")),
         }
         cx.notify();
     }
 }
-pub(super) fn prepare(
-    engine: &bytebite_code_engine::Engine,
-    session: Option<&str>,
-    path: PathBuf,
-) -> Result<bytebite_code_contracts::MessageAttachment, String> {
+pub(super) fn prepare(ready: &mut PreparedFiles, path: PathBuf) -> Result<(), String> {
     let name = path
         .file_name()
         .and_then(|s| s.to_str())
@@ -150,5 +138,5 @@ pub(super) fn prepare(
     let file = options
         .open(&path)
         .map_err(|_| "The selected attachment could not be opened.")?;
-    engine.prepare_message_attachment_file(session, name, file)
+    ready.file(name, file)
 }

@@ -1,6 +1,6 @@
 //! Save selected passages and complete Side chat replies as removable draft comments.
 use super::*;
-use drafts::ReviewComment;
+use edits::ReviewComment;
 use std::{borrow::Cow, rc::Rc};
 
 fn quoted(draft: &Draft, text: &str) -> bool {
@@ -240,8 +240,8 @@ impl Desktop {
         let mut next = tab.draft.clone();
         if edit(&mut next)? {
             if !self.is_side(key) {
-                self.store
-                    .save(LOCAL, &tab.key(), &next)
+                self.composers
+                    .edit(&tab.editor, &next)
                     .map_err(|err| format!("Could not save the draft. {err}"))?;
             }
             let tab = self.tabs.get_mut(&key).unwrap();

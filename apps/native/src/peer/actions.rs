@@ -1,4 +1,5 @@
 use super::*;
+use crate::remote::delivery::{Outcome, Submission, matches_review};
 use crate::remote::{Choice, Draft};
 use bytebite_code_contracts::ApprovalRequest;
 
@@ -14,229 +15,6 @@ pub(super) struct Composer {
     pub(super) options_open: bool,
     pub(super) model_review: Option<models::Review>,
     pub(super) loading_profiles: Option<Task<()>>,
-}
-
-#[derive(PartialEq, Eq)]
-pub(super) enum Outcome {
-    Accepted(Option<String>),
-    Refused,
-    NotSent,
-    UploadStopped,
-    Unknown,
-}
-
-pub(super) fn receipt(reply: Reply, expected: &str, session: &str, starting: bool) -> Outcome {
-    let Reply::Receipt {
-        intent_id,
-        status,
-        session_id,
-        ..
-    } = reply
-    else {
-        return Outcome::Unknown;
-    };
-    if intent_id != expected || (!starting && session_id.as_deref().is_some_and(|id| id != session))
-    {
-        return Outcome::Unknown;
-    }
-    match status {
-        RemoteSendStatus::Admitted | RemoteSendStatus::Queued => {
-            if starting {
-                match session_id {
-                    Some(id)
-                        if matches!(status, RemoteSendStatus::Admitted)
-                            && !id.trim().is_empty()
-                            && id != session =>
-                    {
-                        Outcome::Accepted(Some(id))
-                    }
-                    _ => Outcome::Unknown,
-                }
-            } else if session_id.as_deref() == Some(session) {
-                Outcome::Accepted(None)
-            } else {
-                Outcome::Unknown
-            }
-        }
-        RemoteSendStatus::Refused | RemoteSendStatus::ClosedUnseen => Outcome::Refused,
-        _ => Outcome::Unknown,
-    }
-}
-
-fn matches_review(view: &SessionView, call: &Call, reviewed: Option<&ApprovalRequest>) -> bool {
-    let control = &view.control;
-    if call.session_id() != Some(control.session_id.as_str()) || control.summary.archive.is_some() {
-        return false;
-    }
-    let working = |id: &String| {
-        control
-            .latest_turn
-            .as_ref()
-            .is_some_and(|t| &t.id == id && t.status == TurnStatus::Working)
-    };
-    match call {
-        Call::Start { revision, .. } => view.template.is_some() && revision == &view.revision,
-        Call::Send { revision, .. } => revision == &view.revision,
-        Call::SetModel {
-            revision,
-            selection,
-            ..
-        } => revision == &view.revision && selection.provider == control.summary.provider,
-        Call::Stop { turn_id, .. } => working(turn_id),
-        Call::QueueAction {
-            revision, action, ..
-        } => revision == &view.revision && queue::allowed(view, action),
-        Call::Approve {
-            turn_id,
-            request_id,
-            ..
-        }
-        | Call::Answer {
-            turn_id,
-            request_id,
-            ..
-        } => {
-            working(turn_id)
-                && reviewed.is_some_and(|r| {
-                    &r.turn_id == turn_id
-                        && &r.id == request_id
-                        && requests::actionable(r)
-                        && control.pending_requests.contains(r)
-                })
-        }
-        _ => false,
-    }
-}
-
-struct Action {
-    key: DraftKey,
-    revision: String,
-    request: Option<ApprovalRequest>,
-    call: Call,
-    intent: Option<String>,
-    upload: Option<(attachments::Upload, Vec<attachments::Attachment>)>,
-}
-
-impl Action {
-    async fn run(mut self, remote: Remote) -> Outcome {
-        let peer = &self.key.peer;
-        let checking = matches!(self.call, Call::Receipt { .. });
-        let skipped = || {
-            if checking {
-                Outcome::Unknown
-            } else {
-                Outcome::NotSent
-            }
-        };
-        if !peer.permits(self.call.scope()) || remote.cursor(peer).await.is_err() {
-            return skipped();
-        }
-        if !checking {
-            let Ok(now) = remote
-                .control(peer, &self.key.session, &self.key.epoch)
-                .await
-            else {
-                return Outcome::NotSent;
-            };
-            if now.control.epoch != self.key.epoch
-                || self.revision != now.revision
-                || !matches_review(&now, &self.call, self.request.as_ref())
-                || !remote
-                    .confirm_target(peer, &now, &self.call, self.upload.is_some())
-                    .await
-            {
-                return Outcome::NotSent;
-            }
-        }
-        if let Some((upload, files)) = self.upload.take() {
-            let Some(intent) = self.intent.as_deref() else {
-                return Outcome::NotSent;
-            };
-            if !peer.manage() || checking {
-                return Outcome::NotSent;
-            }
-            let ready = async {
-                let manifest = upload.stage(&remote, &self.key, intent, &files).await?;
-                remote.cursor(peer).await.ok()?;
-                let current = remote
-                    .control(peer, &self.key.session, &self.key.epoch)
-                    .await
-                    .ok()?;
-                if current.revision != self.revision
-                    || !matches_review(&current, &self.call, None)
-                    || !remote
-                        .confirm_target(peer, &current, &self.call, true)
-                        .await
-                    || !upload.admit()
-                {
-                    return None;
-                }
-                Some(manifest)
-            }
-            .await;
-            let Some(manifest) = ready else {
-                if remote.cursor(peer).await.is_ok() {
-                    let _ = remote
-                        .agent(
-                            peer,
-                            Call::CloseUnseen {
-                                intent_id: intent.to_owned(),
-                            },
-                        )
-                        .await;
-                }
-                return Outcome::UploadStopped;
-            };
-            match &mut self.call {
-                Call::Send { files, .. } | Call::Start { files, .. } => *files = Some(manifest),
-                _ => return Outcome::NotSent,
-            }
-        }
-        let Ok(mut reply) = remote.agent(peer, self.call).await else {
-            return Outcome::Unknown;
-        };
-        let Some(intent_id) = self.intent else {
-            return if matches!(reply, Reply::Accepted) {
-                Outcome::Accepted(None)
-            } else {
-                Outcome::Unknown
-            };
-        };
-        // An explicit receipt check may seal a never-admitted intent. It
-        // cannot send the message or make a second attempt on its behalf.
-        if checking
-            && matches!(&reply,Reply::Receipt {intent_id:id, status:RemoteSendStatus::Uncertain,..} if *id == intent_id)
-        {
-            let Ok(closed) = remote
-                .agent(
-                    peer,
-                    Call::CloseUnseen {
-                        intent_id: intent_id.clone(),
-                    },
-                )
-                .await
-            else {
-                return Outcome::Unknown;
-            };
-            reply = closed;
-        }
-        receipt(reply, &intent_id, &self.key.session, self.key.starting)
-    }
-}
-
-pub(super) async fn check_delivery(remote: Remote, key: DraftKey, intent: String) -> Outcome {
-    Action {
-        key,
-        revision: String::new(),
-        request: None,
-        call: Call::Receipt {
-            intent_id: intent.clone(),
-        },
-        intent: Some(intent),
-        upload: None,
-    }
-    .run(remote)
-    .await
 }
 
 impl PeerView {
@@ -260,14 +38,14 @@ impl PeerView {
             return Ok(());
         }
         self.park_composer();
-        let (draft, attachments, unsaved) =
-            self.retained.recover(key, self.remote.drafts.load(key))?;
+        let (draft, attachments, unsaved) = self
+            .retained
+            .recover(key, self.remote.composer_draft(key))?;
         let has_start = if key.starting {
             false
         } else {
             self.remote
-                .drafts
-                .load(&DraftKey {
+                .composer_draft(&DraftKey {
                     starting: true,
                     ..key.clone()
                 })
@@ -313,7 +91,7 @@ impl PeerView {
                 composer.key.starting,
                 this.session.as_ref().map(|s| s.revision.as_str()),
             );
-            composer.unsaved = this.remote.drafts.edit(&composer.key, draft).err();
+            composer.unsaved = this.remote.edit_composer(&composer.key, draft).err();
             cx.notify();
         });
         self.composer = Some(Composer {
@@ -331,6 +109,76 @@ impl PeerView {
         });
         self.load_profiles(cx);
         Ok(())
+    }
+
+    fn send_message(
+        &mut self,
+        key: &DraftKey,
+        shown: &Draft,
+        revision: &str,
+        queue: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_act()
+            || !self.peer.permits(Scope::Operate)
+            || self.draft_key().as_ref() != Some(key)
+        {
+            return;
+        }
+        let Some(view) = self.session.as_ref().filter(|s| {
+            s.revision == revision
+                && s.control.summary.archive.is_none()
+                && (!key.starting || s.template.is_some())
+        }) else {
+            return;
+        };
+        let Some(composer) = self
+            .composer
+            .as_mut()
+            .filter(|c| &c.key == key && c.unsaved.is_none())
+        else {
+            return;
+        };
+        let draft = &mut composer.draft;
+        if key.starting {
+            let review = draft.template_revision.as_deref();
+            match Choice::read(review) {
+                Some(choice) if self.peer.manage() && view.catalogs.target(&choice).is_some() => {}
+                None if review == Some(revision) => {}
+                _ => return,
+            }
+        }
+        if draft.pending.is_some()
+            || composer.model_review.is_some()
+            || composer.loading_profiles.is_some()
+            || &*composer.input.read(cx).value() != shown.text.as_str()
+            || draft.text != shown.text
+            || draft.template_revision != shown.template_revision
+            || draft.attachment_set != shown.attachment_set
+            || composer.picking.is_some()
+            || (!composer.attachments.is_empty()
+                && (!view.files_allowed(key.starting, draft.template_revision.as_deref())
+                    || !self.peer.manage()))
+            || (draft.text.trim().is_empty() && composer.attachments.is_empty())
+            || draft.text.len() > 65536
+        {
+            return;
+        }
+        let action =
+            match self
+                .remote
+                .prepare_message(key, revision, draft, &composer.attachments, queue)
+            {
+                Ok(action) => action,
+                Err(error) => {
+                    composer.unsaved = Some(error);
+                    cx.notify();
+                    return;
+                }
+            };
+        draft.pending = action.intent().map(str::to_owned);
+        self.upload = action.upload();
+        self.run_submission(key.clone(), action, false, false, None, cx);
     }
 
     pub(super) fn submit(
@@ -355,71 +203,10 @@ impl PeerView {
         let Some(view) = self.session.as_ref().filter(|s| s.revision == revision) else {
             return;
         };
-        let mut upload = None;
-        let intent = match &call {
-            Call::Start {
-                intent_id, text, ..
-            }
-            | Call::Send {
-                intent_id, text, ..
-            } => {
-                let Some(composer) = self
-                    .composer
-                    .as_mut()
-                    .filter(|c| c.key == key && c.unsaved.is_none())
-                else {
-                    return;
-                };
-                let draft = &mut composer.draft;
-                if let Call::Start {
-                    selection,
-                    harness_revision,
-                    ..
-                } = &call
-                {
-                    let review = draft.template_revision.as_deref();
-                    match Choice::read(review) {
-                        Some(choice)
-                            if self.peer.manage()
-                                && view.catalogs.target(&choice).is_some()
-                                && choice.harness == *harness_revision
-                                && selection.as_ref() == Some(&choice.selection) => {}
-                        None if review == Some(revision)
-                            && selection.is_none()
-                            && harness_revision.is_none() => {}
-                        _ => return,
-                    }
-                }
-                if draft.pending.is_some()
-                    || composer.model_review.is_some()
-                    || composer.loading_profiles.is_some()
-                    || &*composer.input.read(cx).value() != text.as_str()
-                    || draft.text != *text
-                    || composer.picking.is_some()
-                    || draft.attachment_set.is_some() != !composer.attachments.is_empty()
-                    || (!composer.attachments.is_empty()
-                        && (!view.files_allowed(key.starting, draft.template_revision.as_deref())
-                            || !self.peer.manage()))
-                    || (text.trim().is_empty() && composer.attachments.is_empty())
-                    || text.len() > 65536
-                    || key.starting != matches!(call, Call::Start { .. })
-                    || !matches_review(view, &call, None)
-                {
-                    return;
-                }
-                if let Err(error) = self.remote.drafts.reserve(&key, draft, intent_id) {
-                    composer.unsaved = Some(error);
-                    cx.notify();
-                    return;
-                }
-                if !composer.attachments.is_empty() {
-                    let transfer = attachments::Upload::default();
-                    self.upload = Some(transfer.clone());
-                    upload = Some((transfer, composer.attachments.clone()));
-                }
-                draft.pending = Some(intent_id.clone());
-                Some(intent_id.clone())
-            }
+        let queued = matches!(call, Call::QueueAction { .. });
+        let configuring = matches!(call, Call::SetModel { .. });
+        let answered = request.as_ref().filter(|r| r.question.is_some()).cloned();
+        match &call {
             Call::SetModel {
                 session_id,
                 selection,
@@ -447,40 +234,44 @@ impl PeerView {
                     return;
                 };
                 composer.model_review = None;
-                None
             }
             Call::Receipt { intent_id }
                 if self.composer.as_ref().is_some_and(|c| {
                     c.key == key && c.draft.pending.as_ref() == Some(intent_id)
-                }) =>
-            {
-                Some(intent_id.clone())
-            }
-            _ if matches_review(view, &call, request.as_ref()) => None,
+                }) => {}
+            _ if matches_review(view, &call, request.as_ref()) => {}
             _ => return,
+        }
+        let action = match call {
+            Call::Receipt { intent_id } => self.remote.check_delivery(&key, &intent_id, false),
+            other => self.remote.reviewed_action(&key, revision, request, other),
         };
+        let Ok(action) = action else {
+            self.notice =
+                Some("Check the selected computer and its access before continuing.".into());
+            cx.notify();
+            return;
+        };
+        self.run_submission(key, action, queued, configuring, answered, cx);
+    }
+
+    fn run_submission(
+        &mut self,
+        key: DraftKey,
+        action: Submission,
+        queued: bool,
+        configuring: bool,
+        answered: Option<ApprovalRequest>,
+        cx: &mut Context<Self>,
+    ) {
         self.deliveries = None;
         self.sending = true;
         self.notice = None;
-        let action = Action {
-            key: key.clone(),
-            revision: revision.to_owned(),
-            request,
-            call,
-            intent: intent.clone(),
-            upload,
-        };
-        let remote = self.remote.clone();
-        let queued = matches!(action.call, Call::QueueAction { .. });
-        let configuring = matches!(action.call, Call::SetModel { .. });
-        let answered = action
-            .request
-            .as_ref()
-            .filter(|r| r.question.is_some())
-            .cloned();
-        let job = tokio::spawn(action.run(remote));
+        let intent = action.intent().map(str::to_owned);
+        let job = tokio::spawn(action.run());
         cx.spawn(async move |this,cx| {
-            let outcome = job.await.unwrap_or(Outcome::Unknown);
+            let completion = job.await.ok();
+            let outcome = completion.as_ref().map_or(Outcome::Unknown, |v| v.outcome().clone());
             let _ = this.update(cx, |this,cx| {
                 this.sending = false;
                 this.upload=None;
@@ -509,7 +300,7 @@ impl PeerView {
                 }
                 if let Some(intent) = intent && !matches!(outcome,Outcome::Unknown) {
                     let accepted = matches!(outcome,Outcome::Accepted(_));
-                    if this.remote.drafts.settle(&key,&intent,accepted).is_err() {
+                    if completion.is_none_or(|checked| checked.publish().is_err()) {
                         this.notice=Some("Could not save the delivery result. Check delivery again before sending another message.".into());
                         this.reload(None,cx);
                         cx.notify();
@@ -617,8 +408,7 @@ impl PeerView {
                             {
                                 composer.unsaved = this
                                     .remote
-                                    .drafts
-                                    .edit(&composer.key, &composer.draft)
+                                    .edit_composer(&composer.key, &composer.draft)
                                     .err();
                                 cx.notify();
                             }
@@ -664,7 +454,7 @@ impl PeerView {
             );
         }
         if let Some(upload) = &self.upload {
-            return panel.child(buttons).child(upload.panel(cx));
+            return panel.child(buttons).child(attachments::panel(upload, cx));
         }
         if let Some(intent_id) = draft.pending {
             let held = intent_id.clone();
@@ -739,7 +529,7 @@ impl PeerView {
                                     };
                                     composer.draft.template_revision = Some(revision.clone());
                                     composer.unsaved =
-                                        this.remote.drafts.edit(&key, &composer.draft).err();
+                                        this.remote.edit_composer(&key, &composer.draft).err();
                                     cx.notify();
                                 }
                             })),
@@ -784,104 +574,9 @@ impl PeerView {
                     }) {
                         return;
                     }
-                    let intent_id = Uuid::new_v4().to_string();
-                    let session_id = key.session.clone();
-                    let text = draft.text.clone();
-                    let call = if key.starting {
-                        Call::Start {
-                            session_id,
-                            revision: revision.clone(),
-                            intent_id,
-                            text,
-                            selection: choice.as_ref().map(|v| v.selection.clone()),
-                            files: None,
-                            harness_revision: choice.as_ref().and_then(|v| v.harness.clone()),
-                        }
-                    } else {
-                        Call::Send {
-                            session_id,
-                            revision: revision.clone(),
-                            intent_id,
-                            text,
-                            queue,
-                            files: None,
-                        }
-                    };
-                    this.submit(call, None, &revision, cx);
+                    this.send_message(&key, &draft, &revision, queue, cx);
                 })),
         );
         panel.child(buttons)
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Outcome, RemoteSendStatus, Reply, receipt};
-
-    #[::core::prelude::v1::test]
-    fn an_expired_or_unresolved_receipt_never_unlocks_a_send() {
-        for status in [
-            RemoteSendStatus::Expired,
-            RemoteSendStatus::Uncertain,
-            RemoteSendStatus::Conflict,
-        ] {
-            let reply = Reply::Receipt {
-                intent_id: "original".into(),
-                status,
-                session_id: Some("here".into()),
-                turn_id: None,
-            };
-            assert!(matches!(
-                receipt(reply, "original", "here", false),
-                Outcome::Unknown
-            ));
-        }
-    }
-
-    #[::core::prelude::v1::test]
-    fn a_different_receipt_or_target_never_clears_an_unconfirmed_draft() {
-        let acknowledged = |id: &str, session: Option<&str>| Reply::Receipt {
-            intent_id: id.into(),
-            status: RemoteSendStatus::Admitted,
-            session_id: session.map(str::to_string),
-            turn_id: None,
-        };
-        assert!(matches!(
-            receipt(acknowledged("old", Some("here")), "new", "here", false),
-            Outcome::Unknown
-        ));
-        assert!(matches!(
-            receipt(acknowledged("new", Some("there")), "new", "here", false),
-            Outcome::Unknown
-        ));
-        assert!(matches!(
-            receipt(acknowledged("new", None), "new", "here", false),
-            Outcome::Unknown
-        ));
-        assert!(matches!(
-            receipt(acknowledged("new", None), "new", "here", true),
-            Outcome::Unknown
-        ));
-        assert!(
-            matches!(receipt(acknowledged("new",Some("created")),"new","here",true),Outcome::Accepted(Some(id)) if id == "created")
-        );
-        let queued = |session: &str| Reply::Receipt {
-            intent_id: "new".into(),
-            status: RemoteSendStatus::Queued,
-            session_id: Some(session.into()),
-            turn_id: None,
-        };
-        assert!(matches!(
-            receipt(queued("created"), "new", "here", true),
-            Outcome::Unknown
-        ));
-        assert!(matches!(
-            receipt(queued("here"), "new", "here", false),
-            Outcome::Accepted(None)
-        ));
-        assert!(matches!(
-            receipt(acknowledged("new", Some("here")), "new", "here", false),
-            Outcome::Accepted(None)
-        ));
     }
 }

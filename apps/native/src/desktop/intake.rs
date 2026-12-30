@@ -4,7 +4,7 @@ mod files;
 mod paste;
 use super::delivery::Mode;
 use super::*;
-use bytebite_code_contracts::MessageAttachment;
+use bytebite_code_native_client::workspace_access::PreparedFiles;
 use std::path::PathBuf;
 
 pub(super) const QUIT_NOTICE: &str = "Wait for attachments to finish before quitting.";
@@ -268,21 +268,17 @@ impl Desktop {
         }
         tab.fault = None;
         tab.intake = Intake::Preparing(None);
-        let engine = self.host.engine.clone();
-        let session = target.session.clone();
+        let workspace = self.host.workspace.clone();
+        let mut ready = workspace.prepare_files(target.session.as_deref());
         let job = tokio::task::spawn_blocking(move || {
-            let mut ready = vec![];
             let mut errors = vec![];
             for file in sources {
                 let result = match file {
-                    Source::File(path) => files::prepare(&engine, session.as_deref(), path),
-                    Source::Clipboard(name, bytes) => {
-                        engine.prepare_message_attachment(session.as_deref(), &name, bytes)
-                    }
+                    Source::File(path) => files::prepare(&mut ready, path),
+                    Source::Clipboard(name, bytes) => ready.clipboard(&name, bytes),
                 };
-                match result {
-                    Ok(item) => ready.push(item),
-                    Err(message) => errors.push(message),
+                if let Err(message) = result {
+                    errors.push(message);
                 }
             }
             (ready, errors)
@@ -290,7 +286,7 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let (files, errors) = job.await.unwrap_or_else(|_| {
                 (
-                    vec![],
+                    workspace.prepare_files(target.session.as_deref()),
                     vec!["Could not finish preparing attachments.".into()],
                 )
             });
@@ -380,7 +376,7 @@ impl Desktop {
     fn finish_intake(
         &mut self,
         target: Target,
-        files: Vec<MessageAttachment>,
+        files: PreparedFiles,
         errors: Vec<String>,
         w: &mut Window,
         cx: &mut Cx,
@@ -395,12 +391,6 @@ impl Desktop {
                 .get(&key)
                 .is_none_or(|tab| tab.session != target.session || tab.archive.is_some())
         {
-            let engine = self.host.engine.clone();
-            tokio::task::spawn_blocking(move || {
-                for file in files {
-                    let _ = engine.remove_draft_attachment(target.session.as_deref(), &file.id);
-                }
-            });
             return;
         }
         let request = match waiting {
@@ -413,7 +403,7 @@ impl Desktop {
                 && self.file_intent(key, intent.alternate) == *intent
         });
         let tab = self.tabs.get_mut(&key).unwrap();
-        for file in files {
+        for file in files.adopt() {
             tab.file_names.insert(file.id.clone(), file.name);
             tab.draft.attachment_ids.push(file.id);
         }

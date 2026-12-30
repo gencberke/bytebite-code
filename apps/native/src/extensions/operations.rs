@@ -32,7 +32,7 @@ impl Operation {
         }
     }
 
-    async fn run(self, engine: Engine, targets: Vec<String>) -> Result<String, String> {
+    async fn run(self, engine: LocalWorkspace, targets: Vec<String>) -> Result<String, String> {
         match self {
             Self::Edit(changes, proposal) => {
                 let count = changes.len();
@@ -122,7 +122,7 @@ impl Operation {
 }
 
 async fn resolve(
-    engine: Engine,
+    engine: LocalWorkspace,
     proposal: ExtensionProposal,
     accepted: bool,
 ) -> Result<(), String> {

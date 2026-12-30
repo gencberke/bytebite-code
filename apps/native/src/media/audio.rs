@@ -1,7 +1,7 @@
 //! Decode on a dedicated thread, including after a seek. The audio callback
 //! consumes only short, already decoded sample buffers, never workspace I/O.
 mod bookmark;
-use super::{Engine, reader::Reader};
+use super::{LocalWorkspace, reader::Reader};
 pub(super) use bookmark::{Bookmarks, Recording};
 use rodio::{Decoder, OutputStream, Sink, Source, buffer::SamplesBuffer};
 use std::{
@@ -89,7 +89,7 @@ impl Drop for Player {
 
 impl Player {
     pub fn start(
-        engine: Engine,
+        engine: LocalWorkspace,
         session: String,
         path: String,
         expected: Option<Recording>,

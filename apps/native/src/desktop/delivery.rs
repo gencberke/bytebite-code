@@ -1,7 +1,7 @@
 //! Save the exact operation before dispatch. A lost receipt never turns into
 //! an implicit replay and a late receipt may only change its originating tab.
 use super::*;
-use bytebite_code_engine::LocalTarget;
+use bytebite_code_native_client::workspace_access::LocalTarget;
 mod attachments;
 pub(super) use attachments::AttachmentCheck;
 pub(super) mod stop;
@@ -96,7 +96,7 @@ impl Desktop {
         if tab.archive.is_some() {
             return true;
         }
-        if let Err(error) = self.store.save(LOCAL, &tab.key(), &tab.draft) {
+        if let Err(error) = self.composers.edit(&tab.editor, &tab.draft) {
             tab.saving = DraftSave::Failed;
             self.notice = Some(format!("{SAVE_FAILURE}{error}"));
             return false;
@@ -307,9 +307,9 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let target = self.tabs[&key].key();
+        let editor = self.tabs[&key].editor.clone();
         let retry = if self.tabs[&key].uncertain {
-            match self.store.retry_local(&target, alternate) {
+            match self.composers.earlier_message(&editor, alternate) {
                 Ok(retry) => retry,
                 Err(error) => {
                     self.tabs.get_mut(&key).unwrap().fault = Some(error);
@@ -320,7 +320,7 @@ impl Desktop {
         } else {
             None
         };
-        if self.submit_side(key, retry.as_ref().map(|o| &o.command), cx) {
+        if self.submit_side(key, retry.as_ref(), cx) {
             return;
         }
         if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
@@ -330,71 +330,57 @@ impl Desktop {
             self.branch(key, true, window, cx);
             return;
         }
-        let result = if let Some(original) = retry {
-            Ok(original)
-        } else {
-            self.proposal(key, alternate).and_then(|command| {
-                let tab = &self.tabs[&key];
-                let observed = if let Some(session) = tab.session.as_deref() {
-                    let row = self
-                        .model
-                        .session(session)
-                        .ok_or("This session is unavailable.")?;
-                    let control = tab
-                        .control()
-                        .filter(|c| c.epoch == self.model.snapshot.epoch && c.session_id == session)
-                        .ok_or("Check the latest turn before sending.")?;
-                    Some(
-                        LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
-                            .ok_or("The session changed. Review the latest turn before sending.")?,
-                    )
-                } else {
-                    None
-                };
-                self.store.prepare_local(
-                    &target,
-                    command,
-                    alternate,
-                    self.is_side(key).then_some(&tab.draft),
-                    observed,
-                )
-            })
-        };
-        match result {
-            Ok(drafts::Outgoing {
-                command,
-                observed,
-                admission,
-            }) => {
-                let token = command.id().to_owned();
-                let tab = &self.tabs[&key];
-                if let Some(session) = tab.session.as_deref()
-                    && let Some(turn) = tab.active_turn()
-                    && let Some(stopping) = self.stops.stopping_turn_id(session, turn)
-                    && !stop::can_submit(&command, session, &stopping)
-                {
-                    self.tabs.get_mut(&key).unwrap().fault =
-                        Some("Wait for Stop to finish before retrying the earlier message.".into());
-                } else if self.send_observed(command, observed, cx) {
-                    let tab = self.tabs.get_mut(&key).unwrap();
-                    tab.supersede_retry();
-                    tab.sending = Some(token);
-                    tab.fault = None;
-                    tab.list.scroll_to_end();
-                    self.focus_conversation(key, window, cx);
-                    cx.notify();
-                    return;
-                }
-                let tab = self.tabs.get_mut(&key).unwrap();
-                match self.store.not_dispatched(&target, &token, admission) {
-                    Ok(uncertain) => tab.set_uncertain(uncertain, &self.store),
-                    Err(error) => {
-                        tab.set_uncertain(true, &self.store);
-                        tab.fault = Some(error);
-                    }
-                }
+        let result = (|| {
+            let tab = &self.tabs[&key];
+            let prior = retry.is_some();
+            let command = match retry {
+                Some(command) => command,
+                None => self.proposal(key, alternate)?,
+            };
+            if let Some(session) = tab.session.as_deref()
+                && let Some(turn) = tab.active_turn()
+                && let Some(stopping) = self.stops.stopping_turn_id(session, turn)
+                && !stop::can_submit(&command, session, &stopping)
+            {
+                return Err("Wait for Stop to finish before retrying the earlier message.".into());
             }
-            Err(error) => self.tabs.get_mut(&key).unwrap().fault = Some(error),
+            if prior {
+                return self
+                    .composers
+                    .check_earlier(&editor, alternate, command.id());
+            }
+            let observed = if let Some(session) = tab.session.as_deref() {
+                let row = self
+                    .model
+                    .session(session)
+                    .ok_or("This session is unavailable.")?;
+                let control = tab
+                    .control()
+                    .filter(|c| c.epoch == self.model.snapshot.epoch && c.session_id == session)
+                    .ok_or("Check the latest turn before sending.")?;
+                Some(
+                    LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
+                        .ok_or("The session changed. Review the latest turn before sending.")?,
+                )
+            } else {
+                None
+            };
+            self.composers
+                .send(&editor, &tab.draft, command, alternate, observed)
+        })();
+        let tab = self.tabs.get_mut(&key).unwrap();
+        match result {
+            Ok(token) => {
+                tab.supersede_retry();
+                tab.sending = Some(token);
+                tab.fault = None;
+                tab.list.scroll_to_end();
+                self.focus_conversation(key, window, cx);
+            }
+            Err(error) => {
+                tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                tab.fault = Some(error);
+            }
         }
         cx.notify();
     }
@@ -406,18 +392,22 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let through = outcome.as_ref().map_or(0, |r| r.through);
+        let through = outcome.as_ref().map_or(0, |r| r.through());
         // Acknowledgement can arrive ahead of the event stream. Expedite
         // the local subscription for an accepted Turn, never replay work.
         if !self.online
             && outcome.as_ref().is_ok_and(|r| {
-                r.receipt.command_id == token && r.receipt.accepted && r.receipt.turn_id.is_some()
+                r.receipt().command_id == token
+                    && r.receipt().accepted
+                    && r.receipt().turn_id.is_some()
             })
         {
             self.reconnect(window, cx);
         }
-        let unavailable = outcome.as_ref().is_ok_and(|r| r.destination_unavailable);
-        let result = outcome.map(|r| r.receipt);
+        let result = outcome
+            .as_ref()
+            .map(|r| r.receipt().clone())
+            .map_err(Clone::clone);
         if self.initial_provider.declined_initial(token, &result) {
             self.configuration.cancel_initial(token);
             self.sync_configuration(cx);
@@ -465,7 +455,7 @@ impl Desktop {
         if self.stops.receipt(token, &result) {
             cx.notify();
         }
-        if self.branch_receipt(token, &result, window, cx) {
+        if self.branch_receipt(token, &result, outcome.as_ref().ok(), window, cx) {
             return;
         }
         if self.queue_receipt(token, &result, window, cx) {
@@ -497,23 +487,22 @@ impl Desktop {
             .tabs
             .get_mut(&key)
             .unwrap()
-            .retry_receipt(token, &result)
+            .retry_receipt(token, outcome.as_ref().ok())
         {
             cx.notify();
             return;
         }
-        if self.wait_for_fork(key, token, &result, window, cx) {
-            return;
+        match outcome {
+            Ok(proof) if proof.awaiting_fork() => self.wait_for_fork(key, token, proof, window, cx),
+            result => self.finish_delivery(key, token, result, window, cx),
         }
-        self.finish_delivery(key, token, result, unavailable, window, cx);
     }
 
     pub(super) fn finish_delivery(
         &mut self,
         key: TabId,
         token: &str,
-        result: Result<CommandReceipt, String>,
-        unavailable: bool,
+        result: Result<crate::connection::CommandOutcome, String>,
         window: &mut Window,
         cx: &mut Cx,
     ) {
@@ -525,11 +514,12 @@ impl Desktop {
             return;
         };
         tab.sending = None;
-        let target = tab.key();
+        let target = tab.editor.clone();
         let first = tab.session.is_none();
         // Flush edits made while the receipt was in flight before subtracting
         // the submitted text. Never install an acknowledgement for another id.
-        let resolved = result.and_then(|receipt| {
+        let resolved = result.and_then(|outcome| {
+            let receipt = outcome.receipt();
             if receipt.command_id != token
                 || (first && receipt.accepted && receipt.session_id.is_none())
             {
@@ -538,7 +528,7 @@ impl Desktop {
             if !self.persist(key) {
                 return Err("Save the draft before retrying delivery.".into());
             }
-            let other = if first && receipt.accepted && !unavailable {
+            let other = if first && receipt.accepted {
                 self.layout
                     .keys()
                     .iter()
@@ -552,46 +542,35 @@ impl Desktop {
             {
                 return Err("Could not save the destination draft.".into());
             }
-            let editor = if self.is_side(key) {
-                self.store.settle_side(&target, &receipt)?;
-                drafts::Settlement {
-                    draft: Draft::default(),
-                    uncertain: false,
-                    keep_editor: false,
-                }
-            } else if unavailable {
-                self.store.settle_unavailable(&target, &receipt)?
-            } else {
-                self.store.settle(LOCAL, &target, &receipt)?
-            };
-            Ok((receipt, editor, other, unavailable))
+            let delivery = self.composers.received(&target, outcome)?;
+            Ok((delivery, other))
         });
         match resolved {
             Err(error) => {
                 let tab = self.tabs.get_mut(&key).unwrap();
-                tab.set_uncertain(true, &self.store);
+                tab.set_uncertain(true, &self.composers);
                 tab.fault = Some(error);
             }
-            Ok((receipt, editor, other, unavailable)) => {
-                let drafts::Settlement {
-                    draft,
-                    uncertain,
+            Ok((delivery, other)) => {
+                let edits::Delivered {
+                    receipt,
+                    next:
+                        edits::Opened {
+                            editor,
+                            draft,
+                            uncertain,
+                        },
                     keep_editor,
-                } = editor;
+                    unavailable,
+                } = delivery;
                 let dest = if keep_editor {
                     key
                 } else {
                     other.unwrap_or(key)
                 };
                 let tab = self.tabs.get_mut(&dest).unwrap();
-                let settled_target = if first && receipt.accepted && !keep_editor {
-                    key_for(receipt.session_id.as_deref())
-                } else {
-                    target
-                };
-                tab.uncertain = uncertain;
-                tab.attachment_check =
-                    AttachmentCheck::for_target(uncertain, &settled_target, &self.store);
+                tab.editor = editor;
+                tab.set_uncertain(uncertain, &self.composers);
                 if receipt.accepted {
                     if tab.draft.text != draft.text {
                         tab.input.update(cx, |input, cx| {

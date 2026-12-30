@@ -530,32 +530,25 @@ impl Desktop {
         if tab.attachment_check == Some(delivery::AttachmentCheck::Checking) {
             outer = outer.child(caption("Checking delivery…", p).px(px(8.)));
         } else if tab.uncertain && tab.sending.is_none() {
-            if tab.attachment_check.is_some() {
-                outer = outer.child(
-                    row()
-                        .flex_wrap()
-                        .gap(px(6.))
-                        .px(px(8.))
-                        .child(
-                            caption(
-                                "Attachment delivery is unconfirmed. Checking won’t resend the message.",
-                                p,
-                            )
-                            .text_color(p.warning),
-                        )
-                        .child(button(
-                            format!("check-attachment-delivery-{key}"),
-                            "Check delivery",
-                            p,
-                            cx,
-                            move |this, window, cx| {
-                                this.check_attachment_delivery(key, window, cx);
-                            },
-                        )),
-                );
+            let warning = if tab.attachment_check.is_some() {
+                "Attachment delivery is unconfirmed. Checking won’t resend the message."
             } else {
-                outer = outer.child(caption("Delivery is unconfirmed. Sending the original again retries it. A corrected message starts a new request.",p).px(px(8.)).text_color(p.warning));
-            }
+                "Delivery is unconfirmed. Checking won’t resend the message. A corrected message starts a new request."
+            };
+            outer = outer.child(
+                row()
+                    .flex_wrap()
+                    .gap(px(6.))
+                    .px(px(8.))
+                    .child(caption(warning, p).text_color(p.warning))
+                    .child(button(
+                        format!("check-attachment-delivery-{key}"),
+                        "Check delivery",
+                        p,
+                        cx,
+                        move |this, window, cx| this.check_delivery(key, window, cx),
+                    )),
+            );
         }
         if tab.intake.waiting() {
             outer = outer.child(

@@ -47,7 +47,7 @@ impl Source {
                         },
                     ),
                 };
-                let Reply::Activity { page } = remote.agent(peer, call).await? else {
+                let Reply::Activity { page } = remote.peer_request(peer, call).await? else {
                     return Err(invalid.into());
                 };
                 if page.session_id != session

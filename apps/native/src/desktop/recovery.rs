@@ -116,8 +116,8 @@ impl Desktop {
             return;
         }
         cx.notify();
-        let engine = self.host.engine.clone();
-        let task = tokio::task::spawn_blocking(move || Connection::start(engine));
+        let host = self.host.clone();
+        let task = tokio::task::spawn_blocking(move || host.connect());
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {

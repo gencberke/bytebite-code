@@ -1,8 +1,8 @@
 //! A single watch follows the foreground inspector location. Stop receipts
 //! belong to the submitted task even after the user navigates elsewhere.
 use super::super::{
-    Action, Context, Engine, Inspector, InspectorEvent, Location, Page, Row, Style, Tab, Window,
-    worker,
+    Action, Context, Inspector, InspectorEvent, LocalWorkspace, Location, Page, Row, Style, Tab,
+    Window, worker,
 };
 use super::{Detail, lines};
 use bytebite_code_contracts::{
@@ -30,7 +30,7 @@ pub(in crate::inspector) struct Header {
 }
 
 impl Header {
-    fn read(engine: &Engine, session: &str, id: &str) -> Result<Self, String> {
+    fn read(engine: &LocalWorkspace, session: &str, id: &str) -> Result<Self, String> {
         let snapshot = engine
             .read_background_tasks_for_task(session, id)
             .map_err(|e| e.message)?;
@@ -100,7 +100,7 @@ pub(super) fn status(state: &State) -> String {
     .into()
 }
 
-pub(super) fn load(engine: &Engine, session: &str, id: &str) -> Result<Page, String> {
+pub(super) fn load(engine: &LocalWorkspace, session: &str, id: &str) -> Result<Page, String> {
     let header = Header::read(engine, session, id)?;
     let output = if header.task.output_while_running || !header.task.state.is_live() {
         Some(
