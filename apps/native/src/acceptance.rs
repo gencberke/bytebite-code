@@ -2539,6 +2539,30 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 .collect(),
         );
     }
+    // Scripted Claude echoes updatedInput.answers as the completed tool output.
+    // Record only the comparison, never arbitrary tool text.
+    if env::var("BYTEBITE_CODE_CLAUDE_SCENARIO").as_deref() == Ok("question")
+        && let Some(turn) = turn
+    {
+        let expected = json!({"Choose a format":"Brief","Which sections?":["Header","Findings"]});
+        let mut outputs = replies
+            .into_iter()
+            .flatten()
+            .filter(|item| {
+                item.session_id == turn.session_id
+                    && item.turn_id == turn.id
+                    && item.completed
+                    && item.child_item_id.is_none()
+                    && item.kind == ItemKind::Tool
+            })
+            .filter_map(|item| item.work.as_ref().map(|work| &work.output));
+        state["multi_answer_exact"] = json!(
+            outputs.next().is_some_and(|output| output.complete
+                && output.preview.len() <= 256
+                && serde_json::from_str::<Value>(&output.preview).ok().as_ref() == Some(&expected))
+                && outputs.next().is_none()
+        );
+    }
     state["approval"] = Value::Null;
     if let Some((_, request)) = d.driver_approval() {
         state["approval_id"] = json!(request.id);

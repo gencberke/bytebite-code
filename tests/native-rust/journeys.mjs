@@ -2667,6 +2667,30 @@ export const journeys = {
   },
   screens,
   welcome,
+  'question-multi': {
+    steps: [
+      ...completedSession().slice(0, 5),
+      promptState(1, 2),
+      hitQuestion({ choice: 0 }),
+      promptState(2, 2),
+      hitQuestion({ choice: 0 }),
+      promptState(2, 2, 1),
+      hitQuestion({ choice: 1 }),
+      wait({ question: { step: 2, count: 2, choices: [1, 2], bytes: 0, editing: false, locked: false } }),
+      capture,
+      hitQuestion('advance'),
+      wait({
+        status: 'completed',
+        sessions: 1,
+        turns: 1,
+        question: null,
+        draft_bytes: 0,
+        fault: false,
+        multi_answer_exact: true
+      }),
+      capture
+    ]
+  },
   'question-many': {
     steps: [
       ...completedSession().slice(0, 5),

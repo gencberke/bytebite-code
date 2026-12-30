@@ -255,6 +255,30 @@ scripted starts used to populate both histories. The hover itself must
 never send a message. Use `journey-input.mjs` to move this case between
 hosts and validate its collected evidence.
 
+## Local questions and delegated work
+
+Run these cases with the isolated native driver. For `question-multi` add
+`-p bytebite-code-provider-test-support --bin bytebite-code-scripted-claude`
+to the same Cargo build as the native driver, launcher and scripted Codex
+peer. The runner stages both peers beside the host. This case registers
+only the staged Claude test peer with a private home and verifies its
+returned answer array. Keep the question window focused.
+
+```sh
+node tests/native-rust/flow.mjs --bin target/release --case question-multi
+node tests/native-rust/flow.mjs --bin target/release --case delegate-approvals
+node tests/native-rust/flow.mjs --bin target/release --case delegate-wait
+node tests/native-rust/flow.mjs --bin target/release --case delegate-parked
+```
+
+The approval case selects Auto in the disposable profile. A parent in Ask
+mode delegates read-only tasks, which reject escalation before any approval
+card appears. Check the lower card first and verify the independent choices
+against the two scripted threads. The archive case keeps an old confirmation
+open through a follow-up to the same child. Only a fresh confirmation may
+stop the current pair. The parked case follows that replacement while the
+parent panel is away.
+
 ## Connected browser with the native host
 
 This separate functional check opens a GPUI window on the Mac. Build the

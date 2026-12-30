@@ -127,6 +127,37 @@ impl Launch {
                 .and_then(|mut file| file.write_all(br#"{"filters":{"status":["idle"]}}"#))
                 .map_err(|error| error.to_string())?;
         }
+        // Only the multi-select driver uses Claude. Keep the existing host/peer
+        // check and bind the second binary to this same private staging directory.
+        #[cfg(feature = "driver")]
+        if env::var("BYTEBITE_CODE_CLAUDE_SCENARIO").as_deref() == Ok("question") {
+            let peer = self.peer.with_file_name(format!(
+                "bytebite-code-scripted-claude{}",
+                env::consts::EXE_SUFFIX
+            ));
+            let control = directory.with_file_name("control");
+            if !peer.is_file()
+                || canonical(&peer).ok().as_ref() != Some(&peer)
+                || peer.parent() != Some(directory.with_file_name("bin").as_path())
+                || !control.is_dir()
+                || canonical(&control).ok().as_ref() != Some(&control)
+                || env::var_os("BYTEBITE_CODE_CLAUDE_CONTROL_DIR")
+                    .map(PathBuf::from)
+                    .as_ref()
+                    != Some(&control)
+            {
+                return Err(
+                    "Expected the private scripted Claude peer and control directory.".into(),
+                );
+            }
+            let home = directory.join("claude-home");
+            store::private_directory(&home)?;
+            let claude = bytebite_code_claude::ClaudeProvider::new(peer).with_home(home);
+            return Ok((
+                ProviderRegistry::new("default", Arc::new(claude))?,
+                self.workspace,
+            ));
+        }
         let home = directory.join("codex-home");
         store::private_directory(&home)?;
         let mut codex = CodexProvider::new(self.peer).with_home(home);

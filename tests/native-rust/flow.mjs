@@ -53,6 +53,7 @@ if (video) assert.ok(windows && !values.occluded, 'panel-video requires a visibl
 const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
+const multi = name === 'question-multi'
 const delegateWait = name === 'delegate-wait'
 const delegateParked = name === 'delegate-parked'
 const delegateApprovals = name === 'delegate-approvals'
@@ -65,6 +66,7 @@ if (
     name === 'remote-pairing-focus' ||
     journey.html ||
     activeList ||
+    multi ||
     ['question-pair', 'question-receipt', 'question-many', 'mac-quit', 'mac-focus-login'].includes(name))
 ) {
   throw new Error('This journey requires a visible window')
@@ -76,6 +78,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (multi) return 'question'
   if (journey.approval) return 'approval-command'
   if (delegateParked) return 'delegate-wait'
   if (delegateWait || delegateApprovals) return name
@@ -101,8 +104,11 @@ const binary = (part) => 'bytebite-code-' + part + (windows ? '.exe' : '')
 async function driverFiles(destination) {
   const hashes = {}
   let protocol = null
-  let scripted = false
-  for (const part of windows ? ['native', 'scripted-codex'] : ['native', 'scripted-codex', 'launcher']) {
+  const parts = ['native', 'scripted-codex']
+  if (multi) parts.push('scripted-claude')
+  if (!windows) parts.push('launcher')
+  for (const part of parts) {
+    let scripted = false
     const name = binary(part)
     const source = resolve(values.bin, name)
     assert.ok((await lstat(source)).isFile(), 'expected a regular build output: ' + name)
@@ -120,14 +126,16 @@ async function driverFiles(destination) {
           if (data.includes(marker)) protocol = marker
         }
       } else {
-        scripted = data.includes('BYTEBITE_CODE_CODEX_SCENARIO')
+        scripted = data.includes(
+          part === 'scripted-claude' ? 'BYTEBITE_CODE_CLAUDE_SCENARIO' : 'BYTEBITE_CODE_CODEX_SCENARIO'
+        )
       }
       suffix = data.subarray(-64)
     }
+    if (part.startsWith('scripted-')) assert.ok(scripted, 'expected the ' + part + ' peer')
     hashes[name] = digest.digest('hex')
   }
   assert.ok(protocol, 'refusing to launch an ordinary desktop build')
-  assert.ok(scripted, 'expected the scripted Codex peer')
   return { protocol, hashes }
 }
 
@@ -186,7 +194,9 @@ Object.assign(env, {
   BYTEBITE_CODE_CODEX_EXECUTABLE: peer,
   BYTEBITE_CODE_CODEX_CONTROL_DIR: control,
   BYTEBITE_CODE_CODEX_TRACE_DIR: trace,
-  BYTEBITE_CODE_CODEX_SCENARIO: peerScenario(),
+  ...(multi
+    ? { BYTEBITE_CODE_CLAUDE_CONTROL_DIR: control, BYTEBITE_CODE_CLAUDE_SCENARIO: peerScenario() }
+    : { BYTEBITE_CODE_CODEX_SCENARIO: peerScenario() }),
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
@@ -701,7 +711,7 @@ try {
     }
   }
   const wire = await readFile(path('trace/codex.jsonl')).catch((err) => {
-    if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)
+    if (err.code === 'ENOENT' && (name === 'custom' || multi)) return Buffer.alloc(0)
     throw err
   })
   if (delegateWait || delegateParked || delegateApprovals || journey.taskDetails) {
@@ -916,7 +926,24 @@ try {
     )
     assert.deepEqual(saved, { ...sample, grants: [], revocations: [sample.grants[0].clientId] })
   }
-  const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
+  let providerDispatches
+  if (multi) {
+    assert.equal(wire.length, 0, 'unexpected Codex activity during the Claude question')
+    const prompts = await lines('control/prompts.jsonl')
+    assert.equal(prompts.length, 1)
+    assert.ok(prompts[0].session && prompts[0].uuid)
+    const frames = events.filter((event) => event.capture).map((event) => event.state)
+    assert.equal(frames.length, 2)
+    const [selected, completed] = frames
+    assert.ok(selected.session_id && selected.turn_id && selected.status === 'working')
+    assert.deepEqual(selected.question.choices, [1, 2])
+    assert.equal(completed.session_id, selected.session_id)
+    assert.equal(completed.turn_id, selected.turn_id)
+    assert.equal(completed.multi_answer_exact, true)
+    providerDispatches = prompts.length
+  } else {
+    providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
+  }
   if (journey.approval) {
     const answers = (await lines('control/peer.jsonl')).filter((e) => e.stage === 'answer')
     assert.deepEqual(
