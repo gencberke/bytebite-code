@@ -323,16 +323,19 @@ impl Desktop {
         // A parked composer has no reader of its own. Observe the existing
         // status reads from the environment picker and Settings without polling.
         let mut grants = remote.grant_changes();
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             while grants.changed().await.is_ok() {
+                // Closing a reader can call back into the directory. Release
+                // the watch borrow before touching any view.
+                let directory = grants.borrow_and_update().clone();
                 if this
-                    .update(cx, |this, cx| {
-                        let directory = grants.borrow_and_update();
+                    .update_in(cx, |this, window, cx| {
                         activity::preview::check_grant(this, directory.as_ref(), cx);
                         this.check_archive_grants(directory.as_ref(), cx);
                         if let Some(directory) = directory.as_ref() {
                             this.remote_drafts.reconcile(directory);
                             this.check_activity_grants(directory, cx);
+                            this.retire_readers(Some(directory), window, cx);
                         }
                     })
                     .is_err()
@@ -453,6 +456,7 @@ impl Desktop {
                 if matches!(event, PreferencesEvent::SigningOut) {
                     this.suspend_activity_for_sign_out(cx);
                     this.remote_drafts = Default::default();
+                    this.retire_readers(None, window, cx);
                     return;
                 }
                 if let PreferencesEvent::OpenPeer(peer, label) = event {

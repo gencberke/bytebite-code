@@ -684,6 +684,11 @@ impl Desktop {
         }
     }
 
+    pub(super) fn resume_local_selection(&mut self, cx: &mut Cx) {
+        self.navigation.local_suspended = false;
+        self.reselect_active(cx);
+    }
+
     fn reselect_active(&mut self, cx: &mut Cx) {
         if self.navigation.local_suspended {
             self.request_selection(None, None, cx);

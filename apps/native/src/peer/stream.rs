@@ -208,6 +208,21 @@ impl PeerView {
         }));
     }
 
+    /// A confirmed removal ends both the visible visit and its local grant.
+    /// Even a view held by the last painted frame must stop using the route.
+    pub fn end_access(&mut self, cx: &mut Context<Self>) {
+        self.offline(cx);
+        self.import = None;
+        self.stopping = None;
+        self.uncertain_change = None;
+        self.retained = Default::default();
+        self.sibling = None;
+        self.selected = None;
+        self.project_start = None;
+        self.starting = false;
+        self.archived = false;
+    }
+
     fn offline(&mut self, cx: &mut Context<Self>) {
         self.incoming_reads = None;
         self.reads = Default::default();

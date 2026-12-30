@@ -2,6 +2,7 @@
 //! while a remote tab is focused. Only visible remote tabs own a reader.
 use super::*;
 use crate::{peer::Destination, remote::Peer};
+mod grants;
 
 pub(super) enum ReaderInput {
     Parked(Retained),
