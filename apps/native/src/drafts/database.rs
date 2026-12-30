@@ -34,6 +34,12 @@ pub(super) fn open(directory: &Path) -> Result<Connection, String> {
             .map_err(error)?;
     }
     let db = connect(&directory.join(NAME))?;
+    // These settings belong to the live connection. The staging writer is
+    // closed before publication. An edit must not wait out another writer
+    // on the window thread: report failure and keep the editor for retry.
+    db.busy_timeout(std::time::Duration::ZERO).map_err(error)?;
+    db.pragma_update(None, "synchronous", "FULL")
+        .map_err(error)?;
     let version: i64 = db
         .query_row("PRAGMA user_version", [], |row| row.get(0))
         .map_err(error)?;
@@ -158,7 +164,8 @@ fn publish(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::drafts::DraftStore;
+    use crate::drafts::{Draft, DraftStore, LOCAL, draft_key};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn interrupted_first_schema_never_becomes_the_live_composer() {
@@ -216,5 +223,41 @@ mod tests {
         assert!(DraftStore::open(root.path()).is_err());
         assert!(attachments::retained(root.path()).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[test]
+    fn edit_contention_fails_promptly_without_weakening_durability_or_losing_the_saved_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let key = draft_key("new");
+        let original = Draft {
+            text: "keep".into(),
+            ..Draft::default()
+        };
+        let revised = Draft {
+            text: "keep typing".into(),
+            ..Draft::default()
+        };
+        let store = DraftStore::open(dir.path()).unwrap();
+        store.save(LOCAL, &key, &original).unwrap();
+        let db = &store.db;
+        let durability: i64 = db
+            .query_row("PRAGMA synchronous", [], |row| row.get(0))
+            .unwrap();
+        assert!(durability >= 2, "a full sync is required for a saved edit");
+        let other = Connection::open(dir.path().join(super::NAME)).unwrap();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let start = Instant::now();
+        assert!(store.save(LOCAL, &key, &revised).is_err());
+        let elapsed = start.elapsed();
+        other.execute_batch("ROLLBACK").unwrap();
+        assert_eq!(store.composer(LOCAL, &key).unwrap().0, original);
+        store.save(LOCAL, &key, &revised).unwrap();
+        drop(store);
+        let reopened = DraftStore::open(dir.path()).unwrap();
+        assert_eq!(reopened.composer(LOCAL, &key).unwrap().0, revised);
+        assert!(
+            elapsed < Duration::from_secs(1),
+            "editor blocked on a competing writer for {elapsed:?}"
+        );
     }
 }
