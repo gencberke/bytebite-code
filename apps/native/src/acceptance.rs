@@ -86,6 +86,9 @@ enum Step {
         gesture: files::Gesture,
     },
     DropAndQuit,
+    CheckQuitPrompt {
+        expected: bool,
+    },
     HoldIntake,
     ReleaseIntake,
     #[cfg(target_os = "macos")]
@@ -470,6 +473,15 @@ impl Plan {
                         desktop.read_with(cx, |d, _| d._connection.lose_events())
                     })??;
                     ensure!(injected, "could not interrupt subscription");
+                }
+                Step::CheckQuitPrompt { expected } => {
+                    // Ask the real final-risk collector without opening a system modal.
+                    let prompt =
+                        cx.update(|_, cx| desktop.update(cx, |d, cx| d.would_prompt_on_quit(cx)))??;
+                    ensure!(
+                        prompt == *expected,
+                        "unexpected Quit confirmation: {prompt}"
+                    );
                 }
                 Step::HoldIntake => {
                     ensure!(intake_permit.is_none(), "intake already held");

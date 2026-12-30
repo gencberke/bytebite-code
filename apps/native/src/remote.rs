@@ -225,12 +225,12 @@ impl Remote {
     }
 
     /// Never serialize local revocation behind enrollment or a directory call.
-    pub async fn host(&self, action: HostAction) -> Result<(), String> {
-        match action {
-            HostAction::Allow => self.host.allow(self.client_owner()?).await?,
-            action => self.host.action(action).await?,
-        };
-        Ok(())
+    pub fn host(
+        &self,
+        action: HostAction,
+    ) -> impl Future<Output = Result<(), String>> + Send + 'static + use<> {
+        let action = self.host.queued_action(action, self.client.clone());
+        async move { action.await.map(|_| ()) }
     }
 
     /// Passwords, sign-in codes and recovery codes travel only with the
@@ -348,6 +348,38 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
         assert!(late.is_err(), "the reader received the previous account");
         assert!(after.client_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn disable_beats_a_permission_increase_queued_before_its_first_poll() {
+        let (mut remote, engine, root) = local_account();
+        let mut profile: serde_json::Value =
+            serde_json::from_str(include_str!("host/disabled-host.json")).unwrap();
+        let grant = &mut profile["grants"][0];
+        grant.as_object_mut().unwrap().remove("sessionControls");
+        let change = HostAction::SetSessionControls {
+            client_id: grant["clientId"].as_str().unwrap().to_owned(),
+            request_id: grant["requestId"].as_str().unwrap().to_owned(),
+            allow: true,
+        };
+        profile["enabled"] = true.into();
+        fs::write(root.join("remote-host.json"), profile.to_string()).unwrap();
+        // Open only the saved host state. Never start the network or keyring.
+        remote.host = RemoteHost::new(engine.clone(), Some(&root));
+        let delayed = remote.host(change);
+        remote.host(HostAction::Disable).await.unwrap();
+        let outcome = delayed.await;
+        let saved = serde_json::from_slice::<serde_json::Value>(
+            &fs::read(root.join("remote-host.json")).unwrap(),
+        )
+        .unwrap();
+        remote.host.shutdown();
+        drop(remote);
+        engine.shutdown().await;
+        fs::remove_dir_all(root).unwrap();
+        assert!(outcome.is_err());
+        assert_eq!(saved["enabled"], false);
+        assert!(saved["grants"][0]["sessionControls"].is_null());
     }
 
     #[tokio::test]

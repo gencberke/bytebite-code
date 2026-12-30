@@ -10,6 +10,7 @@ use bytebite_code_contracts::{
     RemoteClientAction as Client, RemoteClientResult as Reply, RemoteClientStatus,
     RemoteHostAction as Host, RemoteHostMode as Mode, RemotePairRequest,
 };
+use bytebite_code_remote::RemoteHost;
 use gpui_component::input::InputEvent;
 use setup::Stage;
 pub(super) use setup::computer_name;
@@ -108,17 +109,22 @@ pub(super) enum Request {
 }
 
 impl Request {
-    async fn submit(self, remote: &Remote) -> Result<Reply, String> {
+    fn submit(self, remote: Remote) -> tokio::task::JoinHandle<Result<Reply, String>> {
         match self {
-            Self::Incoming(action) => remote.host(action).await.map(|_| Reply::Ok),
-            Self::RetryAccessSave => remote.retry_access_save().map(|_| Reply::Ok),
-            Self::Outgoing(action) => remote.client(action).await,
+            Self::Incoming(action) => {
+                let action = remote.host(action);
+                tokio::spawn(async move { action.await.map(|_| Reply::Ok) })
+            }
+            Self::RetryAccessSave => {
+                tokio::spawn(async move { remote.retry_access_save().map(|_| Reply::Ok) })
+            }
+            Self::Outgoing(action) => tokio::spawn(async move { remote.client(action).await }),
             Self::Setup {
                 endpoint,
                 origin,
                 rename,
                 access,
-            } => {
+            } => tokio::spawn(async move {
                 // Turning access off must never wait for a directory request.
                 let disabling = matches!(access, Some(Host::Disable));
                 if disabling {
@@ -143,8 +149,10 @@ impl Request {
                     remote.host(action).await?;
                 }
                 Ok(Reply::Ok)
+            }),
+            Self::SignOut => {
+                tokio::spawn(async move { remote.sign_out().await.map(|_| Reply::Ok) })
             }
-            Self::SignOut => remote.sign_out().await.map(|_| Reply::Ok),
         }
     }
 }
@@ -346,6 +354,17 @@ impl Preferences {
         self.account.busy == Some(Busy::SigningOut)
     }
 
+    /// A quit decision covers this attempt only. Hiding Settings clears
+    /// its snapshot, so ask the host about unsaved changes at quit time.
+    pub fn access_quit_risk(&self, unsaved: bool) -> Option<u64> {
+        (unsaved
+            || matches!(
+                self.account.busy,
+                Some(Busy::Enabling | Busy::Disabling | Busy::Access)
+            ))
+        .then_some(self.account.revision)
+    }
+
     pub(super) fn account_visible(&self) -> bool {
         self.visible
             && if self.onboarding {
@@ -439,6 +458,11 @@ impl Preferences {
                 match result {
                     Ok(Ok((status, unsaved))) => {
                         account.unsaved_access = unsaved;
+                        // Retry can also succeed during a directory refresh.
+                        // The current host state now owns the warning.
+                        if account.error.as_deref() == Some(RemoteHost::UNSAVED_ACCESS) {
+                            account.error = None;
+                        }
                         if let Some(target) = reset {
                             // Re-read before discarding even the in-memory drafts. A temporary
                             // status failure may already have recovered to a signed-in account.
@@ -568,7 +592,7 @@ impl Preferences {
         let setup = matches!(request, Request::Setup { .. });
         let google_begin = matches!(request, Request::Outgoing(Client::GoogleBegin { .. }));
         let google_finish = matches!(request, Request::Outgoing(Client::GoogleEnable { .. }));
-        let task = tokio::spawn(async move { request.submit(&remote).await });
+        let task = request.submit(remote);
         cx.spawn(async move |this, cx| {
             let result = task.await;
             let _ =
@@ -949,33 +973,34 @@ impl Preferences {
     pub(super) fn remote_page(&self, cx: &Context<Self>) -> Div {
         let a = &self.account;
         let mut page = column().gap_3();
-        if a.unsaved_access && a.status.is_some() {
-            page =
-                page.child(
-                    actions()
-                        .child(self.error(
-                            "Access changed only for this run. Retry saving before restarting.",
-                        ))
-                        .child(
-                            super::pairing::decision_button(
-                                "retry-access-save",
-                                "Retry saving",
-                                cx,
-                                |this, cx| {
-                                    if this.account.unsaved_access && this.account_visible() {
-                                        this.run_remote(Request::RetryAccessSave, cx)
-                                    }
-                                },
-                            )
-                            .disabled(a.busy())
-                            .map(|button| {
-                                #[cfg(feature = "driver")]
-                                let button = button.key_context("DriverAccessRetry");
-                                button
-                            }),
-                        ),
-                );
-        } else if let Some(message) = &a.error {
+        let retry = a.unsaved_access && a.status.is_some();
+        let separate_error =
+            |message: &&String| !retry || message.as_str() != RemoteHost::UNSAVED_ACCESS;
+        if retry {
+            page = page.child(
+                actions()
+                    .child(self.error(RemoteHost::UNSAVED_ACCESS))
+                    .child(
+                        super::pairing::decision_button(
+                            "retry-access-save",
+                            "Retry saving",
+                            cx,
+                            |this, cx| {
+                                if this.account.unsaved_access && this.account_visible() {
+                                    this.run_remote(Request::RetryAccessSave, cx)
+                                }
+                            },
+                        )
+                        .disabled(a.busy())
+                        .map(|button| {
+                            #[cfg(feature = "driver")]
+                            let button = button.key_context("DriverAccessRetry");
+                            button
+                        }),
+                    ),
+            );
+        }
+        if let Some(message) = a.error.as_ref().filter(separate_error) {
             page = page.child(self.error(message.clone()));
         }
         if let Some(code) = &a.recovery {
@@ -1031,6 +1056,7 @@ impl Preferences {
             .message
             .as_ref()
             .or(status.host.message.as_ref())
+            .filter(separate_error)
         {
             page = page.child(self.error(message.clone()));
         }

@@ -143,14 +143,14 @@ impl Live {
 enum Resume {
     Restore,
     Explicit,
-    Enrolled(u64),
+    Guarded(u64),
 }
 
 impl State {
     fn resume_profile(&self, request: Resume) -> Result<(Profile, u64), String> {
         if self.closed
             || self.live.is_some()
-            || matches!(request, Resume::Enrolled(g) if g != self.generation)
+            || matches!(request, Resume::Guarded(g) if g != self.generation)
         {
             return Err(CHANGED.into());
         }
@@ -171,13 +171,9 @@ impl State {
         self.message = None;
         if let Some(p) = self.profile.as_mut() {
             p.enabled = false;
-            if let Err(error) = store.ok_or(UNAVAILABLE)?.save(p) {
-                self.message =
-                    Some("Access stopped for this run. Settings could not be saved.".into());
-                return Err(error);
-            }
+            self.pending_access_write = true;
+            self.save_pending_access(store)?;
         }
-        self.pending_access_write = false;
         Ok(live)
     }
 
@@ -228,7 +224,7 @@ impl State {
             store
                 .ok_or(UNAVAILABLE)?
                 .save(profile)
-                .map_err(|_| "Access changed only for this run. Retry saving before restarting.")?;
+                .map_err(|_| RemoteHost::UNSAVED_ACCESS)?;
             self.pending_access_write = false;
         }
         Ok(())
@@ -255,19 +251,35 @@ impl State {
         self.save_pending_access(store)
     }
 
-    fn updated_controls(
-        &self,
+    fn set_session_controls(
+        &mut self,
+        store: Option<&Store>,
         generation: u64,
         client: &str,
         request: &str,
         allow: bool,
-    ) -> Result<Option<Profile>, String> {
+    ) -> Result<(), String> {
         if self.closed || self.generation != generation {
             return Err(CHANGED.into());
         }
         let mut next = self.profile.clone().ok_or(CHANGED)?;
-        let changed = change_session_controls(&mut next, client, request, allow)?;
-        Ok(changed.then_some(next))
+        if !change_session_controls(&mut next, client, request, allow)? {
+            return self.save_pending_access(store);
+        }
+        // Persist increases before publishing them. Withdrawals have to
+        // reach an existing connection even if the disk is unavailable.
+        if allow {
+            store.ok_or(UNAVAILABLE)?.save(&next)?;
+        }
+        if let Some(live) = self.live.as_ref()
+            && let Some(snapshot) = live.snapshot()
+        {
+            // Only affected links renegotiate. Keep the grant and drafts.
+            live.hub.update_grants(&next, &snapshot);
+        }
+        self.profile = Some(next);
+        self.pending_access_write = !allow;
+        self.save_pending_access(store)
     }
 
     fn status(&self) -> Status {
@@ -299,8 +311,14 @@ impl State {
             Vec::new()
         };
         Status {
+            // Clients using only the host status also need the warning
+            // after Disable, when no directory refresh will retry the save.
+            message: if matches!(mode, Mode::Off) && self.pending_access_write {
+                Some(RemoteHost::UNSAVED_ACCESS.into())
+            } else {
+                self.message.clone()
+            },
             mode,
-            message: self.message.clone(),
             origin: profile.map(|p| p.origin.clone()),
             label: profile.map(|p| p.label.clone()),
             username: profile.map(|p| p.username.clone()),
@@ -316,6 +334,9 @@ impl State {
 }
 
 impl RemoteHost {
+    pub const UNSAVED_ACCESS: &str =
+        "Access changed only for this run. Retry saving before restarting.";
+
     pub fn new(engine: Engine, folder: Option<&Path>) -> Self {
         let store = folder.map(Store::new);
         let state = match store
@@ -341,6 +362,13 @@ impl RemoteHost {
     }
     fn state(&self) -> Result<MutexGuard<'_, State>, String> {
         self.0.state.lock().map_err(|_| CHANGED.into())
+    }
+    fn state_at(&self, expected: Option<u64>) -> Result<MutexGuard<'_, State>, String> {
+        let state = self.state()?;
+        if expected.is_some_and(|generation| generation != state.generation) {
+            return Err(CHANGED.into());
+        }
+        Ok(state)
     }
     fn store(&self) -> Result<&Store, String> {
         self.0.store.as_ref().ok_or_else(|| UNAVAILABLE.into())
@@ -374,14 +402,54 @@ impl RemoteHost {
             }
         }
     }
+    /// Bind permission increases to the current host before dispatch to a
+    /// worker. Disable may finish before the future is polled even once.
+    /// The UI thread must never wait for profile I/O to take this snapshot.
+    pub fn queued_action(
+        &self,
+        action: Action,
+        client: Option<super::RemoteClient>,
+    ) -> impl Future<Output = Result<Outcome, String>> + Send + 'static + use<> {
+        let expected = match action {
+            Action::Allow
+            | Action::Resume
+            | Action::SetSessionControls { allow: true, .. }
+            | Action::Decide { approve: true, .. } => self
+                .0
+                .state
+                .try_lock()
+                .map(|state| Some(state.generation))
+                .map_err(|_| CHANGED),
+            _ => Ok(None),
+        };
+        let host = self.clone();
+        async move {
+            let expected = expected?;
+            match action {
+                Action::Allow => {
+                    host.allow_at(client.as_ref().ok_or(UNAVAILABLE)?, expected)
+                        .await
+                }
+                action => host.action_at(action, expected).await,
+            }
+        }
+    }
+
     pub async fn action(&self, action: Action) -> Result<Outcome, String> {
+        self.action_at(action, None).await
+    }
+
+    async fn action_at(&self, action: Action, expected: Option<u64>) -> Result<Outcome, String> {
         match action {
             Action::Status => Ok(Outcome::Status {
                 status: Box::new(self.state()?.status()),
             }),
             // Needs this computer's sign-in: see `allow`.
             Action::Allow => Err(CHANGED.into()),
-            Action::Resume => self.resume(Resume::Explicit).await,
+            Action::Resume => {
+                self.resume(expected.map_or(Resume::Explicit, Resume::Guarded))
+                    .await
+            }
             Action::Disable => {
                 self.disable(false)?;
                 Ok(Outcome::Ok)
@@ -404,7 +472,7 @@ impl RemoteHost {
                 scopes,
                 session_controls,
             } => {
-                let live = self.state()?.begin_decision(
+                let live = self.state_at(expected)?.begin_decision(
                     self.0.store.as_ref(),
                     &client_id,
                     &request_id,
@@ -484,7 +552,7 @@ impl RemoteHost {
                 allow,
             } => {
                 let (live, generation) = {
-                    let state = self.state()?;
+                    let state = self.state_at(expected)?;
                     (state.live.clone(), state.generation)
                 };
                 // Only wider access needs to wait for an in-flight refresh.
@@ -494,21 +562,13 @@ impl RemoteHost {
                 } else {
                     None
                 };
-                let mut state = self.state()?;
-                let Some(p) = state.updated_controls(generation, &client_id, &request_id, allow)?
-                else {
-                    return Ok(Outcome::Ok);
-                };
-                self.store()?.save(&p)?;
-                if let Some(live) = state.live.as_ref()
-                    && let Some(snapshot) = live.snapshot()
-                {
-                    // Capability changes close only the affected connection so the
-                    // client renegotiates scopes and features; its drafts stay.
-                    live.hub.update_grants(&p, &snapshot);
-                }
-                state.profile = Some(p);
-                state.pending_access_write = false;
+                self.state()?.set_session_controls(
+                    self.0.store.as_ref(),
+                    generation,
+                    &client_id,
+                    &request_id,
+                    allow,
+                )?;
                 Ok(Outcome::Ok)
             }
         }
@@ -517,10 +577,18 @@ impl RemoteHost {
     /// Accept connections under this computer's sign-in. A key that signed in
     /// separately before keeps its pairings and joins the same device.
     pub async fn allow(&self, client: &super::RemoteClient) -> Result<Outcome, String> {
+        self.allow_at(client, None).await
+    }
+
+    async fn allow_at(
+        &self,
+        client: &super::RemoteClient,
+        expected: Option<u64>,
+    ) -> Result<Outcome, String> {
         let store = self.store()?;
         let lock = self.0.enrollment.try_lock().map_err(|_| CHANGED)?;
         let (existing, live, generation) = {
-            let state = self.state()?;
+            let state = self.state_at(expected)?;
             if state.closed {
                 return Err(CHANGED.into());
             }
@@ -545,7 +613,7 @@ impl RemoteHost {
                 return Ok(Outcome::Ok);
             }
             drop(lock);
-            return self.resume(Resume::Enrolled(generation)).await;
+            return self.resume(Resume::Guarded(generation)).await;
         }
         let key = profile::create_key().await?;
         let host_id = key.public().to_string();
@@ -1161,6 +1229,31 @@ mod tests {
     }
 
     #[test]
+    fn retrying_a_failed_disable_prevents_automatic_restore_after_restart() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let unavailable = Store::new(&temp.path().join("missing"));
+        let profile = profile_with(grant());
+        store.save(&profile).unwrap();
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        assert!(state.disable(Some(&unavailable)).is_err());
+        assert!(state.status().message.is_some());
+        assert!(state.resume_profile(Resume::Restore).is_err());
+        assert!(store.load().unwrap().unwrap().enabled);
+        state.save_pending_access(Some(&store)).unwrap();
+        let restarted = State {
+            profile: store.load().unwrap(),
+            ..Default::default()
+        };
+        assert!(restarted.resume_profile(Resume::Restore).is_err());
+        assert_eq!(restarted.status().grants.len(), 1);
+        assert!(state.status().message.is_none());
+    }
+
+    #[test]
     fn failed_offline_revocation_can_be_saved_after_the_device_card_disappears() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::new(temp.path());
@@ -1228,19 +1321,63 @@ mod tests {
         };
         let temp = tempfile::tempdir().unwrap();
         let before = state.generation;
-        state.disable(Some(&Store::new(temp.path()))).unwrap();
-        let withdrawn = state
-            .updated_controls(state.generation, "phone", "pairing", false)
-            .unwrap()
+        let store = Store::new(temp.path());
+        state.disable(Some(&store)).unwrap();
+        state
+            .set_session_controls(Some(&store), state.generation, "phone", "pairing", false)
             .unwrap();
-        assert_eq!(withdrawn.grants[0].session_controls, None);
-        state.profile = Some(withdrawn);
+        assert_eq!(
+            store.load().unwrap().unwrap().grants[0].session_controls,
+            None
+        );
         assert!(
             state
-                .updated_controls(before, "phone", "pairing", true)
+                .set_session_controls(Some(&store), before, "phone", "pairing", true)
                 .is_err()
         );
         assert_eq!(state.profile.unwrap().grants[0].session_controls, None);
+    }
+
+    #[test]
+    fn failed_writes_cut_management_but_never_grant_it_on_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let blocked = Some(Store::new(&temp.path().join("missing")));
+        let profile = profile_with(RemoteGrant {
+            scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+            session_controls: Some(true),
+            ..grant()
+        });
+        store.save(&profile).unwrap();
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        for allow in [false, true] {
+            assert!(
+                state
+                    .set_session_controls(
+                        blocked.as_ref(),
+                        state.generation,
+                        "phone",
+                        "pairing",
+                        allow
+                    )
+                    .is_err()
+            );
+            assert_eq!(state.status().grants[0].session_controls, None);
+            assert_eq!(
+                store.load().unwrap().unwrap().grants[0].session_controls,
+                Some(true)
+            );
+        }
+        state.save_pending_access(Some(&store)).unwrap();
+        let saved = store.load().unwrap().unwrap();
+        assert_eq!(saved.grants[0].session_controls, None);
+        assert_eq!(
+            saved.grants[0].scopes,
+            [RemoteScope::Read, RemoteScope::Operate]
+        );
     }
 
     #[test]
@@ -1284,7 +1421,7 @@ mod tests {
         state.disable(Some(&store)).unwrap();
         assert!(!store.load().unwrap().unwrap().enabled);
         assert!(state.resume_profile(Resume::Restore).is_err());
-        assert!(state.resume_profile(Resume::Enrolled(generation)).is_err());
+        assert!(state.resume_profile(Resume::Guarded(generation)).is_err());
         assert!(state.resume_profile(Resume::Explicit).is_ok());
     }
 

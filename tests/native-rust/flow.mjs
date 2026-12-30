@@ -252,26 +252,29 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
-  if (name === 'remote-offline-write-error' && (await observed(eventsFile, '"name":"block-access"'))) {
+  if (name === 'remote-offline-write-error') {
     // Deny the atomic replacement of just this private sample. Keep the
     // previous profile intact so a successful retry has to replace it.
     const file = path('store/remote-host.json')
-    const backup = path('control/before-revoke.json')
-    assert.equal(await realpath(file), file)
-    const before = JSON.parse(await readFile(file, 'utf8'))
-    assert.equal(before.enabled, false)
-    assert.equal(before.grants.length, 1)
-    assert.ok(!before.grants[0].sessionControls)
-    await rename(file, backup)
-    await mkdir(file)
-    try {
-      await writeFile(join(control, 'access-blocked'), '', { flag: 'wx' })
-      assert.ok(await observed(eventsFile, '"name":"restore-access-file"'))
-    } finally {
-      await rmdir(file)
-      await rename(backup, file)
+    const backup = path('control/before-change.json')
+    for (const change of ['controls', 'access']) {
+      if (!(await observed(eventsFile, '"name":"block-' + change + '"'))) break
+      assert.equal(await realpath(file), file)
+      const before = JSON.parse(await readFile(file, 'utf8'))
+      assert.equal(before.enabled, false)
+      assert.equal(before.grants.length, 1)
+      assert.equal(before.grants[0].sessionControls ?? false, change === 'controls')
+      await rename(file, backup)
+      await mkdir(file)
+      try {
+        await writeFile(join(control, change + '-blocked'), '', { flag: 'wx' })
+        if (!(await observed(eventsFile, '"name":"restore-' + change + '-file"'))) break
+      } finally {
+        await rmdir(file)
+        await rename(backup, file)
+      }
+      await writeFile(join(control, change + '-writable'), '', { flag: 'wx' })
     }
-    await writeFile(join(control, 'access-writable'), '', { flag: 'wx' })
   }
   if (name === 'mac-focus-login' && (await observed(join(trace, 'codex.jsonl'), '"signedIn":false', 2))) {
     // The terminal login completes only after the first passive recheck failed.

@@ -6,6 +6,7 @@ use super::*;
 pub(super) struct QuitRisks {
     pub(super) stop_work: bool,
     remote: bool,
+    access: Option<u64>,
     upload: bool,
     failed: HashMap<TabId, Draft>,
     side: HashMap<String, Draft>,
@@ -15,6 +16,7 @@ impl QuitRisks {
     pub(super) fn permits(&self, next: &Self) -> bool {
         (self.stop_work || !next.stop_work)
             && (self.remote || !next.remote)
+            && (next.access.is_none() || self.access == next.access)
             && (self.upload || !next.upload)
             && next
                 .failed
@@ -40,6 +42,9 @@ impl QuitRisks {
         if self.remote {
             losses.push(surfaces::REMOTE_LOSS);
         }
+        if self.access.is_some() {
+            losses.push("Remote access changes are unfinished. Devices may regain access on restart. Cancel and check Remote access in Settings.");
+        }
         match (self.stop_work, losses.is_empty()) {
             (false, true) => None,
             (true, true) => Some((
@@ -62,6 +67,11 @@ impl QuitRisks {
 }
 
 impl Desktop {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn would_prompt_on_quit(&mut self, cx: &Cx) -> bool {
+        self.quit_risks(false, cx).prompt().is_some()
+    }
+
     pub(super) fn quit_risks(&mut self, raced: bool, cx: &Cx) -> QuitRisks {
         self.flush_drafts();
         let failed = self
@@ -79,6 +89,10 @@ impl Desktop {
                     .values()
                     .any(|t| t.sending.is_some() || t.intake.busy()),
             remote: self.has_remote_work(cx),
+            access: self
+                .preferences
+                .read(cx)
+                .access_quit_risk(self.host.remote.has_unsaved_access().unwrap_or(true)),
             upload: self
                 .peer
                 .as_ref()
@@ -92,6 +106,24 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Draft, QuitRisks};
+
+    #[test]
+    fn a_later_access_change_requires_a_new_quit_decision() {
+        let mut shown = QuitRisks::default();
+        let mut current = QuitRisks {
+            access: Some(1),
+            ..Default::default()
+        };
+        assert!(!shown.permits(&current));
+        assert!(current.prompt().unwrap().1.contains("regain access"));
+        shown.access = current.access;
+        assert!(shown.permits(&current));
+        current.access = Some(2);
+        assert!(!shown.permits(&current));
+        current.access = None;
+        assert!(shown.permits(&current));
+        assert!(current.prompt().is_none());
+    }
 
     #[test]
     fn discard_covers_only_confirmed_drafts_and_work() {

@@ -418,6 +418,36 @@ function offlineGrant(blockSave = false) {
       settings_page: 'Remote access',
       settings_access: { off: true, grants: removed ? 0 : 1, managed, pending: removed ? 1 : 0, review: mode, unsaved }
     })
+  const confirm = (change, removed) => [
+    ...(blockSave
+      ? [
+          { op: 'mark', name: 'block-' + change },
+          { op: 'await_signal', name: change + '-blocked' }
+        ]
+      : []),
+    ...action('confirm'),
+    ...(blockSave
+      ? [
+          review(0, null, removed, true),
+          capture,
+          { op: 'check_quit_prompt', expected: true },
+          ...(removed
+            ? [
+                press('escape'),
+                wait({ settings: false, sessions: 0, editor: true }),
+                { op: 'check_quit_prompt', expected: true },
+                { op: 'action', action: 'settings' },
+                review(0, null, true, true)
+              ]
+            : []),
+          { op: 'mark', name: 'restore-' + change + '-file' },
+          { op: 'await_signal', name: change + '-writable' },
+          ...action('retry')
+        ]
+      : []),
+    review(0, null, removed),
+    ...(blockSave ? [{ op: 'check_quit_prompt', expected: false }] : [])
+  ]
   return {
     steps: [
       wait({ online: true, editor: true, model_ready: true, sessions: 0 }),
@@ -431,8 +461,7 @@ function offlineGrant(blockSave = false) {
       ...action('toggle'),
       review(1, 'off'),
       capture,
-      ...action('confirm'),
-      review(0),
+      ...confirm('controls', false),
       ...action('revoke'),
       review(0, 'stop'),
       capture,
@@ -440,23 +469,7 @@ function offlineGrant(blockSave = false) {
       review(0),
       ...action('revoke'),
       review(0, 'stop'),
-      ...(blockSave
-        ? [
-            { op: 'mark', name: 'block-access' },
-            { op: 'await_signal', name: 'access-blocked' }
-          ]
-        : []),
-      ...action('confirm'),
-      ...(blockSave
-        ? [
-            review(0, null, true, true),
-            capture,
-            { op: 'mark', name: 'restore-access-file' },
-            { op: 'await_signal', name: 'access-writable' },
-            ...action('retry')
-          ]
-        : []),
-      review(0, null, true),
+      ...confirm('access', true),
       capture,
       press('escape'),
       wait({ settings: false, sessions: 0, editor: true })

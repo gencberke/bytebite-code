@@ -169,15 +169,17 @@ if [[ $journey == initial-provider-* || $journey == main-stop || $journey == sid
     }
     case "$journey" in
       remote-offline-write-error)
-        await_marker evidence/events.jsonl '"name":"block-access"'
-        [[ -f store/remote-host.json && ! -L store/remote-host.json ]]
-        mv store/remote-host.json control/before-revoke.json
-        mkdir store/remote-host.json
-        touch control/access-blocked
-        await_marker evidence/events.jsonl '"name":"restore-access-file"'
-        rmdir store/remote-host.json
-        mv control/before-revoke.json store/remote-host.json
-        touch control/access-writable
+        for change in controls access; do
+          await_marker evidence/events.jsonl '"name":"block-'"$change"'"'
+          [[ -f store/remote-host.json && ! -L store/remote-host.json ]]
+          mv store/remote-host.json control/before-change.json
+          mkdir store/remote-host.json
+          touch "control/$change-blocked"
+          await_marker evidence/events.jsonl '"name":"restore-'"$change"'-file"'
+          rmdir store/remote-host.json
+          mv control/before-change.json store/remote-host.json
+          touch "control/$change-writable"
+        done
         ;;
       initial-provider-*)
         await_marker evidence/events.jsonl '"name":"release-check"'
