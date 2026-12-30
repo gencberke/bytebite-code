@@ -19,13 +19,16 @@ pub(super) struct PreparedContent {
     pub preview_text: Option<String>,
 }
 
-pub(super) fn prepare(name: &str, bytes: Vec<u8>) -> Result<PreparedContent, String> {
-    if name.trim().is_empty()
-        || name.len() > 255
-        || name
+pub(super) fn valid_name(name: &str) -> bool {
+    !name.trim().is_empty()
+        && name.len() <= 255
+        && !name
             .chars()
             .any(|c| c.is_control() || c == '/' || c == '\\')
-    {
+}
+
+pub(super) fn prepare(name: &str, bytes: Vec<u8>) -> Result<PreparedContent, String> {
+    if !valid_name(name) {
         return Err("Choose a file with a valid name.".into());
     }
     if bytes.len() > FILE_LIMIT {

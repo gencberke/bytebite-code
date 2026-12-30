@@ -1655,6 +1655,111 @@ async fn an_edit_that_would_carry_more_than_80_mib_of_images_is_refused_up_front
 }
 
 #[tokio::test]
+async fn restart_retries_only_the_removed_draft_copy_after_an_interrupted_unlink() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let sent = attach(&engine, None, "note.txt", b"evidence");
+    let receipt = engine.dispatch(attached(
+        "first",
+        AttachedMessageTarget::Draft {
+            expected_draft_revision: None,
+        },
+        std::slice::from_ref(&sent),
+    ));
+    let session = receipt.session_id.unwrap();
+    wait(|| peer.requests.lock().unwrap().len() == 1).await;
+    settle(&engine, &peer, &session).await;
+    let item = engine
+        .read_session_control(&session)
+        .unwrap()
+        .latest_turn
+        .unwrap()
+        .user_message
+        .unwrap()
+        .id;
+    let copy = engine
+        .prepare_saved_attachment(&session, &item, &sent.id)
+        .unwrap();
+    let directory = folder.path().join("store/attachments");
+    let path = directory.join(format!("{}-note.txt", copy.id));
+    let unrelated = directory.join(format!("{}-note.txt", uuid::Uuid::new_v4()));
+    fs::write(&unrelated, b"untracked").unwrap();
+
+    let resend = attached(
+        "resend",
+        AttachedMessageTarget::Session {
+            session_id: session.clone(),
+        },
+        std::slice::from_ref(&copy),
+    );
+    assert_eq!(engine.check_attachment_delivery(&resend).unwrap(), None);
+    // A directory blocks unlink even for privileged users. Restore the same
+    // file only after shutdown, when the original removal can no longer retry.
+    let parked = folder.path().join("parked");
+    fs::rename(&path, &parked).unwrap();
+    fs::create_dir(&path).unwrap();
+    engine
+        .remove_draft_attachment(Some(&session), &copy.id)
+        .unwrap();
+    assert!(engine.check_attachment_delivery(&resend).is_err());
+    engine.shutdown().await;
+    drop(engine);
+    fs::remove_dir(&path).unwrap();
+    fs::rename(&parked, &path).unwrap();
+
+    for restart in 1..=2 {
+        let reopened = open(folder.path(), peer.clone());
+        assert!(reopened.check_attachment_delivery(&resend).is_err());
+        let original = reopened
+            .read_message_attachment(&session, &item, &sent.id)
+            .unwrap();
+        assert_eq!(STANDARD.decode(original.data_base64).unwrap(), b"evidence");
+        assert_eq!(fs::read(&unrelated).unwrap(), b"untracked");
+        if restart == 1 {
+            assert!(!path.try_exists().unwrap(), "removed draft copy leaked");
+            // A completed deletion must not run again against a reused name.
+            fs::write(&path, b"replacement").unwrap();
+        } else {
+            assert_eq!(fs::read(&path).unwrap(), b"replacement");
+        }
+        reopened.shutdown().await;
+    }
+}
+
+#[tokio::test]
+async fn draft_removal_does_not_follow_a_redirected_store_or_delete_a_replacement() {
+    let folder = TempDir::new().unwrap();
+    let peer = Arc::new(Peer::default());
+    let engine = open(folder.path(), peer.clone());
+    let draft = attach(&engine, None, "note.txt", b"original");
+    let directory = folder.path().join("store/attachments");
+    let moved = folder.path().join("moved");
+    let name = format!("{}-note.txt", draft.id);
+    fs::rename(&directory, &moved).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&moved, &directory).unwrap();
+    #[cfg(windows)]
+    junction::create(&moved, &directory);
+
+    engine.remove_draft_attachment(None, &draft.id).unwrap();
+    engine.shutdown().await;
+    drop(engine);
+    assert_eq!(fs::read(moved.join(&name)).unwrap(), b"original");
+    #[cfg(unix)]
+    fs::remove_file(&directory).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(&directory).unwrap();
+    fs::create_dir(&directory).unwrap();
+    let replacement = directory.join(name);
+    fs::write(&replacement, b"someone else's data").unwrap();
+
+    let reopened = open(folder.path(), peer);
+    assert_eq!(fs::read(replacement).unwrap(), b"someone else's data");
+    reopened.shutdown().await;
+}
+
+#[tokio::test]
 async fn restart_reclaims_unpublished_attachment_writes() {
     let folder = TempDir::new().unwrap();
     let peer = Arc::new(Peer::default());

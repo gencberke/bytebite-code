@@ -625,10 +625,12 @@ impl HistoryStore {
                    ON paging_items(session_id,position) WHERE {MESSAGE_ITEMS};"
             ))
             .map_err(|error| error.to_string())?;
+        super::attachments::removal::initialize(&connection)?;
         // Only the owning client's explicitly retained local drafts survive.
         // Queued and message-owned files are durable regardless of the client.
         super::attachments::reclaim_pending(&attachments_dir);
-        super::attachments::reclaim_drafts(&connection, &attachments_dir, drafts)?;
+        let abandoned = super::attachments::reclaim_drafts(&connection, drafts)?;
+        super::attachments::removal::retry(&connection, &attachments_dir, abandoned);
         // Switching journal modes changes the file header. Only do this after
         // migration succeeds so a rejected legacy store remains byte-for-byte intact.
         if ownership.is_some() {
@@ -929,6 +931,7 @@ impl HistoryStore {
             }
         }
         removed_attachments.extend(super::attachments::claim(&tx, &updates)?);
+        super::attachments::removal::record(&tx, &removed_attachments)?;
         if let Some(receipt) = receipt {
             // CreateFork returns the new id, but its marker and replay protection
             // belong to the source. Other commands keep their usual owner.
@@ -991,7 +994,13 @@ impl HistoryStore {
             .map_err(|e| e.to_string())?;
         let projected = project(self, updates).map_err(CommitError::Projection)?;
         tx.commit().map_err(|e| e.to_string())?;
-        super::attachments::remove_disk_files(&self.attachments_dir, &removed_attachments);
+        if !removed_attachments.is_empty() {
+            super::attachments::removal::retry(
+                &self.connection,
+                &self.attachments_dir,
+                removed_attachments.len(),
+            );
+        }
         Ok(projected)
     }
     pub fn receipt(&self, command_id: &str) -> Result<Option<CommandReceipt>, String> {

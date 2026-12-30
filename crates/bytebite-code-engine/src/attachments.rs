@@ -94,11 +94,12 @@ pub(super) fn collect_rows<P: Params>(
     Ok(collected)
 }
 
+pub(super) mod removal;
+
 pub(super) fn reclaim_drafts(
     db: &rusqlite::Connection,
-    directory: &Path,
     retained: &std::collections::HashSet<(Option<String>, String)>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     const UNCLAIMED: &str = "item_id IS NULL AND queued_message_id IS NULL";
     let mut abandoned = Vec::new();
     {
@@ -119,7 +120,7 @@ pub(super) fn reclaim_drafts(
         }
     }
     if abandoned.is_empty() {
-        return Ok(());
+        return Ok(0);
     }
     let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
     {
@@ -132,19 +133,9 @@ pub(super) fn reclaim_drafts(
             delete.execute([id]).map_err(|e| e.to_string())?;
         }
     }
+    removal::record(&tx, &abandoned)?;
     tx.commit().map_err(|e| e.to_string())?;
-    remove_disk_files(directory, &abandoned);
-    Ok(())
-}
-
-pub(super) fn remove_disk_files(attachments_dir: &Path, rows: &[(String, String)]) {
-    for (id, raw_metadata) in rows {
-        if let Ok(attachment) = serde_json::from_str::<MessageAttachment>(raw_metadata) {
-            let _ = fs::remove_file(disk_path(attachments_dir, id, &attachment.name));
-        } else {
-            let _ = fs::remove_file(attachments_dir.join(id));
-        }
-    }
+    Ok(abandoned.len())
 }
 
 const PENDING: &str = ".pending";
@@ -175,7 +166,7 @@ pub(super) fn reclaim_pending(attachments_dir: &Path) {
 }
 
 #[cfg(windows)]
-pub(super) fn reclaim_pending(attachments_dir: &Path) {
+fn hold_directory(path: &Path) -> Option<File> {
     use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
     use windows_sys::Win32::Storage::FileSystem::{
         FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
@@ -185,22 +176,24 @@ pub(super) fn reclaim_pending(attachments_dir: &Path) {
     // A held directory handle without delete sharing cannot be renamed or
     // replaced, so deletion by path stays bound to the directory enumerated.
     // Opening the reparse point itself refuses a junction or symbolic link.
-    let hold = |path: &Path| {
-        let directory = File::options()
-            .read(true)
-            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
-            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
-            .open(path)
-            .ok()?;
-        let metadata = directory.metadata().ok()?;
-        (metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
-            .then_some(directory)
-    };
-    let Some(_root) = hold(attachments_dir) else {
+    let directory = File::options()
+        .read(true)
+        .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
+        .open(path)
+        .ok()?;
+    let metadata = directory.metadata().ok()?;
+    (metadata.is_dir() && metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT == 0)
+        .then_some(directory)
+}
+
+#[cfg(windows)]
+pub(super) fn reclaim_pending(attachments_dir: &Path) {
+    let Some(_root) = hold_directory(attachments_dir) else {
         return;
     };
     let pending_dir = attachments_dir.join(PENDING);
-    let Some(_pending) = hold(&pending_dir) else {
+    let Some(_pending) = hold_directory(&pending_dir) else {
         return;
     };
     let Ok(files) = fs::read_dir(&pending_dir) else {
@@ -231,7 +224,8 @@ fn write_disk_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
         ensure_directory(parent)?;
     }
     let mut file = File::create_new(path).map_err(|error| error.to_string())?;
-    if let Err(error) = file.write_all(bytes) {
+    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
+        drop(file);
         let _ = fs::remove_file(path);
         return Err(error.to_string());
     }
@@ -464,17 +458,22 @@ impl Engine {
         self.with_attachments(|state, db, attachments_dir| {
             let store = state.store.as_ref().ok_or("Attachment storage is unavailable.")?;
             let _wait = store.write_wait()?;
+            let tx = db.unchecked_transaction().map_err(|e| e.to_string())?;
             let rows = collect_rows(
-                db,
+                &tx,
                 "SELECT id, metadata FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL AND queued_message_id IS NULL",
                 params![attachment_id, draft_session_id],
             )?;
-            db.execute(
+            tx.execute(
                 "DELETE FROM message_attachments WHERE id=?1 AND session_id IS ?2 AND item_id IS NULL AND queued_message_id IS NULL",
                 params![attachment_id, draft_session_id],
             )
             .map_err(|error| error.to_string())?;
-            remove_disk_files(attachments_dir, &rows);
+            removal::record(&tx, &rows)?;
+            tx.commit().map_err(|e| e.to_string())?;
+            if !rows.is_empty() {
+                removal::retry(db, attachments_dir, rows.len());
+            }
             Ok(())
         })
     }
