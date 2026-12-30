@@ -80,10 +80,7 @@ impl Inspector {
                 })
                 .tooltip(move |window, cx| Tooltip::new(title.clone()).build(window, cx)),
         );
-        if page.patch_id.is_some()
-            && self.editor.is_none()
-            && self.session.as_ref().is_some_and(|s| !s.archived)
-        {
+        if self.can_review_diff() {
             let generation = self.generation;
             header = header.child(
                 icon_button(
@@ -428,8 +425,9 @@ impl Inspector {
             && matches!(row.action, Some(Action::Copy));
         let enabled = !selectable
             && row.action.is_some()
-            && (!comment
-                || (self.editor.is_none() && self.session.as_ref().is_some_and(|s| !s.archived)));
+            && (!comment || self.can_review_diff())
+            && !(matches!(row.action, Some(Action::Open(Location::Diff(_))))
+                && (self.loading || self.error.is_some()));
         if enabled {
             #[cfg(feature = "driver")]
             if let Some(Action::Open(Location::Detail(Detail::Child(target, _)))) = &row.action {

@@ -1313,6 +1313,50 @@ const childList = { ...heldChildren, menu: null, inspector: true, panel_kind: 's
 const childReport = { ...childList, panel_kind: 'detail', child_report: true }
 
 export const journeys = {
+  'changes-refresh': {
+    reply: 'Review ready.',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'action', action: 'toggle_panel' },
+      wait({ panel_loaded: true, panel_changes: [['review.txt', 1, 1]] }),
+      click(969, 120),
+      wait({ panel_loaded: true, panel_changes: ['-initial', '+before'] }),
+      { op: 'mark', name: 'edit-workspace' },
+      { op: 'await_signal', name: 'workspace-edited' },
+      click(1230, 18),
+      wait({ panel_loaded: true, panel_changes: ['-before', '+after', '+second line'] }),
+      capture,
+      click(819, 55),
+      panel('changes'),
+      capture,
+      wait({
+        panel_changes: [
+          ['review.txt', 1, 1],
+          ['review.txt', 2, 1],
+          ['added.txt', 1, 0]
+        ]
+      }),
+      click(969, 179),
+      wait({ panel_loaded: true, panel_changes: ['-before', '+after', '+second line'] }),
+      // The selected layer disappears. A different patch at the same path must not replace it.
+      { op: 'mark', name: 'stage-workspace' },
+      { op: 'await_signal', name: 'workspace-staged' },
+      click(1230, 18),
+      wait({ panel_kind: 'diff', panel_error: true, panel_changes: [] }),
+      capture,
+      click(819, 55),
+      wait({
+        panel_loaded: true,
+        panel_changes: [
+          ['review.txt', 2, 1],
+          ['added.txt', 1, 0]
+        ]
+      }),
+      click(969, 120),
+      wait({ panel_loaded: true, panel_changes: ['-initial', '+after', '+second line'] }),
+      capture
+    ]
+  },
   'inspector-tasks': taskDetails(),
   'delegate-approvals': {
     steps: [

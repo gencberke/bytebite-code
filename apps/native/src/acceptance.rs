@@ -2445,6 +2445,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         base.extend([
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),
+            ("panel_changes".into(), panel["changes"].clone()),
+            ("panel_error".into(), panel["error"].clone()),
             ("child_detail".into(), panel["child"].clone()),
             ("child_report".into(), panel["child"]["report"].clone()),
             ("child_followup".into(), panel["child"]["followup"].clone()),

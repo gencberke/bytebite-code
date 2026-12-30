@@ -214,12 +214,17 @@ const project = remote
     ? path('repository')
     : workspace
 const git = await initializeWorkspace(root, project, env, async (run) => {
+  if (name === 'changes-refresh') {
+    await writeFile(join(project, 'review.txt'), 'initial\n', { flag: 'wx' })
+    run('-C', project, 'add', 'review.txt')
+  }
   if (!remote) return
   if (!windows) env.SHELL = '/bin/sh'
   await writeFile(join(project, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n', { flag: 'wx' })
   run('-C', project, 'add', 'fixture.txt')
   await writeFile(join(control, 'continue'), '', { flag: 'wx' })
 })
+if (name === 'changes-refresh') await writeFile(join(workspace, 'review.txt'), 'before\n')
 if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
 if (video) {
   await copyFile(
@@ -402,6 +407,17 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'changes-refresh' && (await observed(eventsFile, '"name":"edit-workspace"'))) {
+    // The same path now has both an index patch and a working tree patch.
+    git('-C', workspace, 'add', 'review.txt')
+    await writeFile(join(workspace, 'review.txt'), 'after\nsecond line\n')
+    await writeFile(join(workspace, 'added.txt'), 'new file\n', { flag: 'wx' })
+    await writeFile(join(control, 'workspace-edited'), '', { flag: 'wx' })
+    if (await observed(eventsFile, '"name":"stage-workspace"')) {
+      git('-C', workspace, 'add', 'review.txt')
+      await writeFile(join(control, 'workspace-staged'), '', { flag: 'wx' })
+    }
+  }
   if (delegateApprovals && (await observed(eventsFile, '"name":"ask-children"'))) {
     await writeFile(join(control, 'ask-children'), '', { flag: 'wx' })
   }

@@ -1,6 +1,6 @@
 use super::{
-    Action, Instant, LocalWorkspace, Location, Page, ReviewComment, Row, Style,
-    WorkspaceFileChange, worker,
+    Action, Instant, LocalWorkspace, Location, Page, ReviewComment, Row, Style, Tab,
+    WorkspaceFileChange, tabs, worker,
 };
 use bytebite_code_contracts::{
     WorkspaceChangeKind as Kind, WorkspaceChangeLayer as Layer, WorkspaceChangesData,
@@ -13,6 +13,52 @@ mod review;
 pub(super) use review::Range;
 
 impl super::Inspector {
+    // The selected patch and the list behind Back share one Git read.
+    pub(super) fn refresh_diff(
+        &mut self,
+        old: Arc<WorkspaceFileChange>,
+        window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(session) = &self.session else { return };
+        let id = session.id.clone();
+        let workspace = session.workspace.clone();
+        let engine = self.engine.clone();
+        let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
+        let read = async move {
+            let list = load(engine, id, workspace, deadline, Read::List).await?;
+            worker(move || {
+                let selected = selected_diff(&list, &old);
+                Ok((list, selected))
+            })
+            .await
+        };
+        self.run(window, cx, read, |view, (list, selected)| {
+            if matches!(view.screen.location, Location::Root(Tab::Changes)) {
+                view.install_page(list);
+                return;
+            }
+            view.remember_changes(&list);
+            if let Some(parent) = view.back.last_mut()
+                && matches!(parent.location, Location::Root(Tab::Changes))
+            {
+                parent.page = list;
+            }
+            view.screen.release_wrapped();
+            match selected {
+                Ok((file, page)) => {
+                    view.screen.location = Location::Diff(file);
+                    view.install_page(page);
+                }
+                Err(message) => {
+                    tabs::clear_body(&mut view.screen);
+                    view.error = Some(message);
+                }
+            }
+        });
+        self.refreshing_diff = true;
+    }
+
     /// Switching sessions parks the editor with its original selection. Both
     /// that parked input and the visible one are volatile until added to a draft.
     pub fn pending_comments(
@@ -35,7 +81,6 @@ impl super::Inspector {
 pub(super) enum Read {
     Summary,
     List,
-    Diff(Arc<WorkspaceFileChange>),
 }
 
 pub(super) async fn load(
@@ -52,17 +97,7 @@ pub(super) async fn load(
             return Err("The session workspace changed. Refresh to try again.".into());
         }
         match snapshot.data {
-            WorkspaceChangesData::Ready { files, truncated } => {
-                if let Read::Diff(old) = read {
-                    let file = files
-                        .iter()
-                        .find(|f| f.path == old.path && f.layer == old.layer)
-                        .ok_or("This change is no longer available. Refresh Changes.")?;
-                    diff(file)
-                } else {
-                    Ok(list(files, truncated))
-                }
-            }
+            WorkspaceChangesData::Ready { files, truncated } => Ok(list(files, truncated)),
             WorkspaceChangesData::NoGit => {
                 let mut page = Page::new("No Git");
                 page.message("This workspace is not a Git repository.");
@@ -75,6 +110,31 @@ pub(super) async fn load(
     tokio::time::timeout_at(deadline.into(), read)
         .await
         .map_err(|_| LocalWorkspace::WORKSPACE_CHANGES_TIMED_OUT.to_owned())?
+        .map(|mut page| {
+            page.changes_read_at = Some(Instant::now());
+            page
+        })
+}
+
+// Resolve from the very same snapshot that Back will expose. A path may
+// occur twice when it has both staged and unstaged changes.
+fn selected_diff(
+    list: &Page,
+    old: &WorkspaceFileChange,
+) -> Result<(Arc<WorkspaceFileChange>, Page), String> {
+    let file = list
+        .rows
+        .iter()
+        .find_map(|row| match &row.action {
+            Some(Action::Open(Location::Diff(file)))
+                if file.path == old.path && file.layer == old.layer =>
+            {
+                Some(file)
+            }
+            _ => None,
+        })
+        .ok_or("This change is no longer available. Refresh Changes.")?;
+    Ok((file.clone(), diff(file)?))
 }
 
 fn layer(layer: &Layer) -> &'static str {

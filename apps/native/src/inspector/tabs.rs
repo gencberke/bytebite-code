@@ -544,17 +544,22 @@ impl Inspector {
             self.screen.location,
             Location::Root(Tab::Changes | Tab::New)
         ) {
-            deck.summary = Some(page.title.clone());
-            deck.changed_paths = page
-                .rows
-                .iter()
-                .filter_map(|r| match &r.action {
-                    Some(Action::Open(Location::Diff(change))) => Some(change.path.clone()),
-                    _ => None,
-                })
-                .take(10_000)
-                .collect();
+            self.remember_changes(page);
         }
+    }
+
+    pub(super) fn remember_changes(&mut self, page: &Page) {
+        let deck = &mut self.tabs.deck;
+        deck.summary = Some(page.title.clone());
+        deck.changed_paths = page
+            .rows
+            .iter()
+            .filter_map(|r| match &r.action {
+                Some(Action::Open(Location::Diff(change))) => Some(change.path.clone()),
+                _ => None,
+            })
+            .take(10_000)
+            .collect();
     }
 }
 

@@ -180,6 +180,7 @@ struct Page {
     markdown: Option<gpui::SharedString>,
     preview_markdown: bool,
     git_marks: files::GitMarks,
+    changes_read_at: Option<Instant>,
     patch_id: Option<[u8; 32]>,
     diff_range: Option<changes::Range>,
     tree_focus: Option<usize>,
@@ -297,6 +298,7 @@ pub struct Inspector {
     expand_button: gpui::FocusHandle,
     tasks: session::Watch,
     loading: bool,
+    refreshing_diff: bool,
     error: Option<String>,
     visible: bool,
     html: Option<html::Preview>,
@@ -358,7 +360,31 @@ impl Inspector {
         } else {
             None
         };
-        json!({"kind":kind,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
+        let changes = match &self.screen.location {
+            Location::Root(Tab::Changes) => Some(
+                page.rows
+                    .iter()
+                    .take(32)
+                    .filter_map(|r| {
+                        if let Some(Action::Open(Location::Diff(file))) = &r.action {
+                            Some(json!([file.path, file.additions, file.deletions]))
+                        } else {
+                            None
+                        }
+                    })
+                    .collect::<Vec<_>>(),
+            ),
+            Location::Diff(_) => Some(
+                page.rows
+                    .iter()
+                    .take(32)
+                    .filter(|r| matches!(r.style, Style::Addition | Style::Deletion))
+                    .map(|r| json!(r.text.chars().take(96).collect::<String>()))
+                    .collect(),
+            ),
+            _ => None,
+        };
+        json!({"kind":kind,"changes":changes,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
             "checked":page.checked,
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
@@ -374,15 +400,29 @@ impl Inspector {
         })
         .detach();
         cx.observe_window_activation(window, |view, window, cx| {
-            if window.is_window_active()
-                && view.visible
-                && !view.side_selected()
-                && matches!(
-                    view.screen.location,
-                    Location::File { .. } | Location::Root(Tab::New | Tab::Files)
-                )
-            {
-                view.refresh_visible(window, cx);
+            if !window.is_window_active() || !view.visible || view.side_selected() {
+                return;
+            }
+            match view.screen.location {
+                Location::File { .. } | Location::Root(Tab::New | Tab::Files) => {
+                    view.refresh_visible(window, cx);
+                }
+                Location::Root(Tab::Changes) | Location::Diff(_) if !view.loading => {
+                    // Opening a patch from the list does not make the Git snapshot younger.
+                    let list = if matches!(view.screen.location, Location::Diff(_)) {
+                        view.back.last()
+                    } else {
+                        Some(&view.screen)
+                    };
+                    if view.error.is_some()
+                        || list
+                            .and_then(|s| s.page.changes_read_at)
+                            .is_none_or(|at| at.elapsed().as_secs() >= 10)
+                    {
+                        view.reload(window, cx);
+                    }
+                }
+                _ => {}
             }
         })
         .detach();
@@ -420,6 +460,7 @@ impl Inspector {
             expand_button: cx.focus_handle().tab_stop(true),
             tasks: Default::default(),
             loading: false,
+            refreshing_diff: false,
             error: None,
             visible: false,
             html: None,
@@ -583,6 +624,7 @@ impl Inspector {
         self.document_expanded = false;
         self.tasks.cancel_read();
         self.loading = false;
+        self.refreshing_diff = false;
         self.error = None;
     }
 
@@ -757,6 +799,21 @@ impl Inspector {
         if !self.visible || self.back.is_empty() {
             return;
         }
+        // A refresh of this diff is already reading its full parent list.
+        // Leave that worker in charge of the same Session on Back.
+        if self.refreshing_diff
+            && matches!(self.screen.location, Location::Diff(_))
+            && self
+                .back
+                .last()
+                .is_some_and(|s| matches!(s.location, Location::Root(Tab::Changes)))
+            && let Some(list) = self.back.pop()
+        {
+            self.screen = list;
+            self.refreshing_diff = false;
+            cx.notify();
+            return;
+        }
         self.tasks.leave();
         self.invalidate(cx);
         if let Some(screen) = self.back.pop() {
@@ -791,6 +848,10 @@ impl Inspector {
             return;
         }
         self.git_read = None;
+        if refresh && let Location::Diff(old) = &self.screen.location {
+            self.refresh_diff(old.clone(), window, cx);
+            return;
+        }
         if matches!(self.screen.location, Location::Root(Tab::New)) {
             self.read_overview(window, cx);
             return;
@@ -809,7 +870,6 @@ impl Inspector {
             location,
             Location::File { .. }
                 | Location::Root(Tab::Files)
-                | Location::Diff(_)
                 | Location::Detail(session::Detail::Child(..))
         ) {
             tabs::clear_body(&mut self.screen);
@@ -824,10 +884,6 @@ impl Inspector {
                     Location::Root(Tab::New) => unreachable!(),
                     Location::Root(Tab::Changes) => {
                         changes::load(engine, id, workspace, deadline, changes::Read::List).await
-                    }
-                    Location::Diff(file) if refresh => {
-                        changes::load(engine, id, workspace, deadline, changes::Read::Diff(file))
-                            .await
                     }
                     Location::Diff(file) => worker(move || changes::diff(&file)).await,
                     Location::Root(Tab::Files) => files::root(engine, id, anchor.unwrap()).await,
@@ -867,6 +923,13 @@ impl Inspector {
         {
             *target = child.selection.clone();
             *window = bytebite_code_contracts::HistoryWindow::Latest;
+        }
+        // A callback from a row painted during refresh must not act on its replacement.
+        if matches!(
+            self.screen.location,
+            Location::Root(Tab::Changes) | Location::Diff(_)
+        ) {
+            self.generation += 1;
         }
         self.remember_page(&page);
         if page.image.is_some() || page.document.is_some() {
@@ -936,14 +999,18 @@ impl Inspector {
         self.invalidate(cx);
         let generation = self.generation;
         self.loading = true;
-        let seconds = if matches!(&self.screen.location, Location::File { path, .. } if path.to_ascii_lowercase().ends_with(".pdf"))
-        {
-            60
-        } else {
-            5
+        let limit = match &self.screen.location {
+            Location::File { path, .. } if path.to_ascii_lowercase().ends_with(".pdf") => {
+                std::time::Duration::from_secs(60)
+            }
+            // A Changes read already carries the engine's absolute deadline.
+            Location::Root(Tab::New | Tab::Changes) | Location::Diff(_) => {
+                LocalWorkspace::WORKSPACE_CHANGES_LIMIT
+            }
+            _ => std::time::Duration::from_secs(5),
         };
         self.task = Some(cx.spawn_in(window, async move |this, cx| {
-            let result = tokio::time::timeout(std::time::Duration::from_secs(seconds), work)
+            let result = tokio::time::timeout(limit, work)
                 .await
                 .unwrap_or_else(|_| Err("This read timed out. Refresh to try again.".into()));
             let _ = this.update_in(cx, |view, window, cx| {
@@ -951,6 +1018,15 @@ impl Inspector {
                     return;
                 }
                 view.loading = false;
+                if view.refreshing_diff
+                    && result.is_err()
+                    && let Some(parent) = view.back.last_mut()
+                    && matches!(parent.location, Location::Root(Tab::Changes))
+                {
+                    // Back must retry rather than display the old list as current.
+                    tabs::clear_body(parent);
+                }
+                view.refreshing_diff = false;
                 match result {
                     Ok(value) => {
                         install(view, value);
@@ -1002,13 +1078,14 @@ impl Inspector {
         }
         match action {
             Action::Task(action) => self.task_action(action, window, cx),
+            Action::Open(Location::Diff(_)) if self.loading || self.error.is_some() => {}
             Action::Open(location) => self.open(location, window, cx),
             Action::Session(id) => cx.emit(InspectorEvent::OpenSession(id)),
             Action::Copy => crate::clipboard::write(row.text.clone(), cx),
             Action::Folder { path, expanded } => self.folder(index, path, expanded, window, cx),
             Action::More(more) => self.load_more(index, more, window, cx),
             Action::Comment(_) => {
-                if self.editor.is_some() || self.session.as_ref().is_none_or(|s| s.archived) {
+                if !self.can_review_diff() {
                     return;
                 }
                 let selection = match self.screen.page.excerpt(index) {

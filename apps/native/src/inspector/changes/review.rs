@@ -125,6 +125,17 @@ impl Selection {
 }
 
 impl Inspector {
+    pub(in crate::inspector) fn can_review_diff(&self) -> bool {
+        !self.loading
+            && self.error.is_none()
+            && self.screen.page.patch_id.is_some()
+            && self.editor.is_none()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|session| !session.archived)
+    }
+
     pub(in crate::inspector) fn focus_diff(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let page = &mut self.screen.page;
         if page.diff_range.is_none()
@@ -152,10 +163,7 @@ impl Inspector {
         body: gpui::Div,
         cx: &Context<Self>,
     ) -> gpui::AnyElement {
-        if self.screen.page.patch_id.is_none()
-            || self.editor.is_some()
-            || self.session.as_ref().is_none_or(|s| s.archived)
-        {
+        if !self.can_review_diff() {
             return body.into_any_element();
         }
         let stop =
@@ -183,9 +191,8 @@ impl Inspector {
         if mods.platform
             || mods.control
             || mods.alt
-            || self.editor.is_some()
+            || !self.can_review_diff()
             || !matches!(self.screen.location, Location::Diff(_))
-            || self.session.as_ref().is_none_or(|s| s.archived)
         {
             return;
         }
