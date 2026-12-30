@@ -481,7 +481,7 @@ fn held_first_receipt_keeps_the_later_edit_after_delete_or_archive() {
             starts,
             outcome: Outcome::Completed,
         };
-        launch(async {
+        let id = launch(async {
             let (engine, model, client, results) = open(directory.path(), &peer);
             let mut events = engine.subscribe().events;
             let new = client.open_editor(None, &model).unwrap();
@@ -541,6 +541,24 @@ fn held_first_receipt_keeps_the_later_edit_after_delete_or_archive() {
                 assert_eq!(reopened.draft, draft("existing"));
             }
             timeout(LIMIT, engine.shutdown()).await.unwrap();
+            id
         });
+        if !delete {
+            // Reopen after the runtime drops both stores. Neither the
+            // settlement nor removal may displace the archived draft.
+            let store = DraftStore::open(&directory.path().join("profile")).unwrap();
+            assert_eq!(
+                store
+                    .composer(super::LOCAL, &crate::drafts::draft_key("new"))
+                    .unwrap(),
+                (draft("later edit"), false)
+            );
+            assert_eq!(
+                store
+                    .load(super::LOCAL, &crate::drafts::session_key(&id))
+                    .unwrap(),
+                draft("existing")
+            );
+        }
     }
 }

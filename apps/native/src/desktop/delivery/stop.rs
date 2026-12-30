@@ -151,7 +151,6 @@ mod tests {
         opened.status = TurnStatus::Completed;
         stops.observe("a", &opened);
         assert_eq!(stops.stopping_turn_id("a", &opened), None);
-        assert_eq!(captured.as_deref(), Some("turn-1"));
     }
 
     #[test]

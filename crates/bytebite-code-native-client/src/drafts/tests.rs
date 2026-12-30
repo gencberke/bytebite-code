@@ -276,42 +276,6 @@ fn later_context_without_new_files_follows_the_first_receipt() {
 }
 
 #[test]
-fn an_archived_first_delivery_leaves_later_text_in_the_visible_editor() {
-    let dir = tempdir().unwrap();
-    let store = DraftStore::open(dir.path()).unwrap();
-    let key = draft_key("new");
-    let destination = session_key("one");
-    store
-        .save(LOCAL, &destination, &draft("Archived notes"))
-        .unwrap();
-    store.save(LOCAL, &key, &draft("Run tests")).unwrap();
-    let op = store
-        .prepare(
-            LOCAL,
-            &key,
-            Command::StartSession {
-                command_id: "first".into(),
-                text: "Run tests".into(),
-                expected_draft_revision: None,
-            },
-        )
-        .unwrap();
-    store
-        .save(LOCAL, &key, &draft("Run tests\nKeep these notes"))
-        .unwrap();
-    let result = store.settle_unavailable(&key, &receipt(&op, true)).unwrap();
-    assert!(result.keep_editor && !result.uncertain);
-    assert_eq!(result.draft, draft("Keep these notes"));
-    drop(store);
-    let store = DraftStore::open(dir.path()).unwrap();
-    assert_eq!(store.composer(LOCAL, &key).unwrap(), (result.draft, false));
-    assert_eq!(
-        store.load(LOCAL, &destination).unwrap(),
-        draft("Archived notes")
-    );
-}
-
-#[test]
 fn unreadable_destination_keeps_the_exact_retry_until_editor_state_can_be_returned() {
     let dir = tempdir().unwrap();
     let store = DraftStore::open(dir.path()).unwrap();
