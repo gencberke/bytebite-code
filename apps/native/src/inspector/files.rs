@@ -315,6 +315,7 @@ pub(super) async fn read(
         && matches!(
             &result.content,
             Content::Image { .. }
+                | Content::UnsupportedImage { .. }
                 | Content::TextComplete { .. }
                 | Content::TextWindow { .. }
                 | Content::Table { .. }
