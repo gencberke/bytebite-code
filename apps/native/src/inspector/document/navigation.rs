@@ -60,6 +60,14 @@ pub(super) fn nearby(list: &ListState) -> Range<usize> {
 }
 
 impl Inspector {
+    #[cfg(feature = "driver")]
+    pub fn driver_document_edit(&self, window: &Window, cx: &gpui::App) -> Option<String> {
+        use gpui::Focusable;
+        let input = &self.document_number.as_ref()?.input;
+        (self.visible && input.focus_handle(cx).is_focused(window))
+            .then(|| input.read(cx).value().to_string())
+    }
+
     pub(in crate::inspector) fn can_expand_file(&self) -> bool {
         let page = &self.screen.page;
         self.visible
@@ -107,6 +115,40 @@ impl Inspector {
             .as_ref()
             .map(|(_, list)| current(list))
             .or_else(|| self.office_index())
+    }
+
+    pub(in crate::inspector) fn document_escape(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui::Focusable;
+        if event.keystroke.key != "escape" || event.is_held || event.keystroke.modifiers.modified()
+        {
+            return;
+        }
+        if let Some(field) = &self.document_number
+            && field.input.focus_handle(cx).is_focused(window)
+        {
+            if field.input.read(cx).is_composing() {
+                return;
+            }
+            let Some(index) = self.document_index() else {
+                return;
+            };
+            // Blur commits the input, so restore the reading position before moving focus.
+            field.input.update(cx, |input, cx| {
+                input.set_value((index + 1).to_string(), window, cx)
+            });
+            self.preview_focus.focus(window, cx);
+            window.prevent_default();
+        } else if self.expanded_file() {
+            self.toggle_document_size(window, cx);
+        } else {
+            return;
+        }
+        cx.stop_propagation();
     }
 
     pub(in crate::inspector) fn sync_document_number(

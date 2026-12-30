@@ -1048,7 +1048,14 @@ impl Render for Inspector {
         {
             root = root.child(editor)
         }
-        if self.expanded_file() {
+        let expanded = self.expanded_file();
+        if expanded || self.document_number.is_some() {
+            root = root.capture_key_down(cx.listener(Self::document_escape));
+            if !expanded {
+                root = root.track_focus(&self.preview_focus);
+            }
+        }
+        if expanded {
             let size = window.viewport_size();
             let overlay = root
                 .w(size.width)
@@ -1056,19 +1063,6 @@ impl Render for Inspector {
                 .occlude()
                 .role(gpui::Role::Dialog)
                 .aria_label(page.title.clone())
-                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
-                    if event.keystroke.key == "escape"
-                        && !event.is_held
-                        && !event.keystroke.modifiers.modified()
-                        && !this
-                            .document_number
-                            .as_ref()
-                            .is_some_and(|field| field.input.read(cx).is_composing())
-                    {
-                        this.toggle_document_size(window, cx);
-                        cx.stop_propagation();
-                    }
-                }))
                 .focus_trap("inspector", &self.preview_focus);
             // Keep the same element path so Markdown, image scroll and text
             // selection stay with the original viewer at either size.

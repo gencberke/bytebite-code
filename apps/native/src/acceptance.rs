@@ -144,6 +144,7 @@ enum Step {
     FocusPreferredEditor,
     FocusExpandFile,
     FocusNextPage,
+    FocusDocumentNumber,
     FocusPreviewHtml,
     FocusExpandHtml,
     FocusExpandReply,
@@ -318,6 +319,7 @@ enum InputTarget {
     Search,
     FileTree,
     PanelSearch,
+    DocumentNumber,
     Review,
     ReplaceSavedReview,
 }
@@ -1563,6 +1565,9 @@ impl Plan {
                                 InputTarget::Search => {
                                     d.search.as_ref().is_some_and(|s| s.read(cx).focused(w, cx))
                                 }
+                                InputTarget::DocumentNumber => {
+                                    d.inspector.read(cx).driver_document_edit(w, cx).is_some()
+                                }
                                 InputTarget::PanelSearch => w
                                     .context_stack()
                                     .iter()
@@ -1577,7 +1582,7 @@ impl Plan {
                             .unwrap_or(false)
                     };
                     ensure!(valid(w, cx), "test field is not focused");
-                    if matches!(target, InputTarget::ReplaceSavedReview) {
+                    if matches!(target, InputTarget::ReplaceSavedReview | InputTarget::DocumentNumber) {
                         let select = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
                         ensure!(w.dispatch_keystroke(Keystroke::parse(select)?, cx), "select all ignored");
                     }
@@ -1727,6 +1732,17 @@ impl Plan {
                 Step::ExtendSampleHistory => {
                     files::extend_history(sample_history.take().context("missing settled sample")?)?;
                 }
+                Step::FocusDocumentNumber => cx.update(|w, cx| -> Result<()> {
+                    for _ in 0..128 {
+                        w.focus_next(cx);
+                        if desktop.read_with(cx, |d, cx| {
+                            d.inspector.read(cx).driver_document_edit(w, cx).is_some()
+                        })? {
+                            return Ok(());
+                        }
+                    }
+                    anyhow::bail!("document number not in tab order")
+                })??,
                 Step::FocusTabActions
                 | Step::FocusSidebarToggle
                 | Step::FocusCurrentClose
@@ -2599,6 +2615,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("tree_name".into(), panel["tree_name"].clone()),
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
+            (
+                "document_edit".into(),
+                json!(d.inspector.read(cx).driver_document_edit(w, cx)),
+            ),
             (
                 "visible_document".into(),
                 json!(d.inspector.read(cx).driver_document(cx)),

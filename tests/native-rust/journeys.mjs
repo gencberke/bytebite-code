@@ -483,6 +483,17 @@ function documentPage(file, page, expanded = false) {
   }
 }
 
+function cancelPageNumber(expanded) {
+  return [
+    { op: 'focus_document_number' },
+    { op: 'input', target: 'document_number', text: '1', submit: false },
+    { ...wait({ document_edit: '1', file_expanded: expanded }), timeout_ms: 1800 },
+    press('escape'),
+    wait({ document_edit: null, focus_rendered: true, stop_armed: false }),
+    documentPage('Report.pdf', 2, expanded)
+  ]
+}
+
 function readTwoPages(file) {
   return [
     { op: 'focus_new_panel' },
@@ -2198,16 +2209,23 @@ export const journeys = {
       { op: 'focus_expand_file' },
       press('space'),
       documentPage('Report.pdf', 2, true),
+      ...cancelPageNumber(true),
       capture,
       press('escape'),
       documentPage('Report.pdf', 2),
+      wait({ focus_rendered: true, stop_armed: false }),
       capture,
       ...readTwoPages('Slides.pptx'),
       // Closing the presentation returns to the parked PDF, including its reading position.
       { op: 'focus_panel_tab_close' },
       press('space'),
       documentPage('Report.pdf', 2),
-      capture
+      ...cancelPageNumber(false),
+      capture,
+      // The same change must navigate when explicitly committed.
+      { op: 'focus_document_number' },
+      { op: 'input', target: 'document_number', text: '1', submit: true },
+      documentPage('Report.pdf', 1)
     ]
   },
   'panel-video': {
