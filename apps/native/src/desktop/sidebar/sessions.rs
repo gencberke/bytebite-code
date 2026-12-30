@@ -134,6 +134,13 @@ impl Desktop {
         cx.notify();
     }
 
+    fn resolve_archive(&mut self, choice: ArchiveDelegatedTasks, window: &mut Window, cx: &mut Cx) {
+        // The pressed button unmounts while submitting. Keep Escape routed
+        // to the dialog while pending and after an unsuccessful resolution.
+        self.focus.focus(window, cx);
+        self.submit_session_action(Submit::Resolve(choice), cx);
+    }
+
     fn submit_session_action(&mut self, choice: Submit, cx: &mut Cx) {
         let Some(edit) = self.sidebar_state.session_edit.as_ref() else {
             return;
@@ -356,9 +363,10 @@ impl Desktop {
                                 "Stop and archive",
                                 p,
                                 cx,
-                                |this, _, cx| {
-                                    this.submit_session_action(
-                                        Submit::Resolve(ArchiveDelegatedTasks::StopThem),
+                                |this, window, cx| {
+                                    this.resolve_archive(
+                                        ArchiveDelegatedTasks::StopThem,
+                                        window,
                                         cx,
                                     )
                                 },
@@ -375,9 +383,10 @@ impl Desktop {
                                 },
                                 p,
                                 cx,
-                                |this, _, cx| {
-                                    this.submit_session_action(
-                                        Submit::Resolve(ArchiveDelegatedTasks::AfterTheyEnd),
+                                |this, window, cx| {
+                                    this.resolve_archive(
+                                        ArchiveDelegatedTasks::AfterTheyEnd,
+                                        window,
                                         cx,
                                     )
                                 },

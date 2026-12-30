@@ -1277,7 +1277,7 @@ impl Plan {
                                     | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
-                                        | ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CloseReview | ArchiveControl::CancelWait
+                                        | ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CancelWait
                                 )
                             ) || cx
                                 .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
@@ -2778,7 +2778,6 @@ pub(super) enum ArchiveControl {
     Archive,
     AfterTasks,
     StopTasks,
-    CloseReview,
     CancelWait,
     Open,
     SettingsRestore,
@@ -3103,7 +3102,6 @@ impl Control {
                 };
                 return Some(format!("{prefix}-{}-{}", d.model.snapshot.epoch, item.id));
             }
-            Self::Archive(ArchiveControl::CloseReview) => return Some("session-cancel".into()),
             Self::Archive(ArchiveControl::StopTasks) => return Some("stop-and-archive".into()),
             Self::Archive(ArchiveControl::AfterTasks) => return Some("archive-after".into()),
             Self::Archive(ArchiveControl::CancelWait) => {
@@ -3313,10 +3311,7 @@ impl Control {
                 d.popover.is_none() && tab.session.is_none() && !d.covered()
             }
             Self::Archive(
-                ArchiveControl::AfterTasks
-                | ArchiveControl::StopTasks
-                | ArchiveControl::CloseReview
-                | ArchiveControl::CancelWait,
+                ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CancelWait,
             ) => {
                 d.online
                     && !d.covered()

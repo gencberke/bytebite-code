@@ -1357,7 +1357,7 @@ export const journeys = {
       wait({ ...heldChildren, turns: 2, menu: 'session', session_editing: true, child_followup: true }),
       hitArchive('stop_tasks'),
       wait({ ...heldChildren, turns: 2, menu: 'session', archive_refused: true }),
-      hitArchive('close_review'),
+      press('escape'),
       // Wait for the original, still-open panel to move to the new task without reselecting B.
       wait({ ...childList, turns: 2, panel_kind: 'detail', child_followup: true }),
       { op: 'check_draft', text: parentNote },
