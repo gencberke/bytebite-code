@@ -11,6 +11,8 @@
 //! unchanged message is not parsed again.
 
 mod fences;
+mod find;
+pub use find::Find;
 mod illustration;
 pub mod selection;
 mod syntax;
@@ -73,7 +75,7 @@ pub fn assistant(
     } else {
         Mode::Streaming
     };
-    markdown(id, text, mode, palette, None, None, window, cx)
+    markdown(id, text, mode, palette, Interactions::default(), window, cx)
 }
 
 /// Only a local, completed assistant message can attach a file handler.
@@ -82,26 +84,23 @@ pub struct FileLinks {
     pub open: Box<dyn Fn(crate::links::FileReference, &mut Window, &mut App) + Send + Sync>,
 }
 
+#[derive(Default)]
+pub struct Interactions<'a> {
+    pub files: Option<FileLinks>,
+    pub selection: Option<selection::Handler>,
+    pub find: Option<&'a std::rc::Rc<Find>>,
+}
+
 /// Rich fences apply only to complete, settled assistant messages.
 pub fn reply(
     id: &str,
     text: &str,
     palette: crate::theme::Palette,
-    files: Option<FileLinks>,
-    selection: Option<selection::Handler>,
+    actions: Interactions<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    markdown(
-        id,
-        text,
-        Mode::Reply,
-        palette,
-        files.map(std::sync::Arc::new),
-        selection,
-        window,
-        cx,
-    )
+    markdown(id, text, Mode::Reply, palette, actions, window, cx)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -111,16 +110,48 @@ enum Mode {
     Reply,
 }
 
+pub fn found(
+    id: &str,
+    item: &bytebite_code_contracts::HistoryItem,
+    palette: crate::theme::Palette,
+    find: &std::rc::Rc<Find>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let mode = if item.completed {
+        Mode::Plain
+    } else {
+        Mode::Streaming
+    };
+    markdown(
+        id,
+        &item.text.preview,
+        mode,
+        palette,
+        Interactions {
+            find: Some(find),
+            ..Default::default()
+        },
+        window,
+        cx,
+    )
+}
+
 fn markdown(
     id: &str,
     text: &str,
     mode: Mode,
     palette: crate::theme::Palette,
-    files: Option<std::sync::Arc<FileLinks>>,
-    selection: Option<selection::Handler>,
+    actions: Interactions<'_>,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
+    let Interactions {
+        files,
+        selection,
+        find,
+    } = actions;
+    let files = files.map(std::sync::Arc::new);
     let shared_text = cached_text(id, text, window, cx);
     let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
     let style = message_style(palette, mono);
@@ -136,9 +167,12 @@ fn markdown(
     };
 
     let code_id = id.to_string();
+    let view = match find {
+        Some(hit) => hit.view(text, palette, window, cx),
+        None => TextView::markdown(element_id, shared_text.clone()),
+    };
     let mut view = secure_view(
-        TextView::markdown(element_id, shared_text.clone())
-            .style(style)
+        view.style(style)
             .markdown_extensions(markdown_extensions())
             .motion(motion),
         files.clone(),

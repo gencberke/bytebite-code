@@ -308,7 +308,14 @@ impl PeerView {
             ItemKind::AssistantMessage => {
                 body = body.child(
                     if item.completed && item.text.complete && item.child_item_id.is_none() {
-                        crate::message::reply(&id, &item.text.preview, p, None, None, window, cx)
+                        crate::message::reply(
+                            &id,
+                            &item.text.preview,
+                            p,
+                            Default::default(),
+                            window,
+                            cx,
+                        )
                     } else {
                         crate::message::assistant(
                             &id,

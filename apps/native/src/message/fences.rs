@@ -87,7 +87,15 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
                     .unwrap_or_default();
                 let language = language.trim_start_matches(['~', '`', ' ']).trim();
                 let literal = literal_code(language, source);
-                markdown(&key, &literal, Mode::Plain, palette, None, None, window, cx)
+                markdown(
+                    &key,
+                    &literal,
+                    Mode::Plain,
+                    palette,
+                    Default::default(),
+                    window,
+                    cx,
+                )
             })
         })
 }

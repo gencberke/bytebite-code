@@ -367,14 +367,31 @@ impl Scope {
         {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
-        let view = *expanded.read(cx);
+        let auto = *expanded.read(cx) == MessageView::Preview
+            && !History::needs_message_pages(value)
+            && desktop.search.as_ref().is_some_and(|s| {
+                s.read(cx).reveal().is_some_and(|hit| {
+                    self.key == desktop.active
+                        && self.ready(desktop)
+                        && hit.references(&self.turn, item, field)
+                })
+            });
+        let view = if auto {
+            MessageView::Expand
+        } else {
+            *expanded.read(cx)
+        };
         let open = view != MessageView::Preview;
+        let key = self.key;
         let toggle = button(
             format!("toggle-{id}"),
             if open { "Show less" } else { "Show full text" },
             desktop.palette,
             cx,
-            move |_, _, cx| {
+            move |desktop, _, cx| {
+                if auto {
+                    desktop.yield_find(key, cx);
+                }
                 expanded.update(cx, |state, _| {
                     *state = if open {
                         MessageView::Preview

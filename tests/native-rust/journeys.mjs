@@ -1276,6 +1276,34 @@ export const journeys = {
       wait({ sidebar: false, width: 960, height: 700, pages: empty, turns: 1 })
     ]
   },
+  'find-occurrence': {
+    reply: 'TOP comets\n\n' + 'A paragraph between the matches.\n\n'.repeat(65) + 'BOTTOM co**met**s',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'resize', width: 800, height: 600 },
+      wait({ width: 800, height: 600, editor: true }),
+      { op: 'action', action: 'find' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: 'comet', submit: false },
+      wait({ search_field: true, find_position: [1, 2], find_edge: 'start' }),
+      capture,
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ search_field: true, find_position: [2, 2], find_edge: 'end' }),
+      capture,
+      press('up'),
+      wait({ search_field: true, find_position: [1, 2], find_edge: 'start' }),
+      capture,
+      // The updated query is still settling when the user scrolls away.
+      // Only a later explicit Next should move the reader to the end.
+      { op: 'input', target: 'search', text: 's', submit: false },
+      { op: 'scroll', x: 540, y: 310, delta: -650 },
+      wait({ search_field: true, find_position: [1, 2], find_edge: 'middle' }),
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ search_field: true, find_position: [2, 2], find_edge: 'end' }),
+      press('escape'),
+      wait({ search: false, editor: true, draft_bytes: 0 })
+    ]
+  },
   'window-commands': {
     reply: 'Completed',
     steps: windowCommandSteps(process.platform)
@@ -3240,6 +3268,7 @@ const singleTurnCaptures = new Map([
   ['intake-queue-race', 3],
   ['stop-before-receipt-locked', 3],
   ['sidebar-peek', 4],
+  ['find-occurrence', 3],
   ['session-menu-keys', 4],
   ['activity-archive', 3],
   ['archive-tray', 4],

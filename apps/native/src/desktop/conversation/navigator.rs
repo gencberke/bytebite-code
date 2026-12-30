@@ -228,6 +228,7 @@ impl Tab {
 
 impl Desktop {
     pub(in crate::desktop) fn reader_scrolled(&mut self, key: TabId, window: &Window, cx: &mut Cx) {
+        self.yield_find(key, cx);
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };

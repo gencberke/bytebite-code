@@ -13,6 +13,7 @@ struct Intent {
     archive: Option<f64>,
     position: Option<u32>,
     destination: Option<Destination>,
+    reveal: Option<std::rc::Weak<message::Find>>,
     refresh: bool,
 }
 
@@ -149,6 +150,7 @@ impl Tab {
             archive: self.archive.as_ref().map(|row| row.details.archived_at_ms),
             position,
             destination,
+            reveal: None,
             refresh,
         });
     }
@@ -185,6 +187,16 @@ impl Desktop {
             tab.loading.behind = false;
         }
         tab.enqueue(&self.model.snapshot.epoch, position, destination, false);
+        if let Some(intent) = &mut tab.loading.pending
+            && intent.position.is_some()
+            && intent.destination.is_none()
+        {
+            intent.reveal = self
+                .search
+                .as_ref()
+                .and_then(|s| s.read(cx).reveal())
+                .map(std::rc::Rc::downgrade);
+        }
         self.start_history(key, window, cx);
         cx.notify();
     }
@@ -239,6 +251,16 @@ impl Desktop {
         // from this same local engine. Admission and answers remain offline.
         let valid = self.model.snapshot.epoch == intent.epoch;
         let can_retry = self.online && !self.closing();
+        let abandoned = intent.reveal.as_ref().is_some_and(|request| {
+            key != self.active
+                || !self.visible_find(cx)
+                || !self.visible_conversation(key)
+                || !self
+                    .search
+                    .as_ref()
+                    .and_then(|s| s.read(cx).reveal())
+                    .is_some_and(|live| request.as_ptr() == std::rc::Rc::as_ptr(live))
+        });
         let destination_valid = intent
             .destination
             .as_ref()
@@ -261,6 +283,17 @@ impl Desktop {
             cx.notify();
             return;
         }
+        if abandoned && tab.generation == intent.generation {
+            // A palette jump may have replaced the initial history read.
+            // Load normally if there is no resident transcript to leave alone.
+            if tab.history.is_none() {
+                self.load(key, None, window, cx);
+            } else {
+                self.schedule_catch_up(key, window, cx);
+                cx.notify();
+            }
+            return;
+        }
         if destination_valid && tab.generation == intent.generation {
             if replay.retry_on_error && result.is_err() && can_retry {
                 // This read began before reconnect. A valid result is usable,
@@ -274,7 +307,7 @@ impl Desktop {
             }
             match result {
                 Ok(history) => {
-                    if let Err(message) = tab.publish_history(intent, history, replay) {
+                    if let Err(message) = tab.publish_history(key, intent, history, replay) {
                         tab.history_failed(message);
                         if tab.history.is_none() {
                             self.read_fallback_control(key, window, cx);
@@ -364,6 +397,7 @@ impl Desktop {
 impl Tab {
     fn publish_history(
         &mut self,
+        key: TabId,
         intent: Intent,
         mut history: History,
         replay: Replay,
@@ -426,6 +460,9 @@ impl Tab {
                 }
                 return Ok(());
             };
+            if let Some(hit) = intent.reveal.and_then(|r| r.upgrade()) {
+                self.disclose_find(key, &history, &history.turns[item_ix], &hit);
+            }
             Some(ListOffset {
                 item_ix,
                 offset_in_item,
@@ -468,6 +505,7 @@ mod tests {
             archive: None,
             position: Some(generation as u32),
             destination: None,
+            reveal: None,
             refresh: false,
         }
     }

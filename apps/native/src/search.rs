@@ -73,6 +73,8 @@ const KEY_CONTEXT: &str = "ByteBiteSearchView";
 pub enum SearchEvent {
     /// Escape or the Find bar's close button.
     Close,
+    /// The host must unmount any previous marked text, even for an empty result.
+    ClearReveal,
     /// A Session, or a message's Turn, was chosen. `turn_position` is set when
     /// the target resolves to a Turn in the Session's history.
     Open {
@@ -98,6 +100,8 @@ pub struct SearchView {
     opening: bool,
     find_status: FindStatus,
     find_selected: Option<SessionFindPosition>,
+    reveal: Option<std::rc::Rc<crate::message::Find>>,
+    yielded: bool,
     selected: Option<(usize, usize)>,
     slot_groups: Vec<Vec<Slot>>,
     row_flat: Vec<Vec<Option<usize>>>,
@@ -226,6 +230,8 @@ impl SearchView {
             opening: false,
             find_status: FindStatus::Idle,
             find_selected: None,
+            reveal: None,
+            yielded: false,
             selected: None,
             slot_groups: Vec::new(),
             row_flat: Vec::new(),
@@ -309,6 +315,9 @@ impl SearchView {
     }
 
     fn apply_query(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
+        if self.reveal.take().is_some() {
+            cx.emit(SearchEvent::ClearReveal);
+        }
         self.query = query;
         self.selected = None;
         self.missing = false;
@@ -525,12 +534,33 @@ impl SearchView {
         self.open_task = Some(task);
     }
 
+    pub fn reveal(&self) -> Option<&std::rc::Rc<crate::message::Find>> {
+        self.reveal.as_ref()
+    }
+
+    pub fn yield_reveal(&mut self, cx: &mut Context<Self>) {
+        self.yielded = true;
+        if self.reveal.take().is_some() {
+            cx.notify();
+        }
+    }
+
+    fn request_reveal(&mut self, hit: &bytebite_code_contracts::SessionFindResults) {
+        self.reveal = hit.target.as_ref().map(|target| {
+            std::rc::Rc::new(crate::message::Find {
+                target: target.clone(),
+                query: hit.query.clone(),
+            })
+        });
+    }
+
     pub fn reveal_hit(
         &mut self,
         hit: &bytebite_code_contracts::SessionFindResults,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.request_reveal(hit);
         self.session = Some(hit.session_id.clone());
         self.find_selected = hit.target.as_ref().map(|t| t.position.clone());
         self.find_status = FindStatus::Ready {
@@ -548,6 +578,14 @@ impl SearchView {
     #[cfg(feature = "driver")]
     pub fn driver_match(&self) -> bool {
         matches!(self.find_status, FindStatus::Ready { current, .. } if current > 0)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_find_position(&self) -> Option<(u32, u32)> {
+        match self.find_status {
+            FindStatus::Ready { current, total } => Some((current, total)),
+            _ => None,
+        }
     }
 
     pub fn unavailable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -586,6 +624,7 @@ impl SearchView {
         self.generation = self.generation.wrapping_add(1);
         let ticket = self.generation;
         self.find_task = None;
+        self.yielded = false;
         self.find_status = FindStatus::Searching;
         self.selected = None;
         cx.notify();
@@ -634,18 +673,24 @@ impl SearchView {
                         {
                             view.find_selected = None;
                             view.find_status = FindStatus::Error;
-                        } else if let Some(target) = found.target {
+                        } else if let Some(target) = &found.target {
                             view.find_selected = Some(target.position.clone());
                             view.find_status = FindStatus::Ready {
                                 current: target.index.saturating_add(1),
                                 total: found.total_matches,
                             };
+                            if view.yielded {
+                                cx.notify();
+                                return;
+                            }
+                            view.request_reveal(&found);
                             cx.emit(SearchEvent::Open {
                                 session_id,
                                 turn_position: position,
                                 hit: None,
                             });
                         } else {
+                            view.reveal = None;
                             view.find_selected = None;
                             view.find_status = FindStatus::Ready {
                                 current: 0,
@@ -654,6 +699,7 @@ impl SearchView {
                         }
                     }
                     Err(error) => {
+                        view.reveal = None;
                         view.find_selected = None;
                         view.find_status = if is_missing_error(&error) {
                             FindStatus::Missing

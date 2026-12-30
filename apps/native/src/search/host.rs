@@ -76,6 +76,7 @@ impl Desktop {
                 }
                 match event {
                     SearchEvent::Close => return,
+                    SearchEvent::ClearReveal => return cx.notify(),
                     SearchEvent::Open {
                         session_id,
                         turn_position,
@@ -102,13 +103,13 @@ impl Desktop {
                         if let Some(position) = turn_position {
                             finding = true;
                             this.search = Some(source.clone());
-                            this.load(this.active, Some(*position), window, cx);
                             // An ordinary Find result can arrive after the user
                             // moved to another editor. Only the transition
                             // from the modal palette owns keyboard focus.
                             if let Some(hit) = hit {
                                 source.update(cx, |view, cx| view.reveal_hit(hit, window, cx));
                             }
+                            this.load(this.active, Some(*position), window, cx);
                         }
                     }
                     SearchEvent::Run(action) => {

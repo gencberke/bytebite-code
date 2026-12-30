@@ -135,6 +135,46 @@ fn answer<'a>(turn: &'a TurnOverview, items: &'a [HistoryItem]) -> Option<&'a Hi
         .find(|i| i.kind == ItemKind::AssistantMessage && i.child_item_id.is_none())
 }
 
+impl Tab {
+    pub(super) fn disclose_find(
+        &mut self,
+        key: TabId,
+        history: &History,
+        turn: &TurnOverview,
+        hit: &message::Find,
+    ) {
+        let items = history
+            .items
+            .get(&turn.id)
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let Some(item) = items
+            .iter()
+            .chain(&turn.user_message)
+            .chain(&turn.final_assistant_message)
+            .find(|item| {
+                hit.matches(item) && item.session_id == turn.session_id && item.turn_id == turn.id
+            })
+        else {
+            // The bounded page may omit earlier activity. Never substitute another Item.
+            return;
+        };
+        // Keep the located message visible when Find closes or yields.
+        if item.kind == ItemKind::UserMessage {
+            self.expanded.insert(format!("user-{key}-{}", item.id));
+        }
+        if turn.user_message.as_ref().is_none_or(|m| m.id != item.id)
+            && answer(turn, items).is_none_or(|m| m.id != item.id)
+            && matches!(
+                item.kind,
+                ItemKind::UserMessage | ItemKind::AssistantMessage
+            )
+        {
+            self.expanded.insert(disclosure(key, &turn.id));
+        }
+    }
+}
+
 fn disclosure(key: TabId, turn: &str) -> String {
     format!("turn-work-{key}-{turn}")
 }
@@ -314,7 +354,7 @@ impl Desktop {
                                 cx,
                                 move |this, w, cx| {
                                     if !this.visible_conversation(key)
-                                        || this.covered()
+                                        || (this.covered() && !this.visible_find(cx))
                                         || this
                                             .tabs
                                             .get(&key)
@@ -322,6 +362,7 @@ impl Desktop {
                                     {
                                         return;
                                     }
+                                    this.yield_find(key, cx);
                                     if reload {
                                         this.load(key, None, w, cx);
                                     } else if let Some(tab) = this.tabs.get_mut(&key) {
@@ -802,6 +843,39 @@ impl Desktop {
             .child(timestamp(last.created_at_ms))
     }
 
+    fn yield_find(&self, key: TabId, cx: &mut Cx) {
+        if key == self.active
+            && self.visible_find(cx)
+            && let Some(search) = &self.search
+        {
+            search.update(cx, |view, cx| view.yield_reveal(cx));
+            cx.notify();
+        }
+    }
+
+    fn find_message(
+        &self,
+        key: TabId,
+        item: &HistoryItem,
+        cx: &App,
+    ) -> Option<std::rc::Rc<message::Find>> {
+        let tab = self.tabs.get(&key)?;
+        if key != self.active
+            || tab.opening.is_some()
+            || !self.visible_find(cx)
+            || tab.session.as_ref() != Some(&item.session_id)
+            || tab.history.as_ref()?.control.epoch != self.model.snapshot.epoch
+        {
+            return None;
+        }
+        self.search
+            .as_ref()?
+            .read(cx)
+            .reveal()
+            .filter(|hit| hit.matches(item))
+            .cloned()
+    }
+
     fn user_bubble(
         &self,
         key: TabId,
@@ -813,6 +887,7 @@ impl Desktop {
         let uid = format!("user-{key}-{}", item.id);
         let long = item.text.preview.lines().count() > 7
             || item.text.preview.chars().take(601).count() > 600;
+        let hit = self.find_message(key, item, cx);
         let collapsed = long && !self.tabs[&key].expanded.contains(&uid);
         let mut root = column()
             .group("user-message")
@@ -847,7 +922,9 @@ impl Desktop {
             inner = inner.child(self.more_text(key, item, &item.text, preview, window, cx));
         } else if !text.is_empty() {
             let content = div().when(collapsed, |el| el.max_h(px(176.)).overflow_hidden());
-            inner = inner.child(if text.contains(['*', '`', '[', '\n', '_']) {
+            inner = inner.child(if let Some(hit) = &hit {
+                content.child(message::found(&uid, item, p, hit, window, cx))
+            } else if text.contains(['*', '`', '[', '\n', '_']) {
                 content.child(message::assistant(&uid, text, true, p, window, cx))
             } else {
                 content.child(text.clone())
@@ -964,7 +1041,14 @@ impl Desktop {
                     body = self.more_text(key, item, &item.text, preview, window, cx);
                     return Some(body.into_any_element());
                 }
+                let hit = self.find_message(key, item, cx);
                 if !rich {
+                    if let Some(hit) = &hit {
+                        return Some(
+                            body.child(message::found(&id, item, p, hit, window, cx))
+                                .into_any_element(),
+                        );
+                    }
                     body = body.child(message::assistant(&id, text, item.completed, p, window, cx));
                     return Some(body.into_any_element());
                 }
@@ -985,8 +1069,11 @@ impl Desktop {
                                     &node,
                                     &text,
                                     p,
-                                    files,
-                                    selection.clone(),
+                                    message::Interactions {
+                                        files,
+                                        selection: selection.clone(),
+                                        find: hit.as_ref().filter(|_| text == item.text.preview),
+                                    },
                                     window,
                                     cx,
                                 )
@@ -1034,7 +1121,18 @@ impl Desktop {
                         });
                     }
                 } else {
-                    body = body.child(message::reply(&id, text, p, None, selection, window, cx));
+                    body = body.child(message::reply(
+                        &id,
+                        text,
+                        p,
+                        message::Interactions {
+                            files: None,
+                            selection,
+                            find: hit.as_ref(),
+                        },
+                        window,
+                        cx,
+                    ));
                 }
             }
             ItemKind::Notice => {
@@ -1141,6 +1239,7 @@ impl Desktop {
     }
 
     fn fold(&mut self, key: TabId, id: &str, cx: &mut Cx) {
+        self.yield_find(key, cx);
         if let Some(tab) = self.tabs.get_mut(&key) {
             if !tab.expanded.remove(id) {
                 tab.expanded.insert(id.to_owned());

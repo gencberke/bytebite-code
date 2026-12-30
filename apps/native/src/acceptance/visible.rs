@@ -100,6 +100,30 @@ fn witness(key: TabId, session: &str, turn: &str, content: Content) -> gpui::Any
 }
 
 pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
+    if let Some(search) = d.search.as_ref().filter(|s| s.read(cx).is_find())
+        && let Some(tab) = d.tabs.get(&d.active)
+    {
+        state["find_position"] = json!(search.read(cx).driver_find_position());
+        let list = &tab.list;
+        let viewport = list.viewport_bounds();
+        // A long answer can contain many matches in the same Turn. Inspect
+        // its measured edges independently of the search counter.
+        let edge = list
+            .bounds_for_item(list.logical_scroll_top().item_ix)
+            .and_then(|bounds| {
+                let height = viewport.size.height;
+                if height <= px(0.) || bounds.size.height <= height * 2. {
+                    None
+                } else if bounds.top() >= viewport.top() - height * 0.5 {
+                    Some("start")
+                } else if bounds.bottom() <= viewport.bottom() + height * 0.5 {
+                    Some("end")
+                } else {
+                    Some("middle")
+                }
+            });
+        state["find_edge"] = json!(edge);
+    }
     if cx.has_global::<HistoryRoute>()
         && let Some(tab) = d.tabs.get(&d.active)
     {
