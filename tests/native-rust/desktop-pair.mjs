@@ -1,4 +1,4 @@
-// Two real desktops, one throwaway loopback directory. Private protocol
+// Two or three real desktops, one throwaway loopback directory. Private protocol
 // payloads never belong in arguments, step files, assertions or diagnostics.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
@@ -13,16 +13,15 @@ import { createPrivateRoot, privateDirectory } from '../remote/private-exchange.
 import { journeys, checkDelivery, checkComputerArchive, checkRetainedOwners } from './journeys.mjs'
 import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
 
-async function prepare(root, name, driverFiles, binary) {
+async function prepare(root, name, files, binary) {
   const { steps, reply } = journeys[name]
   assert.ok(reply && steps.length && steps.length <= 128)
   const dir = join(root, name)
   await mkdir(dir, { mode: 0o700 })
-  for (const sub of ['bin', 'trace', 'control', 'template', 'home']) {
+  for (const sub of ['trace', 'control', 'template', 'home']) {
     await mkdir(join(dir, sub), { mode: 0o700 })
   }
-  const bin = join(dir, 'bin')
-  const files = await driverFiles(bin)
+  const bin = join(root, 'bin')
   const workspace = join(dir, 'workspace')
   const control = join(dir, 'control')
   const env = await privateEnvironment(join(dir, 'home'), root, { remote: true })
@@ -221,11 +220,14 @@ export async function desktopPair({ driverFiles, binary, gateway, dual = false }
   let result
   try {
     await privateDirectory(root)
-    const primary = await prepare(root, dual ? 'retain-host-a' : 'archive-host', driverFiles, binary)
-    const other = dual ? await prepare(root, 'retain-host-b', driverFiles, binary) : null
-    const secondary = await prepare(root, dual ? 'retain-reader' : 'archive-reader', driverFiles, binary)
-    if (other) assert.deepEqual(other.files, primary.files, 'mismatched desktop binaries')
-    assert.deepEqual(primary.files, secondary.files, 'mismatched desktop binaries')
+    // The private executable set is immutable for this run. Verify it once
+    // before launch. Stores, homes, workspaces and traces stay per process.
+    const bin = join(root, 'bin')
+    await mkdir(bin, { mode: 0o700 })
+    const files = await driverFiles(bin)
+    const primary = await prepare(root, dual ? 'retain-host-a' : 'archive-host', files, binary)
+    const other = dual ? await prepare(root, 'retain-host-b', files, binary) : null
+    const secondary = await prepare(root, dual ? 'retain-reader' : 'archive-reader', files, binary)
     const port = await directory(root, gateway, launch)
     const account = {
       port,
