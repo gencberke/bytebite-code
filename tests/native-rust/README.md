@@ -173,6 +173,13 @@ chat. Stop only the Side chat, release the lock and use Retry to load the
 editor. The next edit must reach its draft and the active main Session
 must remain independently interruptible.
 
+Use `restore-stopped` with a visible window. It drops files, removes the
+sources and stops the Turn. Typing during the first restore cancels it.
+A second click must recover the original text and two independent copies
+whose bytes match the saved files. Only one Turn and one interrupt should
+reach the peer. `recall-message` covers Up after completion, including
+leaving the editor during a copy.
+
 ## Keyboard checks
 
 Use a visible Mac or Windows window for the two follow-up shortcuts. Each

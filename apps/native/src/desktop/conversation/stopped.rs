@@ -1,5 +1,6 @@
 use super::*;
 use bytebite_code_contracts::{HistoryTextRef, TurnOrigin};
+use recall::Recall;
 
 pub(super) fn review_comments(text: &str) -> bool {
     text.split("\n\nReview comments\n\n")
@@ -12,7 +13,11 @@ pub(super) fn review_comments(text: &str) -> bool {
         })
 }
 
-fn can_restore(turn: &TurnOverview, message: &HistoryItem, modes: Option<&WorkModes>) -> bool {
+fn can_restore_side_text(
+    turn: &TurnOverview,
+    message: &HistoryItem,
+    modes: Option<&WorkModes>,
+) -> bool {
     turn.status == TurnStatus::Interrupted
         && turn.origin == TurnOrigin::User
         && turn.id == message.turn_id
@@ -30,14 +35,19 @@ fn can_restore(turn: &TurnOverview, message: &HistoryItem, modes: Option<&WorkMo
 }
 
 impl Desktop {
-    // A sent attachment ID is not a new draft attachment. Do not turn a
-    // message carrying files, Skills, review comments or different authority
-    // into an apparently equivalent text-only message.
+    // Side chat owns a separate, transient draft. Only main Sessions can
+    // adopt saved files through the durable recall path.
     fn stopped_message(&self, key: TabId, cx: &Cx) -> Option<&HistoryItem> {
+        if !self.is_side(key) {
+            return self
+                .recall_candidate(key, Recall::Stopped, cx)
+                .filter(|_| !self.tabs[&key].recalling());
+        }
         let tab = self.tabs.get(&key)?;
         let summary = self.summary(key)?;
         if !self.online
             || self.closing()
+            || self.composer_read_only(key)
             || summary.side_chat_expires_at_ms.is_some()
             || summary.continuation_unavailable_reason.is_some()
             || tab.pending_branch.is_some()
@@ -58,7 +68,7 @@ impl Desktop {
         let message = turn.user_message.as_ref()?;
         (control.session_id == summary.id
             && turn.session_id == summary.id
-            && can_restore(turn, message, self.work_modes(key).as_ref()))
+            && can_restore_side_text(turn, message, self.work_modes(key).as_ref()))
         .then_some(message)
     }
 
@@ -91,19 +101,27 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.covered() || !self.tabs.contains_key(&key) {
+        if self.pages_covered(window, cx)
+            || self.pages.is_expanded()
+            || !self.visible_conversation(key)
+        {
             return;
         }
-        self.activate(key, window, cx);
         let Some(item) = self
             .stopped_message(key, cx)
             .filter(|m| m.text.text_ref == *revision)
         else {
             return;
         };
+        if !self.is_side(key) {
+            self.activate(key, window, cx);
+            self.focus_conversation(key, window, cx);
+            self.recall_from(key, Recall::Stopped, window, cx);
+            return;
+        }
         let value = item.text.clone();
         if value.complete {
-            self.restore_stopped(key, value, window, cx);
+            self.restore_stopped_side_text(key, value, window, cx);
             return;
         }
         let session = item.session_id.clone();
@@ -125,7 +143,7 @@ impl Desktop {
                     return;
                 }
                 match result {
-                    Ok(text) => this.restore_stopped(key, text, w, cx),
+                    Ok(text) => this.restore_stopped_side_text(key, text, w, cx),
                     Err(error) => {
                         this.notice = Some(error);
                         cx.notify();
@@ -136,16 +154,17 @@ impl Desktop {
         .detach();
     }
 
-    fn restore_stopped(
+    fn restore_stopped_side_text(
         &mut self,
         key: TabId,
         value: HistoryTextValue,
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if !self
-            .stopped_message(key, cx)
-            .is_some_and(|item| item.text.text_ref == value.text_ref)
+        if !self.is_side(key)
+            || !self
+                .stopped_message(key, cx)
+                .is_some_and(|item| item.text.text_ref == value.text_ref)
         {
             return;
         }
@@ -164,9 +183,6 @@ impl Desktop {
         tab.input.update(cx, |editor, cx| {
             editor.set_value(navigation::editor_text(&tab.draft.text), window, cx)
         });
-        if !self.is_side(key) {
-            self.persist(key);
-        }
         self.focus_conversation(key, window, cx);
         cx.notify();
     }

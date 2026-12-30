@@ -50,6 +50,21 @@ const followUp = 'One more'
 const queueText = 'Remove this follow up'
 const savedQueueText = queueText + ' saved'
 
+function sendWithFiles() {
+  return [
+    wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+    { op: 'resize', width: 1280, height: 850 },
+    wait({ width: 1280, height: 850 }),
+    { op: 'text', text: question },
+    { op: 'files', gesture: 'enter' },
+    wait({ file_drag: true }),
+    { op: 'files', gesture: 'drop' },
+    wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
+    { op: 'files', gesture: 'remove_sources' },
+    press('enter')
+  ]
+}
+
 function completedSession() {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -1489,19 +1504,35 @@ export const journeys = {
       capture
     ]
   },
+  'restore-stopped': {
+    steps: [
+      ...sendWithFiles(),
+      wait({ sessions: 1, turns: 1, status: 'working', reply_bytes: 67, draft_files: 0, sending: false }),
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', history: true, runtime_present: false, draft_bytes: 0 }),
+      { op: 'check_draft', text: '' },
+      capture,
+      { op: 'hold_message_copy' },
+      { op: 'click_edit_stopped' },
+      wait({ recalling: true, editor: true, draft_bytes: 0, draft_files: 0 }),
+      { op: 'text', text: 'x' },
+      wait({ recalling: false, draft_bytes: 1, draft_files: 0 }),
+      { op: 'release_message_copy' },
+      { op: 'check_draft', text: 'x' },
+      press('backspace'),
+      { op: 'check_draft', text: '' },
+      { op: 'click_edit_stopped' },
+      wait({ recalling: false, draft_bytes: question.length, draft_files: 2, editor: true }),
+      { op: 'check_draft', text: question, recalled_files: true },
+      capture,
+      { op: 'text', text: '!' },
+      { op: 'check_draft', text: question + '!', recalled_files: true }
+    ]
+  },
   'recall-message': {
     reply: 'Completed',
     steps: [
-      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
-      { op: 'resize', width: 1280, height: 850 },
-      wait({ width: 1280, height: 850 }),
-      { op: 'text', text: question },
-      { op: 'files', gesture: 'enter' },
-      wait({ file_drag: true }),
-      { op: 'files', gesture: 'drop' },
-      wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
-      { op: 'files', gesture: 'remove_sources' },
-      press('enter'),
+      ...sendWithFiles(),
       wait({ sessions: 1, turns: 1, status: 'completed', runtime_present: false, editor: true, draft_files: 0 }),
       { op: 'check_draft', text: '' },
       capture,
@@ -3088,7 +3119,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         ['terminal', 'completed']
       ])
     }
-    if (name === 'attachments' || name === 'recall-message') {
+    if (name === 'attachments' || name === 'recall-message' || name === 'restore-stopped') {
       const [, note, chart, image, paste] = starts[0].input
       assert.equal(starts[0].input.length, name === 'attachments' ? 5 : 4, 'unexpected or duplicated attachment')
       assert.match(note.text, /"Notes\.txt"/)
@@ -3131,7 +3162,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.ok(listed.at <= empty.at + 33000, 'missed the 30 second read deadline')
       assert.equal(listed.state.activity_current, true)
     }
-    if (name === 'recall-message' || name === 'recall-text') {
+    if (name === 'recall-message' || name === 'recall-text' || name === 'restore-stopped') {
       assert.equal(params('turn/steer').length, 0, 'recalling a message must not steer')
       const settled = events.findIndex((e) => e.capture)
       assert.ok(settled >= 0, 'missing original turn')
@@ -3146,7 +3177,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         }
         assert.equal(state.session_id, session_id, 'recall changed the session')
         assert.equal(state.turn_id, turn_id, 'recall changed the turn')
-        assert.equal(state.status, 'completed')
+        assert.equal(state.status, name === 'restore-stopped' ? 'interrupted' : 'completed')
         assert.equal(state.sending, false, 'recall sent a message')
         assert.equal(state.queued, 0, 'recall queued a message')
       }
@@ -3300,7 +3331,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       }
       assert.ok(!JSON.stringify(starts).includes(unsent), 'unsent draft reached the provider')
     }
-    if (['mac-quit', 'main-stop', 'escape-stop', 'queue-remove'].includes(name) || offlineStop) {
+    if (['mac-quit', 'main-stop', 'restore-stopped', 'escape-stop', 'queue-remove'].includes(name) || offlineStop) {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -3317,6 +3348,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           'side-stop',
           'side-stop-locked',
           'main-stop',
+          'restore-stopped',
           'mac-quit',
           'escape-stop',
           'queue-remove',

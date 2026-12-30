@@ -168,6 +168,7 @@ enum Step {
     HoldReconnect,
     ReleaseReconnect,
     ClickStop,
+    ClickEditStopped,
     ClickEditQueued,
     ClickQueueEditor,
     ClickRemoveQueued,
@@ -964,6 +965,7 @@ impl Plan {
                     pause(cx).await;
                 },
                 Step::ClickStop
+                | Step::ClickEditStopped
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
@@ -989,6 +991,7 @@ impl Plan {
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
+                            Step::ClickEditStopped => Control::EditStopped,
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
@@ -2157,6 +2160,7 @@ pub(super) enum Control {
     Archive(ArchiveControl),
     Sidebar(SidebarControl),
     Stop,
+    EditStopped,
     EditQueued,
     QueueEditor,
     RemoveQueued,
@@ -2173,6 +2177,7 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
             Self::Sidebar(control) => control,
@@ -2310,6 +2315,15 @@ impl Control {
             }
             Self::Question(_) => {
                 d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()
+            }
+            Self::EditStopped => {
+                !d.covered()
+                    && d.popover.is_none()
+                    && !d.composer_read_only(d.active)
+                    && tab
+                        .control()
+                        .and_then(|c| c.latest_turn.as_ref())
+                        .is_some_and(|turn| turn.status == super::TurnStatus::Interrupted)
             }
             Self::Stop => {
                 d.popover.is_none()

@@ -1,9 +1,24 @@
-//! Up restores the latest user input only while this exact editor stays empty.
-//! The composer keeps its current settings. Skills and delivery are separate actions.
+//! Up needs an empty draft. Edit stopped message keeps the current Skills
+//! and review comments. Neither action restores sent Skills or sends work.
 use super::*;
 use crate::history::MessageCopy;
 use sent::Prepared;
 use stopped::review_comments;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Recall {
+    Up,
+    Stopped,
+}
+
+impl Recall {
+    fn accepts(self, row: &SessionSummary) -> bool {
+        self == Self::Up
+            || (row.latest_turn_status == TurnStatus::Interrupted
+                && row.queue.entries.is_empty()
+                && !row.queue.paused)
+    }
+}
 
 pub(super) struct Copying {
     generation: u64,
@@ -22,16 +37,20 @@ impl Tab {
 }
 
 impl Desktop {
-    fn recall_source(&self, key: TabId, w: &mut Window, cx: &mut Cx) -> Option<&HistoryItem> {
+    pub(super) fn recall_candidate(
+        &self,
+        key: TabId,
+        via: Recall,
+        cx: &Cx,
+    ) -> Option<&HistoryItem> {
         let tab = self.tabs.get(&key)?;
         let row = self.summary(key)?;
         let control = &tab.history.as_ref()?.control;
         if !self.online
-            || !self.active_conversation(key)
+            || self.closing()
+            || !via.accepts(row)
             || self.is_side(key)
             || self.composer_read_only(key)
-            || self.pages.is_expanded()
-            || self.pages_covered(w, cx)
             || self.checkout.is_some()
             || tab.archive.is_some()
             || tab.opening.is_some()
@@ -40,10 +59,12 @@ impl Desktop {
             || tab.uncertain
             || tab.intake.busy()
             || tab.conversation.queue.busy()
-            || !tab.input.focus_handle(cx).is_focused(w)
             || tab.input.read(cx).is_composing()
             || tab.input.read(cx).text().len() != 0
-            || tab.draft != Draft::default()
+            || !tab.draft.text.is_empty()
+            || !tab.draft.attachment_ids.is_empty()
+            || (via == Recall::Up
+                && (!tab.draft.skills.is_empty() || !tab.draft.comments.is_empty()))
             || tab.session.as_ref() != Some(&row.id)
             || !branches::matches_control(control, row, &self.model.snapshot.epoch, None)
         {
@@ -57,13 +78,40 @@ impl Desktop {
         })
     }
 
+    fn recall_source(
+        &self,
+        key: TabId,
+        via: Recall,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<&HistoryItem> {
+        if !self.active_conversation(key)
+            || self.pages.is_expanded()
+            || self.pages_covered(w, cx)
+            || !self.tabs.get(&key)?.input.focus_handle(cx).is_focused(w)
+        {
+            return None;
+        }
+        self.recall_candidate(key, via, cx)
+    }
+
     pub(in crate::desktop) fn recall_message(
         &mut self,
         key: TabId,
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        let Some(item) = self.recall_source(key, w, cx) else {
+        self.recall_from(key, Recall::Up, w, cx)
+    }
+
+    pub(super) fn recall_from(
+        &mut self,
+        key: TabId,
+        via: Recall,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(item) = self.recall_source(key, via, w, cx) else {
             return false;
         };
         let tab = &self.tabs[&key];
@@ -112,6 +160,7 @@ impl Desktop {
                     .map_err(|e| e.message)?;
                 if current.epoch != read_epoch
                     || current.summary.archive.is_some()
+                    || !via.accepts(&current.summary)
                     || !sent::original(&current).is_some_and(|latest| {
                         latest.id == read.id
                             && latest.turn_id == read.turn_id
@@ -131,7 +180,7 @@ impl Desktop {
                 cx.notify();
                 if tab.generation == generation
                     && this.model.snapshot.epoch == epoch
-                    && this.recall_source(key, w, cx) == Some(item.as_ref())
+                    && this.recall_source(key, via, w, cx) == Some(item.as_ref())
                 {
                     this.install_recall(key, result, w, cx);
                 } else if this.active_conversation(key) && this.tabs[&key].draft == Draft::default()
@@ -180,7 +229,9 @@ impl Desktop {
                 .iter()
                 .map(|f| f.id.clone())
                 .collect(),
-            ..Default::default()
+            // Only local chips survive. Never import the sent Skill selection.
+            skills: tab.draft.skills.clone(),
+            comments: tab.draft.comments.clone(),
         };
         // Transfer every handle together, only after the draft is durable.
         if let Err(error) = self.composers.edit(&tab.editor, &draft) {
