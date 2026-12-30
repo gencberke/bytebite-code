@@ -66,7 +66,76 @@ pub struct ActivityComputer {
     pub reads: crate::activity::state::ReadTimes,
 }
 
+/// A Project does not supply launch settings. The chosen Session must still
+/// belong to that Project when its host-supplied template arrives.
+#[derive(Clone)]
+pub struct ProjectStart {
+    pub epoch: String,
+    pub project: String,
+    pub session: String,
+    provider: String,
+    instance: String,
+    workspace: String,
+}
+
+impl ProjectStart {
+    fn matches(&self, row: &SessionSummary) -> bool {
+        self.session == row.id
+            && row.project_id.as_ref() == Some(&self.project)
+            && row.archive.is_none()
+            && row.side_chat_parent_id.is_none()
+            && row.provider == self.provider
+            && row.provider_instance == self.instance
+            && row.workspace == self.workspace
+    }
+
+    pub fn listed(&self, snapshot: &Snapshot) -> bool {
+        snapshot.epoch == self.epoch
+            && snapshot.projects.iter().any(|p| p.id == self.project)
+            && crate::activity::listed_sessions(snapshot)
+                .into_iter()
+                .any(|row| self.matches(row))
+    }
+
+    pub fn accepts(&self, view: &SessionView) -> bool {
+        let control = &view.control;
+        self.epoch == control.epoch
+            && self.session == control.session_id
+            && self.matches(&control.summary)
+            && view
+                .template
+                .as_ref()
+                .is_some_and(|t| t.provider == self.provider && t.folder == self.workspace)
+    }
+}
+
 impl ActivityComputer {
+    pub fn project_template(&self, project: &str, previous: Option<&str>) -> Option<ProjectStart> {
+        if !self.peer.permits(Scope::Operate)
+            || !self.snapshot.projects.iter().any(|p| p.id == project)
+        {
+            return None;
+        }
+        crate::activity::listed_sessions(&self.snapshot)
+            .into_iter()
+            .filter(|row| {
+                row.project_id.as_deref() == Some(project) && previous.is_none_or(|id| row.id == id)
+            })
+            .min_by(|a, b| {
+                b.created_at_ms
+                    .total_cmp(&a.created_at_ms)
+                    .then_with(|| a.id.cmp(&b.id))
+            })
+            .map(|row| ProjectStart {
+                epoch: self.snapshot.epoch.clone(),
+                project: project.to_owned(),
+                session: row.id.clone(),
+                provider: row.provider.clone(),
+                instance: row.provider_instance.clone(),
+                workspace: row.workspace.clone(),
+            })
+    }
+
     pub fn take_reads(&mut self) -> Option<ReadTransfer> {
         ReadTransfer::take(&self.peer, &self.snapshot, &mut self.reads)
     }
@@ -697,6 +766,19 @@ impl PeerView {
         }
     }
 
+    pub fn open_project(&mut self, start: ProjectStart) {
+        if !self.peer.permits(Scope::Operate) || self.snapshot.is_some() {
+            return;
+        }
+        self.open_listed(start.epoch.clone(), start.session.clone(), false);
+        if self.reconnect_epoch.as_ref() == Some(&start.epoch)
+            && self.selected.as_ref() == Some(&start.session)
+        {
+            self.project_start = Some(start);
+            self.starting = true;
+        }
+    }
+
     /// Only seed a new reader. Its normal lease and overview must still verify
     /// the exact grant, epoch and session before any detail can be displayed.
     pub fn open_listed(&mut self, epoch: String, session: String, archived: bool) {
@@ -735,6 +817,55 @@ mod tests {
             "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":1
         })).unwrap()).collect();
         snapshot
+    }
+
+    #[::core::prelude::v1::test]
+    fn project_start_keeps_the_reviewed_source_and_never_substitutes_a_newer_one() {
+        let peer = |scopes: &[&str]| {
+            super::super::retention::tests::connected_peer("account", "host", "grant", scopes)
+        };
+        let mut owner = ActivityComputer {
+            peer: peer(&["read"]),
+            label: "Host".into(),
+            laptop: false,
+            snapshot: snapshot(3),
+            reads: Default::default(),
+        };
+        owner
+            .snapshot
+            .projects
+            .push(bytebite_code_contracts::Project {
+                id: "p".into(),
+                name: "Project".into(),
+                root: "".into(),
+                pinned: false,
+                position: 0,
+            });
+        for (i, row) in owner.snapshot.sessions.iter_mut().enumerate() {
+            row.created_at_ms = i as f64;
+            if i < 2 {
+                row.project_id = Some("p".into());
+            }
+        }
+        assert!(owner.project_template("p", None).is_none());
+        owner.peer = peer(&["read", "operate"]);
+        let start = owner.project_template("p", None).unwrap();
+        assert_eq!(start.session, "1");
+        assert!(start.listed(&owner.snapshot));
+        owner.snapshot.sessions[1].delegated_by = Some(bytebite_code_contracts::DelegatedBy {
+            parent_session_id: "0".into(),
+            task_id: "task".into(),
+        });
+        assert_eq!(owner.project_template("p", None).unwrap().session, "0");
+        assert!(!start.listed(&owner.snapshot));
+        owner.snapshot.sessions[1].delegated_by = None;
+        owner.snapshot.sessions[1].workspace = "moved".into();
+        assert!(!start.listed(&owner.snapshot));
+        assert_eq!(owner.project_template("p", Some("0")).unwrap().session, "0");
+        owner.snapshot.sessions[0].project_id = None;
+        assert!(owner.project_template("p", Some("0")).is_none());
+        owner.snapshot.projects.clear();
+        assert!(owner.project_template("p", None).is_none());
     }
 
     #[::core::prelude::v1::test]

@@ -224,9 +224,11 @@ impl PeerView {
         let confirmed = self.take_confirmation();
         let terminal_open = self.terminal.is_some();
         let starting = self.starting;
+        let project = self.project_start.take();
         self.clear_reader(cx);
         self.import = confirmed;
         self.starting = starting;
+        self.project_start = project;
         self.disconnected = true;
         self.notice = Some(if importing {
             "Connection lost during import. Check the host before trying again.".into()
@@ -282,6 +284,7 @@ impl PeerView {
                         }
                         this.uncertain_change = None;
                         this.starting = false;
+                        this.project_start = None;
                         this.selected = None;
                         this.archived = false;
                         this.notice = Some(
@@ -386,7 +389,8 @@ impl PeerView {
         // A handoff supplies a revision floor, never a row baseline or a
         // source of IDs to request from the host. Always fetch a full list first.
         let incoming = self.incoming_reads.as_ref().and_then(|r| r.floor(&peer));
-        let latest = self.reading.is_none()
+        let latest = self.project_start.is_none()
+            && self.reading.is_none()
             && self.items.is_none()
             && self.chunk.is_none()
             && !self.page.as_ref().is_some_and(|p| p.has_newer);
@@ -557,6 +561,15 @@ impl PeerView {
                         this.uncertain_change = None;
                     }
                     this.notice = Some("The remote session list changed. Choose a session.".into());
+                } else if selected == this.selected
+                    && archived == this.archived
+                    && let Some(start) = &this.project_start
+                    && (!start.listed(snapshot)
+                        || detail.as_ref().is_some_and(|(view, _)| !start.accepts(view)))
+                {
+                    this.clear_reader(cx);
+                    this.selected = None;
+                    this.notice = Some("The host no longer offers this session as a template for this project.".into());
                 } else if selected == this.selected
                     && archived == this.archived
                     && let Some((view, page)) = detail

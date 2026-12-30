@@ -904,7 +904,7 @@ impl Plan {
                         for gesture in [enter, files::Gesture::Drop] {
                             cx.update(|w, cx| -> Result<()> {
                                 ensure!(desktop.read_with(cx, |d, cx| {
-                                    d.peer.as_ref().is_some_and(|v| v.read(cx).driver_composer(cx).is_some())
+                                    d.peer.as_ref().is_some_and(|v| v.read(cx).driver_composer(cx).is_some_and(|c| c.project_template.is_none()))
                                 })?, "remote composer unavailable");
                                 files.perform_at(&gesture, &self.directory, point, w, cx)
                             })??;
@@ -1314,7 +1314,7 @@ impl Plan {
                                     | SidebarControl::HoverActivity,
                             } => return Ok(()),
                             Step::Sidebar {
-                                control: SidebarControl::Settings | SidebarControl::PeerArchiveIds | SidebarControl::HostAIds,
+                                control: SidebarControl::Settings | SidebarControl::PeerArchiveIds | SidebarControl::HostAIds | SidebarControl::SourceMenu,
                             } => MouseButton::Right,
                             _ => MouseButton::Left,
                         };
@@ -2110,6 +2110,13 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("selecting".into(), json!(d.navigation.selecting())),
             ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
+            ("only_session_unread".into(), json!(match d.model.snapshot.sessions.as_slice() {
+                [row] => Some(row.unread), _ => None
+            })),
+            ("host_a_project_unread".into(), json!(d.driver_project_heading(desktop_pair::HOST).map(|(_, unread)| unread))),
+            ("peer_edit_starting".into(), json!(peer_edit.as_ref().map(|c| c.project_template.is_some()))),
+            ("peer_source_unread".into(), json!(peer_edit.as_ref().map(|c| c.source_unread))),
+            ("peer_template_sha256".into(), json!(peer_edit.as_ref().and_then(|c| c.project_template.as_deref()))),
             ("peer_edit_session".into(), json!(peer_edit.as_ref().map(|c| c.session))),
             ("peer_edit_files".into(), json!(peer_edit.as_ref().map(|c| c.files.len()))),
             ("peer_edit_focused".into(), json!(peer_edit.as_ref().is_some_and(|c| c.focus.is_focused(w)))),
@@ -2473,6 +2480,9 @@ pub(super) enum SidebarControl {
     HoverOther,
     HoverActivity,
     QuickArchive,
+    SourceMenu,
+    MarkSourceUnread,
+    NewInHostA,
     HostAIds,
     HostBMenu,
     CopyPeerSession,
@@ -2690,6 +2700,23 @@ impl Control {
             }
             QuickPeerArchive if d.activity && d.popover.is_none() => {
                 Some(d.driver_activity_archive(None)?.0)
+            }
+            SourceMenu | MarkSourceUnread if d.activity && tab.session.is_none() => {
+                let [row] = rows.as_slice() else { return None };
+                if row.unread || row.project_id.is_none() {
+                    return None;
+                }
+                match (&d.popover, control) {
+                    (None, SourceMenu) => Some(format!("session-{}", row.id)),
+                    (Some(super::Popover::Session(id)), MarkSourceUnread) if id == &row.id => {
+                        Some("session-mark".into())
+                    }
+                    _ => None,
+                }
+            }
+            NewInHostA if d.popover.is_none() => {
+                let (key, _) = d.driver_project_heading(desktop_pair::HOST)?;
+                Some(format!("new-in-{key}"))
             }
             OpenHostA | OpenHostB | HostAIds | HostBMenu if d.popover.is_none() => {
                 let label = if matches!(control, OpenHostA | HostAIds) {

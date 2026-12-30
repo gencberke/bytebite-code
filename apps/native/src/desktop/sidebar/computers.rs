@@ -180,6 +180,7 @@ impl Desktop {
         let computers = &mut self.sidebar_state.computers;
         self.sidebar_state.peer_archives = None;
         computers.returning.clear();
+        self.sidebar_state.project_starts.clear();
         // Keep the visit open without starting another read on the next paint.
         let had_rows = computers.reset(computers.active);
         if had_rows {
@@ -332,6 +333,9 @@ impl Desktop {
         if let Some(view) = &self.peer {
             view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
         }
+        self.sidebar_state
+            .project_starts
+            .retain(|peer, _| directory.retains_read_grant(peer));
         let computers = &mut self.sidebar_state.computers;
         let now = chrono::Utc::now().timestamp_millis();
         computers
@@ -388,6 +392,82 @@ impl Desktop {
         };
         // Projects keyboard navigation also crosses folded and paged shelves.
         shown || adjacent(0) || (!self.activity && (adjacent(-1) || adjacent(1)))
+    }
+
+    fn project_owner(&self, peer: &Peer, epoch: &str, project: &str) -> Option<&ActivityComputer> {
+        let computers = &self.sidebar_state.computers;
+        if self.activity
+            || !computers.active
+            || self.peer.is_some()
+            || !peer.permits(bytebite_code_contracts::RemoteScope::Operate)
+        {
+            return None;
+        }
+        self.sidebar_rows.iter().find_map(|row| {
+            let Row::Heading {
+                source,
+                project: Some(id),
+                ..
+            } = row
+            else {
+                return None;
+            };
+            let owner = computers.source(*source)?;
+            (id == project
+                && &owner.peer == peer
+                && owner.snapshot.epoch == epoch
+                && owner.current(&self.remote))
+            .then_some(owner)
+        })
+    }
+
+    pub(in crate::desktop) fn listed_project(
+        &self,
+        peer: &Peer,
+        start: &crate::peer::ProjectStart,
+    ) -> bool {
+        self.project_owner(peer, &start.epoch, &start.project)
+            .is_some_and(|owner| start.listed(&owner.snapshot))
+    }
+
+    pub(super) fn open_peer_project(
+        &mut self,
+        peer: &Peer,
+        epoch: &str,
+        project: &str,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(owner) = self.project_owner(peer, epoch, project) else {
+            self.notice = Some("This remote project is no longer available.".into());
+            cx.notify();
+            return;
+        };
+        let previous = self
+            .sidebar_state
+            .project_starts
+            .get(peer)
+            .filter(|start| start.epoch == epoch && start.project == project)
+            .map(|start| start.session.as_str());
+        let Some(start) = owner.project_template(project, previous) else {
+            self.notice = Some(
+                if previous.is_some() {
+                    "Choose a session and review its settings before starting."
+                } else {
+                    "Start a session in this project on the host first."
+                }
+                .into(),
+            );
+            cx.notify();
+            return;
+        };
+        self.open_peer_at(
+            peer.clone(),
+            owner.label.clone(),
+            Some(super::super::surfaces::Listed::Project(start)),
+            window,
+            cx,
+        );
     }
 
     pub(super) fn open_listed_peer(

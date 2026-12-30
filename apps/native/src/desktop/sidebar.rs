@@ -71,6 +71,7 @@ pub(super) struct State {
     checkouts: checkouts::Checkouts,
     choices: choices::Choices,
     computers: computers::Computers,
+    pub(in crate::desktop) project_starts: HashMap<crate::remote::Peer, crate::peer::ProjectStart>,
     peer_archives: Option<Vec<archive_computers::Section>>,
     pub(super) visiting_archive: bool,
     peer_restores: Vec<crate::remote::archive::Archived>,
@@ -290,6 +291,40 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 }
 
 impl Desktop {
+    #[cfg(feature = "driver")]
+    pub(super) fn driver_project_heading(&self, label: &str) -> Option<(&str, bool)> {
+        if self.activity || self.peer.is_some() {
+            return None;
+        }
+        let computers = &self.sidebar_state.computers;
+        let [a, b] = computers.items.as_slice() else {
+            return None;
+        };
+        if a.label == b.label {
+            return None;
+        }
+        self.sidebar_rows.iter().find_map(|item| {
+            let Row::Heading {
+                source,
+                key,
+                project: Some(project),
+                ..
+            } = item
+            else {
+                return None;
+            };
+            let owner = computers.source(*source)?;
+            let [row] = owner.snapshot.sessions.as_slice() else {
+                return None;
+            };
+            (owner.label == label
+                && owner.peer.manage()
+                && owner.current(&self.remote)
+                && row.project_id.as_ref() == Some(project))
+            .then_some((key.as_str(), row.unread))
+        })
+    }
+
     pub(super) fn rebuild_sidebar(&mut self) {
         self.activity = self
             .sidebar_state
@@ -688,6 +723,29 @@ impl Desktop {
                                 }) {
                                     this.configure_workspace(root, Some(project.clone()), cx);
                                 }
+                            },
+                        )
+                        .size(px(24.)),
+                    );
+                } else if let Some(project) = project
+                    && let Some(owner) = self.sidebar_state.computers.source(*source)
+                    && owner
+                        .peer
+                        .permits(bytebite_code_contracts::RemoteScope::Operate)
+                    && owner.current(&self.remote)
+                {
+                    let peer = owner.peer.clone();
+                    let epoch = owner.snapshot.epoch.clone();
+                    let project = project.clone();
+                    header = header.child(
+                        icon(
+                            format!("new-in-{key}"),
+                            format!("New session in {title} on {}", owner.label),
+                            "plus",
+                            p,
+                            cx,
+                            move |this, window, cx| {
+                                this.open_peer_project(&peer, &epoch, &project, window, cx)
                             },
                         )
                         .size(px(24.)),

@@ -121,7 +121,8 @@ impl Receipt {
 
 impl PeerView {
     fn conversation_visible(&self) -> bool {
-        self.window_visible
+        self.project_start.is_none()
+            && self.window_visible
             && !self.reader_paused
             && !self.disconnected
             && self.files.is_none()

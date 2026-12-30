@@ -1026,8 +1026,9 @@ const archiveGroup = (manage, rows = 1) => ({
   archived_rows: 1,
   peer_view: false
 })
-const peerDraft = (text, files) => ({
+const peerDraft = (text, files, starting = false) => ({
   peer_view: true,
+  peer_edit_starting: starting,
   peer_edit_sha256: createHash('sha256').update(text).digest('hex'),
   peer_edit_files: files
 })
@@ -1044,19 +1045,65 @@ const copyOnComputer = (trigger) => [
 const hostVisit = (host) => ({
   reply: 'Completed review.',
   steps: [
-    ...pairSession('retain-host-' + host),
+    ...pairSession('retain-host-' + host).flatMap((step) =>
+      host === 'a' && step.op === 'text'
+        ? [
+            { op: 'add_project' },
+            wait({ project_selected: true, projects: 1, target_blocked: false, editor: true }),
+            step
+          ]
+        : [step]
+    ),
+    // Our paired devices share read progress. Leave the source before
+    // setting the reminder so only the reader can clear it during pairing.
+    ...(host === 'a'
+      ? [
+          wait({ session_read: true }),
+          sidebar('activity'),
+          wait({ activity: true, menu: null }),
+          { op: 'action', action: 'new_session' },
+          wait({ session: false, only_session_unread: false }),
+          sidebar('source_menu'),
+          wait({ menu: 'session' }),
+          sidebar('mark_source_unread'),
+          wait({ menu: null, only_session_unread: true })
+        ]
+      : []),
     pair('host_' + host),
+    ...(host === 'a' ? [wait({ session: false, only_session_unread: false, activity: true }), sidebar('open')] : []),
     wait({ sessions: 1, turns: 1, status: 'completed', draft_files: 0 }),
     { op: 'check_draft', text: '' },
     capture
   ]
 })
 const remoteNotes = { a: 'private draft for the first host', b: 'private draft for the second host' }
+const projectNote = 'private starting draft on the first host'
+const visitProject = (write, unread) => [
+  wait({ activity: false, both_hosts: true, host_a_project_unread: unread }),
+  sidebar('new_in_host_a'),
+  ...(write
+    ? [
+        wait({ ...peerDraft('', 0, true), peer_source_unread: unread }),
+        { op: 'focus_peer_composer' },
+        wait({ peer_edit_focused: true, peer_edit_starting: true }),
+        { op: 'input', target: 'peer', text: projectNote, submit: false }
+      ]
+    : []),
+  wait({ ...peerDraft(projectNote, 0, true), peer_source_unread: unread }),
+  capture,
+  sidebar('this_computer'),
+  {
+    ...wait({ peer_view: false, editor: true, session: false, both_hosts: true, host_a_project_unread: unread }),
+    timeout_ms: 30000
+  },
+  { op: 'check_draft', new_session: true, text: unsent }
+]
+
 const visitDraft = (host, edit) => [
   sidebar('open_host_' + host),
   ...(edit
     ? [
-        wait(peerDraft('', 0)),
+        wait({ ...peerDraft('', 0), ...(host === 'a' ? { peer_source_unread: false } : {}) }),
         { op: 'focus_peer_composer' },
         wait({ peer_edit_focused: true }),
         { op: 'input', target: 'peer', text: remoteNotes[host], submit: false },
@@ -1091,7 +1138,10 @@ export const journeys = {
       capture,
       { op: 'check_quit_prompt', expected: false },
       ...copyOnComputer('host_a_ids'),
+      ...visitProject(true, true),
+      ...visitProject(false, true),
       ...visitDraft('a', true),
+      ...visitProject(false, false),
       sidebar('activity'),
       wait({ activity: true, both_hosts: true, peer_view: false }),
       ...copyOnComputer('host_b_menu'),
@@ -3477,7 +3527,21 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 
 export function checkRetainedOwners(first, second, reader) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
-  const [local, projects, a, homeA, b, homeB, againA, backA, againB, backB] = frames(reader)
+  const shots = frames(reader)
+  const [local, projects, a, homeA, b, homeB, againA, backA, againB, backB] = shots.filter((s) => !s.peer_edit_starting)
+  const starts = shots.filter((s) => s.peer_edit_starting)
+  assert.equal(reader.filter((e) => e.state?.sidebar_action === 'new_in_host_a').length, 3)
+  assert.deepEqual(
+    starts.map((s) => s.peer_source_unread),
+    [true, true, false]
+  )
+  assert.match(starts[0].peer_template_sha256, /^[a-f0-9]{64}$/)
+  for (const review of starts) {
+    assert.equal(review.peer_edit_session, frames(first)[0].session_id)
+    assert.equal(review.peer_edit_files, 0)
+    assert.equal(review.peer_edit_sha256, peerDraft(projectNote, 0, true).peer_edit_sha256)
+    assert.equal(review.peer_template_sha256, starts[0].peer_template_sha256)
+  }
   assert.ok(projects.both_hosts && !projects.activity && !homeA.activity && homeB.activity)
   const copies = reader.filter((event) => event.state?.sidebar_action === 'copy_peer_session')
   assert.deepEqual(
@@ -3493,6 +3557,7 @@ export function checkRetainedOwners(first, second, reader) {
     assert.equal(after.session_id, before.session_id)
     assert.equal(after.turn_id, before.turn_id)
     for (const visit of [edit, resumed]) {
+      assert.equal(visit.peer_edit_starting, false)
       assert.equal(visit.peer_edit_session, before.session_id)
       assert.equal(visit.peer_edit_sha256, peerDraft(note, 2).peer_edit_sha256)
       assert.deepEqual(

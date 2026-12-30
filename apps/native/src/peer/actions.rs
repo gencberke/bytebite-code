@@ -113,6 +113,20 @@ impl PeerView {
         Ok(())
     }
 
+    fn switch_draft(&mut self, key: &DraftKey, cx: &mut Context<Self>) {
+        if self.draft_key().as_ref() != Some(key) {
+            return;
+        }
+        if self.project_start.is_some() {
+            // Only this explicit navigation may load and acknowledge the source.
+            self.select(key.session.clone(), cx);
+        } else {
+            self.park_composer();
+            self.starting = !key.starting;
+            cx.notify();
+        }
+    }
+
     fn send_message(
         &mut self,
         key: &DraftKey,
@@ -374,16 +388,15 @@ impl PeerView {
                 panel = panel.child(
                     Button::new("switch-retained")
                         .small()
-                        .label(if key.starting {
+                        .label(if self.project_start.is_some() {
+                            "Open source session"
+                        } else if key.starting {
                             "Back to session"
                         } else {
                             "Resume new session draft"
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.draft_key().as_ref() == Some(&key) {
-                                this.starting = !key.starting;
-                                cx.notify();
-                            }
+                            this.switch_draft(&key, cx);
                         })),
                 );
             }
@@ -433,7 +446,9 @@ impl PeerView {
                 Button::new("switch-draft")
                     .small()
                     .ghost()
-                    .label(if key.starting {
+                    .label(if self.project_start.is_some() {
+                        "Open source session"
+                    } else if key.starting {
                         "Back to session"
                     } else {
                         if composer.has_start {
@@ -442,15 +457,14 @@ impl PeerView {
                             "New session here"
                         }
                     })
-                    .disabled(composer.picking.is_some() || (disabled && self.upload.is_none()))
+                    .disabled(
+                        composer.picking.is_some()
+                            || (disabled
+                                && (self.upload.is_none() || self.project_start.is_some())),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if (this.can_act() || this.upload.is_some())
-                            && this.draft_key().as_ref() == Some(&switch_key)
-                        {
-                            this.park_composer();
-                            this.starting = !this.starting;
-
-                            cx.notify();
+                        if this.can_act() || this.upload.is_some() {
+                            this.switch_draft(&switch_key, cx);
                         }
                     })),
             );

@@ -4,7 +4,7 @@ mod actions;
 mod activity;
 pub use activity::{
     ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ArchiveComputer,
-    ArchiveUpdate, ReadTransfer,
+    ArchiveUpdate, ProjectStart, ReadTransfer,
 };
 mod attachments;
 mod delivery;
@@ -61,6 +61,8 @@ impl gpui::Global for ArchiveProbe {}
 pub struct DriverComposer<'a> {
     pub focus: FocusHandle,
     pub session: &'a str,
+    pub source_unread: bool,
+    pub project_template: Option<String>,
     pub text: &'a str,
     pub files: &'a [crate::remote::attachments::Attachment],
 }
@@ -111,6 +113,7 @@ pub struct PeerView {
     request_id: Option<String>,
     questions: std::collections::HashMap<String, requests::Form>,
     starting: bool,
+    project_start: Option<ProjectStart>,
     notice: Option<String>,
     disconnected: bool,
     sending: bool,
@@ -181,6 +184,7 @@ impl PeerView {
             request_id: None,
             questions: Default::default(),
             starting: false,
+            project_start: None,
             notice: None,
             disconnected: false,
             sending: false,
@@ -212,8 +216,32 @@ impl PeerView {
     #[cfg(feature = "driver")]
     pub fn driver_composer(&self, cx: &App) -> Option<DriverComposer<'_>> {
         let c = self.composer.as_ref()?;
+        let view = self.session.as_ref()?;
+        let project_template = if self.starting {
+            let start = self.project_start.as_ref()?;
+            if !start.accepts(view)
+                || !start.listed(self.snapshot.as_ref()?)
+                || c.loading_profiles.is_some()
+                || (!c.draft.text.is_empty()
+                    && c.draft.template_revision.as_ref() != Some(&view.revision))
+            {
+                return None;
+            }
+            use sha2::{Digest, Sha256};
+            let template = serde_json::json!([
+                start.epoch,
+                start.project,
+                view.revision,
+                view.template.as_deref()?
+            ]);
+            Some(format!(
+                "{:x}",
+                Sha256::digest(template.to_string().as_bytes())
+            ))
+        } else {
+            None
+        };
         (self.can_act()
-            && !self.starting
             && self.peer.manage()
             && self.draft_key().as_ref() == Some(&c.key)
             && c.picking.is_none()
@@ -223,6 +251,8 @@ impl PeerView {
         .then(|| DriverComposer {
             focus: c.input.focus_handle(cx),
             session: &c.key.session,
+            source_unread: view.control.summary.unread,
+            project_template,
             text: &c.draft.text,
             files: &c.attachments,
         })
@@ -339,6 +369,7 @@ impl PeerView {
         self.edit = None;
         self.request_id = None;
         self.starting = false;
+        self.project_start = None;
     }
 
     fn select(&mut self, id: String, cx: &mut Context<Self>) {
@@ -352,7 +383,8 @@ impl PeerView {
         }) {
             return;
         }
-        let resume_start = self.starting && self.selected.as_ref() == Some(&id);
+        let resume_start =
+            self.starting && self.project_start.is_none() && self.selected.as_ref() == Some(&id);
         self.clear_reader(cx);
         self.notice = None;
         self.stop_notice = None;
@@ -382,10 +414,19 @@ impl PeerView {
                     .map(|turn| (&turn.id, turn.status))
     }
 
+    // A Project draft reviews the host template, never the source conversation.
+    // Only a mounted conversation needs its latest history page to agree.
+    fn composer_ready(&self) -> bool {
+        match &self.project_start {
+            Some(start) => self.starting && self.session.as_ref().is_some_and(|s| start.accepts(s)),
+            None => self.live_history(),
+        }
+    }
+
     fn can_act(&self) -> bool {
         self.can_hide()
             && !self.disconnected
-            && self.live_history()
+            && self.composer_ready()
             && self.jump.is_none()
             && self.peer.permits(Scope::Read)
             && self.files.is_none()

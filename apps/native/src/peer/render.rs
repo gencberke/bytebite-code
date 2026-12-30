@@ -183,7 +183,7 @@ impl PeerView {
             for item in group.sessions {
                 let row = item.session;
                 let id = &row.id;
-                let active = self.selected.as_ref() == Some(id);
+                let active = self.project_start.is_none() && self.selected.as_ref() == Some(id);
                 let mut entry = div()
                     .id(format!("remote-row-{}-{id}", group.id))
                     .flex()
@@ -406,11 +406,11 @@ impl Render for PeerView {
                         }),
                 );
         }
-        let title = self
-            .session
-            .as_ref()
-            .map(|s| s.control.summary.title.clone())
-            .unwrap_or_else(|| self.label.clone());
+        let title = match (&self.project_start, &self.session) {
+            (Some(_), _) => format!("New session on {}", self.label),
+            (_, Some(session)) => session.control.summary.title.clone(),
+            _ => self.label.clone(),
+        };
         let mut header = div()
             .flex()
             .flex_wrap()
@@ -495,14 +495,15 @@ impl Render for PeerView {
                     })),
             );
         }
-        if self.session.is_some()
+        if self.project_start.is_none()
+            && self.session.is_some()
             && self.files.is_none()
             && self.terminal.is_none()
             && self.chunk.is_none()
         {
             header = header.child(self.subagent_button(cx));
         }
-        if self.files_allowed() {
+        if self.project_start.is_none() && self.files_allowed() {
             header = header.child(
                 Button::new("remote-files")
                     .small()
@@ -516,6 +517,7 @@ impl Render for PeerView {
         if !self.disconnected
             && !self.archived
             && self.session.is_some()
+            && self.project_start.is_none()
             && self.peer.permits(Scope::Terminal)
         {
             header = header.child(
@@ -532,7 +534,9 @@ impl Render for PeerView {
             header = header.child(self.note("Archived · Read only"));
         }
         if self.snapshot.is_some() && !self.disconnected && self.peer.permits(Scope::Operate) {
-            if let Some(button) = self.stop_button(cx) {
+            if self.project_start.is_none()
+                && let Some(button) = self.stop_button(cx)
+            {
                 header = header.child(button);
             }
             header = header.child(
@@ -606,13 +610,15 @@ impl Render for PeerView {
         } else if !self.disconnected {
             if self.session.is_some() {
                 let live = self.live_history();
-                let mut feed = div()
-                    .id("remote-history")
-                    .track_scroll(&self.scroll)
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .child(self.history(window, cx));
+                // Project + reviews a new draft. Its template is not an opened
+                // conversation and must not acknowledge unread replies.
+                let mut feed = div().id("remote-history").flex_1().min_h_0();
+                if self.project_start.is_none() {
+                    feed = feed
+                        .track_scroll(&self.scroll)
+                        .overflow_y_scroll()
+                        .child(self.history(window, cx));
+                }
                 if live
                     && !self.starting
                     && let Some(card) = self.request_card(window, cx)
@@ -626,7 +632,7 @@ impl Render for PeerView {
                     }
                 }
                 main = main.child(feed);
-                if live {
+                if self.composer_ready() {
                     let composer = self.composer(window, cx);
                     #[cfg(feature = "driver")]
                     let composer = composer

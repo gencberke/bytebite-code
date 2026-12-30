@@ -6,6 +6,7 @@ use crate::remote::archive::Archived;
 #[derive(Clone)]
 pub(in crate::desktop) enum Listed {
     Active { epoch: String, session: String },
+    Project(crate::peer::ProjectStart),
     Archived(Archived),
     Search(Box<crate::search::PeerChoice>),
 }
@@ -14,6 +15,7 @@ impl Listed {
     fn epoch(&self) -> &str {
         match self {
             Self::Active { epoch, .. } => epoch,
+            Self::Project(start) => &start.epoch,
             Self::Archived(row) => &row.epoch,
             Self::Search(hit) => &hit.epoch,
         }
@@ -22,6 +24,7 @@ impl Listed {
     fn current(&self, desktop: &Desktop, peer: &crate::remote::Peer, cx: &Cx) -> bool {
         match self {
             Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session),
+            Self::Project(start) => desktop.listed_project(peer, start),
             Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
             Self::Search(hit) => {
                 &hit.peer == peer
@@ -51,12 +54,18 @@ async fn check_destination(
                 }
                 let session = match &row {
                     Listed::Active { session, .. } => session,
+                    Listed::Project(start) => &start.session,
                     Listed::Archived(entry) => &entry.session,
                     Listed::Search(hit) => &hit.session,
                 };
                 let view = remote.control(&peer, session, &epoch).await.ok()?;
+                if let Listed::Project(start) = &row
+                    && !start.accepts(&view)
+                {
+                    return None;
+                }
                 match (row, view.control.summary.archive) {
-                    (Listed::Active { .. }, None) => {}
+                    (Listed::Active { .. } | Listed::Project(_), None) => {}
                     (Listed::Search(mut hit), None) => hit.confirm(&remote).await.ok()?,
                     (Listed::Archived(entry), Some(stamp)) if entry.matches(stamp) => {}
                     _ => return None,
@@ -300,6 +309,12 @@ impl Desktop {
             );
             match target {
                 Some(Listed::Active { epoch, session }) => view.open_listed(epoch, session, false),
+                Some(Listed::Project(start)) => {
+                    self.sidebar_state
+                        .project_starts
+                        .insert(peer.clone(), start.clone());
+                    view.open_project(start);
+                }
                 Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),
                 Some(Listed::Search(choice)) => {
                     self.search_picks
