@@ -489,6 +489,9 @@ fn a_modifier_only_selects_an_offered_alternate_after_a_lost_send() {
         .unwrap();
     let hints = store.receipt_hints(&key).unwrap();
     let appended = draft("First. Next");
+    assert!(!hints.independent_edit(&appended));
+    assert!(hints.independent_edit(&draft("Corrected")));
+    assert!(!ReceiptHints::default().independent_edit(&draft("Corrected")));
     let working = hints.shortcuts(&appended, Some("t1"), Mode::Queue, Mode::Queue);
     assert_eq!(
         working.select(true),

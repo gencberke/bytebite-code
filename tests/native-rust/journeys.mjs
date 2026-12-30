@@ -79,6 +79,34 @@ function completedSession() {
 
 const afterSend = 'keep this note'
 
+function loseSend(alternate) {
+  const gate = alternate ? 'end' : 'start'
+  return [
+    ...completedSession(),
+    { op: 'mark', name: 'arm-followup' },
+    { op: 'await_signal', name: 'hold-followup-' + gate },
+    { op: 'lose_followup' },
+    { op: 'text', text: followUp },
+    { op: 'hold_ordinary' },
+    press('enter'),
+    wait({ sending: true, delivery_uncertain: false, turns: 1, queued: 0 }),
+    capture,
+    { op: 'release_dispatch' },
+    ...(alternate ? [] : [{ op: 'await_signal', name: 'followup-received' }]),
+    wait({
+      session: true,
+      turns: 2,
+      queued: 0,
+      status: 'working',
+      distinct_modes: alternate,
+      delivery_uncertain: true,
+      sending: false,
+      editor: true,
+      fault: true
+    })
+  ]
+}
+
 function lostFollowup(alternate) {
   const gate = alternate ? 'end' : 'start'
   const suffix = ' ' + afterSend
@@ -87,18 +115,7 @@ function lostFollowup(alternate) {
     reply: 'Completed',
     followupGate: gate,
     steps: [
-      ...completedSession(),
-      { op: 'mark', name: 'arm-followup' },
-      { op: 'await_signal', name: 'hold-followup-' + gate },
-      { op: 'lose_followup' },
-      { op: 'text', text: followUp },
-      { op: 'hold_ordinary' },
-      press('enter'),
-      wait({ sending: true, delivery_uncertain: false, turns: 1, queued: 0 }),
-      capture,
-      { op: 'release_dispatch' },
-      ...(alternate ? [] : [{ op: 'await_signal', name: 'followup-received' }]),
-      wait({ ...working, delivery_uncertain: true, sending: false, editor: true, fault: true }),
+      ...loseSend(alternate),
       press('end'),
       { op: 'text', text: suffix },
       wait({ ...working, draft_bytes: followUp.length + suffix.length, editor: true }),
@@ -121,7 +138,7 @@ function lostFollowup(alternate) {
             // The Check delivery button must only retire the older receipt.
             { op: 'text', text: followUp },
             wait({ draft_bytes: followUp.length, delivery_uncertain: true }),
-            click(780, 703),
+            { op: 'click_check_delivery' },
             wait({ delivery_uncertain: false, sending: false, turns: 2, queued: 0, draft_bytes: followUp.length }),
             { op: 'check_draft', text: followUp }
           ]
@@ -1434,6 +1451,41 @@ export const journeys = {
   'stop-before-receipt-locked': stopBeforeReceipt(true),
   'late-first-receipt': lateFirstReceipt(false),
   'lost-first-receipt': lateFirstReceipt(true),
+  'lost-send-context': {
+    reply: 'Completed',
+    followupGate: 'start',
+    steps: [
+      ...loseSend(false),
+      { op: 'mark', name: 'finish-followup' },
+      wait({ status: 'completed', turns: 2, sending: false, delivery_uncertain: true, editor: true }),
+      // Editing the last word starts a distinct draft. An earlier plain send
+      // must neither lock out its first file nor claim it on confirmation.
+      press('end'),
+      { op: 'text', text: '!' },
+      wait({ draft_bytes: followUp.length + 1, delivery_uncertain: true }),
+      { op: 'paste_sample' },
+      wait({ draft_files: 1, preparing_files: false, delivery_uncertain: true }),
+      capture,
+      { op: 'click_check_delivery' },
+      wait({ delivery_uncertain: false, sending: false, turns: 2, draft_bytes: followUp.length + 1, draft_files: 1 }),
+      capture
+    ],
+    reopen: [
+      wait({ online: true, session: false, sessions: 1, sidebar: true, activity: false }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      wait({
+        history: true,
+        status: 'completed',
+        turns: 2,
+        draft_bytes: followUp.length + 1,
+        draft_files: 1,
+        delivery_uncertain: false
+      }),
+      capture
+    ]
+  },
   'lost-send-modifier': lostFollowup(false),
   'lost-send-steer': lostFollowup(true),
   'draft-write-retry': {
@@ -2792,6 +2844,21 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(completed.session_id, failed.session_id)
     assert.notEqual(working.turn_id, failed.turn_id)
     assert.equal(completed.turn_id, working.turn_id)
+    return starts.length
+  }
+  if (name === 'lost-send-context') {
+    const last = events.at(-1).state
+    const [send] = last.delivery_events
+    assert.ok(send.lost && send.accepted && !send.check && send.token === send.receipt)
+    assert.equal(last.session_id, send.session)
+    assert.equal(last.turn_id, send.turn)
+    assert.equal(last.queued, 0)
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [question, followUp]
+    )
+    assert.ok(ids[0] && ids[0] === ids[1])
+    assert.equal(params('turn/steer').length + interrupts.length + params('thread/inject_items').length, 0)
     return starts.length
   }
   if (journeys[name]?.followupGate) {

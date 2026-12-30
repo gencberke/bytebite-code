@@ -17,10 +17,8 @@ impl Desktop {
             for id in files {
                 let label = engine
                     .draft_attachment_metadata(session.as_deref(), &id)
-                    .map_or_else(
-                        |_| "Unavailable attachment · remove and reattach".to_string(),
-                        |meta| meta.name,
-                    );
+                    .ok()
+                    .map(|meta| meta.name);
                 names.insert(id, label);
             }
             (session, names)
@@ -34,7 +32,18 @@ impl Desktop {
                     return;
                 };
                 names.retain(|id, _| tab.draft.attachment_ids.contains(id));
-                tab.file_names.extend(names);
+                // An accepted delivery can already own the missing handle.
+                // Reattaching it before checking could repeat paid work.
+                let unavailable = if tab.uncertain {
+                    "Attachment unavailable · check delivery"
+                } else {
+                    "Unavailable attachment · remove and reattach"
+                };
+                tab.file_names.extend(
+                    names
+                        .into_iter()
+                        .map(|(id, name)| (id, name.unwrap_or_else(|| unavailable.to_owned()))),
+                );
                 cx.notify();
             });
         })

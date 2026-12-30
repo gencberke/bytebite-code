@@ -191,10 +191,13 @@ increase any provider transport limit.
 
 ## Keyboard checks
 
-Use a visible Mac or Windows window for the two follow-up shortcuts. Each
-case discards the result of one committed Send, appends text and presses
+Use a visible Mac or Windows window. Each case discards the result of
+one committed Send. The shortcut cases then append text and press
 Cmd+Enter or Ctrl+Enter through the focused editor.
 
+- `lost-send-context` corrects the last word after a lost reply and adds a
+  new file. Check the original delivery. Reopen the Session and verify
+  that the correction and its file survived with no new Turn.
 - `lost-send-modifier` holds the provider start. With no alternate action
   available, both keys must check the original receipt. Require an empty
   queue, no extra Turn and the appended words still in the draft.

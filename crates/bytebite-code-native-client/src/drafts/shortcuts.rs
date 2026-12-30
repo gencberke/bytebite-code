@@ -69,6 +69,17 @@ impl ReceiptHints {
         self.files
     }
 
+    /// A corrected draft can acquire new context without changing any of
+    /// its earlier attempts. Empty hints cannot prove a pending row was
+    /// readable. A check-only sibling no longer owns the current edit.
+    pub fn independent_edit(&self, draft: &Draft) -> bool {
+        self.pending
+            && !self
+                .entries
+                .iter()
+                .any(|saved| draft.continues(&saved.sent))
+    }
+
     /// These hints own no command or token. A real action re-reads the journal.
     pub fn shortcuts(
         &self,

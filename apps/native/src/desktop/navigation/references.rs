@@ -47,7 +47,7 @@ impl Desktop {
         };
         let input = tab.input.read(cx);
         if tab.sending.is_some()
-            || tab.uncertain
+            || !self.can_change_context(key)
             || tab.intake.busy()
             || input.is_composing()
             || input.value().as_ref() != split_session_references(&tab.draft.text).0

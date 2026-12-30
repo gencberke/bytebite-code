@@ -95,7 +95,7 @@ impl Desktop {
             || tab.intake.busy()
             // A removed attachment may no longer have a recoverable receipt.
             // New handles are distinct. Admission still forbids reusing old ids.
-            || (tab.uncertain && !tab.receipts.has_files())
+            || (!tab.receipts.has_files() && !self.can_change_context(key))
             || tab.media.read(cx).gallery_open()
             || tab.session.is_some() && self.summary(key).is_none_or(|s| s.archive.is_some())
         {

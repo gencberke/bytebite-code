@@ -171,6 +171,7 @@ enum Step {
     HoldReconnect,
     ReleaseReconnect,
     ClickStop,
+    ClickCheckDelivery,
     ClickEditStopped,
     ClickEditQueued,
     ClickQueueEditor,
@@ -970,6 +971,7 @@ impl Plan {
                     pause(cx).await;
                 },
                 Step::ClickStop
+                | Step::ClickCheckDelivery
                 | Step::ClickEditStopped
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
@@ -996,6 +998,7 @@ impl Plan {
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
+                            Step::ClickCheckDelivery => Control::CheckDelivery,
                             Step::ClickEditStopped => Control::EditStopped,
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
@@ -2190,6 +2193,7 @@ pub(super) enum Control {
     Archive(ArchiveControl),
     Sidebar(SidebarControl),
     Stop,
+    CheckDelivery,
     EditStopped,
     EditQueued,
     QueueEditor,
@@ -2207,6 +2211,7 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
@@ -2345,6 +2350,9 @@ impl Control {
             }
             Self::Question(_) => {
                 d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()
+            }
+            Self::CheckDelivery => {
+                !d.covered() && d.popover.is_none() && tab.uncertain && tab.sending.is_none()
             }
             Self::EditStopped => {
                 !d.covered()

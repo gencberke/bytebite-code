@@ -135,7 +135,7 @@ impl Desktop {
         let editable = !self.composer_read_only(key)
             && tab.archive.is_none()
             && tab.sending.is_none()
-            && !tab.uncertain
+            && self.can_change_context(key)
             && !self.editing_queue(key)
             && !self.editing_passage(key);
         let excerpt = |text: &str| {
@@ -228,7 +228,7 @@ impl Desktop {
             || tab.archive.is_some()
             || self.editing_queue(key)
             || tab.sending.is_some()
-            || tab.uncertain
+            || !self.can_change_context(key)
             || tab.intake.busy()
             || tab.pending_branch.is_some()
             || tab.input.read(cx).is_composing()

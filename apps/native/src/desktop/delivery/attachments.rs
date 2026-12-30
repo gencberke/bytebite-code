@@ -31,6 +31,12 @@ impl Tab {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn can_change_context(&self, key: TabId) -> bool {
+        let tab = &self.tabs[&key];
+        tab.editor.loaded()
+            && (!tab.uncertain || (!self.is_side(key) && tab.receipts.independent_edit(&tab.draft)))
+    }
+
     /// An explicit receipt check never dispatches the saved message. Stay on
     /// the ordinary lane so an earlier workspace check cannot race this read.
     pub(in crate::desktop) fn check_delivery(
