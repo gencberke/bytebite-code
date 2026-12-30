@@ -878,34 +878,39 @@ pub(in crate::peer) mod tests {
         use gpui::AppContext;
         let peer = |id: &str| connected_peer("account", id, id, &["read", "operate"]);
         Remote::with_local_account(|remote| {
-            let mut window = Parked::default();
-            for id in ["A", "B", "C"] {
-                assert!(window.put(id.into(), &mut saved_visit(id)));
-            }
-            let reader = cx.new(|cx| {
-                let mut view = PeerView::new(
-                    remote,
-                    peer("D"),
-                    "D".into(),
-                    Palette::new(false, false),
-                    saved_visit("D"),
-                    Default::default(),
-                    cx,
-                );
-                view.lease = None;
-                view
+            // Release the GPUI entity before the fixture removes its open
+            // SQLite files. Windows cannot unlink a live database handle.
+            cx.update(|cx| {
+                let mut window = Parked::default();
+                for id in ["A", "B", "C"] {
+                    assert!(window.put(id.into(), &mut saved_visit(id)));
+                }
+                let reader = cx.new(|cx| {
+                    let mut view = PeerView::new(
+                        remote,
+                        peer("D"),
+                        "D".into(),
+                        Palette::new(false, false),
+                        saved_visit("D"),
+                        Default::default(),
+                        cx,
+                    );
+                    view.lease = None;
+                    view
+                });
+                reader.update(cx, |view, cx| {
+                    let may_switch = |id, view: &PeerView| {
+                        window.can_resume(&peer(id), Some("old"), [(true, view)].into_iter(), cx)
+                    };
+                    assert!(!may_switch("E", view));
+                    assert!(may_switch("B", view));
+                    assert!(may_switch("D", view));
+                    assert_eq!(view.retained.usage(), (1, 3));
+                    view.retained = Retained::default();
+                    assert!(may_switch("E", view));
+                });
             });
-            reader.update(cx, |view, cx| {
-                let may_switch = |id, view: &PeerView| {
-                    window.can_resume(&peer(id), Some("old"), [(true, view)].into_iter(), cx)
-                };
-                assert!(!may_switch("E", view));
-                assert!(may_switch("B", view));
-                assert!(may_switch("D", view));
-                assert_eq!(view.retained.usage(), (1, 3));
-                view.retained = Retained::default();
-                assert!(may_switch("E", view));
-            });
+            cx.run_until_parked();
         });
     }
 
