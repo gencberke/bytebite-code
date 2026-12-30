@@ -184,6 +184,7 @@ enum Popover {
     Updates,
     Activity,
     ArchiveIds(sidebar::ArchiveTarget),
+    PeerSession(activity::preview::PeerRow),
     Shortcuts,
     Awake,
     Checkout,

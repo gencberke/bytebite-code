@@ -863,11 +863,17 @@ impl Desktop {
             label.push_str(", Worktree ");
             label.push_str(branch);
         }
-        let menu_open = self
-            .menu_trigger
-            .as_ref()
-            .is_none_or(|id| id.starts_with("session-menu-"))
-            && matches!(&self.popover,Some(Popover::Session(id)) if id==&s.id);
+        let menu_open = match owner {
+            Some(o) => {
+                matches!(&self.popover, Some(Popover::PeerSession(row)) if row.matches(&o.peer, &snapshot.epoch, &s.id))
+            }
+            None => {
+                self.menu_trigger
+                    .as_ref()
+                    .is_none_or(|id| id.starts_with("session-menu-"))
+                    && matches!(&self.popover,Some(Popover::Session(id)) if id==&s.id)
+            }
+        };
         let mut title = row().w_full().gap_1().child(
             div()
                 .flex_1()
@@ -917,11 +923,7 @@ impl Desktop {
             && !self.editing_session()
             && owner.is_none_or(|o| o.peer.manage() && o.current(&self.remote));
         let show_actions = menu_open || touch;
-        let action_width = match (owner.is_none(), quick_archive) {
-            (true, true) => 48.,
-            (false, false) => 0.,
-            _ => 24.,
-        };
+        let action_width = if quick_archive { 48. } else { 24. };
         let mut end = row().flex_shrink_0().justify_end().gap(px(6.));
         if details_first || (self.activity && compact && status.is_none()) {
             end = end.child(age);
@@ -1030,7 +1032,7 @@ impl Desktop {
         let control = control.when(owner.is_none() && !selected, |d| {
             d.key_context("DriverOtherSession")
         });
-        let control = tip::trigger(
+        let (control, mounted) = tip::trigger(
             control,
             identity,
             || tip::Key {
@@ -1084,16 +1086,40 @@ impl Desktop {
                         }
                     },
                 );
-                position(button, 8.)
+                position(button, 32.)
             });
+            let target = mounted.clone();
+            let menu = menu_icon(
+                format!(
+                    "session-menu-peer-{}",
+                    json!([owner.peer.activity_id(), snapshot.epoch, s.id])
+                ),
+                format!("Actions for {} on {}", s.title, owner.label),
+                "ellipsis",
+                p,
+                cx,
+                move |this, w, cx| {
+                    if !w.last_input_was_touch() || touch {
+                        this.toggle_peer_actions(&target, w, cx);
+                    }
+                },
+            );
             return row()
                 .group("session-row")
                 .relative()
                 .w_full()
                 .rounded(px(8.))
                 .hover(move |d| d.bg(p.hover))
+                .on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, w, cx| {
+                        cx.stop_propagation();
+                        this.toggle_peer_actions(&mounted, w, cx);
+                    }),
+                )
                 .child(control)
-                .children(archive);
+                .children(archive)
+                .child(position(menu, 8.));
         }
         let archive = quick_archive.then(|| {
             let target = s.id.clone();

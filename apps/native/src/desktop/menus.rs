@@ -179,6 +179,10 @@ impl Desktop {
                 attachment = Some((Anchor::BottomCenter, Anchor::TopCenter, 6.));
                 self.environment_menu(p, cx)
             }
+            Popover::PeerSession(row) => {
+                attachment = Some((Anchor::BottomRight, Anchor::TopRight, 4.));
+                self.peer_session_menu(row, p, window, cx)
+            }
             Popover::ArchiveIds(target) => {
                 attachment = Some((Anchor::TopLeft, Anchor::TopLeft, 0.));
                 self.archived_ids_menu(target, p, cx)

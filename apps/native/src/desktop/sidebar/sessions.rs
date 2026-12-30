@@ -422,6 +422,54 @@ impl Desktop {
         }
     }
 
+    pub(super) fn toggle_peer_actions(&mut self, row: &tip::PeerRow, w: &mut Window, cx: &mut Cx) {
+        let which = Popover::PeerSession(row.clone());
+        if self.popover.as_ref() != Some(&which) && !row.current(self, w, cx) {
+            return;
+        }
+        let focus = w.focused(cx);
+        self.toggle(which.clone(), w, cx);
+        if w.last_input_was_keyboard() && self.popover.as_ref() == Some(&which) {
+            self.menu_return = focus;
+            self.session_menu_rename.focus(w, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn peer_session_menu(
+        &self,
+        target: &tip::PeerRow,
+        p: Palette,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let row = target.clone();
+        let mut keys = keys::MenuKeys::new(window, p);
+        // menu_item dismisses the menu before the mounted-row check.
+        let item = menu_item(
+            "copy-peer-session",
+            "Copy session ID",
+            "copy",
+            p,
+            cx,
+            move |this, w, cx| {
+                if !this.switching_peer
+                    && !this.preferences.read(cx).signing_out()
+                    && let Err(message) = row.copy_id(this, w, cx)
+                {
+                    this.notice = Some(message);
+                }
+            },
+        )
+        .h(px(28.));
+        let menu = panel(p).w(px(214.)).p(px(4.)).child(keys.item(
+            item,
+            "copy-peer-session",
+            Some(&self.session_menu_rename),
+            cx,
+        ));
+        keys.finish(menu, cx)
+    }
+
     pub(in crate::desktop) fn session_menu(
         &self,
         session: &str,

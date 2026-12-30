@@ -39,6 +39,46 @@ struct Trigger {
     bounds: Cell<Bounds<Pixels>>,
 }
 
+/// The menu belongs to the exact mounted row, including its original Peer.
+/// A reused list position or a later visit cannot take over an old action.
+#[derive(Clone)]
+pub struct PeerRow(Rc<Trigger>);
+
+impl PartialEq for PeerRow {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for PeerRow {}
+
+impl PeerRow {
+    pub fn matches(&self, peer: &Peer, epoch: &str, session: &str) -> bool {
+        let key = &self.0.key;
+        key.peer.as_ref() == Some(peer) && key.epoch == epoch && key.session == session
+    }
+
+    pub fn current<V: List>(&self, list: &V, w: &mut Window, cx: &mut Context<V>) -> bool {
+        self.0.key.peer.is_some()
+            && mounted(&self.0, w, cx)
+            && list.row(&self.0.key, w, cx).is_some()
+    }
+
+    pub fn copy_id<V: List>(
+        &self,
+        list: &V,
+        w: &mut Window,
+        cx: &mut Context<V>,
+    ) -> Result<(), String> {
+        if !self.current(list, w, cx) {
+            return Err("Session unavailable. Reopen the menu to try again.".into());
+        }
+        let id = &self.0.key.session;
+        crate::clipboard::CopyIntent::begin(cx)
+            .write(id.clone(), cx)
+            .map_err(|_| format!("Could not copy the ID to the clipboard. ID: {id}"))
+    }
+}
+
 struct Intent {
     row: Rc<Trigger>,
     keyboard: bool,
@@ -116,7 +156,7 @@ pub fn trigger<V: List>(
     key: impl FnOnce() -> Key,
     w: &mut Window,
     cx: &mut Context<V>,
-) -> Stateful<Div> {
+) -> (Stateful<Div>, PeerRow) {
     let owner = cx.weak_entity();
     let anchor = w.use_keyed_state(id, cx, |w, cx: &mut Context<Rc<Trigger>>| {
         let focus = cx.focus_handle().tab_stop(true);
@@ -141,7 +181,8 @@ pub fn trigger<V: List>(
     let measured = row.clone();
     let click = row.clone();
     let scroll = row.clone();
-    button
+    let handle = PeerRow(row.clone());
+    let button = button
         .track_focus(&row.focus)
         .on_any_mouse_down(cx.listener(move |list, _, _, cx| end(list, &click, false, cx)))
         .on_scroll(cx.listener(move |list, _, _, cx| end(list, &scroll, false, cx)))
@@ -170,7 +211,18 @@ pub fn trigger<V: List>(
             .absolute()
             .inset_0()
             .size_full(),
-        )
+        );
+    (button, handle)
+}
+
+fn mounted(row: &Trigger, w: &mut Window, cx: &mut App) -> bool {
+    w.is_visible()
+        && w.is_window_active()
+        && !w.has_active_prompt()
+        && !w.has_active_dialog(cx)
+        && !cx.has_active_drag()
+        && row.focus.is_rendered(w)
+        && !row.bounds.get().is_empty()
 }
 
 fn current<'a, V: List>(
@@ -180,13 +232,7 @@ fn current<'a, V: List>(
     w: &mut Window,
     cx: &mut Context<V>,
 ) -> Option<Row<'a>> {
-    if !w.is_visible()
-        || !w.is_window_active()
-        || w.has_active_prompt()
-        || w.has_active_dialog(cx)
-        || cx.has_active_drag()
-        || !row.focus.is_rendered(w)
-        || row.bounds.get().is_empty()
+    if !mounted(row, w, cx)
         || (keyboard && !row.focus.is_focused(w))
         || (!keyboard && !row.bounds.get().contains(&w.mouse_position()))
     {

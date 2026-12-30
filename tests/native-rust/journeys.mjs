@@ -1033,6 +1033,14 @@ const peerDraft = (text, files) => ({
 })
 const pair = (phase) => ({ op: 'desktop_pair', phase })
 
+const copyOnComputer = (trigger) => [
+  sidebar(trigger),
+  wait({ menu: 'peer_session' }),
+  sidebar('copy_peer_session'),
+  wait({ menu: null, peer_view: false, session: false, both_hosts: true }),
+  { op: 'check_draft', new_session: true, text: unsent }
+]
+
 const hostVisit = (host) => ({
   reply: 'Completed review.',
   steps: [
@@ -1082,9 +1090,11 @@ export const journeys = {
       { ...wait({ activity: false, both_hosts: true, peer_view: false }), timeout_ms: 15000 },
       capture,
       { op: 'check_quit_prompt', expected: false },
+      ...copyOnComputer('host_a_ids'),
       ...visitDraft('a', true),
       sidebar('activity'),
       wait({ activity: true, both_hosts: true, peer_view: false }),
+      ...copyOnComputer('host_b_menu'),
       ...visitDraft('b', true),
       ...visitDraft('a', false),
       ...visitDraft('b', false),
@@ -3469,6 +3479,11 @@ export function checkRetainedOwners(first, second, reader) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
   const [local, projects, a, homeA, b, homeB, againA, backA, againB, backB] = frames(reader)
   assert.ok(projects.both_hosts && !projects.activity && !homeA.activity && homeB.activity)
+  const copies = reader.filter((event) => event.state?.sidebar_action === 'copy_peer_session')
+  assert.deepEqual(
+    copies.map((event) => event.state.copy_sha256),
+    [first, second].map((events) => createHash('sha256').update(frames(events)[0].session_id).digest('hex'))
+  )
   for (const [events, edit, resumed, note] of [
     [first, a, againA, remoteNotes.a],
     [second, b, againB, remoteNotes.b]

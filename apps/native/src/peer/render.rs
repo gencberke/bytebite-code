@@ -3,6 +3,10 @@ use crate::activity::{
     self as sidebar, preview as tip,
     state::{SessionState, session_state},
 };
+use gpui_component::{
+    IconName,
+    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
+};
 
 impl PeerView {
     pub(super) fn note(&self, text: impl Into<SharedString>) -> Div {
@@ -10,6 +14,37 @@ impl PeerView {
             .text_color(self.palette.muted)
             .text_size(px((self.palette.ui_size - 1.).max(11.)))
             .child(text.into())
+    }
+
+    fn copy_listed_id(
+        &mut self,
+        visit: &str,
+        target: &tip::PeerRow,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.visit != visit {
+            return;
+        }
+        let Some(snapshot) = &self.snapshot else {
+            return;
+        };
+        // The reader can still have a Session in its snapshot after a parent
+        // or project change removed it from the current list.
+        let matches = |s: &bytebite_code_contracts::SessionSummary| {
+            target.matches(&self.peer, &snapshot.epoch, &s.id)
+        };
+        let listed = if self.activity {
+            sidebar::listed_sessions(snapshot).into_iter().any(matches)
+        } else {
+            sidebar::project_rows(snapshot)
+                .into_iter()
+                .any(|g| g.sessions.into_iter().any(|r| matches(r.session)))
+        };
+        if listed && let Err(message) = target.copy_id(self, w, cx) {
+            self.notice = Some(message);
+            cx.notify();
+        }
     }
 
     fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
@@ -204,7 +239,7 @@ impl PeerView {
                         "peer-preview-{}-{}-{}-{}",
                         self.visit, self.activity, snapshot.epoch, row.id
                     );
-                    entry = tip::trigger(
+                    let (entry, mounted) = tip::trigger(
                         entry,
                         identity,
                         || tip::Key {
@@ -217,6 +252,49 @@ impl PeerView {
                         window,
                         cx,
                     );
+                    let weak = cx.weak_entity();
+                    let visit = self.visit.clone();
+                    let actions =
+                        move |menu: PopupMenu, _: &mut Window, _: &mut Context<PopupMenu>| {
+                            let weak = weak.clone();
+                            let target = mounted.clone();
+                            let visit = visit.clone();
+                            let item = PopupMenuItem::new("Copy session ID")
+                                .icon(IconName::Copy)
+                                .on_click(move |_, w, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        this.copy_listed_id(&visit, &target, w, cx)
+                                    });
+                                });
+                            menu.item(item)
+                        };
+                    let button = Button::new(format!(
+                        "peer-actions-{}-{}-{}",
+                        self.visit, group.id, row.id
+                    ))
+                    .small()
+                    .ghost()
+                    .tab_index(0)
+                    .icon(IconName::Ellipsis)
+                    .tooltip(format!("Actions for {}", row.title))
+                    .opacity(if window.last_input_was_touch() {
+                        1.
+                    } else {
+                        0.
+                    })
+                    .group_hover("peer-session-row", |s| s.opacity(1.))
+                    .focus_visible(|s| s.opacity(1.))
+                    .dropdown_menu_with_anchor(Anchor::TopRight, actions.clone());
+                    list = list.child(
+                        div()
+                            .group("peer-session-row")
+                            .flex()
+                            .items_center()
+                            .w_full()
+                            .child(entry.flex_1().context_menu(actions))
+                            .child(button),
+                    );
+                    continue;
                 }
                 list = list.child(entry);
             }

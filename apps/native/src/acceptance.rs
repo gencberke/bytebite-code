@@ -1314,7 +1314,7 @@ impl Plan {
                                     | SidebarControl::HoverActivity,
                             } => return Ok(()),
                             Step::Sidebar {
-                                control: SidebarControl::Settings | SidebarControl::PeerArchiveIds,
+                                control: SidebarControl::Settings | SidebarControl::PeerArchiveIds | SidebarControl::HostAIds,
                             } => MouseButton::Right,
                             _ => MouseButton::Left,
                         };
@@ -2015,6 +2015,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             super::Popover::Workspace(_)=>"workspace",super::Popover::Session(_)=>"session",
             super::Popover::Project(_)=>"project",
             super::Popover::Detail=>"detail",super::Popover::Usage=>"usage",super::Popover::Resources=>"resources",
+            super::Popover::PeerSession(_)=>"peer_session",
             super::Popover::Updates=>"updates",super::Popover::Activity=>"activity",super::Popover::ArchiveIds(..)=>"archive_ids",
             super::Popover::Shortcuts=>"shortcuts",super::Popover::Awake=>"awake",
             super::Popover::Checkout=>"checkout",super::Popover::Environment=>"environment",
@@ -2472,6 +2473,9 @@ pub(super) enum SidebarControl {
     HoverOther,
     HoverActivity,
     QuickArchive,
+    HostAIds,
+    HostBMenu,
+    CopyPeerSession,
     OpenHostA,
     OpenHostB,
     QuickPeerArchive,
@@ -2687,14 +2691,23 @@ impl Control {
             QuickPeerArchive if d.activity && d.popover.is_none() => {
                 Some(d.driver_activity_archive(None)?.0)
             }
-            OpenHostA | OpenHostB if d.popover.is_none() => {
-                let label = if control == OpenHostA {
+            OpenHostA | OpenHostB | HostAIds | HostBMenu if d.popover.is_none() => {
+                let label = if matches!(control, OpenHostA | HostAIds) {
                     desktop_pair::HOST
                 } else {
                     desktop_pair::OTHER
                 };
-                Some(d.driver_activity_archive(Some(label))?.0)
+                let row = d.driver_activity_archive(Some(label))?.0;
+                if control == HostBMenu {
+                    Some(format!(
+                        "session-menu-peer-{}",
+                        row.strip_prefix("remote-session-")?
+                    ))
+                } else {
+                    Some(row)
+                }
             }
+            CopyPeerSession => Some("copy-peer-session".into()),
             CopyArchiveSession if matches!(d.popover, Some(super::Popover::ArchiveIds(..))) => {
                 Some("copy-archive-session".into())
             }
