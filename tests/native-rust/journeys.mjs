@@ -993,6 +993,12 @@ export const journeys = {
       wait({ sessions: 0, archived_rows: 1, archive_pending: false }),
       capture,
       pair('host_archive'),
+      // The reader has a visible Undo for this occurrence. Restore independently.
+      wait({ online: true, sessions: 0, archived_rows: 1, archive_pending: false, archive_undo: false }),
+      sidebar('restore'),
+      wait({ sessions: 1, archived_rows: 0, tray_restoring: false }),
+      capture,
+      pair('host_restore'),
       wait({ online: true, sessions: 1, archived_rows: 0 }),
       capture
     ]
@@ -1005,6 +1011,10 @@ export const journeys = {
       { ...wait({ ...archiveGroup(false), visible: true }), timeout_ms: 30000 },
       { op: 'check_no_peer_restore' },
       capture,
+      sidebar('peer_archive_ids'),
+      wait({ menu: 'archive_ids' }),
+      sidebar('copy_archive_session'),
+      wait({ menu: null }),
       sidebar('read_peer_archive'),
       wait({ peer_view: true, peer_archive_turns: 1 }),
       { op: 'check_no_composer' },
@@ -1035,6 +1045,13 @@ export const journeys = {
       sidebar('hover'),
       sidebar('quick_archive'),
       wait({ sessions: 0, archived_rows: 1, archive_pending: false, archive_undo: true, peer_undo: false }),
+      capture,
+      sidebar('quick_peer_archive'),
+      wait({ archive_undo: true, peer_undo: true, peer_active: false, ...archiveGroup(true) }),
+      capture,
+      pair('offered'),
+      // Earlier local Undo must reappear before its own, shorter remaining TTL expires.
+      wait({ ...archiveGroup(true, 0), peer_active: true, archive_undo: true, peer_undo: false }),
       capture,
       sidebar('quick_peer_archive'),
       wait({ archive_undo: true, peer_undo: true, peer_active: false, ...archiveGroup(true) }),
@@ -3235,11 +3252,14 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 
 export function checkComputerArchive(hostEvents, readerEvents) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
-  const [original, archived, restored, rearchived, undone] = frames(hostEvents)
-  const [local, kept, readOnly, reading, manage, after, refreshed, a, b, previous, final] = frames(readerEvents)
+  const [original, archived, restored, rearchived, independent, undone] = frames(hostEvents)
+  const [local, kept, readOnly, reading, manage, after, refreshed, a, b, fallback, again, previous, final] =
+    frames(readerEvents)
   assert.ok(original.session_id && local.session_id)
   assert.notEqual(local.session_id, original.session_id)
-  for (const frame of [kept, readOnly, manage, after, refreshed, a, b, previous, final])
+  const copied = readerEvents.find((event) => event.state?.sidebar_action === 'copy_archive_session')
+  assert.equal(copied?.state.copy_sha256, createHash('sha256').update(original.session_id).digest('hex'))
+  for (const frame of [kept, readOnly, manage, after, refreshed, a, b, fallback, again, previous, final])
     assert.equal(frame.archived_id, local.session_id)
   for (const id of [
     archived.archived_id,
@@ -3252,12 +3272,19 @@ export function checkComputerArchive(hostEvents, readerEvents) {
     a.peer_active_id,
     b.archive_undo_id,
     b.peer_archived_id,
+    independent.only_session,
+    fallback.peer_active_id,
+    again.archive_undo_id,
+    again.peer_archived_id,
     final.peer_active_id,
     undone.only_session
   ]) {
     assert.equal(id, original.session_id, 'the same host Session must survive the grant change and Restore')
   }
   assert.equal(a.archive_undo_id, local.session_id)
+  assert.equal(fallback.archive_undo_id, local.session_id)
+  assert.equal(fallback.peer_archived_id, null)
+  assert.equal(fallback.draft_bytes, Buffer.byteLength(unsent))
   assert.equal(previous.archive_undo_id, local.session_id)
   assert.equal(after.peer_archived_id, null)
   assert.equal(restored.archived_id, null)

@@ -75,6 +75,7 @@ pub(super) struct State {
     pub(super) visiting_archive: bool,
     peer_restores: Vec<crate::remote::archive::Archived>,
     peer_offers: Vec<archive_actions::Offer>,
+    peer_confirmations: HashMap<crate::remote::Peer, (String, Task<()>)>,
     peer_archiving: Vec<crate::remote::archive::ArchiveCandidate>,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,

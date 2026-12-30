@@ -76,6 +76,9 @@ impl Desktop {
         directory: Option<&Directory>,
         cx: &mut Cx,
     ) {
+        self.sidebar_state
+            .peer_confirmations
+            .retain(|peer, _| directory.is_some_and(|d| d.lists(peer)));
         let offers = &mut self.sidebar_state.peer_offers;
         let old = offers.len();
         offers.retain(|offer| directory.is_some_and(|d| d.lists(&offer.row.peer)));
@@ -325,6 +328,7 @@ impl Desktop {
                     section
                         .failures
                         .retain(|(row, _)| section.page.find(row).is_some());
+                    this.reconcile_peer_offer(&peer);
                 }
                 cx.notify();
             });
@@ -381,6 +385,14 @@ impl Desktop {
 
     pub(super) fn submit_peer_restore(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
         self.archive_heading.focus(w, cx);
+        if self
+            .sidebar_state
+            .peer_confirmations
+            .get(&row.peer)
+            .is_some_and(|(id, _)| *id == row.session)
+        {
+            self.sidebar_state.peer_confirmations.remove(&row.peer);
+        }
         self.sidebar_state.peer_offers.retain(|p| p.row != *row);
         let row = row.clone();
         if let Some(section) = self.live_archive_mut(&row.peer) {

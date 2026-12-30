@@ -248,7 +248,11 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
     }
     await reader.expect('restored')
     host.send('restored')
-    await Promise.all([host.expect('host_archive'), reader.expect('finish')])
+    await Promise.all([host.expect('host_archive'), reader.expect('offered')])
+    host.send('offered')
+    await host.expect('host_restore')
+    reader.send('host_restore')
+    await reader.expect('finish')
     const readerEvents = await reader.events(sensitive)
     host.send('finish')
     const hostEvents = await host.events(sensitive)

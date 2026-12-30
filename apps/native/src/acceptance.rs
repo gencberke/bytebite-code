@@ -407,8 +407,14 @@ impl Plan {
             ensure!(
                 matches!(
                     pairing.as_slice(),
-                    [Phase::Host, Phase::HostArchive]
-                        | [Phase::Read, Phase::Manage, Phase::Restored, Phase::Finish]
+                    [Phase::Host, Phase::HostArchive, Phase::HostRestore]
+                        | [
+                            Phase::Read,
+                            Phase::Manage,
+                            Phase::Restored,
+                            Phase::Offered,
+                            Phase::Finish
+                        ]
                 ) && !steps
                     .iter()
                     .any(|s| matches!(s, Step::RemoteHost | Step::SamplePairing { .. }))
@@ -1278,7 +1284,7 @@ impl Plan {
                                     | SidebarControl::HoverActivity,
                             } => return Ok(()),
                             Step::Sidebar {
-                                control: SidebarControl::Settings,
+                                control: SidebarControl::Settings | SidebarControl::PeerArchiveIds,
                             } => MouseButton::Right,
                             _ => MouseButton::Left,
                         };
@@ -1565,7 +1571,12 @@ impl Plan {
                     let remote = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.remote.clone()))??;
                     let remaining = (start + Duration::from_secs(235))
                         .saturating_duration_since(Instant::now());
-                    let limit = if matches!(phase, desktop_pair::Phase::Host | desktop_pair::Phase::HostArchive) {
+                    let limit = if matches!(
+                        phase,
+                        desktop_pair::Phase::Host
+                            | desktop_pair::Phase::HostArchive
+                            | desktop_pair::Phase::HostRestore
+                    ) {
                         remaining
                     } else {
                         remaining.min(Duration::from_secs(30))
@@ -2377,6 +2388,8 @@ pub(super) enum SidebarControl {
     Archived,
     ReadArchived,
     ReadPeerArchive,
+    PeerArchiveIds,
+    CopyArchiveSession,
     RestorePeer,
     ThisComputer,
     Restore,
@@ -2580,7 +2593,10 @@ impl Control {
                 Some(format!("undo-archive-{token}"))
             }
             QuickPeerArchive if d.popover.is_none() => Some(d.driver_activity_archive()?.0),
-            ReadPeerArchive | RestorePeer if d.popover.is_none() => {
+            CopyArchiveSession if matches!(d.popover, Some(super::Popover::ArchiveIds(..))) => {
+                Some("copy-archive-session".into())
+            }
+            ReadPeerArchive | PeerArchiveIds | RestorePeer if d.popover.is_none() => {
                 let (_, _, _, row) = d.driver_archive_group()?;
                 let action = if control == RestorePeer {
                     "restore"

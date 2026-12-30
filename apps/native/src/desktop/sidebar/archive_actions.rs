@@ -18,6 +18,7 @@ pub(super) fn button_id(peer: &Peer, epoch: &str, session: &str) -> String {
 
 pub(super) struct Offer {
     pub(super) row: Archived,
+    observed: u32,
     pub(super) title: String,
     pub(super) token: String,
     pub(super) until: Instant,
@@ -92,26 +93,27 @@ impl Desktop {
     ) {
         let remote = self.remote.clone();
         let until = Instant::now() + OFFER;
-        // Start the deadline at acceptance. Late reads cannot extend it or
-        // displace a more recent offer for the same computer.
-        cx.spawn_in(window, async move |this, cx| {
+        // One owned read per computer. Replacing the task on a newer
+        // receipt cancels the previous read, even if the newer Undo
+        // has already been used when the old reply would have arrived.
+        let peer = candidate.peer.clone();
+        let session = candidate.session.clone();
+        let read = cx.spawn_in(window, async move |this, cx| {
             let title = candidate.title.clone();
-            let Ok(Some(row)) = owned_read(async move { candidate.confirmed(&remote).await }).await
-            else {
-                return;
-            };
+            let owner = candidate.peer.clone();
+            let result = owned_read(async move { candidate.confirmed(&remote).await }).await;
             let _ = this.update_in(cx, |this, window, cx| {
+                this.sidebar_state.peer_confirmations.remove(&owner);
+                let Ok(Some((row, observed))) = result else {
+                    return;
+                };
                 let Some(left) = until.checked_duration_since(Instant::now()) else {
                     return;
                 };
                 if this.closing()
                     || !this.remote.readable(&row.peer)
                     || this.restoring_peer(&row)
-                    || this
-                        .sidebar_state
-                        .peer_offers
-                        .iter()
-                        .any(|p| p.row.peer == row.peer && p.until >= until)
+                    || this.archive_superseded(&row, observed)
                 {
                     return;
                 }
@@ -128,6 +130,7 @@ impl Desktop {
                     .retain(|p| p.row.peer != row.peer);
                 this.sidebar_state.peer_offers.push(Offer {
                     row,
+                    observed,
                     title,
                     token,
                     until,
@@ -136,8 +139,39 @@ impl Desktop {
                 });
                 cx.notify();
             });
-        })
-        .detach();
+        });
+        self.sidebar_state
+            .peer_confirmations
+            .insert(peer, (session, read));
+    }
+
+    fn archive_superseded(&self, row: &Archived, observed: u32) -> bool {
+        self.sidebar_state
+            .computers
+            .items
+            .iter()
+            .find(|owner| owner.peer == row.peer)
+            .is_some_and(|owner| {
+                let snapshot = &owner.snapshot;
+                snapshot.epoch != row.epoch
+                    || (snapshot.sequence >= observed
+                        && snapshot
+                            .sessions
+                            .iter()
+                            .any(|s| s.id == row.session && s.archive.is_none()))
+            })
+            || self
+                .archive_section(&row.peer)
+                .is_some_and(|s| s.page.supersedes(row, observed))
+    }
+
+    pub(super) fn reconcile_peer_offer(&mut self, peer: &Peer) {
+        let offers = &self.sidebar_state.peer_offers;
+        if let Some(i) = offers.iter().position(|offer| {
+            offer.row.peer == *peer && self.archive_superseded(&offer.row, offer.observed)
+        }) {
+            self.sidebar_state.peer_offers.remove(i);
+        }
     }
 
     pub(super) fn remove_peer_offer(&mut self, token: &str, window: &mut Window, cx: &mut Cx) {

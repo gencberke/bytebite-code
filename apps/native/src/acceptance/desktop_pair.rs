@@ -20,6 +20,8 @@ const READER: &str = "Archive reader";
 pub(super) enum Phase {
     Host,
     HostArchive,
+    HostRestore,
+    Offered,
     Read,
     Restored,
     Manage,
@@ -255,7 +257,19 @@ pub(super) async fn run(phase: Phase, remote: Remote) -> Result<()> {
     match phase {
         Phase::Host => return host(&remote).await,
         Phase::Restored => return Ok(()),
-        Phase::HostArchive => ensure!(
+        Phase::HostArchive | Phase::Offered => {
+            let expected = if matches!(phase, Phase::HostArchive) {
+                "offered"
+            } else {
+                "host_restore"
+            };
+            ensure!(
+                receive::<String>().await? == expected,
+                "unexpected archive event"
+            );
+            return Ok(());
+        }
+        Phase::HostRestore => ensure!(
             receive::<String>().await? == "finish",
             "unexpected host event"
         ),

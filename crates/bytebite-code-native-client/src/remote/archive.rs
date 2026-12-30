@@ -22,7 +22,7 @@ pub struct ArchiveCandidate {
 impl ArchiveCandidate {
     /// Acceptance alone does not prove the current archive occurrence. An
     /// intervening Restore, access loss or missing control offers no Undo.
-    pub async fn confirmed(&self, remote: &Remote) -> Option<Archived> {
+    pub async fn confirmed(&self, remote: &Remote) -> Option<(Archived, u32)> {
         if !self.peer.manage() || !remote.readable(&self.peer) {
             return None;
         }
@@ -32,12 +32,17 @@ impl ArchiveCandidate {
             .ok()?;
         let stamp = view.control.summary.archive?;
         (stamp.reason == ArchiveReason::Manual && view.control.summary.title == self.title).then(
-            || Archived {
-                peer: self.peer.clone(),
-                epoch: self.epoch.clone(),
-                session: self.session.clone(),
-                timestamp: stamp.archived_at_ms.to_bits(),
-                reason: stamp.reason,
+            || {
+                (
+                    Archived {
+                        peer: self.peer.clone(),
+                        epoch: self.epoch.clone(),
+                        session: self.session.clone(),
+                        timestamp: stamp.archived_at_ms.to_bits(),
+                        reason: stamp.reason,
+                    },
+                    view.control.sequence,
+                )
             },
         )
     }
@@ -231,6 +236,18 @@ impl Archive {
             row.session_id == target.session
                 && row.archived_at_ms.to_bits() == target.timestamp
                 && row.reason == target.reason
+        })
+    }
+
+    /// A missing row in an older or partial page cannot invalidate an
+    /// accepted archive. A replacement occurrence in the prefix can.
+    pub fn supersedes(&self, target: &Archived, observed: u32) -> bool {
+        self.loaded.as_ref().is_some_and(|page| {
+            page.peer.same_grant(&target.peer)
+                && (page.epoch != target.epoch
+                    || (page.sequence >= observed
+                        && (page.next.is_none() || page.ids.contains(&target.session))
+                        && self.find(target).is_none()))
         })
     }
 

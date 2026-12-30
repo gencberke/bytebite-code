@@ -272,6 +272,7 @@ impl Desktop {
                 false
             }
         };
+        self.reconcile_peer_offer(&source.peer);
         if let Some(update) = archive {
             self.update_peer_archive(&source.peer, update, cx);
         }
