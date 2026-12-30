@@ -196,15 +196,42 @@ impl Preferences {
     }
 
     pub(in crate::preferences) fn choice_error(&self) -> bool {
-        self.general_state
-            .saves
-            .choices
-            .iter()
-            .any(|form| form.error().is_some())
+        self.general_state.saves.title.error().is_some()
+            || self
+                .general_state
+                .saves
+                .choices
+                .iter()
+                .any(|form| form.error().is_some())
     }
 
     pub(in crate::preferences) fn choice_feedback(&self, padding: f32, cx: &Context<Self>) -> Div {
         let mut footer = div().flex().flex_col().flex_shrink_0().px(px(padding));
+        let title = &self.general_state.saves.title;
+        if let Some(error) = title.error() {
+            let revision = title.revision;
+            let message = if title.title_locked() {
+                "Title model could not be confirmed. Refresh before changing it.".to_owned()
+            } else {
+                format!("Title model: {error} Choose again in Sessions.")
+            };
+            footer = footer.child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .py_2()
+                    .child(self.error(message).min_w_0().flex_1())
+                    .child(button(TITLE, "Refresh", cx, move |this, _, cx| {
+                        let form = &mut this.general_state.saves.title;
+                        if form.revision == revision
+                            && let Some(token) = form.refresh_title()
+                        {
+                            this.refresh_preference(token, cx);
+                        }
+                    })),
+            );
+        }
         for field in Choice::ALL {
             let form = &self.general_state.saves.choices[field as usize];
             let (Some(error), Some(target)) = (form.error(), form.draft) else {

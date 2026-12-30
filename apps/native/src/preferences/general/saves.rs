@@ -2,7 +2,10 @@
 //! affect the application. A read after acceptance covers no-ops without events.
 mod choices;
 use super::*;
-use bytebite_code_contracts::{SESSION_VIEW_SETTING_KEY, SessionViewPreferences as Detail};
+use bytebite_code_contracts::{
+    SESSION_VIEW_SETTING_KEY, SessionViewPreferences as Detail, TITLE_MODEL_SETTING_KEY as TITLE,
+    TitleModelSelection as Selection,
+};
 pub(in crate::preferences) use choices::Choice;
 
 #[derive(Clone)]
@@ -43,6 +46,7 @@ pub(in crate::preferences) enum Unattended {
 }
 
 pub(super) struct Saves {
+    title: Form<Option<Selection>>,
     transcript: Form<Detail>,
     choices: [Form<&'static str>; 5],
     unattended: [Form<bool>; 3],
@@ -53,6 +57,13 @@ impl Default for Saves {
         let off = |v: Option<&Value>| v.and_then(Value::as_bool).unwrap_or(false);
         let on = |v: Option<&Value>| v.and_then(Value::as_bool).unwrap_or(true);
         Self {
+            title: Form::new(TITLE, |value| {
+                serde_json::from_value::<Selection>(value?.clone())
+                    .ok()
+                    .filter(|s| {
+                        !s.provider_instance.trim().is_empty() && !s.model.trim().is_empty()
+                    })
+            }),
             transcript: Form::new(SESSION_VIEW_SETTING_KEY, Detail::from_setting),
             choices: Choice::ALL.map(Choice::form),
             unattended: [
@@ -71,7 +82,7 @@ enum Outcome {
     Unconfirmed,
 }
 
-impl<T: Copy + Eq + serde::Serialize> Form<T> {
+impl<T: Clone + Eq + serde::Serialize> Form<T> {
     fn new(key: &'static str, decode: fn(Option<&Value>) -> T) -> Self {
         Self {
             key,
@@ -130,7 +141,9 @@ impl<T: Copy + Eq + serde::Serialize> Form<T> {
     }
 
     fn submit(&mut self, retry: bool, send: impl FnOnce(Command) -> bool) {
-        let Some(value) = self.draft else { return };
+        let Some(value) = self.draft.clone() else {
+            return;
+        };
         let replay = matches!(self.state, State::Unconfirmed(_));
         let write = match &self.state {
             State::Saving(_) | State::ReadFailed(_) => return,
@@ -148,20 +161,24 @@ impl<T: Copy + Eq + serde::Serialize> Form<T> {
             },
         };
         let value = json!(write.value);
-        let sent = send(if self.key == choices::PERMISSIONS && value == "provider" {
-            Command::ClearSetting {
-                command_id: write.id.clone(),
-                key: self.key.into(),
-            }
-        } else {
-            Command::SaveSetting {
-                command_id: write.id.clone(),
-                setting: Setting {
+        let sent = send(
+            if (self.key == choices::PERMISSIONS && value == "provider")
+                || (self.key == TITLE && value.is_null())
+            {
+                Command::ClearSetting {
+                    command_id: write.id.clone(),
                     key: self.key.into(),
-                    value,
-                },
-            }
-        });
+                }
+            } else {
+                Command::SaveSetting {
+                    command_id: write.id.clone(),
+                    setting: Setting {
+                        key: self.key.into(),
+                        value,
+                    },
+                }
+            },
+        );
         self.state = if sent {
             State::Saving(write)
         } else if replay {
@@ -203,6 +220,49 @@ impl<T: Copy + Eq + serde::Serialize> Form<T> {
     }
 }
 
+impl Form<Option<Selection>> {
+    fn title_locked(&self) -> bool {
+        !matches!(self.state, State::Idle | State::Refused(_))
+    }
+
+    // The effort menu replaces the entire selection. A callback from an
+    // older menu must never restore a cleared model or change accounts.
+    fn replace_title(
+        &mut self,
+        expected: &Option<Selection>,
+        next: Option<Selection>,
+        send: impl FnOnce(Command) -> bool,
+    ) {
+        if self.title_locked() || &self.committed != expected {
+            return;
+        }
+        self.edit(next);
+        self.submit(false, send);
+    }
+
+    fn refresh_title(&mut self) -> Option<String> {
+        // Refresh only reads. Never replay an earlier account selection.
+        let write = match &self.state {
+            State::Refused(_) => Write {
+                id: id(),
+                value: self.draft.clone()?,
+                revision: self.revision,
+            },
+            State::Unconfirmed(write) | State::ReadFailed(write) => write.clone(),
+            _ => return None,
+        };
+        let token = write.id.clone();
+        self.state = State::Saving(write);
+        Some(token)
+    }
+}
+
+impl Saves {
+    pub(super) fn title_choice(&self) -> (Option<Selection>, bool) {
+        (self.title.committed.clone(), self.title.title_locked())
+    }
+}
+
 impl Form<bool> {
     fn locked(&self) -> bool {
         matches!(self.state, State::Saving(_))
@@ -238,6 +298,7 @@ impl Form<bool> {
 impl Preferences {
     pub(in crate::preferences) fn sync_saves(&mut self, settings: &SettingsSnapshot) {
         let saves = &mut self.general_state.saves;
+        saves.title.sync(settings);
         saves.transcript.sync(settings);
         for form in &mut saves.choices {
             form.sync(settings);
@@ -277,7 +338,8 @@ impl Preferences {
 
     pub(in crate::preferences) fn saving_preferences(&self) -> bool {
         let saves = &self.general_state.saves;
-        matches!(saves.transcript.state, State::Saving(_))
+        matches!(saves.title.state, State::Saving(_))
+            || matches!(saves.transcript.state, State::Saving(_))
             || saves
                 .choices
                 .iter()
@@ -411,6 +473,19 @@ impl Preferences {
         cx.notify();
     }
 
+    pub(super) fn replace_title(
+        &mut self,
+        expected: &Option<Selection>,
+        next: Option<Selection>,
+        cx: &mut Context<Self>,
+    ) {
+        self.general_state
+            .saves
+            .title
+            .replace_title(expected, next, |command| self.dispatch.send(command));
+        cx.notify();
+    }
+
     pub(super) fn preference_receipt(
         &mut self,
         token: &str,
@@ -418,7 +493,8 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) -> bool {
         let saves = &self.general_state.saves;
-        if !saves.transcript.sending(token)
+        if !saves.title.sending(token)
+            && !saves.transcript.sending(token)
             && !saves.choices.iter().any(|f| f.sending(token))
             && !saves.unattended.iter().any(|f| f.sending(token))
         {
@@ -456,7 +532,10 @@ impl Preferences {
 
     fn finish_preference(&mut self, token: &str, outcome: Outcome, cx: &mut Context<Self>) {
         let saves = &mut self.general_state.saves;
-        if saves.transcript.sending(token) {
+        if saves.title.sending(token) {
+            saves.title.finish(token, outcome);
+            cx.notify();
+        } else if saves.transcript.sending(token) {
             saves.transcript.finish(token, outcome);
             self.submit_transcript(false, cx);
         } else if let Some(form) = saves.choices.iter_mut().find(|f| f.sending(token)) {

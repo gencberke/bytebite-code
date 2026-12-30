@@ -1,7 +1,5 @@
 use super::*;
-use bytebite_code_contracts::{
-    ModelInfo, PermissionLevel, TITLE_MODEL_SETTING_KEY as TITLE, TitleModelSelection as Selection,
-};
+use bytebite_code_contracts::{ModelInfo, PermissionLevel, TitleModelSelection as Selection};
 
 fn available_models(check: &ProviderCheck) -> &[ModelInfo] {
     match check.availability.as_ref() {
@@ -114,7 +112,13 @@ impl Preferences {
         format!("{} · {name} · {model}", check.provider)
     }
 
-    fn save_title(&mut self, selected: Selection, revision: Option<&str>, cx: &mut Context<Self>) {
+    fn save_title(
+        &mut self,
+        expected: &Option<Selection>,
+        selected: Selection,
+        revision: Option<&str>,
+        cx: &mut Context<Self>,
+    ) {
         let current = self.checks.iter().any(|c| {
             c.provider_instance == selected.provider_instance
                 && c.catalog_revision.as_deref() == revision
@@ -130,20 +134,17 @@ impl Preferences {
             cx.notify();
             return;
         }
-        self.save(TITLE, json!(selected), cx);
+        self.replace_title(expected, Some(selected), cx);
     }
 
     pub(in crate::preferences) fn title_settings(&self, cx: &Context<Self>) -> Div {
-        let saved = serde_json::from_value::<Selection>(self.value(TITLE).clone())
-            .ok()
-            .filter(|s| !s.provider_instance.trim().is_empty() && !s.model.trim().is_empty());
+        let (saved, busy) = self.general_state.saves.title_choice();
         let check = saved.as_ref().and_then(|s| {
             self.checks
                 .iter()
                 .find(|c| c.provider_instance == s.provider_instance)
         });
         let selected = saved.as_ref().and_then(|s| current_model(&self.checks, s));
-        let busy = self.general_state.saving(TITLE);
         let mut models = vec![(None, "No title model".to_owned(), !busy)];
         let mut active = None;
         let mut notice = "New sessions use their first message as a title.".to_string();
@@ -184,23 +185,18 @@ impl Preferences {
                 models.push((value, self.title_name(check, &model.label), !busy));
             }
         }
+        let expected = saved.clone();
         let picker = self.select_control(
             "Title model",
             224.,
             active,
             models,
             cx,
-            |this, selected, cx| {
+            move |this, selected, cx| {
                 if let Some((choice, revision)) = selected {
-                    this.save_title(choice, revision.as_deref(), cx);
+                    this.save_title(&expected, choice, revision.as_deref(), cx);
                 } else {
-                    this.send(
-                        Command::ClearSetting {
-                            command_id: id(),
-                            key: TITLE.into(),
-                        },
-                        cx,
-                    );
+                    this.replace_title(&expected, None, cx);
                 }
             },
         );
@@ -239,20 +235,15 @@ impl Preferences {
                 efforts,
                 cx,
                 move |this, effort, cx| {
-                    if serde_json::from_value::<Selection>(this.value(TITLE).clone())
-                        .ok()
-                        .as_ref()
-                        == Some(&saved)
-                    {
-                        this.save_title(
-                            Selection {
-                                effort: Some(effort),
-                                ..saved.clone()
-                            },
-                            revision.as_deref(),
-                            cx,
-                        );
-                    }
+                    this.save_title(
+                        &Some(saved.clone()),
+                        Selection {
+                            effort: Some(effort),
+                            ..saved.clone()
+                        },
+                        revision.as_deref(),
+                        cx,
+                    );
                 },
             );
             card = card.child(self.row("Title reasoning effort", "", effort));

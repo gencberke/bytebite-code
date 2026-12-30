@@ -353,3 +353,67 @@ fn an_unknown_editor_and_a_refused_replacement_survive_an_unrelated_save() {
     assert_eq!(setting.key, "editor");
     assert_eq!(setting.value, json!("cursor"));
 }
+
+#[test]
+fn an_old_effort_menu_cannot_restore_a_cleared_title_model() {
+    let old = Some(super::Selection {
+        provider_instance: "work".into(),
+        model: "m".into(),
+        effort: Some("low".into()),
+    });
+    let previous = SettingsSnapshot {
+        sequence: 4,
+        settings: vec![Setting {
+            key: super::TITLE.into(),
+            value: json!(old),
+        }],
+    };
+    for lost in [false, true] {
+        let mut saves = Saves::default();
+        saves.title.sync(&previous);
+        let mut sent = None;
+        saves.title.replace_title(&old, None, |command| {
+            sent = Some(command);
+            true
+        });
+        let Some(Command::ClearSetting { command_id, key }) = sent else {
+            panic!("clearing titles must remove the key")
+        };
+        assert_eq!(key, super::TITLE);
+        let stale_effort = |saves: &mut Saves| {
+            let mut next = old.clone().unwrap();
+            next.effort = Some("high".into());
+            saves
+                .title
+                .replace_title(&old, Some(next), |_| panic!("stale model was submitted"));
+        };
+        stale_effort(&mut saves);
+        if lost {
+            saves.title.finish(&command_id, Outcome::Unconfirmed);
+            stale_effort(&mut saves);
+            assert_eq!(saves.title.refresh_title(), Some(command_id.clone()));
+        }
+        saves.title.finish(&command_id, Outcome::ReadFailed);
+        assert!(saves.title_choice().1);
+        stale_effort(&mut saves);
+        assert_eq!(saves.title.refresh_title(), Some(command_id.clone()));
+        saves.title.finish(
+            &command_id,
+            Outcome::Accepted(SettingsSnapshot {
+                sequence: 5,
+                settings: vec![],
+            }),
+        );
+        saves.title.sync(&previous);
+        assert_eq!(saves.title_choice(), (None, false));
+        stale_effort(&mut saves);
+        let mut sent = None;
+        saves.title.replace_title(&None, old.clone(), |command| {
+            sent = Some(command);
+            true
+        });
+        assert!(
+            matches!(sent, Some(Command::SaveSetting { setting, .. }) if setting.value == json!(old))
+        );
+    }
+}
