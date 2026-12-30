@@ -265,6 +265,10 @@ fn trim(screen: &mut Screen) {
 }
 
 impl Inspector {
+    pub(super) fn session_selected(&self) -> bool {
+        self.tabs.deck.current == Key::Tool(Tab::Session)
+    }
+
     pub fn changes_selected(&self) -> bool {
         // The command palette parks the panel without changing its selection.
         // Its owner checks whether the panel was open before toggling it.

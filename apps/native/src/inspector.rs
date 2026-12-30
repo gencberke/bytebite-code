@@ -676,9 +676,64 @@ impl Inspector {
         }
     }
 
+    pub fn show_subagent(
+        &mut self,
+        history: &crate::history::History,
+        item: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let parent = &history.control.session_id;
+        if !self.visible || self.session.as_ref().is_none_or(|s| s.id != *parent) {
+            return;
+        }
+        let Some(row) = history.child_line(item) else {
+            return;
+        };
+        let epoch = history.control.epoch.clone();
+        let detail = if let Some(child) = row.delegated.as_deref() {
+            let Some(latest) = history.latest_child(child) else {
+                return;
+            };
+            let Some(current) = history.child_line(latest) else {
+                return;
+            };
+            let Some(task) = current.task.as_ref().filter(|task| !task.is_empty()) else {
+                return;
+            };
+            session::Detail::Child(
+                session::Child {
+                    epoch,
+                    parent: parent.clone(),
+                    item: latest.into(),
+                    task: task.clone(),
+                    session: child.into(),
+                    position: current.position,
+                },
+                bytebite_code_contracts::HistoryWindow::Latest,
+            )
+        } else {
+            session::Detail::Agent {
+                epoch,
+                item: item.into(),
+            }
+        };
+        self.select(Tab::Session, window, cx);
+        if self.session_selected() {
+            if matches!(self.screen.location, Location::Detail(_)) {
+                self.back.clear();
+                self.screen = Screen::new(Location::Root(Tab::Session));
+            }
+            self.open(Location::Detail(detail), window, cx);
+        }
+    }
+
     pub fn show_subagents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Tab::Session, window, cx);
-        if self.visible && matches!(self.screen.location, Location::Detail(_)) {
+        if self.visible
+            && self.session_selected()
+            && matches!(self.screen.location, Location::Detail(_))
+        {
             self.tasks.leave();
             self.back.clear();
             self.screen = Screen::new(Location::Root(Tab::Session));

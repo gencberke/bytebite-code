@@ -350,8 +350,43 @@ impl Desktop {
         };
         let key = state.key;
         let id = state.session.clone();
-        if !self.dismiss(cx) {
+        if !self.reveal_details(key, &id, w, cx) {
             return;
+        }
+        self.inspector.update(cx, |view, cx| match target {
+            Destination::Changes => view.show_changes(w, cx),
+            Destination::Agents => view.show_subagents(w, cx),
+        });
+    }
+
+    pub(super) fn view_subagent(
+        &mut self,
+        key: TabId,
+        session: &str,
+        item: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.active != key {
+            self.activate(key, w, cx);
+        }
+        if self.active != key || !self.reveal_details(key, session, w, cx) {
+            return;
+        }
+        let Some(history) = self.tabs[&key]
+            .history
+            .as_ref()
+            .filter(|h| h.control.session_id == session)
+        else {
+            return;
+        };
+        self.inspector
+            .update(cx, |view, cx| view.show_subagent(history, item, w, cx));
+    }
+
+    fn reveal_details(&mut self, key: TabId, id: &str, w: &mut Window, cx: &mut Cx) -> bool {
+        if !self.dismiss(cx) {
+            return false;
         }
         if self.side_shown(key) {
             self.hide_side(key, w, cx);
@@ -360,14 +395,11 @@ impl Desktop {
             || self.side_shown(key)
             || self.summary(key).is_none_or(|s| s.id != id)
         {
-            return;
+            return false;
         }
         self.show_inspector = true;
         self.sync_surface(w, cx);
-        self.inspector.update(cx, |view, cx| match target {
-            Destination::Changes => view.show_changes(w, cx),
-            Destination::Agents => view.show_subagents(w, cx),
-        });
+        true
     }
 
     fn detail_attachments(&self, state: &State, p: Palette, cx: &Cx) -> Option<Div> {

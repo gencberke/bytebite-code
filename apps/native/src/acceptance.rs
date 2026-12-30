@@ -2759,6 +2759,8 @@ enum AccessControl {
 #[serde(rename_all = "snake_case")]
 pub(super) enum ChildControl {
     Agents,
+    Group,
+    Timeline,
     Select,
     Back,
     Open,
@@ -3080,6 +3082,12 @@ impl Control {
                     return None;
                 }
                 let prefix = match action {
+                    ChildControl::Group => {
+                        return Some(format!("kept-children-{}-{}", d.active, turn.id));
+                    }
+                    ChildControl::Timeline => {
+                        return Some(format!("child-{}-work-{}", d.active, item.id));
+                    }
                     ChildControl::Select => "child-row",
                     ChildControl::Back => "child-back",
                     ChildControl::Open => "open-child",

@@ -8,6 +8,7 @@ mod archive;
 mod attachments;
 pub(super) mod background;
 pub(super) use attachments::size_label;
+mod children;
 mod history_page;
 mod line;
 pub(super) use line::{duration, live_clock};
@@ -622,7 +623,13 @@ impl Desktop {
         if let Some(message) = user {
             body = body.child(self.user_bubble(key, message, window, cx));
         }
-        if let Some(notice) = &turn.opening_notice {
+        if user.is_none()
+            && turn.origin == bytebite_code_contracts::TurnOrigin::Provider
+            && let Some(tasks) = turn.delegated_task_ids.as_deref()
+            && let Some(lines) = self.child_delivery(key, h, &turn.id, tasks, cx)
+        {
+            body = body.child(lines);
+        } else if let Some(notice) = &turn.opening_notice {
             let preview = caption(notice.text.preview.clone(), p);
             body = body.child(if notice.text.complete {
                 preview
@@ -659,6 +666,21 @@ impl Desktop {
                 );
             }
             let jobs = background::by_item(h, &turn.id);
+            // Only replace a successful delegate tool with a corresponding
+            // child on this page. Keep failures and unmatched receipts.
+            let resident: HashSet<_> = items
+                .iter()
+                .filter(|entry| entry.kind == ItemKind::Subagent && entry.child_item_id.is_none())
+                .map(|entry| entry.id.as_str())
+                .collect();
+            let represented = |item: &HistoryItem| {
+                item.work
+                    .as_ref()
+                    .filter(|work| work.status == WorkStatus::Succeeded)
+                    .and_then(|work| work.delegated_task_id.as_deref())
+                    .and_then(|task| h.child_for_task(task))
+                    .is_some_and(|id| resident.contains(id))
+            };
             let mut offset = 0;
             while offset < items.len() {
                 let item = &items[offset];
@@ -681,9 +703,14 @@ impl Desktop {
                     continue;
                 }
                 if work::tool(item) {
+                    if represented(item) {
+                        offset += 1;
+                        continue;
+                    }
                     let start = offset;
                     while offset < items.len()
                         && work::tool(&items[offset])
+                        && !represented(&items[offset])
                         && (offset == start || !jobs.contains_key(items[offset].id.as_str()))
                     {
                         offset += 1;
@@ -697,6 +724,20 @@ impl Desktop {
                     || matches!(item.kind, ItemKind::Notice | ItemKind::Plan)
                     || final_message.is_some_and(|last| last.id == item.id)
                 {
+                    continue;
+                }
+                if item.kind == ItemKind::Subagent
+                    && let Some(row) = h.child_line(&item.id)
+                {
+                    if h.current_child(&item.id) && (live || row.state.is_terminal()) {
+                        work = work.children(self.child_row(
+                            key,
+                            h,
+                            &item.id,
+                            children::Line::Work,
+                            cx,
+                        ));
+                    }
                     continue;
                 }
                 if let Some(el) = self.item(key, item, pref, window, cx) {
@@ -753,12 +794,22 @@ impl Desktop {
             }
             body = body.child(work);
         }
+        if !live {
+            body = body.children(self.kept_children(key, h, &turn.id, cx));
+        }
         for item in items.iter().filter(|i| {
             matches!(i.kind, ItemKind::Notice | ItemKind::Plan)
                 && i.child_item_id.is_none()
                 && !turn.opening_notice.as_ref().is_some_and(|n| n.id == i.id)
         }) {
-            if let Some(el) = self.item(key, item, pref, window, cx) {
+            if let Some(lines) = item
+                .delegated_task_ids
+                .as_deref()
+                .and_then(|tasks| self.child_delivery(key, h, &item.id, tasks, cx))
+                .or_else(|| self.child_report(key, h, item, cx))
+            {
+                body = body.child(lines);
+            } else if let Some(el) = self.item(key, item, pref, window, cx) {
                 body = body.child(el);
             }
         }
