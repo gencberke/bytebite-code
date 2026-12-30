@@ -449,15 +449,10 @@ pub(super) async fn read(
         Content::Preview {
             format: Format::Audio,
         } => {
-            let ext = result
-                .path
-                .rsplit_once('.')
-                .map(|(_, ext)| ext.to_ascii_lowercase())
-                .unwrap_or_default();
-            if page.checked && matches!(ext.as_str(), "mp3" | "wav" | "m4a") {
+            if page.checked && crate::media::audio_path(&result.path) {
                 page.audio = true;
             } else {
-                page.notice = "Use a trusted media player for this audio format.".into();
+                page.notice = "Could not verify this recording. Refresh to try again.".into();
             }
         }
         Content::Preview {

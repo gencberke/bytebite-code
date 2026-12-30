@@ -35,10 +35,13 @@ impl Reader {
         path: String,
         owner: u64,
         failed: Arc<AtomicBool>,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<(Self, super::audio::Recording), &'static str> {
+        if !super::audio::current(owner) {
+            return Err("Playback stopped.");
+        }
         let descriptor = runtime.block_on(engine.read_workspace_file(request(&session, &path)));
         if descriptor.session_id != session
-            || descriptor.workspace_binding.is_none()
+            || descriptor.path.is_empty()
             || !matches!(
                 descriptor.content,
                 WorkspaceFileContent::Preview {
@@ -48,25 +51,32 @@ impl Reader {
         {
             return Err("This recording is unavailable in this workspace.");
         }
-        let Some(revision) = descriptor.revision else {
+        let Some(binding) = descriptor.workspace_binding.filter(|s| !s.is_empty()) else {
+            return Err("Could not verify the workspace.");
+        };
+        let Some(revision) = descriptor.revision.filter(|s| !s.is_empty()) else {
             return Err("Could not verify the recording.");
         };
         let Some(size) = descriptor.size_bytes.filter(|size| *size > 0) else {
             return Err("The recording is empty.");
         };
-        Ok(Self {
-            engine,
-            runtime,
-            session,
-            path: descriptor.path,
-            revision,
-            size,
-            cursor: 0,
-            from: 0,
-            bytes: Vec::new(),
-            failed,
-            owner,
-        })
+        let recording = super::audio::Recording::new(&binding, &descriptor.path, &revision);
+        Ok((
+            Self {
+                engine,
+                runtime,
+                session,
+                path: descriptor.path,
+                revision,
+                size,
+                cursor: 0,
+                from: 0,
+                bytes: Vec::new(),
+                failed,
+                owner,
+            },
+            recording,
+        ))
     }
 
     fn refill(&mut self) -> io::Result<()> {
@@ -97,6 +107,9 @@ impl Read for Reader {
         }
         if self.cursor < self.from || self.cursor - self.from >= self.bytes.len() as u64 {
             self.refill()?;
+            if !super::audio::current(self.owner) {
+                return Ok(0);
+            }
         }
         let offset = (self.cursor - self.from) as usize;
         let length = (self.bytes.len() - offset).min(out.len());

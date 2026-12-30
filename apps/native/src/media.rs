@@ -62,6 +62,8 @@ pub struct Media {
     inserted: u64,
     selection: Option<gallery::Selection>,
     audio: Option<Playback>,
+    checked_audio: Option<audio::Recording>,
+    bookmarks: audio::Bookmarks,
     error: Option<(String, &'static str)>,
     seek: Entity<SliderState>,
     volume: Entity<SliderState>,
@@ -119,6 +121,8 @@ impl Media {
             inserted: 0,
             selection: None,
             audio: None,
+            checked_audio: None,
+            bookmarks: Default::default(),
             error: None,
             seek,
             volume,
@@ -140,12 +144,30 @@ impl Media {
         }
     }
 
+    pub(crate) fn begin_audio(
+        &mut self,
+        session: &str,
+        workspace: &str,
+        path: &str,
+        binding: &str,
+        revision: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let recording = audio::Recording::new(binding, path, revision);
+        if self.session.is_some() && self.checked_audio.as_ref() != Some(&recording) {
+            self.clear(cx);
+        }
+        self.begin(Some(session), workspace, cx);
+        self.checked_audio = Some(recording);
+    }
+
     fn clear(&mut self, cx: &mut App) {
         self.generation += 1;
         self.session = None;
         self.workspace.clear();
         self.selection = None;
         self.audio = None;
+        self.checked_audio = None;
         self.error = None;
         self.loading.clear();
         self.failed.clear();
@@ -195,15 +217,18 @@ impl Media {
                 .child(label.to_owned())
                 .into_any_element();
         }
+        if audio {
+            return if audio_path(path) {
+                self.audio_card(path, label, p, cx)
+            } else {
+                self.link(path, label, p, cx)
+            };
+        }
         let ext = path
             .rsplit_once('.')
             .map(|(_, e)| e.to_ascii_lowercase())
             .unwrap_or_default();
-        if audio {
-            if matches!(ext.as_str(), "mp3" | "wav" | "m4a") {
-                return self.audio_card(path, label, p, cx);
-            }
-        } else if matches!(
+        if matches!(
             ext.as_str(),
             "png" | "jpg" | "jpeg" | "apng" | "gif" | "webp" | "svg" | "svgz"
         ) {
@@ -211,6 +236,15 @@ impl Media {
         }
         self.link(path, label, p, cx)
     }
+}
+
+pub(crate) fn audio_path(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)| {
+        matches!(
+            ext.to_ascii_lowercase().as_str(),
+            "mp3" | "wav" | "m4a" | "flac" | "ogg" | "opus" | "aac"
+        )
+    })
 }
 
 fn request(session: &str, path: &str) -> ReadWorkspaceFileRequest {
@@ -257,6 +291,14 @@ fn local_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn workspace_audio_formats_reach_the_decoder() {
+        for ext in ["mp3", "wav", "m4a", "FLAC", "ogg", "opus", "aac"] {
+            assert!(audio_path(&format!("album/song.{ext}")));
+        }
+        assert!(!audio_path("album/song.ogg.exe"));
+    }
+
     #[test]
     fn media_targets_never_accept_network_or_data_addresses() {
         for path in [

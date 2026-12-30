@@ -1,6 +1,8 @@
 //! Decode on a dedicated thread, including after a seek. The audio callback
 //! consumes only short, already decoded sample buffers, never workspace I/O.
+mod bookmark;
 use super::{Engine, reader::Reader};
+pub(super) use bookmark::{Bookmarks, Recording};
 use rodio::{Decoder, OutputStream, Sink, Source, buffer::SamplesBuffer};
 use std::{
     sync::{
@@ -20,7 +22,7 @@ static VOLUME: AtomicU32 = AtomicU32::new(100);
 // Held only while publishing or replacing a sink, never during file/device I/O.
 static OUTPUT: Mutex<Option<(u64, Arc<Sink>)>> = Mutex::new(None);
 const DEVICE: &str = "No audio output is available.";
-const DECODE: &str = "Could not play this file.";
+const DECODE: &str = "Unsupported audio codec or damaged recording.";
 const STALE: &str = "The recording changed or is unavailable.";
 
 pub(super) fn current(owner: u64) -> bool {
@@ -45,7 +47,16 @@ pub(super) struct Position {
 pub(super) enum Update {
     Playing(Position),
     End,
+    Interrupted,
     Error(&'static str),
+}
+
+fn completion(owned: bool, result: Result<(), &'static str>) -> Update {
+    match result {
+        _ if !owned => Update::Interrupted,
+        Err(error) => Update::Error(error),
+        Ok(()) => Update::End,
+    }
 }
 
 pub(super) struct Player {
@@ -54,14 +65,16 @@ pub(super) struct Player {
     seek: mpsc::Sender<Duration>,
 }
 
-fn release(id: u64) {
+fn release(id: u64) -> bool {
     let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
     if output.as_ref().is_some_and(|(owner, _)| *owner == id)
         && let Some((_, sink)) = output.take()
     {
         sink.stop();
     }
-    let _ = OWNER.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
+    OWNER
+        .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire)
+        .is_ok()
 }
 
 pub(super) fn pause_for_video() {
@@ -79,8 +92,10 @@ impl Player {
         engine: Engine,
         session: String,
         path: String,
+        expected: Option<Recording>,
+        bookmarks: Bookmarks,
     ) -> Result<(Self, async_channel::Receiver<Update>), &'static str> {
-        super::video::pause_active();
+        let _handoff = super::video::claim_audio();
         let owner = NEXT.fetch_add(1, Ordering::Relaxed);
         {
             let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
@@ -89,6 +104,7 @@ impl Player {
                 previous.stop();
             }
         }
+        drop(_handoff);
         let runtime = tokio::runtime::Handle::current();
         let (tx, rx) = async_channel::bounded(1);
         let (seek, requests) = mpsc::channel();
@@ -103,16 +119,31 @@ impl Player {
             .spawn(move || {
                 let failed = Arc::new(AtomicBool::new(false));
                 let result = Reader::open(engine, runtime, session, path, owner, failed.clone())
-                    .and_then(|reader| stream(reader, owner, &paused, requests, &tx, &failed));
-                let update = match result {
-                    Err(error) if current(owner) => Update::Error(error),
-                    _ => Update::End,
-                };
-                release(owner);
+                    .and_then(|(reader, recording)| {
+                        if expected.as_ref().is_some_and(|key| key != &recording) {
+                            return Err(
+                                "The recording changed. Refresh the preview before playing.",
+                            );
+                        }
+                        stream(
+                            reader,
+                            owner,
+                            &paused,
+                            requests,
+                            &tx,
+                            &failed,
+                            (&bookmarks, &recording),
+                        )
+                    });
+                let update = completion(release(owner), result);
                 let _ = tx.force_send(update);
             })
             .map_err(|_| "Could not start the audio worker.")?;
         Ok((player, rx))
+    }
+
+    pub fn id(&self) -> u64 {
+        self.owner
     }
 
     pub fn paused(&self) -> bool {
@@ -146,11 +177,21 @@ fn stream(
     requests: mpsc::Receiver<Duration>,
     updates: &async_channel::Sender<Update>,
     failed: &AtomicBool,
+    bookmark: (&Bookmarks, &Recording),
 ) -> Result<(), &'static str> {
     if !current(owner) {
         return Ok(());
     }
     let mut decoder = Decoder::new(reader).map_err(|_| DECODE)?;
+    let (bookmarks, recording) = bookmark;
+    // Serialize progress with device handoff. A retired worker must never
+    // clear the successor's position, even if its stopped sink looks empty.
+    let remember = |time| {
+        let _output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+        if current(owner) {
+            bookmarks.save(recording, time);
+        }
+    };
     let channels = decoder.channels();
     let rate = decoder.sample_rate();
     if !(1..=8).contains(&channels) || !(1_000..=192_000).contains(&rate) {
@@ -184,22 +225,27 @@ fn stream(
     let mut sink = new_sink()?;
     let mut frames = 0u64;
     let mut base = 0.;
+    let resume = bookmarks.resume(recording);
+    let mut initial = (!resume.is_zero() && duration.is_none_or(|end| resume.as_secs_f32() < end))
+        .then_some(resume);
     let mut eof = false;
     let mut last = None;
     let mut next_update = Instant::now();
     let chunk_frames = rate as usize / 25;
     let count = chunk_frames * channels as usize;
     while current(owner) {
-        if let Some(position) = requests.try_iter().last() {
+        if let Some(position) = requests.try_iter().last().or(initial.take()) {
             sink.stop();
-            decoder
-                .try_seek(position)
-                .map_err(|_| "This recording cannot seek to that position.")?;
+            decoder.try_seek(position).map_err(|_| {
+                remember(Duration::ZERO);
+                "Cannot seek in this recording. Retry to play from the start."
+            })?;
             sink = new_sink()?;
             base = position.as_secs_f32();
             frames = 0;
             eof = false;
             last = None;
+            next_update = Instant::now();
         }
         if failed.load(Ordering::Acquire) {
             return Err(STALE);
@@ -209,6 +255,7 @@ fn stream(
             return if frames == 0 && base == 0. {
                 Err(DECODE)
             } else {
+                remember(Duration::ZERO);
                 Ok(())
             };
         }
@@ -216,6 +263,9 @@ fn stream(
             let played = frames.saturating_sub((buffered * chunk_frames) as u64);
             if last != Some(played) {
                 let seconds = base + played as f32 / rate as f32;
+                if let Ok(time) = Duration::try_from_secs_f32(seconds) {
+                    remember(time);
+                }
                 let _ = updates.force_send(Update::Playing(Position { seconds, duration }));
                 last = Some(played);
             }
@@ -249,4 +299,20 @@ fn stream(
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn retired_audio_worker_cannot_report_eof_or_a_late_error() {
+        assert!(matches!(completion(false, Ok(())), Update::Interrupted));
+        assert!(matches!(completion(false, Err(STALE)), Update::Interrupted));
+        assert!(matches!(completion(true, Ok(())), Update::End));
+        assert!(matches!(
+            completion(true, Err(DECODE)),
+            Update::Error(DECODE)
+        ));
+    }
 }

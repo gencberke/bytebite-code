@@ -255,6 +255,14 @@ impl Media {
             .filter(|(name, _)| name == path)
             .map(|(_, message)| *message);
         let playing = active.is_some_and(|a| !a.player.paused());
+        let action = if failed.is_some() {
+            "Retry"
+        } else if playing {
+            "Pause"
+        } else {
+            "Play"
+        };
+        let owner = active.map(|a| a.player.id());
         let key = path.to_owned();
         let generation = self.generation;
         let mut line = div()
@@ -274,14 +282,19 @@ impl Media {
                     } else {
                         IconName::Play
                     })
-                    .tooltip(if playing { "Pause" } else { "Play" })
-                    .accessibility_label(format!(
-                        "{} {label}",
-                        if playing { "Pause" } else { "Play" }
-                    ))
+                    .tooltip(action)
+                    .accessibility_label(format!("{action} {label}"))
+                    .when(failed.is_some(), |button| button.label("Retry"))
                     .on_click(cx.listener(move |view, _, window, cx| {
                         cx.stop_propagation();
-                        if generation == view.generation {
+                        if generation == view.generation
+                            && owner
+                                == view
+                                    .audio
+                                    .as_ref()
+                                    .filter(|a| a.path == key)
+                                    .map(|a| a.player.id())
+                        {
                             view.toggle_audio(&key, window, cx);
                         }
                     })),
@@ -344,7 +357,9 @@ impl Media {
                         .accessibility_label("Stop playback")
                         .on_click(cx.listener(move |view, _, _, cx| {
                             cx.stop_propagation();
-                            if generation == view.generation {
+                            if generation == view.generation
+                                && owner == view.audio.as_ref().map(|a| a.player.id())
+                            {
                                 view.audio = None;
                                 cx.notify();
                             }
@@ -353,7 +368,10 @@ impl Media {
         } else if let Some(reason) = failed {
             line = line.child(div().text_color(p.danger).child(reason));
         } else {
-            line = line.child("0:00");
+            let at = self.checked_audio.as_ref().map_or(0., |recording| {
+                self.bookmarks.resume(recording).as_secs_f32()
+            });
+            line = line.child(clock(at));
         }
         div()
             .flex()
@@ -374,7 +392,11 @@ impl Media {
         let Some(session) = self.session.clone() else {
             return;
         };
-        if let Some(active) = self.audio.as_ref().filter(|a| a.path == path) {
+        if let Some(active) = self
+            .audio
+            .as_ref()
+            .filter(|a| a.path == path && audio::current(a.player.id()))
+        {
             active.player.toggle();
             cx.notify();
             return;
@@ -383,18 +405,24 @@ impl Media {
         self.error = None;
         let key = path.to_owned();
         let generation = self.generation;
-        let (player, updates) =
-            match audio::Player::start(self.engine.clone(), session, key.clone()) {
-                Ok(started) => started,
-                Err(error) => {
-                    self.error = Some((key, error));
-                    cx.notify();
-                    return;
-                }
-            };
+        let (player, updates) = match audio::Player::start(
+            self.engine.clone(),
+            session,
+            key.clone(),
+            self.checked_audio.clone(),
+            self.bookmarks.clone(),
+        ) {
+            Ok(started) => started,
+            Err(error) => {
+                self.error = Some((key, error));
+                cx.notify();
+                return;
+            }
+        };
         self.volume.update(cx, |slider, cx| {
             slider.set_value(audio::volume() as f32, window, cx)
         });
+        let owner = player.id();
         let watch = cx.spawn_in(window, async move |this, cx| {
             loop {
                 let update = updates
@@ -407,11 +435,15 @@ impl Media {
                         if view.generation != generation {
                             return;
                         }
-                        let Some(active) = view.audio.as_mut().filter(|a| a.path == key) else {
+                        let Some(active) = view.audio.as_mut().filter(|a| a.player.id() == owner)
+                        else {
                             return;
                         };
                         match update {
                             audio::Update::Playing(position) => {
+                                if !audio::current(owner) {
+                                    return;
+                                }
                                 active.ready = true;
                                 active.position = position;
                                 if let Some(length) = position.duration
@@ -425,7 +457,7 @@ impl Media {
                                     });
                                 }
                             }
-                            audio::Update::End => view.audio = None,
+                            audio::Update::End | audio::Update::Interrupted => view.audio = None,
                             audio::Update::Error(error) => {
                                 view.audio = None;
                                 view.error = Some((key.clone(), error));

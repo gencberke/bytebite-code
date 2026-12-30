@@ -771,11 +771,21 @@ impl Inspector {
                 match result {
                     Ok(value) => {
                         install(view, value);
-                        if view.screen.page.audio
+                        let page = &view.screen.page;
+                        if page.audio
                             && let Some(s) = view.session.as_ref()
+                            && let (Some(binding), Some(revision)) = (&page.binding, &page.revision)
                         {
-                            view.media
-                                .update(cx, |media, cx| media.begin(Some(&s.id), &s.workspace, cx));
+                            view.media.update(cx, |media, cx| {
+                                media.begin_audio(
+                                    &s.id,
+                                    &s.workspace,
+                                    &page.title,
+                                    binding,
+                                    revision,
+                                    cx,
+                                )
+                            });
                         }
                     }
                     Err(error) => view.error = Some(error),
