@@ -161,11 +161,18 @@ impl DraftStore {
             .map_err(error)?;
         let Some((epoch, removed)) = engine.begin_local_drafts(previous.as_deref())? else {
             // Leave the previous pair intact until history can be read.
-            return Ok(());
+            return tx.commit().map_err(error);
         };
         for id in removed {
-            self.discard_session(LOCAL, &id)?;
+            tx.execute(
+                "DELETE FROM composer WHERE scope=?1 AND target=?2
+                 AND NOT EXISTS(SELECT 1 FROM local_unpaired_edits WHERE target=?2)",
+                params![LOCAL, session_key(&id)],
+            )
+            .map_err(error)?;
         }
+        tx.execute("DELETE FROM local_unpaired_edits", [])
+            .map_err(error)?;
         tx.execute(
             "INSERT OR REPLACE INTO local_history_epoch(id,epoch) VALUES(1,?1)",
             [epoch],

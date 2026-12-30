@@ -70,12 +70,27 @@ pub(super) fn prepare_recovery(tx: &rusqlite::Transaction<'_>) -> Result<(), Str
         "CREATE TABLE IF NOT EXISTS local_history_epoch(
             id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL
         );
-        CREATE TRIGGER IF NOT EXISTS unpaired_insert AFTER INSERT ON composer
+        CREATE TABLE IF NOT EXISTS local_unpaired_edits(
+            target TEXT PRIMARY KEY NOT NULL
+        ) WITHOUT ROWID;
+        DROP TRIGGER IF EXISTS unpaired_insert;
+        DROP TRIGGER IF EXISTS unpaired_edit;
+        CREATE TRIGGER IF NOT EXISTS local_unpaired_insert AFTER INSERT ON composer
         WHEN NEW.scope='' AND NEW.paired_edit=0
-        BEGIN DELETE FROM local_history_epoch; END;
-        CREATE TRIGGER IF NOT EXISTS unpaired_edit AFTER UPDATE OF draft,attempts ON composer
+        BEGIN
+            INSERT INTO local_unpaired_edits(target)
+            SELECT NEW.target WHERE NOT EXISTS(
+                SELECT 1 FROM local_unpaired_edits WHERE target=NEW.target
+            );
+        END;
+        CREATE TRIGGER IF NOT EXISTS local_unpaired_edit AFTER UPDATE OF draft,attempts ON composer
         WHEN NEW.scope='' AND NEW.paired_edit=OLD.paired_edit
-        BEGIN DELETE FROM local_history_epoch; END;",
+        BEGIN
+            INSERT INTO local_unpaired_edits(target)
+            SELECT NEW.target WHERE NOT EXISTS(
+                SELECT 1 FROM local_unpaired_edits WHERE target=NEW.target
+            );
+        END;",
     )
     .map_err(error)
 }

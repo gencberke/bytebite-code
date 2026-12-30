@@ -320,6 +320,7 @@ fn interrupted_local_removal_forgets_only_the_matching_draft_after_reopen() {
             if reopen != Restored {
                 // A writer predating the handshake still uses composer v1.
                 let store = DraftStore::open(&profile).unwrap();
+                store.save(LOCAL, &key, &draft("restore")).unwrap();
                 store.save(LOCAL, &key, &draft("restored")).unwrap();
             } else {
                 launch(async {
@@ -334,7 +335,8 @@ fn interrupted_local_removal_forgets_only_the_matching_draft_after_reopen() {
             fs::rename(&history, &snapshot).unwrap();
             fs::rename(&deleted, &history).unwrap();
         } else {
-            // With no edits a failed open must preserve the last valid pairing.
+            // Editing another Session after a failed open must not revoke
+            // cleanup of this one.
             if reopen == Unavailable {
                 fs::rename(&history, &deleted).unwrap();
                 fs::create_dir(&history).unwrap();
@@ -346,6 +348,10 @@ fn interrupted_local_removal_forgets_only_the_matching_draft_after_reopen() {
                 if reopen == Locked {
                     lock.execute_batch("BEGIN IMMEDIATE").unwrap();
                     assert!(store.recover_local_drafts(&engine).is_err());
+                    lock.execute_batch("ROLLBACK").unwrap();
+                    let other = session_key("unrelated");
+                    store.save(LOCAL, &other, &draft("typing")).unwrap();
+                    store.save(LOCAL, &other, &draft("typed")).unwrap();
                 } else {
                     assert!(engine.read_settings().is_err());
                     store.recover_local_drafts(&engine).unwrap();
@@ -361,6 +367,12 @@ fn interrupted_local_removal_forgets_only_the_matching_draft_after_reopen() {
         launch(async {
             let (engine, _, client, _) = open(root, &peer);
             assert!(client.confirmed_missing(&id).unwrap());
+            if reopen == Locked {
+                assert_eq!(
+                    client.store.load(LOCAL, &session_key("unrelated")).unwrap(),
+                    draft("typed")
+                );
+            }
             assert_eq!(client.store.load("other", &key).unwrap(), draft("private"));
             assert_eq!(
                 client.store.load(LOCAL, &draft_key("new")).unwrap(),
