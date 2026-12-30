@@ -487,8 +487,9 @@ Keep publication separate under the [release workflow](../workflows/release.md).
   journeys at `14520386`. After the final receipt shortcut correction,
   `b17b3294` passed both affected journeys and the journal checks.
   The owner authorized local comparison and platform checks only.
-  Cross-platform evidence for this revision, beta.1 visual comparisons,
-  resource targets, upgrade checks and owner acceptance remain open.
+  See the [whole-window comparison and platform evidence](../reference/native-rust-qualification.md)
+  for the current candidate. Full coverage, resource targets, upgrade checks
+  and owner acceptance remain open.
 - **Remaining local risk.** A branch opening interrupted before binding
   can retain its question after the source Session is deleted. Keep the
   journal intact pending a deletion policy and durable evidence. See the
