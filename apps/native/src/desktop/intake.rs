@@ -59,10 +59,17 @@ struct Target {
     session: Option<String>,
 }
 
+#[derive(PartialEq)]
+enum Destination {
+    Local(Target),
+    // The peer composer is replaced whenever its draft key changes.
+    Peer { editor: EntityId, revision: String },
+}
+
 // Keep a refused gesture refused until that drag exits, even if a dialog
 // closes or a different session becomes visible before the drop.
 pub(super) struct Drag {
-    target: Option<Target>,
+    target: Option<Destination>,
     paths: Vec<PathBuf>,
 }
 
@@ -109,18 +116,26 @@ impl Desktop {
         })
     }
 
+    fn drop_destination(&self, w: &mut Window, cx: &mut Cx) -> Option<Destination> {
+        if let Some(peer) = &self.peer {
+            if self.closing() || self.switching_peer || self.modal_blocks_input(w, cx) {
+                return None;
+            }
+            let (editor, revision) = peer.read(cx).file_destination()?;
+            return Some(Destination::Peer { editor, revision });
+        }
+        self.intake_target(self.active, w, cx)
+            .map(Destination::Local)
+    }
+
     pub(super) fn begin_file_drag(
         &mut self,
         files: &DragMoveEvent<ExternalPaths>,
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        // Peer views own their own grant-bound gesture.
-        if self.peer.is_some() {
-            return;
-        }
         if self.file_drag.is_none() {
-            let target = self.intake_target(self.active, w, cx);
+            let target = self.drop_destination(w, cx);
             self.file_drag = Some(Drag {
                 target,
                 paths: files.drag(cx).paths().iter().take(101).cloned().collect(),
@@ -138,7 +153,7 @@ impl Desktop {
             target: Some(previous),
             ..
         }) = self.file_drag.as_ref()
-            && self.intake_target(self.active, w, cx).as_ref() != Some(previous)
+            && self.drop_destination(w, cx).as_ref() != Some(previous)
         {
             self.file_drag = Some(Drag {
                 target: None,
@@ -149,7 +164,7 @@ impl Desktop {
     }
 
     pub(super) fn file_drag_over(&self, key: TabId) -> bool {
-        matches!(&self.file_drag,Some(Drag{target:Some(target),..}) if target.key==key)
+        matches!(&self.file_drag,Some(Drag{target:Some(Destination::Local(target)),..}) if target.key==key)
     }
 
     // GPUI converts FileDrop::Submit to left mouse-up without switching out
@@ -190,14 +205,23 @@ impl Desktop {
                         if let Some(target) = drag.target
                             && Bounds::new(Point::default(), w.viewport_size())
                                 .contains(&e.position)
-                            && s.intake_target(s.active, w, cx).as_ref() == Some(&target)
+                            && s.drop_destination(w, cx).as_ref() == Some(&target)
                         {
-                            s.prepare_files(
-                                target,
-                                drag.paths.into_iter().map(Source::File).collect(),
-                                w,
-                                cx,
-                            );
+                            match target {
+                                Destination::Local(target) => s.prepare_files(
+                                    target,
+                                    drag.paths.into_iter().map(Source::File).collect(),
+                                    w,
+                                    cx,
+                                ),
+                                Destination::Peer { .. } => {
+                                    if let Some(view) = &s.peer {
+                                        view.update(cx, |v, cx| {
+                                            v.drop_files(e.position, drag.paths, cx)
+                                        });
+                                    }
+                                }
+                            }
                         }
                     });
                 });

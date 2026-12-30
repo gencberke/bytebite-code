@@ -289,6 +289,9 @@ impl tip::List for PeerView {
 
 impl Render for PeerView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(c) = &self.composer {
+            c.drop_area.set(None);
+        }
         self.sync_read_receipt(window.is_visible(), cx);
         let p = self.palette;
         let mut main = div()

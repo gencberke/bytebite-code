@@ -34,6 +34,33 @@ fn load(
 }
 
 impl PeerView {
+    /// The window owns the platform drag. A peer can receive it only
+    /// while its exact accepting editor and host revision remain mounted.
+    pub fn file_destination(&self) -> Option<(EntityId, String)> {
+        let c = self.composer.as_ref()?;
+        let revision = &self.session.as_ref()?.revision;
+        c.drop_area.get()?;
+        self.intake_allowed(&c.key, revision)
+            .then(|| (c.input.entity_id(), revision.clone()))
+    }
+
+    pub fn drop_files(&mut self, at: Point<Pixels>, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        let Some(c) = &self.composer else { return };
+        if !c.drop_area.get().is_some_and(|bounds| bounds.contains(&at)) {
+            return;
+        }
+        let Some((_, revision)) = self.file_destination() else {
+            return;
+        };
+        let key = c.key.clone();
+        self.prepare_attachments(
+            key,
+            revision,
+            async move { Ok(paths.into_iter().map(Local::Path).collect()) },
+            cx,
+        );
+    }
+
     fn intake_allowed(&self, key: &DraftKey, revision: &str) -> bool {
         self.can_act()
             && self.peer.manage()
@@ -174,11 +201,19 @@ impl PeerView {
                 });
                 true
             });
-            let (target, rev) = (key.clone(), revision.clone());
-            panel = panel.on_drop(cx.listener(move |this, paths: &ExternalPaths, _, cx| {
-                let batch = paths.paths().iter().cloned().map(Local::Path).collect();
-                this.prepare_attachments(target.clone(), rev.clone(), async move { Ok(batch) }, cx);
-            }));
+            let area = c.drop_area.clone();
+            panel = panel.relative().child(
+                canvas(
+                    |_, _, _| (),
+                    move |bounds, _, w, _| {
+                        area.set(Some(bounds.intersect(&w.content_mask().bounds)));
+                    },
+                )
+                .absolute()
+                .top_0()
+                .left_0()
+                .size_full(),
+            );
         }
         panel = panel.child(input);
         if locked {

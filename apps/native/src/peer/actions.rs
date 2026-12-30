@@ -6,6 +6,7 @@ use bytebite_code_contracts::ApprovalRequest;
 pub(super) struct Composer {
     pub(super) key: DraftKey,
     pub(super) input: Entity<TextareaState>,
+    pub(super) drop_area: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     pub(super) attachments: Vec<attachments::Attachment>,
     pub(super) picking: Option<Task<()>>,
     _listener: Subscription,
@@ -95,6 +96,7 @@ impl PeerView {
             cx.notify();
         });
         self.composer = Some(Composer {
+            drop_area: Default::default(),
             key,
             input,
             attachments,
