@@ -2,6 +2,8 @@
 //! Removing a vanished Session is a separate reconciliation path.
 use super::*;
 
+const CLOSE_BUSY: &str = "The engine is busy or disconnected. Try closing again.";
+
 #[derive(PartialEq, Eq)]
 pub(super) struct Close {
     origin: TabId,
@@ -77,6 +79,9 @@ impl Desktop {
             let displaced = nav.deferred_selection || nav.pending.is_some();
             nav.deferred_selection = false;
             nav.pending = Some((token, Pending::Close { close, displaced }));
+        } else {
+            // Distinguish a refused close from a message that failed to send.
+            self.notice = Some(CLOSE_BUSY.into());
         }
     }
 
@@ -109,6 +114,9 @@ impl Desktop {
         }
         if !self.prepare_readers(&next_layout, w, cx) {
             return false;
+        }
+        if self.notice.as_deref() == Some(CLOSE_BUSY) {
+            self.notice = None;
         }
         self.remove_tabs(&close.keys);
         self.activate_place(next, Activation::Accepted, w, cx);

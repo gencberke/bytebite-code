@@ -1187,7 +1187,7 @@ export function windowCommandSteps(platform) {
     { op: 'release_dispatch' },
     wait({ ordinary_full: false, close_focused: true }),
     press('space'),
-    wait({ tabs: 1, session: true, turns: 1, editor: true }),
+    wait({ tabs: 1, session: true, turns: 1, editor: true, notice: null }),
     // Splitting the single Session opens the saved draft in the other
     // pane. A late Close pane must yield to a newer tab selection.
     { op: 'action', action: 'split' },
