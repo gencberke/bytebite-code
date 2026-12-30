@@ -327,6 +327,9 @@ impl Inspector {
                 Some(json!({
                     "parent":target.parent, "session":target.session,
                     "task":target.task, "item":target.item,
+                    "followup":page.rows.iter().any(|row| row.text == "Follow up B")
+                        && page.rows.iter().any(|row| row.text == "Check B finished.")
+                        && !page.rows.iter().any(|row| row.text.contains("Hold archive child A")),
                     "report":page.rows.windows(2).any(|rows|
                         rows[0].text == "Brief" && rows[1].text == "Hold archive child B")
                         && !page.rows.iter().any(|row| row.text.contains("Hold archive child A"))
@@ -334,6 +337,18 @@ impl Inspector {
             }
             _ => None,
         };
+        // Inspect actual actionable links without deduplication or a second history read.
+        let child_links = (kind == "session" && !self.loading && self.error.is_none()).then(|| {
+            page.rows
+                .iter()
+                .filter_map(|row| match &row.action {
+                    Some(Action::Open(Location::Detail(session::Detail::Child(target, _)))) => {
+                        Some((&target.session, &target.task, &target.item))
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        });
         let tree_name = if matches!(self.screen.location, Location::Root(Tab::Files)) {
             page.rows
                 .get(page.tree_focus.unwrap_or(0))
@@ -341,7 +356,7 @@ impl Inspector {
         } else {
             None
         };
-        json!({"kind":kind,"child":child,"loaded":!self.loading && self.error.is_none(),
+        json!({"kind":kind,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
             "checked":page.checked,
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
@@ -581,10 +596,38 @@ impl Inspector {
         if !self.visible || self.side_selected() {
             return;
         }
+        if matches!(self.screen.location, Location::Root(Tab::Session)) {
+            // A progress fragment cannot change an existing link or its state.
+            if let Some(parent) = &self.session
+                && events.iter().any(|event| {
+                    let ItemChanged { session_id, item } = &event.update else {
+                        return false;
+                    };
+                    session_id == &parent.id
+                        && item.subagent.is_some()
+                        && (item.completed
+                            || !self.screen.page.rows.iter().any(|row| match &row.action {
+                                Some(Action::Open(Location::Detail(session::Detail::Child(
+                                    child,
+                                    _,
+                                )))) => child.item == item.id,
+                                Some(Action::Open(Location::Detail(session::Detail::Agent {
+                                    item: agent,
+                                    ..
+                                }))) => agent == &item.id,
+                                _ => false,
+                            }))
+                })
+            {
+                self.refresh_visible(window, cx);
+            }
+            return;
+        }
         let Location::Detail(session::Detail::Child(target, _)) = &self.screen.location else {
             return;
         };
         let mut refresh = false;
+        let mut next: Option<session::Child> = None;
         for event in events {
             match &event.update {
                 SessionArchived { session_id } | SessionRemoved { session_id }
@@ -596,10 +639,22 @@ impl Inspector {
                     cx.notify();
                     return;
                 }
+                ItemChanged { session_id, item } if session_id == &target.parent => {
+                    if item.id == target.item && item.completed {
+                        refresh = true;
+                    } else if item.position > next.as_ref().unwrap_or(target).position
+                        && let Some(candidate) =
+                            session::Child::from_item(&target.epoch, session_id, item)
+                        && candidate.session == target.session
+                    {
+                        next = Some(candidate);
+                    }
+                }
                 ItemChanged { session_id, item }
-                    if session_id == &target.parent && item.id == target.item && item.completed =>
+                    if session_id == &target.session
+                        && item.kind == bytebite_code_contracts::ItemKind::UserMessage =>
                 {
-                    refresh = true
+                    refresh = true;
                 }
                 TurnChanged { session_id, turn }
                     if session_id == &target.session && !turn.status.is_active() =>
@@ -609,7 +664,14 @@ impl Inspector {
                 _ => {}
             }
         }
-        if refresh {
+        if let Some(next) = next {
+            // Retire the old read and its paging cursor before installing the new report.
+            self.screen.location = Location::Detail(session::Detail::Child(
+                next,
+                bytebite_code_contracts::HistoryWindow::Latest,
+            ));
+            self.reload(window, cx);
+        } else if refresh {
             self.refresh_visible(window, cx);
         }
     }
@@ -746,9 +808,7 @@ impl Inspector {
                         }
                         Ok(page)
                     }
-                    Location::Root(Tab::Session) => {
-                        worker(move || session::load(&engine, &id)).await
-                    }
+                    Location::Root(Tab::Session) => session::load(engine, id).await,
                     Location::Detail(target) => {
                         worker(move || session::detail(&engine, &id, target)).await
                     }

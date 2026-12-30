@@ -1,3 +1,4 @@
+pub(super) mod agents;
 mod child;
 mod tasks;
 use super::{Action, LocalWorkspace, Location, Page, Row, Style};
@@ -15,6 +16,7 @@ pub(super) struct Child {
     pub item: String,
     pub task: String,
     pub session: String,
+    pub position: u32,
 }
 
 pub(super) struct ChildHistory {
@@ -36,57 +38,80 @@ fn detail_link(label: String, style: Style, note: String, target: Detail) -> Row
         .action(Action::Open(Location::Detail(target)))
 }
 
-pub(super) fn load(engine: &LocalWorkspace, id: &str) -> Result<Page, String> {
-    let control = engine.read_session_control(id).map_err(|e| e.message)?;
-    let summary = control.summary;
-    let mut page = Page::new(summary.title);
-    page.subtitle = format!("{:?}", summary.latest_turn_status);
-    let rows = &mut page.rows;
-    let agents = engine
-        .read_session_subagent_list(id, HistoryWindow::Latest)
-        .map_err(|e| e.message)?;
-    if agents.session_id != id || agents.epoch != control.epoch || summary.id != id {
-        return Err("The session changed. Refresh to try again.".into());
+impl Child {
+    pub(super) fn from_item(
+        epoch: &str,
+        parent: &str,
+        item: &bytebite_code_contracts::HistoryItem,
+    ) -> Option<Self> {
+        let child = item.subagent.as_ref()?;
+        let session = child.child_session_id.as_deref()?;
+        let task = child.task_id.as_deref()?;
+        if child.origin != Some(SubagentOrigin::Delegated)
+            || item.session_id != parent
+            || session == parent
+            || session.is_empty()
+            || task.is_empty()
+        {
+            return None;
+        }
+        Some(Self {
+            epoch: epoch.into(),
+            parent: parent.into(),
+            item: item.id.clone(),
+            session: session.into(),
+            task: task.into(),
+            position: item.position,
+        })
     }
-    rows.push(Row::new("Subagents", Style::Heading));
-    if agents.entries.is_empty() {
-        rows.push(Row::new("No subagents", Style::Muted))
-    }
-    for item in &agents.entries {
-        let Some(child) = &item.subagent else {
-            continue;
-        };
+}
+
+pub(super) async fn load(engine: LocalWorkspace, id: String) -> Result<Page, String> {
+    let mut links = Vec::new();
+    let agents = agents::read(engine.clone(), id.clone(), true, |epoch, item| {
+        let Some(child) = &item.subagent else { return };
         let target = if child.origin == Some(SubagentOrigin::Delegated) {
-            let (Some(session), Some(task)) = (&child.child_session_id, &child.task_id) else {
-                rows.push(Row::new(&child.title, Style::Agent).note("Unavailable"));
-                continue;
+            let Some(target) = Child::from_item(epoch, &id, item) else {
+                links.push(Row::new(&child.title, Style::Agent).note("Unavailable"));
+                return;
             };
-            Detail::Child(
-                Child {
-                    epoch: agents.epoch.clone(),
-                    parent: id.to_owned(),
-                    item: item.id.clone(),
-                    task: task.clone(),
-                    session: session.clone(),
-                },
-                HistoryWindow::Latest,
-            )
+            Detail::Child(target, HistoryWindow::Latest)
         } else {
             Detail::Agent {
-                epoch: agents.epoch.clone(),
+                epoch: epoch.into(),
                 item: item.id.clone(),
             }
         };
-        rows.push(detail_link(
+        links.push(detail_link(
             child.title.clone(),
             Style::Agent,
             format!("{:?}", child.state),
             target,
         ));
+    })
+    .await?;
+    super::worker(move || load_session(&engine, &id, agents, links)).await
+}
+
+fn load_session(
+    engine: &LocalWorkspace,
+    id: &str,
+    agents: agents::AgentSummary,
+    links: Vec<Row>,
+) -> Result<Page, String> {
+    let control = engine.read_session_control(id).map_err(|e| e.message)?;
+    let summary = control.summary;
+    if agents.epoch != control.epoch || summary.id != id {
+        return Err("The session changed. Refresh to try again.".into());
     }
-    if agents.has_older {
-        rows.push(Row::new("Only recent subagents are shown.", Style::Muted))
+    let mut page = Page::new(summary.title);
+    page.subtitle = format!("{:?}", summary.latest_turn_status);
+    let rows = &mut page.rows;
+    rows.push(Row::new("Subagents", Style::Heading));
+    if links.is_empty() {
+        rows.push(Row::new("No subagents", Style::Muted))
     }
+    rows.extend(links.into_iter().rev());
     rows.push(Row::new("Workspace", Style::Heading));
     rows.push(Row::new(summary.workspace, Style::Normal).action(Action::Copy));
     if let Some(checkout) = control.checkout {
@@ -191,10 +216,10 @@ pub(super) fn load(engine: &LocalWorkspace, id: &str) -> Result<Page, String> {
         .tasks;
     let tasks = tasks.into_iter().filter(|t| {
         t.kind != BackgroundTaskKind::Agent
-            && !agents
-                .entries
-                .iter()
-                .any(|entry| t.item_id.as_ref() == Some(&entry.id))
+            && !t
+                .item_id
+                .as_ref()
+                .is_some_and(|id| agents.items.contains(id))
     });
     add_tasks(&mut page, tasks);
     Ok(page)

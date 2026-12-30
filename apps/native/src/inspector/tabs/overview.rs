@@ -1,5 +1,5 @@
+use super::super::session::agents::{self, AgentSummary};
 use super::*;
-use bytebite_code_contracts::{HistoryWindow, SubagentOrigin};
 
 #[derive(Default)]
 pub(super) struct Overview {
@@ -8,78 +8,12 @@ pub(super) struct Overview {
     pub deletions: u64,
 }
 
-/// The task and subagent sections share a single bounded read. One provider
-/// task can be the carrier of a child and must not be offered as a second job.
-#[derive(Default)]
-pub struct AgentSummary {
-    pub label: String,
-    pub active: bool,
-    pub items: std::collections::HashSet<String>,
-}
-
-async fn agents(engine: LocalWorkspace, id: String, all: bool) -> Result<AgentSummary, String> {
-    // Own pagination in the panel task. Closing it can leave at most the
-    // current page on the blocking pool, never a scan of the remaining pages.
-    let page = |window| {
-        let engine = engine.clone();
-        let id = id.clone();
-        worker(move || {
-            engine
-                .read_session_subagent_list(&id, window)
-                .map_err(|e| e.message)
-        })
-    };
-    let mut items = page(HistoryWindow::Latest).await?;
-    let mut seen = std::collections::HashSet::new();
-    let mut summary = AgentSummary::default();
-    let (mut active, mut done) = (0, 0);
-    loop {
-        for item in items.entries.into_iter().rev() {
-            let Some(child) = item.subagent else { continue };
-            if all {
-                summary.items.insert(item.id);
-            }
-            if child.origin == Some(SubagentOrigin::Delegated)
-                && let Some(session) = child.child_session_id
-                && !seen.insert(session)
-            {
-                continue;
-            }
-            if child.state.is_terminal() {
-                done += 1
-            } else {
-                active += 1
-            }
-        }
-        // The engine bounds the priority list to 500 children. An older page
-        // can still contain a running child that blocks a CLI handoff.
-        if !all || !items.has_older {
-            break;
-        }
-        let cursor = items.before_cursor.ok_or("Subagents unavailable")?;
-        items = page(HistoryWindow::Before { cursor }).await?;
-    }
-    let counts = match (active, done) {
-        (0, 0) => return Ok(summary),
-        (0, done) => format!("{done} done"),
-        (active, 0) => format!("{active} active"),
-        _ => format!("{active} active · {done} done"),
-    };
-    summary.label = if items.has_older {
-        format!("Recent: {counts}")
-    } else {
-        counts
-    };
-    summary.active = active > 0;
-    Ok(summary)
-}
-
 impl Inspector {
     pub async fn agent_summary(
         engine: LocalWorkspace,
         session: String,
     ) -> Result<AgentSummary, String> {
-        agents(engine, session, true).await
+        agents::read(engine, session, true, |_, _| {}).await
     }
 
     pub async fn workspace_summary(
@@ -148,7 +82,9 @@ impl Inspector {
                 );
                 let files = files::root(engine.clone(), id.clone(), Default::default());
                 let (counts, files, children) = tokio::join!(counts, files, async move {
-                    agents(engine, id, false).await.map(|summary| summary.label)
+                    agents::read(engine, id, false, |_, _| {})
+                        .await
+                        .map(|summary| summary.label)
                 });
                 Ok((counts, files, children))
             },

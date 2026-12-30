@@ -316,6 +316,12 @@ try {
   const eventsFile = path('evidence/events.jsonl')
   if (delegateWait && (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 3))) {
     await writeFile(join(control, 'children-started'), '', { flag: 'wx' })
+    if (await observed(eventsFile, '"name":"release-b"')) {
+      await writeFile(join(control, 'release-b'), '', { flag: 'wx' })
+      if (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 5)) {
+        await writeFile(join(control, 'follow-b-started'), '', { flag: 'wx' })
+      }
+    }
   }
   if (journey.forkProbe && (await observed(eventsFile, '"name":"refuse-fork"'))) {
     // Only after the source completed. Refuse the real thread/fork, then
@@ -622,20 +628,53 @@ try {
     const during = parseLines(wire.subarray(0, end))
     if (delegateWait) {
       // Quit can interrupt the children. Both must still be running after returning to the parent.
-      const starts = during.filter((e) => e.direction === 'out' && e.message.method === 'turn/start')
-      assert.equal(starts.length, 3)
-      const parent = starts[0].message.params.threadId
-      for (const { direction, message } of during) {
+      const release = events.find((e) => e.name === 'release-b').state
+      const boundary = release.wire_bytes_before_followup
+      assert.ok(Number.isSafeInteger(boundary) && boundary > 0 && boundary < end)
+      const initial = parseLines(wire.subarray(0, boundary))
+      const starts = (entries) =>
+        entries.filter((e) => e.direction === 'out' && e.message.method === 'turn/start').map((e) => e.message.params)
+      const first = starts(initial)
+      assert.equal(first.length, 3)
+      const parent = first[0].threadId
+      const b = first.find((p) => p.input[0].text === 'Hold archive child B').threadId
+      assert.equal(new Set(first.map((p) => p.threadId)).size, 3)
+      for (const { direction, message } of initial) {
         if (direction !== 'out') continue
-        assert.notEqual(message.method, 'turn/interrupt')
+        assert.notEqual(message.method, 'thread/resume')
         if (message.method === 'thread/unsubscribe') assert.equal(message.params.threadId, parent)
       }
-      const ends = during.filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+      const ends = (entries) =>
+        entries
+          .filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+          .map((e) => e.message.params)
       assert.deepEqual(
-        ends.map((e) => e.message.params.threadId),
+        ends(initial).map((p) => p.threadId),
         [parent]
       )
-      const calls = (await lines('control/peer.jsonl')).filter((e) => e.stage === 'delegate-call')
+      assert.deepEqual(
+        ends(during).map((p) => [p.threadId, p.turn.status]),
+        [
+          [parent, 'completed'],
+          [b, 'completed'],
+          [parent, 'completed']
+        ]
+      )
+      assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === 'turn/interrupt'))
+      const all = starts(during)
+      assert.equal(all.length, 5)
+      const sequence = during.filter((e) => e.message.method === 'turn/completed' || e.message.method === 'turn/start')
+      const tail = sequence.slice(4).map(({ message }) => [message.method, message.params.threadId])
+      assert.deepEqual(tail.slice(0, 2), [
+        ['turn/completed', b],
+        ['turn/start', parent]
+      ])
+      assert.deepEqual(
+        all.slice(3).map((p) => p.threadId),
+        [parent, b]
+      )
+      const journal = await lines('control/peer.jsonl')
+      const calls = journal.filter((e) => e.stage === 'delegate-call')
       assert.equal(calls.length, 2)
       const children = calls
         .map(({ value }) => {
@@ -649,8 +688,8 @@ try {
       assert.notEqual(children[0][0], children[1][0])
       assert.notEqual(children[0][1], children[1][1])
       const frames = events.filter((e) => e.capture).map((e) => e.state)
-      assert.equal(frames.length, 8)
-      const [dialog, waiting, cancelled, list, report, back, opened, returned] = frames
+      assert.equal(frames.length, 11)
+      const [dialog, waiting, cancelled, list, report, back, opened, returned, followed, refreshed, reopened] = frames
       assert.ok(dialog.session_id && dialog.turn_id && dialog.session_editing && dialog.archive_wait === null)
       assert.equal(waiting.archive_wait.state.kind, 'waiting')
       assert.equal(waiting.archive_wait.turnId, dialog.turn_id)
@@ -682,6 +721,49 @@ try {
         assert.equal(frame.active_window, !values.background)
         assert.ok(!frame.archive_tab && !frame.archive_undo && frame.history)
       }
+      assert.deepEqual(release.child_detail, report.child_detail)
+      assert.ok(all[3].input.some((part) => part.text?.includes('Delegated task ' + second.task_id + ' (')))
+      const messages = journal.filter((e) => e.stage === 'follow-b-call')
+      assert.equal(messages.length, 1)
+      const { thread, reply } = messages[0].value
+      assert.equal(thread, parent)
+      assert.equal(reply.status, 200)
+      const next = reply.body.result.structuredContent
+      assert.equal(next.session_id, second.session_id)
+      assert.ok(
+        next.delivery === 'started' && next.replayed === false && next.message_id && next.task_id && next.turn_id
+      )
+      assert.ok(!children.some(([, task]) => task === next.task_id))
+      assert.notEqual(next.turn_id, second.turn_id)
+      const a = calls[0].value.reply.body.result.structuredContent
+      const sibling = list.child_links.find(([session]) => session === a.session_id)
+      assert.ok(sibling && sibling[1] === a.task_id && sibling[2])
+      assert.deepEqual(
+        list.child_links.toSorted(),
+        [sibling, [second.session_id, second.task_id, report.child_detail.item]].sort()
+      )
+      const detail = followed.child_detail
+      assert.ok(followed.child_followup && detail.item && detail.item !== report.child_detail.item)
+      assert.equal(detail.parent, dialog.session_id)
+      assert.equal(detail.session, next.session_id)
+      assert.equal(detail.task, next.task_id)
+      for (const frame of [followed, refreshed]) {
+        assert.equal(frame.session_id, dialog.session_id)
+        // Desktop Back restores the parent in a new tab instance.
+        assert.equal(frame.active, returned.active)
+        assert.notEqual(frame.turn_id, dialog.turn_id)
+        assert.deepEqual(
+          frame.delegate_ids.toSorted(),
+          [
+            [a.session_id, a.task_id],
+            [next.session_id, next.task_id]
+          ].sort()
+        )
+      }
+      assert.equal(refreshed.child_detail, null)
+      assert.deepEqual(refreshed.child_links.toSorted(), [sibling, [next.session_id, next.task_id, detail.item]].sort())
+      assert.equal(reopened.session_id, next.session_id)
+      assert.equal(reopened.turn_id, next.turn_id)
     } else {
       for (const method of ['thread/backgroundTerminals/clean', 'thread/unsubscribe']) {
         assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === method), method)

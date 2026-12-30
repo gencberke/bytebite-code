@@ -1960,10 +1960,16 @@ impl Plan {
             if let Some(offset) = retry_offset {
                 state["wire_bytes_before_retry"] = json!(offset);
             }
-            if matches!(step, Step::Mark { name } if name == "tasks-observed") {
+            if let Step::Mark { name } = step
+                && matches!(name.as_str(), "tasks-observed" | "release-b")
+            {
                 let root = self.directory.parent().context("missing driver root")?;
-                state["wire_bytes_before_quit"] =
-                    json!(fs::metadata(root.join("trace/codex.jsonl"))?.len());
+                let field = if name == "release-b" {
+                    "wire_bytes_before_followup"
+                } else {
+                    "wire_bytes_before_quit"
+                };
+                state[field] = json!(fs::metadata(root.join("trace/codex.jsonl"))?.len());
             }
             if matches!(step, Step::Mark { name } if name == "before-send") {
                 let root = self.directory.parent().context("missing driver root")?;
@@ -2428,6 +2434,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("panel_loaded".into(), panel["loaded"].clone()),
             ("child_detail".into(), panel["child"].clone()),
             ("child_report".into(), panel["child"]["report"].clone()),
+            ("child_followup".into(), panel["child"]["followup"].clone()),
+            ("child_links".into(), panel["child_links"].clone()),
             ("tree_name".into(), panel["tree_name"].clone()),
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
@@ -3060,10 +3068,12 @@ impl Control {
                 let history = tab.history.as_ref()?;
                 let mut matching = history.items.get(&turn.id)?.iter().filter(|item| {
                     item.session_id == turn.session_id
-                        && item
-                            .subagent
-                            .as_ref()
-                            .is_some_and(|s| s.brief.as_deref() == Some("Hold archive child B"))
+                        && item.subagent.as_ref().is_some_and(|s| {
+                            matches!(
+                                s.brief.as_deref(),
+                                Some("Hold archive child B" | "Follow up B")
+                            )
+                        })
                 });
                 let item = matching.next()?;
                 if matching.next().is_some() {

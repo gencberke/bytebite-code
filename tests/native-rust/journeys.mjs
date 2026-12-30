@@ -1345,6 +1345,22 @@ export const journeys = {
       wait({ ...heldChildren, selecting: false, archive_wait: null, draft_bytes: parentNote.length }),
       { op: 'check_draft', text: parentNote },
       capture,
+      wait(childReport),
+      { op: 'mark', name: 'release-b' },
+      { op: 'await_signal', name: 'follow-b-started' },
+      // Wait for the original, still-open panel to move to the new task without reselecting B.
+      wait({ ...childList, turns: 2, panel_kind: 'detail', child_followup: true }),
+      { op: 'check_draft', text: parentNote },
+      capture,
+      childButton('back'),
+      wait({ ...childList, turns: 2 }),
+      { op: 'check_draft', text: parentNote },
+      capture,
+      childButton('select'),
+      wait({ ...childList, turns: 2, panel_kind: 'detail', child_followup: true }),
+      childButton('open'),
+      wait({ history: true, status: 'working', turns: 2, selecting: false, can_go_back: true, draft_bytes: 0 }),
+      capture,
       { op: 'mark', name: 'tasks-observed' }
     ]
   },
@@ -4178,16 +4194,16 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const ids = starts.map((p) => p.threadId)
   if (name === 'delegate-wait') {
     assert.equal(params('thread/start').length, 3)
-    assert.ok(ids.every(Boolean) && new Set(ids).size === 3)
+    assert.equal(starts.length, 5)
+    assert.ok(ids.every(Boolean) && new Set(ids.slice(0, 3)).size === 3)
     assert.equal(starts[0].input[0].text, delegatePrompt)
-    assert.deepEqual(
-      starts
-        .slice(1)
-        .map((p) => p.input[0].text)
-        .sort(),
-      ['Hold archive child A', 'Hold archive child B']
-    )
-    for (const method of ['thread/resume', 'thread/fork', 'thread/inject_items', 'turn/steer']) {
+    const initial = starts.slice(1, 3)
+    assert.deepEqual(initial.map((p) => p.input[0].text).sort(), ['Hold archive child A', 'Hold archive child B'])
+    const b = initial.find((p) => p.input[0].text === 'Hold archive child B').threadId
+    assert.deepEqual(ids.slice(3), [ids[0], b])
+    assert.equal(starts[4].input[0].text, 'Follow up B')
+    for (const resume of params('thread/resume')) assert.ok([ids[0], b].includes(resume.threadId))
+    for (const method of ['thread/fork', 'thread/inject_items', 'turn/steer']) {
       assert.equal(params(method).length, 0, method)
     }
     return starts.length

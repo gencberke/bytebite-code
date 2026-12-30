@@ -592,6 +592,7 @@ struct ScriptedThread {
     resumed: bool,
     turn: String,
     prompt_count: u32,
+    holding_check_b: bool,
     thread_sandbox: Value,
     effective_settings: Value,
     workspace: PathBuf,
@@ -1197,11 +1198,43 @@ async fn serve() {
                                 for name in ["A","B"] {
                                     let args = json!({"brief":format!("Hold archive child {name}"),"title":format!("Check {name}")});
                                     let reply = agent_endpoint::call(&server, "delegate", args);
+                                    if name == "B" {
+                                        let b = &reply["body"]["result"]["structuredContent"];
+                                        let target = json!({"parent":thread,"session":b["session_id"],"task":b["task_id"]});
+                                        std::fs::write(dir.join("check-b.json"), target.to_string()).unwrap();
+                                    }
                                     journal(&dir,"delegate-call",json!({"thread":thread,"reply":reply}));
                                 }
                                 notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                                 thread_state.active=false;
                                 journal(&dir,"terminal",json!("completed"));
+                            } else if p["input"][0]["text"] == "Hold archive child B" {
+                                thread_state.holding_check_b = true;
+                            } else if dir.join("release-b").is_file() {
+                                // A delivery can resume on another host. Only the original parent
+                                // may answer B's outcome, once, via its own live agent endpoint.
+                                let target: Value = serde_json::from_slice(&std::fs::read(dir.join("check-b.json")).unwrap()).unwrap();
+                                let expected = format!("Delegated task {} (", target["task"].as_str().unwrap());
+                                if target["parent"] == thread
+                                    && p["input"].as_array().is_some_and(|parts| parts.iter().any(|part|
+                                        part["text"].as_str().is_some_and(|text| text.contains(&expected))))
+                                    && std::fs::File::create_new(dir.join("follow-b-claimed")).is_ok()
+                                {
+                                    let server = agent_servers.iter().rev().find(|(owner, _)| owner == thread)
+                                        .map(|(_, server)| server.clone()).unwrap();
+                                    let args = json!({"session_id":target["session"],"message":"Follow up B","mode":"auto"});
+                                    let dir = dir.clone();
+                                    let (parent, delivery) = (thread.to_owned(), turn.to_owned());
+                                    // Leave the shared input loop free for the child's turn/start.
+                                    tokio::spawn(async move {
+                                        let reply = tokio::task::spawn_blocking(move || agent_endpoint::call(&server, "send_message", args)).await.unwrap();
+                                        journal(&dir,"follow-b-call",json!({"thread":parent,"reply":reply}));
+                                        assert_eq!(reply["body"]["result"]["structuredContent"]["delivery"], "started");
+                                        notify("item/completed", json!({"threadId":parent,"turnId":delivery,"item":{"id":"follow-b","type":"agentMessage","text":"Sent the follow-up."}})).await;
+                                        notify("turn/completed", json!({"threadId":parent,"turn":{"id":delivery,"status":"completed","error":null,"items":[]}})).await;
+                                    });
+                                    thread_state.active = false;
+                                }
                             }
                             continue;
                         }
@@ -1632,9 +1665,16 @@ async fn serve() {
                     if scenario == "delegate" { continue; }
                     if scenario == "delegate-wait" {
                         if thread_state.interrupted {
+                            thread_state.holding_check_b = false;
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;
                             thread_state.active = false;
                             journal(&dir,"terminal",json!("interrupted"));
+                        } else if thread_state.holding_check_b && dir.join("release-b").is_file() {
+                            thread_state.holding_check_b = false;
+                            notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"check-b","type":"agentMessage","text":"Check B finished."}})).await;
+                            notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
+                            thread_state.active = false;
+                            journal(&dir,"terminal",json!("completed"));
                         }
                         continue;
                     }
