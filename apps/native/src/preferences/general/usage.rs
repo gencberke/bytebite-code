@@ -1,8 +1,10 @@
 //! Settings uses the same provider and account grouping as the Usage button.
 //! The more expensive local history scan starts only on Cost or Tokens.
+mod summary;
 use super::*;
 use crate::usage::limits::{self, UsageView};
-use bytebite_code_contracts::{UsageHistory, UsageHistoryQuery, UsagePeriod, UsageSourceState};
+use bytebite_code_contracts::{ProviderDriver, UsageHistory, UsageHistoryQuery, UsagePeriod};
+use summary::{history_summary, priced_amount, session_count};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Metric {
@@ -17,7 +19,7 @@ pub(super) struct Usage {
     pub(super) limits: Option<UsageView>,
     metric: Metric,
     period: Option<UsagePeriod>,
-    history: Option<UsageHistory>,
+    reports: Vec<UsageHistory>,
     reading: bool,
     failed: bool,
     by_time: bool,
@@ -27,10 +29,45 @@ impl Usage {
     fn period(&self) -> UsagePeriod {
         self.period.unwrap_or(UsagePeriod::Past30Days)
     }
+    fn current(&self) -> Option<&UsageHistory> {
+        self.reports.iter().find(|h| h.period == self.period())
+    }
+
+    fn start_read(&mut self) -> Option<UsagePeriod> {
+        if self.reading || self.metric == Metric::Limits {
+            return None;
+        }
+        self.reading = true;
+        self.failed = false;
+        Some(self.period())
+    }
+
+    // While a scan runs, period changes only update the visible selection.
+    // Request at most the last one, and never read behind the Limits page.
+    fn finish_read(&mut self, period: UsagePeriod, report: Option<UsageHistory>) -> bool {
+        self.reading = false;
+        if self.metric == Metric::Limits {
+            return false;
+        }
+        // At most one successful result for each of the four periods.
+        // Keep the last figures and their timestamp on a failed refresh.
+        let current = self.period() == period;
+        if let Some(result) = report.filter(|h| h.period == period) {
+            self.reports.retain(|h| h.period != period);
+            self.reports.push(result);
+        } else if current {
+            self.failed = true;
+        }
+        !current
+    }
+
     pub(super) fn leave(&mut self) {
         let limits = self.limits.take();
         *self = Self {
             limits,
+            // spawn_blocking keeps running after the page goes away.
+            // Its completion still owns the only available scan slot.
+            reading: self.reading,
             ..Default::default()
         };
     }
@@ -96,14 +133,12 @@ impl Preferences {
     }
 
     fn read_usage(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.general_state.usage;
-        if state.reading || state.metric == Metric::Limits {
+        if !self.visible || self.onboarding || self.page != Page::Usage {
             return;
         }
-        let period = state.period();
-        state.reading = true;
-        state.failed = false;
-        let generation = self.general_state.generation;
+        let Some(period) = self.general_state.usage.start_read() else {
+            return;
+        };
         let engine = self.general_state.engine.clone();
         let job = tokio::task::spawn_blocking(move || {
             engine.read_usage_history(UsageHistoryQuery { period })
@@ -111,20 +146,13 @@ impl Preferences {
         cx.spawn(async move |this, cx| {
             let result = job.await;
             let _ = this.update(cx, |this, cx| {
-                if this.general_state.generation != generation {
-                    return;
-                }
                 let state = &mut this.general_state.usage;
-                state.reading = false;
-                if state.period() != period {
+                if state.finish_read(period, result.ok().and_then(Result::ok)) {
                     this.read_usage(cx);
-                } else {
-                    match result {
-                        Ok(Ok(history)) => state.history = Some(history),
-                        _ => state.failed = true,
-                    }
                 }
-                cx.notify();
+                if this.visible && !this.onboarding && this.page == Page::Usage {
+                    cx.notify();
+                }
             });
         })
         .detach();
@@ -204,12 +232,7 @@ impl Preferences {
                 |this, v, cx| {
                     let state = &mut this.general_state.usage;
                     state.metric = v;
-                    if v != Metric::Limits
-                        && state
-                            .history
-                            .as_ref()
-                            .is_none_or(|h| h.period != state.period())
-                    {
+                    if v != Metric::Limits && state.current().is_none() && !state.failed {
                         this.read_usage(cx);
                     }
                     cx.notify();
@@ -272,16 +295,19 @@ impl Preferences {
         if limits {
             return page.child(self.limits_panel(state.limits.as_ref()));
         }
-        let current = state
-            .history
-            .as_ref()
-            .filter(|h| h.period == state.period());
-        if state.failed {
-            page = page.child(self.error(if current.is_some() {
-                "Usage history could not be read again. Figures are from the last read."
-            } else {
-                "Usage history could not be read."
-            }));
+        let current = state.current();
+        if state.failed && !state.reading {
+            page = page.child(
+                actions()
+                    .child(self.error(if current.is_some() {
+                        "Usage history could not be read again. Figures are from the last read."
+                    } else {
+                        "Usage history could not be read."
+                    }))
+                    .child(button("usage-retry", "Retry", cx, |this, _, cx| {
+                        this.read_usage(cx)
+                    })),
+            );
         }
         if state.reading {
             page = page.child(self.note("Reading usage…"));
@@ -395,28 +421,19 @@ impl Preferences {
     fn history_panel(&self, history: &UsageHistory, metric: Metric, cx: &Context<Self>) -> Div {
         let totals = &history.totals;
         let tokens = totals.tokens;
-        let coverage = priced_amount(totals);
-        let incomplete = history.providers.iter().any(|p| {
-            p.sources.iter().any(|s| {
-                matches!(
-                    s.state,
-                    UsageSourceState::Unreadable { .. } | UsageSourceState::Partial { .. }
+        let report = history_summary(metric, totals, &history.providers);
+        let scanned = chrono::DateTime::from_timestamp_millis(history.scanned_at_ms as i64)
+            .map(|time| {
+                format!(
+                    "Last read {}. ",
+                    time.with_timezone(&chrono::Local)
+                        .format("%b %-d, %-I:%M %p")
                 )
             })
-        });
-        let mut panel = column().gap_8().child(self.note("Includes local provider history from other apps. API estimates use published prices and are not a bill."));
-        if incomplete {
-            panel = panel.child(
-                self.note("Some provider history could not be read. Totals may be incomplete."),
-            );
-        }
-        if tokens.total_tokens == 0. {
-            return panel.child(self.note(if incomplete {
-                "No complete usage reports in this period."
-            } else {
-                "No provider session history in this period."
-            }));
-        }
+            .unwrap_or_default();
+        let mut panel = column().gap_8().child(self.note(format!(
+            "{scanned}Includes local provider history from other apps. Saved Antigravity and OpenCode turn totals fill gaps and stay unpriced."
+        )));
         let mut summary = column().gap_2().child(
             actions()
                 .child(
@@ -424,25 +441,46 @@ impl Preferences {
                         .text_size(px(self.palette.ui_size + 12.))
                         .line_height(px(34.))
                         .font_weight(FontWeight::MEDIUM)
-                        .child(amount(metric, coverage, tokens.total_tokens)),
+                        .child(report.total),
                 )
-                .child(self.note(if metric == Metric::Tokens {
-                    "Tokens"
-                } else if totals.unpriced_tokens > 0. || incomplete {
-                    "Partial API estimate"
-                } else {
-                    "API estimate"
-                })),
+                .child(self.note(report.label)),
         );
-        if totals.unpriced_tokens > 0. {
-            summary =
-                summary.child(self.note(format!("{:.0} unpriced tokens", totals.unpriced_tokens)));
+        for notice in report.notices {
+            summary = summary.child(self.note(notice));
+        }
+
+        // Named profiles can share a provider. Keep historical rows after
+        // removal, but only configured providers need an inactive row.
+        let configured = self
+            .checks
+            .iter()
+            .map(|check| check.provider.as_str())
+            .chain(self.profiles.iter().map(|profile| match profile.driver {
+                ProviderDriver::Codex => "Codex",
+                ProviderDriver::Claude => "Claude",
+            }));
+        let mut inactive = Vec::new();
+        for name in configured {
+            if !inactive.contains(&name) {
+                inactive.push(name);
+            }
         }
         let mut breakdown = self.card();
         for provider in &history.providers {
+            if provider.sessions == 0 && provider.totals.tokens.total_tokens == 0. {
+                continue;
+            }
+            inactive.retain(|name| *name != provider.provider.as_str());
+            let mut detail = session_count(u64::from(provider.sessions));
+            if provider.totals.unpriced_tokens > 0. {
+                detail.push_str(&format!(
+                    " · {:.0} unpriced tokens",
+                    provider.totals.unpriced_tokens
+                ));
+            }
             breakdown = breakdown.child(self.row(
                 provider.provider.clone(),
-                &format!("{} sessions", provider.sessions),
+                &detail,
                 amount(
                     metric,
                     priced_amount(&provider.totals),
@@ -450,7 +488,21 @@ impl Preferences {
                 ),
             ));
         }
-        panel = panel.child(summary.child(breakdown));
+        let has_rows = !inactive.is_empty()
+            || tokens.total_tokens > 0.
+            || history.providers.iter().any(|p| p.sessions > 0);
+        for provider in inactive {
+            breakdown = breakdown.child(self.row(
+                provider.to_owned(),
+                "No usage reported in this period.",
+                div(),
+            ));
+        }
+        panel = panel.child(summary.when(has_rows, |s| s.child(breakdown)));
+        if tokens.total_tokens == 0. {
+            return panel;
+        }
+        let coverage = priced_amount(totals);
         let hourly = history.period == UsagePeriod::Past24Hours;
         let amount_at = |b: &bytebite_code_contracts::UsageHistoryBucket| {
             if metric == Metric::Tokens {
@@ -685,23 +737,67 @@ fn period_label(item: &bytebite_code_contracts::UsageHistoryBucket, hourly: bool
     item.day.clone()
 }
 
-fn priced_amount(totals: &bytebite_code_contracts::UsageTotals) -> Option<f64> {
-    (totals.tokens.total_tokens > totals.unpriced_tokens).then_some(totals.cost_usd)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytebite_code_contracts::UsageTotals;
+
     #[::core::prelude::v1::test]
-    fn unknown_prices_do_not_turn_into_free_usage() {
-        let mut totals = bytebite_code_contracts::UsageTotals::default();
-        totals.tokens.total_tokens = 10.;
-        totals.unpriced_tokens = 10.;
-        assert_eq!(
-            amount(Metric::Cost, priced_amount(&totals), 10.),
-            "Unpriced"
-        );
-        totals.unpriced_tokens = 0.;
-        assert_eq!(amount(Metric::Cost, priced_amount(&totals), 10.), "$0.00");
+    fn failed_reread_keeps_the_selected_period_and_its_original_scan_time() {
+        use UsagePeriod::*;
+        let mut usage = Usage {
+            metric: Metric::Cost,
+            ..Default::default()
+        };
+        let report = |period, scanned_at_ms| UsageHistory {
+            period,
+            scanned_at_ms,
+            since_ms: 0.,
+            until_ms: scanned_at_ms,
+            bucket_size: bytebite_code_contracts::UsageBucketSize::Day,
+            totals: UsageTotals {
+                cost_usd: scanned_at_ms / 100.,
+                ..Default::default()
+            },
+            providers: vec![],
+            models: vec![],
+            buckets: vec![],
+            claude_subagents: None,
+        };
+        for (period, time) in [(Past30Days, 100.), (Past7Days, 200.)] {
+            usage.period = Some(period);
+            assert_eq!(usage.start_read(), Some(period));
+            assert!(!usage.finish_read(period, Some(report(period, time))));
+        }
+        usage.period = Some(Past30Days);
+        assert_eq!(usage.start_read(), Some(Past30Days));
+        assert!(!usage.finish_read(Past30Days, None));
+        assert!(usage.failed);
+        assert_eq!(usage.current(), Some(&report(Past30Days, 100.)));
+        assert_eq!(usage.start_read(), Some(Past30Days));
+        assert!(!usage.finish_read(Past30Days, Some(report(Past30Days, 300.))));
+        assert_eq!(usage.current(), Some(&report(Past30Days, 300.)));
+        assert!(!usage.failed);
+    }
+
+    #[::core::prelude::v1::test]
+    fn leaving_during_a_scan_never_starts_parallel_or_hidden_reads() {
+        use UsagePeriod::*;
+        let mut usage = Usage {
+            metric: Metric::Tokens,
+            ..Default::default()
+        };
+        assert_eq!(usage.start_read(), Some(Past30Days));
+        for period in [Past7Days, Past24Hours, Past90Days] {
+            usage.leave();
+            usage.metric = Metric::Cost;
+            usage.period = Some(period);
+            assert_eq!(usage.start_read(), None);
+        }
+        assert!(usage.finish_read(Past30Days, None));
+        assert_eq!(usage.start_read(), Some(Past90Days));
+        usage.leave();
+        assert!(!usage.finish_read(Past90Days, None));
+        assert_eq!(usage.start_read(), None);
     }
 }
