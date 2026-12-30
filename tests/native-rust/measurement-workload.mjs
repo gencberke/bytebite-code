@@ -23,6 +23,9 @@ const prompts = ['Acceptance flow 0', 'Acceptance flow 1', 'Acceptance flow 2']
 const prefix = 'Codex peer is working.'
 // Keep the full text inside the bounded history preview on both clients.
 export const stream = { totalBytes: 448, fragments: 64, perTick: 1, intervalMs: 75 }
+// The scripted peer polls every 10 ms. Three one-byte fragments on the
+// fifth tick keep the burst near 60 fragments/s within the shared preview.
+export const denseStream = { totalBytes: 300, fragments: 300, perTick: 3, intervalMs: 45 }
 const cycles = 6
 const toggleMs = 350
 const settleMs = 6000
@@ -30,7 +33,7 @@ export const route = { prompts, warmupRounds: 1, cycles, toggleMs, settleMs, str
 const mark = (name) => ({ op: 'mark', name })
 const pause = (ms) => ({ op: 'sleep', ms })
 const wait = (state) => ({ op: 'wait', state })
-const baselineSteps = [
+const baselineSteps = (stream) => [
   wait({ online: true, sessions: 200, onboarding: false, session: false, editor: true, draft_bytes: 0, sidebar: true }),
   mark('usable'),
   { op: 'resize', width: 1280, height: 850 },
@@ -290,7 +293,7 @@ function annotate(route, marks) {
   return markScreens(marks, route.warmupRounds)
 }
 
-export async function gpui({ binary, root, counter, record }) {
+export async function gpui({ binary, root, counter, record, trace }) {
   const history = record.route.name === 'history'
   const panes = record.route.name === 'panes'
   const preview = record.route.name === 'preview'
@@ -302,7 +305,7 @@ export async function gpui({ binary, root, counter, record }) {
         ? historySteps
         : panes
           ? paneSteps
-          : baselineSteps
+          : baselineSteps(record.stream)
   const program = join(root, 'steps.json')
   const control = join(root, 'control')
   assert.ok(steps.length <= 128, 'GPUI acceptance step budget exceeded')
@@ -329,6 +332,27 @@ export async function gpui({ binary, root, counter, record }) {
   record.launchAt = Date.now()
   const child = spawn(binary, ['--acceptance-steps', program], { env, stdio: ['ignore', 'ignore', 'pipe'] })
   const exit = once(child, 'close')
+  // Cover the initial animated screen and the three stream intervals.
+  const profiler =
+    trace &&
+    spawn(
+      '/usr/bin/xcrun',
+      [
+        'xctrace',
+        'record',
+        '--template',
+        'Time Profiler',
+        '--attach',
+        String(child.pid),
+        '--no-prompt',
+        '--time-limit',
+        '60s',
+        '--output',
+        trace
+      ],
+      { stdio: ['ignore', 'inherit', 'inherit'] }
+    )
+  const recorded = profiler && once(profiler, 'close')
   let stderr = ''
   child.stderr.setEncoding('utf8').on('data', (chunk) => {
     stderr = (stderr + chunk).slice(-4096)
@@ -351,6 +375,7 @@ export async function gpui({ binary, root, counter, record }) {
       })
     const [code, signal] = await exit
     record.exit = { code, signal }
+    if (recorded) assert.equal((await recorded)[0], 0, 'Time Profiler recording failed')
     const hiddenError = await hidden
     record.events = await jsonLines(join(root, 'evidence', 'events.jsonl'))
     const marks = record.events.filter((e) => e.op === 'mark')
@@ -399,11 +424,11 @@ export async function verifyPeer(root, record) {
       ? verifyPreviewPeer(events)
       : record.route.name === 'panes'
         ? verifyPanePeer(events)
-        : verifyRounds(events)
+        : verifyRounds(events, record.stream)
   record.fragments = record.turns.reduce((n, turn) => n + turn.fragments, 0)
 }
 
-export function verifyRounds(events) {
+export function verifyRounds(events, workload = stream) {
   // The peer may be shared across Sessions, and its first Turn ID is
   // "native-turn" in every thread. Partition by send, then check both IDs.
   const requests = events.flatMap((e, i) => (e.stage === 'received' && e.value.method === 'turn/start' ? [i] : []))
@@ -436,10 +461,10 @@ export function verifyRounds(events) {
       peer.map((e) => e.stage),
       peerStages
     )
-    assert.equal(peer[1].value.bytes, stream.totalBytes)
+    assert.equal(peer[1].value.bytes, workload.totalBytes)
     assert.equal(peer[3].value, 'interrupted')
     const deltas = work.filter((e) => e.stage === 'sent' && e.value.method === 'item/agentMessage/delta')
-    assert.equal(deltas.length, 1 + stream.fragments)
+    assert.equal(deltas.length, 1 + workload.fragments)
     assert.equal(work[0], peer[0])
     assert.equal(work[1 + deltas.length], peer[1], 'all deltas must precede Stop')
     const { turnId } = deltas[0].value.params

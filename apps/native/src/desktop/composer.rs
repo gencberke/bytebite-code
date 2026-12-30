@@ -140,6 +140,8 @@ impl Desktop {
 
     pub(super) fn composer(&self, key: TabId, narrow: bool, cx: &Cx) -> Div {
         let p = self.palette;
+        #[cfg(feature = "driver")]
+        self.composer_renders.set(self.composer_renders.get() + 1);
         if let Some(side) = self.side_composer(key, p, cx) {
             return side;
         }

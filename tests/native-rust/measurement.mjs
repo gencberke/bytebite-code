@@ -18,12 +18,22 @@ import { analyze, analyzeHidden, summarize } from './measurement-results.mjs'
 import { previewRoute, preparePreview } from './measurement-preview.mjs'
 import { paneRoute, preparePanes } from './measurement-panes.mjs'
 import { historyRoute, historySeed } from './measurement-history.mjs'
-import { gpui, protocol, route as baseline, stream, tauri, verifyPeer } from './measurement-workload.mjs'
+import {
+  denseStream,
+  gpui,
+  protocol,
+  route as baseline,
+  stream as normalStream,
+  tauri,
+  verifyPeer
+} from './measurement-workload.mjs'
 
 const text = { type: 'string' }
 const { values } = parseArgs({
   options: {
     stage: text,
+    dense: { type: 'boolean', default: false },
+    profile: { type: 'boolean', default: false },
     'with-frame-diagnostic': { type: 'boolean', default: false },
     'frame-diagnostic': { type: 'boolean', default: false },
     first: { ...text, default: 'tauri' },
@@ -38,11 +48,15 @@ const { values } = parseArgs({
     'background-diagnostic': { type: 'boolean', default: false }
   }
 })
-assert.ok([values.panes, values.history, values.preview].filter(Boolean).length <= 1, 'choose only one optional route')
+assert.ok(
+  [values.panes, values.history, values.preview, values.dense].filter(Boolean).length <= 1,
+  'choose only one optional route'
+)
 assert.ok(['tauri', 'gpui'].includes(values.first), 'expected --first tauri or --first gpui')
 assert.equal(process.platform, 'darwin', 'physical counters require macOS')
 assert.match(values.pairs, /^(?:[1-9]|10)$/, 'expected 1 to 10 pairs')
 assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned beta source SHA')
+const stream = values.dense ? denseStream : normalStream
 const targetPairs = Number(values.pairs)
 const diagnostic = values['background-diagnostic']
 const framesOnly = values['frame-diagnostic']
@@ -57,6 +71,12 @@ const report = (pairs) => {
   const result = summarize(pairs)
   if (values.hidden) result.hidden = hiddenSummary(pairs, summarize)
   return result
+}
+if (values.profile) {
+  assert.ok(
+    !diagnostic && !framesOnly && !appendFrames && !values.history && !values.panes && !values.preview,
+    'Time Profiler requires a separate foreground stream run'
+  )
 }
 const stage = await realpath(values.stage)
 const candidate = await realpath(values.candidate)
@@ -177,7 +197,8 @@ async function measure({ machine, counter, service, generated, seed, digest }, f
   await save('run.json', {
     createdAt: new Date().toISOString(),
     machine,
-    targetPairs,
+    targetPairs: values.profile ? 0 : targetPairs,
+    profile: values.profile,
     first: values.first,
     frameDiagnostic,
     runnerSource,
@@ -192,6 +213,19 @@ async function measure({ machine, counter, service, generated, seed, digest }, f
     cachePolicy: 'Fresh process and store copy per run. OS caches not flushed.',
     candidateSource: 'Runner checkout at measurement time. Build provenance must be verified separately.'
   })
+  // Recording changes the workload. Never include this run in a pair.
+  if (values.profile) {
+    await prepare('gpui', digest)
+    const binary = join(local.bin, 'bytebite-code-native')
+    const record = { client: 'gpui', route, stream, binary, samples: [], sampleErrors: [], marks: [] }
+    try {
+      await gpui({ binary, root, counter, record, trace: join(output, 'window.trace') })
+      await verifyPeer(root, record)
+    } finally {
+      await save('profile.json', record)
+    }
+    return
+  }
   const pairs = []
   for (let number = 1; number <= targetPairs; number++) {
     const betaFirst = (number % 2 === 1) === (values.first === 'tauri')
@@ -205,6 +239,7 @@ async function measure({ machine, counter, service, generated, seed, digest }, f
         number,
         client,
         route,
+        stream: route === baseline ? stream : undefined,
         historySeed: seed,
         binary,
         diagnostic,

@@ -262,6 +262,10 @@ pub struct Desktop {
     session_rows: Entity<sidebar::SessionRows>,
     #[cfg(feature = "driver")]
     render_count: u64,
+    #[cfg(feature = "driver")]
+    transcript_renders: u64,
+    #[cfg(feature = "driver")]
+    composer_renders: std::cell::Cell<u64>,
     details: Option<details::State>,
     popover: Option<Popover>,
     menu_anchor: Bounds<Pixels>,
@@ -602,6 +606,10 @@ impl Desktop {
             session_rows: sidebar::SessionRows::new(cx),
             #[cfg(feature = "driver")]
             render_count: 0,
+            #[cfg(feature = "driver")]
+            transcript_renders: 0,
+            #[cfg(feature = "driver")]
+            composer_renders: Default::default(),
             details: None,
             popover: None,
             menu_anchor: Bounds::default(),

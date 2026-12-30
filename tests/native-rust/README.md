@@ -66,6 +66,7 @@ receives a private database copy, using copy-on-write when available.
 | Route | Exercise | Evidence |
 | --- | --- | --- |
 | Default | Seed 200 Sessions with 10 Turns and 10 items each. Repeat in one process for one warm-up and two measured rounds. | Each round toggles the sidebar six times each way, sends into a new Session, types `x` during 64 scripted fragments, then interrupts the same Turn. Verify the retained draft and one provider send per round. |
+| `--dense` | Same foreground route with 300 one-byte fragments in bursts of three about every 50 ms. | Synthetic stress for about five seconds. Compare only like streams. Check elapsed time and peer counts separately from the initial partial reply. |
 | `--history` | Open one generated Session of 200 Turns and 2,000 items. Scroll up and return to the tail. | Compare visible Turn IDs with the database, require older history and an observed return. This samples a prepend without reading every row. |
 | `--panes` | Open two Sessions and stream into both before stopping one. | Correlate both visible panes with the provider journal. Verify which Turn was interrupted and which completed. |
 | `--preview` | Send once, open a workspace HTML report, expand it, let the script collapse it and leave the tab. Repeat from the same link. | Verify three cycles, check child attachment and sampled WebKit presence, and inspect the five-second intervals with the preview hidden. A detached child can still occupy memory. |
@@ -113,6 +114,14 @@ one or more comparisons were excluded. Other failures stop the run.
   same round and Turn. Preserve rejected observations and their reasons.
   Neither observer verifies physical display timing. Per-process GPU
   duration, actual presentation cadence and missed frames remain unmeasured.
+
+## Native Time Profiler
+
+Add `--profile` to the foreground command to record only the staged GPUI
+process. The first minute includes the animated new Session and streaming
+replies. Align the trace start time with the Unix milliseconds in
+`profile.json`. Use idle to first toggle and stream to stop, excluding
+startup and warm-up. This route produces no resource score.
 
 ## Stream callback diagnostic
 

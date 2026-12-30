@@ -2479,6 +2479,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
+            ("transcript_renders".into(), json!(d.transcript_renders)),
+            ("composer_renders".into(), json!(d.composer_renders.get())),
             ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence(w, cx)),
             ("output_retention".into(), d.preferences.read(cx).output_retention()),

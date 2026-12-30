@@ -340,6 +340,10 @@ impl Desktop {
                         .map(|line| line.mx(px(12.))),
                 );
             } else {
+                #[cfg(feature = "driver")]
+                {
+                    self.transcript_renders += 1;
+                }
                 let timeline = list(tab.list.clone(), move |index, window, cx| {
                     weak.update(cx, |this, cx| this.turn(key, index, width, window, cx))
                         .unwrap_or_else(|_| div().into_any_element())
