@@ -31,7 +31,7 @@ use std::{
     not(any(test, feature = "acceptance"))
 ))]
 const IDENTIFIER: &str = "dev.bytebite.code.native";
-pub(crate) const KEY: &str = "notifications";
+pub(crate) use crate::connection::NOTIFICATION_SETTING_KEY as KEY;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -194,12 +194,45 @@ struct Live {
     valid: Arc<AtomicBool>,
 }
 
+// The ordered admission lane bounds unacknowledged writes. During a long
+// subscription gap only the newest accepted choice needs to survive.
+#[derive(Default)]
+struct Edits {
+    submitted: Vec<(String, Options)>,
+    accepted: Option<(u32, Options)>,
+}
+
+impl Edits {
+    fn latest(&self) -> Option<Options> {
+        self.submitted
+            .last()
+            .map(|(_, value)| *value)
+            .or_else(|| self.accepted.map(|(_, value)| value))
+    }
+
+    // Pending edits may suppress a category immediately. Enabling one
+    // must never bypass an earlier restriction that is still in flight.
+    fn allows(&self, kind: Kind) -> bool {
+        self.accepted.is_none_or(|(_, value)| value.allows(kind))
+            && self.submitted.iter().all(|(_, value)| value.allows(kind))
+    }
+
+    fn observed(&mut self, sequence: u32) {
+        if self
+            .accepted
+            .is_some_and(|(through, _)| sequence >= through)
+        {
+            self.accepted = None;
+        }
+    }
+}
+
 struct State {
     observer: RefCell<Option<observe::Observer>>,
     epoch: RefCell<Option<String>>,
     connected: Cell<bool>,
     foreground: Cell<bool>,
-    disabling: Cell<bool>,
+    edits: RefCell<Edits>,
     previous_run: Cell<bool>,
     #[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
     linux_start: RefCell<Option<(Sender<String>, Receiver<Work>)>>,
@@ -256,7 +289,7 @@ impl Notifications {
             connected: Cell::new(false),
             #[cfg(test)]
             recording,
-            disabling: Cell::new(false),
+            edits: RefCell::default(),
             previous_run: Cell::new(!cfg!(target_os = "linux")),
             #[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
             linux_start: RefCell::new(Some((click, jobs))),
@@ -299,6 +332,11 @@ impl Notifications {
         {
             observer.resume(old);
         }
+        if previous.as_deref() != Some(epoch) {
+            self.0.edits.take();
+        } else {
+            self.0.edits.borrow_mut().observed(settings.sequence);
+        }
         let options = Options::read(settings);
         if previous.is_some_and(|old| old != epoch) || !options.enabled {
             self.clear();
@@ -333,11 +371,35 @@ impl Notifications {
         }
     }
 
-    pub(crate) fn pending_disable(&self, disabling: bool) {
-        self.0.disabling.set(disabling);
-        if disabling {
+    pub(crate) fn epoch(&self) -> Option<String> {
+        self.0.epoch.borrow().clone()
+    }
+
+    pub(crate) fn pending_options(&self) -> Option<Options> {
+        self.0.edits.borrow().latest()
+    }
+
+    pub(crate) fn submitted(&self, token: String, options: Options) {
+        self.0.edits.borrow_mut().submitted.push((token, options));
+        if options.enabled {
+            self.retain(|_, live| options.allows(live.kind));
+        } else {
             self.clear();
         }
+    }
+
+    // An earlier accepted save still supplies the next edit if its successor
+    // is rejected before the setting arrives. A replaced epoch owns no token.
+    pub(crate) fn receipt(&self, token: &str, accepted: bool, waiting: Option<u32>) -> bool {
+        let mut edits = self.0.edits.borrow_mut();
+        let Some(index) = edits.submitted.iter().position(|(id, _)| id == token) else {
+            return false;
+        };
+        let (_, options) = edits.submitted.remove(index);
+        if accepted {
+            edits.accepted = waiting.map(|through| (through, options));
+        }
+        edits.submitted.is_empty()
     }
 
     pub fn clear(&self) {
@@ -372,6 +434,8 @@ impl Notifications {
         if !self.0.connected.get() {
             return;
         }
+        // Keep following the stream even when Settings has been closed.
+        self.0.edits.borrow_mut().observed(event.sequence);
         match &event.update {
             EngineUpdate::SessionRemoved { session_id }
             | EngineUpdate::SessionArchived { session_id } => {
@@ -407,7 +471,7 @@ impl Notifications {
             return;
         };
         if self.0.foreground.get()
-            || self.0.disabling.get()
+            || !self.0.edits.borrow().allows(note.kind)
             || !Options::read(settings).allows(note.kind)
             || self.0.worker.is_closed()
         {

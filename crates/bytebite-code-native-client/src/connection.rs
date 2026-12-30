@@ -6,6 +6,7 @@ use bytebite_code_engine::{Engine, LocalForkOpening, LocalTarget, Subscription};
 use std::{collections::HashMap, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
+pub const NOTIFICATION_SETTING_KEY: &str = "notifications";
 pub const STABLE_CONNECTION: Duration = Duration::from_secs(30);
 
 pub struct Model {
@@ -499,7 +500,7 @@ pub(crate) async fn dispatch(
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
             ) || matches!(&other, Command::SaveSetting { setting, .. }
-                if setting.key == crate::activity::SIDEBAR_SETTING_KEY);
+                if matches!(setting.key.as_str(), crate::activity::SIDEBAR_SETTING_KEY | NOTIFICATION_SETTING_KEY));
             let origin = CommandOutcome::origin(&other);
             let branch = matches!(
                 &other,
@@ -542,4 +543,38 @@ pub(crate) async fn dispatch(
             "Delivery could not be confirmed. Check the session before retrying.".to_owned()
         })?,
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn notification_receipt_covers_the_saved_category_before_the_next_edit() {
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::new(
+        root.path().to_owned(),
+        std::sync::Arc::new(bytebite_code_codex::CodexProvider::new(
+            root.path().join("unused"),
+        )),
+    );
+    let (mut model, mut events) = subscribe(&engine).unwrap();
+    let value = serde_json::json!({"enabled":true,"inputNeeded":false,"workCompletes":true});
+    let outcome = dispatch(
+        engine.clone(),
+        Command::SaveSetting {
+            command_id: "disable-input".into(),
+            setting: Setting {
+                key: "notifications".into(),
+                value: value.clone(),
+            },
+        },
+        Operation::Admit(None),
+    )
+    .await
+    .unwrap();
+    assert!(outcome.receipt().accepted);
+    // Hold the stream until the receipt, then consume only what it promises.
+    while model.snapshot.sequence < outcome.through() {
+        model.apply(events.try_recv().unwrap());
+    }
+    assert_eq!(model.setting("notifications"), Some(&value));
+    engine.shutdown().await;
 }

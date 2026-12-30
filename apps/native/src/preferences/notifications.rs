@@ -7,9 +7,6 @@ pub(super) struct State {
     read: u64,
     enabling: bool,
     permission: Option<Permission>,
-    // Successive switches in the ordered dispatch lane must compose with
-    // the latest pending edit, even before the engine publishes its event.
-    pending: Option<(String, Options)>,
 }
 
 impl Preferences {
@@ -32,8 +29,9 @@ impl Preferences {
         state.read += 1;
         let read = state.read;
         let host = cx.try_global::<Notifications>().cloned();
+        let epoch = host.as_ref().and_then(Notifications::epoch);
         cx.spawn(async move |this, cx| {
-            let permission = match host {
+            let permission = match &host {
                 Some(host) => host.permission(enable).await,
                 None => Permission::Unavailable,
             };
@@ -44,7 +42,13 @@ impl Preferences {
                 }
                 state.enabling = false;
                 state.permission = Some(permission);
-                if enable && permission == Permission::Authorized {
+                if enable
+                    && permission == Permission::Authorized
+                    && this.visible
+                    && this.page == Page::Notifications
+                    && !this.onboarding
+                    && epoch == host.as_ref().and_then(Notifications::epoch)
+                {
                     this.save_notification(|options| options.enabled = true, cx);
                 }
                 cx.notify();
@@ -54,19 +58,17 @@ impl Preferences {
         cx.notify();
     }
 
-    fn notification_options(&self) -> Options {
-        self.notification_state
-            .pending
-            .as_ref()
-            .map(|(_, value)| *value)
+    fn notification_options(&self, cx: &App) -> Options {
+        cx.try_global::<Notifications>()
+            .and_then(Notifications::pending_options)
             .unwrap_or_else(|| Options::read(&self.settings))
     }
 
     fn save_notification(&mut self, edit: impl FnOnce(&mut Options), cx: &mut Context<Self>) {
-        let mut options = self.notification_options();
+        let mut options = self.notification_options(cx);
         edit(&mut options);
         let token = id();
-        self.send(
+        if self.send_to(
             Command::SaveSetting {
                 command_id: token.clone(),
                 setting: Setting {
@@ -74,13 +76,11 @@ impl Preferences {
                     value: json!(options),
                 },
             },
+            None,
             cx,
-        );
-        if self.notice.is_none() {
-            self.notification_state.pending = Some((token, options));
-            if let Some(host) = cx.try_global::<Notifications>() {
-                host.pending_disable(!options.enabled);
-            }
+        ) && let Some(host) = cx.try_global::<Notifications>()
+        {
+            host.submitted(token, options);
         }
     }
 
@@ -88,21 +88,19 @@ impl Preferences {
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
+        waiting: Option<u32>,
         cx: &mut Context<Self>,
     ) {
-        if !self
-            .notification_state
-            .pending
+        let accepted = result
             .as_ref()
-            .is_some_and(|(id, _)| id == token)
+            .is_ok_and(|r| r.command_id == token && r.accepted);
+        if !cx
+            .try_global::<Notifications>()
+            .is_some_and(|host| host.receipt(token, accepted, waiting))
         {
             return;
         }
-        self.notification_state.pending = None;
-        if let Some(host) = cx.try_global::<Notifications>() {
-            host.pending_disable(false);
-        }
-        if !result.as_ref().is_ok_and(|r| r.accepted) {
+        if !accepted {
             self.notice = Some(
                 "Notifications could not be saved. Your last saved choice is still in use.".into(),
             );
@@ -111,7 +109,7 @@ impl Preferences {
     }
 
     pub(super) fn notifications(&self, cx: &Context<Self>) -> Div {
-        let options = self.notification_options();
+        let options = self.notification_options(cx);
         let state = &self.notification_state;
         let unavailable = state.permission == Some(Permission::Unavailable);
         let denied = state.permission == Some(Permission::Denied);

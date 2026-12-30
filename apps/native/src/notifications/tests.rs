@@ -279,3 +279,61 @@ fn queued_work_defers_completion_and_a_removed_side_chat_parent_is_never_a_targe
     observer.event(&EngineUpdate::SessionChanged { session });
     assert!(observer.event(&request("new")).is_none());
 }
+
+#[tokio::test]
+async fn disabled_notifications_stay_quiet_between_receipt_and_observation() {
+    let (host, _) = Notifications::new(false);
+    let sessions = [summary("s", "working")];
+    host.snapshot("one", &sessions, &enabled());
+    assert_eq!(host.permission(true).await, Permission::Authorized);
+    send(&host, 2, request("before"));
+    assert_eq!(counts(&host).await, (1, 1));
+
+    let mut off = Options::read(&enabled());
+    off.input_needed = false;
+    host.submitted("category".into(), off);
+    send(&host, 3, request("posted"));
+    // Both commands entered the lane before the first receipt arrived.
+    host.submitted(
+        "master".into(),
+        Options {
+            enabled: false,
+            ..off
+        },
+    );
+    host.receipt("category", true, Some(6));
+    host.receipt("master", false, None);
+    assert_eq!(host.pending_options(), Some(off));
+    send(&host, 4, request("accepted"));
+    assert_eq!(counts(&host).await, (1, 0));
+
+    host.submitted(
+        "again".into(),
+        Options {
+            enabled: false,
+            ..off
+        },
+    );
+    host.receipt("again", true, Some(7));
+    send(&host, 5, request("before-stream"));
+    assert_eq!(counts(&host).await, (1, 0));
+    // A subscription snapshot can include a later external re-enable.
+    let mut fresh = enabled();
+    fresh.sequence = 8;
+    host.snapshot("one", &sessions, &fresh);
+    assert_eq!(host.pending_options(), None);
+    host.event(
+        &EngineEvent {
+            sequence: 9,
+            update: request("after"),
+        },
+        &fresh,
+    );
+    assert_eq!(counts(&host).await, (2, 1));
+
+    host.submitted("old".into(), off);
+    host.snapshot("two", &sessions, &enabled());
+    host.receipt("old", true, Some(10));
+    send(&host, 2, request("new-epoch"));
+    assert_eq!(counts(&host).await, (3, 1));
+}
