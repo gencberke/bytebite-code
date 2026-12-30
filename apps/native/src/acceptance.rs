@@ -272,6 +272,7 @@ enum Step {
     },
     ClickRetry,
     ClickReplyImage,
+    ClickDetailImage,
     ClickExport,
     ClickRefresh,
     ClickWorkspace,
@@ -1265,6 +1266,7 @@ impl Plan {
                 | Step::ClickGenerated { .. }
                 | Step::ClickRetry
                 | Step::ClickReplyImage
+                | Step::ClickDetailImage
                 | Step::ClickExport
                 | Step::ClickRefresh
                 | Step::ClickWorkspace
@@ -1328,6 +1330,7 @@ impl Plan {
                             Step::Sidebar { control } => Control::Sidebar(*control),
                             Step::ClickOutput { control } => Control::Output(*control),
                             Step::ClickRetry => Control::Retry,
+                            Step::ClickDetailImage => Control::DetailImage,
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
                             Step::ClickWorkspace => Control::Workspace,
@@ -2782,6 +2785,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         );
     }
     if d.attachment_open() {
+        d.driver_saved_image(cx, &mut state);
         let stack = w.context_stack();
         let focused = [
             ("DriverAttachmentClose", "close"),
@@ -3201,6 +3205,7 @@ pub(super) enum Control {
     EditReview,
     RemoveReview,
     Retry,
+    DetailImage,
     ExportCommand,
     HistoryCheck,
     Workspace,
@@ -3330,6 +3335,22 @@ impl Control {
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::SidePanel => {
                 return Some(format!("side-panel-{}", d.layout.pane(d.active)?.slot));
+            }
+            Self::DetailImage => {
+                let item = d
+                    .tabs
+                    .get(&d.active)?
+                    .control()?
+                    .latest_turn
+                    .as_ref()?
+                    .user_message
+                    .as_ref()?;
+                let file = item
+                    .attachments
+                    .as_ref()?
+                    .iter()
+                    .find(|file| file.name == "Chart.png")?;
+                return Some(format!("details-file-{}", file.id));
             }
             Self::Fork => return Some("session-fork".into()),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
@@ -3738,6 +3759,11 @@ impl Control {
                         .control()
                         .and_then(|c| c.latest_turn.as_ref())
                         .is_some_and(|turn| turn.status == super::TurnStatus::Failed)
+            }
+            Self::DetailImage => {
+                d.popover == Some(super::Popover::Detail)
+                    && d.details_ready(cx)
+                    && self.action_id(d, cx).is_some()
             }
             Self::ExportCommand | Self::HistoryCheck => {
                 d.popover == Some(super::Popover::Detail)

@@ -3565,6 +3565,58 @@ export const journeys = {
       wait({ dialog: false, settings: false, sessions: 0 })
     ]
   },
+  'saved-images': {
+    reply: 'Saved charts.',
+    steps: [
+      ...completedSession().slice(0, 4),
+      ...['enter', 'enter_alternate'].flatMap((gesture, index) => [
+        { op: 'files', gesture },
+        wait({ file_drag: true }),
+        { op: 'files', gesture: 'drop' },
+        wait({ draft_files: (index + 1) * 2, preparing_files: false, file_drag: false, editor: true }),
+        { op: 'files', gesture: 'remove_sources' }
+      ]),
+      press('enter'),
+      wait({ status: 'completed', reply: true, turns: 1, draft_files: 0, editor: true }),
+      { op: 'text', text: 'keep' },
+      click(1226, 18),
+      wait({ menu: 'detail', details_ready: true, details_files: 4 }),
+      capture,
+      { op: 'click_detail_image' },
+      wait({ attachment_content: 'image', saved_image_bgr: [227, 172, 78], editor: false }),
+      capture,
+      { op: 'mark', name: 'hold-chart' },
+      { op: 'await_signal', name: 'chart-held' },
+      press('right'),
+      wait({ attachment_content: 'image', saved_image_bgr: [34, 100, 189] }),
+      capture,
+      press('left'),
+      wait({ attachment_content: 'failed', editor: false }),
+      capture,
+      { op: 'mark', name: 'restore-chart' },
+      { op: 'await_signal', name: 'chart-restored' },
+      press('tab'),
+      wait({ attachment_focus: 'close' }),
+      press('tab'),
+      wait({ attachment_focus: 'retry', attachment_content: 'failed' }),
+      press('space'),
+      wait({ attachment_content: 'image', saved_image_bgr: [227, 172, 78] }),
+      capture,
+      press('escape'),
+      {
+        ...wait({
+          attachment_open: false,
+          focus_rendered: true,
+          stop_armed: false,
+          turns: 1,
+          draft_bytes: 4,
+          queued: 0
+        }),
+        timeout_ms: 2500
+      },
+      { op: 'check_draft', text: 'keep' }
+    ]
+  },
   attachments: {
     reply: 'Scripted answer.',
     steps: [
@@ -5640,6 +5692,21 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           ['resolved', '7'],
           ['terminal', 'completed']
         ])
+      }
+    }
+    if (name === 'saved-images') {
+      const images = starts[0].input.filter((item) => item.type === 'image')
+      assert.equal(images.length, 2)
+      assert.ok(images[0].url !== images[1].url, 'the two chart inputs must differ')
+      assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
+      const [details, blue, orange, failed, recovered] = events.filter((e) => e.capture).map((e) => e.state)
+      assert.ok(details.session_id && details.turn_id)
+      assert.ok(blue.saved_image_id && orange.saved_image_id && blue.saved_image_id !== orange.saved_image_id)
+      assert.equal(failed.saved_image_id, blue.saved_image_id)
+      assert.equal(recovered.saved_image_id, blue.saved_image_id)
+      for (const frame of [blue, orange, failed, recovered]) {
+        assert.equal(frame.session_id, details.session_id)
+        assert.equal(frame.turn_id, details.turn_id)
       }
     }
     if (name === 'attachments' || name === 'recall-message' || name === 'restore-stopped') {

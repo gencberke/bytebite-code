@@ -300,6 +300,42 @@ impl Desktop {
         })
     }
 
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_saved_image(&self, cx: &App, state: &mut serde_json::Value) {
+        let Some((key, view)) = self.viewing() else {
+            return;
+        };
+        let Some(item) = self
+            .tabs
+            .get(&key)
+            .and_then(|t| t.control())
+            .and_then(|c| c.latest_turn.as_ref())
+            .and_then(|t| t.user_message.as_ref())
+        else {
+            return;
+        };
+        let target = &view.target;
+        if !self.current_attachment(key, view)
+            || item.id != target.item
+            || item.session_id != target.session
+            || target.file.name != "Chart.png"
+            || !item
+                .attachments
+                .as_ref()
+                .is_some_and(|files| files.contains(&target.file))
+        {
+            return;
+        }
+        state["saved_image_id"] = serde_json::json!(target.file.id);
+        // Sample inside the first bar of the driver's 240 × 120 chart, from the decoded BGRA frame.
+        if let Content::Picture(image, _) = &view.sample.read(cx).content
+            && let Some(frame) = image.as_bytes(0).filter(|b| b.len() == 240 * 120 * 4)
+        {
+            let at = (100 * 240 + 1) * 4;
+            state["saved_image_bgr"] = serde_json::json!(&frame[at..at + 3]);
+        }
+    }
+
     fn current_attachment(&self, key: TabId, view: &Viewer) -> bool {
         self.popover.is_none()
             && self.active_conversation(key)
@@ -344,7 +380,7 @@ impl Desktop {
             "escape" => {
                 let previous = view.previous.clone();
                 self.dismiss_attachment(cx);
-                if let Some(previous) = previous {
+                if let Some(previous) = previous.filter(|focus| focus.is_rendered(w)) {
                     previous.focus(w, cx)
                 } else {
                     self.focus_editor(w, cx)

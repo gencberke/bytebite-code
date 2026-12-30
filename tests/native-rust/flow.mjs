@@ -63,6 +63,7 @@ const delegateParked = name === 'delegate-parked'
 const delegateApprovals = name === 'delegate-approvals'
 if (
   generatedFiles ||
+  name === 'saved-images' ||
   replyImages ||
   journey.taskDetails ||
   ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)
@@ -421,6 +422,32 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'saved-images' && (await observed(eventsFile, '"name":"hold-chart"'))) {
+    // Only the exact driver-generated PNG under this run's private store may be held.
+    const marker = (await lines('evidence/events.jsonl')).find((e) => e.name === 'hold-chart')
+    const { saved_image_id: id, saved_image_bgr: bgr } = marker.state
+    assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    assert.deepEqual(bgr, [227, 172, 78])
+    const file = path('store/attachments/' + id + '-Chart.png')
+    assert.equal(await realpath(file), file)
+    const stat = await lstat(file)
+    assert.ok(stat.isFile() && stat.nlink === 1 && stat.size > 0 && stat.size < 256 * 1024)
+    const bytes = await readFile(file)
+    assert.equal(bytes.subarray(0, 8).toString('hex'), '89504e470d0a1a0a')
+    const holding = await mkdtemp(join(control, 'held-chart-'))
+    const backup = join(holding, 'Chart.png')
+    await rename(file, backup)
+    try {
+      await writeFile(join(control, 'chart-held'), '', { flag: 'wx' })
+      assert.ok(await observed(eventsFile, '"name":"restore-chart"'), 'missing preview failure')
+    } finally {
+      await assert.rejects(lstat(file), { code: 'ENOENT' })
+      await rename(backup, file)
+      assert.ok((await readFile(file)).equals(bytes), 'chart changed during recovery')
+      await rmdir(holding)
+    }
+    await writeFile(join(control, 'chart-restored'), '', { flag: 'wx' })
+  }
   if (name === 'details-changes' && (await observed(join(control, 'peer.jsonl'), '"stage":"measure-stream-emitted"'))) {
     await writeFile(join(control, 'reply-visible'), '')
     if (await observed(eventsFile, '"name":"details-open"')) {
