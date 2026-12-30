@@ -4,7 +4,7 @@ mod actions;
 mod activity;
 pub use activity::{
     ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ArchiveComputer,
-    ArchiveUpdate, ProjectStart, ReadTransfer,
+    ArchiveUpdate, ProjectStart, ProjectStarts, ReadTransfer,
 };
 mod attachments;
 mod delivery;
@@ -301,6 +301,9 @@ impl PeerView {
     }
 
     fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.project_start.is_some() {
+            return;
+        }
         if self.terminal.is_some() {
             self.close_terminal(cx);
             return;

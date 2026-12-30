@@ -586,7 +586,9 @@ impl PeerView {
                     }
                     this.receipt.adopt();
                     this.session = Some(view);
-                    this.reconcile_questions();
+                    if this.project_start.is_none() {
+                        this.reconcile_questions();
+                    }
                     if page.is_some()
                         && this.items.is_none()
                         && this.chunk.is_none()

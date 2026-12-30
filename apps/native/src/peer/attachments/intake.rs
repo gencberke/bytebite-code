@@ -249,7 +249,8 @@ impl PeerView {
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, w, _| {
-                        area.set(Some(bounds.intersect(&w.content_mask().bounds)));
+                        let visible = bounds.intersect(&w.content_mask().bounds);
+                        area.set((!visible.is_empty()).then_some(visible));
                     },
                 )
                 .absolute()

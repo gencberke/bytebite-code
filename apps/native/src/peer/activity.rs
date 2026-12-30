@@ -109,8 +109,43 @@ impl ProjectStart {
     }
 }
 
+#[derive(Default)]
+pub struct ProjectStarts(HashMap<Peer, HashMap<String, ProjectStart>>);
+
+impl ProjectStarts {
+    pub fn remember(&mut self, peer: &Peer, start: ProjectStart) {
+        self.0
+            .entry(peer.clone())
+            .or_default()
+            .insert(start.project.clone(), start);
+    }
+
+    pub fn reconcile(&mut self, directory: &crate::remote::Directory) {
+        self.0.retain(|peer, _| directory.retains_read_grant(peer));
+    }
+
+    pub fn target(
+        &self,
+        owner: &ActivityComputer,
+        project: &str,
+    ) -> Result<ProjectStart, &'static str> {
+        if let Some(previous) = self.0.get(&owner.peer).and_then(|group| group.get(project))
+            && previous.epoch == owner.snapshot.epoch
+        {
+            // Preserve the full reviewed source. The same Session may now
+            // have a different workspace or provider on the host.
+            return (owner.peer.permits(Scope::Operate) && previous.listed(&owner.snapshot))
+                .then(|| previous.clone())
+                .ok_or("Choose a session and review its settings before starting.");
+        }
+        owner
+            .project_template(project)
+            .ok_or("Start a session in this project on the host first.")
+    }
+}
+
 impl ActivityComputer {
-    pub fn project_template(&self, project: &str, previous: Option<&str>) -> Option<ProjectStart> {
+    fn project_template(&self, project: &str) -> Option<ProjectStart> {
         if !self.peer.permits(Scope::Operate)
             || !self.snapshot.projects.iter().any(|p| p.id == project)
         {
@@ -118,9 +153,7 @@ impl ActivityComputer {
         }
         crate::activity::listed_sessions(&self.snapshot)
             .into_iter()
-            .filter(|row| {
-                row.project_id.as_deref() == Some(project) && previous.is_none_or(|id| row.id == id)
-            })
+            .filter(|row| row.project_id.as_deref() == Some(project))
             .min_by(|a, b| {
                 b.created_at_ms
                     .total_cmp(&a.created_at_ms)
@@ -847,25 +880,66 @@ mod tests {
                 row.project_id = Some("p".into());
             }
         }
-        assert!(owner.project_template("p", None).is_none());
+        assert!(owner.project_template("p").is_none());
         owner.peer = peer(&["read", "operate"]);
-        let start = owner.project_template("p", None).unwrap();
+        let start = owner.project_template("p").unwrap();
         assert_eq!(start.session, "1");
         assert!(start.listed(&owner.snapshot));
         owner.snapshot.sessions[1].delegated_by = Some(bytebite_code_contracts::DelegatedBy {
             parent_session_id: "0".into(),
             task_id: "task".into(),
         });
-        assert_eq!(owner.project_template("p", None).unwrap().session, "0");
+        assert_eq!(owner.project_template("p").unwrap().session, "0");
         assert!(!start.listed(&owner.snapshot));
         owner.snapshot.sessions[1].delegated_by = None;
         owner.snapshot.sessions[1].workspace = "moved".into();
         assert!(!start.listed(&owner.snapshot));
-        assert_eq!(owner.project_template("p", Some("0")).unwrap().session, "0");
-        owner.snapshot.sessions[0].project_id = None;
-        assert!(owner.project_template("p", Some("0")).is_none());
+        owner.snapshot.sessions[1].workspace = "test".into();
+        owner.snapshot.sessions[1].project_id = None;
+        assert!(!start.listed(&owner.snapshot));
         owner.snapshot.projects.clear();
-        assert!(owner.project_template("p", None).is_none());
+        assert!(owner.project_template("p").is_none());
+    }
+
+    #[::core::prelude::v1::test]
+    fn opening_a_different_project_preserves_the_first_drafts_source() {
+        let mut owner = ActivityComputer {
+            peer: super::super::retention::tests::connected_peer(
+                "account",
+                "host",
+                "grant",
+                &["read", "operate"],
+            ),
+            label: "Host".into(),
+            laptop: false,
+            snapshot: snapshot(2),
+            reads: Default::default(),
+        };
+        let mut choices = ProjectStarts::default();
+        for (i, project) in ["alpha", "beta"].into_iter().enumerate() {
+            owner
+                .snapshot
+                .projects
+                .push(bytebite_code_contracts::Project {
+                    id: project.into(),
+                    name: project.into(),
+                    root: "".into(),
+                    pinned: false,
+                    position: 0,
+                });
+            owner.snapshot.sessions[i].project_id = Some(project.into());
+            choices.remember(&owner.peer, choices.target(&owner, project).unwrap());
+        }
+        let mut newer = owner.snapshot.sessions[0].clone();
+        newer.created_at_ms = 1.;
+        newer.id = "newer".into();
+        owner.snapshot.sessions.push(newer);
+        assert_eq!(choices.target(&owner, "alpha").unwrap().session, "0");
+        owner.snapshot.sessions[0].workspace = "another".into();
+        assert!(choices.target(&owner, "alpha").is_err());
+        assert_eq!(choices.target(&owner, "beta").unwrap().session, "1");
+        owner.snapshot.sessions.remove(0);
+        assert!(choices.target(&owner, "alpha").is_err());
     }
 
     #[::core::prelude::v1::test]

@@ -180,7 +180,7 @@ impl Desktop {
         let computers = &mut self.sidebar_state.computers;
         self.sidebar_state.peer_archives = None;
         computers.returning.clear();
-        self.sidebar_state.project_starts.clear();
+        self.sidebar_state.project_starts = Default::default();
         // Keep the visit open without starting another read on the next paint.
         let had_rows = computers.reset(computers.active);
         if had_rows {
@@ -333,9 +333,7 @@ impl Desktop {
         if let Some(view) = &self.peer {
             view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
         }
-        self.sidebar_state
-            .project_starts
-            .retain(|peer, _| directory.retains_read_grant(peer));
+        self.sidebar_state.project_starts.reconcile(directory);
         let computers = &mut self.sidebar_state.computers;
         let now = chrono::Utc::now().timestamp_millis();
         computers
@@ -443,23 +441,13 @@ impl Desktop {
             cx.notify();
             return;
         };
-        let previous = self
-            .sidebar_state
-            .project_starts
-            .get(peer)
-            .filter(|start| start.epoch == epoch && start.project == project)
-            .map(|start| start.session.as_str());
-        let Some(start) = owner.project_template(project, previous) else {
-            self.notice = Some(
-                if previous.is_some() {
-                    "Choose a session and review its settings before starting."
-                } else {
-                    "Start a session in this project on the host first."
-                }
-                .into(),
-            );
-            cx.notify();
-            return;
+        let start = match self.sidebar_state.project_starts.target(owner, project) {
+            Ok(start) => start,
+            Err(message) => {
+                self.notice = Some(message.into());
+                cx.notify();
+                return;
+            }
         };
         self.open_peer_at(
             peer.clone(),

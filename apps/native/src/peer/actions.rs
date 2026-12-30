@@ -205,6 +205,7 @@ impl PeerView {
         cx: &mut Context<Self>,
     ) {
         if !self.can_act()
+            || (self.project_start.is_some() && !matches!(call, Call::Receipt { .. }))
             || request
                 .as_ref()
                 .is_some_and(|r| self.request_id.as_ref() != Some(&r.id))

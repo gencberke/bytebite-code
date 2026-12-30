@@ -312,7 +312,7 @@ impl Desktop {
                 Some(Listed::Project(start)) => {
                     self.sidebar_state
                         .project_starts
-                        .insert(peer.clone(), start.clone());
+                        .remember(&peer, start.clone());
                     view.open_project(start);
                 }
                 Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),

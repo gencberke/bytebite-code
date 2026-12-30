@@ -71,7 +71,7 @@ pub(super) struct State {
     checkouts: checkouts::Checkouts,
     choices: choices::Choices,
     computers: computers::Computers,
-    pub(in crate::desktop) project_starts: HashMap<crate::remote::Peer, crate::peer::ProjectStart>,
+    pub(in crate::desktop) project_starts: crate::peer::ProjectStarts,
     peer_archives: Option<Vec<archive_computers::Section>>,
     pub(super) visiting_archive: bool,
     peer_restores: Vec<crate::remote::archive::Archived>,
