@@ -7,6 +7,7 @@ pub(super) struct State {
     step: usize,
     focus: FocusHandle,
     mounted: bool,
+    missing: bool,
     pane: Option<TabId>,
     input: Option<Subscription>,
     advance: Option<Task<()>>,
@@ -18,6 +19,7 @@ impl State {
             step: 0,
             focus: cx.focus_handle(),
             mounted: false,
+            missing: false,
             pane: None,
             input: None,
             advance: None,
@@ -78,6 +80,7 @@ impl Form {
         state.advance = None;
         state.input = None;
         state.step = step;
+        state.missing = false;
         if state.focus.contains_focused(w, cx) {
             state.focus.focus(w, cx);
         }
@@ -193,6 +196,10 @@ impl Prompt {
         let questions = &group.questions;
         let i = self.index;
         if !questions[i].optional && !form.answered(i, cx) {
+            if let Some(state) = &mut form.question {
+                state.missing = true;
+                cx.notify();
+            }
             return;
         }
         if i + 1 < questions.len() {
@@ -203,6 +210,9 @@ impl Prompt {
             .position(|(j, q)| !q.optional && !form.answered(j, cx))
         {
             form.show_step(index, w, cx);
+            if let Some(state) = &mut form.question {
+                state.missing = true;
+            }
         } else {
             let owned_focus = form
                 .question

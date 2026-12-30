@@ -108,15 +108,24 @@ impl Desktop {
         {
             heading = heading.child(caption(title.clone(), p));
         }
-        // Bound the chip controls, never the answers. Overlap the steps on
-        // both sides so review can always move backwards as well as forwards.
-        const CHIPS: usize = 128;
-        let start = i
-            .saturating_sub(CHIPS / 2)
-            .min(questions.len().saturating_sub(CHIPS));
-        let chips = &questions[start..(start + CHIPS).min(questions.len())];
+        // Large requests keep both ends reachable. The middle window
+        // overlaps as the user moves so every answer can be revisited.
+        let compact = questions.len() > 128;
+        let middle = if compact {
+            let start = i.saturating_sub(5).clamp(1, questions.len() - 11);
+            start..start + 10
+        } else {
+            1..questions.len().saturating_sub(1)
+        };
         let steps = window.use_keyed_state(format!("step-focus-{id}"), cx, |_, cx| {
-            Navigation::new(if questions.len() > 1 { chips.len() } else { 0 }, cx)
+            Navigation::new(
+                if questions.len() > 1 {
+                    middle.len() + 2
+                } else {
+                    0
+                },
+                cx,
+            )
         });
         let steps = steps.read(cx);
         let header_scroll = steps.scroll.clone();
@@ -133,8 +142,12 @@ impl Desktop {
             .child(heading);
         if questions.len() > 1 {
             steps.reveal_focus(window, 1); // The heading precedes the step buttons.
-            for (offset, other) in chips.iter().enumerate() {
-                let j = start + offset;
+            let indices = std::iter::once(0)
+                .chain(middle)
+                .chain([questions.len() - 1]);
+            let mut previous = 0;
+            for (offset, j) in indices.enumerate() {
+                let other = &questions[j];
                 let label = other
                     .header
                     .clone()
@@ -161,7 +174,9 @@ impl Desktop {
                 .when(form.answered(j, cx), |v| {
                     v.child(mark("check-lg", 12., p.muted))
                 })
+                .when(j > previous + 1, |s| s.child(caption("…", p)))
                 .child(caption(label, p).truncate());
+                previous = j;
                 #[cfg(feature = "driver")]
                 let step = step
                     .relative()
@@ -173,6 +188,14 @@ impl Desktop {
                 .child(caption(format!("{}/{}", i + 1, questions.len()), p));
         }
         let mut card = card.child(header.vertical_scrollbar(&header_scroll));
+        let answered = form.answered(i, cx);
+        if state.missing && !answered && !locked {
+            card = card.child(
+                caption("Answer this question to continue.", p)
+                    .text_color(color)
+                    .px(px(16.)),
+            );
+        }
         let selected_ids: HashSet<_> = form.selections[i].iter().collect();
         let navigation = window.use_keyed_state(format!("choice-focus-{id}"), cx, |_, cx| {
             let navigation = Navigation::new(q.options.len(), cx);
@@ -322,7 +345,6 @@ impl Desktop {
         } else {
             bottom = bottom.child(fill());
         }
-        let answered = form.answered(i, cx);
         let retryable = retry.is_some();
         let can_move = retryable || !locked && (answered || q.optional);
         let label = if retryable {
