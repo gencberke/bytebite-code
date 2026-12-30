@@ -39,6 +39,15 @@ impl Profile {
         self.approvals.push(grant);
     }
 
+    /// A retry may be a denial after a lost approval reply. Never withdraw
+    /// an established grant or an approval for a different request.
+    pub fn withdraw_approval(&mut self, client: &str, request: &str) -> bool {
+        let before = self.approvals.len();
+        self.approvals
+            .retain(|g| g.client_id != client || g.request_id != request);
+        self.approvals.len() != before
+    }
+
     /// Resolve lost replies from authoritative membership. An unconfirmed
     /// replacement does not remove a previous working pairing.
     pub fn reconcile(
@@ -309,6 +318,20 @@ mod tests {
         assert_eq!(restored.grants[0].scopes, grant.scopes);
         assert!(restored.approvals.is_empty());
         assert!(!restored.reconcile(&snapshot, |_| panic!()));
+        let mut denied = load();
+        assert!(!denied.withdraw_approval("other", "fresh"));
+        assert!(!denied.withdraw_approval("client", "other"));
+        assert!(denied.withdraw_approval("client", "fresh"));
+        assert_eq!(denied.grants[0].request_id, "old");
+        let retry_dir = tempfile::tempdir().unwrap();
+        let retry = Store::new(retry_dir.path());
+        retry.save(&denied).unwrap();
+        let mut denied = retry.load().unwrap().unwrap();
+        denied.reconcile(&snapshot, |_| {});
+        assert!(
+            denied.grants.is_empty(),
+            "a late approval must not restore consent"
+        );
         let mut revoked = load();
         revoked.revocations.push("client".to_string());
         revoked.reconcile(&snapshot, |_| {});

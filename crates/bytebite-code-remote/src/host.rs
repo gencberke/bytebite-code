@@ -27,6 +27,8 @@ use zeroize::Zeroizing;
 
 const CHANGED: &str = "Remote access changed. Check the current settings.";
 const EXPIRED: &str = "That request expired or changed. Connect again from the other device.";
+const ALREADY_APPROVED: &str =
+    "This request was already approved. Use Stop access in Your devices to disconnect it.";
 const UNAVAILABLE: &str = "Remote access cannot start without a private data directory.";
 const INTERVAL: Duration = Duration::from_secs(4);
 
@@ -187,6 +189,33 @@ impl State {
             .cloned()
             .ok_or_else(|| OFFLINE.into())
     }
+
+    // A lost reply can leave local consent waiting for a directory refresh.
+    // Withdraw it under the same state lock as refresh, before checking the
+    // lease or waiting for the network. Disable must save the withdrawal too.
+    fn begin_decision(
+        &mut self,
+        store: Option<&Store>,
+        client: &str,
+        request: &str,
+        approve: bool,
+    ) -> Result<Arc<Live>, String> {
+        if !approve {
+            let profile = self.profile.as_mut().ok_or(CHANGED)?;
+            if profile.withdraw_approval(client, request) {
+                store.ok_or(UNAVAILABLE)?.save(profile)?;
+            }
+            if profile
+                .grants
+                .iter()
+                .any(|grant| grant.client_id == client && grant.request_id == request)
+            {
+                return Err(ALREADY_APPROVED.into());
+            }
+        }
+        self.online()
+    }
+
     fn status(&self) -> Status {
         let profile = self.profile.as_ref();
         let live = self.live.as_ref();
@@ -321,7 +350,12 @@ impl RemoteHost {
                 scopes,
                 session_controls,
             } => {
-                let live = self.state()?.online()?;
+                let live = self.state()?.begin_decision(
+                    self.0.store.as_ref(),
+                    &client_id,
+                    &request_id,
+                    approve,
+                )?;
                 let _sync = live.sync.lock().await;
                 let request = live
                     .snapshot()
@@ -375,6 +409,9 @@ impl RemoteHost {
                     .await;
                 // Also reconcile when the directory acted but its response was lost.
                 live.wake.notify_one();
+                if approve && accepted.is_err() {
+                    return Err("Could not confirm approval. Access may have changed. Check Your devices before trying again.".into());
+                }
                 if !matches!(accepted?, Reply::Ok) || !self.state()?.current(&live) {
                     return Err(CHANGED.into());
                 }
@@ -1072,6 +1109,34 @@ mod tests {
             approvals: vec![],
             revocations: vec![],
         }
+    }
+
+    #[test]
+    fn denial_retires_local_consent_before_waiting_for_a_live_directory() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let mut profile = profile_with(grant());
+        profile.stage(RemoteGrant {
+            request_id: "new".into(),
+            ..grant()
+        });
+        store.save(&profile).unwrap();
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        // A lost lease prevents sending the reply. The local half must
+        // already be durable even when Disable is the very next action.
+        let deny = state.begin_decision(Some(&store), "phone", "new", false);
+        assert_eq!(deny.err().as_deref(), Some(OFFLINE));
+        assert!(store.load().unwrap().unwrap().approvals.is_empty());
+        state.disable(Some(&store)).unwrap();
+        let saved = store.load().unwrap().unwrap();
+        assert!(!saved.enabled);
+        assert!(saved.approvals.is_empty());
+        assert_eq!(saved.grants[0].request_id, "pairing");
+        let stale = state.begin_decision(Some(&store), "phone", "pairing", false);
+        assert_eq!(stale.err().as_deref(), Some(ALREADY_APPROVED));
     }
 
     #[test]
