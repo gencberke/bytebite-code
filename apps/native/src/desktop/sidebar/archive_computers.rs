@@ -3,16 +3,15 @@
 use super::*;
 use crate::peer::{ActivitySource, ArchiveComputer, ArchiveUpdate};
 use crate::remote::{
-    Directory, Peer,
+    Directory, Peer, ReadGrant,
     archive::Archived,
     lifecycle::{Request, ResultState},
     owned_read,
 };
 use bytebite_code_native_client::remote::archive::Archive;
 
-#[derive(Default)]
 pub(super) struct Section {
-    pub binding: String,
+    binding: ReadGrant,
     pub label: String,
     pub laptop: bool,
     pub page: Archive,
@@ -26,6 +25,22 @@ pub(super) struct Section {
 }
 
 impl Section {
+    fn new(binding: ReadGrant) -> Self {
+        Self {
+            binding,
+            label: String::new(),
+            laptop: false,
+            page: Archive::default(),
+            peer: None,
+            failures: Vec::new(),
+            online: false,
+            read: None,
+            watch: None,
+            cursor: None,
+            epoch: None,
+        }
+    }
+
     pub(super) fn live(&self) -> Option<&Peer> {
         self.peer.as_ref().filter(|_| self.online)
     }
@@ -62,14 +77,13 @@ impl Desktop {
         };
         let mut changed = false;
         sections.retain_mut(|source| {
-            let Some(directory) = directory else {
+            let Some(directory) = directory.filter(|d| source.binding.retained_by(d)) else {
                 changed = true;
                 return false;
             };
             let Some(peer) = &source.peer else {
                 // A label without a live route never carries Session data.
-                changed |= !directory.has_read_grant();
-                return directory.has_read_grant();
+                return true;
             };
             if !directory.retains_read_grant(peer) {
                 changed = true;
@@ -111,20 +125,29 @@ impl Desktop {
         let mut refresh = Vec::new();
         let mut changed = prior.len() != inventory.len();
         for device in inventory {
+            if !grants
+                .borrow()
+                .as_ref()
+                .is_some_and(|d| device.binding.retained_by(d))
+            {
+                changed = true;
+                continue;
+            }
             let old = prior.iter().position(|s| s.binding == device.binding);
             changed |= old != Some(0);
-            let mut section = old.map(|i| prior.remove(i)).unwrap_or_default();
+            let mut section = old
+                .map(|i| prior.remove(i))
+                .unwrap_or_else(|| Section::new(device.binding.clone()));
             if let Some(peer) = &section.peer
                 && !grants
                     .borrow()
                     .as_ref()
                     .is_some_and(|d| d.retains_read_grant(peer))
             {
-                section = Section::default();
+                section = Section::new(device.binding);
                 changed = true;
             }
             changed |= section.label != device.label || section.laptop != device.laptop;
-            section.binding = device.binding;
             section.label = device.label;
             section.laptop = device.laptop;
             let next = device.peer.filter(|peer| self.remote.readable(peer));

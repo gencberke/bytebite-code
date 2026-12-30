@@ -9,7 +9,7 @@ mod drafts;
 mod forks;
 mod grants;
 pub mod queue;
-pub use grants::Directory;
+pub use grants::{Directory, ReadGrant};
 mod launch;
 pub mod lifecycle;
 mod reader;

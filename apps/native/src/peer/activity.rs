@@ -105,7 +105,7 @@ enum ActivityChange {
 /// A verified outgoing binding can outlive the transport. The label alone
 /// never authorizes a read. Only a current Peer may supply a page.
 pub struct ArchiveComputer {
-    pub binding: String,
+    pub binding: crate::remote::ReadGrant,
     pub label: String,
     pub laptop: bool,
     pub peer: Option<Peer>,
@@ -236,9 +236,9 @@ impl ActivityInventory {
         if client.client_id.is_none() {
             return result;
         }
-        if crate::remote::Directory::read(client, None).is_none() {
+        let Some(directory) = crate::remote::Directory::read(client, None) else {
             return Self::uncertain();
-        }
+        };
         let mut seen = std::collections::HashSet::new();
         let mut bound = false;
         let mut dialing = false;
@@ -248,16 +248,13 @@ impl ActivityInventory {
             let Some(binding) = device.binding.as_ref() else {
                 continue;
             };
-            if binding.request_id == "local"
-                || !binding.scopes.contains(&Scope::Read)
-                || !seen.insert(binding.request_id.clone())
-                || client.connections.iter().any(|c| {
-                    c.host_id == binding.host_id && c.grant_id == binding.request_id && c.ended
-                })
-            {
+            let Some(grant) = directory
+                .read_grant(&binding.host_id, &binding.request_id)
+                .filter(|_| seen.insert(binding.request_id.clone()))
+            else {
                 result.incomplete = true;
                 continue;
-            }
+            };
             bound = true;
             let laptop = client.snapshot.as_ref().is_some_and(|s| {
                 s.devices.iter().any(|d| {
@@ -267,7 +264,7 @@ impl ActivityInventory {
             let peer = device.peer.filter(|peer| allowed(peer));
             let cursor = peer.as_ref().and_then(|p| status.cursor(p));
             result.archives.push(ArchiveComputer {
-                binding: binding.request_id.clone(),
+                binding: grant,
                 label: device.label.clone(),
                 laptop,
                 peer: peer.clone(),

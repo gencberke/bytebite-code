@@ -6,6 +6,28 @@ use std::collections::{HashMap, HashSet};
 
 type Binding = (String, String);
 
+/// An approved computer can have a label before it has a route. This
+/// identity can retain that label but cannot authorize reading or acting.
+#[derive(Clone, PartialEq, Eq, Hash)]
+pub struct ReadGrant {
+    origin: String,
+    account: String,
+    client: String,
+    binding: Binding,
+}
+
+impl ReadGrant {
+    pub fn retained_by(&self, directory: &Directory) -> bool {
+        self.origin == directory.origin
+            && self.account == directory.account
+            && self.client == directory.client
+            && directory
+                .bindings
+                .get(&self.binding)
+                .is_some_and(|scopes| scopes.contains(&RemoteScope::Read))
+    }
+}
+
 #[derive(Clone, PartialEq, Eq)]
 pub struct Directory {
     pub(super) origin: String,
@@ -136,6 +158,30 @@ impl Directory {
             readable,
             removed,
         })
+    }
+
+    fn grant(&self, binding: Binding) -> ReadGrant {
+        ReadGrant {
+            origin: self.origin.clone(),
+            account: self.account.clone(),
+            client: self.client.clone(),
+            binding,
+        }
+    }
+
+    pub fn read_grant(&self, host: &str, request: &str) -> Option<ReadGrant> {
+        let grant = self.grant((host.to_owned(), request.to_owned()));
+        (request != "local" && grant.retained_by(self)).then_some(grant)
+    }
+
+    /// Track which host can wake an idle reader even while another host
+    /// stays connected. A removal alone does not schedule a status read.
+    pub fn read_access(&self) -> HashMap<ReadGrant, bool> {
+        self.bindings
+            .iter()
+            .filter(|((_, id), scopes)| id != "local" && scopes.contains(&RemoteScope::Read))
+            .map(|(key, _)| (self.grant(key.clone()), self.readable.contains(key)))
+            .collect()
     }
 
     pub fn has_bindings(&self) -> bool {

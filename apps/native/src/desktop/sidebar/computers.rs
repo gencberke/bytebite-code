@@ -4,23 +4,15 @@ use super::*;
 use crate::peer::{
     ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ReadTransfer,
 };
-use crate::remote::Peer;
+use crate::remote::{Peer, ReadGrant};
 use bytebite_code_contracts::Snapshot;
-
-#[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
-enum Access {
-    #[default]
-    None,
-    Granted,
-    Connected,
-}
 
 #[derive(Default)]
 pub(super) struct Computers {
     active: bool,
     pub(super) following: bool,
     returning: Vec<ReadTransfer>,
-    access: Access,
+    access: HashMap<ReadGrant, bool>,
     lease: Option<Task<()>>,
     watchers: HashMap<Peer, Task<()>>,
     pub(super) items: Vec<ActivityComputer>,
@@ -70,12 +62,18 @@ impl Computers {
         had_rows
     }
 
-    fn should_wake(&mut self, next: Access, signing_out: bool) -> bool {
-        // A queued pre-sign-out result must not restart the old visit.
-        // Wake once for a new grant even while its route is still dialing.
-        let previous = self.access;
-        self.access = if signing_out { Access::None } else { next };
-        self.access > previous && self.lease.is_none()
+    fn should_wake(&mut self, next: HashMap<ReadGrant, bool>, signing_out: bool) -> bool {
+        if signing_out {
+            self.access.clear();
+            return false;
+        }
+        let new_access = next.iter().any(|(grant, live)| {
+            self.access
+                .get(grant)
+                .is_none_or(|was_live| *live && !was_live)
+        });
+        self.access = next;
+        new_access && self.lease.is_none()
     }
 
     pub(super) fn source(&self, source: usize) -> Option<&ActivityComputer> {
@@ -291,14 +289,7 @@ impl Desktop {
         computers.watchers.retain(|peer, _| directory.lists(peer));
         computers.items.retain(|item| directory.lists(&item.peer));
         let signing_out = self.preferences.read(cx).signing_out();
-        let access = if directory.has_readable() {
-            Access::Connected
-        } else if directory.has_read_grant() {
-            Access::Granted
-        } else {
-            Access::None
-        };
-        let wake = computers.should_wake(access, signing_out);
+        let wake = computers.should_wake(directory.read_access(), signing_out);
         if !directory.has_bindings() {
             // Confirmed removal has no reason to run another status read.
             computers.lease = None;
@@ -377,7 +368,29 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Access::*, Computers};
+    use super::Computers;
+
+    fn linked(host: &str) -> crate::remote::Status {
+        use serde_json::{from_value, json};
+        crate::remote::Status {
+                host: from_value(json!({
+                    "mode":"off","grants":[],"connected":[],"devices":[],"pending":[],
+                    "activity":[],"pendingRevocations":0
+                })).unwrap(),
+                client: from_value(json!({
+                    "available":true,"origin":"server","clientId":"client",
+                    "connections":[{"hostId":host,"grantId":host,"connected":true,"ended":false,"cursor":""}],
+                    "snapshot":{
+                        "accountId":"account","username":"user","language":"en","theme":"system",
+                        "version":1,"leaseUntilMs":1,"pending":[],
+                        "devices":[{"endpointId":"client","role":"client","label":"Here","online":true,"suspended":false,"lastSeenMs":0},{"endpointId":host,"role":"host","label":"Remote","online":true,
+                            "suspended":false,"lastSeenMs":0}],
+                        "bindings":[{"hostId":host,"clientId":"client","requestId":host,
+                            "active":true,"scopes":["read"]}]
+                    }
+                })).unwrap(),
+            }
+    }
 
     #[test]
     fn hiding_and_visiting_a_peer_preserves_both_computers_read_deadlines() {
@@ -386,25 +399,8 @@ mod tests {
         use serde_json::{from_value, json};
 
         let owner = |host: &str, at: i64| {
-            let status = crate::remote::Status {
-                host: from_value(json!({
-                    "mode":"off","grants":[],"connected":[],"devices":[],"pending":[],
-                    "activity":[],"pendingRevocations":0
-                })).unwrap(),
-                client: from_value(json!({
-                    "available":true,"clientId":"client",
-                    "connections":[{"hostId":host,"grantId":host,"connected":true,"ended":false,"cursor":""}],
-                    "snapshot":{
-                        "accountId":"account","username":"user","language":"en","theme":"system",
-                        "version":1,"leaseUntilMs":1,"pending":[],
-                        "devices":[{"endpointId":host,"role":"host","label":"Remote","online":true,
-                            "suspended":false,"lastSeenMs":0}],
-                        "bindings":[{"hostId":host,"clientId":"client","requestId":host,
-                            "active":true,"scopes":["read"]}]
-                    }
-                })).unwrap(),
-            };
-            let peer = status.devices().pop().unwrap().peer.unwrap();
+            let status = linked(host);
+            let peer = status.devices().into_iter().find_map(|d| d.peer).unwrap();
             let snapshot: super::Snapshot = from_value(json!({
                 "epoch":"store","sequence":10,"providerUpdates":{"checksEnabled":false,"entries":[]},
                 "projects":[],"sessions":[{
@@ -458,14 +454,25 @@ mod tests {
             active: true,
             ..Default::default()
         };
-        assert!(visit.should_wake(Connected, false));
+        let first = crate::remote::Directory::read(&linked("A").client, None).unwrap();
+        let second = crate::remote::Directory::read(&linked("B").client, None).unwrap();
+        let a = first.read_access();
+        let b = second.read_access();
+        let grant = b.keys().next().unwrap();
+        assert!(!grant.retained_by(&first));
+        let mut both = a.clone();
+        both.insert(grant.clone(), false);
+        assert!(visit.should_wake(a.clone(), false));
         visit.reset(visit.active);
         assert!(visit.active);
-        assert!(!visit.should_wake(Connected, true));
-        assert!(!visit.should_wake(None, false));
-        assert!(visit.should_wake(Granted, false));
-        assert!(!visit.should_wake(Granted, false));
-        assert!(visit.should_wake(Connected, false));
-        assert!(!visit.should_wake(Connected, false));
+        assert!(!visit.should_wake(a.clone(), true));
+        assert!(visit.should_wake(a.clone(), false));
+        assert!(!visit.should_wake(a.clone(), false));
+        // A stays connected throughout B's approval, dial and removal.
+        assert!(visit.should_wake(both.clone(), false));
+        assert!(!visit.should_wake(both.clone(), false));
+        both.extend(b);
+        assert!(visit.should_wake(both, false));
+        assert!(!visit.should_wake(a, false));
     }
 }
