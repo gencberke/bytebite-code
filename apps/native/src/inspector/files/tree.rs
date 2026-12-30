@@ -187,6 +187,8 @@ mod tests {
             Row::new("Load more", Style::Normal).action(Action::More(More {
                 path: String::new(),
                 cursor: "next".into(),
+                page: 2,
+                retry: false,
                 binding: None,
                 revision: None,
             })),
@@ -211,6 +213,7 @@ mod tests {
             Row::new("file", Style::File).action(Action::Open(Location::File {
                 path: "src/file".into(),
                 line: None,
+                end_line: None,
                 column: None,
             }))
         };

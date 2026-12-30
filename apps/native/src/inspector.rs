@@ -78,6 +78,7 @@ enum Location {
         path: String,
         line: Option<u32>,
         column: Option<u32>,
+        end_line: Option<u32>,
     },
     Detail(session::Detail),
 }
@@ -172,7 +173,7 @@ struct Page {
     notice: String,
     checked: bool,
     audio: bool,
-    highlight: Option<usize>,
+    highlight: Option<std::ops::Range<usize>>,
     file: Option<String>,
     previous: Option<u32>,
     next: Option<u32>,
@@ -469,23 +470,37 @@ impl Inspector {
     }
 
     pub fn open_file(&mut self, path: String, window: &mut Window, cx: &mut Context<Self>) {
-        self.open_file_at(path, None, None, window, cx);
+        self.open_file_at(crate::links::FileReference::at_path(path), window, cx);
     }
 
     pub fn open_file_at(
         &mut self,
-        path: String,
-        line: Option<u32>,
-        column: Option<u32>,
+        reference: crate::links::FileReference,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if !self.visible || self.session.is_none() {
             return;
         }
+        let crate::links::FileReference {
+            path,
+            line,
+            column,
+            end_line,
+        } = reference;
         let line = line.filter(|n| *n > 0);
         let column = column.filter(|n| *n > 0 && line.is_some());
-        self.open(Location::File { path, line, column }, window, cx);
+        let end_line = end_line.filter(|end| line.is_some_and(|start| *end >= start));
+        self.open(
+            Location::File {
+                path,
+                line,
+                column,
+                end_line,
+            },
+            window,
+            cx,
+        );
     }
 
     fn open_editor(&self, cx: &mut Context<Self>) {
@@ -498,11 +513,12 @@ impl Inspector {
         if !self.visible || self.loading || self.error.is_some() || !self.screen.page.checked {
             return;
         }
+        let link = self.linked_position();
         cx.emit(InspectorEvent::OpenEditor {
             session_id: session.id.clone(),
             path: self.screen.page.title.clone(),
-            line: *line,
-            column: *column,
+            line: link.map(|pos| pos.line).or(*line),
+            column: link.map_or(*column, |pos| pos.column),
         });
     }
 
@@ -636,9 +652,15 @@ impl Inspector {
                     }
                     Location::Diff(file) => worker(move || changes::diff(&file)).await,
                     Location::Root(Tab::Files) => files::root(engine, id, anchor.unwrap()).await,
-                    Location::File { path, line, .. } => {
+                    Location::File {
+                        path,
+                        line,
+                        end_line,
+                        ..
+                    } => {
                         let page =
-                            files::read(engine.clone(), id, path, line, binding, None).await?;
+                            files::read(engine.clone(), id, path, line, end_line, binding, None)
+                                .await?;
                         if let Some((revision, binding, index)) = sheet
                             && page.revision.as_ref() == Some(&revision)
                             && page.binding.as_ref() == Some(&binding)
@@ -682,7 +704,8 @@ impl Inspector {
                 })
                 .map(|(i, _)| i);
         }
-        self.screen.position_source(&mut page);
+        let link = self.linked_position();
+        self.screen.position_source(&mut page, link);
         self.screen.reveal = false;
         self.screen.release_document();
         self.screen.page = page;
@@ -789,12 +812,8 @@ impl Inspector {
             Action::Open(location) => self.open(location, window, cx),
             Action::Session(id) => cx.emit(InspectorEvent::OpenSession(id)),
             Action::Copy => crate::clipboard::write(row.text.clone(), cx),
-            Action::Folder { path, expanded } => {
-                self.folder(index, path, expanded, None, window, cx)
-            }
-            Action::More(more) => {
-                self.folder(index, more.path.clone(), false, Some(more), window, cx)
-            }
+            Action::Folder { path, expanded } => self.folder(index, path, expanded, window, cx),
+            Action::More(more) => self.load_more(index, more, window, cx),
             Action::Comment(_) => {
                 if self.editor.is_some() || self.session.as_ref().is_none_or(|s| s.archived) {
                     return;

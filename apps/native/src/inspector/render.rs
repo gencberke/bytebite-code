@@ -152,6 +152,7 @@ impl Inspector {
                             Location::File {
                                 path: path.clone(),
                                 line: None,
+                                end_line: None,
                                 column: None,
                             },
                             window,
@@ -439,7 +440,13 @@ impl Inspector {
                         }),
                 )
             }
-            if self.screen.page.highlight == Some(index) {
+            if self
+                .screen
+                .page
+                .highlight
+                .as_ref()
+                .is_some_and(|range| range.contains(&index))
+            {
                 line = line.bg(p.selected);
             }
             if let Some(cells) = &row.cells {

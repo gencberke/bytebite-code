@@ -16,10 +16,12 @@ const TREE_LIMIT: usize = 10_000;
 const FILE_LIMIT: usize = 1024 * 1024;
 const TYPEAHEAD_WINDOW: Duration = Duration::from_millis(600);
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct More {
     pub path: String,
     cursor: String,
+    page: usize,
+    retry: bool,
     binding: Option<String>,
     revision: Option<String>,
 }
@@ -37,11 +39,19 @@ async fn directory(
         cursor: more.as_ref().map(|m| m.cursor.clone()),
     };
     let page = engine.read_workspace_directory(request).await;
+    checked_directory(page, &id, &path, more.as_ref(), depth)
+}
+
+fn checked_directory(
+    page: WorkspaceDirectoryPage,
+    id: &str,
+    path: &str,
+    more: Option<&More>,
+    depth: usize,
+) -> Result<(String, Vec<Row>), String> {
     if page.session_id != id
         || page.path != path
-        || more
-            .as_ref()
-            .is_some_and(|m| m.binding != page.workspace_binding || m.revision != page.revision)
+        || more.is_some_and(|m| m.binding != page.workspace_binding || m.revision != page.revision)
     {
         return Err("The folder changed. Refresh Files to read it again.".into());
     }
@@ -58,11 +68,11 @@ async fn directory(
                 || page
                     .entries
                     .iter()
-                    .any(|entry| !child_of(&path, &entry.name, &entry.path))
+                    .any(|entry| !child_of(path, &entry.name, &entry.path))
             {
                 return Err("The folder changed. Refresh Files to read it again.".into());
             }
-            Ok((binding, entries(page, depth)))
+            Ok((binding, entries(page, depth, more.map_or(1, |m| m.page))))
         }
         Outcome::WorkspaceUnavailable | Outcome::SessionUnavailable => {
             Err("The session workspace is unavailable.".into())
@@ -88,7 +98,7 @@ fn child_of(parent: &str, name: &str, path: &str) -> bool {
     }
 }
 
-fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
+fn entries(page: WorkspaceDirectoryPage, depth: usize, number: usize) -> Vec<Row> {
     let mut rows = Vec::with_capacity(page.entries.len() + 1);
     for entry in page.entries {
         let mut row = Row {
@@ -112,6 +122,7 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
                 row.action = Some(Action::Open(Location::File {
                     path: entry.path,
                     line: None,
+                    end_line: None,
                     column: None,
                 }));
             }
@@ -131,6 +142,8 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
         let mut row = Row::new("Load more", Style::Normal).action(Action::More(More {
             path: page.path,
             cursor,
+            page: number + 1,
+            retry: false,
             binding: page.workspace_binding,
             revision: page.revision,
         }));
@@ -149,6 +162,7 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
 
 mod git_marks;
 pub(super) use git_marks::GitMarks;
+mod paging;
 mod position;
 mod search;
 mod tree;
@@ -161,7 +175,6 @@ impl Inspector {
         index: usize,
         path: String,
         expanded: bool,
-        more: Option<More>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -180,13 +193,12 @@ impl Inspector {
             return;
         }
         let Some(session) = &self.session else { return };
-        let paging = more.is_some();
         let children = directory(
             self.engine.clone(),
             session.id.clone(),
             path.clone(),
-            more,
-            depth + usize::from(!paging),
+            None,
+            depth + 1,
         );
         self.run(window, cx, children, move |view, (binding, children)| {
             if view.screen.page.binding.as_ref() != Some(&binding) {
@@ -194,20 +206,16 @@ impl Inspector {
                 return;
             }
             let rows = &mut view.screen.page.rows;
-            if rows.len() + children.len() - usize::from(paging) > TREE_LIMIT {
+            if rows.len() + children.len() > TREE_LIMIT {
                 view.error =
                     Some("Too many files are open. Collapse a folder to load more.".into());
                 return;
             }
-            if paging {
-                rows.splice(index..=index, children);
-            } else {
-                rows[index].action = Some(Action::Folder {
-                    path,
-                    expanded: true,
-                });
-                rows.splice(index + 1..index + 1, children);
-            }
+            rows[index].action = Some(Action::Folder {
+                path,
+                expanded: true,
+            });
+            rows.splice(index + 1..index + 1, children);
         });
     }
 }
@@ -217,6 +225,7 @@ pub(super) async fn read(
     id: String,
     path: String,
     line: Option<u32>,
+    end_line: Option<u32>,
     binding: Option<String>,
     revision: Option<String>,
 ) -> Result<Page, String> {
@@ -242,10 +251,12 @@ pub(super) async fn read(
     {
         return Err(STALE.into());
     }
-    if let Some(number) = line.filter(|n| *n > 1)
-        && matches!(result.content, Content::TextWindow { .. })
+    if let Some(number) = line
+        && let Content::TextWindow { end_line: last, .. } = &result.content
+        && (number > 1 || end_line.is_some_and(|end| end > *last))
     {
         request.line = Some(number);
+        request.end_line = end_line;
         let window = engine.read_workspace_file(request.clone()).await;
         if window.session_id != id
             || window.path != result.path
@@ -600,6 +611,7 @@ impl Inspector {
             session.id.clone(),
             path,
             line,
+            None,
             Some(binding),
             Some(revision),
         );
@@ -607,6 +619,7 @@ impl Inspector {
             this.screen.location = Location::File {
                 path: page.title.clone(),
                 line,
+                end_line: None,
                 column: None,
             };
             this.screen.reveal = line.is_some();

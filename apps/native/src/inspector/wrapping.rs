@@ -96,6 +96,7 @@ mod tests {
         let mut screen = Screen::new(Location::File {
             path: "notes.txt".into(),
             line: None,
+            end_line: None,
             column: None,
         });
         let mut page = Page::new("notes.txt");

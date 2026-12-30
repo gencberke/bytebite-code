@@ -117,6 +117,7 @@ mod tests {
             Row::default().action(Action::Open(Location::File {
                 path: path.into(),
                 line: None,
+                end_line: None,
                 column: None,
             }))
         };

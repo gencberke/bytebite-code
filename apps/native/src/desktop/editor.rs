@@ -59,9 +59,8 @@ impl Desktop {
         } else {
             self.show_inspector = true;
             self.sync_surface(window, cx);
-            self.inspector.update(cx, |panel, cx| {
-                panel.open_file_at(reference.path, reference.line, reference.column, window, cx)
-            });
+            self.inspector
+                .update(cx, |panel, cx| panel.open_file_at(reference, window, cx));
         }
     }
 

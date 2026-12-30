@@ -75,6 +75,7 @@ impl Key {
             Self::File(path) => Location::File {
                 path: path.clone(),
                 line: None,
+                end_line: None,
                 column: None,
             },
         })
@@ -86,12 +87,19 @@ struct Position {
     back: Vec<Screen>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct FileLink {
+    pub line: u32,
+    pub column: Option<u32>,
+    pub end_line: Option<u32>,
+}
+
 struct Deck {
     order: Vec<Key>,
     current: Key,
     positions: HashMap<Key, Position>,
     // A paged source window is not a new conversation link.
-    links: HashMap<Key, (u32, Option<u32>)>,
+    links: HashMap<Key, FileLink>,
     binding: Option<String>,
     limited: bool,
     changed_paths: Vec<String>,
@@ -471,10 +479,18 @@ impl Inspector {
         if let Location::File {
             line: Some(line),
             column,
+            end_line,
             ..
         } = &location
         {
-            self.tabs.deck.links.insert(key.clone(), (*line, *column));
+            self.tabs.deck.links.insert(
+                key.clone(),
+                FileLink {
+                    line: *line,
+                    column: *column,
+                    end_line: *end_line,
+                },
+            );
         }
         if positioned
             || (!self.tabs.deck.positions.contains_key(&key)
@@ -505,6 +521,9 @@ impl Inspector {
             self.tabs.deck.tree = files::TreeAnchor::capture(&self.screen.page);
         }
         self.tabs.deck.tree.for_refresh()
+    }
+    pub(super) fn linked_position(&self) -> Option<FileLink> {
+        self.tabs.deck.links.get(&self.tabs.deck.current).copied()
     }
     pub(super) fn binding(&self) -> Option<String> {
         self.tabs.deck.binding.clone()
@@ -620,6 +639,7 @@ mod tests {
         let mut screen = Screen::new(Location::File {
             path: "src/lib.rs".into(),
             line: Some(42),
+            end_line: None,
             column: Some(5),
         });
         screen.page.source_line("source", "42".into());

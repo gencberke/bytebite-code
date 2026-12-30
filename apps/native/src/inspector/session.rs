@@ -312,6 +312,7 @@ pub(super) fn detail(engine: &Engine, id: &str, target: Detail) -> Result<Page, 
                         row.action = Some(Action::Open(Location::File {
                             path: file.path.preview,
                             line: None,
+                            end_line: None,
                             column: None,
                         }));
                     }

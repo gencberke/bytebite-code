@@ -221,17 +221,6 @@ impl SavedPanel {
         }
         self.active_tab_id = SIDE.into();
     }
-    fn preserve_ranges(&mut self, old: &Self) {
-        for tab in self.tabs.iter_mut().filter(|t| t.kind == "file") {
-            if let Some(previous) = old
-                .tabs
-                .iter()
-                .find(|p| p.id == tab.id && p.line == tab.line && p.column == tab.column)
-            {
-                tab.end_line = previous.end_line;
-            }
-        }
-    }
     fn deck(&self) -> Deck {
         let mut deck = Deck::default();
         deck.order.clear();
@@ -240,11 +229,19 @@ impl SavedPanel {
             if let Some(line) = entry.line
                 && let Key::File(path) = &key
             {
-                deck.links.insert(key.clone(), (line, entry.column));
+                deck.links.insert(
+                    key.clone(),
+                    FileLink {
+                        line,
+                        column: entry.column,
+                        end_line: entry.end_line,
+                    },
+                );
                 let mut screen = Screen::new(Location::File {
                     path: path.clone(),
                     line: Some(line),
                     column: entry.column,
+                    end_line: entry.end_line,
                 });
                 screen.reveal = true;
                 screen.table_source = true;
@@ -281,11 +278,13 @@ impl SavedPanel {
                 Key::Tool(Tab::Changes) => Entry::tool("changes"),
                 Key::Tool(Tab::Session) => Entry::tool("subagents"),
                 Key::File(path) => {
-                    let (line, column) = deck
-                        .links
-                        .get(key)
-                        .map_or((None, None), |(line, column)| (Some(*line), *column));
-                    let Some(file) = Entry::file(path, line, column, None) else {
+                    let link = deck.links.get(key);
+                    let Some(file) = Entry::file(
+                        path,
+                        link.map(|p| p.line),
+                        link.and_then(|p| p.column),
+                        link.and_then(|p| p.end_line),
+                    ) else {
                         continue;
                     };
                     file
@@ -477,7 +476,7 @@ impl PanelStore {
     pub fn get(&self, id: &str) -> Option<&SavedPanel> {
         self.panels.get(id)
     }
-    pub fn update(&mut self, id: &str, mut panel: SavedPanel) {
+    pub fn update(&mut self, id: &str, panel: SavedPanel) {
         if self.gone.contains(id) {
             return;
         }
@@ -487,7 +486,6 @@ impl PanelStore {
             if old.has_side() != panel.has_side() {
                 return;
             }
-            panel.preserve_ranges(old);
             if old == &panel {
                 return;
             }
@@ -612,7 +610,17 @@ mod tests {
             deck.order,
             [Key::file("src/main.rs"), Key::Tool(Tab::Session)]
         );
-        assert_eq!(deck.links.get(&deck.current), Some(&(14, Some(3))));
+        assert!(matches!(
+            deck.positions[&deck.current].screen.location,
+            Location::File {
+                line: Some(14),
+                column: Some(3),
+                end_line: Some(18),
+                ..
+            }
+        ));
+        let restored = SavedPanel::from_deck(&deck, "/root");
+        assert_eq!(restored.tabs[0].end_line, Some(18));
         let written = serde_json::to_value(&panel).unwrap();
         assert_eq!(
             written,
