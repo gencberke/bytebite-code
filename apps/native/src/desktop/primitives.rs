@@ -158,14 +158,24 @@ pub(super) fn menu_icon(
     handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
-    menu_action(name, label.clone(), p, cx, handler)
+    menu_glyph(name, label.clone(), glyph, p, cx, handler).tooltip(move |window, cx| {
+        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+    })
+}
+
+pub(super) fn menu_glyph(
+    name: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    glyph: &'static str,
+    p: Palette,
+    cx: &Cx,
+    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+) -> Stateful<Div> {
+    menu_action(name, label, p, cx, handler)
         .w(px(28.))
         .justify_center()
         .text_color(p.muted)
         .child(mark(glyph, 16., p.muted))
-        .tooltip(move |window, cx| {
-            gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-        })
 }
 
 pub(super) fn icon(

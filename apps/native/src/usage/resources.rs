@@ -112,19 +112,17 @@ pub(crate) fn cpu_label(percent: Option<f64>) -> Option<String> {
 }
 
 /// The accessible label of the Resources status bar icon.
-pub(crate) fn label(view: Option<&ResourceView>) -> String {
-    let Some(view) = view else {
+pub(crate) fn label(sample: Option<&ResourceUsageSample>) -> String {
+    let Some(sample) = sample else {
         return "Resource usage".into();
     };
-    if view.read_error.is_some() {
+    let Some(total) = sample.total.as_ref().filter(|_| sample.error.is_none()) else {
         return "Resource usage could not be read".into();
-    }
-    match &view.cpu_label {
-        None => format!(
-            "Resource usage: memory {}, CPU not measured yet",
-            view.memory_label
-        ),
-        Some(cpu) => format!("Resource usage: CPU {cpu}, memory {}", view.memory_label),
+    };
+    let (cpu, memory) = figures(total);
+    match cpu {
+        None => format!("Resource usage: memory {memory}, CPU not measured yet"),
+        Some(cpu) => format!("Resource usage: CPU {cpu}, memory {memory}"),
     }
 }
 

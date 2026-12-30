@@ -50,9 +50,6 @@ pub fn label(which: Panel, model: &Model) -> String {
     match which {
         Panel::Usage => "Usage".into(),
         Panel::Updates => updates::label(&updates::view(&model.snapshot)),
-        Panel::Resources => {
-            let view = model.resources.as_deref().map(resources::view);
-            resources::label(view.as_ref())
-        }
+        Panel::Resources => resources::label(model.resources.as_deref()),
     }
 }

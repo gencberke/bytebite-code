@@ -1382,15 +1382,24 @@ impl Desktop {
                     ink.muted = p.danger;
                 }
             }
+            let label = SharedString::from(label);
+            let owner = cx.weak_entity();
             footer = footer.child(
-                menu_icon(
+                menu_glyph(
                     format!("sidebar-{which:?}"),
-                    label,
+                    label.clone(),
                     glyph,
                     ink,
                     cx,
                     move |this, w, cx| this.toggle(popover.clone(), w, cx),
                 )
+                .tooltip(move |window, cx| {
+                    if which == usage::Panel::Resources {
+                        Self::resource_tooltip(owner.clone(), cx)
+                    } else {
+                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
+                    }
+                })
                 .size(px(24.))
                 .when(highlight || self.popover.as_ref() == Some(&popup), |d| {
                     d.bg(p.selected)

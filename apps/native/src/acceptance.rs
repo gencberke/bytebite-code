@@ -2308,6 +2308,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
         "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.settings,cx.reduce_motion()),
         "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
+        "reading_resources":d.usage_watch.reading_resources,
+        "resource_sample":d.model.resources.as_ref().map(|s| json!({
+            "generation":s.generation,"sequence":s.sequence,"rows":s.rows.len(),
+            "cpu":s.total.as_ref().is_some_and(|total| total.cpu_percent.is_some())
+        })),
         "text_sizes":[d.palette.ui_size as u8, d.palette.chat_size as u8, d.palette.code_size as u8],
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),

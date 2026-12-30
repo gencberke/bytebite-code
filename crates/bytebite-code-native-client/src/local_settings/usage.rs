@@ -8,6 +8,7 @@ use tokio::sync::watch;
 pub enum UsageView {
     Limits,
     Resources,
+    Both,
 }
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -27,8 +28,8 @@ impl Demand {
             return Self::default();
         }
         Self {
-            limits: settings_limits || matches!(popover, Some(UsageView::Limits)),
-            resources: matches!(popover, Some(UsageView::Resources)),
+            limits: settings_limits || matches!(popover, Some(UsageView::Limits | UsageView::Both)),
+            resources: matches!(popover, Some(UsageView::Resources | UsageView::Both)),
         }
     }
 
@@ -148,7 +149,11 @@ mod tests {
                     watching: false, ..
                 } => "stop",
                 Command::OpenUsageLimits { .. } => "open",
-                _ => panic!("unexpected resource command"),
+                Command::WatchResourceUsage { watching: true, .. } => "resources on",
+                Command::WatchResourceUsage {
+                    watching: false, ..
+                } => "resources off",
+                _ => panic!("unexpected usage command"),
             })
             .unwrap();
         });
@@ -161,7 +166,11 @@ mod tests {
         state.update(true, true, Some(UsageView::Limits), false);
         assert_eq!(next().await, "start");
         assert_eq!(next().await, "open");
+        // Hovering the gauge must not close or reopen an existing limits view.
+        state.update(true, true, Some(UsageView::Both), false);
+        assert_eq!(next().await, "resources on");
         state.update(true, true, Some(UsageView::Limits), true);
+        assert_eq!(next().await, "resources off");
         state.update(true, true, None, true);
         state.update(false, true, None, true);
         assert_eq!(next().await, "stop");
