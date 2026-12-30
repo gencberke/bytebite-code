@@ -3,6 +3,8 @@
 mod archive;
 pub use archive::Stamp as ArchiveStamp;
 pub use archive::archived_label;
+#[cfg_attr(not(windows), path = "../../../desktop/src-tauri/src/folder_window.rs")]
+mod folder_window;
 mod releases;
 mod retention;
 mod saves;
@@ -27,12 +29,19 @@ pub(super) struct GeneralState {
     log_opener: FocusHandle,
     log_reader: FocusHandle,
     log_scroll: ScrollHandle,
-    opening_folder: bool,
+    log_generation: u64,
+    folder: Folder,
     archive: archive::Archive,
     retention: Option<retention::Proposal>,
     periods: retention::Periods,
     pending: Vec<(String, Change)>,
     saves: saves::Saves,
+}
+
+enum Folder {
+    Idle,
+    Opening,
+    Failed,
 }
 
 #[derive(Default)]
@@ -62,7 +71,8 @@ impl GeneralState {
             log_opener: cx.focus_handle().tab_stop(true),
             log_reader: cx.focus_handle().tab_stop(true),
             log_scroll: ScrollHandle::new(),
-            opening_folder: false,
+            log_generation: 0,
+            folder: Folder::Idle,
             archive: Default::default(),
             retention: None,
             periods: Default::default(),
@@ -74,7 +84,8 @@ impl GeneralState {
     pub(super) fn dismiss(&mut self) {
         self.generation += 1;
         self.log = Log::Closed;
-        self.opening_folder = false;
+        self.log_generation += 1;
+        self.folder = Folder::Idle;
         self.archive.leave_settings();
         self.usage.leave();
         self.retention = None;
@@ -121,9 +132,8 @@ impl Preferences {
             return true;
         }
         if !matches!(state.log, Log::Closed) {
-            state.generation += 1;
+            state.log_generation += 1;
             state.log = Log::Closed;
-            state.opening_folder = false;
             state.log_opener.focus(window, cx);
             return true;
         }
@@ -277,7 +287,7 @@ impl Preferences {
         state.log = Log::Loading;
         state.log_scroll.set_offset(point(px(0.), px(0.)));
         state.log_reader.focus(window, cx);
-        let generation = state.generation;
+        let generation = state.log_generation;
         let diagnostics = state.diagnostics.clone();
         let read = tokio::task::spawn_blocking(move || diagnostics.read());
         cx.spawn(async move |this, cx| {
@@ -285,7 +295,7 @@ impl Preferences {
                 .await
                 .unwrap_or_else(|_| Err("Could not read the local error log.".into()));
             let _ = this.update(cx, |this, cx| {
-                if this.general_state.generation == generation
+                if this.general_state.log_generation == generation
                     && matches!(this.general_state.log, Log::Loading)
                 {
                     this.general_state.log = Log::Read(result);
@@ -298,31 +308,36 @@ impl Preferences {
     }
 
     fn open_logs(&mut self, cx: &mut Context<Self>) {
-        let state = &mut self.general_state;
-        if state.opening_folder {
+        if !self.visible || self.onboarding || self.page != Page::General {
             return;
         }
-        state.opening_folder = true;
+        let state = &mut self.general_state;
+        if matches!(state.folder, Folder::Opening) {
+            return;
+        }
+        state.folder = Folder::Opening;
         let generation = state.generation;
         let engine = state.engine.clone();
         let read = tokio::task::spawn_blocking(move || engine.provider_log_directory());
         cx.spawn(async move |this, cx| {
-            let result = read.await;
-            let _ =
-                this.update(cx, |this, cx| {
-                    if this.general_state.generation != generation {
+            let opened = match read.await {
+                Ok(Ok(path)) => {
+                    if !this
+                        .update(cx, |this, _| this.general_state.generation == generation)
+                        .unwrap_or(false)
+                    {
                         return;
                     }
-                    this.general_state.opening_folder = false;
-                    match result {
-                        Ok(Ok(path)) => cx.open_with_system(&path),
-                        _ => this.notice = Some(
-                            "Could not open the provider log folder. Check access and try again."
-                                .into(),
-                        ),
-                    }
+                    matches!(tokio::spawn(folder_window::open(path)).await, Ok(Ok(())))
+                }
+                _ => false,
+            };
+            let _ = this.update(cx, |this, cx| {
+                if this.general_state.generation == generation {
+                    this.general_state.folder = if opened { Folder::Idle } else { Folder::Failed };
                     cx.notify();
-                });
+                }
+            });
         })
         .detach();
         cx.notify();
@@ -426,20 +441,42 @@ impl Preferences {
         self.section(
             "Diagnostics",
             card.child(
-                self.row(
+                self.row_with_detail(
                     "Provider communication logs",
-                    "Connection events and failures, without message content.",
+                    Some(
+                        column()
+                            .gap_1()
+                            .child(
+                                self.note(
+                                    "Connection events and failures, without message content.",
+                                ),
+                            )
+                            .when(matches!(state.folder, Folder::Failed), |detail| {
+                                detail.child(
+                                    self.error(
+                                        "Could not open the folder. Check access and try again.",
+                                    )
+                                    .id("provider-folder-error")
+                                    .role(Role::Alert),
+                                )
+                            }),
+                    ),
                     button(
                         "show-provider-logs",
-                        if state.opening_folder {
-                            "Opening…"
-                        } else {
-                            "Open folder"
+                        match state.folder {
+                            Folder::Idle => "Open folder",
+                            Folder::Opening => "Opening…",
+                            Folder::Failed => "Try again",
                         },
                         cx,
                         |this, _, cx| this.open_logs(cx),
                     )
-                    .disabled(state.opening_folder),
+                    .accessibility_label(if matches!(state.folder, Folder::Failed) {
+                        "Try again to open provider communication logs"
+                    } else {
+                        "Open folder for provider communication logs"
+                    })
+                    .disabled(matches!(state.folder, Folder::Opening)),
                 ),
             ),
         )
