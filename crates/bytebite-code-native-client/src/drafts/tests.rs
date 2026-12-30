@@ -567,6 +567,35 @@ fn a_lost_alternate_queue_leaves_primary_steer_available() {
         .prepare_action(LOCAL, &key, steer.clone(), alternate)
         .unwrap();
     assert_eq!(actual, steer);
+
+    // A preference switch cannot turn either unresolved action back into
+    // a fresh send or hide the alternate receipt behind the primary one.
+    let switched = store.receipt_hints(&key).unwrap().shortcuts(
+        &message,
+        Some("t1"),
+        Mode::Queue,
+        Mode::Steer,
+    );
+    assert_eq!(
+        switched.select(false),
+        (
+            Action {
+                mode: Mode::Steer,
+                checking: true
+            },
+            false
+        )
+    );
+    assert_eq!(
+        switched.select(true),
+        (
+            Action {
+                mode: Mode::Queue,
+                checking: true
+            },
+            true
+        )
+    );
 }
 
 #[test]

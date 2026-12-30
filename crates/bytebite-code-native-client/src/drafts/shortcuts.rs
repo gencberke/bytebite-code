@@ -138,10 +138,12 @@ impl ReceiptHints {
         // Otherwise non-steerable work would invent an alternate Queue.
         let alternate = if saved_steer == Some(true) {
             Some(Mode::Steer)
-        } else if primary != modified {
-            Some(modified)
+        } else if alternate_queue && chosen != Mode::Queue {
+            // Both original actions can be unresolved after the user swaps
+            // their preference. Keep the check ahead of any fresh shortcut.
+            Some(Mode::Queue)
         } else {
-            alternate_queue.then_some(Mode::Queue)
+            (primary != modified).then_some(modified)
         };
         Shortcuts {
             primary: action(chosen),
