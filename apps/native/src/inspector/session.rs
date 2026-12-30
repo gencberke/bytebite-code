@@ -1,14 +1,30 @@
+mod child;
 mod tasks;
 use super::{Action, LocalWorkspace, Location, Page, Row, Style};
 use crate::history::History;
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskKind, HistoryItemCollection, HistoryTextValue, HistoryWindow,
-    TaskStatus,
+    SubagentOrigin, TaskStatus,
 };
 pub(super) use tasks::{Header, TaskAction, Watch};
 
+#[derive(Clone, PartialEq)]
+pub(super) struct Child {
+    pub epoch: String,
+    pub parent: String,
+    pub item: String,
+    pub task: String,
+    pub session: String,
+}
+
+pub(super) struct ChildHistory {
+    pub older: Option<String>,
+    pub newer: Option<String>,
+}
+
 #[derive(Clone)]
 pub(super) enum Detail {
+    Child(Child, HistoryWindow),
     Agent(String),
     Task(String),
     Tool { turn: String, item: String },
@@ -29,6 +45,9 @@ pub(super) fn load(engine: &LocalWorkspace, id: &str) -> Result<Page, String> {
     let agents = engine
         .read_session_subagent_list(id, HistoryWindow::Latest)
         .map_err(|e| e.message)?;
+    if agents.session_id != id || agents.epoch != control.epoch || summary.id != id {
+        return Err("The session changed. Refresh to try again.".into());
+    }
     rows.push(Row::new("Subagents", Style::Heading));
     if agents.entries.is_empty() {
         rows.push(Row::new("No subagents", Style::Muted))
@@ -37,15 +56,30 @@ pub(super) fn load(engine: &LocalWorkspace, id: &str) -> Result<Page, String> {
         let Some(child) = &item.subagent else {
             continue;
         };
-        let action = match &child.child_session_id {
-            Some(session) => Action::Session(session.clone()),
-            None => Action::Open(Location::Detail(Detail::Agent(item.id.clone()))),
+        let target = if child.origin == Some(SubagentOrigin::Delegated) {
+            let (Some(session), Some(task)) = (&child.child_session_id, &child.task_id) else {
+                rows.push(Row::new(&child.title, Style::Agent).note("Unavailable"));
+                continue;
+            };
+            Detail::Child(
+                Child {
+                    epoch: agents.epoch.clone(),
+                    parent: id.to_owned(),
+                    item: item.id.clone(),
+                    task: task.clone(),
+                    session: session.clone(),
+                },
+                HistoryWindow::Latest,
+            )
+        } else {
+            Detail::Agent(item.id.clone())
         };
-        rows.push(
-            Row::new(&child.title, Style::Agent)
-                .note(format!("{:?}", child.state))
-                .action(action),
-        );
+        rows.push(detail_link(
+            child.title.clone(),
+            Style::Agent,
+            format!("{:?}", child.state),
+            target,
+        ));
     }
     if agents.has_older {
         rows.push(Row::new("Only recent subagents are shown.", Style::Muted))
@@ -205,6 +239,7 @@ pub(super) fn detail(engine: &LocalWorkspace, id: &str, target: Detail) -> Resul
     };
     match target {
         Detail::Task(task) => return tasks::load(engine, id, &task),
+        Detail::Child(target, window) => return child::detail(engine, id, target, window),
         Detail::Agent(item) => {
             let agents = engine
                 .read_session_subagents(

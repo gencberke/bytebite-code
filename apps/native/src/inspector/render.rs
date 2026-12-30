@@ -1,4 +1,5 @@
-use super::{Action, Inspector, Location, Row, Style, Tab};
+use super::{Action, Inspector, InspectorEvent, Location, Row, Style, Tab, session::Detail};
+use bytebite_code_contracts::HistoryWindow;
 use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, ListHorizontalSizingBehavior, MouseButton,
     ObjectFit, StyledImage, Window, div, img, prelude::*, px, uniform_list,
@@ -33,6 +34,11 @@ fn icon_button(id: &'static str, name: IconName, label: &'static str) -> Button 
     Button::new(id).ghost().small().icon(name).tooltip(label)
 }
 
+#[cfg(feature = "driver")]
+fn child_probe(cx: &gpui::App, id: String) -> Option<AnyElement> {
+    (cx.try_global::<super::ChildProbe>()?.0)(&id, cx)
+}
+
 impl Inspector {
     fn navigation(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.screen.page;
@@ -43,13 +49,21 @@ impl Inspector {
         }
         if !self.back.is_empty() {
             let generation = self.generation;
-            header = header.child(icon_button("back", IconName::ArrowLeft, "Back").on_click(
-                cx.listener(move |this, _, window, cx| {
+            let back = icon_button("back", IconName::ArrowLeft, "Back").on_click(cx.listener(
+                move |this, _, window, cx| {
                     if this.generation == generation {
                         this.go_back(window, cx);
                     }
-                }),
+                },
             ));
+            #[cfg(feature = "driver")]
+            let back = match &self.screen.location {
+                Location::Detail(Detail::Child(target, _)) => back.relative().children(
+                    child_probe(cx, format!("child-back-{}-{}", target.epoch, target.item)),
+                ),
+                _ => back,
+            };
+            header = header.child(back);
         }
         let title = page.title.clone();
         header = header.child(
@@ -106,6 +120,86 @@ impl Inspector {
                     .text_color(p.muted)
                     .child(page.subtitle.clone()),
             );
+        }
+        if let Location::Detail(Detail::Child(target, _)) = &self.screen.location
+            && let Some(history) = &page.child_history
+            && !self.loading
+            && self.error.is_none()
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.id == target.parent && !s.archived)
+        {
+            let generation = self.generation;
+            for (id, icon, tip, cursor) in [
+                (
+                    "older-child",
+                    IconName::ChevronUp,
+                    "Earlier messages",
+                    history.older.as_ref(),
+                ),
+                (
+                    "newer-child",
+                    IconName::ChevronDown,
+                    "Later messages",
+                    history.newer.as_ref(),
+                ),
+            ] {
+                let Some(cursor) = cursor.cloned() else {
+                    continue;
+                };
+                let target = target.clone();
+                header = header.child(icon_button(id, icon, tip).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if this.generation != generation || !this.visible || this.loading {
+                            return;
+                        }
+                        let cursor = cursor.clone();
+                        let page = if id == "older-child" {
+                            HistoryWindow::Before { cursor }
+                        } else {
+                            HistoryWindow::After { cursor }
+                        };
+                        // Page within this selection. Back still returns to the list.
+                        this.screen = super::Screen::new(Location::Detail(Detail::Child(
+                            target.clone(),
+                            page,
+                        )));
+                        this.reload(window, cx);
+                    },
+                )));
+            }
+            #[cfg(feature = "driver")]
+            let probe = child_probe(cx, format!("open-child-{}-{}", target.epoch, target.item));
+            let target = target.clone();
+            let open = Button::new(format!("open-child-{}-{}", target.epoch, target.item))
+                .ghost()
+                .small()
+                .label("Open session")
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let selected = matches!(
+                        &this.screen.location,
+                        Location::Detail(Detail::Child(current, _)) if current == &target
+                    );
+                    if selected
+                        && this.generation == generation
+                        && this.visible
+                        && !this.loading
+                        && this
+                            .session
+                            .as_ref()
+                            .is_some_and(|s| s.id == target.parent && !s.archived)
+                    {
+                        cx.emit(InspectorEvent::OpenChild {
+                            epoch: target.epoch.clone(),
+                            parent: target.parent.clone(),
+                            child: target.session.clone(),
+                        });
+                    }
+                }));
+            #[cfg(feature = "driver")]
+            let open = open.relative().children(probe);
+            header = header.child(open);
         }
         if let Some(doc) = &page.document
             && !self.loading
@@ -300,8 +394,17 @@ impl Inspector {
         } else {
             (p.ui_size + 16.).max(28.)
         };
+        let row_id: gpui::ElementId = match &row.action {
+            Some(Action::Open(Location::Detail(Detail::Child(target, _)))) => {
+                format!("child-row-{}-{}", target.epoch, target.item).into()
+            }
+            Some(Action::Open(Location::Detail(Detail::Agent(id)))) => {
+                format!("agent-row-{id}").into()
+            }
+            _ => ("inspector-row", index).into(),
+        };
         let mut line = div()
-            .id(("inspector-row", index))
+            .id(row_id)
             .flex()
             .gap_2()
             .pl(px(12. + row.depth.min(20) as f32 * 14.))
@@ -328,6 +431,13 @@ impl Inspector {
             && (!comment
                 || (self.editor.is_none() && self.session.as_ref().is_some_and(|s| !s.archived)));
         if enabled {
+            #[cfg(feature = "driver")]
+            if let Some(Action::Open(Location::Detail(Detail::Child(target, _)))) = &row.action {
+                line = line.relative().children(child_probe(
+                    cx,
+                    format!("child-row-{}-{}", target.epoch, target.item),
+                ));
+            }
             let generation = self.generation;
             line = line.cursor_pointer().hover(move |this| this.bg(p.hover));
             if comment {

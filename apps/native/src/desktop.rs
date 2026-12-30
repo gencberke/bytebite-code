@@ -742,6 +742,30 @@ impl Desktop {
                         line,
                         column,
                     } => this.open_editor(session_id, path.clone(), *line, *column, cx),
+                    InspectorEvent::OpenChild {
+                        epoch,
+                        parent,
+                        child,
+                    } => {
+                        let valid = this.online
+                            && !this.closing()
+                            && this.show_inspector
+                            && &this.model.snapshot.epoch == epoch
+                            && this
+                                .summary(this.active)
+                                .is_some_and(|s| &s.id == parent && s.archive.is_none())
+                            && this.model.session(child).is_some_and(|s| {
+                                s.archive.is_none()
+                                    && s.delegated_by
+                                        .as_ref()
+                                        .is_some_and(|d| &d.parent_session_id == parent)
+                            });
+                        if valid {
+                            this.open(Some(child.clone()), false, window, cx);
+                        } else {
+                            this.notice = Some("The child session is unavailable.".into());
+                        }
+                    }
                     InspectorEvent::OpenSession(session) => {
                         this.open(Some(session.clone()), false, window, cx)
                     }
@@ -755,6 +779,13 @@ impl Desktop {
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
         self.update_detail_agents(&events, cx);
+        self.inspector
+            .update(cx, |view, cx| view.child_updates(&events, window, cx));
+        if let Some(other) = &self.other_panel {
+            other
+                .view
+                .update(cx, |view, cx| view.child_updates(&events, window, cx));
+        }
         let mut refresh_checkouts = false;
         let mut sidebar = false;
         let mut refresh = false;

@@ -616,7 +616,7 @@ try {
     assert.ok(Number.isSafeInteger(end) && end > 0 && end <= wire.length, 'missing task check boundary')
     const during = parseLines(wire.subarray(0, end))
     if (delegateWait) {
-      // Quit can interrupt both children. Neither may end before the user cancels the wait.
+      // Quit can interrupt the children. Both must still be running after returning to the parent.
       const starts = during.filter((e) => e.direction === 'out' && e.message.method === 'turn/start')
       assert.equal(starts.length, 3)
       const parent = starts[0].message.params.threadId
@@ -644,19 +644,38 @@ try {
       assert.notEqual(children[0][0], children[1][0])
       assert.notEqual(children[0][1], children[1][1])
       const frames = events.filter((e) => e.capture).map((e) => e.state)
-      assert.equal(frames.length, 3)
-      const [dialog, waiting, cancelled] = frames
+      assert.equal(frames.length, 8)
+      const [dialog, waiting, cancelled, list, report, back, opened, returned] = frames
       assert.ok(dialog.session_id && dialog.turn_id && dialog.session_editing && dialog.archive_wait === null)
       assert.equal(waiting.archive_wait.state.kind, 'waiting')
       assert.equal(waiting.archive_wait.turnId, dialog.turn_id)
       assert.equal(cancelled.archive_wait, null)
-      for (const frame of frames) {
+      for (const frame of [dialog, waiting, cancelled, list, report, back]) {
         assert.equal(frame.session_id, dialog.session_id)
         assert.equal(frame.turn_id, dialog.turn_id)
         assert.equal(frame.active, dialog.active)
         assert.equal(frame.active_window, !values.background)
         assert.ok(!frame.archive_tab && !frame.archive_undo)
         assert.deepEqual(frame.delegate_ids.toSorted(), children)
+      }
+      // Scripted calls are sequential A then B. The task list and UUIDs can sort either way.
+      const second = calls[1].value.reply.body.result.structuredContent
+      assert.equal(list.panel_kind, 'session')
+      assert.equal(back.panel_kind, 'session')
+      assert.equal(back.child_detail, null)
+      assert.ok(report.child_report && report.child_detail.item)
+      assert.equal(report.child_detail.parent, dialog.session_id)
+      assert.equal(report.child_detail.session, second.session_id)
+      assert.equal(report.child_detail.task, second.task_id)
+      assert.equal(opened.session_id, second.session_id)
+      assert.equal(opened.turn_id, second.turn_id)
+      assert.equal(opened.status, 'working')
+      assert.equal(returned.session_id, dialog.session_id)
+      assert.equal(returned.turn_id, dialog.turn_id)
+      assert.deepEqual(returned.delegate_ids.toSorted(), children)
+      for (const frame of [opened, returned]) {
+        assert.equal(frame.active_window, !values.background)
+        assert.ok(!frame.archive_tab && !frame.archive_undo && frame.history)
       }
     } else {
       for (const method of ['thread/backgroundTerminals/clean', 'thread/unsubscribe']) {

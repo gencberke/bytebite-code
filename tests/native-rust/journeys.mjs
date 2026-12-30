@@ -1227,6 +1227,8 @@ function taskDetails() {
 }
 
 const delegatePrompt = 'Delegate two checks'
+const parentNote = 'Keep this note in the parent'
+const childButton = (control) => ({ op: 'click_child', control })
 const heldChildren = {
   sessions: 3,
   status: 'completed',
@@ -1238,6 +1240,9 @@ const heldChildren = {
   archive_pending: false,
   archive_undo: false
 }
+
+const childList = { ...heldChildren, menu: null, inspector: true, panel_kind: 'session', panel_loaded: true }
+const childReport = { ...childList, panel_kind: 'detail', child_report: true }
 
 export const journeys = {
   'inspector-tasks': taskDetails(),
@@ -1260,6 +1265,33 @@ export const journeys = {
       capture,
       hitArchive('cancel_wait'),
       wait({ ...heldChildren, menu: null, archive_wait: null }),
+      capture,
+      hitArchive('composer'),
+      wait({ editor: true }),
+      { op: 'text', text: parentNote },
+      { op: 'check_draft', text: parentNote },
+      click(1228, 18),
+      wait({ menu: 'detail', details_ready: true }),
+      childButton('agents'),
+      wait(childList),
+      capture,
+      childButton('select'),
+      wait(childReport),
+      { op: 'check_draft', text: parentNote },
+      capture,
+      childButton('back'),
+      wait(childList),
+      capture,
+      childButton('select'),
+      wait(childReport),
+      childButton('open'),
+      wait({ history: true, status: 'working', turns: 1, selecting: false, can_go_back: true, draft_bytes: 0 }),
+      { op: 'check_draft', text: '' },
+      capture,
+      // Desktop Back, distinct from the inspector's own Back above.
+      click(228, 18),
+      wait({ ...heldChildren, selecting: false, archive_wait: null, draft_bytes: parentNote.length }),
+      { op: 'check_draft', text: parentNote },
       capture,
       { op: 'mark', name: 'tasks-observed' }
     ]

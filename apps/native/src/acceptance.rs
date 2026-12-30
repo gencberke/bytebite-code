@@ -210,6 +210,9 @@ enum Step {
     ClickQuestion {
         control: QuestionControl,
     },
+    ClickChild {
+        control: ChildControl,
+    },
     ClickArchive {
         control: ArchiveControl,
     },
@@ -472,6 +475,7 @@ impl Plan {
 
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
         cx.set_global(crate::peer::ArchiveProbe(action_target));
+        cx.set_global(crate::inspector::ChildProbe(action_target));
         cx.set_global(crate::preferences::ArchiveProbe {
             open: |cx| archive_target(cx, ArchiveControl::Open),
             restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
@@ -1186,6 +1190,7 @@ impl Plan {
                 | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
                 | Step::ClickQuestion { .. }
+                | Step::ClickChild { .. }
                 | Step::ClickArchive { .. }
                 | Step::Sidebar { .. }
                 | Step::ClickOutput { .. }
@@ -1223,6 +1228,7 @@ impl Plan {
                             Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
                             Step::ClickQuestion { control } => Control::Question(*control),
+                            Step::ClickChild { control } => Control::Child(*control),
                             Step::ClickArchive { control } => Control::Archive(*control),
                             Step::Sidebar { control } => Control::Sidebar(*control),
                             Step::ClickOutput { control } => Control::Output(*control),
@@ -1256,7 +1262,7 @@ impl Plan {
                                 control,
                                 Control::Output(
                                     OutputControl::Receipt | OutputControl::MessageRetry
-                                ) | Control::TaskRow(_)
+                                ) | Control::TaskRow(_) | Control::Child(_)
                                     | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
@@ -2351,6 +2357,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         base.extend([
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),
+            ("child_detail".into(), panel["child"].clone()),
+            ("child_report".into(), panel["child"]["report"].clone()),
             ("tree_name".into(), panel["tree_name"].clone()),
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
@@ -2629,6 +2637,15 @@ enum AccessControl {
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub(super) enum ChildControl {
+    Agents,
+    Select,
+    Back,
+    Open,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub(super) enum ArchiveControl {
     Archive,
     AfterTasks,
@@ -2807,6 +2824,7 @@ pub(super) enum Control {
     TaskRow(TaskControl),
     Output(OutputControl),
     Archive(ArchiveControl),
+    Child(ChildControl),
     Sidebar(SidebarControl),
     Stop,
     CheckDelivery,
@@ -2879,6 +2897,38 @@ impl Control {
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::Fork => return Some("session-fork".into()),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
+            Self::Child(ChildControl::Agents) => {
+                return (d.popover == Some(super::Popover::Detail))
+                    .then(|| "details-agents".into());
+            }
+            Self::Child(action) => {
+                if !d.show_inspector || d.popover.is_some() || d.covered() {
+                    return None;
+                }
+                // Use the unique scripted brief to resolve the actual parent Item.
+                // The runner independently checks the endpoint's second receipt.
+                let tab = d.tabs.get(&d.active)?;
+                let turn = tab.control()?.latest_turn.as_ref()?;
+                let history = tab.history.as_ref()?;
+                let mut matching = history.items.get(&turn.id)?.iter().filter(|item| {
+                    item.session_id == turn.session_id
+                        && item
+                            .subagent
+                            .as_ref()
+                            .is_some_and(|s| s.brief.as_deref() == Some("Hold archive child B"))
+                });
+                let item = matching.next()?;
+                if matching.next().is_some() {
+                    return None;
+                }
+                let prefix = match action {
+                    ChildControl::Select => "child-row",
+                    ChildControl::Back => "child-back",
+                    ChildControl::Open => "open-child",
+                    ChildControl::Agents => unreachable!(),
+                };
+                return Some(format!("{prefix}-{}-{}", d.model.snapshot.epoch, item.id));
+            }
             Self::Archive(ArchiveControl::AfterTasks) => return Some("archive-after".into()),
             Self::Archive(ArchiveControl::CancelWait) => {
                 let session = d.summary(d.active)?;
@@ -3059,7 +3109,7 @@ impl Control {
             return false;
         };
         match self {
-            Self::Sidebar(_) | Self::TaskRow(_) => self.action_id(d, cx).is_some(),
+            Self::Sidebar(_) | Self::TaskRow(_) | Self::Child(_) => self.action_id(d, cx).is_some(),
             Self::Fork => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     && !d.covered()

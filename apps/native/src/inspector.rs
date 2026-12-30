@@ -24,6 +24,11 @@ use gpui::{
 use gpui_component::input::TextareaState;
 use std::{sync::Arc, time::Instant};
 
+#[cfg(feature = "driver")]
+pub struct ChildProbe(pub fn(&str, &gpui::App) -> Option<gpui::AnyElement>);
+#[cfg(feature = "driver")]
+impl gpui::Global for ChildProbe {}
+
 pub enum InspectorEvent {
     Close,
     PanelChanged {
@@ -42,6 +47,11 @@ pub enum InspectorEvent {
         comment: ReviewComment,
     },
     OpenSession(String),
+    OpenChild {
+        epoch: String,
+        parent: String,
+        child: String,
+    },
     OpenEditor {
         session_id: String,
         path: String,
@@ -149,6 +159,7 @@ impl Row {
 #[derive(Default)]
 struct Page {
     task_header: Option<session::Header>,
+    child_history: Option<session::ChildHistory>,
     title: String,
     subtitle: String,
     rows: Vec<Row>,
@@ -309,6 +320,20 @@ impl Inspector {
             Location::Detail(_) => "detail",
         };
         let page = &self.screen.page;
+        let child = match &self.screen.location {
+            Location::Detail(session::Detail::Child(target, _))
+                if !self.loading && self.error.is_none() && page.child_history.is_some() =>
+            {
+                Some(json!({
+                    "parent":target.parent, "session":target.session,
+                    "task":target.task, "item":target.item,
+                    "report":page.rows.windows(2).any(|rows|
+                        rows[0].text == "Task" && rows[1].text == "Hold archive child B")
+                        && !page.rows.iter().any(|row| row.text.contains("Hold archive child A"))
+                }))
+            }
+            _ => None,
+        };
         let tree_name = if matches!(self.screen.location, Location::Root(Tab::Files)) {
             page.rows
                 .get(page.tree_focus.unwrap_or(0))
@@ -316,7 +341,7 @@ impl Inspector {
         } else {
             None
         };
-        json!({"kind":kind,"loaded":!self.loading && self.error.is_none(),
+        json!({"kind":kind,"child":child,"loaded":!self.loading && self.error.is_none(),
             "checked":page.checked,
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
@@ -544,6 +569,51 @@ impl Inspector {
         self.error = None;
     }
 
+    /// Use the existing desktop event batch. A disappearing child retires
+    /// its painted page and in-flight read before either can be used again.
+    pub fn child_updates(
+        &mut self,
+        events: &[bytebite_code_contracts::EngineEvent],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use bytebite_code_contracts::EngineUpdate::*;
+        if !self.visible || self.side_selected() {
+            return;
+        }
+        let Location::Detail(session::Detail::Child(target, _)) = &self.screen.location else {
+            return;
+        };
+        let mut refresh = false;
+        for event in events {
+            match &event.update {
+                SessionArchived { session_id } | SessionRemoved { session_id }
+                    if session_id == &target.session || session_id == &target.parent =>
+                {
+                    self.invalidate(cx);
+                    tabs::clear_body(&mut self.screen);
+                    self.error = Some("The session is unavailable.".into());
+                    cx.notify();
+                    return;
+                }
+                ItemChanged { session_id, item }
+                    if session_id == &target.parent && item.id == target.item && item.completed =>
+                {
+                    refresh = true
+                }
+                TurnChanged { session_id, turn }
+                    if session_id == &target.session && !turn.status.is_active() =>
+                {
+                    refresh = true
+                }
+                _ => {}
+            }
+        }
+        if refresh {
+            self.refresh_visible(window, cx);
+        }
+    }
+
     pub fn show_subagents(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.select(Tab::Session, window, cx);
         if self.visible && matches!(self.screen.location, Location::Detail(_)) {
@@ -632,7 +702,10 @@ impl Inspector {
         });
         if matches!(
             location,
-            Location::File { .. } | Location::Root(Tab::Files) | Location::Diff(_)
+            Location::File { .. }
+                | Location::Root(Tab::Files)
+                | Location::Diff(_)
+                | Location::Detail(session::Detail::Child(..))
         ) {
             tabs::clear_body(&mut self.screen);
         }
