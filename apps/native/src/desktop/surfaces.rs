@@ -13,7 +13,7 @@ impl Desktop {
             || self.settings
             || self.onboarding()
             || self.library
-            || self.focused_peer().is_some()
+            || self.on_remote_tab()
     }
 
     pub(super) fn visible_find(&self, cx: &App) -> bool {

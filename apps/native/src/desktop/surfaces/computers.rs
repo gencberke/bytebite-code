@@ -123,7 +123,7 @@ impl Desktop {
     ) {
         if self.closing()
             || self.switching_peer
-            || self.focused_peer().is_some()
+            || self.on_remote_tab()
             || !self.dismiss(cx)
             || !self.preferences.read(cx).can_close()
         {
@@ -189,7 +189,7 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let valid = |desktop: &Desktop, cx: &Cx| {
                 !desktop.closing()
-                    && desktop.focused_peer().is_none()
+                    && !desktop.on_remote_tab()
                     && desktop.preferences.read(cx).can_close()
                     && origin(desktop, cx) == start
                     && remote.readable(&peer)
@@ -224,7 +224,7 @@ impl Desktop {
                             .collect::<Vec<_>>();
                         if choices.is_empty() {
                             let _ = this.update_in(cx, |desktop, _, cx| {
-                                desktop.notice = Some("The saved computer names overlap. Reopen a computer to finish its unsaved work.".into());
+                                desktop.notice = Some("Close a computer or finish its unsaved work. No saved visit can be safely discarded.".into());
                                 cx.notify();
                             });
                             return Ok(None);
@@ -239,7 +239,7 @@ impl Desktop {
                             .update_in(cx, |_, window, cx| {
                                 window.prompt(
                                     PromptLevel::Warning,
-                                    "Four computers have unsaved work",
+                                    "Four computers are open or have unsaved work",
                                     Some("Choose which computer’s unsaved work to discard. You’ll be asked to confirm."),
                                     &buttons,
                                     cx,
@@ -341,7 +341,7 @@ impl Desktop {
         } else {
             next.open(self.focused_tab(), key, false)
         };
-        if !placed || (existing.is_none() && !self.prepare_readers(&next, window, cx)) {
+        if !placed || !self.prepare_layout(&next, Some(key), window, cx) {
             let mut retained = retained;
             let returned = self.remote_drafts.put(label, &mut retained);
             debug_assert!(returned);

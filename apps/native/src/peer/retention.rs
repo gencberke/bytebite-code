@@ -156,6 +156,28 @@ impl Parked {
         Ok(None)
     }
 
+    /// Check the complete transition without taking any work or detaching
+    /// the current editor. A dirty outgoing reader keeps its reservation.
+    pub fn can_resume<'a>(
+        &self,
+        peer: &Peer,
+        epoch: Option<&str>,
+        readers: impl Iterator<Item = (bool, &'a PeerView)>,
+        cx: &App,
+    ) -> bool {
+        let mut reserved = Vec::new();
+        for (leaving, reader) in readers {
+            if leaving && reader.peer.same_draft_owner(peer) {
+                if &reader.peer != peer || reader.work_epoch() != epoch {
+                    return false;
+                }
+            } else if !leaving || reader.has_volatile_work(cx) {
+                reserved.push(reader.reservation());
+            }
+        }
+        self.plan(peer, epoch, &reserved).is_ok()
+    }
+
     pub fn pending(&self, peer: &Peer, live: &[(Peer, String)]) -> Option<Switch> {
         self.plan(peer, None, live).err()
     }
@@ -540,6 +562,10 @@ impl PeerView {
                 .is_some_and(|c| !c.attachments.is_empty() || c.unsaved.is_some())
     }
 
+    pub fn can_park(&self, cx: &App) -> bool {
+        self.can_close(cx) && !self.local_work.checking()
+    }
+
     /// The caller must keep this reader mounted on failure. Preserve its
     /// detached work even if the destination changed during tab reordering.
     #[must_use]
@@ -549,10 +575,7 @@ impl PeerView {
         sibling: Option<&Entity<Self>>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if !self.can_close(cx)
-            || self.local_work.checking()
-            || sibling.is_some_and(|other| other.entity_id() == cx.entity_id())
-        {
+        if !self.can_park(cx) || sibling.is_some_and(|other| other.entity_id() == cx.entity_id()) {
             return false;
         }
         if let Some(other) = sibling
@@ -636,8 +659,8 @@ impl PeerView {
 #[cfg(test)]
 pub(in crate::peer) mod tests {
     use super::{
-        Draft, DraftKey, Parked, Retained, Saved, Switch, Uuid, attachments::Attachment,
-        queue::SavedEdit,
+        Draft, DraftKey, Palette, Parked, PeerView, Remote, Retained, Saved, Switch, Uuid,
+        attachments::Attachment, queue::SavedEdit,
     };
 
     fn parked(unsaved: Option<&'static str>) -> Saved {
@@ -837,6 +860,42 @@ pub(in crate::peer) mod tests {
             Parked::default().pending(&peer("E"), &active_only),
             Some(Switch::Full(vec![]))
         );
+    }
+
+    #[gpui::test]
+    fn replacing_the_fourth_reader_cannot_strand_its_unsaved_work(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        let peer = |id: &str| connected_peer("account", id, id, &["read", "operate"]);
+        Remote::with_local_account(|remote| {
+            let mut window = Parked::default();
+            for id in ["A", "B", "C"] {
+                assert!(window.put(id.into(), &mut saved_visit(id)));
+            }
+            let reader = cx.new(|cx| {
+                let mut view = PeerView::new(
+                    remote,
+                    peer("D"),
+                    "D".into(),
+                    Palette::new(false, false),
+                    saved_visit("D"),
+                    Default::default(),
+                    cx,
+                );
+                view.lease = None;
+                view
+            });
+            reader.update(cx, |view, cx| {
+                let may_switch = |id, view: &PeerView| {
+                    window.can_resume(&peer(id), Some("old"), [(true, view)].into_iter(), cx)
+                };
+                assert!(!may_switch("E", view));
+                assert!(may_switch("B", view));
+                assert!(may_switch("D", view));
+                assert_eq!(view.retained.usage(), (1, 3));
+                view.retained = Retained::default();
+                assert!(may_switch("E", view));
+            });
+        });
     }
 
     #[test]

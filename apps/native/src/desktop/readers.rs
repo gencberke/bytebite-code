@@ -76,6 +76,10 @@ impl Desktop {
         self.readers.focused.unwrap_or(self.active)
     }
 
+    pub(super) fn on_remote_tab(&self) -> bool {
+        self.readers.focused.is_some()
+    }
+
     pub(super) fn focused_peer(&self) -> Option<&Entity<PeerView>> {
         self.reader_for(self.readers.focused?)
     }
@@ -143,13 +147,25 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
+        self.prepare_layout(next, None, w, cx)
+    }
+
+    // A checked sidebar or search result brings its own retained work. It
+    // still has to release the previous reader in the destination pane.
+    pub(super) fn prepare_layout(
+        &mut self,
+        next: &navigation::Layout,
+        supplied: Option<TabId>,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
         let shown = |key| next.panes.iter().any(|p| p.current == key);
         let mut leaving = Vec::new();
         for (&key, tab) in &self.readers.entries {
             if !shown(key)
                 && let Some(view) = &tab.view
             {
-                if !view.read(cx).can_close(cx) {
+                if !view.read(cx).can_park(cx) {
                     self.notice =
                         Some("Finish the pending operation before hiding this tab.".into());
                     cx.notify();
@@ -161,7 +177,7 @@ impl Desktop {
         // A selection or drop introduces at most one previously hidden reader.
         let mut incoming = next.panes.iter().filter_map(|pane| {
             let tab = self.readers.entries.get(&pane.current)?;
-            tab.view.is_none().then_some((pane.current, tab))
+            (supplied != Some(pane.current) && tab.view.is_none()).then_some((pane.current, tab))
         });
         let mount = if let Some((key, tab)) = incoming.next() {
             if incoming.next().is_some() || !self.remote.readable(&tab.peer) {
@@ -169,34 +185,16 @@ impl Desktop {
                 cx.notify();
                 return false;
             }
-            let other: Vec<_> = self
-                .readers
-                .entries
-                .iter()
-                .filter(|(id, t)| t.view.is_some() && !leaving.contains(id))
-                .map(|(_, t)| (t.peer.clone(), t.label.clone()))
-                .collect();
-            let compatible = leaving.iter().all(|id| {
-                let old = &self.readers.entries[id];
-                if !old.peer.same_draft_owner(&tab.peer) {
-                    return true;
-                }
-                old.peer == tab.peer
-                    && old
-                        .view
-                        .as_ref()
-                        .is_some_and(|v| v.read(cx).destination().epoch == tab.destination.epoch)
-            });
-            if !compatible
-                || self
-                    .remote_drafts
-                    .review(
-                        &tab.peer,
-                        tab.destination.epoch.as_deref().unwrap_or_default(),
-                        &other,
-                    )
-                    .is_some()
-            {
+            let readers =
+                self.readers.entries.iter().filter_map(|(id, tab)| {
+                    Some((leaving.contains(id), tab.view.as_ref()?.read(cx)))
+                });
+            if !self.remote_drafts.can_resume(
+                &tab.peer,
+                tab.destination.epoch.as_deref(),
+                readers,
+                cx,
+            ) {
                 self.notice =
                     Some("Reopen this computer from the sidebar to review unsaved work.".into());
                 cx.notify();

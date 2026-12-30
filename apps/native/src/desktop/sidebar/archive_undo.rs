@@ -313,7 +313,7 @@ impl Desktop {
         if let Some(focus) = self.sidebar_state.undo.focus.take()
             && focus.is_focused(window)
             && (self.sidebar || self.sidebar_peeking())
-            && self.focused_peer().is_none()
+            && !self.on_remote_tab()
         {
             self.archive_heading.focus(window, cx);
         }
@@ -363,7 +363,7 @@ impl Desktop {
     }
 
     fn undo_archive(&mut self, expected: &str, window: &mut Window, cx: &mut Cx) {
-        if self.closing() || self.popover.is_some() || self.focused_peer().is_some() {
+        if self.closing() || self.popover.is_some() || self.on_remote_tab() {
             return;
         }
         let Some(offer) = self.latest_archive().filter(|p| p.token == expected) else {

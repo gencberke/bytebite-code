@@ -124,6 +124,9 @@ impl Desktop {
             let (editor, revision) = peer.read(cx).file_destination()?;
             return Some(Destination::Peer { editor, revision });
         }
+        if self.on_remote_tab() {
+            return None;
+        }
         if self.layout.split()
             && !self
                 .layout

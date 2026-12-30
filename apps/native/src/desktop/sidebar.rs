@@ -293,7 +293,7 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(super) fn driver_project_heading(&self, label: &str) -> Option<(&str, bool)> {
-        if self.activity || self.focused_peer().is_some() {
+        if self.activity || self.on_remote_tab() {
             return None;
         }
         let computers = &self.sidebar_state.computers;

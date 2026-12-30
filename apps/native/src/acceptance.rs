@@ -1396,7 +1396,7 @@ impl Plan {
                         desktop
                             .read_with(cx, |d, cx| match target {
                                 InputTarget::Peer => !*submit
-                                    && d.focused_peer().is_some()
+                                    && d.on_remote_tab()
                                     && peer_focus.as_ref().is_some_and(|f| f.is_focused(w)),
                                 InputTarget::Answer => {
                                     d.driver_question(w, cx).is_some_and(|q| q.editing)
@@ -2103,7 +2103,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
                 .iter().all(|label| d.driver_activity_archive(Some(label)).is_some()))),
             ("peer_active".into(),json!(active_peer.is_some())),
-            ("peer_view".into(), json!(d.focused_peer().is_some())),
+            ("peer_view".into(), json!(d.on_remote_tab())),
             ("selecting".into(), json!(d.navigation.selecting())),
             ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),

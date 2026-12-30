@@ -37,7 +37,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let from_peer = self.focused_peer().is_some();
+        let from_peer = self.on_remote_tab();
         if self.settings || self.onboarding() || (current && from_peer) || !self.dismiss(cx) {
             return;
         }
@@ -88,7 +88,7 @@ impl Desktop {
                     return;
                 }
                 let focused = this.focused_tab();
-                let peer = this.focused_peer().is_some();
+                let peer = this.on_remote_tab();
                 let selected = this
                     .tabs
                     .get(&focused)
@@ -221,7 +221,7 @@ impl Desktop {
             self.select(
                 Some(choice.session.clone()),
                 choice.origin,
-                self.focused_peer().is_some(),
+                self.on_remote_tab(),
                 Activation::Accepted,
                 window,
                 cx,
@@ -229,7 +229,7 @@ impl Desktop {
         }
         let focused = self.focused_tab();
         if !accepted
-            || self.focused_peer().is_some()
+            || self.on_remote_tab()
             || self.tabs.get(&focused).and_then(Tab::ordinary_session)
                 != Some(choice.session.as_str())
         {

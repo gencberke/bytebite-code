@@ -146,7 +146,12 @@ impl Desktop {
         {
             return;
         }
-        if self.active == key {
+        if self.on_remote_tab()
+            || (self.focused_tab() != key
+                && self.layout.pane(key).is_some_and(|p| p.current == key))
+        {
+            self.close_reader_tabs(&[key], w, cx);
+        } else if self.active == key {
             self.request_close_selection(false, cx);
         } else {
             self.retire_tab(key, w, cx);
@@ -154,6 +159,9 @@ impl Desktop {
     }
 
     fn close_reader_tabs(&mut self, keys: &[TabId], w: &mut Window, cx: &mut Cx) {
+        if !self.can_select_tab(cx) || !self.dismiss(cx) {
+            return;
+        }
         if !keys
             .iter()
             .all(|&key| self.readers.contains(key) || self.can_remove_tab(key, cx))
@@ -191,7 +199,7 @@ impl Desktop {
         let Some(pane) = self.layout.pane(key) else {
             return;
         };
-        if self.focused_peer().is_some() || self.readers.contains(key) {
+        if self.on_remote_tab() || self.readers.contains(key) {
             return self.close_reader_tabs(&pane.tabs.clone(), w, cx);
         }
         if pane.tabs.contains(&self.active) {

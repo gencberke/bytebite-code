@@ -367,7 +367,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn listed_peer(&self, peer: &Peer, epoch: &str, session: &str) -> bool {
         let computers = &self.sidebar_state.computers;
-        if !computers.active || self.focused_peer().is_some() {
+        if !computers.active || self.on_remote_tab() {
             return false;
         }
         let Some((i, item)) = computers
@@ -396,7 +396,7 @@ impl Desktop {
         let computers = &self.sidebar_state.computers;
         if self.activity
             || !computers.active
-            || self.focused_peer().is_some()
+            || self.on_remote_tab()
             || !peer.permits(bytebite_code_contracts::RemoteScope::Operate)
         {
             return None;

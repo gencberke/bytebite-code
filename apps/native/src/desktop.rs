@@ -678,7 +678,7 @@ impl Desktop {
                     InspectorEvent::PanelChanged { .. } => return,
                     InspectorEvent::StopTask(command) => {
                         let allowed = this.show_inspector
-                            && this.focused_peer().is_none()
+                            && !this.on_remote_tab()
                             && !this.settings
                             && !this.library
                             && command.session_id().is_some_and(|id| {

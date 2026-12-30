@@ -639,6 +639,20 @@ impl Desktop {
             };
             let view = if let Some(reader) = self.reader_for(key) {
                 fill().min_h_0().size_full().child(reader.clone())
+            } else if self.readers.contains(key) {
+                column()
+                    .size_full()
+                    .items_center()
+                    .justify_center()
+                    .gap_2()
+                    .child(caption("This computer is unavailable.", p))
+                    .child(button(
+                        format!("retry-reader-{key}"),
+                        "Try again",
+                        p,
+                        cx,
+                        move |s, w, cx| s.focus_reader(key, w, cx),
+                    ))
             } else if session {
                 self.sync_composer_hint(key, window, cx);
                 self.conversation(key, width - right - rail - inset, window, cx)
@@ -798,7 +812,7 @@ impl Desktop {
         let stacked = split && self.layout.vertical;
         let single_panel = !split
             && sessions
-            && self.focused_peer().is_none()
+            && !self.on_remote_tab()
             && (self.panel_for(self.active).is_some() || self.side_shown(self.active));
         let min = if !sessions {
             400.
@@ -807,15 +821,13 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        let sidebar = if self.focused_peer().is_none()
-            && self.sidebar
-            && (!single_panel || total >= 220. + min)
-        {
-            self.sidebar_width.min(total - min).max(0.)
-        } else {
-            0.
-        };
-        let collapsed = sidebar == 0. && self.focused_peer().is_none();
+        let sidebar =
+            if !self.on_remote_tab() && self.sidebar && (!single_panel || total >= 220. + min) {
+                self.sidebar_width.min(total - min).max(0.)
+            } else {
+                0.
+            };
+        let collapsed = sidebar == 0. && !self.on_remote_tab();
         let listing = sidebar > 0. || self.sidebar_peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);
@@ -1316,7 +1328,7 @@ impl Desktop {
     }
 
     fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
-        if self.library || self.focused_peer().is_some() {
+        if self.library || self.on_remote_tab() {
             self.can_select_tab(cx) && self.search.is_none() && self.dismiss(cx)
         } else {
             self.ready_for_navigation(cx)
@@ -1376,7 +1388,11 @@ impl Desktop {
         } else if self.settings {
             self.close_settings(window, cx);
             return;
-        } else if self.focused_peer().is_some() {
+        } else if self.on_remote_tab() {
+            if self.layout.keys().len() == 1 {
+                self.request_close(false, window, cx);
+                return;
+            }
             self.close_tab(self.focused_tab(), window, cx);
             return;
         } else if self.side_focused(window, cx) {

@@ -219,7 +219,10 @@ impl Desktop {
                     InputEvent::Focus if this.is_side(key) => {
                         this.suggestions.update(cx, |list, cx| list.hide(cx))
                     }
-                    InputEvent::Focus if this.other_tab() == Some(key) => {
+                    InputEvent::Focus
+                        if this.focused_tab() != key
+                            && this.visible_tabs().any(|visible| visible == key) =>
+                    {
                         this.activate(key, window, cx)
                     }
                     _ => {}
@@ -439,7 +442,7 @@ impl Desktop {
         self.select(
             session,
             self.focused_tab(),
-            new_tab || self.focused_peer().is_some(),
+            new_tab || self.on_remote_tab(),
             Activation::Request,
             window,
             cx,
@@ -650,7 +653,7 @@ impl Desktop {
     }
 
     pub(super) fn sync_local_selection(&mut self, cx: &mut Cx) {
-        let away = self.focused_peer().is_some() && !self.visible_tabs().any(|k| k == self.active);
+        let away = self.on_remote_tab() && !self.visible_tabs().any(|k| k == self.active);
         if self.navigation.local_suspended == away || (!away && self.covered()) {
             return;
         }
@@ -693,7 +696,7 @@ impl Desktop {
     }
 
     fn record_active_place(&mut self) {
-        if self.navigation.local_suspended || self.focused_peer().is_some() {
+        if self.navigation.local_suspended || self.on_remote_tab() {
             return;
         }
         let Some(tab) = self
@@ -948,24 +951,38 @@ impl Desktop {
         if self.layout.pane(key).is_none() {
             return;
         }
-        let next = self.layout.remove(key);
-        if let Some(next) = next {
-            let focused = if self.active == key {
-                preferred.unwrap_or(next)
-            } else {
-                self.active
-            };
-            if focused != self.active {
-                self.activate(focused, window, cx);
-                self.focus_editor(window, cx);
-            } else {
-                self.pages
-                    .retain_tabs(&self.visible_tabs().collect::<Vec<_>>());
-                self.sync_surface(window, cx);
-            }
-        } else {
+        let old_focus = self.focused_tab();
+        if self.active == key {
             self.active = 0;
+        }
+        let mut layout = self.layout.clone();
+        let Some(neighbor) = layout.remove(key) else {
+            self.layout = layout;
             self.open(None, true, window, cx);
+            return;
+        };
+        let focus = if old_focus == key {
+            preferred
+                .filter(|&id| layout.pane(id).is_some())
+                .unwrap_or(neighbor)
+        } else {
+            old_focus
+        };
+        // A removed local Session cannot stay in the layout. An offline
+        // neighbor remains a remote destination even if it cannot mount.
+        let ready = self.prepare_readers(&layout, window, cx);
+        self.layout = layout;
+        if old_focus != focus {
+            if !ready && self.readers.contains(focus) {
+                self.reader_focused(focus, window, cx);
+            } else {
+                self.activate(focus, window, cx);
+            }
+            self.focus_editor(window, cx);
+        } else {
+            self.pages
+                .retain_tabs(&self.visible_tabs().collect::<Vec<_>>());
+            self.sync_surface(window, cx);
         }
     }
 
