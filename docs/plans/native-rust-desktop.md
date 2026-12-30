@@ -7,6 +7,7 @@ Status: active
 [29 December measurements](../reference/native-rust-checkpoint-2026-12-29.md) ·
 [Integration and change ledger](../reference/native-rust-integration.md) ·
 [Behavior inventory and paired comparison](../reference/native-rust-comparison.md) ·
+[Package ownership and review](../reference/native-rust-ownership.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
@@ -189,9 +190,10 @@ the measurements open and continue with the portable work.
 
 ## 3. Set the package boundaries
 
-The native app is one Rust package, so nothing stops a screen from reaching
-into storage or the engine. `pnpm check:rust-boundaries` only sees edges
-between packages. Counts at `18e682f6` with the 20 pending archive files:
+The [ownership map](../reference/native-rust-ownership.md) covers the split
+and review. Before the split, one Rust package let a screen reach storage
+or the engine directly. The boundary check could only see edges between
+packages. Counts at `18e682f6` with the 20 pending archive files:
 
 | Finding | Evidence in `apps/native/src` |
 | --- | --- |
@@ -209,7 +211,7 @@ GPUI out of the client. The application binary wires up the process.
 Check both directions with failing examples in the boundary check.
 
 The client may use the engine and storage internally. Keep their handles
-private. Today `Host.engine` is public and `Desktop` holds a `DraftStore`.
+private. In the baseline `Host.engine` was public and `Desktop` held a `DraftStore`.
 Expose actions and bounded results to screens. A screen must have no way
 to obtain the engine, write a draft row or settle a receipt itself. Prove
 the boundary on the first send and recovery path before widening the split.
@@ -251,8 +253,8 @@ updates.
 | Responsibility | What to establish |
 | --- | --- |
 | Engine and contracts · `crates/` | One authoritative outcome per command. Preserve order, distinguish admission from completion, recover gaps from a consistent snapshot and keep Stop reachable under load. |
-| Storage · engine history and `apps/native/src/drafts*` | Trace transaction and schema ownership, write failures, restart and rollback. No lost edits, resurrected drafts or second dispatch on an unknown receipt. Measure the UI delay of synchronous saves under slow or locked storage before changing scheduling. |
-| Client state · `connection.rs`, `dispatch.rs`, `desktop/` | Derive bounded views from engine events. Keep pending edits and delivery identity alive across screen replacement. Look for duplicate state, broad invalidation and unbounded work. |
+| Storage · engine history and `crates/bytebite-code-native-client/src/drafts*` | Trace transaction and schema ownership, write failures, restart and rollback. No lost edits, resurrected drafts or second dispatch on an unknown receipt. Measure the UI delay of synchronous saves under slow or locked storage before changing scheduling. |
+| Client state · `bytebite-code-native-client` and remaining state in `desktop/` | Derive bounded views from engine events. Keep pending edits and delivery identity alive across screen replacement. Look for duplicate state, broad invalidation and unbounded work. |
 | Presentation · `apps/native/src/` | Keep layout, styling and focus local. Use shared controls, theme values and preferences. Read available actions and options from capabilities. Screens compose views and map actions. Rendering must not dispatch work or write to SQLite. |
 | Platform integration · host and preview implementations | Keep OS APIs, paths, process lifetime and capability checks behind their existing platform boundaries. Shared behavior must be exercisable on any development host. |
 

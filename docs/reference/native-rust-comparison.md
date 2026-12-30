@@ -235,7 +235,7 @@ A second probe verifies the initial text in the private backing file before
 applying quota in chunks. It observes all local pending keys at each sample.
 A transient entry can still escape observation. The following single trials
 used the same staged reference. Host and scripted peer counts agreed in
-each run and all four processes passed cleanup checks.
+each run and all four trials passed cleanup checks.
 
 | Probe | Observation | Evidence directory on 30 December UTC |
 | --- | --- | --- |
