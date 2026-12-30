@@ -235,7 +235,7 @@ impl Preferences {
         self.visible = true;
         self.onboarding = onboarding;
         if changed {
-            self.sync_transcript(&model.settings);
+            self.sync_saves(&model.settings);
             self.settings.clone_from(&model.settings);
             self.appearance = appearance_from_settings(&self.settings);
         }
@@ -457,8 +457,13 @@ impl Preferences {
                     .font_weight(FontWeight::MEDIUM),
             );
             for &page in pages {
+                let button = Button::new(page.label());
+                #[cfg(feature = "driver")]
+                let button = button.when(page == Page::Sessions, |b| {
+                    b.key_context("DriverSessionsPage")
+                });
                 section = section.child(
-                    Button::new(page.label())
+                    button
                         .ghost()
                         .small()
                         .w_full()
@@ -631,7 +636,7 @@ impl Preferences {
                         .child(self.error(format!("Transcript: {error}")).flex_1())
                         .child(controls::button(
                             "retry-transcript",
-                            "Retry save",
+                            self.transcript_retry_label(),
                             cx,
                             |this, _, cx| {
                                 this.retry_transcript(cx);
@@ -639,8 +644,16 @@ impl Preferences {
                         )),
                 )
             })
+            .when(self.unattended_error(), |pane| {
+                pane.child(self.unattended_feedback(padding, cx))
+            })
             .when(
-                status && self.notice.is_none() && self.transcript_error().is_none(),
+                status
+                    && (self.general_state.saving_settings()
+                        || self.saving_preferences()
+                        || (self.notice.is_none()
+                            && self.transcript_error().is_none()
+                            && !self.unattended_error())),
                 |pane| {
                     pane.child(
                         div()
@@ -652,7 +665,7 @@ impl Preferences {
                             .border_color(self.palette.border)
                             .px(px(padding))
                             .child(self.note(
-                                if self.general_state.saving_settings() || self.saving_transcript()
+                                if self.general_state.saving_settings() || self.saving_preferences()
                                 {
                                     "Saving…"
                                 } else {

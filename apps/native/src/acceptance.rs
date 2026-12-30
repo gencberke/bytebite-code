@@ -120,6 +120,10 @@ enum Step {
     FocusExpandHtml,
     FocusOpenLog,
     FocusCloseLog,
+    FocusSessionsPage,
+    FocusContinue,
+    FocusResume,
+    FocusRetryContinue,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -1152,6 +1156,10 @@ impl Plan {
                 | Step::FocusExpandHtml
                 | Step::FocusOpenLog
                 | Step::FocusCloseLog
+                | Step::FocusSessionsPage
+                | Step::FocusContinue
+                | Step::FocusResume
+                | Step::FocusRetryContinue
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
@@ -1175,6 +1183,10 @@ impl Plan {
                         Step::FocusExpandHtml => "DriverExpandHtml",
                         Step::FocusOpenLog => "DriverOpenLog",
                         Step::FocusCloseLog => "DriverCloseLog",
+                        Step::FocusSessionsPage => "DriverSessionsPage",
+                        Step::FocusContinue => "DriverContinue",
+                        Step::FocusResume => "DriverResume",
+                        Step::FocusRetryContinue => "DriverRetryContinue",
                         Step::FocusPanelTabClose => "PanelTabClose",
                         _ => unreachable!(),
                     };
@@ -1514,6 +1526,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence()),
             ("settings_log".into(), d.preferences.read(cx).log_evidence(w)),
+            ("unattended".into(), d.preferences.read(cx).unattended_evidence()),
             ("settings_access".into(), d.preferences.read(cx).access_evidence()),
             ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
             ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),

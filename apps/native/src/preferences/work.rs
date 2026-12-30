@@ -1,4 +1,4 @@
-use super::{controls::column, *};
+use super::{controls::column, general::Unattended, *};
 use bytebite_code_contracts::{IDLE_COMPACTION_SETTING_KEY, SESSION_VIEW_SETTING_KEY};
 
 use crate::activity::SIDEBAR_SETTING_KEY as SIDEBAR;
@@ -259,19 +259,24 @@ impl Preferences {
                 cx,
             ));
         let unattended = self.card()
-            .when(cfg!(target_os="macos"),|card|card.child(self.toggle(
+            .when(cfg!(target_os = "macos"), |card| card.child(self.unattended_switch(
+                Unattended::KeepRunning,
                 "Keep sessions running when the window closes",
                 "Quitting the application still stops them.",
-                self.value("general.keepRunning") != false, cx,
-                |this, enabled, cx| this.save("general.keepRunning",enabled.into(),cx))))
-            .child(self.toggle("Continue interrupted turns automatically",
+                cx,
+            )))
+            .child(self.unattended_switch(
+                Unattended::Continue,
+                "Continue interrupted turns automatically",
                 "Turning this on starts a 10-second countdown for eligible turns already waiting. After each restart, the countdown starts even in unopened sessions. Open a session to cancel.",
-                self.value("general.autoContinue") == true, cx,
-                |this, enabled, cx| this.save("general.autoContinue", enabled.into(), cx)))
-            .child(self.toggle("Resume after usage limits",
+                cx,
+            ))
+            .child(self.unattended_switch(
+                Unattended::ResumeLimited,
+                "Resume after usage limits",
                 "For new limits, allow one automatic retry per reset. Turning this off keeps scheduled retries. Cancel them in each session.",
-                self.value("general.autoResumeLimited") == true, cx,
-                |this, enabled, cx| this.save("general.autoResumeLimited", enabled.into(), cx)));
+                cx,
+            ));
         column()
             .child(self.section("New sessions", new))
             .child(self.section("Conversation", conversation))

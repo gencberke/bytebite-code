@@ -1448,6 +1448,54 @@ export const journeys = {
       capture
     ]
   },
+  'settings-retry': {
+    steps: [
+      ...completedSession().slice(0, 3),
+      click(20, 831),
+      wait({ settings_page: 'General' }),
+      { op: 'focus_sessions_page' },
+      press('space'),
+      wait({ settings_page: 'Sessions', sessions: 0 }),
+      { op: 'hold_ordinary' },
+      { op: 'fill_ordinary' },
+      wait({ ordinary_full: true }),
+      { op: 'focus_continue' },
+      press('space'),
+      { op: 'focus_resume' },
+      press('space'),
+      wait({
+        unattended: {
+          continuation: { selected: true, saved: false, busy: false, error: true },
+          resume: { selected: true, saved: false, busy: false, error: true }
+        }
+      }),
+      capture,
+      { op: 'release_dispatch' },
+      wait({ ordinary_full: false }),
+      { op: 'focus_retry_continue' },
+      press('space'),
+      wait({
+        unattended: {
+          continuation: { selected: true, saved: true, busy: false, error: false },
+          resume: { selected: true, saved: false, busy: false, error: true }
+        }
+      }),
+      { op: 'focus_continue' },
+      press('space'),
+      { op: 'focus_resume' },
+      press('space'),
+      wait({
+        sessions: 0,
+        unattended: {
+          continuation: { selected: false, saved: false, busy: false, error: false },
+          resume: { selected: false, saved: false, busy: false, error: false }
+        }
+      }),
+      capture,
+      press('escape'),
+      wait({ settings: false, sessions: 0 })
+    ]
+  },
   'local-log': {
     steps: [
       ...completedSession().slice(0, 3),
@@ -2446,7 +2494,8 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     name === 'launch-menus' ||
     name === 'draft-branch' ||
     name === 'whats-new' ||
-    name === 'local-log'
+    name === 'local-log' ||
+    name === 'settings-retry'
   ) {
     assert.equal(starts.length, 0, 'browsing desktop settings must not send a turn')
     assert.equal(interrupts.length, 0)

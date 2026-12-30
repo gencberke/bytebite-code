@@ -5,6 +5,7 @@ pub use archive::archived_label;
 mod releases;
 mod retention;
 mod saves;
+pub(super) use saves::Unattended;
 mod titles;
 mod usage;
 
@@ -29,7 +30,7 @@ pub(super) struct GeneralState {
     archive: archive::Archive,
     retention: Option<retention::Proposal>,
     pending: Vec<(String, Change)>,
-    transcript: saves::Transcript,
+    saves: saves::Saves,
 }
 
 #[derive(Default)]
@@ -63,7 +64,7 @@ impl GeneralState {
             archive: Default::default(),
             retention: None,
             pending: Vec::new(),
-            transcript: Default::default(),
+            saves: Default::default(),
         }
     }
 
@@ -172,7 +173,7 @@ impl Preferences {
         result: &Result<CommandReceipt, String>,
         cx: &mut Context<Self>,
     ) -> bool {
-        if self.transcript_receipt(command_id, result, cx) {
+        if self.preference_receipt(command_id, result, cx) {
             return true;
         }
         if self.profile_receipt(command_id, result, cx) {
