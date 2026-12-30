@@ -257,10 +257,27 @@ impl State {
             p.grants.retain(|g| g.client_id != client);
             if !p.revocations.iter().any(|v| v == client) {
                 p.revocations.push(client.to_owned());
+                // The next snapshot may fail to save. Let the live worker
+                // use its current lease without waiting for that write.
+                if let Some(live) = &self.live {
+                    live.revocations.notify_one();
+                }
             }
             self.pending_access_write = true;
         }
         self.save_pending_access(store)
+    }
+
+    /// A failed directory sync can follow a successful atomic replacement.
+    /// Restore the last authorized profile, or keep it pending for Retry.
+    fn save_increase(&mut self, store: &Store, next: &Profile) -> Result<(), String> {
+        if let Err(error) = store.save(next) {
+            self.pending_access_write = true;
+            self.save_pending_access(Some(store))?;
+            return Err(error);
+        }
+        self.pending_access_write = false;
+        Ok(())
     }
 
     fn set_session_controls(
@@ -281,7 +298,7 @@ impl State {
         // Persist increases before publishing them. Withdrawals have to
         // reach an existing connection even if the disk is unavailable.
         if allow {
-            store.ok_or(UNAVAILABLE)?.save(&next)?;
+            self.save_increase(store.ok_or(UNAVAILABLE)?, &next)?;
         }
         if let Some(live) = self.live.as_ref()
             && let Some(snapshot) = live.snapshot()
@@ -622,9 +639,8 @@ impl RemoteHost {
                             scopes: scopes.clone(),
                             session_controls: controls,
                         });
-                        self.store()?.save(&p)?;
+                        state.save_increase(self.store()?, &p)?;
                         state.profile = Some(p);
-                        state.pending_access_write = false;
                     }
                 }
                 let accepted = live
@@ -821,7 +837,7 @@ impl RemoteHost {
         // Reconcile local removals made while the keyring was locked.
         let mut latest = state.profile.clone().ok_or(CHANGED)?;
         latest.enabled = true;
-        self.store()?.save(&latest)?;
+        state.save_increase(self.store()?, &latest)?;
         self.start(&mut state, latest, live);
         Ok(Outcome::Ok)
     }
@@ -1205,11 +1221,18 @@ fn change_session_controls(
         return Err("Operate access is required to manage sessions on this computer.".into());
     }
     let next = allow.then_some(true);
-    if grant.session_controls == next {
-        return Ok(false);
-    }
+    let mut changed = grant.session_controls != next;
     grant.session_controls = next;
-    Ok(true)
+    if !allow {
+        // The directory might already have accepted this device's replacement
+        // pairing. A lost reply must not undo a more recent withdrawal.
+        for staged in &mut profile.approvals {
+            if staged.client_id == client_id {
+                changed |= staged.session_controls.take().is_some();
+            }
+        }
+    }
+    Ok(changed)
 }
 
 // Keep the approval guard in effect if committing the acknowledgement fails.
@@ -1355,6 +1378,53 @@ mod tests {
             approvals: vec![],
             revocations: vec![],
         }
+    }
+
+    #[test]
+    fn a_lost_pairing_reply_cannot_restore_withdrawn_session_controls() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let current = RemoteGrant {
+            scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+            session_controls: Some(true),
+            ..grant()
+        };
+        let mut profile = profile_with(current.clone());
+        profile.stage(RemoteGrant {
+            request_id: "replacement".into(),
+            ..current.clone()
+        });
+        let snapshot = Snapshot {
+            account_id: profile.account_id.clone(),
+            username: profile.username.clone(),
+            version: 1,
+            theme: "system".into(),
+            language: "en".into(),
+            devices: vec![],
+            pending: vec![],
+            bindings: vec![RemoteDirectoryBinding {
+                client_id: current.client_id,
+                request_id: "replacement".into(),
+                host_id: profile.host_id.clone(),
+                active: true,
+                scopes: current.scopes,
+            }],
+            lease_until_ms: now_ms() + 45_000,
+        };
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        state
+            .set_session_controls(Some(&store), state.generation(), "phone", "pairing", false)
+            .unwrap();
+        let mut restarted = store.load().unwrap().unwrap();
+        restarted.reconcile(&snapshot, |_| {});
+        let [grant] = restarted.grants.as_slice() else {
+            panic!("replacement was lost")
+        };
+        assert_eq!(grant.request_id, "replacement");
+        assert_eq!(grant.session_controls, None);
     }
 
     #[test]

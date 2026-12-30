@@ -33,6 +33,8 @@ pub(super) struct Profile {
     pub label: String,
     pub client_id: String,
     grants: Vec<Binding>,
+    #[serde(skip)]
+    pending_write: bool,
 }
 
 fn endpoint(id: &str) -> bool {
@@ -77,6 +79,7 @@ impl Profile {
             username,
             client_id: key.public().to_string(),
             grants: vec![],
+            pending_write: false,
         })
     }
     pub async fn key(&self) -> Result<SecretKey, String> {
@@ -135,8 +138,10 @@ impl Profile {
         });
         if let Err(e) = store.save(self) {
             self.grants.pop();
+            self.pending_write = true;
             return Err(e);
         }
+        self.pending_write = false;
         Ok(())
     }
     // Pin the host's actual approval, which may be narrower than requested.
@@ -215,8 +220,10 @@ impl Profile {
             changed |= !pending;
             pending
         });
-        if changed {
-            store.save(self)?
+        self.pending_write |= changed;
+        if self.pending_write {
+            store.save(self)?;
+            self.pending_write = false;
         }
         Ok(())
     }
@@ -366,6 +373,7 @@ mod tests {
             account_id: account_id.clone(),
             client_id: client.clone(),
             grants: vec![],
+            pending_write: false,
         };
         let id = "b".repeat(64);
         let scopes = vec![Scope::Read, Scope::Operate];
@@ -432,7 +440,13 @@ mod tests {
             },
             approved.clone(),
         ];
-        restore().reconcile(&store, &mut snapshot).unwrap();
+        let mut client = restore();
+        let unavailable = Store::client(&temp.path().join("missing"));
+        assert!(client.reconcile(&unavailable, &mut snapshot).is_err());
+        // The repeated snapshot no longer changes the in-memory grant.
+        // Its narrower scope must still survive a restart.
+        client.reconcile(&store, &mut snapshot).unwrap();
+        assert_eq!(restore().grants[0].scopes, [Scope::Read]);
         assert_eq!(snapshot.bindings.len(), 1);
         assert_eq!(snapshot.bindings[0].request_id, approved.request_id);
         snapshot.bindings[0].scopes.push(Scope::Operate);
