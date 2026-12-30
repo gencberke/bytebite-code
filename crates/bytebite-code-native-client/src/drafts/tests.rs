@@ -520,82 +520,91 @@ fn a_modifier_only_selects_an_offered_alternate_after_a_lost_send() {
 
 #[test]
 fn a_lost_alternate_queue_leaves_primary_steer_available() {
-    let dir = tempdir().unwrap();
-    let store = DraftStore::open(dir.path()).unwrap();
-    let key = session_key("one");
-    let message = draft("next");
-    store.save(LOCAL, &key, &message).unwrap();
-    let queue = serde_json::from_value(json!({
-        "kind":"queueMessage","sessionId":"one","text":"next","commandId":"first",
-        "modelSelection":{"provider":"test","model":"test"}
-    }))
-    .unwrap();
-    store.prepare_action(LOCAL, &key, queue, true).unwrap();
-    let keys = store.receipt_hints(&key).unwrap().shortcuts(
-        &message,
-        Some("t1"),
-        Mode::Steer,
-        Mode::Queue,
-    );
-    assert_eq!(
-        keys.select(true),
-        (
-            Action {
-                mode: Mode::Queue,
-                checking: true
-            },
-            true
-        )
-    );
-    let (action, alternate) = keys.select(false);
-    assert_eq!(
-        action,
-        Action {
-            mode: Mode::Steer,
-            checking: false
-        }
-    );
-    let steer = Command::SteerTurn {
-        command_id: "second".into(),
-        session_id: "one".into(),
-        expected_turn_id: "t1".into(),
-        expected_provider_instance: "provider".into(),
-        text: message.text.clone(),
-        skills: None,
-    };
-    let actual = store
-        .prepare_action(LOCAL, &key, steer.clone(), alternate)
+    for swap_before_steer in [false, true] {
+        let dir = tempdir().unwrap();
+        let store = DraftStore::open(dir.path()).unwrap();
+        let key = session_key("one");
+        let message = draft("next");
+        store.save(LOCAL, &key, &message).unwrap();
+        let queue = serde_json::from_value(json!({
+            "kind":"queueMessage","sessionId":"one","text":"next","commandId":"first",
+            "modelSelection":{"provider":"test","model":"test"}
+        }))
         .unwrap();
-    assert_eq!(actual, steer);
-
-    // A preference switch cannot turn either unresolved action back into
-    // a fresh send or hide the alternate receipt behind the primary one.
-    let switched = store.receipt_hints(&key).unwrap().shortcuts(
-        &message,
-        Some("t1"),
-        Mode::Queue,
-        Mode::Steer,
-    );
-    assert_eq!(
-        switched.select(false),
-        (
+        store.prepare_action(LOCAL, &key, queue, true).unwrap();
+        let keys = store.receipt_hints(&key).unwrap().shortcuts(
+            &message,
+            Some("t1"),
+            Mode::Steer,
+            Mode::Queue,
+        );
+        assert_eq!(
+            keys.select(true),
+            (
+                Action {
+                    mode: Mode::Queue,
+                    checking: true
+                },
+                true
+            )
+        );
+        // Changing the preference between attempts can put both commands
+        // on the same modifier. The second action must still be fresh Steer.
+        let (action, alternate) = if swap_before_steer {
+            store
+                .receipt_hints(&key)
+                .unwrap()
+                .shortcuts(&message, Some("t1"), Mode::Queue, Mode::Steer)
+                .select(true)
+        } else {
+            keys.select(false)
+        };
+        assert_eq!(
+            action,
             Action {
                 mode: Mode::Steer,
-                checking: true
-            },
-            false
-        )
-    );
-    assert_eq!(
-        switched.select(true),
-        (
-            Action {
-                mode: Mode::Queue,
-                checking: true
-            },
-            true
-        )
-    );
+                checking: false
+            }
+        );
+        assert_eq!(alternate, swap_before_steer);
+        let steer = Command::SteerTurn {
+            command_id: "second".into(),
+            session_id: "one".into(),
+            expected_turn_id: "t1".into(),
+            expected_provider_instance: "provider".into(),
+            text: message.text.clone(),
+            skills: None,
+        };
+        let actual = store
+            .prepare_action(LOCAL, &key, steer.clone(), alternate)
+            .unwrap();
+        assert_eq!(actual, steer);
+
+        let hints = store.receipt_hints(&key).unwrap();
+        for (primary, modified) in [(Mode::Queue, Mode::Steer), (Mode::Steer, Mode::Queue)] {
+            let keys = hints.shortcuts(&message, Some("t1"), primary, modified);
+            let mut ids = Vec::new();
+            for modifier in [false, true] {
+                let (action, binding) = keys.select(modifier);
+                assert!(action.checking);
+                assert_eq!(binding, modifier);
+                ids.push(
+                    store
+                        .retry_local(&key, action.mode, Some("t1"))
+                        .unwrap()
+                        .unwrap()
+                        .command
+                        .id()
+                        .to_owned(),
+                );
+            }
+            if swap_before_steer && primary == Mode::Queue {
+                assert_eq!(ids, ["first", "second"]);
+            } else {
+                assert_eq!(ids, ["second", "first"]);
+            }
+        }
+    }
 }
 
 #[test]

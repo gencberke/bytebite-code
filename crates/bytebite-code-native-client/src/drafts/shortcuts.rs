@@ -134,15 +134,15 @@ impl ReceiptHints {
         } else {
             saved_primary.unwrap_or(primary)
         };
-        // Establish the alternate before overriding Enter with an old Send.
-        // Otherwise non-steerable work would invent an alternate Queue.
-        let alternate = if saved_steer == Some(true) {
+        // Both checks can have been submitted with the modifier under
+        // different preferences. Skip a collision before looking for Queue.
+        let alternate = if saved_steer == Some(true) && chosen != Mode::Steer {
             Some(Mode::Steer)
         } else if alternate_queue && chosen != Mode::Queue {
-            // Both original actions can be unresolved after the user swaps
-            // their preference. Keep the check ahead of any fresh shortcut.
             Some(Mode::Queue)
         } else {
+            // Overriding Enter with an earlier Send cannot create an
+            // alternate Queue for a turn that never offered a modifier.
             (primary != modified).then_some(modified)
         };
         Shortcuts {
