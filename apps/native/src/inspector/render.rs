@@ -951,7 +951,7 @@ impl Render for Inspector {
                     &s.id,
                     &page.title,
                     "Open in preferred editor",
-                    None,
+                    crate::media::Card::Audio(&page.title),
                     p,
                     window,
                     cx,

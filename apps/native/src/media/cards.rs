@@ -308,12 +308,17 @@ impl Media {
 
     pub(super) fn audio_card(
         &self,
+        node: &str,
         path: &str,
         label: &str,
         p: Palette,
         cx: &Context<Self>,
     ) -> AnyElement {
-        let active = self.audio.as_ref().filter(|a| a.path == path);
+        // A repeated link must not mount the same GPUI sliders twice.
+        let active = self
+            .audio
+            .as_ref()
+            .filter(|a| a.node == node && a.path == path);
         let failed = self
             .error
             .as_ref()
@@ -328,6 +333,7 @@ impl Media {
             "Play"
         };
         let owner = active.map(|a| a.player.id());
+        let node = node.to_owned();
         let key = path.to_owned();
         let generation = self.generation;
         let mut line = div()
@@ -357,10 +363,10 @@ impl Media {
                                 == view
                                     .audio
                                     .as_ref()
-                                    .filter(|a| a.path == key)
+                                    .filter(|a| a.node == node && a.path == key)
                                     .map(|a| a.player.id())
                         {
-                            view.toggle_audio(&key, window, cx);
+                            view.toggle_audio(&node, &key, window, cx);
                         }
                     })),
             );
@@ -418,7 +424,7 @@ impl Media {
                             if generation == view.generation
                                 && owner == view.audio.as_ref().map(|a| a.player.id())
                             {
-                                view.audio = None;
+                                view.stop_audio();
                                 cx.notify();
                             }
                         })),
@@ -448,23 +454,51 @@ impl Media {
             .into_any_element()
     }
 
+    fn stop_audio(&mut self) {
+        let Some(active) = self.audio.take() else {
+            return;
+        };
+        // Release first so the decoder cannot publish progress after Stop.
+        drop(active.player);
+        self.paused.forget(&active.path);
+        if let Some(recording) = active.recording.as_deref().or(self.checked_audio.as_ref()) {
+            self.bookmarks.restart(recording);
+        }
+    }
+
     fn interrupt_audio(&mut self) {
         if let Some(active) = self.audio.take()
             && self.checked_audio.is_none()
             && let Some(recording) = active.recording
         {
-            self.paused.pause(active.path, recording, active.position);
+            // A seek may still be in flight. Show the offset Play will actually resume.
+            drop(active.player);
+            let seconds = self.bookmarks.resume(&recording).as_secs_f32();
+            self.paused.pause(
+                active.path,
+                recording,
+                audio::Position {
+                    seconds,
+                    ..active.position
+                },
+            );
         }
     }
 
-    fn toggle_audio(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
+    fn toggle_audio(
+        &mut self,
+        node: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.session.clone() else {
             return;
         };
         if let Some(active) = self
             .audio
             .as_ref()
-            .filter(|a| a.path == path && audio::current(a.player.id()))
+            .filter(|a| a.node == node && a.path == path && audio::current(a.player.id()))
         {
             active.player.toggle();
             cx.notify();
@@ -541,6 +575,7 @@ impl Media {
             }
         });
         self.audio = Some(Playback {
+            node: node.into(),
             path: path.into(),
             player,
             position: Default::default(),

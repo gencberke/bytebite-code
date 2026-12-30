@@ -41,7 +41,13 @@ impl Picture {
     }
 }
 
+pub enum Card<'a> {
+    Audio(&'a str),
+    Image(&'a str),
+}
+
 struct Playback {
+    node: String,
     path: String,
     player: audio::Player,
     position: audio::Position,
@@ -199,7 +205,7 @@ impl Media {
         session_id: &str,
         path: &str,
         label: &str,
-        image_node: Option<&str>,
+        card: Card<'_>,
         p: Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -215,12 +221,12 @@ impl Media {
                 .child(label.to_owned())
                 .into_any_element();
         }
-        let Some(node) = image_node else {
-            return if audio_path(path) {
-                self.audio_card(path, label, p, cx)
-            } else {
-                self.link(path, label, p, cx)
-            };
+        let node = match card {
+            Card::Image(node) => node,
+            Card::Audio(node) if audio_path(path) => {
+                return self.audio_card(node, path, label, p, cx);
+            }
+            Card::Audio(_) => return self.link(path, label, p, cx),
         };
         let ext = path
             .rsplit_once('.')

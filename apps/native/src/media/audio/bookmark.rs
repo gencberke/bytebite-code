@@ -72,6 +72,10 @@ impl Bookmarks {
             .map_or(Duration::ZERO, |(_, time)| *time)
     }
 
+    pub(in crate::media) fn restart(&self, recording: &Recording) {
+        self.save(recording, Duration::ZERO);
+    }
+
     pub(super) fn save(&self, recording: &Recording, time: Duration) {
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(index) = entries.iter().position(|(key, _)| key == recording) {

@@ -1157,7 +1157,11 @@ impl Desktop {
                                         session,
                                         &path,
                                         &label,
-                                        (!audio).then_some(node.as_str()),
+                                        if audio {
+                                            crate::media::Card::Audio(&node)
+                                        } else {
+                                            crate::media::Card::Image(&node)
+                                        },
                                         p,
                                         window,
                                         cx,
