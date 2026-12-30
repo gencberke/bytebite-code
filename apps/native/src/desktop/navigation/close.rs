@@ -7,6 +7,7 @@ pub(super) struct Close {
     origin: TabId,
     revision: u64,
     epoch: String,
+    find: Option<(gpui::EntityId, String)>,
     pane: bool,
     keys: Vec<TabId>,
     next: Option<TabId>,
@@ -14,7 +15,12 @@ pub(super) struct Close {
 }
 
 impl Desktop {
-    fn close_target(&self, pane: bool) -> Option<Close> {
+    fn close_target(&self, pane: bool, cx: &App) -> Option<Close> {
+        // A pre-existing Find bar shares the conversation. A new search
+        // or another surface opened after the click must stay visible.
+        if self.covered() && !self.visible_find(cx) {
+            return None;
+        }
         let origin = self.active;
         let keys = if pane {
             if !self.layout.split() {
@@ -37,6 +43,10 @@ impl Desktop {
             origin,
             revision: self.navigation.revision,
             epoch: self.model.snapshot.epoch.clone(),
+            find: self
+                .search
+                .as_ref()
+                .map(|s| (s.entity_id(), s.read(cx).query().to_owned())),
             pane,
             keys,
             next,
@@ -45,7 +55,7 @@ impl Desktop {
     }
 
     fn request_close_selection(&mut self, pane: bool, cx: &mut Cx) {
-        let Some(close) = self.close_target(pane) else {
+        let Some(close) = self.close_target(pane, cx) else {
             return;
         };
         if matches!(&self.navigation.pending, Some((_, Pending::Close(prior))) if *prior == close)
@@ -67,10 +77,9 @@ impl Desktop {
     pub(super) fn finish_close(&mut self, close: Close, w: &mut Window, cx: &mut Cx) -> bool {
         // A later edit, reordered pane, replacement Session or changed
         // epoch invalidates the entire operation, including any focus move.
-        if self.covered()
-            || self.popover.is_some()
+        if self.popover.is_some()
             || !self.can_select_tab(cx)
-            || self.close_target(close.pane).as_ref() != Some(&close)
+            || self.close_target(close.pane, cx).as_ref() != Some(&close)
             || !close.keys.iter().all(|&key| self.can_remove_tab(key, cx))
         {
             return false;
