@@ -26,6 +26,8 @@ impl Media {
         div()
             .id(format!("media-file-{path}"))
             .role(Role::Link)
+            .tab_index(0)
+            .focus_visible(|style| style.underline())
             .cursor_pointer()
             .truncate()
             .text_color(p.accent)
@@ -274,9 +276,7 @@ impl Media {
                                 .pictures
                                 .iter()
                                 .filter(|(path, _)| {
-                                    view.selection
-                                        .as_ref()
-                                        .is_none_or(|s| s.path.as_str() != path.as_str())
+                                    view.selection.as_ref().is_none_or(|s| !s.keeps(path))
                                 })
                                 .min_by_key(|(_, picture)| picture.inserted)
                                 .map(|(path, _)| path.clone());

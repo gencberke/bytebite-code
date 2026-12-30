@@ -1,5 +1,6 @@
 use super::*;
 use gpui::{MouseButton, ObjectFit, Pixels, Point, Role, StyledImage, img, px, relative};
+use gpui_base::FocusTrapElement;
 use gpui_component::{
     IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -7,6 +8,7 @@ use gpui_component::{
 
 pub(super) struct Selection {
     pub path: String,
+    original: String,
     opener: gpui::WeakEntity<gpui::FocusHandle>,
     zoom: f32,
     x: f32,
@@ -17,6 +19,7 @@ pub(super) struct Selection {
 impl Selection {
     pub fn new(path: String, opener: gpui::WeakEntity<gpui::FocusHandle>) -> Self {
         Self {
+            original: path.clone(),
             path,
             opener,
             zoom: 1.,
@@ -24,6 +27,17 @@ impl Selection {
             y: 0.,
             drag: None,
         }
+    }
+
+    // A pending decode may finish after opening. Keep the return target mounted.
+    pub(super) fn keeps(&self, path: &str) -> bool {
+        path == self.path || path == self.original
+    }
+
+    fn select(&mut self, path: String) {
+        self.path = path;
+        self.scale(0.);
+        self.drag = None;
     }
 
     fn clamp(&mut self, window: &Window) {
@@ -86,23 +100,13 @@ impl Media {
         let key = event.keystroke.key.as_str();
         let mods = &event.keystroke.modifiers;
         if !mods.platform && !mods.control && !mods.alt {
-            if key == "tab" {
-                if mods.shift {
-                    window.focus_prev(cx);
-                } else {
-                    window.focus_next(cx);
-                }
-                if !self.gallery_focus.contains_focused(window, cx) {
-                    self.gallery_focus.focus(window, cx);
-                }
-            } else if matches!(key, "enter" | "space")
+            if matches!(key, "enter" | "space")
                 && self.gallery_focus.contains_focused(window, cx)
                 && !self.gallery_focus.is_focused(window)
             {
                 return;
-            } else {
-                self.key(key, window, cx);
             }
+            self.key(key, window, cx);
         }
         cx.stop_propagation();
         window.prevent_default();
@@ -129,10 +133,10 @@ impl Media {
                     } else {
                         (index + available.len() - 1) % available.len()
                     };
-                    self.selection = Some(Selection::new(
-                        available[next].clone(),
-                        selected.opener.clone(),
-                    ));
+                    let path = available[next].clone();
+                    if let Some(selection) = self.selection.as_mut() {
+                        selection.select(path);
+                    }
                 }
             }
             "+" | "=" | "-" | "0" => {
@@ -324,7 +328,6 @@ impl Media {
         Some(
             div()
                 .id("chat-gallery")
-                .track_focus(&self.gallery_focus)
                 .tab_group()
                 .role(Role::Dialog)
                 .aria_label("Image gallery")
@@ -351,6 +354,7 @@ impl Media {
                         .child(div().text_color(p.muted).child(detail))
                         .child(self.link(&selected.path, "Open file", p, cx)),
                 )
+                .focus_trap("chat-gallery", &self.gallery_focus)
                 .into_any_element(),
         )
     }

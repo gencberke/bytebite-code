@@ -3430,7 +3430,11 @@ export const journeys = {
       { op: 'action', action: 'find' },
       wait({ gallery_focus: true, editor: false, turns: 1, draft_bytes: 4, tabs: 1, settings: false, search: false }),
       press('tab'),
-      wait({ gallery_focus: true, editor: false }),
+      press('gallery_enter'),
+      wait({ gallery_focus: true, gallery_position: [2, 0], editor: false }),
+      press('tab'),
+      press('space'),
+      wait({ gallery_focus: true, gallery_position: [2, 1], editor: false }),
       capture,
       press('escape'),
       wait({ gallery: false, thumbnail_focus: true, stop_armed: false, editor: false }),
@@ -3439,6 +3443,21 @@ export const journeys = {
       wait({ gallery_focus: true, gallery_position: [2, 0] }),
       press('escape'),
       wait({ gallery: false, thumbnail_focus: true, turns: 1, tabs: 1, draft_bytes: 4, queued: 0 }),
+      press('space'),
+      wait({ gallery_focus: true, gallery_position: [2, 0] }),
+      press('right'),
+      wait({ gallery_position: [2, 1] }),
+      // Reverse traversal from the dialog reaches Open file, including after wrapping.
+      press('shift_tab'),
+      press('tab'),
+      press('shift_tab'),
+      wait({ gallery_focus: true, editor: false }),
+      capture,
+      press('gallery_enter'),
+      {
+        ...wait({ gallery: false, panel_kind: 'file', panel_loaded: true, file_open: 'map.png', draft_bytes: 4 }),
+        timeout_ms: 3000
+      },
       { op: 'check_draft', text: 'keep' }
     ]
   },
