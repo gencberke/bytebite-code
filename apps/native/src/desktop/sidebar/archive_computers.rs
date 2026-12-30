@@ -76,6 +76,12 @@ impl Desktop {
         directory: Option<&Directory>,
         cx: &mut Cx,
     ) {
+        let offers = &mut self.sidebar_state.peer_offers;
+        let old = offers.len();
+        offers.retain(|offer| directory.is_some_and(|d| d.lists(&offer.row.peer)));
+        if old != offers.len() {
+            cx.notify();
+        }
         let Some(sections) = &mut self.sidebar_state.peer_archives else {
             return;
         };
@@ -370,7 +376,12 @@ impl Desktop {
         {
             return;
         }
+        self.submit_peer_restore(row, w, cx);
+    }
+
+    pub(super) fn submit_peer_restore(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
         self.archive_heading.focus(w, cx);
+        self.sidebar_state.peer_offers.retain(|p| p.row != *row);
         let row = row.clone();
         if let Some(section) = self.live_archive_mut(&row.peer) {
             section.failures.retain(|(prior, _)| prior != &row);

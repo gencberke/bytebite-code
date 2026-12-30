@@ -1,6 +1,9 @@
 //! Each explicit management decision has its own intent. Replaying an old
 //! action can return a historical receipt without changing the current state.
-use super::{DraftKey, Peer, Remote, SessionView, archive::Archived};
+use super::{
+    DraftKey, Peer, Remote, SessionView,
+    archive::{ArchiveCandidate, Archived},
+};
 use bytebite_code_contracts::{
     ArchiveBlocker, CommandReceipt, RemoteSessionAction as Change, RunningDelegatedTask,
     SubagentOrigin, SubagentState,
@@ -217,6 +220,27 @@ impl Request {
             return ResultState::Stale;
         }
         self.send(&remote).await
+    }
+
+    /// A quick Archive never stops delegated work. Only a reviewed
+    /// decision in the Session can answer a host blocker.
+    pub async fn archive_listed(remote: Remote, row: &ArchiveCandidate) -> ResultState {
+        if !row.peer.manage()
+            || !remote.readable(&row.peer)
+            || remote.cursor(&row.peer).await.is_err()
+        {
+            return ResultState::Stale;
+        }
+        let Ok(view) = remote.control(&row.peer, &row.session, &row.epoch).await else {
+            return ResultState::Stale;
+        };
+        let target = Target::read(&row.peer, &view);
+        if target.title != row.title || !target.permits(&Change::Archive) {
+            return ResultState::Stale;
+        }
+        Self::reviewed(&target, Change::Archive, &[])
+            .send(&remote)
+            .await
     }
 
     /// A list click starts with an archive identity, not a loaded Session.

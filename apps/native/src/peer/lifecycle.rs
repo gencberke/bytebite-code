@@ -148,6 +148,15 @@ impl PeerView {
                         self.clear_reader(cx);
                         self.archived = request.target().archive.is_none();
                         if self.archived {
+                            let target = request.target();
+                            cx.emit(PeerEvent::Archived(
+                                crate::remote::archive::ArchiveCandidate {
+                                    peer: target.key.peer.clone(),
+                                    epoch: target.key.epoch.clone(),
+                                    session: target.key.session.clone(),
+                                    title: target.title.clone(),
+                                },
+                            ));
                             "Session archived."
                         } else {
                             "Session restored."

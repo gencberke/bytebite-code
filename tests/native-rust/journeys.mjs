@@ -992,7 +992,9 @@ export const journeys = {
       sidebar('quick_archive'),
       wait({ sessions: 0, archived_rows: 1, archive_pending: false }),
       capture,
-      pair('host_archive')
+      pair('host_archive'),
+      wait({ online: true, sessions: 1, archived_rows: 0 }),
+      capture
     ]
   },
   'archive-reader': {
@@ -1023,6 +1025,25 @@ export const journeys = {
       pair('restored'),
       // The host archives again without a new connection, lease or grant.
       wait({ ...archiveGroup(true), draft_bytes: Buffer.byteLength(unsent) }),
+      capture,
+      sidebar('restore_peer'),
+      wait(archiveGroup(true, 0)),
+      sidebar('activity'),
+      wait({ activity: true, peer_active: true, sessions: 0, archived_rows: 1 }),
+      sidebar('restore'),
+      wait({ sessions: 1, archived_rows: 0, peer_active: true, draft_bytes: Buffer.byteLength(unsent) }),
+      sidebar('hover'),
+      sidebar('quick_archive'),
+      wait({ sessions: 0, archived_rows: 1, archive_pending: false, archive_undo: true, peer_undo: false }),
+      capture,
+      sidebar('quick_peer_archive'),
+      wait({ archive_undo: true, peer_undo: true, peer_active: false, ...archiveGroup(true) }),
+      capture,
+      sidebar('undo'),
+      // The local offer is still bound to its original eight-second window.
+      wait({ archive_undo: true, peer_undo: false, sessions: 0, archived_rows: 1 }),
+      capture,
+      wait({ ...archiveGroup(true, 0), peer_active: true, sessions: 0, draft_bytes: Buffer.byteLength(unsent) }),
       capture,
       pair('finish')
     ]
@@ -3212,11 +3233,12 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 
 export function checkComputerArchive(hostEvents, readerEvents) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
-  const [original, archived, restored, rearchived] = frames(hostEvents)
-  const [local, kept, readOnly, reading, manage, after, refreshed] = frames(readerEvents)
+  const [original, archived, restored, rearchived, undone] = frames(hostEvents)
+  const [local, kept, readOnly, reading, manage, after, refreshed, a, b, previous, final] = frames(readerEvents)
   assert.ok(original.session_id && local.session_id)
   assert.notEqual(local.session_id, original.session_id)
-  for (const frame of [kept, readOnly, manage, after, refreshed]) assert.equal(frame.archived_id, local.session_id)
+  for (const frame of [kept, readOnly, manage, after, refreshed, a, b, previous, final])
+    assert.equal(frame.archived_id, local.session_id)
   for (const id of [
     archived.archived_id,
     readOnly.peer_archived_id,
@@ -3224,10 +3246,17 @@ export function checkComputerArchive(hostEvents, readerEvents) {
     manage.peer_archived_id,
     restored.only_session,
     rearchived.archived_id,
-    refreshed.peer_archived_id
+    refreshed.peer_archived_id,
+    a.peer_active_id,
+    b.archive_undo_id,
+    b.peer_archived_id,
+    final.peer_active_id,
+    undone.only_session
   ]) {
     assert.equal(id, original.session_id, 'the same host Session must survive the grant change and Restore')
   }
+  assert.equal(a.archive_undo_id, local.session_id)
+  assert.equal(previous.archive_undo_id, local.session_id)
   assert.equal(after.peer_archived_id, null)
   assert.equal(restored.archived_id, null)
   assert.equal(after.draft_bytes, Buffer.byteLength(unsent))

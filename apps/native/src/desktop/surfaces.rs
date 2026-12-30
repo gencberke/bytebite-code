@@ -269,13 +269,15 @@ impl Desktop {
             &view,
             window,
             |this, source, event: &PeerEvent, window, cx| {
+                if this.peer.as_ref() != Some(source) {
+                    return;
+                }
                 let archive = this.sidebar_state.visiting_archive
                     && this.sidebar
                     && this.preferences.read(cx).tray().is_some();
-                if this.peer.as_ref() != Some(source) || !this.leave_peer(cx) {
-                    return;
-                }
                 match event {
+                    PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
+                    _ if !this.leave_peer(cx) => return,
                     PeerEvent::Close => {
                         this.sync_surface(window, cx);
                         if archive {

@@ -1,3 +1,4 @@
+mod archive_actions;
 mod archive_computers;
 mod archive_tray;
 pub(super) use archive_tray::ArchiveTarget;
@@ -73,6 +74,8 @@ pub(super) struct State {
     peer_archives: Option<Vec<archive_computers::Section>>,
     pub(super) visiting_archive: bool,
     peer_restores: Vec<crate::remote::archive::Archived>,
+    peer_offers: Vec<archive_actions::Offer>,
+    peer_archiving: Vec<crate::remote::archive::ArchiveCandidate>,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
     filter: Option<filters::Field>,
@@ -774,10 +777,15 @@ impl Desktop {
             project.flex_1()
         };
         let mut details = row().w_full().gap(px(8.)).child(place);
-        // Only the local menu has a command route here. A peer owns its own Session IDs.
-        let quick_archive = self.activity && owner.is_none() && !self.editing_session();
+        let quick_archive = self.activity
+            && !self.editing_session()
+            && owner.is_none_or(|o| o.peer.manage() && o.current(&self.remote));
         let show_actions = menu_open || touch;
-        let action_width = if quick_archive { 48. } else { 24. };
+        let action_width = match (owner.is_none(), quick_archive) {
+            (true, true) => 48.,
+            (false, false) => 0.,
+            _ => 24.,
+        };
         let mut end = row().flex_shrink_0().justify_end().gap(px(6.));
         if details_first || (self.activity && compact && status.is_none()) {
             end = end.child(age);
@@ -787,11 +795,17 @@ impl Desktop {
         if let Some(indicator) = status {
             end = end.child(indicator.render());
         }
-        let end = if owner.is_none() {
-            end.id(format!("session-marks-{}", s.id))
-                .when(show_actions, |d| d.min_w(px(action_width)).opacity(0.))
-                .group_hover("session-row", |d| d.min_w(px(action_width)).opacity(0.))
-                .into_any_element()
+        let end = if action_width > 0. {
+            end.id(match owner {
+                None => format!("session-marks-{}", s.id),
+                Some(o) => format!(
+                    "remote-marks-{}",
+                    json!([o.peer.activity_id(), o.snapshot.epoch, s.id])
+                ),
+            })
+            .when(show_actions, |d| d.min_w(px(action_width)).opacity(0.))
+            .group_hover("session-row", |d| d.min_w(px(action_width)).opacity(0.))
+            .into_any_element()
         } else {
             end.into_any_element()
         };
@@ -893,13 +907,6 @@ impl Desktop {
             window,
             cx,
         );
-        if owner.is_some() {
-            return row()
-                .w_full()
-                .rounded(px(8.))
-                .hover(move |d| d.bg(p.hover))
-                .child(control);
-        }
         let position = |button: Stateful<Div>, right: f32| {
             button
                 .size(px(24.))
@@ -916,6 +923,42 @@ impl Desktop {
                         .border_color(p.accent)
                 })
         };
+        if let Some(owner) = owner {
+            let archive = quick_archive.then(|| {
+                let candidate = crate::remote::archive::ArchiveCandidate {
+                    peer: owner.peer.clone(),
+                    epoch: owner.snapshot.epoch.clone(),
+                    session: s.id.clone(),
+                    title: s.title.clone(),
+                };
+                let key = archive_actions::button_id(
+                    &candidate.peer,
+                    &candidate.epoch,
+                    &candidate.session,
+                );
+                let button = icon(
+                    key,
+                    format!("Archive {} on {}", s.title, owner.label),
+                    "archive",
+                    p,
+                    cx,
+                    move |this, w, cx| {
+                        if !w.last_input_was_touch() || touch {
+                            this.archive_peer_activity(&candidate, w, cx);
+                        }
+                    },
+                );
+                position(button, 8.)
+            });
+            return row()
+                .group("session-row")
+                .relative()
+                .w_full()
+                .rounded(px(8.))
+                .hover(move |d| d.bg(p.hover))
+                .child(control)
+                .children(archive);
+        }
         let archive = quick_archive.then(|| {
             let target = s.id.clone();
             let title = s.title.clone();

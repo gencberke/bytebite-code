@@ -1888,7 +1888,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     let session = turn.and_then(|t| d.model.session(&t.session_id));
     let undo = &d.sidebar_state.undo;
-    let offer = undo.driver_offer();
+    let offer = d.driver_offer();
+    let active_peer = d.driver_activity_archive();
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -2011,10 +2012,13 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("session_id".into(), json!(turn.map(|t| &t.session_id))),
             ("archive_pending".into(), json!(undo.driver_pending())),
             ("archive_undo".into(), json!(offer.is_some())),
-            ("archive_undo_id".into(), json!(offer.map(|(session, _)| session))),
+            ("peer_undo".into(),json!(offer.is_some_and(|(_,_,peer)|peer))),
+            ("archive_undo_id".into(), json!(offer.map(|(session, _,_)| session))),
             ("archive_open".into(), json!(d.preferences.read(cx).tray().is_some())),
             ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
             ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.details.session_id))))),
+            ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
+            ("peer_active".into(),json!(active_peer.is_some())),
             ("peer_view".into(), json!(d.peer.is_some())),
             ("peer_archive".into(), json!(peer_group.as_ref().map(|(name,rows,manage,_)|json!({"label":name,"rows":rows,"manage":manage})))),
             ("peer_archived_id".into(), json!(peer_group.as_ref().and_then(|(_,_,_,row)|match row.as_ref()? {
@@ -2367,6 +2371,7 @@ pub(super) enum SidebarControl {
     HoverOther,
     HoverActivity,
     QuickArchive,
+    QuickPeerArchive,
     SessionMenu,
     Undo,
     Archived,
@@ -2571,9 +2576,10 @@ impl Control {
                 && rows.is_empty()
                 && !d.sidebar_state.undo.driver_pending() =>
             {
-                let (_, token) = d.sidebar_state.undo.driver_offer()?;
+                let (_, token, _) = d.driver_offer()?;
                 Some(format!("undo-archive-{token}"))
             }
+            QuickPeerArchive if d.popover.is_none() => Some(d.driver_activity_archive()?.0),
             ReadPeerArchive | RestorePeer if d.popover.is_none() => {
                 let (_, _, _, row) = d.driver_archive_group()?;
                 let action = if control == RestorePeer {

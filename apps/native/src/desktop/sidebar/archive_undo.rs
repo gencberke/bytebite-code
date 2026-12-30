@@ -3,7 +3,7 @@
 use super::*;
 use bytebite_code_native_client::workspace_access::LocalTarget;
 
-const OFFER: Duration = Duration::from_secs(8);
+pub(super) const OFFER: Duration = Duration::from_secs(8);
 const BUSY: &str = "Wait for the previous archive or restore to finish, then try again.";
 
 #[derive(Clone)]
@@ -33,14 +33,6 @@ pub(in crate::desktop) struct Undo {
 }
 
 impl Undo {
-    // Keep the command token inside the driver. Only the Session ID belongs
-    // in the captured evidence.
-    #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_offer(&self) -> Option<(&str, &str)> {
-        let offer = self.offered(Instant::now())?;
-        Some((&offer.session, &offer.token))
-    }
-
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_pending(&self) -> bool {
         self.busy()
@@ -247,7 +239,52 @@ impl Undo {
     }
 }
 
+struct Visible<'a> {
+    token: &'a str,
+    title: &'a str,
+    session: &'a str,
+    focus: &'a FocusHandle,
+    peer: Option<&'a crate::remote::archive::Archived>,
+}
+
 impl Desktop {
+    fn latest_archive(&self) -> Option<Visible<'_>> {
+        let now = Instant::now();
+        let undo = &self.sidebar_state.undo;
+        let local = undo.offer.as_ref().filter(|(_, end)| now < *end);
+        let remote = self
+            .sidebar_state
+            .peer_offers
+            .iter()
+            .filter(|offer| now < offer.until && self.remote.readable(&offer.row.peer))
+            .max_by_key(|o| o.until);
+        if let Some(offer) = remote
+            && local.is_none_or(|(_, end)| offer.until > *end)
+        {
+            return Some(Visible {
+                token: &offer.token,
+                title: &offer.title,
+                session: &offer.row.session,
+                peer: Some(&offer.row),
+                focus: &offer.focus,
+            });
+        }
+        let (row, _) = local?;
+        Some(Visible {
+            token: &row.token,
+            title: &row.title,
+            session: &row.session,
+            peer: None,
+            focus: undo.focus.as_ref()?,
+        })
+    }
+
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_offer(&self) -> Option<(&str, &str, bool)> {
+        let offer = self.latest_archive()?;
+        Some((offer.session, offer.token, offer.peer.is_some()))
+    }
+
     pub(super) fn send_archive(&mut self, command: Command, title: String, cx: &mut Cx) -> bool {
         let selected = (!self.covered() || self.visible_find(cx))
             && self.tabs.get(&self.active).is_some_and(|t| {
@@ -326,7 +363,20 @@ impl Desktop {
     }
 
     fn undo_archive(&mut self, expected: &str, window: &mut Window, cx: &mut Cx) {
-        if !self.online || self.closing() || self.popover.is_some() {
+        if self.closing() || self.popover.is_some() || self.peer.is_some() {
+            return;
+        }
+        let Some(offer) = self.latest_archive().filter(|p| p.token == expected) else {
+            return;
+        };
+        if let Some(row) = offer.peer.cloned() {
+            if row.peer.manage() && !self.restoring_peer(&row) {
+                self.remove_peer_offer(expected, window, cx);
+                self.submit_peer_restore(&row, window, cx);
+            }
+            return;
+        }
+        if !self.online {
             return;
         }
         let undo = &mut self.sidebar_state.undo;
@@ -361,10 +411,13 @@ impl Desktop {
     }
 
     pub(super) fn archive_undo_row(&self, p: Palette, cx: &Cx) -> Option<Div> {
-        let archived = self.sidebar_state.undo.offered(Instant::now())?;
-        let token = archived.token.clone();
+        let archived = self.latest_archive()?;
+        let token = archived.token.to_owned();
         let text = format!("Archived “{}”", archived.title);
-        let pending = self.preferences.read(cx).restoring(&archived.session);
+        let pending = match archived.peer {
+            Some(row) => self.restoring_peer(row),
+            None => self.preferences.read(cx).restoring(archived.session),
+        };
         Some(
             row()
                 .pl(px(8.))
@@ -386,7 +439,7 @@ impl Desktop {
                         cx,
                         move |this, window, cx| this.undo_archive(&token, window, cx),
                     )
-                    .track_focus(self.sidebar_state.undo.focus.as_ref()?)
+                    .track_focus(archived.focus)
                     .on_mouse_down(MouseButton::Left, |_, window, cx| {
                         window.prevent_default();
                         cx.stop_propagation();

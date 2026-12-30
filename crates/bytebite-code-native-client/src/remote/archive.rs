@@ -1,6 +1,6 @@
 //! One explicitly opened computer's archive. The caller owns the lifetime of
 //! the request, including cancellation on close, sign-out or a changed grant.
-use super::{Peer, reader::OVERVIEW_WIDTH as WIDTH};
+use super::{Peer, Remote, reader::OVERVIEW_WIDTH as WIDTH};
 use bytebite_code_contracts::{
     ArchiveReason, ArchivedSession, RemoteAgentReply as Reply, SessionArchive,
 };
@@ -8,6 +8,40 @@ use std::collections::{HashMap, HashSet};
 
 const FAILED: &str = "Archived sessions could not be read.";
 const CHANGED: &str = "The archive changed. Retry to read it from the beginning.";
+
+/// An unselected, active Session can be archived from its Activity row.
+/// A title change invalidates the action just like a changed owner.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ArchiveCandidate {
+    pub peer: Peer,
+    pub epoch: String,
+    pub session: String,
+    pub title: String,
+}
+
+impl ArchiveCandidate {
+    /// Acceptance alone does not prove the current archive occurrence. An
+    /// intervening Restore, access loss or missing control offers no Undo.
+    pub async fn confirmed(&self, remote: &Remote) -> Option<Archived> {
+        if !self.peer.manage() || !remote.readable(&self.peer) {
+            return None;
+        }
+        let view = remote
+            .control(&self.peer, &self.session, &self.epoch)
+            .await
+            .ok()?;
+        let stamp = view.control.summary.archive?;
+        (stamp.reason == ArchiveReason::Manual && view.control.summary.title == self.title).then(
+            || Archived {
+                peer: self.peer.clone(),
+                epoch: self.epoch.clone(),
+                session: self.session.clone(),
+                timestamp: stamp.archived_at_ms.to_bits(),
+                reason: stamp.reason,
+            },
+        )
+    }
+}
 
 /// A click refers to one occurrence of an archived Session. The active
 /// Session revision alone cannot distinguish a restore and rearchive.
