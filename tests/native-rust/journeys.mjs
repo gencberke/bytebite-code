@@ -99,7 +99,18 @@ function lostFollowup(alternate) {
       { op: 'mark', name: 'finish-followup' },
       wait({ status: 'completed', turns: 2, queued: 0, sending: false, draft_bytes: alternate ? 0 : afterSend.length }),
       ...(alternate ? [] : [{ op: 'check_draft', text: afterSend }]),
-      capture
+      capture,
+      ...(alternate
+        ? [
+            // Retype the original message after Steer has consumed that edit.
+            // The Check delivery button must only retire the older receipt.
+            { op: 'text', text: followUp },
+            wait({ draft_bytes: followUp.length, delivery_uncertain: true }),
+            click(780, 703),
+            wait({ delivery_uncertain: false, sending: false, turns: 2, queued: 0, draft_bytes: followUp.length }),
+            { op: 'check_draft', text: followUp }
+          ]
+        : [])
     ]
   }
 }

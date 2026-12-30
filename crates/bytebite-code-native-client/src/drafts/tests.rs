@@ -907,7 +907,7 @@ fn removing_a_chip_preserves_the_pending_host_receipt_after_restart() {
     assert!(retained.contains(&(Some("one".into()), "host".into())));
     let store = DraftStore::open(dir.path()).unwrap();
     assert!(store.retry_local(&key, Mode::Send, None).unwrap().is_none());
-    let original = store.attachment_to_check(&key).unwrap();
+    let original = store.pending_checks(&key).unwrap().remove(0);
     assert_eq!(original.id(), "op");
     let result = store
         .settle(LOCAL, &key, &receipt(&original, true))
@@ -1069,7 +1069,7 @@ fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
                 .prepare_local(&key, proposal.clone(), false, None, None)
                 .is_err()
         );
-        assert_eq!(store.attachment_to_check(&key).unwrap(), op);
+        assert_eq!(store.pending_checks(&key).unwrap().remove(0), op);
         if accepted {
             let editor = store.settle(LOCAL, &key, &receipt(&op, true)).unwrap();
             corrected.attachment_ids.pop();

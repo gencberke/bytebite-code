@@ -109,13 +109,21 @@ fn reopened_first_message_only_moves_the_later_edit() {
 }
 
 #[test]
-fn explicit_receipt_check_preserves_a_replacement_in_the_original_editor() {
+fn a_newer_unconfirmed_edit_cannot_hide_a_committed_receipt() {
     recover(false, "unrelated draft");
 }
 
 #[test]
 fn a_missing_first_receipt_never_recreates_the_deleted_session() {
     recover(true, EDIT);
+}
+
+async fn pending(client: &Composers, editor: &super::Editor) -> Result<CommandOutcome, String> {
+    let proof = client.check_pending(editor)?.wait(LIMIT).await?;
+    match client.finish_check(editor, proof)? {
+        super::CheckStatus::Received(receipt) => Ok(receipt),
+        super::CheckStatus::Unclaimed { .. } => panic!("a plain message cannot release files"),
+    }
 }
 
 fn recover(delete: bool, edit: &str) {
@@ -203,17 +211,25 @@ fn recover(delete: bool, edit: &str) {
             let deleted = result(&results, "delete").await.unwrap();
             assert!(deleted.receipt().accepted, "{:?}", deleted.receipt());
         }
-        let checked = if replaced {
-            client.check_latest(&reopened.editor)
-        } else {
+        let check = if replaced {
+            // A later attempt was recorded just before a crash. No receipt
+            // exists for it, but the committed older message is recoverable.
             client
+                .store
+                .prepare(super::LOCAL, reopened.editor.key(), first(edit))
+                .unwrap();
+            pending(&client, &reopened.editor).await
+        } else {
+            let checking = client
                 .check_earlier(&reopened.editor, Mode::Send, None, &token)
-                .map(|v| v.token)
+                .unwrap();
+            assert_eq!(checking.token, token);
+            assert!(checking.checking);
+            result(&results, &token).await
         };
-        assert_eq!(checked.unwrap(), token);
-        let check = result(&results, &token).await;
         if delete {
             assert!(check.is_err(), "absence is not a refusal");
+            assert!(pending(&client, &reopened.editor).await.is_err());
             // Ordinary Send on the continuing edit must choose the same
             // pending identity and perform only another receipt lookup.
             let repeated = client
@@ -233,8 +249,7 @@ fn recover(delete: bool, edit: &str) {
         } else {
             // Another consumer may already have asked for the same receipt.
             // Obtain a second real proof while the original is still pending.
-            assert_eq!(client.check_latest(&reopened.editor).unwrap(), token);
-            let duplicate = result(&results, &token).await.unwrap();
+            let duplicate = pending(&client, &reopened.editor).await.unwrap();
             assert_eq!(duplicate.receipt(), &original);
             let delivered = client.received(&reopened.editor, check.unwrap()).unwrap();
             assert_eq!(delivered.receipt, original);
@@ -246,10 +261,10 @@ fn recover(delete: bool, edit: &str) {
                 delivered.next.draft,
                 draft(if replaced { edit } else { "later edit" })
             );
-            assert!(!delivered.next.uncertain);
+            assert_eq!(delivered.next.uncertain, replaced);
             assert_eq!(delivered.keep_editor, replaced);
             let current = client.open_editor(None, &model).unwrap();
-            assert!(!current.uncertain);
+            assert_eq!(current.uncertain, replaced);
             assert!(
                 client.received(&current.editor, duplicate).is_err(),
                 "a duplicate must not reopen the previous Session over the current draft"
@@ -260,7 +275,7 @@ fn recover(delete: bool, edit: &str) {
     launch(async {
         let (engine, model, client, _) = open(path, &peer);
         let first_editor = client.open_editor(None, &model).unwrap();
-        assert_eq!(first_editor.uncertain, delete);
+        assert_eq!(first_editor.uncertain, delete || replaced);
         if delete {
             assert!(model.snapshot.sessions.is_empty());
             assert_eq!(first_editor.draft, draft(edit));

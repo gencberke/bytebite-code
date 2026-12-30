@@ -53,10 +53,42 @@ impl Receipts {
 
 type CheckResult = Result<Option<CommandOutcome>, String>;
 
-pub struct DeliveryCheck(tokio::sync::oneshot::Receiver<CheckResult>);
+pub(crate) enum Evidence {
+    Received(CommandOutcome),
+    UnclaimedFiles(String),
+}
+
+type PendingResult = Result<Evidence, String>;
+
+pub(crate) struct DeliveryCheck(tokio::sync::oneshot::Receiver<PendingResult>);
+
+// Return one actionable proof per user request. A newer missing receipt
+// must not hide a committed sibling. Missing plain receipts prove nothing.
+fn check_pending(commands: Vec<Command>, read: impl Fn(&Command) -> CheckResult) -> PendingResult {
+    let mut failure = None;
+    for command in commands {
+        match read(&command) {
+            Ok(Some(outcome)) if outcome.receipt.command_id == command.id() => {
+                return Ok(Evidence::Received(outcome));
+            }
+            Ok(None) if has_files(&command) => {
+                return Ok(Evidence::UnclaimedFiles(command.id().to_owned()));
+            }
+            Err(error) if failure.is_none() => failure = Some(error),
+            _ => {}
+        }
+    }
+    Err(failure.unwrap_or_else(|| {
+        "Delivery is unconfirmed. Review the session before sending a new message.".into()
+    }))
+}
+
+fn has_files(command: &Command) -> bool {
+    matches!(command, Command::SubmitAttachedMessage { attachment_ids, .. } if !attachment_ids.is_empty())
+}
 
 impl DeliveryCheck {
-    pub async fn wait(self, limit: std::time::Duration) -> CheckResult {
+    pub(crate) async fn wait(self, limit: std::time::Duration) -> PendingResult {
         match tokio::time::timeout(limit, self.0).await {
             Ok(Ok(result)) => result,
             Ok(Err(_)) => Err("Could not check delivery. Check again.".into()),
@@ -96,7 +128,7 @@ enum Submission {
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
     Deliver(Command, Operation),
-    CheckAttachment(Command, tokio::sync::oneshot::Sender<CheckResult>),
+    CheckPending(Vec<Command>, tokio::sync::oneshot::Sender<PendingResult>),
 }
 
 #[derive(Clone)]
@@ -111,8 +143,12 @@ impl Dispatch {
         Self::with(
             move |command, target| connection::dispatch(engine.clone(), command, target),
             move |command| {
-                reader
-                    .check_attachment_delivery(command)?
+                let receipt = if has_files(command) {
+                    reader.check_attachment_delivery(command)?
+                } else {
+                    reader.local_message_receipt(command)?
+                };
+                receipt
                     .map(|receipt| {
                         CommandOutcome::resolve(
                             &reader,
@@ -237,13 +273,14 @@ impl Dispatch {
                                 break;
                             }
                         }
-                        Submission::CheckAttachment(command, reply) => {
+                        Submission::CheckPending(commands, reply) => {
                             if reply.is_closed() {
                                 continue;
                             }
                             let check = read.clone();
                             if let Ok(result) =
-                                tokio::task::spawn_blocking(move || check(&command)).await
+                                tokio::task::spawn_blocking(move || check_pending(commands, check))
+                                    .await
                             {
                                 let _ = reply.send(result);
                             }
@@ -376,10 +413,10 @@ impl Dispatch {
 
     /// The engine can release its lock while inspecting a workspace. Waiting
     /// in the same lane proves that prior deliveries finished admission.
-    pub(crate) fn check_attachment(&self, command: Command) -> Result<DeliveryCheck, String> {
+    pub(crate) fn check_pending(&self, commands: Vec<Command>) -> Result<DeliveryCheck, String> {
         let (reply, receive) = tokio::sync::oneshot::channel();
         self.ordinary
-            .try_send(Submission::CheckAttachment(command, reply))
+            .try_send(Submission::CheckPending(commands, reply))
             .map_err(|_| "The engine is busy. Check delivery again.".to_owned())?;
         Ok(DeliveryCheck(receive))
     }
@@ -554,7 +591,7 @@ mod tests {
         started.recv().await.unwrap();
         let request = |id: &str| {
             dispatch
-                .check_attachment(Command::SubmitAttachedMessage {
+                .check_pending(vec![Command::SubmitAttachedMessage {
                     command_id: id.into(),
                     target: bytebite_code_contracts::AttachedMessageTarget::Draft {
                         expected_draft_revision: None,
@@ -562,7 +599,7 @@ mod tests {
                     text: "earlier".into(),
                     attachment_ids: vec!["file".into()],
                     skills: None,
-                })
+                }])
                 .unwrap()
         };
         assert!(
@@ -588,7 +625,8 @@ mod tests {
         assert!(checked.try_recv().is_err());
         gate.send(()).await.unwrap();
         assert_eq!(replies.recv().await.unwrap().0, "folder");
-        assert!(check.wait(Duration::from_secs(2)).await.unwrap().is_none());
+        assert!(matches!(check.wait(Duration::from_secs(2)).await.unwrap(),
+            Evidence::UnclaimedFiles(id) if id == "earlier"));
         assert_eq!(checked.try_recv().unwrap(), "earlier");
         drop(dispatch);
         assert!(replies.recv().await.is_err());

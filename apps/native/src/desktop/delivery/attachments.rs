@@ -60,20 +60,7 @@ impl Desktop {
             return;
         }
         let target = self.tabs[&key].editor.clone();
-        if !self.tabs[&key].receipts.has_files() {
-            let tab = self.tabs.get_mut(&key).unwrap();
-            match self.composers.check_latest(&target) {
-                Ok(token) => {
-                    tab.sending = Some(token);
-                    tab.checking_delivery = true;
-                    tab.fault = None;
-                }
-                Err(error) => tab.fault = Some(error),
-            }
-            cx.notify();
-            return;
-        }
-        let pending = self.composers.check_files(&target);
+        let pending = self.composers.check_pending(&target);
         let tab = self.tabs.get_mut(&key).unwrap();
         let read = match pending {
             Ok(pending) => pending,
@@ -96,11 +83,15 @@ impl Desktop {
                 }) else {
                     return;
                 };
-                match checked.and_then(|proof| this.composers.files_checked(&target, proof)) {
-                    Ok(edits::AttachmentStatus::Received(receipt)) => {
-                        this.received(&token, Ok(receipt), window, cx)
+                match checked.and_then(|proof| this.composers.finish_check(&target, proof)) {
+                    Ok(edits::CheckStatus::Received(receipt)) => {
+                        // Route the proof by its real delivery ID after
+                        // matching the separate check request above.
+                        let delivery = receipt.receipt().command_id.clone();
+                        tab.sending = Some(delivery.clone());
+                        this.received(&delivery, Ok(receipt), window, cx)
                     }
-                    Ok(edits::AttachmentStatus::Unclaimed { remaining }) => {
+                    Ok(edits::CheckStatus::Unclaimed { remaining }) => {
                         tab.sending = None;
                         tab.set_uncertain(remaining, &this.composers);
                         this.notice = Some(

@@ -178,8 +178,9 @@ Cmd+Enter or Ctrl+Enter through the focused editor.
   available, both keys must check the original receipt. Require an empty
   queue, no extra Turn and the appended words still in the draft.
 - `lost-send-steer` lets the provider accept steering. The same shortcut
-  must issue one distinct Steer with the full text. The earlier delivery
-  remains separately checkable.
+  must issue one distinct Steer with the full text. Retype the original
+  message and click Check delivery. The older receipt must retire without
+  consuming the new text or starting another Turn.
 
 Compare `delivery_events`, the scripted peer trace and the saved draft.
 The five captures distinguish sending, uncertain delivery, a pending check

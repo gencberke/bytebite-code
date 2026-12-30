@@ -224,15 +224,24 @@ impl DraftStore {
         }))
     }
 
-    /// Prefer unresolved files still on screen. Removing the last chip must
-    /// not hide a pending receipt, including a beta import with host-side ids.
-    pub fn attachment_to_check(&self, key: &str) -> Result<Command, String> {
-        let Entry { draft, attempts } = self.entry(LOCAL, key)?;
-        attempts.into_iter()
-            .filter(|a| matches!(&a.command, Command::SubmitAttachedMessage { attachment_ids, .. } if !attachment_ids.is_empty()))
-            .max_by_key(|a| a.sent.attachment_ids.iter().any(|id| draft.attachment_ids.contains(id)))
-            .map(|a| a.command)
-            .ok_or_else(|| "No attachment delivery is pending.".into())
+    /// Check visible attachment conflicts first, then newest to oldest.
+    /// Removing a chip must not hide a delivery with a different host ID.
+    pub fn pending_checks(&self, key: &str) -> Result<Vec<Command>, String> {
+        let Entry {
+            draft,
+            mut attempts,
+        } = self.entry(LOCAL, key)?;
+        if attempts.is_empty() {
+            return Err("No message delivery is pending.".into());
+        }
+        attempts.reverse();
+        attempts.sort_by_key(|a| {
+            !a.sent
+                .attachment_ids
+                .iter()
+                .any(|id| draft.attachment_ids.contains(id))
+        });
+        Ok(attempts.into_iter().map(|a| a.command).collect())
     }
 
     /// A storage check proved that every handle is still unclaimed by the

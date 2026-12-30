@@ -3,7 +3,7 @@
 //! earlier send never enters admission, even when its receipt has expired.
 use crate::{
     connection::{CommandOutcome, Model},
-    dispatch::{DeliveryCheck, Dispatch, Receipts},
+    dispatch::{DeliveryCheck, Dispatch, Evidence, Receipts},
     drafts::{self, DraftStore, LOCAL, Outgoing},
 };
 use bytebite_code_contracts::{Command, CommandReceipt, HistoryReadErrorCode};
@@ -73,33 +73,31 @@ pub struct Delivered {
     pub unavailable: bool,
 }
 
-pub struct AttachmentRead {
+pub struct PendingRead {
     editor: Editor,
     token: String,
     result: DeliveryCheck,
 }
 
-pub struct AttachmentResult {
+pub struct PendingProof {
     editor: Editor,
-    token: String,
-    outcome: Option<CommandOutcome>,
+    outcome: Evidence,
 }
 
-impl AttachmentRead {
+impl PendingRead {
     pub fn token(&self) -> &str {
         &self.token
     }
-    pub async fn wait(self, limit: std::time::Duration) -> Result<AttachmentResult, String> {
+    pub async fn wait(self, limit: std::time::Duration) -> Result<PendingProof, String> {
         let outcome = self.result.wait(limit).await?;
-        Ok(AttachmentResult {
+        Ok(PendingProof {
             editor: self.editor,
-            token: self.token,
             outcome,
         })
     }
 }
 
-pub enum AttachmentStatus {
+pub enum CheckStatus {
     Received(CommandOutcome),
     Unclaimed { remaining: bool },
 }
@@ -221,53 +219,35 @@ impl Composers {
         self.store.receipt_hints(editor.key())
     }
 
-    pub fn check_files(&self, editor: &Editor) -> Result<AttachmentRead, String> {
+    /// A check is independent of a particular send. A unique token lets
+    /// the window ignore late results after a different request starts.
+    pub fn check_pending(&self, editor: &Editor) -> Result<PendingRead, String> {
         self.verify(editor)?;
-        let command = self.store.attachment_to_check(editor.key())?;
-        let token = command.id().to_owned();
-        Ok(AttachmentRead {
+        let commands = self.store.pending_checks(editor.key())?;
+        Ok(PendingRead {
             editor: editor.clone(),
-            token,
-            result: self.dispatch.check_attachment(command)?,
+            token: crate::dispatch::delivery_id(),
+            result: self.dispatch.check_pending(commands)?,
         })
     }
 
-    /// The engine alone can prove that no file was claimed. A different
-    /// editor, token or an interrupted check cannot retire the attempt.
-    pub fn files_checked(
+    /// Only the engine can prove an attachment was never claimed. A
+    /// missing plain receipt or an interrupted check cannot retire an ID.
+    pub fn finish_check(
         &self,
         editor: &Editor,
-        checked: AttachmentResult,
-    ) -> Result<AttachmentStatus, String> {
+        checked: PendingProof,
+    ) -> Result<CheckStatus, String> {
         self.verify(editor)?;
         if !editor.same_editor(&checked.editor) {
             return Err(UNKNOWN.into());
         }
         match checked.outcome {
-            Some(receipt) if receipt.receipt().command_id == checked.token => {
-                Ok(AttachmentStatus::Received(receipt))
-            }
-            Some(_) => Err(UNKNOWN.into()),
-            None => Ok(AttachmentStatus::Unclaimed {
-                remaining: self.store.release_unclaimed(editor.key(), &checked.token)?,
+            Evidence::Received(receipt) => Ok(CheckStatus::Received(receipt)),
+            Evidence::UnclaimedFiles(token) => Ok(CheckStatus::Unclaimed {
+                remaining: self.store.release_unclaimed(editor.key(), &token)?,
             }),
         }
-    }
-
-    /// Read the most recent unresolved receipt even when the current edit
-    /// has replaced all of its text. Never submit a corrected edit implicitly.
-    pub fn check_latest(&self, editor: &Editor) -> Result<String, String> {
-        self.verify(editor)?;
-        let original = self
-            .store
-            .pending(LOCAL, editor.key())?
-            .pop()
-            .ok_or("No message delivery is pending.")?;
-        let token = original.id().to_owned();
-        if !self.dispatch.check_message(original) {
-            return Err(BUSY.into());
-        }
-        Ok(token)
     }
 
     pub fn check_earlier(
