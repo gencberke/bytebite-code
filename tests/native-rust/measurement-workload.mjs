@@ -314,6 +314,8 @@ export async function gpui({ binary, root, counter, record }) {
     record.events = await jsonLines(join(root, 'evidence', 'events.jsonl'))
     const marks = record.events.filter((e) => e.op === 'mark')
     record.marks = annotate(record.route, marks)
+    const lastEvent = record.events.at(-1)
+    if (lastEvent?.result === 'failed') throw Error(lastEvent.error || stderr)
     if (hiddenError) throw hiddenError
     const gateError = await gates
     if (gateError) throw gateError

@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
         NSString *power = info ? (__bridge NSString *)IOPSGetProvidingPowerSourceType(info) : nil;
         NSDictionary *result = @{
             @"at": @((long long)(NSDate.date.timeIntervalSince1970 * 1000)),
-            @"active": @(NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid),
+            @"active": (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid) ? @YES : @NO,
             @"power": power ?: @"unknown",
             @"thermal": @(NSProcessInfo.processInfo.thermalState),
             @"coalition": @(owner), @"complete": @(complete), @"rows": rows.allValues
@@ -115,8 +115,8 @@ int main(int argc, char **argv) {
         if (target) {
             if (target.terminated || !pinnedHost(pid, path, argv[3])) return 7;
             NSMutableDictionary *state = [result mutableCopy];
-            state[@"hidden"] = @(target.hidden);
-            state[@"unlocked"] = @(unlocked);
+            state[@"hidden"] = target.hidden ? @YES : @NO;
+            state[@"unlocked"] = unlocked ? @YES : @NO;
             result = state;
         }
         NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];

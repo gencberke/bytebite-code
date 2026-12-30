@@ -87,6 +87,9 @@ export const previewSteps = [
     pause(visibleMs - 750),
     wait(card),
     mark('collapsed'),
+    // Escape arrives from the child asynchronously. Route the shortcut only
+    // after the collapsed editor has painted its focus and action handlers.
+    wait({ ...card, editor: true }),
     { op: 'action', action: round === 1 ? 'new_tab' : 'next_tab' },
     wait({ session: false, tabs: 2, pages: unloaded }),
     mark('hidden'),
