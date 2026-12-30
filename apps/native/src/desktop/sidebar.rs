@@ -1360,12 +1360,23 @@ impl Desktop {
                         )
                     });
             let popup = popover.clone();
+            let mut ink = p;
+            let mut label = usage::label(which, &self.model);
+            if which == usage::Panel::Usage
+                && let Some((hint, critical)) = &self.usage_watch.closest
+            {
+                label.push_str(" · ");
+                label.push_str(hint);
+                if *critical {
+                    ink.muted = p.danger;
+                }
+            }
             footer = footer.child(
                 menu_icon(
                     format!("sidebar-{which:?}"),
-                    usage::label(which, &self.model),
+                    label,
                     glyph,
-                    p,
+                    ink,
                     cx,
                     move |this, w, cx| this.toggle(popover.clone(), w, cx),
                 )

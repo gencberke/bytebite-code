@@ -12,9 +12,11 @@ use crate::usage::instances::{Instance, InstanceStatus, instances};
 const MINUTE_MS: f64 = 60_000.0;
 
 #[derive(Clone, Debug)]
-pub(crate) struct UsageView {
-    pub providers: Vec<ProviderUsage>,
-    pub updated_label: Option<String>,
+pub struct UsageView {
+    pub(crate) providers: Vec<ProviderUsage>,
+    pub(crate) updated_label: Option<String>,
+    shows_age: bool,
+    next_reset: Option<i64>,
 }
 
 #[derive(Clone, Debug)]
@@ -37,6 +39,7 @@ pub(crate) struct UsageWindow {
 pub(crate) struct UsageMeter {
     pub label: Option<String>,
     pub awaiting_refresh: bool,
+    stale: bool,
     pub left: f64,
     pub reset_label: Option<String>,
     pub elapsed: Option<f64>,
@@ -46,6 +49,7 @@ struct MeterDraft {
     label: Option<String>,
     bucket: Option<String>,
     awaiting_refresh: bool,
+    stale: bool,
     left: f64,
     reset_label: Option<String>,
     elapsed: Option<f64>,
@@ -119,6 +123,8 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
     }
 
     let mut incomplete = false;
+    let mut shows_age = false;
+    let mut next_reset: Option<i64> = None;
     let providers = by_provider
         .into_iter()
         .map(|(provider, accounts)| {
@@ -174,6 +180,7 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
                     } else {
                         usage_updated_label(false, account.checked_at_ms.unwrap_or(0.0), now_ms)
                     };
+                    shows_age |= age.is_some();
                     if let Some(failure) = failure.as_deref() {
                         push_notice(&mut notices, several, &name, failure, age);
                     }
@@ -186,6 +193,10 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
                     // Past its reset the window has refilled; the next read brings its
                     // new numbers. Until then it reads full and never as nearly spent.
                     let resets = window.resets_at_ms.filter(|at| *at > now_ms);
+                    if let Some(at) = resets {
+                        let at = at.ceil() as i64;
+                        next_reset = Some(next_reset.map_or(at, |old| old.min(at)));
+                    }
                     let expired = window.resets_at_ms.is_some() && resets.is_none();
                     // A failed provider read cannot confirm a new allowance.
                     if expired && failure.is_some() {
@@ -207,6 +218,7 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
                         label: meter_label,
                         bucket: window.scope.as_ref().map(|_| window.id.clone()),
                         awaiting_refresh: expired,
+                        stale: failure.is_some(),
                         left: if expired {
                             1.0
                         } else {
@@ -277,6 +289,7 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
                             UsageMeter {
                                 label,
                                 awaiting_refresh: meter.awaiting_refresh,
+                                stale: meter.stale,
                                 left: meter.left,
                                 reset_label: meter.reset_label.clone(),
                                 elapsed: meter.elapsed,
@@ -332,6 +345,61 @@ pub(crate) fn view(snapshot: &Snapshot, now_ms: f64) -> UsageView {
     UsageView {
         providers,
         updated_label,
+        shows_age: shows_age || (!incomplete && !reading && checked != 0.),
+        next_reset,
+    }
+}
+
+impl UsageView {
+    pub fn at(model: &crate::connection::Model, now: i64) -> Self {
+        view(&model.snapshot, now as f64)
+    }
+
+    /// A closed icon only changes at resets. Keep the minute deadline stable
+    /// across unrelated window updates, even if the view is continuously busy.
+    pub fn deadline(&self, now: i64, cards: bool) -> Option<i64> {
+        if cards && (self.shows_age || self.next_reset.is_some()) {
+            let minute = now.saturating_add(60_000 - now.rem_euclid(60_000));
+            Some(self.next_reset.map_or(minute, |reset| minute.min(reset)))
+        } else {
+            self.next_reset
+        }
+    }
+
+    // Match the popover's lowest individual balance, not the pooled mean.
+    pub fn closest(&self) -> Option<(String, bool)> {
+        let (provider, window) = self
+            .providers
+            .iter()
+            .flat_map(|provider| {
+                provider
+                    .windows
+                    .iter()
+                    .map(move |window| (provider, window))
+            })
+            .min_by(|(_, a), (_, b)| a.lowest.total_cmp(&b.lowest))?;
+        let meter = window.meters.iter().find(|m| m.left == window.lowest)?;
+        let scope = meter
+            .label
+            .as_ref()
+            .map(|name| format!(" · {name} ·"))
+            .unwrap_or_default();
+        let suffix = if meter.stale {
+            " · last known"
+        } else if meter.awaiting_refresh {
+            " · awaiting refresh"
+        } else {
+            ""
+        };
+        Some((
+            format!(
+                "{} {}{scope} {}% left{suffix}",
+                provider.provider,
+                window.label.to_lowercase(),
+                percent(meter.left)
+            ),
+            meter.left <= 0.1,
+        ))
     }
 }
 
@@ -478,6 +546,41 @@ mod tests {
             "usageLimits": usage_limits
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn a_reset_between_minute_ticks_changes_the_icon_and_cards_without_a_new_read() {
+        let snapshot = parse_snapshot(json!([{
+            "provider":"Claude","providerInstance":"personal","reading":false,"checkedAtMs":9000,
+            "windows":[{"id":"short","kind":"session","usedPercent":99,"resetsAtMs":62000,"windowDurationMins":300}]
+        }]));
+        let before = view(&snapshot, 59_000.);
+        assert_eq!(before.deadline(59_000, true), Some(60_000));
+        assert_eq!(before.deadline(59_000, false), Some(62_000));
+        assert_eq!(
+            before.closest(),
+            Some(("Claude session 1% left".into(), true))
+        );
+        let open = view(&snapshot, 60_000.);
+        assert_eq!(open.deadline(60_000, true), Some(62_000));
+        let reset = view(&snapshot, 62_000.);
+        assert_eq!(
+            reset.closest(),
+            Some(("Claude session 100% left · awaiting refresh".into(), false))
+        );
+        let meter = &reset.providers[0].windows[0].meters[0];
+        assert!(meter.reset_label.is_none() && meter.elapsed.is_none());
+        assert_eq!(reset.updated_label, before.updated_label);
+        assert_eq!(reset.deadline(62_000, false), None);
+        let mut failed = snapshot;
+        failed.usage_limits[0].unavailable = Some(UsageLimitsUnavailable::ReadFailed {
+            message: "Read failed".into(),
+        });
+        assert_eq!(
+            view(&failed, 60_000.).closest(),
+            Some(("Claude session 1% left · last known".into(), true))
+        );
+        assert_eq!(view(&failed, 62_000.).closest(), None);
     }
 
     #[test]

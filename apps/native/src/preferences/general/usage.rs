@@ -132,6 +132,11 @@ impl Preferences {
         ));
     }
 
+    pub fn display_limits(&mut self, limits: UsageView, cx: &mut Context<Self>) {
+        self.general_state.usage.limits = Some(limits);
+        cx.notify();
+    }
+
     fn read_usage(&mut self, cx: &mut Context<Self>) {
         if !self.visible || self.onboarding || self.page != Page::Usage {
             return;

@@ -12,6 +12,7 @@
 
 mod instances;
 pub(crate) mod limits;
+pub use limits::UsageView;
 mod resources;
 mod ui;
 mod updates;
