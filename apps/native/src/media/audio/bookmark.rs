@@ -59,8 +59,16 @@ impl PausedClocks {
     }
 }
 
+// A link may cancel its own previous offset while opening. Only the verified
+// recording identity can authorize resuming from that offset.
+pub(super) struct Bookmark {
+    pub recording: Arc<Recording>,
+    pub session: String,
+    pub link: String,
+}
+
 #[derive(Clone, Default)]
-pub(in crate::media) struct Bookmarks(Arc<Mutex<VecDeque<(Recording, Duration)>>>);
+pub(in crate::media) struct Bookmarks(Arc<Mutex<VecDeque<(Arc<Bookmark>, Duration)>>>);
 
 impl Bookmarks {
     pub(in crate::media) fn resume(&self, recording: &Recording) -> Duration {
@@ -68,24 +76,41 @@ impl Bookmarks {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .iter()
-            .find(|(key, _)| key == recording)
+            .find(|(key, _)| key.recording.as_ref() == recording)
             .map_or(Duration::ZERO, |(_, time)| *time)
     }
 
-    pub(in crate::media) fn restart(&self, recording: &Recording) {
-        self.save(recording, Duration::ZERO);
+    pub(in crate::media) fn restart(
+        &self,
+        session: &str,
+        link: &str,
+        recording: Option<&Recording>,
+    ) {
+        self.0
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(key, _)| {
+                if let Some(verified) = recording {
+                    key.recording.as_ref() != verified
+                } else {
+                    key.session != session || key.link != link
+                }
+            });
     }
 
-    pub(super) fn save(&self, recording: &Recording, time: Duration) {
+    pub(super) fn save(&self, target: &Arc<Bookmark>, time: Duration) {
         let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(index) = entries.iter().position(|(key, _)| key == recording) {
+        if let Some(index) = entries
+            .iter()
+            .position(|(key, _)| key.recording == target.recording)
+        {
             if !time.is_zero() {
-                entries[index].1 = time;
+                entries[index] = (target.clone(), time);
                 return;
             }
             entries.remove(index);
         } else if !time.is_zero() {
-            entries.push_front((recording.clone(), time));
+            entries.push_front((target.clone(), time));
             entries.truncate(64);
         }
     }
@@ -122,7 +147,12 @@ mod tests {
         let bookmarks = Bookmarks::default();
         let clip = Recording::new("root", "track", "rev");
         let at = Duration::from_secs(42);
-        bookmarks.save(&clip, at);
+        let target = Arc::new(Bookmark {
+            recording: Arc::new(clip.clone()),
+            session: "A".into(),
+            link: "./track".into(),
+        });
+        bookmarks.save(&target, at);
         let next = bookmarks.clone();
         for different in [
             Recording::new("other", "track", "rev"),
@@ -132,7 +162,12 @@ mod tests {
             assert_eq!(next.resume(&different), Duration::ZERO);
         }
         assert_eq!(next.resume(&clip), at);
-        next.save(&clip, Duration::ZERO);
+        next.restart("B", "./track", None);
+        assert_eq!(bookmarks.resume(&clip), at);
+        next.restart("A", "./track", None);
+        assert_eq!(bookmarks.resume(&clip), Duration::ZERO);
+        bookmarks.save(&target, at);
+        next.save(&target, Duration::ZERO);
         assert_eq!(bookmarks.resume(&clip), Duration::ZERO);
     }
 }
