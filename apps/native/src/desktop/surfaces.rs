@@ -83,7 +83,7 @@ impl Desktop {
         self.dismiss_attachment(cx);
         self.sidebar_state.dismiss();
         self.menu_trigger = None;
-        self.session_menu_return = None;
+        self.menu_return = None;
         self.preparing = None;
         self.checkout = None;
         match self.popover.take() {
@@ -102,17 +102,30 @@ impl Desktop {
         true
     }
 
+    pub(super) fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Cx) {
+        let opener = self.menu_return.clone().filter(|_| !self.editing_session());
+        if self.dismiss(cx) {
+            if let Some(focus) = opener.filter(|focus| focus.is_rendered(window)) {
+                focus.focus(window, cx);
+            } else {
+                self.focus_editor(window, cx);
+            }
+        }
+    }
+
     pub(super) fn toggle(&mut self, which: Popover, window: &mut Window, cx: &mut Cx) {
         if self.search.is_some() && !self.visible_find(cx) {
             return;
         }
-        let closing = self.popover.as_ref() == Some(&which);
+        if self.popover.as_ref() == Some(&which) {
+            self.dismiss_menu(window, cx);
+            return;
+        }
         if !self.dismiss(cx) {
             return;
         }
-        if closing {
-            self.focus_editor(window, cx);
-            return;
+        if which == Popover::Shortcuts {
+            self.menu_return = window.focused(cx);
         }
         self.pages.cover();
         self.suggestions.update(cx, |v, cx| v.hide(cx));
@@ -437,7 +450,7 @@ impl Desktop {
                 let prepared = this.preparing.take();
                 this.checkout = None;
                 this.menu_trigger = None;
-                this.session_menu_return = None;
+                this.menu_return = None;
                 this.popover = None;
                 match event {
                     CheckoutEvent::Switching | CheckoutEvent::Close => {}

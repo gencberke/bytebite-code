@@ -3,6 +3,7 @@ use bytebite_code_contracts::{
     KEEP_AWAKE_SETTING_KEY, KeepAwakeMode, KeepAwakeState, KeepAwakeStatus,
 };
 pub(super) mod choice_row;
+mod shortcuts;
 use choice_row::{ChoiceRow, choice_menu};
 
 fn awake_label(mode: KeepAwakeMode) -> &'static str {
@@ -88,39 +89,6 @@ impl Desktop {
             |this, index, _, cx| {
                 this.save_setting(KEEP_AWAKE_SETTING_KEY, OPTIONS[index].1.into(), cx);
             },
-        )
-    }
-
-    fn shortcuts(&self, p: Palette) -> Div {
-        let mut menu = panel(p)
-            .w(px(292.))
-            .child(caption("Keyboard shortcuts", p).p(px(6.)));
-        for (label, key) in [
-            ("New session", "N"),
-            ("Close tab", "W"),
-            ("Toggle sidebar", "B"),
-            ("Search sessions", "K"),
-            ("Find in session", "F"),
-            ("Split view", "\\"),
-            ("Settings", ","),
-            ("Quit", "Q"),
-        ] {
-            menu = menu.child(
-                row()
-                    .justify_between()
-                    .px(px(8.))
-                    .py(px(5.))
-                    .child(label)
-                    .child(caption(shortcut(key), p)),
-            );
-        }
-        menu.child(
-            row()
-                .justify_between()
-                .px(px(8.))
-                .py(px(5.))
-                .child("Stop response")
-                .child(caption("Esc twice", p)),
         )
     }
 
@@ -270,10 +238,7 @@ impl Desktop {
                 slot = slot.top(px(58.)).left(px((width - 344.) / 2.));
                 column().w(px(344.)).child(self.checkout.clone()?)
             }
-            Popover::Shortcuts => {
-                slot = slot.top(px(38.)).right(px(12.));
-                self.shortcuts(p)
-            }
+            Popover::Shortcuts => return Some(shortcuts::overview(p, window, cx)),
             Popover::Detail => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
                 self.detail_menu(p, width, height, cx)

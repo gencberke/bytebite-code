@@ -417,7 +417,7 @@ impl Desktop {
         if w.last_input_was_keyboard()
             && matches!(&self.popover, Some(Popover::Session(id)) if id == target)
         {
-            self.session_menu_return = focus;
+            self.menu_return = focus;
             self.session_menu_rename.focus(w, cx);
         }
     }

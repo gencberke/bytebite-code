@@ -219,7 +219,7 @@ pub(super) fn menu_item(
 ) -> Stateful<Div> {
     let label = label.into();
     action(key, label.clone(), p, cx, move |this, window, cx| {
-        let restore = this.session_menu_return.clone();
+        let restore = this.menu_return.clone();
         if !this.dismiss(cx) {
             return;
         }

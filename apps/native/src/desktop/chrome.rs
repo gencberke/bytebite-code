@@ -1063,9 +1063,7 @@ impl Desktop {
                 .child(div().absolute().inset_0().occlude().on_mouse_down(
                     MouseButton::Left,
                     cx.listener(|this, _, w, cx| {
-                        if this.dismiss(cx) {
-                            this.focus_editor(w, cx);
-                        }
+                        this.dismiss_menu(w, cx);
                         cx.stop_propagation();
                     }),
                 ))
@@ -1146,20 +1144,7 @@ impl Desktop {
             && !event.keystroke.modifiers.modified()
             && event.keystroke.key == "escape"
         {
-            let restore = if self.editing_session() {
-                None
-            } else {
-                self.session_menu_return.clone()
-            };
-            if self.dismiss(cx) {
-                if let Some(focus) = restore
-                    && focus.is_rendered(window)
-                {
-                    focus.focus(window, cx);
-                } else {
-                    self.focus_editor(window, cx);
-                }
-            }
+            self.dismiss_menu(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -1333,9 +1318,7 @@ impl Desktop {
             return;
         }
         if self.popover.is_some() {
-            if self.dismiss(cx) {
-                self.focus_editor(window, cx);
-            }
+            self.dismiss_menu(window, cx);
             return;
         }
         if self.search.is_some() {

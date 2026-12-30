@@ -876,6 +876,26 @@ function onboarding(blockFinish = false) {
 export function windowCommandSteps(platform) {
   return [
     ...completedSession(),
+    // Help takes focus, scrolls on a short screen and returns to its
+    // opener. Closing it must not close the Session or submit a message.
+    { op: 'resize', width: 800, height: 600 },
+    wait({ width: 800, height: 600, editor: true }),
+    { op: 'focus_sidebar_toggle' },
+    wait({ sidebar_toggle_focused: true }),
+    { op: 'action', action: 'keyboard_shortcuts' },
+    wait({ menu: 'shortcuts', sidebar_toggle_focused: false, editor: false }),
+    capture,
+    press('page_down'),
+    capture,
+    press('tab'),
+    press('space'),
+    wait({ menu: null, sidebar_toggle_focused: true, tabs: 1 }),
+    { op: 'action', action: 'keyboard_shortcuts' },
+    wait({ menu: 'shortcuts' }),
+    press('escape'),
+    wait({ menu: null, sidebar_toggle_focused: true, turns: 1 }),
+    { op: 'resize', width: 1280, height: 850 },
+    wait({ width: 1280, height: 850 }),
     { op: 'action', action: 'new_tab' },
     wait({ tabs: 2, session: false, editor: true }),
     { op: 'action', action: 'close_tab' },
