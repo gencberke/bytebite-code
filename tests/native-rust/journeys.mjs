@@ -1420,6 +1420,30 @@ const editSibling = (text, alternate) => [
 const taskPrefix = '[Output truncated: 17874 bytes dropped]\n'
 const taskFirstPage = taskPrefix + 'é'.repeat(Math.floor((16384 - taskPrefix.length) / 2))
 const taskPrompt = 'Leave two commands running'
+function coveredStream(backgroundTab) {
+  return {
+    stream: { reply: coveredReply, fragments: 64, perTick: 1, intervalMs: 32 },
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ status: 'working', reply: true }),
+      { op: 'action', action: backgroundTab ? 'new_tab' : 'settings' },
+      wait(backgroundTab ? { tabs: 2, session: false, editor: true } : { settings_page: 'General' }),
+      { op: 'mark', name: 'cover-start' },
+      backgroundTab
+        ? { op: 'await_signal', name: 'reply-emitted' }
+        : wait({ settings: true, status: 'working', reply_bytes: coveredBytes }),
+      { op: 'mark', name: 'cover-end' },
+      { op: 'action', action: backgroundTab ? 'previous_tab' : 'close_tab' },
+      wait({ settings: false, status: 'working', reply_bytes: coveredBytes }),
+      capture,
+      { op: 'mark', name: 'finish-stream' },
+      wait({ status: 'completed' }),
+      ...copyReply(['Codex peer is working.', coveredReply])
+    ]
+  }
+}
+
 function coveredQueue(saving) {
   return {
     steps: [
@@ -2319,6 +2343,29 @@ export const journeys = {
   ]),
   onboarding: onboarding(),
   'onboarding-write-error': onboarding(true),
+  'palette-theme': {
+    steps: [
+      wait({ online: true, editor: true, sessions: 0, model_ready: true }),
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: '>appearance', submit: false },
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ settings_page: 'Appearance', text_sizes: [14, 14, 12] }),
+      { op: 'focus_larger_conversation' },
+      { op: 'hold_ordinary' },
+      press('space'),
+      press('escape'),
+      wait({ settings: false, editor: true, text_sizes: [14, 14, 12] }),
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: '>use the dark theme', submit: false },
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ search: false, setup_dark: false }),
+      { op: 'release_dispatch' },
+      wait({ setup_dark: true, text_sizes: [14, 15, 12], sessions: 0 }),
+      capture
+    ]
+  },
   'palette-accents': {
     steps: [
       wait({ online: true, editor: true, sessions: 0, model_ready: true }),
@@ -4298,23 +4345,25 @@ export const journeys = {
       capture
     ]
   },
-  'covered-stream': {
-    stream: { reply: coveredReply, fragments: 64, perTick: 1, intervalMs: 32 },
+  'covered-stream': coveredStream(false),
+  'background-stream': coveredStream(true),
+  'queue-documents': {
     steps: [
       ...typedQuestion(),
       press('enter'),
-      wait({ status: 'working', reply: true }),
-      { op: 'action', action: 'settings' },
-      wait({ settings_page: 'General' }),
-      { op: 'mark', name: 'cover-start' },
-      wait({ settings: true, status: 'working', reply_bytes: coveredBytes }),
-      { op: 'mark', name: 'cover-end' },
-      { op: 'action', action: 'close_tab' },
-      wait({ settings: false, status: 'working', reply_bytes: coveredBytes }),
+      wait({ status: 'working', distinct_modes: true, reply_bytes: 67, editor: true }),
+      { op: 'text', text: followUp },
+      { op: 'files', gesture: 'enter' },
+      wait({ file_drag: true }),
+      { op: 'files', gesture: 'drop' },
+      wait({ draft_files: 2, preparing_files: false, editor: true }),
+      { op: 'files', gesture: 'remove_sources' },
+      press('modified_enter'),
+      wait({ queued: 1, queue_waiting: true, sending: false, draft_files: 0, draft_bytes: 0, fault: false }),
       capture,
-      { op: 'mark', name: 'finish-stream' },
-      wait({ status: 'completed' }),
-      ...copyReply(['Codex peer is working.', coveredReply])
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', queued: 1, stop_pending: false }),
+      capture
     ]
   },
   'covered-queue': coveredQueue(false),
@@ -5673,6 +5722,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     name === 'quit-composing' ||
     name === 'initial-provider-permissions' ||
     name === 'palette-accents' ||
+    name === 'palette-theme' ||
     name === 'remote-pairing-focus' ||
     name === 'remote-offline-grant' ||
     name === 'remote-offline-write-error'
@@ -5748,11 +5798,14 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(final.side_turn_id, retried.side_turn_id)
     return starts.length
   }
-  if (name === 'covered-stream') {
+  if (name === 'queue-documents') {
+    assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
+  }
+  if (name === 'covered-stream' || name === 'background-stream') {
     const frames = (name) => events.find((e) => e.name === name).state.renders
     const count = frames('cover-end') - frames('cover-start')
     // Allow incidental focus, window and status updates. Text delivered to
-    // an entirely covered conversation must not repaint Settings per chunk.
+    // an entirely covered conversation must not repaint the window per chunk.
     assert.ok(count < journeys[name].stream.fragments / 2, count + ' covered redraws')
   }
   if (name === 'covered-queue' || name === 'covered-queue-save') {
@@ -6314,7 +6367,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       }
       assert.ok(!JSON.stringify(starts).includes(unsent), 'unsent draft reached the provider')
     }
-    if (['mac-quit', 'main-stop', 'restore-stopped', 'escape-stop', 'queue-remove'].includes(name) || offlineStop) {
+    if (
+      ['mac-quit', 'main-stop', 'restore-stopped', 'escape-stop', 'queue-remove', 'queue-documents'].includes(name) ||
+      offlineStop
+    ) {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
       const target = delta?.message.params
       assert.ok(target?.turnId && target.threadId === ids[0], 'missing provider stream for the submitted turn')
@@ -6335,6 +6391,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           'mac-quit',
           'escape-stop',
           'queue-remove',
+          'queue-documents',
           'main',
           'screens'
         ].includes(name)
