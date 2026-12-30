@@ -11,7 +11,7 @@ pub(super) struct Journal(Db);
 pub(super) struct Launch {
     pub command: Command,
     pub destination: Option<String>,
-    pub origin: Option<TabId>,
+    pub origin: Option<fork::Origin>,
     pub sending: bool,
 }
 

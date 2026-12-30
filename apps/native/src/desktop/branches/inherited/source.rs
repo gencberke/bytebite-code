@@ -132,7 +132,7 @@ impl Source {
             && row.fork.as_deref() == self.path.first().map(|h| h.lineage.as_ref())
     }
 
-    fn accepts(&self, lineage: &SessionFork, row: &SessionSummary) -> bool {
+    pub(super) fn accepts(&self, lineage: &SessionFork, row: &SessionSummary) -> bool {
         row.id == lineage.source_id
             && row.provider == self.provider
             && row.provider_instance == self.instance
@@ -166,7 +166,7 @@ impl Source {
 
     fn archived(&self, engine: &Engine) -> Result<Relative, Failure> {
         let lineage = self.anchor();
-        let control = engine.read_session_control(&lineage.source_id)?;
+        let control = engine.read_session_activity(&lineage.source_id)?;
         if control.session_id != lineage.source_id
             || control.epoch != self.epoch
             || control.summary.archive.is_none()

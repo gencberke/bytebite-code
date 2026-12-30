@@ -9,13 +9,17 @@ mod binding;
 mod close;
 mod control;
 pub(super) use control::matches_control;
+mod fork;
 mod inherited;
 mod pending;
+mod relatives;
 mod side;
 
 pub(super) struct State {
     waits: HashMap<TabId, binding::Wait>,
     inherited: HashMap<TabId, inherited::Reading>,
+    lookup: Option<(String, String)>,
+    deleted_forks: HashSet<(String, String)>,
     journal: Option<Journal>,
     launches: Vec<Launch>,
     cards: side::Cards,
@@ -30,6 +34,8 @@ impl State {
         };
         Self {
             journal,
+            lookup: None,
+            deleted_forks: HashSet::new(),
             waits: HashMap::new(),
             inherited: HashMap::new(),
             launches,
@@ -39,6 +45,8 @@ impl State {
     }
 
     pub(super) fn navigated(&mut self) {
+        self.lookup = None;
+        self.deleted_forks.clear();
         for op in &mut self.launches {
             op.origin = None;
         }
@@ -180,7 +188,7 @@ impl Desktop {
             Ok(op) => {
                 let token = op.command.id().to_owned();
                 self.branches.launches.push(op);
-                self.send_launch(key, &token, cx);
+                self.dispatch_launch(key, &token, true, cx);
             }
             Err(error) => {
                 self.notice = Some(error);
@@ -190,6 +198,10 @@ impl Desktop {
     }
 
     fn send_launch(&mut self, key: TabId, token: &str, cx: &mut Cx) {
+        self.dispatch_launch(key, token, false, cx);
+    }
+
+    fn dispatch_launch(&mut self, key: TabId, token: &str, fresh: bool, cx: &mut Cx) {
         let Some(index) = self
             .branches
             .launches
@@ -203,9 +215,9 @@ impl Desktop {
             || self.covered()
             || op.sending
             || op.destination.is_some()
-            || self
-                .summary(key)
-                .is_none_or(|s| s.id != op.source() || !ready(s))
+            || self.model.session(op.source()).is_none_or(|s| !ready(s))
+            // Only a newly verified menu fork can originate from another tab.
+            || (!(fresh && op.fork()) && self.summary(key).is_none_or(|s| s.id != op.source()))
         {
             return;
         }
@@ -217,10 +229,11 @@ impl Desktop {
                 return;
             }
         };
+        let origin = self.branch_origin();
         let sending = self.send(command, cx);
         let op = &mut self.branches.launches[index];
         op.sending = sending;
-        op.origin = sending.then_some(key);
+        op.origin = if sending { origin } else { None };
         cx.notify();
     }
 
@@ -320,14 +333,15 @@ impl Desktop {
                 self.notice = Some("The created session does not match its source.".into());
                 continue;
             }
-            let open = op.origin == Some(self.active)
+            let open = op.origin.as_ref().is_some_and(|o| o.current(self))
                 && !self.covered()
                 && !self.closing()
                 && self.popover.is_none()
                 && row.side_chat_expires_at_ms.is_none()
                 && self
-                    .summary(self.active)
-                    .is_some_and(|s| s.id == op.source());
+                    .model
+                    .session(op.source())
+                    .is_some_and(|s| ready(s) && (!op.fork() || relatives::child_of(s, row)));
             if let Err(error) = self
                 .branches
                 .journal()
@@ -363,7 +377,10 @@ impl Desktop {
             ));
         }
         if let Some(fork) = &source.fork
-            && self.model.session(&fork.source_id).is_some()
+            && self
+                .model
+                .session(&fork.source_id)
+                .is_some_and(|s| relatives::child_of(s, source))
         {
             let parent = fork.source_id.clone();
             buttons = buttons.child(button(
@@ -371,7 +388,15 @@ impl Desktop {
                 "Source",
                 p,
                 cx,
-                move |this, w, cx| this.open(Some(parent.clone()), true, w, cx),
+                move |this, w, cx| {
+                    if this.summary(key).is_some_and(|child| {
+                        this.model
+                            .session(&parent)
+                            .is_some_and(|s| relatives::child_of(s, child))
+                    }) {
+                        this.open(Some(parent.clone()), true, w, cx);
+                    }
+                },
             ));
         }
         if let Some(op) = self.branches.pending(&source.id, true) {
@@ -465,24 +490,7 @@ impl Desktop {
             .flatten()
             .filter(|m| m.after_position == turn.position)
         {
-            if let Some(child) = self
-                .model
-                .session(&marker.fork_id)
-                .filter(|s| s.fork.as_ref().is_some_and(|f| f.source_id == source.id))
-            {
-                let dest = child.id.clone();
-                buttons = buttons.child(
-                    button(
-                        format!("visit-fork-{key}-{dest}"),
-                        child.title.clone(),
-                        p,
-                        cx,
-                        move |this, w, cx| this.open(Some(dest.clone()), true, w, cx),
-                    )
-                    .max_w(px(210.))
-                    .truncate(),
-                );
-            }
+            buttons = buttons.child(self.fork_marker(key, source, marker, p, cx));
         }
         buttons
     }

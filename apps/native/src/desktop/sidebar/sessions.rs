@@ -512,12 +512,7 @@ impl Desktop {
             .map(|button| keys.item(button, "mark", None, cx)),
         );
 
-        let key = self.active;
-        if !self.covered()
-            && self.summary(key).is_some_and(|row| row.id == session)
-            && let Some(point) = self.fork_point(key, None)
-        {
-            let source = s.id.clone();
+        if let Some(target) = self.menu_fork_target(s) {
             menu = menu.child(
                 menu_item(
                     "session-fork",
@@ -525,7 +520,7 @@ impl Desktop {
                     "branch-alt",
                     p,
                     cx,
-                    move |this, _, cx| this.create_fork(key, &source, &point, false, cx),
+                    move |this, w, cx| this.fork_from_menu(&target, w, cx),
                 )
                 .h(px(28.))
                 .map(|button| keys.item(button, "fork", None, cx)),

@@ -31,6 +31,18 @@ impl Reading {
 
 impl Desktop {
     pub(in crate::desktop) fn forget_inherited_source(&mut self, session: &str) {
+        if self
+            .branches
+            .lookup
+            .as_ref()
+            .is_some_and(|(_, id)| id == session)
+        {
+            self.branches.lookup = None;
+            self.branches
+                .deleted_forks
+                .insert((self.model.snapshot.epoch.clone(), session.to_owned()));
+            self.notice = Some("This session was deleted.".into());
+        }
         self.branches
             .inherited
             .retain(|_, r| !r.place.source.contains(session));
@@ -298,29 +310,41 @@ impl Desktop {
             let listed = self.model.session(&anchor.source_id);
             let title = listed.map_or(&page.relative.title, |s| &s.title);
             marker = marker.child(caption(format!("Forked from {title}"), p).truncate());
-            if listed.is_some_and(|s| s.archive.is_none()) {
-                let ticket = reading.ticket.clone();
-                let dest = anchor.source_id.clone();
-                marker = marker.child(button(
-                    format!("source-open-{key}"),
-                    "Open",
-                    p,
-                    cx,
-                    move |s, w, cx| {
-                        if s.reading(key).is_some_and(|r| {
-                            r.ticket == ticket
-                                && r.page().is_some()
-                                && r.place.source.anchor().source_id == dest
-                        }) && s
-                            .model
-                            .session(&dest)
-                            .is_some_and(|row| row.archive.is_none())
-                        {
+            let ticket = reading.ticket.clone();
+            let dest = anchor.source_id.clone();
+            marker = marker.child(button(
+                format!("source-open-{key}"),
+                "Open",
+                p,
+                cx,
+                move |s, w, cx| {
+                    let Some(reading) = s.reading(key).filter(|r| {
+                        r.ticket == ticket
+                            && r.page().is_some()
+                            && r.place.source.anchor().source_id == dest
+                    }) else {
+                        return;
+                    };
+                    if let Some(row) = s.model.session(&dest) {
+                        if row.archive.is_none() {
                             s.open(Some(dest.clone()), true, w, cx);
                         }
-                    },
-                ));
-            }
+                        return;
+                    }
+                    let ticket = reading.ticket.clone();
+                    s.read_branch(dest.clone(), w, cx, move |s, control, w, cx| {
+                        let Some(reading) = s.reading(key).filter(|r| r.ticket == ticket) else {
+                            return;
+                        };
+                        let source = &reading.place.source;
+                        if source.accepts(source.anchor(), &control.summary) {
+                            s.open_archived_relative(&control.summary, w, cx);
+                        } else {
+                            s.notice = Some("Could not verify the original session.".into());
+                        }
+                    });
+                },
+            ));
             view = view.child(controls).child(body).child(marker);
         } else {
             let mut line = row().gap(px(5.));
