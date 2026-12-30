@@ -32,11 +32,18 @@ const { values } = parseArgs({
     case: { type: 'string' },
     occluded: { type: 'boolean', default: false },
     background: { type: 'boolean', default: false },
+    secondary: { type: 'string' },
     'first-run': { type: 'boolean', default: false },
     reply: { type: 'string' }
   }
 })
 const windows = process.platform === 'win32'
+if (values.secondary !== undefined) {
+  assert.ok(
+    windows && !values.occluded && ['passive', 'focused'].includes(values.secondary),
+    'use --secondary passive or --secondary focused with a visible Windows driver'
+  )
+}
 if (values.background) assert.equal(process.platform, 'darwin', 'background runs need macOS')
 assert.ok(
   windows || process.platform === 'darwin' || values['check-build'],
@@ -114,6 +121,7 @@ const binary = (part) => 'bytebite-code-' + part + (windows ? '.exe' : '')
 async function driverFiles(destination) {
   const hashes = {}
   let protocol = null
+  let secondary = false
   const parts = ['native', 'scripted-codex']
   if (multi) parts.push('scripted-claude')
   if (!windows) parts.push('launcher')
@@ -128,9 +136,10 @@ async function driverFiles(destination) {
     let suffix = Buffer.alloc(0)
     for await (const bytes of createReadStream(output)) {
       digest.update(bytes)
-      if (part === 'launcher' || (part === 'native' ? protocol : scripted)) continue
+      if (part === 'launcher' || (part === 'native' ? protocol && (!values.secondary || secondary) : scripted)) continue
       const data = Buffer.concat([suffix, bytes])
       if (part === 'native') {
+        if (data.includes('BYTEBITE_CODE_NATIVE_SECONDARY')) secondary = true
         for (const kind of ['DEBUG', 'RELEASE']) {
           const marker = 'BYTEBITE_CODE_NATIVE_' + kind + '_DRIVER_V1'
           if (data.includes(marker)) protocol = marker
@@ -146,6 +155,7 @@ async function driverFiles(destination) {
     hashes[name] = digest.digest('hex')
   }
   assert.ok(protocol, 'refusing to launch an ordinary desktop build')
+  if (values.secondary) assert.ok(secondary, 'driver lacks secondary display support')
   return { protocol, hashes }
 }
 
@@ -167,6 +177,7 @@ if (
     ['archive-reader', 'retain-reader', 'sibling-reader'].includes(name),
     'launch desktop pairing via the reader'
   )
+  assert.ok(!values.secondary, 'desktop pairing does not support secondary display selection')
   assert.ok(!values.background && !values.occluded, 'desktop pairing needs visible windows')
   const { desktopPair } = await import('./desktop-pair.mjs')
   await desktopPair({
@@ -198,6 +209,7 @@ const control = path('control')
 const trace = path('trace')
 const home = path('home')
 const env = await privateEnvironment(home, scratch, { remote })
+if (values.secondary) env.BYTEBITE_CODE_NATIVE_SECONDARY = values.secondary
 Object.assign(env, {
   BYTEBITE_CODE_DATA_DIR: path('store'),
   BYTEBITE_CODE_WORKSPACE: workspace,

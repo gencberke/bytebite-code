@@ -1209,7 +1209,15 @@ impl Plan {
                         (800..=1920).contains(width) && (600..=1200).contains(height),
                         "resize outside limits"
                     );
-                    cx.update(|w, _| w.resize(size(px(*width as f32), px(*height as f32))))?;
+                    let target = size(px(*width as f32), px(*height as f32));
+                    #[cfg(windows)]
+                    if env::var("BYTEBITE_CODE_NATIVE_SECONDARY").as_deref() == Ok("passive") {
+                        resize_without_activation(cx, target)?;
+                    } else {
+                        cx.update(|w, _| w.resize(target))?;
+                    }
+                    #[cfg(not(windows))]
+                    cx.update(|w, _| w.resize(target))?;
                 }
                 Step::Capture => {
                     let (image, source, state) = cx.update(|w, cx| -> Result<_> {
@@ -2367,7 +2375,60 @@ fn editor_focused(d: &Desktop, w: &Window, cx: &App) -> bool {
             .is_some_and(|t| t.input.focus_handle(cx).is_focused(w))
 }
 
+// GPUI's Win32 resize calls SetWindowPos without SWP_NOACTIVATE, even
+// for a no-op resize. Preserve both focus and stacking on a shared desktop.
+#[cfg(windows)]
+fn resize_without_activation(
+    cx: &mut AsyncWindowContext,
+    target: gpui::Size<Pixels>,
+) -> Result<()> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use windows::Win32::{
+        Foundation::{HWND, RECT},
+        UI::WindowsAndMessaging::{
+            GetWindowRect, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER, SetWindowPos,
+        },
+    };
+    let (handle, current, scale) = cx.update(|window, _| -> Result<_> {
+        let RawWindowHandle::Win32(handle) = HasWindowHandle::window_handle(window)?.as_raw()
+        else {
+            anyhow::bail!("expected Win32 driver window")
+        };
+        Ok((handle.hwnd, window.viewport_size(), window.scale_factor()))
+    })??;
+    if current == target {
+        return Ok(());
+    }
+    let hwnd = HWND(handle.get() as *mut _);
+    let delta = |a: Pixels, b: Pixels| ((a - b).as_f32() * scale).round() as i32;
+    let mut rect = RECT::default();
+    // SAFETY: The driver is on the window thread. No yield separates
+    // reading our live HWND and resizing it outside the GPUI borrow.
+    unsafe {
+        GetWindowRect(hwnd, &mut rect)?;
+        SetWindowPos(
+            hwnd,
+            None,
+            0,
+            0,
+            rect.right - rect.left + delta(target.width, current.width),
+            rect.bottom - rect.top + delta(target.height, current.height),
+            SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOZORDER,
+        )?;
+    }
+    Ok(())
+}
+
 fn snapshot(desktop: &WeakEntity<Desktop>, w: &mut Window, cx: &mut App) -> Result<Value> {
+    #[cfg(windows)]
+    if env::var_os("BYTEBITE_CODE_NATIVE_SECONDARY").is_some() {
+        let primary = cx.primary_display().context("missing primary display")?;
+        let current = w.display(cx).context("missing test display")?;
+        ensure!(
+            current.id() != primary.id(),
+            "test moved to the primary display"
+        );
+    }
     let composing = super::chrome::composing(w, cx);
     let mut state = desktop.read_with(cx, |d, cx| inspect(d, w, cx, composing))?;
     state["dialog"] = json!(w.has_active_dialog(cx));

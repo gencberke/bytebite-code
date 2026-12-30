@@ -247,6 +247,12 @@ after its first offscreen frame. It checks visibility and activation at
 every recorded step. Use a visible run for launch, presentation, timing
 and interactions that require visibility, including live questions.
 
+On Windows, append `--secondary passive` to a single-window `flow.mjs`
+run to open on a non-primary display without requesting foreground focus.
+The driver refuses to start without a second display and checks the monitor
+during the run. For a journey that requires the keyboard foreground, use
+`--secondary focused` when the desktop is free.
+
 Run `sidebar-peek` in a visible, active test window. The driver collapses
 the sidebar, opens Usage and Keep computer awake at different widths, and
 dismisses the temporary list without arming Stop. It drags a Session from

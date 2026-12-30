@@ -306,15 +306,36 @@ fn main() -> anyhow::Result<()> {
             }
         })
         .detach();
-        let (display_id, bounds) = layout.placement(cx);
         #[cfg(feature = "driver")]
         let background = plan.is_some()
             && std::env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref());
         #[cfg(not(feature = "driver"))]
         let background = false;
+        let (display_id, bounds) = layout.placement(cx);
+        let focus = !background;
+        #[cfg(all(feature = "driver", windows))]
+        let (display_id, bounds, focus) = match std::env::var("BYTEBITE_CODE_NATIVE_SECONDARY") {
+            Ok(mode) if plan.is_some() => {
+                let primary = cx.primary_display().expect("missing primary display");
+                let Some(display) = cx.displays().into_iter().find(|d| d.id() != primary.id())
+                else {
+                    tokio::runtime::Handle::current().block_on(app_host.shutdown());
+                    eprintln!("native_driver: secondary display unavailable");
+                    std::process::exit(2);
+                };
+                let id = Some(display.id());
+                let bounds = gpui::WindowBounds::centered(id, size(px(1280.), px(850.)), cx);
+                eprintln!(
+                    "native_driver: secondary {:?}, {mode}",
+                    display.visible_bounds()
+                );
+                (id, bounds, focus && mode == "focused")
+            }
+            _ => (display_id, bounds, focus),
+        };
         let window_options = WindowOptions {
             show: !background,
-            focus: !background,
+            focus,
             app_id: Some(WINDOW_APP_ID.into()),
             display_id,
             window_bounds: Some(bounds),
@@ -346,7 +367,7 @@ fn main() -> anyhow::Result<()> {
         cx.spawn(async move |cx| match opening.await {
             Ok(window) => {
                 let _ = window.update(cx, |_, window, cx| {
-                    if !background {
+                    if focus {
                         cx.activate(true);
                         window.activate_window();
                     }
