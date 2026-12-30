@@ -52,6 +52,7 @@ use uuid::Uuid;
 use crate::remote::owned_read;
 
 pub enum PeerEvent {
+    Edited,
     Archived(crate::remote::archive::ArchiveCandidate),
     Close,
     Settings,

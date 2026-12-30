@@ -1,6 +1,8 @@
 //! Session navigation keeps tab identity stable while the visible groups change.
 use super::*;
 mod close;
+mod history;
+use history::Place;
 mod layout;
 mod loading;
 pub(super) use loading::Loading;
@@ -30,7 +32,7 @@ pub(super) struct Navigation {
     deferred_selection: bool,
     // Keep the local editor parked without telling the engine it is being read.
     local_suspended: bool,
-    places: Vec<Option<String>>,
+    places: Vec<Place>,
     index: usize,
     pending: Option<(String, Pending)>,
 }
@@ -81,9 +83,10 @@ impl Navigation {
         // A removed destination stays invalid even if the same Session
         // reappears before the receipt. Never apply it to a new visit.
         let target = match self.pending.as_mut().map(|(_, p)| p) {
-            Some(Pending::History(traversal)) => {
-                self.places.get(traversal.index).and_then(Option::as_deref)
-            }
+            Some(Pending::History(traversal)) => self
+                .places
+                .get(traversal.index)
+                .and_then(Place::local_session),
             Some(Pending::Close { close, .. }) => close.session.as_deref(),
             Some(Pending::Search(selection)) => {
                 // The palette needs the receipt to release its waiting state.
@@ -623,14 +626,14 @@ impl Desktop {
             // Preserve the requested index and update the place we are leaving,
             // so Forward can return to the actual conversation.
             if traversal.origin == self.active
-                && let Some(place @ None) = nav.places.get_mut(nav.index)
+                && let Some(place @ Place::Local(None)) = nav.places.get_mut(nav.index)
                 && let Some(session) = self
                     .tabs
                     .get(&self.active)
                     .filter(|tab| tab.archive.is_none())
                     .and_then(|tab| tab.session.as_ref())
             {
-                *place = Some(session.clone());
+                *place = Place::Local(Some(session.clone()));
             }
         } else {
             self.reselect_active(cx);
@@ -711,16 +714,7 @@ impl Desktop {
         else {
             return;
         };
-        let nav = &mut self.navigation;
-        if nav.places.get(nav.index) == Some(&tab.session) {
-            return;
-        }
-        nav.places.truncate(nav.index + 1);
-        nav.places.push(tab.session.clone());
-        if nav.places.len() > 100 {
-            nav.places.remove(0);
-        }
-        nav.index = nav.places.len() - 1;
+        self.navigation.record(Place::Local(tab.session.clone()));
     }
 
     fn request_selection(
@@ -735,7 +729,7 @@ impl Desktop {
         let token = id();
         let command = Command::SelectSession {
             command_id: token.clone(),
-            session_id: if self.navigation.local_suspended {
+            session_id: if destination.is_none() && self.navigation.local_suspended {
                 None
             } else {
                 session_id
@@ -751,7 +745,7 @@ impl Desktop {
         };
         self.navigation.deferred_selection = !sent && destination.is_none();
         let traversal = destination.map(|index| Traversal {
-            origin: self.active,
+            origin: self.focused_tab(),
             index,
             superseded: false,
         });
@@ -815,24 +809,20 @@ impl Desktop {
         }) = destination
         {
             if let Some(receipt) = accepted
-                && origin == self.active
                 && !superseded
-                && !self.covered()
-                && self.popover.is_none()
-                && !self.pages.is_expanded()
-                && self.can_select_tab(cx)
-                && self.available_place(index)
-                && receipt.session_id == self.navigation.places[index]
+                && self.can_finish_traversal(origin, index, w, cx)
+                && matches!(&self.navigation.places[index], Place::Local(session) if *session == receipt.session_id)
             {
                 self.select(
                     receipt.session_id.clone(),
-                    self.active,
-                    false,
+                    origin,
+                    self.on_remote_tab(),
                     Activation::History(index),
                     w,
                     cx,
                 );
-                if self.navigation.index == index
+                if !self.on_remote_tab()
+                    && self.navigation.index == index
                     && self
                         .tabs
                         .get(&self.active)
@@ -851,53 +841,6 @@ impl Desktop {
                 .is_some_and(|t| t.session == receipt.session_id)
         {
             self.record_active_place();
-        }
-    }
-
-    fn available_place(&self, index: usize) -> bool {
-        let place = &self.navigation.places[index];
-        if place.as_deref().is_some_and(|id| {
-            self.model
-                .session(id)
-                .is_none_or(|row| row.archive.is_some() || row.side_chat_parent_id.is_some())
-        }) {
-            return false;
-        }
-        !self.tabs.iter().any(|(&key, tab)| {
-            tab.session == *place && (tab.archive.is_some() || self.layout.pane(key).is_none())
-        })
-    }
-
-    pub(super) fn navigation_target(&self, back: bool) -> Option<usize> {
-        let nav = &self.navigation;
-        let current = self.tabs.get(&self.active)?;
-        if !self.online
-            || nav.deferred_selection
-            || nav.pending.is_some()
-            || self.closing()
-            || self.covered()
-        {
-            return None;
-        }
-        let eligible =
-            |&index: &usize| nav.places[index] != current.session && self.available_place(index);
-        // An archived tab has no place of its own. Back returns to the last live place.
-        if back {
-            (0..nav.places.len().min(nav.index + 1))
-                .rev()
-                .find(eligible)
-        } else {
-            (nav.index + 1..nav.places.len()).find(eligible)
-        }
-    }
-
-    pub(super) fn navigate(&mut self, back: bool, cx: &mut Cx) {
-        let Some(index) = self.navigation_target(back) else {
-            return;
-        };
-        if self.can_select_tab(cx) && self.dismiss(cx) {
-            self.navigation.revision += 1;
-            self.request_selection(self.navigation.places[index].clone(), Some(index), cx);
         }
     }
 

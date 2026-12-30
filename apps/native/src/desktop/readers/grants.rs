@@ -12,6 +12,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
+        self.navigation.retain_grants(directory);
         let old = self.focused_tab();
         let mut gone = Vec::new();
         self.readers.entries.retain(|&key, tab| {

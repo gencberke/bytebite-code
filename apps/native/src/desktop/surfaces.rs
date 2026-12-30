@@ -8,12 +8,12 @@ pub(super) use computers::Listed;
 pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsaved draft text and queue edits kept only in this window will be lost.";
 
 impl Desktop {
+    pub(super) fn workspace_covered(&self) -> bool {
+        self.external.is_some() || self.settings || self.onboarding() || self.library
+    }
+
     fn conversation_replaced(&self) -> bool {
-        self.external.is_some()
-            || self.settings
-            || self.onboarding()
-            || self.library
-            || self.on_remote_tab()
+        self.workspace_covered() || self.on_remote_tab()
     }
 
     pub(super) fn visible_find(&self, cx: &App) -> bool {

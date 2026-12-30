@@ -43,24 +43,32 @@ impl ReaderTabs {
             .collect()
     }
 
+    pub(super) fn selected_label(&self) -> Option<&str> {
+        Some(&self.entries.get(&self.focused?)?.label)
+    }
+
     pub(super) fn selected(&self) -> Option<(&Peer, &Destination)> {
         let tab = self.entries.get(&self.focused?)?;
         Some((&tab.peer, &tab.destination))
     }
 
     pub(super) fn existing(&self, peer: &Peer, target: &Destination, cx: &App) -> Option<TabId> {
-        self.entries.iter().find_map(|(&key, t)| {
-            if &t.peer != peer {
-                return None;
-            }
-            let current = t.view.as_ref().map(|v| v.read(cx).destination());
-            let current = current.as_ref().unwrap_or(&t.destination);
-            (current == target
-                || (current.session.is_none()
-                    && target.session.is_none()
-                    && target.epoch.is_none()))
-            .then_some(key)
-        })
+        self.entries
+            .iter()
+            .filter_map(|(&key, t)| {
+                if &t.peer != peer {
+                    return None;
+                }
+                let current = t.view.as_ref().map(|v| v.read(cx).destination());
+                let current = current.as_ref().unwrap_or(&t.destination);
+                (current == target
+                    || (current.session.is_none()
+                        && target.session.is_none()
+                        && target.epoch.is_none()))
+                .then_some((t.view.is_none(), key))
+            })
+            .min()
+            .map(|(_, key)| key)
     }
 
     pub(super) fn register(
@@ -136,15 +144,23 @@ impl Desktop {
                 return;
             };
             let next = source.read(cx).destination();
-            if next == tab.destination {
-                return;
+            let changed = next != tab.destination;
+            if changed {
+                tab.destination = next;
             }
-            tab.destination = next;
             if desktop.focused_tab() == key {
-                desktop.navigation.revision += 1;
-                desktop.rebuild_sidebar();
+                if changed {
+                    desktop.navigation.revision += 1;
+                    desktop.supersede_traversal();
+                    desktop.rebuild_sidebar();
+                }
+                if desktop.record_reader_place(cx) {
+                    cx.notify();
+                }
             }
-            cx.notify();
+            if changed {
+                cx.notify();
+            }
         })
         .detach();
     }
@@ -346,6 +362,7 @@ impl Desktop {
         self.pages.collapse();
         self.escape = None;
         self.readers.focused = Some(key);
+        self.record_reader_place(cx);
         self.sidebar_state.visiting_archive = self
             .reader_for(key)
             .is_some_and(|v| v.read(cx).destination().archived);

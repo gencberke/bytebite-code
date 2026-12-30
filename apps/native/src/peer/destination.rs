@@ -45,6 +45,26 @@ impl PeerView {
             && !self.archived
     }
 
+    /// A seeded route alone does not establish a visit. Wait for the host
+    /// to confirm a live Session from the same overview and store.
+    pub fn confirmed_destination(&self) -> bool {
+        !self.disconnected
+            && !self.archived
+            && self.session.as_ref().is_some_and(|view| {
+                let control = &view.control;
+                self.selected.as_ref() == Some(&control.session_id)
+                    && control.summary.archive.is_none()
+                    && self
+                        .snapshot
+                        .as_ref()
+                        .is_some_and(|s| s.epoch == control.epoch)
+                    && self
+                        .project_start
+                        .as_ref()
+                        .is_none_or(|start| start.accepts(view))
+            })
+    }
+
     pub fn tab_title(&self) -> Option<&str> {
         if self.starting {
             return Some("New session");

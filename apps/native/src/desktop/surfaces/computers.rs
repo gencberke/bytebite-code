@@ -468,6 +468,10 @@ impl Desktop {
                 match event {
                     PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
                     _ if this.focused_tab() != key => return,
+                    PeerEvent::Edited => {
+                        this.navigation.revision += 1;
+                        this.supersede_traversal();
+                    }
                     _ if !this.leave_peer(window, cx) => return,
                     PeerEvent::Close => {
                         this.sync_surface(window, cx);

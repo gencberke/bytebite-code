@@ -204,8 +204,8 @@ impl Desktop {
                     }),
             )
             .child(
-                icon("forward", "Forward", "arrow-right", p, cx, |s, _, cx| {
-                    s.navigate(false, cx)
+                icon("forward", "Forward", "arrow-right", p, cx, |s, w, cx| {
+                    s.navigate(false, w, cx)
                 })
                 .when(self.navigation_target(false).is_none(), |el| {
                     el.tab_stop(false).cursor_default().opacity(0.43)
@@ -1345,7 +1345,7 @@ impl Desktop {
         if self.settings || self.library || self.search.is_some() {
             self.close_surface(window, cx);
         } else {
-            self.navigate(true, cx);
+            self.navigate(true, window, cx);
         }
     }
 
@@ -1506,8 +1506,8 @@ impl Render for Desktop {
             .on_action(frame_action(cx, |s, _: &Back, w, cx| {
                 s.navigate_back(w, cx)
             }))
-            .on_action(frame_action(cx, |s, _: &Forward, _, cx| {
-                s.navigate(false, cx)
+            .on_action(frame_action(cx, |s, _: &Forward, w, cx| {
+                s.navigate(false, w, cx)
             }))
             .on_action(frame_action(cx, |s, _: &ProjectsView, _, cx| {
                 if s.can_select_tab(cx) {

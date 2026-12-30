@@ -337,6 +337,21 @@ impl Desktop {
         })
     }
 
+    // A known new epoch rules out the old destination. A folded shelf or
+    // an incomplete overview is not evidence that a Session was removed.
+    pub(in crate::desktop) fn reader_history_current(
+        &self,
+        peer: &crate::remote::Peer,
+        destination: &crate::peer::Destination,
+    ) -> bool {
+        self.sidebar_state
+            .computers
+            .items
+            .iter()
+            .find(|item| &item.peer == peer)
+            .is_none_or(|item| destination.epoch.as_ref() == Some(&item.snapshot.epoch))
+    }
+
     pub(in crate::desktop) fn listed_reader_title(
         &self,
         peer: &crate::remote::Peer,

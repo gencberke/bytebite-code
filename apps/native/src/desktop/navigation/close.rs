@@ -199,7 +199,10 @@ impl Desktop {
         let Some(pane) = self.layout.pane(key) else {
             return;
         };
-        if self.on_remote_tab() || self.readers.contains(key) {
+        if pane.current != key {
+            return;
+        }
+        if self.on_remote_tab() || self.readers.contains(pane.current) {
             return self.close_reader_tabs(&pane.tabs.clone(), w, cx);
         }
         if pane.tabs.contains(&self.active) {

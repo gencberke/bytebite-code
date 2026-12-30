@@ -93,6 +93,7 @@ impl PeerView {
                 this.session.as_ref().map(|s| s.revision.as_str()),
             );
             composer.unsaved = this.remote.edit_composer(&composer.key, draft).err();
+            cx.emit(PeerEvent::Edited);
             cx.notify();
         });
         self.composer = Some(Composer {
