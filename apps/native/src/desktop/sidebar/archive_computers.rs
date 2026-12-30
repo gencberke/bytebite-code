@@ -1,7 +1,7 @@
 //! A tray visit owns one page reader per computer. Losing a transport can
 //! keep the last confirmed rows. Losing the binding must forget them.
 use super::*;
-use crate::peer::ArchiveComputer;
+use crate::peer::{ActivitySource, ArchiveComputer, ArchiveUpdate};
 use crate::remote::{
     Directory, Peer,
     archive::Archived,
@@ -20,6 +20,9 @@ pub(super) struct Section {
     failures: Vec<(Archived, &'static str)>,
     online: bool,
     read: Option<(String, Task<()>)>,
+    watch: Option<Task<()>>,
+    cursor: Option<String>,
+    epoch: Option<String>,
 }
 
 impl Section {
@@ -36,6 +39,7 @@ impl Section {
 
     fn pause(&mut self) {
         self.read = None;
+        self.watch = None;
         self.page.cancel();
         self.online = false;
     }
@@ -86,6 +90,7 @@ impl Desktop {
         &mut self,
         confirmed: bool,
         inventory: Vec<ArchiveComputer>,
+        sources: &[ActivitySource],
         cx: &mut Cx,
     ) {
         let Some(sections) = &mut self.sidebar_state.peer_archives else {
@@ -100,6 +105,7 @@ impl Desktop {
             }
             return;
         }
+        let following = self.sidebar_state.computers.following;
         let grants = self.remote.grant_changes();
         let mut prior = std::mem::take(sections);
         let mut refresh = Vec::new();
@@ -124,11 +130,49 @@ impl Desktop {
             let next = device.peer.filter(|peer| self.remote.readable(peer));
             if let Some(peer) = next {
                 if section.live() != Some(&peer) {
+                    let resume = section.page.ready()
+                        && section.page.error().is_none()
+                        && section.cursor.is_some()
+                        && section.cursor == device.cursor;
                     section.pause();
                     section.online = true;
                     section.peer = Some(peer.clone());
-                    refresh.push(peer);
+                    section.cursor = device.cursor;
+                    if !resume {
+                        section.epoch = None;
+                        refresh.push(peer.clone());
+                    }
                     changed = true;
+                }
+                if following && sources.iter().any(|a| a.peer == peer) {
+                    section.watch = None;
+                } else if section.watch.is_none()
+                    && let Some(mut cursor) = section.cursor.clone()
+                {
+                    let remote = self.remote.clone();
+                    section.watch = Some(cx.spawn(async move |this, cx| {
+                        loop {
+                            let result =
+                                ArchiveUpdate::next(remote.clone(), peer.clone(), cursor.clone())
+                                    .await;
+                            let keep = this.update(cx, |this, cx| {
+                                let Some(section) = this.live_archive_mut(&peer) else {
+                                    return false;
+                                };
+                                let Some((next, change)) = result else {
+                                    section.watch = None;
+                                    return false;
+                                };
+                                cursor = next;
+                                section.cursor = Some(cursor.clone());
+                                this.update_peer_archive(&peer, change, cx);
+                                true
+                            });
+                            if !matches!(keep, Ok(true)) {
+                                break;
+                            }
+                        }
+                    }));
                 }
             } else if section.online {
                 section.pause();
@@ -142,6 +186,43 @@ impl Desktop {
         if changed {
             cx.notify();
         }
+    }
+
+    fn live_archive_mut(&mut self, peer: &Peer) -> Option<&mut Section> {
+        self.sidebar_state
+            .peer_archives
+            .as_mut()?
+            .iter_mut()
+            .find(|s| s.live() == Some(peer))
+    }
+
+    pub(super) fn update_peer_archive(&mut self, peer: &Peer, change: ArchiveUpdate, cx: &mut Cx) {
+        let Some(section) = self.live_archive_mut(peer) else {
+            return;
+        };
+        if let ArchiveUpdate::Changed {
+            epoch,
+            sequence,
+            active,
+        } = change
+        {
+            let replaced = section
+                .page
+                .epoch()
+                .or(section.epoch.as_deref())
+                .is_some_and(|prior| prior != epoch);
+            section.epoch = Some(epoch);
+            if replaced {
+                section.page = Archive::default();
+                section.failures.clear();
+            } else if !section.page.needs_refresh(sequence, active.as_deref()) {
+                return;
+            }
+        } else {
+            // The cursor could now refer to a replacement store.
+            section.epoch = None;
+        }
+        self.load_peer_archive(peer, Load::Refresh, cx);
     }
 
     pub(super) fn archive_section(&self, peer: &Peer) -> Option<&Section> {
@@ -159,12 +240,8 @@ impl Desktop {
         {
             return;
         }
-        let Some(section) = self
-            .sidebar_state
-            .peer_archives
-            .as_mut()
-            .and_then(|rows| rows.iter_mut().find(|s| s.live() == Some(peer)))
-        else {
+        let remote = self.remote.clone();
+        let Some(section) = self.live_archive_mut(peer) else {
             return;
         };
         let Some(offset) = (match load {
@@ -178,7 +255,6 @@ impl Desktop {
         let pending = token.clone();
         let peer = peer.clone();
         let reader = peer.clone();
-        let remote = self.remote.clone();
         let read = cx.spawn(async move |this, cx| {
             let result = owned_read(async move { remote.archived_page(&reader, offset).await })
                 .await
@@ -210,7 +286,9 @@ impl Desktop {
                         .iter()
                         .find(|c| c.peer == peer)
                         .map(|c| c.snapshot.epoch.as_str());
-                    section.page.finish(&peer, epoch, result);
+                    section
+                        .page
+                        .finish(&peer, section.epoch.as_deref().or(epoch), result);
                     section
                         .failures
                         .retain(|(row, _)| section.page.find(row).is_some());
@@ -267,6 +345,9 @@ impl Desktop {
         }
         self.archive_heading.focus(w, cx);
         let row = row.clone();
+        if let Some(section) = self.live_archive_mut(&row.peer) {
+            section.failures.retain(|(prior, _)| prior != &row);
+        }
         self.sidebar_state.peer_restores.push(row.clone());
         let remote = self.remote.clone();
         // The confirmed action survives closing the list. Only the exact
@@ -310,7 +391,9 @@ impl Desktop {
                 {
                     section.failures.push((row.clone(), message));
                 }
-                this.load_peer_archive(&row.peer, Load::Refresh, cx);
+                if !matches!(result, ResultState::Declined | ResultState::Blocked(_)) {
+                    this.load_peer_archive(&row.peer, Load::Refresh, cx);
+                }
             });
         })
         .detach();

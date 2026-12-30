@@ -407,7 +407,8 @@ impl Plan {
             ensure!(
                 matches!(
                     pairing.as_slice(),
-                    [Phase::Host] | [Phase::Read, Phase::Manage, Phase::Finish]
+                    [Phase::Host, Phase::HostArchive]
+                        | [Phase::Read, Phase::Manage, Phase::Restored, Phase::Finish]
                 ) && !steps
                     .iter()
                     .any(|s| matches!(s, Step::RemoteHost | Step::SamplePairing { .. }))
@@ -1564,7 +1565,7 @@ impl Plan {
                     let remote = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.remote.clone()))??;
                     let remaining = (start + Duration::from_secs(235))
                         .saturating_duration_since(Instant::now());
-                    let limit = if matches!(phase, desktop_pair::Phase::Host) {
+                    let limit = if matches!(phase, desktop_pair::Phase::Host | desktop_pair::Phase::HostArchive) {
                         remaining
                     } else {
                         remaining.min(Duration::from_secs(30))

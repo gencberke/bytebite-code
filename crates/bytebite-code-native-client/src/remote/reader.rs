@@ -839,6 +839,12 @@ mod tests {
         archive.finish(&peer, None, page(32, archived(32, 33, 10, None)));
         assert_eq!(archive.rows()[0].session_id, "0");
         assert_eq!(archive.rows()[32].session_id, "32");
+        // Streaming elsewhere needs no new page. Restoring a page-two
+        // member or losing the delta does, unless the page already covers it.
+        assert!(!archive.needs_refresh(11, Some(&["active".into()])));
+        assert!(archive.needs_refresh(11, Some(&["32".into()])));
+        assert!(archive.needs_refresh(11, None));
+        assert!(!archive.needs_refresh(10, None));
         assert!(!archive.has_more());
         let click = super::super::archive::Archived::new(&peer, "host", &archive.rows()[0]);
         archive.refresh();

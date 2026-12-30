@@ -200,6 +200,18 @@ impl Archive {
         })
     }
 
+    /// A narrow change to still-active Sessions cannot shift a settled
+    /// prefix unless it restores one of its members. The caller checks the
+    /// store epoch first. Unknown or missing rows require a fresh page.
+    pub fn needs_refresh(&self, sequence: u32, active: Option<&[String]>) -> bool {
+        let Some(page) = &self.loaded else {
+            return true;
+        };
+        sequence > page.sequence
+            && (self.loading()
+                || active.is_none_or(|ids| ids.iter().any(|id| page.ids.contains(id))))
+    }
+
     pub fn epoch(&self) -> Option<&str> {
         self.loaded.as_ref().map(|p| p.epoch.as_str())
     }

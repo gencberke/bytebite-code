@@ -19,7 +19,9 @@ const READER: &str = "Archive reader";
 #[serde(rename_all = "snake_case")]
 pub(super) enum Phase {
     Host,
+    HostArchive,
     Read,
+    Restored,
     Manage,
     Finish,
 }
@@ -166,7 +168,7 @@ async fn host(remote: &Remote) -> Result<()> {
         send("granted").await?;
     }
     ensure!(
-        receive::<String>().await? == "finish",
+        receive::<String>().await? == "restored",
         "unexpected coordinator command"
     );
     Ok(())
@@ -251,7 +253,12 @@ async fn reader(remote: &Remote, manage: bool) -> Result<()> {
 pub(super) async fn run(phase: Phase, remote: Remote) -> Result<()> {
     send(phase).await?;
     match phase {
-        Phase::Host => host(&remote).await?,
+        Phase::Host => return host(&remote).await,
+        Phase::Restored => return Ok(()),
+        Phase::HostArchive => ensure!(
+            receive::<String>().await? == "finish",
+            "unexpected host event"
+        ),
         Phase::Read | Phase::Manage => {
             return reader(&remote, matches!(phase, Phase::Manage)).await;
         }

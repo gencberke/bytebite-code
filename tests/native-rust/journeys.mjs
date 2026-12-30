@@ -985,7 +985,14 @@ export const journeys = {
       ...archiveOn('archive-host'),
       pair('host'),
       wait({ online: true, sessions: 1, archived_rows: 0, archive_open: true }),
-      capture
+      capture,
+      sidebar('activity'),
+      wait({ activity: true, sessions: 1, menu: null }),
+      sidebar('hover'),
+      sidebar('quick_archive'),
+      wait({ sessions: 0, archived_rows: 1, archive_pending: false }),
+      capture,
+      pair('host_archive')
     ]
   },
   'archive-reader': {
@@ -1012,6 +1019,10 @@ export const journeys = {
         archive_heading_focused: true,
         draft_bytes: Buffer.byteLength(unsent)
       }),
+      capture,
+      pair('restored'),
+      // The host archives again without a new connection, lease or grant.
+      wait({ ...archiveGroup(true), draft_bytes: Buffer.byteLength(unsent) }),
       capture,
       pair('finish')
     ]
@@ -3201,17 +3212,19 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 
 export function checkComputerArchive(hostEvents, readerEvents) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
-  const [original, archived, restored] = frames(hostEvents)
-  const [local, kept, readOnly, reading, manage, after] = frames(readerEvents)
+  const [original, archived, restored, rearchived] = frames(hostEvents)
+  const [local, kept, readOnly, reading, manage, after, refreshed] = frames(readerEvents)
   assert.ok(original.session_id && local.session_id)
   assert.notEqual(local.session_id, original.session_id)
-  for (const frame of [kept, readOnly, manage, after]) assert.equal(frame.archived_id, local.session_id)
+  for (const frame of [kept, readOnly, manage, after, refreshed]) assert.equal(frame.archived_id, local.session_id)
   for (const id of [
     archived.archived_id,
     readOnly.peer_archived_id,
     reading.peer_archive_open_id,
     manage.peer_archived_id,
-    restored.only_session
+    restored.only_session,
+    rearchived.archived_id,
+    refreshed.peer_archived_id
   ]) {
     assert.equal(id, original.session_id, 'the same host Session must survive the grant change and Restore')
   }

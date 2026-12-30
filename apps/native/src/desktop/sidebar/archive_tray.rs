@@ -226,6 +226,8 @@ impl Desktop {
             .when_some(error, |el, text| {
                 el.child(
                     caption(text.to_owned(), p)
+                        .id(SharedString::from(format!("restore-error-{key}")))
+                        .role(Role::Alert)
                         .text_color(p.danger)
                         .px_2()
                         .py_1(),

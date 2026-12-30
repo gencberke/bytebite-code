@@ -206,6 +206,9 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
       await host.expect('granted', until)
       await reader.expect('connected', until)
     }
+    await reader.expect('restored')
+    host.send('restored')
+    await host.expect('host_archive')
     await reader.expect('finish')
     const readerEvents = await reader.events(sensitive)
     host.send('finish')

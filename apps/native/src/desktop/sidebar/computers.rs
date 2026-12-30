@@ -18,7 +18,7 @@ enum Access {
 #[derive(Default)]
 pub(super) struct Computers {
     active: bool,
-    following: bool,
+    pub(super) following: bool,
     returning: Vec<ReadTransfer>,
     access: Access,
     lease: Option<Task<()>>,
@@ -128,7 +128,7 @@ impl Desktop {
             }
             return;
         }
-        let start = !computers.active || opening || (following && !computers.following);
+        let start = !computers.active || opening || following != computers.following;
         let park = computers.following && !following;
         computers.active = true;
         computers.following = following;
@@ -181,7 +181,7 @@ impl Desktop {
 
     fn reconcile_activity(&mut self, inventory: ActivityInventory, cx: &mut Cx) {
         let confirmed = inventory.confirmed();
-        self.reconcile_archives(confirmed, inventory.archives, cx);
+        self.reconcile_archives(confirmed, inventory.archives, &inventory.sources, cx);
         if !self.sidebar_state.computers.following {
             return;
         }
@@ -238,6 +238,11 @@ impl Desktop {
         if !computers.watchers.contains_key(&source.peer) {
             return false;
         }
+        let archive = self
+            .sidebar_state
+            .peer_archives
+            .as_ref()
+            .and_then(|_| source.archive_update());
         let incoming = computers.returning.iter().find(|r| r.peer == source.peer);
         let keep = match source.publish(&self.remote, &mut computers.items, incoming) {
             Some(false) => return true,
@@ -258,6 +263,9 @@ impl Desktop {
                 false
             }
         };
+        if let Some(update) = archive {
+            self.update_peer_archive(&source.peer, update, cx);
+        }
         self.rebuild_sidebar();
         cx.notify();
         keep

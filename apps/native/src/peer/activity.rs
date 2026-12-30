@@ -109,6 +109,7 @@ pub struct ArchiveComputer {
     pub label: String,
     pub laptop: bool,
     pub peer: Option<Peer>,
+    pub cursor: Option<String>,
 }
 
 #[derive(Default)]
@@ -264,11 +265,13 @@ impl ActivityInventory {
                 })
             });
             let peer = device.peer.filter(|peer| allowed(peer));
+            let cursor = peer.as_ref().and_then(|p| status.cursor(p));
             result.archives.push(ArchiveComputer {
                 binding: binding.request_id.clone(),
                 label: device.label.clone(),
                 laptop,
                 peer: peer.clone(),
+                cursor: cursor.clone(),
             });
             let Some(peer) = peer else {
                 result.incomplete = true;
@@ -281,7 +284,7 @@ impl ActivityInventory {
                 result.incomplete = true;
                 continue;
             }
-            let Some(cursor) = status.cursor(&peer) else {
+            let Some(cursor) = cursor else {
                 result.incomplete = true;
                 continue;
             };
@@ -385,6 +388,13 @@ impl ActivityChange {
                 .ok()
                 .map(|snapshot| Self::Full(Box::new(snapshot)));
         };
+        Self::rows(ids, rows).await
+    }
+
+    async fn rows<F: Future<Output = Result<Reply, String>>>(
+        ids: Vec<String>,
+        rows: impl FnOnce(Vec<String>) -> F,
+    ) -> Option<Self> {
         let requested = requested_ids(&ids)?;
         let Reply::SessionRows {
             epoch,
@@ -469,7 +479,91 @@ impl ActivityChange {
     }
 }
 
+/// A wait cursor belongs to one connection. Keep a single outstanding
+/// wait per computer, whether Activity or just Archived is visible.
+async fn next_changes(
+    remote: &Remote,
+    peer: &Peer,
+    cursor: String,
+) -> Option<(String, Option<Vec<String>>)> {
+    loop {
+        tokio::time::sleep(Duration::from_secs(2)).await;
+        if !remote.readable(peer) {
+            return None;
+        }
+        let (next, ids) =
+            tokio::time::timeout(Duration::from_secs(16), remote.wait(peer, cursor.clone()))
+                .await
+                .ok()?
+                .ok()?;
+        if next != cursor {
+            return Some((next, ids));
+        }
+    }
+}
+
+pub enum ArchiveUpdate {
+    Gap,
+    Changed {
+        epoch: String,
+        sequence: u32,
+        active: Option<Vec<String>>,
+    },
+}
+
+impl ArchiveUpdate {
+    /// With Activity parked, check only the changed IDs. A gap invalidates
+    /// the visible archive prefix without reading a hidden active overview.
+    pub async fn next(remote: Remote, peer: Peer, cursor: String) -> Option<(String, Self)> {
+        owned_read(async move {
+            let (next, ids) = next_changes(&remote, &peer, cursor).await?;
+            let Some(ids) = ids.filter(|ids| !ids.is_empty() && ids.len() <= 32) else {
+                return Some((next, Self::Gap));
+            };
+            let change = tokio::time::timeout(
+                Duration::from_secs(4),
+                ActivityChange::rows(ids, |session_ids| {
+                    remote.peer_request(&peer, Call::SessionRows { session_ids })
+                }),
+            )
+            .await
+            .ok()??;
+            Some((next, change.archive_update()))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+}
+
+impl ActivityChange {
+    fn archive_update(&self) -> ArchiveUpdate {
+        let (epoch, sequence, active) = match self {
+            Self::Full(s) => (&s.epoch, s.sequence, None),
+            Self::Rows {
+                ids,
+                epoch,
+                sequence,
+                sessions,
+            } => (
+                epoch,
+                *sequence,
+                (ids.len() == sessions.len()).then(|| ids.clone()),
+            ),
+        };
+        ArchiveUpdate::Changed {
+            epoch: epoch.clone(),
+            sequence,
+            active,
+        }
+    }
+}
+
 impl ActivitySource {
+    pub fn archive_update(&self) -> Option<ArchiveUpdate> {
+        Some(self.pending.as_ref()?.1.archive_update())
+    }
+
     /// Never advance the stream until its matching projection is installed.
     /// A new reader starts from a full overview captured after its cursor.
     pub async fn next(&mut self, remote: Remote, initial: bool) {
@@ -479,23 +573,9 @@ impl ActivitySource {
             let ids = if initial {
                 None
             } else {
-                loop {
-                    tokio::time::sleep(Duration::from_secs(2)).await;
-                    if !remote.readable(&peer) {
-                        return None;
-                    }
-                    let (next, ids) = tokio::time::timeout(
-                        Duration::from_secs(16),
-                        remote.wait(&peer, cursor.clone()),
-                    )
-                    .await
-                    .ok()?
-                    .ok()?;
-                    if next != cursor {
-                        cursor = next;
-                        break ids;
-                    }
-                }
+                let (next, ids) = next_changes(&remote, &peer, cursor).await?;
+                cursor = next;
+                ids
             };
             if !remote.readable(&peer) {
                 return None;
