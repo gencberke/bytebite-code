@@ -17,6 +17,7 @@ pub struct Host {
     pub engine: Engine,
     pub directory: PathBuf,
     pub remote: RemoteHost,
+    pub upgraded: bool,
     pub errors: Option<ErrorLog>,
     endpoint: Option<Arc<AgentEndpoint>>,
     started: std::sync::Once,
@@ -63,7 +64,19 @@ impl Host {
             .is_ok()
             .then_some(directory.as_path());
         let remote = RemoteHost::new(engine.clone(), folder);
+        // This only records the installed version. It cannot start a check,
+        // download or installer, including in isolated acceptance profiles.
+        let upgraded = folder.is_some_and(|path| {
+            let legacy = store
+                .beta_preference(crate::drafts::LOCAL, "bytebite.appUpdateChannel", &[])
+                .ok()
+                .flatten()
+                .is_some_and(|channel| matches!(channel.as_str(), "beta" | "stable"));
+            crate::app_updates::upgrade_notice(path, env!("CARGO_PKG_VERSION"), legacy)
+                .unwrap_or(false)
+        });
         let host = Self {
+            upgraded,
             engine,
             directory,
             remote,

@@ -948,6 +948,51 @@ impl Desktop {
                     .when(!self.online, |el| el.top(px(2. * BAR))),
             );
         }
+        if self.upgrade_notice && !self.covered() && !self.onboarding() && !self.closing() {
+            area = area.child(
+                panel(p)
+                    .absolute()
+                    .left(px(12.))
+                    // Keep the archive tray and its short-lived Undo reachable.
+                    .bottom(px(if sidebar > 0. { 128. } else { 48. }))
+                    .occlude()
+                    .child(
+                        row()
+                            .gap_1()
+                            .child(
+                                caption(concat!("Updated to ", env!("CARGO_PKG_VERSION")), p)
+                                    .id("upgrade-status")
+                                    .role(Role::Status),
+                            )
+                            .child(
+                                button(
+                                    "upgrade-notes",
+                                    "What's New?",
+                                    p,
+                                    cx,
+                                    |this, window, cx| {
+                                        this.upgrade_notice = false;
+                                        this.focus_editor(window, cx);
+                                        Preferences::open_release_notes(this.palette, window, cx);
+                                        cx.notify();
+                                    },
+                                )
+                                .text_color(p.accent),
+                            )
+                            .child(button(
+                                "dismiss-upgrade",
+                                "Dismiss",
+                                p,
+                                cx,
+                                |this, window, cx| {
+                                    this.upgrade_notice = false;
+                                    this.focus_editor(window, cx);
+                                    cx.notify();
+                                },
+                            )),
+                    ),
+            );
+        }
         if let Some(search) = &self.search {
             if search.read(cx).is_find() {
                 area = area.child(

@@ -1,6 +1,7 @@
 //! In-process desktop state and native presentation shared by the application
 //! and the isolated acceptance driver. The engine remains authoritative.
 pub mod activity;
+pub mod app_updates;
 pub mod connection;
 pub mod drafts;
 pub mod history;
