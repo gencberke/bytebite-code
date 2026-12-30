@@ -53,6 +53,8 @@ const archivedReply = '## Result\n\n- Saved locally\n\n```rust\nlet total = 42;\
 // A normal send settlement would consume this shared prefix.
 const unsent = question + ' keep this unsent note'
 const followUp = 'One more'
+const coveredReply = 'Working on the local change. '.repeat(568).padEnd(16384, '.').slice(0, 16384)
+const coveredBytes = Buffer.byteLength('Codex peer is working.' + coveredReply)
 const queueText = 'Remove this follow up'
 const savedQueueText = queueText + ' saved'
 
@@ -4255,6 +4257,25 @@ export const journeys = {
       capture
     ]
   },
+  'covered-stream': {
+    stream: { reply: coveredReply, fragments: 64, perTick: 1, intervalMs: 32 },
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ status: 'working', reply: true }),
+      { op: 'action', action: 'settings' },
+      wait({ settings_page: 'General' }),
+      { op: 'mark', name: 'cover-start' },
+      wait({ settings: true, status: 'working', reply_bytes: coveredBytes }),
+      { op: 'mark', name: 'cover-end' },
+      { op: 'action', action: 'close_tab' },
+      wait({ settings: false, status: 'working', reply_bytes: coveredBytes }),
+      capture,
+      { op: 'mark', name: 'finish-stream' },
+      wait({ status: 'completed' }),
+      ...copyReply(['Codex peer is working.', coveredReply])
+    ]
+  },
   'covered-queue': coveredQueue(false),
   'covered-queue-save': coveredQueue(true),
   'queue-remove': {
@@ -5685,6 +5706,13 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(new Set([stopped.side_turn_id, failed.side_turn_id, retried.side_turn_id]).size, 3)
     assert.equal(final.side_turn_id, retried.side_turn_id)
     return starts.length
+  }
+  if (name === 'covered-stream') {
+    const frames = (name) => events.find((e) => e.name === name).state.renders
+    const count = frames('cover-end') - frames('cover-start')
+    // Allow incidental focus, window and status updates. Text delivered to
+    // an entirely covered conversation must not repaint Settings per chunk.
+    assert.ok(count < journeys[name].stream.fragments / 2, count + ' covered redraws')
   }
   if (name === 'covered-queue' || name === 'covered-queue-save') {
     assert.deepEqual(

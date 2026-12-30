@@ -855,6 +855,15 @@ impl Desktop {
     }
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
+        // Settings replaces the entire conversation. Keep reducing every
+        // event, including replay floors and controls, but don't invalidate
+        // the root for text that has no visible reader on this surface.
+        let covered_text = self.settings
+            && self.popover.is_none()
+            && !self.configuration.changing_draft()
+            && events
+                .iter()
+                .all(|e| matches!(e.update, EngineUpdate::ContentAppended { .. }));
         self.update_detail_agents(&events, cx);
         self.inspector
             .update(cx, |view, cx| view.child_updates(&events, window, cx));
@@ -1112,6 +1121,7 @@ impl Desktop {
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
         self.pages.retain_current(&self.tabs, &self.model);
+        let redraw = !covered_text || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.load(key, None, window, cx);
         }
@@ -1153,17 +1163,19 @@ impl Desktop {
         if sidebar {
             self.sync_branches(window, cx);
         }
-        if refresh
+        let sync = refresh
             || ((self.settings || self.onboarding())
                 && self
                     .preferences
                     .read(cx)
-                    .provider_receipt_observed(self.model.snapshot.sequence))
-        {
+                    .provider_receipt_observed(self.model.snapshot.sequence));
+        if sync {
             self.sync_surface(window, cx);
         }
         self.sync_import(window, cx);
-        cx.notify();
+        if redraw || sync || !self.settings {
+            cx.notify();
+        }
     }
 
     fn refresh_workspace_views(

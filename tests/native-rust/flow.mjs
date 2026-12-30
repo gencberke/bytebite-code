@@ -269,6 +269,7 @@ if (name === 'mac-focus-login') await writeFile(join(control, 'protocol-ready'),
 if (journey.holdSecond) await writeFile(join(control, 'hold-second'), '')
 if (name === 'tail-reply') await writeFile(join(control, 'partial-tail'), '')
 if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
+if (name === 'covered-stream') await writeFile(join(control, 'measure-hold'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
 const writeReport = () => writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
 if (journey.html && !retryPage) await writeReport()
@@ -437,6 +438,12 @@ try {
     assert.equal(sent.length, 1, 'Stop retried without user input')
     await rm(hold)
     await writeFile(join(control, 'retry-stop'), '', { flag: 'wx' })
+  }
+  if (name === 'covered-stream' && (await observed(eventsFile, '"name":"cover-start"'))) {
+    await rm(join(control, 'measure-hold'))
+    if (await observed(eventsFile, '"name":"finish-stream"')) {
+      await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+    }
   }
   if (['covered-queue', 'covered-queue-save'].includes(name) && (await observed(eventsFile, '"name":"run-queued"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
