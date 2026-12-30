@@ -15,7 +15,7 @@ pub(super) fn same_computer(client: &RemoteClientStatus, endpoint: &str, server:
     client.client_id.as_deref() == Some(endpoint) && client.origin.as_deref() == Some(server)
 }
 
-pub(super) fn computer_name(status: &Status) -> &str {
+pub(in crate::preferences) fn computer_name(status: &Status) -> &str {
     let client = &status.client;
     let host = &status.host;
     client
@@ -318,6 +318,19 @@ impl Preferences {
             .flex_col()
             .gap_3()
             .child(instructions)
+            .when(allowed(status), |el| {
+                el.child(
+                    actions().child(
+                        button(
+                            "setup-disable",
+                            "Turn off connections",
+                            cx,
+                            |this, _, cx| this.run_remote(Request::Incoming(Host::Disable), cx),
+                        )
+                        .disabled(self.account.busy == Some(Busy::Disabling)),
+                    ),
+                )
+            })
             .when(!allowed(status), |el| {
                 let action = status.access(true);
                 el.child(

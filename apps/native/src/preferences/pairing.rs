@@ -5,9 +5,57 @@ use super::{
 };
 use crate::remote::{Device, Status};
 use bytebite_code_contracts::{
-    RemoteClientAction as Client, RemoteHostAction as Host, RemoteHostMode, RemotePairRequest,
-    RemoteScope as Scope,
+    RemoteClientAction as Client, RemoteGrant, RemoteHostAction as Host, RemoteHostMode,
+    RemotePairRequest, RemoteScope as Scope,
 };
+
+mod incoming;
+mod management;
+mod request;
+
+const MANAGE_DESCRIPTION: &str = "Rename, pin, mark unread, fork, archive and restore sessions, choose harnesses for new sessions and select models, attach files to messages, edit or remove queued messages, resume or steer work, and stop subagents when archiving.";
+
+// Keep each unsubmitted choice local to the exact request or grant shown.
+// Losing the account projection cannot transfer a choice to a later device.
+#[derive(Default)]
+pub(super) struct Pairing {
+    pub(super) refreshing: bool,
+    incoming: Option<incoming::Review>,
+    manage: Option<management::Edit>,
+    outgoing: Option<request::Edit>,
+}
+
+impl Pairing {
+    pub(super) fn waiting(refreshing: bool) -> Self {
+        Self {
+            refreshing,
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn reconcile(&mut self, status: Option<&Status>) {
+        let Some(status) = status else {
+            *self = Self::default();
+            return;
+        };
+        self.refreshing = false;
+        self.incoming = self.incoming.take().filter(|edit| edit.current(status));
+        self.manage = self.manage.take().filter(|edit| edit.current(status));
+        self.outgoing = self.outgoing.take().filter(|edit| edit.current(status));
+    }
+}
+
+fn pending(status: &Status) -> Option<&RemotePairRequest> {
+    if !matches!(status.host.mode, RemoteHostMode::Online) {
+        return None;
+    }
+    let host_id = status.host.host_id.as_ref()?;
+    status
+        .host
+        .pending
+        .iter()
+        .find(|request| &request.host_id == host_id && remaining(request) > 0)
+}
 
 fn label(scope: Scope) -> &'static str {
     match scope {
@@ -21,9 +69,9 @@ fn label(scope: Scope) -> &'static str {
     }
 }
 
-fn choose(mut scopes: Vec<Scope>, scope: Scope, enabled: bool) -> Vec<Scope> {
+fn choose(mut scopes: Vec<Scope>, scope: Scope, enabled: bool) -> Option<Vec<Scope>> {
     if scope == Scope::Read || scope == Scope::Import && !scopes.contains(&Scope::Operate) {
-        return scopes;
+        return None;
     }
     scopes.retain(|item| {
         *item != scope && !(scope == Scope::Operate && !enabled && *item == Scope::Import)
@@ -31,7 +79,7 @@ fn choose(mut scopes: Vec<Scope>, scope: Scope, enabled: bool) -> Vec<Scope> {
     if enabled {
         scopes.push(scope);
     }
-    scopes
+    Some(scopes)
 }
 
 pub(super) fn remaining(request: &RemotePairRequest) -> u64 {
@@ -42,48 +90,32 @@ pub(super) fn remaining(request: &RemotePairRequest) -> u64 {
 }
 
 impl Preferences {
-    fn approve_card(&self, request: &RemotePairRequest, cx: &Context<Self>) -> Div {
-        let selected = self
-            .account
-            .permissions
-            .as_ref()
-            .filter(|(id, _)| id == &request.request_id)
-            .map_or_else(|| vec![Scope::Read], |(_, rights)| rights.clone());
-        let seconds = remaining(request);
-        let busy = self.account.busy() || seconds == 0;
-        let mut card = self
-            .card()
-            .gap_2()
-            .p_4()
-            .child(format!("{} wants to use this computer", request.label))
-            .child(self.note(
-                "Allow it only if you just asked from that device and it shows the same number.",
-            ))
-            .child(
-                div()
-                    .bg(self.palette.code)
-                    .p_3()
-                    .rounded_md()
-                    .text_center()
-                    .text_size(px(22.))
-                    .child(request.digits.clone()),
-            )
-            .child(self.note(label(Scope::Read)));
-        for &scope in request.scopes.iter().filter(|item| **item != Scope::Read) {
-            let request_id = request.request_id.clone();
-            let prior = selected.clone();
+    fn scope_choices(
+        &self,
+        mut card: Div,
+        id: &str,
+        offered: &[Scope],
+        selected: &[Scope],
+        cx: &Context<Self>,
+        change: impl Fn(&mut Preferences, Scope, bool, &mut Context<Preferences>) + 'static,
+    ) -> Div {
+        let change = std::rc::Rc::new(change);
+        card = card.child(self.note(label(Scope::Read)));
+        for &scope in offered.iter().filter(|item| **item != Scope::Read) {
+            let change = change.clone();
             let toggle = self
                 .switch(
-                    format!("permission-{scope:?}"),
+                    format!("{id}-{scope:?}"),
                     label(scope),
-                    prior.contains(&scope),
+                    selected.contains(&scope),
                 )
                 .small()
-                .disabled(busy || scope == Scope::Import && !prior.contains(&Scope::Operate))
+                .disabled(
+                    self.account.busy()
+                        || scope == Scope::Import && !selected.contains(&Scope::Operate),
+                )
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                    this.account.permissions =
-                        Some((request_id.clone(), choose(prior.clone(), scope, *on)));
-                    cx.notify();
+                    change(this, scope, *on, cx);
                 }));
             card = card.child(self.row(label(scope), "", toggle));
         }
@@ -98,33 +130,7 @@ impl Preferences {
                     .text_color(self.palette.warning),
             );
         }
-        let mut buttons = actions().child(self.note(format!("Expires in {seconds}s")));
-        for (approve, label) in [(false, "Deny"), (true, "Numbers match, allow")] {
-            let request = request.clone();
-            let scopes = if approve { selected.clone() } else { vec![] };
-            buttons = buttons.child(
-                button(label, label, cx, move |this, _, cx| {
-                    if remaining(&request) == 0 {
-                        this.refresh_account_if_visible(cx);
-                        return;
-                    }
-                    this.run_remote(
-                        Request::Incoming(Host::Decide {
-                            request_id: request.request_id.clone(),
-                            client_id: request.client_id.clone(),
-                            digits: request.digits.clone(),
-                            approve,
-                            scopes: scopes.clone(),
-                            session_controls: None,
-                        }),
-                        cx,
-                    );
-                })
-                .disabled(busy)
-                .when(approve, |button| button.primary()),
-            );
-        }
-        card.child(buttons)
+        card
     }
 
     fn device_card(&self, device: Device, cx: &Context<Self>) -> Div {
@@ -139,11 +145,12 @@ impl Preferences {
             "Offline"
         };
         let mut controls = actions();
-        if let Some(host_id) = device.host_id
+        let can_request = device.accepting && device.host_id.is_some() && !self.requesting_access();
+        if let Some(host_id) = device.host_id.clone()
             && device.accepting
         {
             if let Some(grant) = device.binding.as_ref().filter(|b| b.active) {
-                if let Some(peer) = device.peer {
+                if let Some(peer) = device.peer.clone() {
                     let label = device.label.clone();
                     controls = controls.child(
                         button(
@@ -182,103 +189,55 @@ impl Preferences {
                         .disabled(busy),
                     );
                 }
-            } else if self.account.outgoing.is_none() {
-                for (label, scopes) in [
-                    ("Request read access", vec![Scope::Read]),
-                    (
-                        "Request control",
-                        vec![Scope::Read, Scope::Operate, Scope::Respond],
-                    ),
-                ] {
-                    let host_id = host_id.clone();
-                    controls = controls.child(
-                        button(
-                            format!("request-{}-{label}", device.id),
-                            label,
-                            cx,
-                            move |this, _, cx| {
-                                this.run_remote(
-                                    Request::Outgoing(Client::Request {
-                                        host_id: host_id.clone(),
-                                        scopes: scopes.clone(),
-                                    }),
-                                    cx,
-                                );
-                            },
-                        )
-                        .disabled(busy),
-                    );
-                }
             }
         }
         let mut card = self.card();
-        if let Some(grant) = device.grant {
-            let client = grant.client_id.clone();
-            controls = controls.child(
-                button(
-                    format!("revoke-{}", device.id),
-                    "Stop access",
-                    cx,
-                    move |this, _, cx| {
-                        this.run_remote(
-                            Request::Incoming(Host::Revoke {
-                                client_id: client.clone(),
-                            }),
-                            cx,
-                        )
-                    },
-                )
-                .disabled(busy),
-            );
-            if grant.scopes.contains(&Scope::Operate) {
-                let toggle = self
-                    .switch(
-                        format!("manage-{}", device.id),
-                        "Manage sessions on this computer",
-                        grant.session_controls == Some(true),
-                    )
-                    .small()
-                    .disabled(busy)
-                    .on_change(cx.listener(move |this, allow: &bool, _, cx| {
-                        this.run_remote(
-                            Request::Incoming(Host::SetSessionControls {
-                                client_id: grant.client_id.clone(),
-                                request_id: grant.request_id.clone(),
-                                allow: *allow,
-                            }),
-                            cx,
-                        );
-                    }));
-                card = card.child(self.row(device.label, presence, controls)).child(self.row(
-                    "Manage sessions on this computer",
-                    "Can change sessions and models, attach files, edit queues, resume work and archive sessions.", toggle));
-            } else {
-                card = card.child(self.row(device.label, presence, controls));
-            }
-            for scope in grant.scopes {
+        card = card.child(self.row(device.label.clone(), presence, controls));
+        if let Some(grant) = &device.grant {
+            card = self.manage_card(card, &device, grant, cx);
+            for &scope in &grant.scopes {
                 card = card.child(self.note(label(scope)).px_4().pb_1());
             }
-            return card;
         }
-        card.child(self.row(device.label, presence, controls))
+        if can_request {
+            card = self.request_card(card, &device, cx);
+        }
+        card
     }
 
     pub(super) fn devices(&self, mut page: Div, status: &Status, cx: &Context<Self>) -> Div {
-        if matches!(status.host.mode, RemoteHostMode::Online)
-            && let Some(request) = status.host.pending.iter().find(|request| {
-                Some(&request.host_id) == status.host.host_id.as_ref() && remaining(request) > 0
-            })
-        {
+        if self.account.pairing.refreshing {
+            return page.child(self.note("Checking your devices…"));
+        }
+        if let Some(request) = pending(status) {
             page = page.child(self.approve_card(request, cx));
         }
-        if let Some(request) = self.account.outgoing.as_ref().filter(|r| remaining(r) > 0) {
+        if let Some(request) =
+            self.account.outgoing.as_ref().filter(|r| {
+                status.client.client_id.as_ref() == Some(&r.client_id) && remaining(r) > 0
+            })
+        {
+            let id = request.request_id.clone();
+            let client = request.client_id.clone();
+            let host = request.host_id.clone();
             page = page.child(
                 self.card()
                     .p_4()
                     .gap_2()
                     .child("Compare this number on the other computer.")
                     .child(div().text_size(px(22.)).child(request.digits.clone()))
-                    .child(self.note(format!("Expires in {}s", remaining(request)))),
+                    .child(self.note(format!("Expires in {}s", remaining(request))))
+                    .child(self.note("Stopping here only hides this number. The other computer can still decide the request."))
+                    .child(actions().child(button("stop-waiting", "Stop waiting", cx, move |this, _, cx| {
+                        if this.pairing_status().is_some()
+                            && this.account.outgoing.as_ref().is_some_and(|current| {
+                                current.request_id == id && current.client_id == client && current.host_id == host
+                            })
+                        {
+                            this.account.outgoing = None;
+                            cx.notify();
+                        }
+                    }).disabled(self.account.busy()))),
             );
         }
         if status.client.client_id.is_none() {
@@ -339,11 +298,11 @@ mod tests {
     #[::core::prelude::v1::test]
     fn import_requires_operate_and_read_cannot_be_removed() {
         let read = vec![Scope::Read];
-        assert_eq!(choose(read.clone(), Scope::Read, false), read);
-        assert_eq!(choose(read.clone(), Scope::Import, true), read);
-        let operate = choose(read.clone(), Scope::Operate, true);
-        let import = choose(operate, Scope::Import, true);
+        assert!(choose(read.clone(), Scope::Read, false).is_none());
+        assert!(choose(read.clone(), Scope::Import, true).is_none());
+        let operate = choose(read.clone(), Scope::Operate, true).unwrap();
+        let import = choose(operate, Scope::Import, true).unwrap();
         assert!(Scope::valid_set(&import) && import.contains(&Scope::Import));
-        assert_eq!(choose(import, Scope::Operate, false), read);
+        assert_eq!(choose(import, Scope::Operate, false).unwrap(), read);
     }
 }

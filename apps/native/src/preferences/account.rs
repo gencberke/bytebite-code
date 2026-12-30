@@ -8,10 +8,11 @@ mod setup;
 use crate::remote::Status;
 use bytebite_code_contracts::{
     RemoteClientAction as Client, RemoteClientResult as Reply, RemoteClientStatus,
-    RemoteHostAction as Host, RemoteHostMode as Mode, RemotePairRequest, RemoteScope,
+    RemoteHostAction as Host, RemoteHostMode as Mode, RemotePairRequest,
 };
 use gpui_component::input::InputEvent;
-use setup::{Stage, computer_name};
+use setup::Stage;
+pub(super) use setup::computer_name;
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -87,7 +88,8 @@ pub(super) struct Account {
     revision: u64,
     signing_out: Option<SignOutTarget>,
     pub(super) outgoing: Option<RemotePairRequest>,
-    pub(super) permissions: Option<(String, Vec<RemoteScope>)>,
+    requesting: Option<u64>,
+    pub(super) pairing: super::pairing::Pairing,
 }
 
 pub(super) enum Request {
@@ -194,7 +196,8 @@ impl Account {
             revision: 0,
             signing_out: None,
             outgoing: None,
-            permissions: None,
+            requesting: None,
+            pairing: Default::default(),
         }
     }
 
@@ -229,7 +232,7 @@ impl Account {
         self.google_available = None;
         self.password = None;
         self.google = None;
-        self.permissions = None;
+        self.pairing = Default::default();
         self.signing_out = None;
         self.status = None;
     }
@@ -347,9 +350,34 @@ impl Preferences {
             }
     }
 
+    pub(super) fn requesting_access(&self) -> bool {
+        self.account
+            .outgoing
+            .as_ref()
+            .is_some_and(|r| super::pairing::remaining(r) > 0)
+            || self.account.requesting.is_some()
+    }
+
+    pub(super) fn pairing_status(&self) -> Option<&Status> {
+        let account = &self.account;
+        if !self.account_visible()
+            || !account.window_visible
+            || account.busy()
+            || account.locked()
+            || account.pairing.refreshing
+            || self.onboarding && self.setup_read_only
+        {
+            return None;
+        }
+        account.status.as_ref()
+    }
+
     pub fn set_account_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         let account = &mut self.account;
         account.window_visible = visible;
+        if !visible {
+            account.pairing = super::pairing::Pairing::waiting(account.pairing.refreshing);
+        }
         if account.poll.is_some()
             && needs_background_status(account.checking_reset, account.outgoing.as_ref())
         {
@@ -445,6 +473,7 @@ impl Preferences {
                         account.status = None;
                     }
                 }
+                account.pairing.reconcile(account.status.as_ref());
                 if account
                     .signing_out
                     .as_ref()
@@ -488,6 +517,16 @@ impl Preferences {
         }
         account.google_probe = None;
         account.signing_out = None;
+        let refreshing = account.pairing.refreshing
+            || matches!(
+                request,
+                Request::Incoming(
+                    Host::Decide { .. } | Host::SetSessionControls { .. } | Host::Revoke { .. }
+                ) | Request::Outgoing(Client::Request { .. })
+            );
+        // Retain the connection switch so Disable can preempt a slow decision.
+        // Withhold only the device actions until a fresh reading arrives.
+        account.pairing = super::pairing::Pairing::waiting(refreshing);
         account.busy = Some(busy);
         account.error = None;
         account.revision = account.revision.wrapping_add(1);
@@ -503,8 +542,11 @@ impl Preferences {
             account.google_available = None;
             account.google = None;
             account.outgoing = None;
-            account.permissions = None;
+            account.requesting = None;
             account.status = None;
+        }
+        if matches!(request, Request::Outgoing(Client::Request { .. })) {
+            account.requesting = Some(revision);
         }
         let setup = matches!(request, Request::Setup { .. });
         let google_begin = matches!(request, Request::Outgoing(Client::GoogleBegin { .. }));
@@ -516,10 +558,29 @@ impl Preferences {
                 this.update(cx, |this, cx| {
                     let visible = this.account_visible();
                     let account = &mut this.account;
+                    // Disable can overtake a request for access in the other
+                    // direction. Keep its own comparison digits, never its busy
+                    // state or errors. Sign-out and a newer request retire it.
+                    let completing_request = account.requesting == Some(revision);
+                    if completing_request {
+                        account.requesting = None;
+                        if let Ok(Ok(Reply::Pending { request })) = &result {
+                            account.outgoing = Some(request.clone());
+                        }
+                    }
                     if account.revision != revision {
+                        if completing_request {
+                            this.refresh_account_if_visible(cx);
+                            cx.notify();
+                        }
                         return;
                     }
                     account.busy = None;
+                    if busy == Busy::Disabling {
+                        // The old projection can still say Online while a slow
+                        // outgoing request holds the client status queue.
+                        account.status = None;
+                    }
                     if google_begin && account.google.is_none() {
                         this.refresh_account_if_visible(cx);
                         cx.notify();
@@ -571,7 +632,6 @@ impl Preferences {
                             account.stage = Some(Stage::Add);
                             account.status = None;
                         }
-                        Ok(Ok(Reply::Pending { request })) => account.outgoing = Some(request),
                         Ok(Ok(_)) => (),
                         Ok(Err(message)) => account.error = Some(message),
                         Err(_) => account.error = Some(
@@ -989,6 +1049,7 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use bytebite_code_contracts::RemoteScope;
     fn signed_out() -> Status {
         Status {
             client: Default::default(),
