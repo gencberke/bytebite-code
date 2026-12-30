@@ -57,13 +57,14 @@ async function directory(root, gateway, launch) {
   const address = '127.0.0.1:' + port
   const origin = 'http://' + address
   const data = join(root, 'directory')
-  const { child } = launch(
+  const { child, signal } = launch(
     gateway,
     ['--listen', address, '--origin', origin, '--allow-loopback-http', '--data-dir', data, '--web-root', web],
     { cwd: root, env, stdio: 'ignore', windowsHide: true }
   )
   const until = Date.now() + 12000
   while (Date.now() < until && child.exitCode === null && child.signalCode === null) {
+    signal.throwIfAborted()
     const health = await fetch(origin + '/generate_204', {
       redirect: 'error',
       signal: AbortSignal.timeout(1000)
@@ -78,31 +79,38 @@ async function directory(root, gateway, launch) {
   throw new Error('private loopback directory did not start')
 }
 
-async function bounded(task, deadline, stage) {
+async function bounded(task, deadline, stage, signal) {
+  signal.throwIfAborted()
   let timer
+  let abort
   try {
     return await Promise.race([
       task,
       new Promise((_, reject) => {
+        abort = () => reject(signal.reason)
+        signal.addEventListener('abort', abort, { once: true })
         timer = setTimeout(() => reject(new Error('timeout during ' + stage)), Math.max(0, deadline - Date.now()))
       })
     ])
   } finally {
     clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
   }
 }
 
 function desktop(profile, launch, deadline) {
   const { app, dir, env, name, files, steps } = profile
-  const { child, done } = launch(app, ['--acceptance-steps', join(dir, 'steps.json')], {
-    cwd: dir,
-    env,
-    stdio: ['pipe', 'pipe', 'ignore']
-  })
+  const driver = launch(
+    app,
+    ['--acceptance-steps', join(dir, 'steps.json')],
+    { cwd: dir, env, stdio: ['pipe', 'pipe', 'ignore'] },
+    name
+  )
+  const { child, done, signal } = driver
   child.stdin.on('error', () => {}) // The response reader checks closure.
   const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
   async function read(until, stage) {
-    const line = await bounded(lines.next(), Math.min(deadline, until), name + ' ' + stage)
+    const line = await bounded(lines.next(), Math.min(deadline, until), name + ' ' + stage, signal)
     if (line.done) {
       // Keep diagnostics useful without echoing private messages or events.
       const log = await readFile(join(dir, 'evidence/events.jsonl'), 'utf8').catch(() => '')
@@ -118,14 +126,16 @@ function desktop(profile, launch, deadline) {
     }
   }
   async function expect(stage, until = deadline) {
+    if (stage === 'finish') driver.finishing = true
     assert.ok((await read(until, stage)) === stage, name + ' expected ' + stage)
   }
   function send(message) {
     child.stdin.write(JSON.stringify(message) + '\n')
   }
   async function events(sensitive) {
+    driver.finishing = true
     child.stdin.end()
-    assert.ok((await bounded(done, deadline, name + ' exit')) === 0, name + ' failed')
+    assert.ok((await bounded(done, deadline, name + ' exit', signal)) === 0, name + ' failed')
     async function parse(path) {
       const bytes = await readFile(join(dir, path), 'utf8')
       assert.ok(
@@ -157,17 +167,47 @@ async function publish(profile, events, evidence) {
   }
 }
 
+async function shutdown({ child, done }) {
+  // EOF lets a desktop leave its pairing loop and reap its own scripted peer.
+  // Only signal the child we spawned. Never look up processes by name or PID.
+  const running = () => child.pid && child.exitCode === null && child.signalCode === null
+  if (child.stdin && running()) {
+    child.stdin.end()
+    await Promise.race([done, sleep(2000, null, { ref: false })])
+  }
+  if (running()) {
+    child.kill('SIGTERM')
+    await Promise.race([done, sleep(4000, null, { ref: false })])
+  }
+  if (running() && !child.kill('SIGKILL')) throw new Error('could not terminate desktop pair child')
+  // An inherited pipe should not extend the lifetime of an exited process.
+  child.stdout?.destroy()
+  child.stdin?.destroy()
+  await done
+}
+
 export async function desktopPair({ driverFiles, binary, gateway }) {
   // Use the short scratch prefix from flow.mjs for the macOS launcher.
   const root = process.platform === 'darwin' ? await mkdtemp('/private/tmp/bb-') : createPrivateRoot()
   const children = []
-  function launch(file, args, options) {
+  const controller = new AbortController()
+  const { signal } = controller
+  const interrupt = () => controller.abort(new Error('desktop pairing interrupted'))
+  process.on('SIGINT', interrupt)
+  process.on('SIGTERM', interrupt)
+  function launch(file, args, options, name = 'gateway') {
+    signal.throwIfAborted()
     const child = spawn(file, args, options)
-    const done = once(child, 'close').then(
-      ([code]) => code,
-      () => -1
-    )
-    const task = { child, done }
+    const done = new Promise((resolve) => child.once('close', resolve))
+    const task = { child, done, signal, finishing: false }
+    const failed = () => controller.abort(new Error(name + ' stopped during desktop pairing'))
+    child.on('error', failed)
+    child.once('exit', (code) => {
+      if (!task.finishing || code !== 0) return failed()
+      // An inherited pipe can keep 'close' pending even after a clean exit.
+      const drain = setTimeout(failed, 2000)
+      done.then(() => clearTimeout(drain))
+    })
     children.push(task)
     return task
   }
@@ -208,8 +248,7 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
     }
     await reader.expect('restored')
     host.send('restored')
-    await host.expect('host_archive')
-    await reader.expect('finish')
+    await Promise.all([host.expect('host_archive'), reader.expect('finish')])
     const readerEvents = await reader.events(sensitive)
     host.send('finish')
     const hostEvents = await host.events(sensitive)
@@ -218,21 +257,19 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
     await privateDirectory(evidence)
     await publish(primary, hostEvents, evidence)
     await publish(secondary, readerEvents, evidence)
+    signal.throwIfAborted()
     result = { result: 'passed', evidence, ...primary.files }
   } finally {
-    for (const { child } of children.reverse()) {
-      child.stdin?.end()
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGTERM')
-    }
-    const hard = setTimeout(() => {
-      for (const { child } of children) {
-        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
-      }
-    }, 4000)
-    await Promise.all(children.map(({ done }) => done))
-    clearTimeout(hard)
-    if (evidence && !result) await rm(evidence, { recursive: true, force: true, maxRetries: 5 })
-    await rm(root, { recursive: true, force: true, maxRetries: 5 })
+    controller.abort()
+    // Reverse launch order: reader, host, then the private gateway.
+    const errors = []
+    for (const task of children.reverse()) await shutdown(task).catch((err) => errors.push(err))
+    const remove = (path) => rm(path, { recursive: true, force: true, maxRetries: 5 }).catch((err) => errors.push(err))
+    if (evidence && !result) await remove(evidence)
+    await remove(root)
+    process.off('SIGINT', interrupt)
+    process.off('SIGTERM', interrupt)
+    if (errors.length) throw new AggregateError(errors, 'desktop pair cleanup failed')
   }
   console.log(JSON.stringify(result))
 }
