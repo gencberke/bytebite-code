@@ -50,6 +50,134 @@ test-only edges nor external packages' private graphs are covered. Check
 public API changes separately for indirect handles, unbounded reads and
 ways to submit or settle another editor's work.
 
+## Architecture across local workflows
+
+The [audit](../plans/native-rust-desktop.md#architecture-audit-before-step-5)
+covers `3b86d6e8..e8b436a5`. The native window has three jobs that need a common
+order. It applies contiguous events to one model, coordinates navigation and
+focus across panes, and routes outcomes to their owners. The individual
+screens, command guards and stores can change independently of that order.
+
+### What a screen change reaches
+
+| Change | Production code involved | Where the change stops |
+| --- | --- | --- |
+| Copy a complete spreadsheet cell (`49aaf656`) | Two Inspector modules, Office data and rendering | The window, client and engine do not interpret a cell. |
+| Keep marked input when a first receipt arrives (`1814d714`) | Six presentation files across event handling, navigation, delivery, conversation, queue and recovery | The original tab keeps the outstanding result while either editor composes. The durable attempt stays in the client until settlement. A covered tab need not paint to recover a queue edit. |
+| Remove a provider after restoring a Session | Three presentation modules and two engine modules | Preferences asks for one current review. The window supplies the model. The engine checks the observed target on admission. No new public command, database field or dispatch lane is required. |
+| Report a rejected notification edit | Seven presentation files across Notifications, Preferences and the window | The notification host owns restrictions and one dismissible outcome. Settings consumes a matching token even with another edit pending. The frame shows a fallback only off the page and behind storage and other notices. Dismissal cannot enable alerts. |
+
+File counts exclude probes and tests. A change crossing several modules is
+justified when each has a distinct reason to participate. For example,
+the input widget owns composition, the tab owns the unfinished interaction
+and the client owns receipt identity. Moving all three to a general window
+reducer would couple widget focus and journal recovery. The failure in
+queue editing was allowing rendering to decide when to settle. Event,
+input and receipt handling now own that transition.
+
+**Follow a restore.** Settings and the sidebar issue the same restore.
+The engine publishes a Session change even if no transcript is open.
+Previously a second Settings cache could still report zero users when the
+sidebar showed one. The removal form now holds only the reviewed identities
+for that provider. Changes to membership invalidate an unsent review.
+A command already waiting behind a first send cannot be withdrawn by closing
+the form. The engine checks the binding and refuses a newly listed main
+Session under the admission lock. A Session leaving the list does not
+expand the review. The existing warning about archived conversations
+and the profile revision check still apply. Onboarding also counts visible
+side chats. Starting one requires an unarchived main Session on the same
+provider, so it cannot introduce a provider that had no listed parent.
+The setup storage restriction is recomputed on entry to Settings.
+
+### Follow a deletion through restart
+
+1. The engine commits the Session removal and, for a paired native writer,
+   its launch epoch together. The local index keeps unacknowledged removals
+   across subscription gaps. Only a successful local draft discard releases
+   the in-memory obligation. Panel recovery probes the missing owners of
+   saved panels instead of guessing from a partial archive.
+2. The next host takes the profile lock and reads retained attachment IDs
+   before opening the engine. Before admitting external commands it pairs
+   the composer with history on the opening worker. Only removals from the
+   preceding matching epoch whose Session is absent from **all** history
+   qualify. An unavailable history or a busy journal cannot advance the pair.
+3. Local draft deletion and epoch rotation share one composer transaction.
+   A crash before commit can retry. A crash after commit cannot apply the
+   same intent to a later edit. The next successful pairing forgets expired
+   history records. A version-one writer editing without a pairing vetoes
+   cleanup only for that target. The additive column and triggers keep the
+   earlier named-column SQL usable. Unrelated drafts and other scopes survive.
+4. The engine records removal of an owned attachment in the same transaction
+   as its final reference. It retries in batches of 64, rotating blocked
+   entries. Unix syncs the held directory before retiring unlinks. Windows
+   marks a checked handle for deletion. Publication uses a complete staged
+   copy and an exclusive move. The retry path never discovers new work by
+   scanning arbitrary files. A private UUID name and recorded size identify
+   the copy. An outside replacement of identical name and size is indistinguishable.
+
+### Cost and verification boundaries
+
+- After two immediate stream retries, the window owns one timer or one
+  connection attempt. Backoff grows from two to 30 seconds. Quit cancels
+  the wait. A replacement snapshot reconciles local state without
+  resubmitting provider commands.
+- A full Settings sync used to count every Session for every provider.
+  Opening a removal review now scans the current snapshot and retains only
+  matching IDs until the form closes. Ordinary status and text events do
+  not reconstruct the set. The engine checks current membership at removal.
+- With Settings covering the conversation, 64 text fragments triggered 64
+  root renders before the change and one afterwards. The foreground journey
+  checked all 16,406 bytes on return. It measures that window state only.
+  Inactive tabs, occluded windows and platform compositors need separate
+  measurement.
+- A tab replaces its 110 ms save timer and flushes before delivery and exit.
+  The SQLite writer has zero busy timeout. In the local diagnostic build,
+  with 32 unresolved corrections, paired single-key writes took 0.53 ms
+  p95 at 1 KiB and 10.23 ms at 64 KiB (21 samples each). The large attempts
+  column was about 4.29 MB. Moving writes to a worker would also require
+  sequencing close, barriers, failure and admission. Keep those guarantees
+  until slow-storage measurements justify changing the journal.
+- Keep one command-level test for identity, refusal and retry, then use
+  an assembled journey for actual focus, routing, persistence and provider
+  dispatch counts. A second snapshot of the same dialog adds little. The
+  delayed receipt and missed event cases have distinct failure modes.
+  The driver records the observed state, checks the actual interrupted Turn
+  and reaps the failed child before cleanup. Unit execution can be much
+  shorter than linking. Reuse a binary only for identical relevant inputs.
+
+The narrow changes preserve package direction, public commands and old
+profiles. A single store would remove the pairing protocol at the cost of
+migrating editable notes and uncertain attempts into engine history. Doing
+nothing leaves private residue on interruption. Giving every surface
+its own subscription would multiply gap recovery and make delivery
+ordering harder to verify. Prefer a separate owner when a change introduces
+a genuinely independent lifetime, as with status requests and notification
+edits. The window still classifies membership changes. Move that responsibility
+to the model if another consumer needs the same invalidation rule.
+
+A task marked Unknown without a terminal event can keep a stop ID until
+the attachment closes. Dropping it on timeout could let a late completion
+resume stopped work. This is a retention risk on a long-lived attachment.
+A durable stop marker would need a late-event test for both stopped and
+unstopped tasks before replacing that guard.
+
+### Integrated evidence
+
+At `e8b436a5`, the Mac diagnostic build took 24.82 s with warm dependencies.
+The 11 assembled journeys took 51.01 s for 382 steps. Every observed
+ordinary frame had zero web starts, hosts and children. Building the
+provider registry tests took 11.63 s. The four selected cases ran in
+0.33 s. Building the native library tests took 17.93 s. The 11 selected
+cases ran in 0.01 s. These measure development costs on one machine.
+Production performance requires separate measurements.
+
+See `audit-integrated/`, `audit-removed/`, `audit-preferences/`,
+`audit-unpaired-green/` and `audit-directory/` in the local
+`artifacts/gen-410/night-20261230/` evidence. The saved driver is
+`candidates/e8b436a5` there. The [workflow record](native-rust-workflows.md)
+identifies earlier host-specific evidence. The combined build still needs
+platform checks, visual comparison and owner acceptance.
+
 ## Independent review of the split at `b0b5e0e3`
 
 Both reviews retained the package names and the client boundary. The
