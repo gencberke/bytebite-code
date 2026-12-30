@@ -160,13 +160,7 @@ impl Preferences {
         let key = form.key;
         let revision = form.revision;
         let selected = if self.onboarding {
-            field.decode(
-                self.settings
-                    .settings
-                    .iter()
-                    .find(|s| s.key == key)
-                    .map(|s| &s.value),
-            )
+            field.decode(Some(self.editing_value(key)))
         } else {
             form.draft.unwrap_or(form.committed)
         };

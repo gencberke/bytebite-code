@@ -1057,10 +1057,18 @@ function onboarding(blockFinish = false) {
       click(420, 796),
       wait({ setup_step: 'Basics', setup_focused: true }),
       capture,
-      click(442, 421),
-      wait({ setup_step: 'Basics', setup_dark: true }),
       click(434, 516),
       wait({ setup_step: 'Basics', cursor_editor: true }),
+      // Reverse two pending choices. The later dark mode event proves
+      // delivery has advanced beyond the editor writes before reopening.
+      { op: 'hold_ordinary' },
+      click(268, 516),
+      click(434, 516),
+      click(366, 421),
+      click(319, 421),
+      click(442, 421),
+      { op: 'release_dispatch' },
+      wait({ setup_step: 'Basics', setup_dark: true, cursor_editor: true }),
       capture,
       ...(blockFinish
         ? [

@@ -76,24 +76,25 @@ impl Preferences {
     }
 
     pub(super) fn basics(&self, cx: &Context<Self>) -> Div {
+        // A quick reversal must compare with the latest choice, even
+        // before the previous write has reached the settings snapshot.
+        let selected =
+            AppearancePreferences::from_setting(self.editing_value(APPEARANCE_SETTING_KEY));
         let choices = [
             (ColorTheme::Neutral, "Neutral"),
             (ColorTheme::Warm, "Warm"),
             (ColorTheme::Cool, "Cool"),
         ];
         self.card()
-            .child(self.choices(
-                "Theme",
-                "",
-                self.appearance.mode,
-                &MODES,
-                cx,
-                |this, mode, cx| this.appearance_change(cx, |a| a.mode = mode),
-            ))
+            .child(
+                self.choices("Theme", "", selected.mode, &MODES, cx, |this, mode, cx| {
+                    this.appearance_change(cx, |a| a.mode = mode)
+                }),
+            )
             .child(self.choices(
                 "Color theme",
                 "",
-                self.appearance.color_theme,
+                selected.color_theme,
                 &choices,
                 cx,
                 |this, theme, cx| this.appearance_change(cx, |a| a.color_theme = theme),

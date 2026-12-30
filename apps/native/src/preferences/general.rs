@@ -146,7 +146,7 @@ impl Preferences {
         let change = match command {
             Command::SaveSetting { setting, .. } => Change::Setting(
                 setting.key.clone(),
-                setting.value.is_object().then(|| setting.value.clone()),
+                (self.onboarding || setting.value.is_object()).then(|| setting.value.clone()),
             ),
             Command::ClearSetting { key, .. } => Change::Setting(key.clone(), None),
             Command::SetInactivityArchive { .. } => Change::Setting(
