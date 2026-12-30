@@ -182,6 +182,11 @@ impl Preferences {
         });
         let weak = owner.downgrade();
         let prompt = content.entity_id();
+        // The dialog normally focuses its first enabled control, which can
+        // be Close while consent is locked. Give each request a neutral
+        // reading position so an in-flight Enter cannot activate a button.
+        let initial = cx.focus_handle().tab_stop(true);
+        let reading = initial.clone();
         let id = window.open_dialog(cx, move |dialog, window, _| {
             let weak = weak.clone();
             let height = (window.viewport_size().height - px(112.)).max(px(96.));
@@ -204,12 +209,15 @@ impl Preferences {
                 .child(
                     div()
                         .id("pairing-content")
+                        .track_focus(&reading)
+                        .aria_label("Connection request")
                         .max_h(height)
                         .overflow_y_scroll()
                         .child(content.clone()),
                 )
         });
         self.incoming.dialog = Some((id, prompt));
+        initial.focus(window, cx);
         self.incoming.review.is_some()
     }
 

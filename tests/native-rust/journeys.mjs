@@ -889,12 +889,12 @@ export const journeys = {
       capture,
       press('escape'),
       wait({ dialog: false, editor: true }),
-      { op: 'check_draft', text: unsent },
+      { op: 'check_draft', text: unsent, new_session: true },
       { op: 'sample_pairing', device: 3 },
       wait({ dialog: true, pairing_sample: 3, editor: false }),
       { op: 'sample_pairing', device: null },
       wait({ dialog: false, editor: true, sessions: 0 }),
-      { op: 'check_draft', text: unsent },
+      { op: 'check_draft', text: unsent, new_session: true },
       capture
     ]
   },
