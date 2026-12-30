@@ -27,6 +27,13 @@ async function focusWindow(browser, control, root, host, binary) {
   if ((await pageWindow(browser)).focused) return
   await hostWindow(control, 'restore')
   if ((await pageWindow(browser)).focused) return
+  await yieldMeasurementFocus(root, host, binary)
+  await until(async () => (await pageWindow(browser)).focused, 'focused measurement window', 5000)
+}
+
+// AppKit may refuse foreground activation from a background terminal. Use
+// the temporary focus app only before a workload or after its last sample.
+export async function yieldMeasurementFocus(root, host, binary, startUs) {
   const bundle = join(root, 'MeasureFocus.app')
   const contents = join(bundle, 'Contents')
   await mkdir(join(contents, 'MacOS'), { recursive: true })
@@ -42,12 +49,15 @@ async function focusWindow(browser, control, root, host, binary) {
     '-fobjc-arc',
     '-framework',
     'AppKit',
+    '-framework',
+    'CoreGraphics',
     fileURLToPath(new URL('./measurement-focus.m', import.meta.url)),
     '-o',
     join(contents, 'MacOS', 'MeasureFocus')
   ])
-  execFileSync('/usr/bin/open', ['-n', '-W', bundle, '--args', String(host), binary], { timeout: 10000 })
-  await until(async () => (await pageWindow(browser)).focused, 'focused measurement window', 5000)
+  const args = [String(host), binary]
+  if (startUs !== undefined) args.push(String(startUs))
+  execFileSync('/usr/bin/open', ['-n', '-W', bundle, '--args', ...args], { timeout: 10000 })
 }
 
 export async function watchFocus(browser) {

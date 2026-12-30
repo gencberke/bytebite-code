@@ -5,6 +5,7 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { yieldMeasurementFocus } from '../native/measurement-window-phases.mjs'
 
 const run = promisify(execFile)
 const source = String.raw`
@@ -154,8 +155,8 @@ export async function compileCounters(root) {
     { timeout: 60000 }
   )
   const counter = async (pid, host) => JSON.parse((await run(binary, [String(pid), host], { timeout: 4000 })).stdout)
-  counter.visibility = async (pid, host, startUs, mode) =>
-    JSON.parse(
+  counter.visibility = async (pid, host, startUs, mode) => {
+    const reading = JSON.parse(
       (
         await run(binary, [String(pid), host, String(startUs), mode], {
           timeout: 1500,
@@ -163,6 +164,11 @@ export async function compileCounters(root) {
         })
       ).stdout
     )
+    if (mode === 'restore' && reading.unlocked && !reading.active) {
+      await yieldMeasurementFocus(root, pid, host, startUs)
+    }
+    return reading
+  }
   return counter
 }
 
