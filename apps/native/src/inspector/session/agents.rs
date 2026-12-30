@@ -6,16 +6,49 @@ use bytebite_code_contracts::{HistoryItem, HistoryWindow, SubagentOrigin};
 /// task can be the carrier of a child and must not be offered as a second job.
 #[derive(Default)]
 pub struct AgentSummary {
+    pub changes: AgentChanges,
     pub epoch: String,
     pub label: String,
     pub active: bool,
     pub items: std::collections::HashSet<String>,
 }
 
+/// Launch order covers every entry, including superseded ones with no
+/// visible link. Progress does not affect the list or background count.
+#[derive(Default, Clone, Copy)]
+pub struct AgentChanges {
+    newest: Option<u32>,
+}
+
+impl AgentChanges {
+    pub fn changed(
+        &mut self,
+        parent: &str,
+        events: &[bytebite_code_contracts::EngineEvent],
+    ) -> bool {
+        let mut changed = false;
+        for event in events {
+            if let bytebite_code_contracts::EngineUpdate::ItemChanged { session_id, item } =
+                &event.update
+                && session_id == parent
+                && item.session_id == parent
+                && item.subagent.is_some()
+            {
+                if self.newest.is_none_or(|n| item.position > n) {
+                    self.newest = Some(item.position);
+                    changed = true;
+                } else if item.completed {
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+}
+
 pub(in crate::inspector) async fn read(
     engine: LocalWorkspace,
     id: String,
-    all: bool,
     mut visit: impl FnMut(&str, &HistoryItem),
 ) -> Result<AgentSummary, String> {
     // Own pagination in the panel task. Closing it can leave at most the
@@ -53,9 +86,8 @@ pub(in crate::inspector) async fn read(
             let Some(child) = &item.subagent else {
                 continue;
             };
-            if all {
-                summary.items.insert(item.id.clone());
-            }
+            summary.changes.newest.get_or_insert(item.position);
+            summary.items.insert(item.id.clone());
             if child.origin == Some(SubagentOrigin::Delegated)
                 && let Some(session) = child.child_session_id.as_deref().filter(|s| !s.is_empty())
                 && !seen.insert(session.to_owned())
@@ -71,7 +103,7 @@ pub(in crate::inspector) async fn read(
         }
         // The engine bounds the priority list to 500 children. An older page
         // can still contain a running child that blocks a CLI handoff.
-        if !all || !items.has_older {
+        if !items.has_older {
             break;
         }
         let cursor = items.before_cursor.ok_or("Subagents unavailable")?;
@@ -83,11 +115,7 @@ pub(in crate::inspector) async fn read(
         (active, 0) => format!("{active} active"),
         _ => format!("{active} active · {done} done"),
     };
-    summary.label = if items.has_older {
-        format!("Recent: {counts}")
-    } else {
-        counts
-    };
+    summary.label = counts;
     summary.active = active > 0;
     Ok(summary)
 }

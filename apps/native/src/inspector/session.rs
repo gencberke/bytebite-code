@@ -69,7 +69,7 @@ impl Child {
 
 pub(super) async fn load(engine: LocalWorkspace, id: String) -> Result<Page, String> {
     let mut links = Vec::new();
-    let agents = agents::read(engine.clone(), id.clone(), true, |epoch, item| {
+    let agents = agents::read(engine.clone(), id.clone(), |epoch, item| {
         let Some(child) = &item.subagent else { return };
         let target = if child.origin == Some(SubagentOrigin::Delegated) {
             let Some(target) = Child::from_item(epoch, &id, item) else {
@@ -106,6 +106,7 @@ fn load_session(
         return Err("The session changed. Refresh to try again.".into());
     }
     let mut page = Page::new(summary.title);
+    page.agent_changes = agents.changes;
     page.subtitle = format!("{:?}", summary.latest_turn_status);
     let rows = &mut page.rows;
     rows.push(Row::new("Subagents", Style::Heading));

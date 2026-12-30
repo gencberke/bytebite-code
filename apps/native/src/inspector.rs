@@ -10,6 +10,7 @@ mod html;
 pub use html::{HtmlFile, HtmlFrame};
 mod render;
 mod session;
+pub use session::agents::AgentChanges;
 mod tabs;
 mod wrapping;
 pub use tabs::saved::{PanelStore, SETTING as PANEL_SETTING, SavedPanel};
@@ -160,6 +161,7 @@ impl Row {
 struct Page {
     task_header: Option<session::Header>,
     child_history: Option<session::ChildHistory>,
+    agent_changes: AgentChanges,
     title: String,
     subtitle: String,
     rows: Vec<Row>,
@@ -596,28 +598,14 @@ impl Inspector {
         if !self.visible || self.side_selected() {
             return;
         }
+        if matches!(self.screen.location, Location::Root(Tab::New)) {
+            self.update_overview_agents(events, cx);
+            return;
+        }
         if matches!(self.screen.location, Location::Root(Tab::Session)) {
-            // A progress fragment cannot change an existing link or its state.
             if let Some(parent) = &self.session
-                && events.iter().any(|event| {
-                    let ItemChanged { session_id, item } = &event.update else {
-                        return false;
-                    };
-                    session_id == &parent.id
-                        && item.subagent.is_some()
-                        && (item.completed
-                            || !self.screen.page.rows.iter().any(|row| match &row.action {
-                                Some(Action::Open(Location::Detail(session::Detail::Child(
-                                    child,
-                                    _,
-                                )))) => child.item == item.id,
-                                Some(Action::Open(Location::Detail(session::Detail::Agent {
-                                    item: agent,
-                                    ..
-                                }))) => agent == &item.id,
-                                _ => false,
-                            }))
-                })
+                && self.error.is_none()
+                && self.screen.page.agent_changes.changed(&parent.id, events)
             {
                 self.refresh_visible(window, cx);
             }

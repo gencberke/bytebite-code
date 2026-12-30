@@ -4,6 +4,9 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Overview {
     pub agents: String,
+    changes: AgentChanges,
+    reading: Option<Task<()>>,
+    pending: bool,
     pub additions: u64,
     pub deletions: u64,
 }
@@ -13,7 +16,7 @@ impl Inspector {
         engine: LocalWorkspace,
         session: String,
     ) -> Result<AgentSummary, String> {
-        agents::read(engine, session, true, |_, _| {}).await
+        agents::read(engine, session, |_, _| {}).await
     }
 
     pub async fn workspace_summary(
@@ -56,6 +59,52 @@ impl Inspector {
         }
     }
 
+    pub(in crate::inspector) fn update_overview_agents(
+        &mut self,
+        events: &[bytebite_code_contracts::EngineEvent],
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(parent) = &self.session
+            && self.tabs.overview.changes.changed(&parent.id, events)
+        {
+            self.read_overview_agents(cx);
+        }
+    }
+
+    // Changes to the child count never require another Git or directory read.
+    fn read_overview_agents(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = &self.session else { return };
+        let overview = &mut self.tabs.overview;
+        if overview.reading.is_some() {
+            overview.pending = true;
+            return;
+        }
+        let id = session.id.clone();
+        let engine = self.engine.clone();
+        overview.reading = Some(cx.spawn(async move |this, cx| {
+            let summary = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                Inspector::agent_summary(engine, id),
+            )
+            .await;
+            let _ = this.update(cx, |this, cx| {
+                let overview = &mut this.tabs.overview;
+                overview.reading = None;
+                if std::mem::take(&mut overview.pending) {
+                    this.read_overview_agents(cx);
+                    return;
+                }
+                if let Ok(Ok(summary)) = summary {
+                    overview.agents = summary.label;
+                    overview.changes = summary.changes;
+                } else {
+                    overview.agents = "Subagents unavailable".into();
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     pub(in crate::inspector) fn read_overview(
         &mut self,
         window: &mut Window,
@@ -67,6 +116,7 @@ impl Inspector {
         let engine = self.engine.clone();
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         self.tabs.overview = Default::default();
+        self.read_overview_agents(cx);
         self.run(
             window,
             cx,
@@ -81,14 +131,9 @@ impl Inspector {
                     changes::Read::Summary,
                 );
                 let files = files::root(engine.clone(), id.clone(), Default::default());
-                let (counts, files, children) = tokio::join!(counts, files, async move {
-                    agents::read(engine, id, false, |_, _| {})
-                        .await
-                        .map(|summary| summary.label)
-                });
-                Ok((counts, files, children))
+                Ok(tokio::join!(counts, files))
             },
-            |this, (counts, files, children)| {
+            |this, (counts, files)| {
                 if let Ok(root) = files {
                     let names = files::TreeAnchor::capture(&root).files;
                     if this.tabs.deck.binding.is_some() && this.tabs.deck.binding != root.binding {
@@ -102,7 +147,6 @@ impl Inspector {
                 let changes = counts.unwrap_or_else(|_| Page::new("Changes unavailable"));
                 this.remember_page(&changes);
                 let overview = &mut this.tabs.overview;
-                overview.agents = children.unwrap_or_default();
                 if !changes.subtitle.is_empty() {
                     for row in changes.rows {
                         if let Style::Change {

@@ -80,6 +80,7 @@ pub(super) struct State {
     changes: Option<String>,
     agents: String,
     agent_items: Option<HashSet<String>>,
+    agent_changes: crate::inspector::AgentChanges,
     agents_idle: bool,
     export: export::Feedback,
     tasks: TaskRoster,
@@ -257,6 +258,7 @@ impl Desktop {
             changes,
             agents: String::new(),
             agent_items: None,
+            agent_changes: Default::default(),
             agents_idle: false,
             export: Default::default(),
             agent_read: None,
@@ -272,13 +274,10 @@ impl Desktop {
     }
 
     pub(super) fn update_detail_agents(&mut self, events: &[EngineEvent], cx: &mut Cx) {
-        let Some(state) = self.valid_details() else {
-            return;
-        };
-        if events.iter().any(|event| {
-            matches!(&event.update, EngineUpdate::ItemChanged { session_id, item }
-            if session_id == &state.session && item.kind == ItemKind::Subagent)
-        }) {
+        if self.valid_details().is_some()
+            && let Some(state) = &mut self.details
+            && state.agent_changes.changed(&state.session, events)
+        {
             self.read_detail_agents(cx);
         }
     }
@@ -307,6 +306,7 @@ impl Desktop {
                     }
                     if let Ok(agents) = agents {
                         state.agents = agents.label;
+                        state.agent_changes = agents.changes;
                         state.agents_idle = !agents.active;
                         state.agent_items = Some(agents.items);
                     } else {

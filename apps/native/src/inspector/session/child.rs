@@ -38,7 +38,7 @@ pub(super) async fn detail(
         // task against its parent's bounded list before reusing the view.
         if link.task_id != target.task && child.summary.archive.is_none() {
             let mut next = None;
-            super::agents::read(engine.clone(), parent.clone(), true, |epoch, item| {
+            super::agents::read(engine.clone(), parent.clone(), |epoch, item| {
                 if epoch == target.epoch
                     && item.position > target.position
                     && let Some(candidate) = Child::from_item(epoch, &parent, item)
