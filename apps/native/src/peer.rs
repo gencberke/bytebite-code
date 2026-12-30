@@ -51,6 +51,11 @@ pub enum PeerEvent {
     Settings,
 }
 
+#[cfg(feature = "driver")]
+pub struct ArchiveProbe(pub fn(&str, &App) -> Option<gpui::AnyElement>);
+#[cfg(feature = "driver")]
+impl gpui::Global for ArchiveProbe {}
+
 pub struct PeerView {
     remote: Remote,
     files: Option<Entity<files::Files>>,
@@ -191,6 +196,19 @@ impl PeerView {
 
     pub fn upload_at_risk(&self, cx: &App) -> bool {
         self.upload_unconfirmed || self.upload_in_progress(cx)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_archived_page(&self) -> Option<(&str, usize)> {
+        let view = &self.session.as_ref()?.control;
+        let page = self.page.as_ref()?;
+        (self.archived
+            && view.summary.archive.is_some()
+            && !self.disconnected
+            && self.selected.as_ref() == Some(&page.session_id)
+            && view.session_id == page.session_id
+            && view.epoch == page.epoch)
+            .then_some((&page.session_id, page.entries.len()))
     }
 
     pub fn can_close(&self, cx: &App) -> bool {

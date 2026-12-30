@@ -129,6 +129,14 @@ if (values['check-build']) {
   process.exit(0)
 }
 
+if (name === 'archive-host' || name === 'archive-reader') {
+  assert.equal(name, 'archive-reader', 'use --case archive-reader to run both desktops')
+  assert.ok(!values.background && !values.occluded, 'desktop pairing needs visible windows')
+  const { desktopPair } = await import('./desktop-pair.mjs')
+  await desktopPair({ driverFiles, binary, gateway: resolve(values.bin, binary('directory')) })
+  process.exit(0)
+}
+
 const program =
   journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
 const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : '/private/tmp'

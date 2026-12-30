@@ -14,6 +14,8 @@ pub(super) mod render;
 #[path = "acceptance/visible.rs"]
 pub(super) mod visible;
 
+#[path = "acceptance/desktop_pair.rs"]
+mod desktop_pair;
 #[path = "acceptance/remote.rs"]
 mod remote;
 
@@ -141,6 +143,9 @@ enum Step {
     FocusRetryContinue,
     AddRemoteProject,
     RemoteHost,
+    DesktopPair {
+        phase: desktop_pair::Phase,
+    },
     SampleHistory {
         settled: bool,
     },
@@ -205,6 +210,7 @@ enum Step {
         control: SidebarControl,
     },
     CheckNoComposer,
+    CheckNoPeerRestore,
     CheckMessageCollapsed,
     CheckDiffCollapsed,
     ClickOutput {
@@ -389,7 +395,28 @@ impl Plan {
         );
         let steps: Vec<Step> = serde_json::from_reader(File::open(path)?.take(65537))?;
         ensure!((1..=128).contains(&steps.len()), "expected 1–128 steps");
-        if steps.iter().any(|step| matches!(step, Step::RemoteHost))
+        use desktop_pair::Phase;
+        let pairing = steps
+            .iter()
+            .filter_map(|step| match step {
+                Step::DesktopPair { phase } => Some(*phase),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if !pairing.is_empty() {
+            ensure!(
+                matches!(
+                    pairing.as_slice(),
+                    [Phase::Host] | [Phase::Read, Phase::Manage, Phase::Finish]
+                ) && !steps
+                    .iter()
+                    .any(|s| matches!(s, Step::RemoteHost | Step::SamplePairing { .. }))
+                    && !root.join("control/offline-grant").try_exists()?,
+                "invalid desktop pairing plan"
+            );
+        }
+        if !pairing.is_empty()
+            || steps.iter().any(|step| matches!(step, Step::RemoteHost))
             || root.join("control/offline-grant").is_file()
         {
             ensure!(
@@ -419,6 +446,7 @@ impl Plan {
     }
 
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
+        cx.set_global(crate::peer::ArchiveProbe(action_target));
         cx.set_global(crate::preferences::ArchiveProbe {
             open: |cx| archive_target(cx, ArchiveControl::Open),
             restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
@@ -812,28 +840,42 @@ impl Plan {
                         pause(cx).await;
                     }
                 }
-                Step::CheckNoComposer | Step::CheckMessageCollapsed | Step::CheckDiffCollapsed => {
+                Step::CheckNoComposer | Step::CheckNoPeerRestore | Step::CheckMessageCollapsed | Step::CheckDiffCollapsed => {
                     let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
-                    let control = if matches!(step, Step::CheckDiffCollapsed) {
+                    let control = if matches!(step, Step::CheckNoPeerRestore) {
+                        Control::Sidebar(SidebarControl::RestorePeer)
+                    } else if matches!(step, Step::CheckDiffCollapsed) {
                         Control::Output(OutputControl::Diff)
                     } else if matches!(step, Step::CheckMessageCollapsed) {
                         Control::Output(OutputControl::Message)
                     } else {
                         Control::Archive(ArchiveControl::Composer)
                     };
+                    let action_id = cx.update(|_,cx| desktop.read_with(cx,|d,cx| {
+                        if matches!(step,Step::CheckNoPeerRestore) {
+                            control.action_id(d,cx)
+                        } else {
+                            d.peer.as_ref().map(|_| "peer-composer".to_owned())
+                        }
+                    }))??;
+                    if matches!(step,Step::CheckNoPeerRestore) {
+                        ensure!(action_id.is_some(),"missing archived Session for Restore check");
+                    }
                     cx.update(|window, cx| {
                         cx.set_global(ControlTarget {
                             control,
                             window: window.window_handle(),
                             key,
-                            action_id: None,
+                            action_id,
                             center: None,
                         })
                     })?;
                     frame(cx, deadline, true).await?;
                     let painted =
                         cx.update(|_, cx| cx.remove_global::<ControlTarget>().center.is_some())?;
-                    if matches!(step, Step::CheckDiffCollapsed) {
+                    if matches!(step, Step::CheckNoPeerRestore) {
+                        ensure!(!painted,"read-only computer painted Restore");
+                    } else if matches!(step, Step::CheckDiffCollapsed) {
                         ensure!(painted, "The collapsed diff card did not return");
                     } else if matches!(step, Step::CheckMessageCollapsed) {
                         ensure!(painted, "Show full text did not return after Show less");
@@ -1517,6 +1559,23 @@ impl Plan {
                     feed.send_replace(sample.into_iter().collect());
                     Ok(())
                 })??,
+                Step::DesktopPair { phase } => {
+                    let phase = *phase;
+                    let remote = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.remote.clone()))??;
+                    let remaining = (start + Duration::from_secs(235))
+                        .saturating_duration_since(Instant::now());
+                    let limit = if matches!(phase, desktop_pair::Phase::Host) {
+                        remaining
+                    } else {
+                        remaining.min(Duration::from_secs(30))
+                    };
+                    tokio::spawn(async move {
+                        tokio::time::timeout(limit, desktop_pair::run(phase, remote)).await
+                    })
+                    .await
+                    .context("desktop pairing driver stopped")?
+                    .context("desktop pairing driver timed out")??;
+                }
                 Step::RemoteHost => {
                     let (host, remote) = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| (d.host.clone(), d.remote.clone()))
@@ -1837,6 +1896,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .map(|item| item.text.preview.len())
         .sum();
     let viewport = w.viewport_size();
+    let peer_group = d.driver_archive_group();
+    let remote_page = d
+        .peer
+        .as_ref()
+        .and_then(|peer| peer.read(cx).driver_archived_page());
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
         "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.settings,cx.reduce_motion()),
@@ -1950,6 +2014,15 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("archive_open".into(), json!(d.preferences.read(cx).tray().is_some())),
             ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
             ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.details.session_id))))),
+            ("peer_view".into(), json!(d.peer.is_some())),
+            ("peer_archive".into(), json!(peer_group.as_ref().map(|(name,rows,manage,_)|json!({"label":name,"rows":rows,"manage":manage})))),
+            ("peer_archived_id".into(), json!(peer_group.as_ref().and_then(|(_,_,_,row)|match row.as_ref()? {
+                super::sidebar::ArchiveTarget::Peer(row) => Some(&row.session),
+                _ => None
+            }))),
+            ("peer_archive_turns".into(), json!(remote_page.map(|(_,turns)| turns))),
+            ("peer_archive_open_id".into(), json!(remote_page.map(|(id,_)| id))),
+            ("only_session".into(),json!(match d.model.snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
             ("archived_rows".into(), json!(d.preferences.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
             ("archived_id".into(), json!(d.preferences.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.details.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
@@ -2297,6 +2370,9 @@ pub(super) enum SidebarControl {
     Undo,
     Archived,
     ReadArchived,
+    ReadPeerArchive,
+    RestorePeer,
+    ThisComputer,
     Restore,
     Open,
 }
@@ -2448,6 +2524,10 @@ impl Control {
             _ => return None,
         };
         use SidebarControl::*;
+        if control == ThisComputer {
+            return (d.peer.as_ref()?.read(cx).can_close(cx) && !d.closing())
+                .then(|| "return-local".into());
+        }
         if !d.sidebar || (d.covered() && !d.visible_find(cx)) || !d.online || d.closing() {
             return None;
         }
@@ -2492,6 +2572,15 @@ impl Control {
             {
                 let (_, token) = d.sidebar_state.undo.driver_offer()?;
                 Some(format!("undo-archive-{token}"))
+            }
+            ReadPeerArchive | RestorePeer if d.popover.is_none() => {
+                let (_, _, _, row) = d.driver_archive_group()?;
+                let action = if control == RestorePeer {
+                    "restore"
+                } else {
+                    "open-archived"
+                };
+                Some(format!("{action}-{}", row?.key()))
             }
             ReadArchived | Restore if d.popover.is_none() && rows.is_empty() => {
                 let page = d.preferences.read(cx).tray().filter(|page| !page.loading)?;

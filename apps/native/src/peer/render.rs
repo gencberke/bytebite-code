@@ -39,6 +39,12 @@ impl PeerView {
                             .small()
                             .ghost()
                             .label("This computer")
+                            .map(|button| {
+                                #[cfg(feature = "driver")]
+                                let button = button
+                                    .children((cx.global::<ArchiveProbe>().0)("return-local", cx));
+                                button
+                            })
                             .disabled(!self.can_close(cx))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 if this.can_close(cx) {
@@ -540,7 +546,12 @@ impl Render for PeerView {
                 }
                 main = main.child(feed);
                 if live {
-                    main = main.child(self.composer(window, cx));
+                    let composer = self.composer(window, cx);
+                    #[cfg(feature = "driver")]
+                    let composer = composer
+                        .relative()
+                        .children((cx.global::<ArchiveProbe>().0)("peer-composer", cx));
+                    main = main.child(composer);
                 }
             } else {
                 let message = match &self.snapshot {

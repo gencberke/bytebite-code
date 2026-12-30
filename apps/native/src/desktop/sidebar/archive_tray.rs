@@ -14,7 +14,7 @@ pub(in crate::desktop) enum ArchiveTarget {
 }
 
 impl ArchiveTarget {
-    fn key(&self) -> String {
+    pub(in crate::desktop) fn key(&self) -> String {
         match self {
             Self::Local(id, _) => id.clone(),
             Self::Peer(row) => format!(
@@ -365,6 +365,31 @@ impl Desktop {
             );
         }
         tray.children(footer.as_ref().map(|f| f.render(None, p, cx)))
+    }
+
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_archive_group(
+        &self,
+    ) -> Option<(String, usize, bool, Option<ArchiveTarget>)> {
+        let [section] = self.sidebar_state.peer_archives.as_deref()? else {
+            return None;
+        };
+        let peer = section.live()?;
+        let page = &section.page;
+        if !self.remote.readable(peer) || !page.ready() || page.loading() || page.error().is_some()
+        {
+            return None;
+        }
+        let row = if let [entry] = page.rows() {
+            Some(ArchiveTarget::Peer(Archived::new(
+                peer,
+                page.epoch()?,
+                entry,
+            )))
+        } else {
+            None
+        };
+        Some((section.label.clone(), page.rows().len(), peer.manage(), row))
     }
 
     fn tray_more(&mut self, _: &mut Window, cx: &mut Cx) {

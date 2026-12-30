@@ -954,7 +954,68 @@ export function windowCommandSteps(platform) {
   ]
 }
 
+const archivePrompt = (name) => (name === 'archive-host' ? 'Review the remote project.' : 'Review my local project.')
+function archiveOn(name) {
+  return [
+    ...completedSession().map((step) => (step.op === 'text' ? { ...step, text: archivePrompt(name) } : step)),
+    click(475, 18),
+    wait({ menu: 'session' }),
+    hitArchive('archive'),
+    wait({ sessions: 0, session: false, menu: null, editor: true }),
+    ...(name === 'archive-reader'
+      ? [{ op: 'text', text: unsent }, wait({ draft_bytes: Buffer.byteLength(unsent) })]
+      : []),
+    sidebar('archived'),
+    wait({ archive_open: true, archived_rows: 1 }),
+    capture
+  ]
+}
+const archiveGroup = (manage, rows = 1) => ({
+  peer_archive: { label: 'Archive host', rows, manage },
+  archive_open: true,
+  archived_rows: 1,
+  peer_view: false
+})
+const pair = (phase) => ({ op: 'desktop_pair', phase })
+
 export const journeys = {
+  'archive-host': {
+    reply: 'Completed',
+    steps: [
+      ...archiveOn('archive-host'),
+      pair('host'),
+      wait({ online: true, sessions: 1, archived_rows: 0, archive_open: true }),
+      capture
+    ]
+  },
+  'archive-reader': {
+    reply: 'Completed',
+    steps: [
+      ...archiveOn('archive-reader'),
+      pair('read'),
+      { ...wait({ ...archiveGroup(false), visible: true }), timeout_ms: 30000 },
+      { op: 'check_no_peer_restore' },
+      capture,
+      sidebar('read_peer_archive'),
+      wait({ peer_view: true, peer_archive_turns: 1 }),
+      { op: 'check_no_composer' },
+      capture,
+      sidebar('this_computer'),
+      wait({ ...archiveGroup(false), draft_bytes: Buffer.byteLength(unsent) }),
+      pair('manage'),
+      { ...wait(archiveGroup(true)), timeout_ms: 30000 },
+      capture,
+      sidebar('restore_peer'),
+      wait({
+        ...archiveGroup(true, 0),
+        sessions: 0,
+        archive_heading_focused: true,
+        draft_bytes: Buffer.byteLength(unsent)
+      }),
+      capture,
+      pair('finish')
+    ]
+  },
   'workspace-notice': {
     reply: 'Completed',
     steps: [
@@ -3138,6 +3199,27 @@ function checkSingleTurn(name, trace, events, params, threadId) {
   return { frames, providerTurn: first.turnId }
 }
 
+export function checkComputerArchive(hostEvents, readerEvents) {
+  const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
+  const [original, archived, restored] = frames(hostEvents)
+  const [local, kept, readOnly, reading, manage, after] = frames(readerEvents)
+  assert.ok(original.session_id && local.session_id)
+  assert.notEqual(local.session_id, original.session_id)
+  for (const frame of [kept, readOnly, manage, after]) assert.equal(frame.archived_id, local.session_id)
+  for (const id of [
+    archived.archived_id,
+    readOnly.peer_archived_id,
+    reading.peer_archive_open_id,
+    manage.peer_archived_id,
+    restored.only_session
+  ]) {
+    assert.equal(id, original.session_id, 'the same host Session must survive the grant change and Restore')
+  }
+  assert.equal(after.peer_archived_id, null)
+  assert.equal(restored.archived_id, null)
+  assert.equal(after.draft_bytes, Buffer.byteLength(unsent))
+}
+
 // Provider traffic catches silent double submission, misplaced text and
 // interrupts delivered to the wrong conversation even when the UI looks right.
 export function checkDelivery(name, trace, events, beforeRetry) {
@@ -3150,6 +3232,17 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (name === 'archive-host' || name === 'archive-reader') {
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [archivePrompt(name)]
+    )
+    assert.equal(params('thread/start').length, 1)
+    assert.equal(params('thread/resume').length + params('thread/inject_items').length + params('turn/steer').length, 0)
+    assert.deepEqual(interrupts, [])
+    assert.ok(events.some((e) => e.capture && e.state.status === 'completed' && e.state.turns === 1))
+    return starts.length
+  }
   if (name === 'remote') {
     assert.deepEqual(
       starts.map((p) => p.input[0].text),

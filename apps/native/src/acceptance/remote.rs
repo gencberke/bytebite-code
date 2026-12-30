@@ -60,7 +60,7 @@ enum Request {
     Close,
 }
 
-async fn wait_status(
+pub(super) async fn wait_status(
     remote: &Remote,
     ready: impl Fn(&RemoteHostStatus) -> bool,
 ) -> Result<RemoteHostStatus> {
