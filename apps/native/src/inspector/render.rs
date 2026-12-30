@@ -398,7 +398,7 @@ impl Inspector {
             Some(Action::Open(Location::Detail(Detail::Child(target, _)))) => {
                 format!("child-row-{}-{}", target.epoch, target.item).into()
             }
-            Some(Action::Open(Location::Detail(Detail::Agent(id)))) => {
+            Some(Action::Open(Location::Detail(Detail::Agent { item: id, .. }))) => {
                 format!("agent-row-{id}").into()
             }
             _ => ("inspector-row", index).into(),

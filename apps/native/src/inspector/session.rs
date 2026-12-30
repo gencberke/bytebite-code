@@ -25,7 +25,7 @@ pub(super) struct ChildHistory {
 #[derive(Clone)]
 pub(super) enum Detail {
     Child(Child, HistoryWindow),
-    Agent(String),
+    Agent { epoch: String, item: String },
     Task(String),
     Tool { turn: String, item: String },
 }
@@ -72,7 +72,10 @@ pub(super) fn load(engine: &LocalWorkspace, id: &str) -> Result<Page, String> {
                 HistoryWindow::Latest,
             )
         } else {
-            Detail::Agent(item.id.clone())
+            Detail::Agent {
+                epoch: agents.epoch.clone(),
+                item: item.id.clone(),
+            }
         };
         rows.push(detail_link(
             child.title.clone(),
@@ -240,7 +243,7 @@ pub(super) fn detail(engine: &LocalWorkspace, id: &str, target: Detail) -> Resul
     match target {
         Detail::Task(task) => return tasks::load(engine, id, &task),
         Detail::Child(target, window) => return child::detail(engine, id, target, window),
-        Detail::Agent(item) => {
+        Detail::Agent { epoch, item } => {
             let agents = engine
                 .read_session_subagents(
                     id,
@@ -249,38 +252,30 @@ pub(super) fn detail(engine: &LocalWorkspace, id: &str, target: Detail) -> Resul
                     },
                 )
                 .map_err(|e| e.message)?;
+            if agents.epoch != epoch || agents.session_id != id {
+                return Err("Subagent unavailable.".into());
+            }
             let child = agents
                 .entries
                 .into_iter()
-                .find(|row| row.id == item)
+                .find(|row| row.id == item && row.session_id == id)
                 .and_then(|row| row.subagent)
+                .filter(|child| child.origin != Some(SubagentOrigin::Delegated))
                 .ok_or("Subagent unavailable.")?;
-            page.title = child.title;
-            page.subtitle = format!("{:?}", child.state);
-            for (heading, value) in [
-                ("Task", child.brief),
-                ("Progress", child.progress),
-                ("Result", child.result.or(child.last_message)),
-                ("Error", child.failure),
-            ] {
-                if let Some(text) = value {
-                    page.rows.push(Row::new(heading, Style::Heading));
-                    lines(&mut page, &text);
-                }
-            }
             let activity = engine
                 .read_subagent_activity(id, &item, HistoryWindow::Latest)
                 .map_err(|e| e.message)?;
-            if !activity.entries.is_empty() {
-                page.rows.push(Row::new("Recent activity", Style::Heading));
-                for entry in activity.entries {
-                    let text = entry.work.as_ref().map(|w| &w.title).unwrap_or(&entry.text);
-                    lines(&mut page, &text.preview);
-                    if !text.complete {
-                        page.message("Preview only.")
-                    }
-                }
+            if activity.session_id != id
+                || activity.epoch != agents.epoch
+                || activity.parent_id.as_ref() != Some(&item)
+                || activity
+                    .entries
+                    .iter()
+                    .any(|row| row.session_id != id || row.child_item_id.as_ref() != Some(&item))
+            {
+                return Err("Subagent unavailable.".into());
             }
+            return Ok(child::provider_page(&child, &activity.entries));
         }
         Detail::Tool { turn, item } => {
             let page_items = engine

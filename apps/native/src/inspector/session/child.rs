@@ -1,9 +1,8 @@
-//! One selected delegated child. Its report lives in the parent, its
-//! conversation and work belong to the child's own Session.
+//! The parent owns the report. Only delegated children have a separate Session.
 use super::{Child, ChildHistory, History, LocalWorkspace, Page, Row, Style, lines};
 use bytebite_code_contracts::{
-    HistoryItem, HistoryItemCollection, HistoryReadErrorCode, HistoryWindow, ItemKind,
-    SubagentOrigin,
+    HistoryItem, HistoryItemCollection, HistoryReadErrorCode, HistoryWindow, ItemKind, Subagent,
+    SubagentOrigin, SubagentState,
 };
 
 const CHANGED: &str = "The subagent changed. Go back and select it again.";
@@ -39,21 +38,6 @@ pub(super) fn detail(
                 && child.child_session_id.as_ref() == Some(&target.session)
         })
         .ok_or(CHANGED)?;
-    let mut page = Page {
-        title: report.title,
-        subtitle: format!("{:?}", report.state),
-        code: true,
-        ..Default::default()
-    };
-    let settings = [report.provider, report.model, report.effort, report.role]
-        .into_iter()
-        .flatten()
-        .filter(|v| !v.trim().is_empty())
-        .collect::<Vec<_>>()
-        .join(" · ");
-    if !settings.is_empty() {
-        page.message(settings);
-    }
     // A later delegation to this child can change its latest task ID.
     // The selected parent entry above owns the historical task identity.
     let available = match engine.read_session_activity(&target.session) {
@@ -93,25 +77,9 @@ pub(super) fn detail(
     let conversation = turns
         .as_ref()
         .is_some_and(|h| h.has_older || h.has_newer || h.entries.len() > 1);
-    let show_prompt = conversation || report.brief.is_none();
-    let show_reply = conversation || (report.result.is_none() && report.last_message.is_none());
-    for (heading, text) in [
-        ("Task", report.brief.filter(|_| !conversation)),
-        ("Progress", report.progress),
-        (
-            "Result",
-            report
-                .result
-                .or(report.last_message)
-                .filter(|_| !conversation),
-        ),
-        ("Error", report.failure),
-    ] {
-        if let Some(text) = text {
-            page.rows.push(Row::new(heading, Style::Heading));
-            lines(&mut page, &text);
-        }
-    }
+    let mut page = report_page(&report, conversation);
+    let show_prompt = conversation || present(&report.brief).is_none();
+    let show_reply = conversation || result(&report).is_none();
     let Some(turns) = turns else {
         page.message("The child session is unavailable.");
         return Ok(page);
@@ -122,7 +90,14 @@ pub(super) fn detail(
     });
     for turn in turns.entries {
         if show_prompt && let Some(message) = &turn.user_message {
-            message_body(&mut page, engine, &target, &turn.id, message, "User")?;
+            message_body(
+                &mut page,
+                engine,
+                &target,
+                &turn.id,
+                message,
+                ItemKind::UserMessage,
+            )?;
         }
         let items = engine
             .read_turn_items(
@@ -157,21 +132,25 @@ pub(super) fn detail(
             {
                 continue;
             }
-            if let Some(agent) = item.subagent {
-                page.rows.push(Row::new(agent.title, Style::Agent));
+            if let Some(agent) = &item.subagent {
+                page.rows.push(Row::new(&agent.title, Style::Agent));
                 continue;
             }
-            let text = item.work.as_ref().map_or(&item.text, |w| &w.title);
-            lines(&mut page, &text.preview);
-            if !text.complete {
-                page.message("Preview only.");
-            }
+            activity_item(&mut page, &item);
         }
         if show_reply && let Some(message) = &turn.final_assistant_message {
-            message_body(&mut page, engine, &target, &turn.id, message, "Assistant")?;
+            message_body(
+                &mut page,
+                engine,
+                &target,
+                &turn.id,
+                message,
+                ItemKind::AssistantMessage,
+            )?;
         }
     }
-    if page.rows.is_empty() {
+    // Settings alone are not output.
+    if page.rows.len() == 1 {
         page.message("No output available.");
     }
     Ok(page)
@@ -183,11 +162,16 @@ fn message_body(
     target: &Child,
     turn: &str,
     message: &HistoryItem,
-    heading: &str,
+    expected: ItemKind,
 ) -> Result<(), String> {
-    if message.session_id != target.session || message.turn_id != turn {
+    if message.session_id != target.session
+        || message.turn_id != turn
+        || message.kind != expected
+        || message.child_item_id.is_some()
+    {
         return Err(CHANGED.into());
     }
+    let heading = speaker(message, Some(&target.parent)).ok_or(CHANGED)?;
     page.rows.push(Row::new(heading, Style::Heading));
     let text = &message.text;
     if !text.complete
@@ -205,4 +189,191 @@ fn message_body(
         }
     }
     Ok(())
+}
+
+fn present(value: &Option<String>) -> Option<&str> {
+    value.as_deref().filter(|s| !s.trim().is_empty())
+}
+
+fn result(report: &Subagent) -> Option<&str> {
+    match report.state {
+        SubagentState::Running => None,
+        SubagentState::Completed => {
+            present(&report.result).or_else(|| present(&report.last_message))
+        }
+        _ => present(&report.result),
+    }
+}
+
+fn report_page(report: &Subagent, conversation: bool) -> Page {
+    let mut page = Page {
+        title: report.title.clone(),
+        subtitle: format!("{:?}", report.state),
+        code: true,
+        ..Default::default()
+    };
+    let model = present(&report.model);
+    let effort = present(&report.effort);
+    let role = present(&report.role).filter(|_| report.origin != Some(SubagentOrigin::Delegated));
+    page.message(
+        [
+            present(&report.provider),
+            model,
+            effort,
+            role,
+            (model.is_none() && effort.is_none()).then_some("Not reported"),
+        ]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(" · "),
+    );
+    for (heading, text) in [
+        ("Brief", present(&report.brief).filter(|_| !conversation)),
+        (
+            "Progress",
+            present(&report.last_message)
+                .filter(|_| !conversation && report.state == SubagentState::Running),
+        ),
+        ("Result", result(report).filter(|_| !conversation)),
+        ("Failure", present(&report.failure)),
+    ] {
+        if let Some(text) = text {
+            page.rows.push(Row::new(heading, Style::Heading));
+            lines(&mut page, text);
+        }
+    }
+    page
+}
+
+fn speaker(message: &HistoryItem, parent: Option<&str>) -> Option<&'static str> {
+    match message.kind {
+        ItemKind::AssistantMessage => Some("Assistant"),
+        ItemKind::UserMessage => Some(match message.sender_session_id.as_deref() {
+            None => "User",
+            Some(sender) if Some(sender) == parent => "From parent session",
+            Some(_) => "From another session",
+        }),
+        _ => None,
+    }
+}
+
+pub(super) fn provider_page(report: &Subagent, items: &[HistoryItem]) -> Page {
+    let mut page = report_page(report, false);
+    let mut visible = items
+        .iter()
+        .filter(|item| item.kind != ItemKind::Reasoning)
+        .peekable();
+    if visible.peek().is_some() {
+        page.rows.push(Row::new("Activity", Style::Heading));
+        for item in visible {
+            activity_item(&mut page, item);
+        }
+    } else if page.rows.len() == 1 {
+        page.message("No output available.");
+    }
+    page
+}
+
+fn activity_item(page: &mut Page, item: &HistoryItem) {
+    if let Some(heading) = speaker(item, None) {
+        page.rows.push(Row::new(heading, Style::Heading));
+    }
+    let text = item.work.as_ref().map_or(&item.text, |w| &w.title);
+    lines(page, &text.preview);
+    if !text.complete {
+        page.message("Preview only.");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn report() -> Subagent {
+        serde_json::from_value(json!({
+            "title": "Review", "state": "running", "startedAtMs": 0,
+            "role": "Reviewer", "progress": "private tool marker",
+            "lastMessage": "Public update"
+        }))
+        .unwrap()
+    }
+
+    fn message(kind: ItemKind, text: &str) -> HistoryItem {
+        serde_json::from_value(json!({
+            "id": text, "sessionId": "s", "turnId": "t", "position": 1,
+            "kind": kind, "completed": true, "createdAtMs": 1,
+            "text": {"preview": text, "complete": true, "byteLength": text.len().to_string(),
+                     "textRef": {"id": "field", "revision": "1"}}
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn provider_activity_excludes_reasoning_from_display_and_copy_rows() {
+        let page = provider_page(
+            &report(),
+            &[
+                message(ItemKind::Reasoning, "hidden sentinel"),
+                message(ItemKind::AssistantMessage, "Visible reply"),
+            ],
+        );
+        assert!(page.rows.iter().any(|r| r.text == "Visible reply"));
+        assert!(page.rows.iter().any(|r| r.text.contains("Reviewer")));
+        assert!(
+            !page
+                .rows
+                .iter()
+                .any(|r| r.text.contains("hidden sentinel")
+                    || r.text.contains("private tool marker"))
+        );
+    }
+
+    #[test]
+    fn delegated_update_becomes_a_result_only_on_success() {
+        let mut child = report();
+        child.origin = Some(SubagentOrigin::Delegated);
+        let page = report_page(&child, false);
+        assert!(
+            page.rows
+                .windows(2)
+                .any(|pair| pair[0].text == "Progress" && pair[1].text == "Public update")
+        );
+        assert!(
+            !page
+                .rows
+                .iter()
+                .any(|r| r.text == "Result" || r.text.contains("Reviewer"))
+        );
+        child.state = SubagentState::Failed;
+        assert!(
+            !report_page(&child, false)
+                .rows
+                .iter()
+                .any(|r| r.text == "Result")
+        );
+        child.state = SubagentState::Completed;
+        assert!(
+            report_page(&child, false)
+                .rows
+                .windows(2)
+                .any(|pair| pair[0].text == "Result" && pair[1].text == "Public update")
+        );
+    }
+
+    #[test]
+    fn sent_prompts_are_not_attributed_to_the_user() {
+        let mut prompt = message(ItemKind::UserMessage, "Follow up");
+        assert_eq!(speaker(&prompt, Some("parent")), Some("User"));
+        prompt.sender_session_id = Some("parent".into());
+        assert_eq!(
+            speaker(&prompt, Some("parent")),
+            Some("From parent session")
+        );
+        assert_eq!(
+            speaker(&prompt, Some("other")),
+            Some("From another session")
+        );
+    }
 }

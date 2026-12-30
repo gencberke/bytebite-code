@@ -328,7 +328,7 @@ impl Inspector {
                     "parent":target.parent, "session":target.session,
                     "task":target.task, "item":target.item,
                     "report":page.rows.windows(2).any(|rows|
-                        rows[0].text == "Task" && rows[1].text == "Hold archive child B")
+                        rows[0].text == "Brief" && rows[1].text == "Hold archive child B")
                         && !page.rows.iter().any(|row| row.text.contains("Hold archive child A"))
                 }))
             }
