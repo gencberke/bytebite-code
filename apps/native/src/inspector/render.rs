@@ -424,7 +424,8 @@ impl Inspector {
             && matches!(self.screen.location, Location::File { .. })
             && matches!(row.action, Some(Action::Copy));
         let enabled = !selectable
-            && row.action.is_some()
+            && self.screen.row_action(row).is_some()
+            && !(self.loading && matches!(self.screen.location, Location::Root(Tab::Files)))
             && (!comment || self.can_review_diff())
             && !(matches!(row.action, Some(Action::Open(Location::Diff(_))))
                 && (self.loading || self.error.is_some()));

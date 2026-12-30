@@ -16,19 +16,62 @@ pub(in crate::inspector) struct Search {
     revision: u64,
     task: Option<Task<()>>,
     files: Option<Arc<Files>>,
-    paths: Vec<String>,
-    failed: bool,
-    selected: Option<usize>,
+    results: Results,
     scroll: ScrollHandle,
+}
+
+#[derive(Default)]
+struct Results {
+    paths: Vec<String>,
+    selected: Option<String>,
+    failed: bool,
+}
+
+impl Results {
+    fn selected_index(&self) -> Option<usize> {
+        let selected = self.selected.as_ref()?;
+        self.paths.iter().position(|path| path == selected)
+    }
+
+    // Enter defaults to the first result only when the user has not
+    // selected a path. A deleted selection must not open its replacement.
+    fn enter_index(&self) -> Option<usize> {
+        if self.selected.is_some() {
+            self.selected_index()
+        } else {
+            (!self.paths.is_empty()).then_some(0)
+        }
+    }
+
+    // Return false to coalesce an obsolete success or failure into one
+    // read for the latest query. Never publish under a different filter.
+    fn finish(&mut self, query: &str, current: &str, paths: Option<Vec<String>>) -> bool {
+        if query != current.trim().replace('\\', "/") {
+            return false;
+        }
+        if let Some(paths) = paths {
+            self.paths = paths;
+        } else {
+            *self = Self {
+                failed: true,
+                ..Default::default()
+            };
+        }
+        true
+    }
 }
 
 impl Inspector {
     #[cfg(feature = "driver")]
     pub(in crate::inspector) fn driver_file_match(&self) -> Option<&str> {
         let search = self.file_search.as_ref()?;
+        if search.task.is_some() {
+            return None;
+        }
         search
+            .results
             .paths
-            .get(search.selected.unwrap_or(0))
+            .get(search.results.enter_index()?)
             .map(String::as_str)
     }
 
@@ -49,14 +92,23 @@ impl Inspector {
                 }
                 match event {
                     InputEvent::Change => {
-                        this.screen.file_query = input.read(cx).value().to_string();
-                        this.find_files(false, w, cx);
+                        // Enter may also emit Change without editing the filter.
+                        // Keep a removed selection blocked until the user chooses again.
+                        let query = input.read(cx).value();
+                        if this.screen.file_query != query.as_str() {
+                            this.screen.file_query = query.to_string();
+                            this.find_files(false, w, cx);
+                        }
                     }
                     InputEvent::PressEnter { shift: false, .. }
                         if !input.read(cx).is_composing() =>
                     {
-                        if let Some(search) = &this.file_search {
-                            this.open_match(search.selected.unwrap_or(0), w, cx);
+                        if let Some(index) = this
+                            .file_search
+                            .as_ref()
+                            .and_then(|s| s.results.enter_index())
+                        {
+                            this.open_match(index, w, cx);
                         }
                     }
                     _ => {}
@@ -68,9 +120,7 @@ impl Inspector {
                 revision: 0,
                 task: None,
                 files: None,
-                paths: vec![],
-                failed: false,
-                selected: None,
+                results: Results::default(),
                 scroll: ScrollHandle::new(),
             });
         }
@@ -82,17 +132,18 @@ impl Inspector {
             return;
         };
         let query = self.screen.file_query.trim().replace('\\', "/");
-        search.paths.clear();
-        search.selected = None;
-        search.scroll = ScrollHandle::new();
+        if !refresh || query.is_empty() {
+            search.results = Results::default();
+            search.scroll = ScrollHandle::new();
+        }
         cx.notify();
         if refresh || query.is_empty() {
             search.task = None;
             search.files = None;
-            search.failed = false;
+            search.results.failed = false;
             search.revision += 1;
         }
-        if query.is_empty() || search.failed || search.task.is_some() {
+        if query.is_empty() || search.results.failed || search.task.is_some() {
             return;
         }
         // Coalesce typing during the directory read or a running filter. Only
@@ -138,14 +189,12 @@ impl Inspector {
                 }
                 search.task = None;
                 search.files = files;
-                if let Some(paths) = paths {
-                    if query != view.screen.file_query.trim().replace('\\', "/") {
-                        view.find_files(false, w, cx);
-                        return;
-                    }
-                    search.paths = paths;
-                } else {
-                    search.failed = true;
+                if !search
+                    .results
+                    .finish(&query, &view.screen.file_query, paths)
+                {
+                    view.find_files(false, w, cx);
+                    return;
                 }
                 cx.notify();
             });
@@ -174,8 +223,9 @@ impl Inspector {
         let Some(search) = &self.file_search else {
             return;
         };
-        if search.input.read(cx).value().as_str() == self.screen.file_query
-            && let Some(path) = search.paths.get(index)
+        if search.task.is_none()
+            && search.input.read(cx).value().as_str() == self.screen.file_query
+            && let Some(path) = search.results.paths.get(index)
         {
             self.open_file(path.clone(), w, cx);
             if matches!(self.screen.location, Location::File { .. }) {
@@ -194,17 +244,16 @@ impl Inspector {
         }
         match event.keystroke.key.as_str() {
             "escape" if !self.screen.file_query.is_empty() => self.clear_file_search(w, cx),
-            key @ ("up" | "down") if !search.paths.is_empty() => {
-                search.selected = if key == "up" {
-                    search.selected.and_then(|i| i.checked_sub(1))
+            key @ ("up" | "down") if search.task.is_none() && !search.results.paths.is_empty() => {
+                let results = &mut search.results;
+                let selected = results.selected_index();
+                let next = if key == "up" {
+                    selected.and_then(|i| i.checked_sub(1))
                 } else {
-                    Some(
-                        search
-                            .selected
-                            .map_or(0, |i| (i + 1).min(search.paths.len() - 1)),
-                    )
+                    Some(selected.map_or(0, |i| (i + 1).min(results.paths.len() - 1)))
                 };
-                search.scroll.scroll_to_item(search.selected.unwrap_or(0));
+                results.selected = next.map(|i| results.paths[i].clone());
+                search.scroll.scroll_to_item(next.unwrap_or(0));
                 cx.notify();
             }
             _ => return,
@@ -246,7 +295,8 @@ impl Inspector {
             );
         }
         if self.screen.file_query.trim().is_empty() {
-            let expanded = self.screen.page.rows.iter().any(|row| row.depth > 0);
+            let expanded = self.screen.tree_interactive()
+                && self.screen.page.rows.iter().any(|row| row.depth > 0);
             header = header.child(
                 Button::new("collapse-folders")
                     .small()
@@ -255,7 +305,10 @@ impl Inspector {
                     .tooltip("Collapse all folders")
                     .disabled(!expanded)
                     .on_click(cx.listener(move |this, _, w, cx| {
-                        if generation != this.generation || !expanded {
+                        if generation != this.generation
+                            || !expanded
+                            || !this.screen.tree_interactive()
+                        {
                             return;
                         }
                         let refresh = this.tabs.refresh;
@@ -284,7 +337,7 @@ impl Inspector {
         let p = self.palette;
         let generation = self.generation;
         let mut results = div().flex_1().min_h_0().flex().flex_col().p_1();
-        let message = if search.failed {
+        let message = if search.results.failed {
             results = results.child(
                 Button::new("retry-file-search")
                     .small()
@@ -292,7 +345,7 @@ impl Inspector {
                     .label("Retry")
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if generation == this.generation
-                            && this.file_search.as_ref().is_some_and(|s| s.failed)
+                            && this.file_search.as_ref().is_some_and(|s| s.results.failed)
                         {
                             this.find_files(true, w, cx);
                         }
@@ -303,8 +356,10 @@ impl Inspector {
             Some("Finding workspace files…")
         } else if search.files.as_ref().is_some_and(|files| files.partial) {
             Some("Only part of the workspace was searched.")
-        } else if search.paths.is_empty() {
+        } else if search.results.paths.is_empty() {
             Some("No matching files.")
+        } else if search.results.selected.is_some() && search.results.selected_index().is_none() {
+            Some("The selected file is no longer listed. Choose another file.")
         } else {
             None
         };
@@ -318,7 +373,7 @@ impl Inspector {
             .min_h_0()
             .overflow_y_scroll()
             .track_scroll(&search.scroll);
-        for (i, path) in search.paths.iter().enumerate() {
+        for (i, path) in search.results.paths.iter().enumerate() {
             let expected = path.clone();
             list = list.child(
                 div()
@@ -326,21 +381,59 @@ impl Inspector {
                     .px_2()
                     .h(px(30.))
                     .line_height(px(30.))
-                    .cursor_pointer()
                     .truncate()
-                    .hover(move |el| el.bg(p.hover))
-                    .when(search.selected == Some(i), |row| row.bg(p.selected))
+                    .when(search.results.selected.as_ref() == Some(path), |row| {
+                        row.bg(p.selected)
+                    })
                     .child(path.clone())
-                    .on_click(cx.listener(move |this, _, w, cx| {
-                        if generation == this.generation
-                            && this.file_search.as_ref().and_then(|s| s.paths.get(i))
-                                == Some(&expected)
-                        {
-                            this.open_match(i, w, cx);
-                        }
-                    })),
+                    .when(search.task.is_none(), |row| {
+                        row.cursor_pointer()
+                            .hover(move |el| el.bg(p.hover))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                if generation == this.generation
+                                    && this
+                                        .file_search
+                                        .as_ref()
+                                        .and_then(|s| s.results.paths.get(i))
+                                        == Some(&expected)
+                                {
+                                    this.open_match(i, w, cx);
+                                }
+                            }))
+                    }),
             );
         }
         Some(results.child(list))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Results;
+
+    #[test]
+    fn a_late_read_cannot_publish_results_or_block_the_new_filter() {
+        let mut results = Results::default();
+        assert!(!results.finish("old", "new", None));
+        assert!(!results.failed);
+        assert!(!results.finish("old", "new", Some(vec!["old.txt".into()])));
+        assert!(results.paths.is_empty());
+        assert!(results.finish("new", "new", Some(vec!["new.txt".into()])));
+        assert_eq!(results.paths, ["new.txt"]);
+    }
+
+    #[test]
+    fn enter_follows_the_selected_path_and_never_opens_its_replacement() {
+        let mut results = Results {
+            paths: vec!["b.rs".into(), "c.rs".into()],
+            selected: Some("b.rs".into()),
+            ..Default::default()
+        };
+        assert!(results.finish("rs", "rs", Some(vec!["a.rs".into(), "b.rs".into()])));
+        assert_eq!(results.enter_index(), Some(1));
+        assert!(results.finish("rs", "rs", Some(vec!["a.rs".into(), "c.rs".into()])));
+        assert_eq!(results.enter_index(), None);
+        assert!(results.finish("rs", "rs", None));
+        assert!(results.failed && results.paths.is_empty());
     }
 }

@@ -407,6 +407,10 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'panel-workspace-keys' && (await observed(eventsFile, '"name":"rename-selection"'))) {
+    await rename(join(workspace, 'romeo.txt'), join(workspace, 'romero.txt'))
+    await writeFile(join(control, 'selection-renamed'), '', { flag: 'wx' })
+  }
   if (name === 'changes-refresh' && (await observed(eventsFile, '"name":"edit-workspace"'))) {
     // The same path now has both an index patch and a working tree patch.
     git('-C', workspace, 'add', 'review.txt')

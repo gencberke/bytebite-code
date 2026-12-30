@@ -244,6 +244,29 @@ struct Screen {
 }
 
 impl Screen {
+    fn prepare_read(&mut self) {
+        match self.location {
+            // The deck already holds expansion and focus. Keep the painted
+            // rows, but only a fresh root may bind their actions again.
+            Location::Root(Tab::Files) => self.page.binding = None,
+            Location::File { .. } | Location::Detail(session::Detail::Child(..)) => {
+                tabs::clear_body(self)
+            }
+            _ => {}
+        }
+    }
+
+    fn row_action<'a>(&self, row: &'a Row) -> Option<&'a Action> {
+        if matches!(self.location, Location::Root(Tab::Files)) && !self.tree_interactive() {
+            return None;
+        }
+        row.action.as_ref()
+    }
+
+    fn tree_interactive(&self) -> bool {
+        self.page.binding.is_some() && self.file_query.trim().is_empty()
+    }
+
     fn new(location: Location) -> Self {
         Self {
             wrap: matches!(location, Location::Root(Tab::Changes) | Location::Diff(_)),
@@ -866,14 +889,7 @@ impl Inspector {
             self.refresh_file_search(window, cx);
             self.tree_anchor()
         });
-        if matches!(
-            location,
-            Location::File { .. }
-                | Location::Root(Tab::Files)
-                | Location::Detail(session::Detail::Child(..))
-        ) {
-            tabs::clear_body(&mut self.screen);
-        }
+        self.screen.prepare_read();
         let engine = self.engine.clone();
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         self.run(
@@ -1047,7 +1063,16 @@ impl Inspector {
                             });
                         }
                     }
-                    Err(error) => view.error = Some(error),
+                    Err(error) => {
+                        if matches!(view.screen.location, Location::Root(Tab::Files))
+                            && view.screen.page.binding.is_none()
+                        {
+                            // A failed root read cannot vouch for the previous workspace.
+                            // Folder and paging failures keep their bound retry rows.
+                            tabs::clear_body(&mut view.screen);
+                        }
+                        view.error = Some(error);
+                    }
                 }
                 if std::mem::take(&mut view.tabs.refresh) {
                     view.reload(window, cx);
@@ -1070,7 +1095,7 @@ impl Inspector {
         let Some(row) = self.screen.page.rows.get(index) else {
             return;
         };
-        let Some(action) = row.action.clone() else {
+        let Some(action) = self.screen.row_action(row).cloned() else {
             return;
         };
         if matches!(self.screen.location, Location::Root(Tab::Files)) {
