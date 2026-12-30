@@ -560,6 +560,49 @@ const receiptPages = [
   '🦈 Which shape should we use?'
 ]
 
+function approvalJourney(once) {
+  const label = once ? 'Run once' : 'Decline'
+  const hit = (control) => ({ op: 'click_approval', control })
+  const pending = (approval) => wait({ sessions: 1, turns: 1, status: 'working', approval, fault: false })
+  const settled = wait({
+    sessions: 1,
+    turns: 1,
+    status: 'completed',
+    approval: null,
+    saved_approval: label,
+    fault: false
+  })
+  return {
+    approval: { label, decision: once ? 'accept' : 'decline' },
+    steps: [
+      ...completedSession().slice(0, 5),
+      pending('open'),
+      capture,
+      hit('details'),
+      capture,
+      hit('details'),
+      hit(once ? 'once' : 'deny'),
+      pending(label),
+      // Probe both the locked alternative and the selected option's painted clock.
+      hit(once ? 'deny' : 'once'),
+      hit('clock'),
+      pending(label),
+      capture,
+      { op: 'mark', name: 'reviewed-answer' },
+      settled,
+      capture
+    ],
+    reopen: [
+      wait({ online: true, session: false, sessions: 1, sidebar: true, activity: false }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      settled,
+      capture
+    ]
+  }
+}
+
 function reviewReceipt() {
   return [
     ...completedSession().slice(0, 5),
@@ -2558,6 +2601,8 @@ export const journeys = {
     ]
   },
   'question-pair': { steps: answerPair() },
+  'approval-once': approvalJourney(true),
+  'approval-deny': approvalJourney(false),
   'question-receipt': { steps: reviewReceipt() },
   'main-retry': retryMessage(true, unsent),
   'main-retry-text': retryMessage(false, unsent),
@@ -3877,6 +3922,8 @@ const singleTurnCaptures = new Map([
   ['activity-worktree', 1],
   ['archive-undo', 6],
   ['large-output', 6],
+  ['approval-once', 4],
+  ['approval-deny', 4],
   ['question-receipt', 3],
   ['question-many', 2],
   ['archive-session', 6],
@@ -4714,6 +4761,36 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       } of events) {
         assert.equal(pages.hosts + pages.children + pages.failed + pages.reading, 0)
       }
+    }
+    if (journeys[name]?.approval) {
+      const { label, decision } = journeys[name].approval
+      const [open, details, locked, saved] = single.frames
+      assert.ok(open.approval_id)
+      assert.deepEqual([open.approval, details.approval, locked.approval], ['open', 'open', label])
+      assert.equal(details.approval_id, open.approval_id)
+      assert.equal(locked.approval_id, open.approval_id)
+      assert.equal(saved.saved_approval_id, open.approval_id)
+      assert.equal(saved.saved_approval, label)
+      assert.equal(params('thread/start').length, 1)
+      const exchange = []
+      for (const { direction, message } of trace) {
+        const { method, params: p, id } = message
+        if (direction === 'in' && method === 'item/commandExecution/requestApproval') {
+          assert.equal(p.threadId, ids[0])
+          assert.equal(p.turnId, single.providerTurn)
+          exchange.push(['request', id])
+        } else if (direction === 'out' && (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) {
+          exchange.push(['answer', id, message.result])
+        } else if (direction === 'in' && method === 'serverRequest/resolved') {
+          assert.equal(p.threadId, ids[0])
+          exchange.push(['resolved', p.requestId])
+        }
+      }
+      assert.deepEqual(exchange, [
+        ['request', 7],
+        ['answer', 7, { decision }],
+        ['resolved', 7]
+      ])
     }
     if (name === 'question-pair' || name === 'question-receipt' || name === 'question-many') {
       assert.equal(params('turn/steer').length, 0, 'an answer steered the turn')

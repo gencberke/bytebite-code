@@ -74,6 +74,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (journey.approval) return 'approval-command'
   if (delegateWait) return 'delegate-wait'
   if (journey.taskDetails) return 'multiplexed-background'
   if (name === 'mac-focus-login') return 'setup'
@@ -440,7 +441,7 @@ try {
       await writeFile(join(control, marker), '', { flag: 'wx' })
     }
   }
-  if (questionPair || name === 'question-many') {
+  if (journey.approval || questionPair || name === 'question-many') {
     const journal = join(control, 'peer.jsonl')
     // A received answer, not a UI click or the peer's outgoing question, opens each gate.
     const gates = questionPair ? ['resolution', 'second-resolution'] : ['resolution']
@@ -448,7 +449,8 @@ try {
       if (!(await observed(journal, '"stage":"answer"', index + 1))) break
       if (index === 0 && !(await observed(eventsFile, '"name":"reviewed-answer"'))) break
       await writeFile(join(control, flag), '', { flag: 'wx' })
-      if (index === gates.length - 1) await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+      if (!journey.approval && index === gates.length - 1)
+        await writeFile(join(control, 'continue'), '', { flag: 'wx' })
     }
   }
   // Release only the read fault. No new engine event should be necessary.
@@ -586,6 +588,7 @@ try {
         }
         assert.equal(log.at(-1).state.session_id, expected.session_id)
         assert.equal(log.at(-1).state.turn_id, expected.turn_id)
+        if (journey.approval) assert.equal(log.at(-1).state.saved_approval_id, expected.saved_approval_id)
       }
       if (video || journey.reopen) {
         assert.deepEqual(
@@ -715,6 +718,16 @@ try {
     assert.deepEqual(saved, { ...sample, grants: [], revocations: [sample.grants[0].clientId] })
   }
   const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
+  if (journey.approval) {
+    const answers = (await lines('control/peer.jsonl')).filter((e) => e.stage === 'answer')
+    assert.deepEqual(
+      answers.map((e) => e.value),
+      [{ decision: journey.approval.decision }]
+    )
+    const result = join(workspace, 'approved.txt')
+    if (journey.approval.decision === 'accept') assert.equal(await readFile(result, 'utf8'), 'approved\n')
+    else await assert.rejects(lstat(result), { code: 'ENOENT' })
+  }
   if (name === 'workspace-notice') {
     const [folder, ...extra] = await readdir(path('store/scratch'))
     assert.ok(folder && extra.length === 0, 'expected one managed workspace')

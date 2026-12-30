@@ -8,7 +8,11 @@ use bytebite_code_contracts::{ApprovalRequest, RequestStatus, SessionControl};
 use bytebite_code_native::answers::{actionable, valid_local_answer};
 pub(super) use controls::Responses;
 use controls::Target;
-use gpui_component::input::{Input, InputState};
+use gpui_component::{
+    Disableable, Sizable,
+    button::{Button, ButtonVariants},
+    input::{Input, InputState},
+};
 
 struct Submission {
     command: Box<Command>,
@@ -63,6 +67,21 @@ impl Form {
             form.ensure_editor(0, window, cx);
         }
         form
+    }
+
+    // The pending Request owns the decision after acceptance, including on
+    // reconnect. Before its update arrives, show only this form's own attempt.
+    fn approval_choice(&self) -> Option<&str> {
+        self.target.request.selected_option.as_deref().or_else(|| {
+            match self.submitted.as_ref()?.command.as_ref() {
+                Command::AnswerRequest {
+                    request_id,
+                    option_id,
+                    ..
+                } if request_id == &self.target.request.id => Some(option_id.as_str()),
+                _ => None,
+            }
+        })
     }
 
     fn answers(&self, cx: &App) -> Option<Vec<QuestionAnswer>> {
@@ -196,7 +215,7 @@ impl Desktop {
             let card = if target.request.question.is_some() {
                 self.question_card(key, target, height, window, cx)
             } else {
-                self.response_card(key, target, cx)
+                self.response_card(key, target, window, cx)
             };
             cards = cards.child(card);
         }
@@ -224,7 +243,31 @@ impl Desktop {
         Some(cards.into_any_element())
     }
 
-    fn response_card(&self, key: TabId, target: &Arc<Target>, cx: &Cx) -> Div {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_approval(&self) -> Option<(&str, &ApprovalRequest)> {
+        let root = self.request_control(self.active)?;
+        let [request] = root.pending_requests.as_slice() else {
+            return None;
+        };
+        if !request.is_command || request.question.is_some() {
+            return None;
+        }
+        let dock = self.responses.dock(root);
+        let [target] = dock.targets.as_slice() else {
+            return None;
+        };
+        let form = self.responses.forms.get(&target.key)?;
+        (target.request == *request && form.target == *target)
+            .then_some((form.instance.as_str(), request))
+    }
+
+    fn response_card(
+        &self,
+        key: TabId,
+        target: &Arc<Target>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
         let p = self.palette;
         let request = &target.request;
         let form = &self.responses.forms[&target.key];
@@ -250,68 +293,152 @@ impl Desktop {
         if let Some(child) = &request.child_title {
             card = card.child(caption(child.clone(), p));
         }
-        for value in [
-            &request.subject,
-            &request.reason,
-            &request.scope,
-            &request.details,
-        ] {
-            if !value.trim().is_empty() {
-                card = card.child(
-                    div()
-                        .w_full()
-                        .when(request.is_command, |el| {
-                            el.font_family(
-                                theme::Fonts::from_settings(&self.model.settings)
-                                    .code
-                                    .families[0],
-                            )
-                            .bg(p.code)
-                            .rounded(px(7.))
-                            .p(px(8.))
-                            .text_size(px(p.code_size))
-                        })
-                        .child(value.clone()),
-                );
+        let code = |text: &str| {
+            div()
+                .w_full()
+                .whitespace_normal()
+                .font_family(
+                    theme::Fonts::from_settings(&self.model.settings)
+                        .code
+                        .families[0],
+                )
+                .bg(p.code)
+                .rounded(px(7.))
+                .p(px(8.))
+                .text_size(px(p.code_size))
+                .child(text.to_owned())
+        };
+        let mut body = column()
+            .id(format!("approval-body-{key}-{slot}"))
+            .max_h(px(288.))
+            .overflow_y_scroll()
+            .gap(px(8.))
+            .w_full();
+        if !request.subject.is_empty() {
+            body = body.child(if request.is_command {
+                code(&request.subject)
+            } else {
+                div().child(request.subject.clone())
+            });
+        }
+        if !request.reason.is_empty() {
+            body = body.child(div().child(format!("Reason: {}", request.reason)));
+        }
+        if !request.scope.is_empty() {
+            body = body.child(div().child(format!("Needs access to: {}", request.scope)));
+        }
+        if !request.details.is_empty() || request.options.iter().any(|o| !o.detail.is_empty()) {
+            let id = format!("approval-details-{key}-{slot}");
+            let state = window.use_keyed_state(id.clone(), cx, |_, _| false);
+            let open = *state.read(cx);
+            body = body.child(
+                action(id, "Details", p, cx, move |_, _, cx| {
+                    state.update(cx, |open, _| *open = !*open);
+                    cx.notify();
+                })
+                .aria_expanded(open)
+                .child("Details")
+                .child(fill())
+                .child(mark(
+                    if open {
+                        "chevron-down"
+                    } else {
+                        "chevron-right"
+                    },
+                    14.,
+                    p.muted,
+                )),
+            );
+            if open {
+                for option in request.options.iter().filter(|o| !o.detail.is_empty()) {
+                    body = body.child(div().child(format!("{}: {}", option.label, option.detail)));
+                }
+                if !request.details.is_empty() {
+                    body = body.child(code(&request.details));
+                }
             }
         }
-        if let Some(submission) = &form.submitted
-            && submission.unconfirmed
-        {
-            card = card.child(caption("Delivery is unconfirmed.", p));
-            return card;
+        card = card.child(body);
+        let choice = form.approval_choice();
+        let uncertain = request.uncertain || form.submitted.as_ref().is_some_and(|s| s.unconfirmed);
+        let mut options = row().w_full().flex_wrap().gap(px(8.));
+        for (index, option) in request.options.iter().enumerate() {
+            let selected = choice == Some(option.id.as_str());
+            let name = format!("approval-{key}-{slot}-{index}");
+            #[cfg(feature = "driver")]
+            let probe = acceptance::action_target(&name, cx);
+            let entry = Button::new(name)
+                .small()
+                .map(|b| if index == 0 { b.primary() } else { b.outline() })
+                .accessibility_label(option.label.clone())
+                .when(!option.detail.is_empty(), |b| {
+                    b.tooltip(option.detail.clone())
+                })
+                .disabled(busy)
+                .tab_stop(!busy)
+                .aria_selected(selected)
+                .h_auto()
+                .min_h(px(32.))
+                .max_w_full()
+                .when(selected, |b| {
+                    let icon = mark(
+                        if uncertain { "warning" } else { "clock" },
+                        16.,
+                        if uncertain { p.warning } else { p.foreground },
+                    );
+                    #[cfg(feature = "driver")]
+                    let icon =
+                        div()
+                            .relative()
+                            .size(px(16.))
+                            .child(icon)
+                            .when(!uncertain, |icon| {
+                                icon.children(acceptance::action_target(
+                                    &format!("approval-clock-{key}-{slot}-{index}"),
+                                    cx,
+                                ))
+                            });
+                    b.child(icon)
+                })
+                .child(
+                    div()
+                        .min_w_0()
+                        .whitespace_normal()
+                        .child(option.label.clone()),
+                )
+                .when(!busy, |b| {
+                    let expected = target.clone();
+                    let option_id = option.id.clone();
+                    let instance = slot.clone();
+                    b.on_click(cx.listener(move |this, _, window, cx| {
+                        cx.stop_propagation();
+                        if !this.modal_blocks_input(window, cx)
+                            && this
+                                .responses
+                                .forms
+                                .get(&expected.key)
+                                .is_some_and(|form| form.instance == instance)
+                        {
+                            this.answer(key, &expected, Some(option_id.clone()), cx);
+                        }
+                    }))
+                });
+            #[cfg(feature = "driver")]
+            let entry = entry.relative().children(probe);
+            options = options.child(entry);
         }
-        if busy {
-            return card.child(caption(
+        card = card.child(options);
+        if uncertain {
+            card = card.child(caption(
                 if request.uncertain {
                     "Delivery is unconfirmed. Check the request before continuing."
                 } else {
-                    "Waiting for confirmation…"
+                    "Delivery is unconfirmed."
                 },
                 p,
             ));
-        }
-        for (index, option) in request.options.iter().enumerate() {
-            let expected = target.clone();
-            let option_id = option.id.clone();
-            let mut entry = action(
-                format!("approval-{key}-{slot}-{index}"),
-                option.label.clone(),
-                p,
-                cx,
-                move |this, _, cx| this.answer(key, &expected, Some(option_id.clone()), cx),
-            )
-            .h_auto()
-            .min_h(px(32.))
-            .p(px(7.))
-            .gap(px(8.))
-            .border_1()
-            .border_color(p.border)
-            .child(div().child(option.label.clone()));
-            if !option.detail.is_empty() {
-                entry = entry.child(caption(option.detail.clone(), p).flex_1());
-            }
-            card = card.child(entry);
+        } else if busy && choice.is_none() {
+            card = card.child(caption("Waiting for confirmation…", p));
         }
         card
     }

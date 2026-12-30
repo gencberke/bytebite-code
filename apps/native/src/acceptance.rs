@@ -210,6 +210,9 @@ enum Step {
     AnswerQuestionBatch {
         first: usize,
     },
+    ClickApproval {
+        control: ApprovalControl,
+    },
     ClickQuestion {
         control: QuestionControl,
     },
@@ -1193,6 +1196,7 @@ impl Plan {
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
+                | Step::ClickApproval { .. }
                 | Step::ClickQuestion { .. }
                 | Step::ClickChild { .. }
                 | Step::ClickArchive { .. }
@@ -1231,6 +1235,7 @@ impl Plan {
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
+                            Step::ClickApproval { control } => Control::Approval(*control),
                             Step::ClickQuestion { control } => Control::Question(*control),
                             Step::ClickChild { control } => Control::Child(*control),
                             Step::ClickArchive { control } => Control::Archive(*control),
@@ -1266,7 +1271,7 @@ impl Plan {
                                 control,
                                 Control::Output(
                                     OutputControl::Receipt | OutputControl::MessageRetry
-                                ) | Control::TaskRow(_) | Control::Child(_)
+                                ) | Control::TaskRow(_) | Control::Child(_) | Control::Approval(_)
                                     | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
@@ -2476,6 +2481,38 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 && wait.turn_id.as_deref() == turn.map(|t| t.id.as_str())
         }));
     }
+    state["approval"] = Value::Null;
+    if let Some((_, request)) = d.driver_approval() {
+        state["approval_id"] = json!(request.id);
+        state["approval"] = json!(if bytebite_code_native::answers::actionable(request) {
+            "open"
+        } else if request.response_submitted && !request.uncertain {
+            request
+                .options
+                .iter()
+                .find(|option| Some(&option.id) == request.selected_option.as_ref())
+                .map_or("unknown", |option| option.label.as_str())
+        } else {
+            "sending"
+        });
+    }
+    if let Some((history, turn)) = history.zip(turn)
+        && let Some(rows) = history.requests.get(&turn.id)
+        && let [row] = rows.as_slice()
+        && row.turn_id == turn.id
+        && !row.is_question
+        && row.has_selected_option
+        && row.response_submitted
+        && !row.uncertain
+        && row.status == bytebite_code_contracts::RequestStatus::Resolved
+        && let Some(label) = row
+            .selected_option_label
+            .as_ref()
+            .filter(|label| label.complete)
+    {
+        state["saved_approval"] = json!(label.preview);
+        state["saved_approval_id"] = json!(row.id);
+    }
     if let Some([one, two]) = task_pair(d) {
         use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskState};
         state["task_ids"] = json!([one.id, two.id]);
@@ -2628,6 +2665,15 @@ pub(super) struct QuestionState {
     pub choices: Vec<usize>,
     pub bytes: usize,
     pub editing: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum ApprovalControl {
+    Details,
+    Once,
+    Deny,
+    Clock,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -2859,6 +2905,7 @@ fn task_pair(d: &Desktop) -> Option<[&bytebite_code_contracts::BackgroundTask; 2
 // This absolute canvas has no hitbox, layout contribution or visible content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
+    Approval(ApprovalControl),
     Question(QuestionControl),
     TaskRow(TaskControl),
     Output(OutputControl),
@@ -2892,6 +2939,41 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::Approval(action) => {
+                use bytebite_code_contracts::ApprovalOptionKind::{AllowOnce, Deny};
+                let (slot, request) = d.driver_approval()?;
+                let key = d.active;
+                if action == ApprovalControl::Details {
+                    return Some(format!("approval-details-{key}-{slot}"));
+                }
+                let mut matching =
+                    request
+                        .options
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, option)| match action {
+                            ApprovalControl::Once => {
+                                option.kind == Some(AllowOnce) && option.label == "Run once"
+                            }
+                            ApprovalControl::Deny => {
+                                option.kind == Some(Deny) && option.label == "Decline"
+                            }
+                            ApprovalControl::Clock => {
+                                request.selected_option.as_ref() == Some(&option.id)
+                            }
+                            ApprovalControl::Details => false,
+                        });
+                let (index, _) = matching.next()?;
+                if matching.next().is_some() {
+                    return None;
+                }
+                let prefix = if action == ApprovalControl::Clock {
+                    "approval-clock"
+                } else {
+                    "approval"
+                };
+                return Some(format!("{prefix}-{key}-{slot}-{index}"));
+            }
             Self::TaskRow(TaskControl::End) => {
                 let history = d.tabs.get(&d.active)?.history.as_ref()?;
                 let job = history
@@ -3148,6 +3230,9 @@ impl Control {
             return false;
         };
         match self {
+            Self::Approval(_) => {
+                !d.covered() && d.popover.is_none() && self.action_id(d, cx).is_some()
+            }
             Self::Sidebar(_) | Self::TaskRow(_) | Self::Child(_) => self.action_id(d, cx).is_some(),
             Self::Fork => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
