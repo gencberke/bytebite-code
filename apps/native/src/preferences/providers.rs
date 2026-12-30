@@ -34,6 +34,19 @@ pub(super) enum ProfileForm {
 }
 
 impl ProfileForm {
+    pub(super) fn saving(&self) -> bool {
+        matches!(
+            self,
+            Self::Configure {
+                saving: Some(_),
+                ..
+            } | Self::Remove {
+                saving: Some(_),
+                ..
+            }
+        )
+    }
+
     fn can_remove(
         &self,
         target: &str,
@@ -304,10 +317,14 @@ impl Preferences {
 
     fn profile_page(&self, form: &ProfileForm, cx: &Context<Self>) -> Div {
         let cancel = button("cancel-profile", "Cancel", cx, |this, _, cx| {
+            if !this.can_close() {
+                return;
+            }
             this.profile_form = None;
             this.notice = None;
             cx.notify();
         })
+        .disabled(form.saving())
         .ghost();
         match form {
             ProfileForm::ClaudeSignIn {
@@ -474,6 +491,11 @@ impl Preferences {
             } => {
                 let count = self.provider_sessions.get(instance).copied().unwrap_or(0);
                 let detail = removal_detail(profile.is_some(), count);
+                let label = if saving.is_some() {
+                    "Removing…"
+                } else {
+                    "Remove"
+                };
                 let enabled = saving.is_none()
                     && self
                         .checks
@@ -488,7 +510,7 @@ impl Preferences {
                     .child(self.note(detail))
                     .child(
                         actions().child(cancel).child(
-                            button("confirm-remove", "Remove", cx, move |this, _, cx| {
+                            button("confirm-remove", label, cx, move |this, _, cx| {
                                 let Some(form) = this.profile_form.as_ref() else {
                                     return;
                                 };
@@ -628,6 +650,12 @@ impl Preferences {
                             let _ = weak.update(cx, |this, cx| {
                                 if !this.visible
                                     || this.page != Page::Providers
+                                    || this.profile_form.is_some()
+                                    || this
+                                        .profiles
+                                        .iter()
+                                        .find(|p| p.provider_instance == selected)
+                                        != profile.as_ref()
                                     || !this
                                         .checks
                                         .iter()

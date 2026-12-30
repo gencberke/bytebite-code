@@ -249,10 +249,17 @@ impl Preferences {
         }
         if self.profiles != snapshot.provider_profiles || self.removed != snapshot.removed_providers
         {
-            // A refresh invalidates a removal confirmation, never an account draft.
+            // Refresh invalidates an unsubmitted confirmation. A change event
+            // may precede its receipt, so keep ownership of in-flight writes.
             if !matches!(
                 self.profile_form,
-                Some(providers::ProfileForm::Configure { .. })
+                Some(
+                    providers::ProfileForm::Configure { .. }
+                        | providers::ProfileForm::Remove {
+                            saving: Some(_),
+                            ..
+                        }
+                )
             ) {
                 self.profile_form = None;
             }
@@ -327,6 +334,10 @@ impl Preferences {
 
     pub fn can_close(&self) -> bool {
         !self.account.locked()
+            && !self
+                .profile_form
+                .as_ref()
+                .is_some_and(providers::ProfileForm::saving)
     }
 
     pub fn hide(&mut self, _cx: &mut Context<Self>) {

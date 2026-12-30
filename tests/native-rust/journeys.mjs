@@ -3555,6 +3555,20 @@ export const journeys = {
         }
       }),
       capture,
+      // Neither Cancel nor Escape can withdraw a removal already sent to
+      // the engine. Keep the review open until its own receipt arrives.
+      click(384, 484),
+      wait({ settings_page: 'Providers', default_removed: false }),
+      click(1220, 207),
+      click(1150, 242),
+      { op: 'hold_ordinary' },
+      click(648, 210),
+      click(562, 210),
+      press('escape'),
+      click(381, 106),
+      wait({ settings_page: 'Providers', default_removed: false }),
+      { op: 'release_dispatch' },
+      wait({ settings_page: 'Providers', default_removed: true }),
       press('escape'),
       wait({ settings: false, sessions: 0 })
     ]
