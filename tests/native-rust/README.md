@@ -134,6 +134,37 @@ a visible DOM range and the following animation callback. The sampler itself
 requests callbacks. Do not use its CPU, energy or memory as a baseline.
 Neither callback stream proves display cadence or missed frames.
 
+## Recovery on the reference host
+
+Run one case at a time in a foreground Mac or Windows desktop. Use only
+the pinned beta measurement stage with its acceptance driver. The reference
+runner checks the staged executables, creates a private browser profile and
+records `build.json` and `recovery.json` under the printed directory.
+
+```sh
+node tests/native-rust/reference.mjs "$BETA_STAGE" --recovery reconnect
+node tests/native-rust/reference.mjs "$BETA_STAGE" --recovery retry
+node tests/native-rust/reference.mjs "$BETA_STAGE" --recovery retry-stored
+node tests/native-rust/reference.mjs "$BETA_STAGE" --recovery quota-send
+```
+
+- `reconnect` pauses the real renderer receiver during a scripted burst.
+  Require dropped events, a new subscription, the complete reply, one send
+  and recovery of the same Session draft after quitting and relaunching.
+- The storage probes require a fresh marker in a private browser database
+  or log before filling a single temporary storage key up to the origin quota.
+  A missing marker or a quota above the cap prevents the comparison.
+- `retry` frees space, appends a character and quits immediately through the
+  app's Quit command. `retry-stored` also waits for the retried text in the
+  private backing file. Only a cold reopen proves the result in either case.
+- `quota-send` also presses Enter during the failure. Require refusal, no
+  Turn and no provider send. The reference can fail this comparison. Check
+  the recorded provider journal and cleanup even on a nonzero exit.
+
+The native `draft-write-retry` journey holds an actual writer lock on the
+private composer database. These are distinct failures. Compare the edit,
+admission, dispatch count and reopened draft separately.
+
 ## Keyboard checks
 
 On macOS, `node tests/native-rust/flow.mjs --bin target/release --case session-menu-keys --background`

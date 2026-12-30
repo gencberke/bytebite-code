@@ -19,6 +19,7 @@ const { positionals, values } = parseArgs({
     background: { type: 'boolean' },
     overlays: { type: 'boolean' },
     welcome: { type: 'boolean' },
+    recovery: { type: 'string' },
     'check-stage': { type: 'boolean' }
   }
 })
@@ -35,6 +36,12 @@ assert.equal(identity.frontend.tauriConfig, 'apps/desktop/src-tauri/tauri.accept
 assert.equal(identity.platform, process.platform)
 assert.equal(identity.arch, process.arch)
 const measured = identity.targetDirectory === 'target/measure'
+const recovery = values.recovery === undefined ? undefined : await import('./beta-recovery.mjs')
+if (recovery) {
+  assert.ok(measured && ['darwin', 'win32'].includes(process.platform), 'use the measured beta stage on Mac or Windows')
+  assert.ok(recovery.modes.includes(values.recovery), 'choose retry, retry-stored, quota-send or reconnect')
+  assert.ok(!values.welcome && !values.overlays && !values.background && !values['check-stage'])
+}
 assert.ok(measured || identity.targetDirectory === 'target')
 assert.deepEqual(identity.features['bytebite-code-desktop'], measured ? ['acceptance', 'measure'] : ['acceptance'])
 // A copied stage may contain absolute paths from another account. Only read
@@ -255,15 +262,18 @@ async function run() {
   for (const key of Object.keys(process.env)) if (!Object.hasOwn(env, key)) delete process.env[key]
   Object.assign(process.env, env)
   await initializeWorkspace(local.root, app.workspace, env)
-  await writeFile(join(app.control, 'measure-stream.json'), JSON.stringify(stream))
+  const spec = values.recovery === 'reconnect' ? recovery.RECONNECT_STREAM : stream
+  await writeFile(join(app.control, 'measure-stream.json'), JSON.stringify(spec))
   await writeFile(join(app.control, 'interrupt-terminal'), 'ready\n')
   app.environment = { BYTEBITE_CODE_ACCEPTANCE_BACKGROUND: background ? '1' : '0' }
+  if (recovery) await recovery.prepareRecovery(app, values.recovery)
   console.log(output)
   await save('build', {
     release,
     identity,
     question,
-    stream,
+    stream: spec,
+    recovery: values.recovery,
     background,
     overlays,
     welcomeOnly: !!values.welcome,
@@ -282,6 +292,10 @@ async function run() {
     async () => (await app.records()).some((e) => e.direction === 'out' && e.message.method === 'initialized'),
     'scripted peer initialization'
   )
+  if (recovery) {
+    checkWelcome(await app.records())
+    return recovery.runRecovery(app, values.recovery, home, save)
+  }
   await capture('welcome')
   if (values.welcome) {
     await app.close()
