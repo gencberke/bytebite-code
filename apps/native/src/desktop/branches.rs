@@ -4,7 +4,7 @@ use super::choices::configuration::Configuration;
 use super::*;
 use bytebite_code_contracts::SessionWorktreeState;
 use bytebite_code_native_client::{
-    branches::{Branches, Destination, Intent, Launch, STORAGE},
+    branches::{Branches, Destination, Intent, Launch, STORAGE, UNCONFIRMED},
     connection::CommandOutcome,
 };
 
@@ -173,7 +173,10 @@ impl Desktop {
         self.dispatch_launch(key, parent, Some(intent), cx);
     }
 
-    fn send_launch(&mut self, key: TabId, token: &str, cx: &mut Cx) {
+    fn check_launch(&mut self, key: TabId, token: &str, cx: &mut Cx) {
+        if self.notice.as_deref() == Some(UNCONFIRMED) {
+            self.notice = None;
+        }
         self.dispatch_launch(key, token, None, cx);
     }
 
@@ -192,31 +195,36 @@ impl Desktop {
             }
             op.source()
         };
-        // Only a newly verified menu fork can originate from another tab.
-        if self.model.session(parent).is_none_or(|s| !ready(s))
-            || (!matches!(&fresh, Some(Intent::Fork { .. }))
-                && self.summary(key).is_none_or(|s| s.id != parent))
+        // Read-only checks remain available when launch settings have
+        // changed. Only a new menu fork can originate from another tab.
+        if !matches!(&fresh, Some(Intent::Fork { .. }))
+            && self.summary(key).is_none_or(|s| s.id != parent)
         {
             return;
         }
-        if let Err(reason) = authorize(parent, &self.configuration) {
-            self.notice = Some(reason.into());
-            cx.notify();
-            return;
-        }
-        if self.tabs.values().any(|tab| {
-            tab.archive
-                .as_ref()
-                .is_some_and(|row| row.details.session_id == parent)
-        }) {
-            self.notice = Some("This session is archived. Restore it first.".into());
-            cx.notify();
-            return;
+        if fresh.is_some() {
+            if self.model.session(parent).is_none_or(|s| !ready(s)) {
+                return;
+            }
+            if let Err(reason) = authorize(parent, &self.configuration) {
+                self.notice = Some(reason.into());
+                cx.notify();
+                return;
+            }
+            if self.tabs.values().any(|tab| {
+                tab.archive
+                    .as_ref()
+                    .is_some_and(|row| row.details.session_id == parent)
+            }) {
+                self.notice = Some("This session is archived. Restore it first.".into());
+                cx.notify();
+                return;
+            }
         }
         let origin = self.branch_origin();
         let result = self.branches.client_mut().and_then(|client| match fresh {
             Some(intent) => client.start(id.into(), intent),
-            None => client.retry(id).map(|()| id.to_owned()),
+            None => client.check(id).map(|()| id.to_owned()),
         });
         match result {
             Ok(token) => {
@@ -309,10 +317,9 @@ impl Desktop {
             let Some(dest) = op.destination() else {
                 continue;
             };
-            let Some(row) = self.model.session(dest) else {
-                continue;
-            };
-            if !op.matches(row) {
+            // A removed destination has no projected row. Its durable
+            // opening can still be verified against the surviving source.
+            if self.model.session(dest).is_some_and(|row| !op.matches(row)) {
                 self.notice = Some("The created session does not match its source.".into());
                 continue;
             }
@@ -372,6 +379,18 @@ impl Desktop {
         else {
             return;
         };
+        if !checked.available() {
+            let result = self
+                .branches
+                .client_mut()
+                .and_then(|client| client.reconcile(checked));
+            self.branches.origins.remove(token);
+            self.notice = Some(match result {
+                Ok(_) => "The session was created but is no longer available.".into(),
+                Err(error) => error,
+            });
+            return;
+        }
         let Some(row) = op.destination().and_then(|dest| self.model.session(dest)) else {
             return;
         };
@@ -458,10 +477,10 @@ impl Desktop {
                 let token = op.token().to_owned();
                 buttons = buttons.child(button(
                     format!("retry-fork-{key}"),
-                    "Retry fork",
+                    "Check fork",
                     p,
                     cx,
-                    move |this, _, cx| this.send_launch(key, &token, cx),
+                    move |this, _, cx| this.check_launch(key, &token, cx),
                 ));
             }
         } else if let Some(point) = self.fork_point(key, None) {

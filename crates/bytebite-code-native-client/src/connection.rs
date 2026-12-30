@@ -422,6 +422,7 @@ impl CommandOutcome {
 pub(crate) enum Operation {
     Admit(Option<LocalTarget>),
     CheckMessage,
+    CheckBranch,
 }
 
 /// Admission and completion are different. A join failure cannot establish
@@ -464,15 +465,27 @@ pub(crate) async fn dispatch(
                 Command::CreateFork { .. } | Command::StartSideChat { .. }
             )
             .then(|| Box::new(other.clone()));
-            let receipt = match operation {
-                Operation::CheckMessage => engine.local_message_receipt(&other)?.ok_or(
+            let receipt = match (operation, branch.as_deref()) {
+                (Operation::Admit(None), Some(opening)) => {
+                    // A panic or failed publication can produce a synthetic refusal.
+                    // Only the history transaction establishes the launch outcome.
+                    engine.dispatch(other);
+                    engine.local_branch_receipt(opening)?.receipt
+                }
+                (Operation::CheckBranch, Some(opening)) => {
+                    engine.local_branch_receipt(opening)?.receipt
+                }
+                (Operation::CheckBranch, None) | (_, Some(_)) => {
+                    return Err("Invalid opening request.".into());
+                }
+                (Operation::CheckMessage, None) => engine.local_message_receipt(&other)?.ok_or(
                     "Delivery is unconfirmed. Review the session before sending a new message.",
                 )?,
-                Operation::Admit(target) if origin.is_some() => {
+                (Operation::Admit(target), None) if origin.is_some() => {
                     engine.deliver_local_message(other, target.as_ref())?
                 }
-                Operation::Admit(Some(target)) => engine.dispatch_current(other, &target),
-                Operation::Admit(None) => engine.dispatch(other),
+                (Operation::Admit(Some(target)), None) => engine.dispatch_current(other, &target),
+                (Operation::Admit(None), None) => engine.dispatch(other),
             };
             let through = if synchronize && receipt.accepted {
                 engine.event_sequence()?

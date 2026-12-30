@@ -254,27 +254,6 @@ mod tests {
     }
 
     #[test]
-    fn a_declined_side_question_is_no_longer_a_restart_candidate() {
-        let dir = tempfile::tempdir().unwrap();
-        let (store, _) = Journal::open(dir.path()).unwrap();
-        let launch = store
-            .reserve(Command::StartSideChat {
-                command_id: "original".into(),
-                session_id: "parent".into(),
-                text: "private question".into(),
-            })
-            .unwrap();
-        drop(store);
-        let (store, loaded) = Journal::open(dir.path()).unwrap();
-        assert_eq!(loaded[0].command, launch.command);
-        store.reject(&loaded[0]).unwrap();
-        drop(store);
-        let (store, loaded) = Journal::open(dir.path()).unwrap();
-        assert!(loaded.is_empty());
-        assert_eq!(store.draft("parent").unwrap(), "");
-    }
-
-    #[test]
     fn a_duplicate_start_rolls_back_and_acceptance_preserves_an_edited_draft() {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) = Journal::open(dir.path()).unwrap();

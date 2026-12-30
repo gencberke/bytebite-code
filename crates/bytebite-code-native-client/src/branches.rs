@@ -9,6 +9,7 @@ use bytebite_code_engine::Engine;
 use journal::Journal;
 use std::path::Path;
 
+pub const UNCONFIRMED: &str = "Delivery is unknown. Check the original request.";
 pub const STORAGE: &str =
     "Could not save or read Side chat and fork data. Check the profile storage before continuing.";
 
@@ -81,10 +82,15 @@ pub enum Intent {
 pub struct Destination {
     token: String,
     epoch: String,
-    summary: SessionSummary,
+    id: String,
+    available: bool,
 }
 
 impl Destination {
+    pub fn available(&self) -> bool {
+        self.available
+    }
+
     pub fn epoch(&self) -> &str {
         &self.epoch
     }
@@ -134,21 +140,29 @@ impl Branches {
                 text,
             },
         };
-        let launch = self.journal.reserve(command)?;
+        let mut launch = self.journal.reserve(command)?;
+        if !self.dispatch.submit_branch(launch.command.clone()) {
+            // A full lane declined before admission. The original editor is
+            // still present. A failed cleanup must keep its recovery handle.
+            if let Err(error) = self.journal.reject(&launch) {
+                self.pending.push(launch);
+                return Err(error);
+            }
+            return Err("The engine is busy or disconnected. Nothing was sent.".into());
+        }
+        launch.sending = true;
         self.pending.push(launch);
-        // Even a full lane must leave the exact operation available for retry.
-        self.retry(&command_id)?;
         Ok(command_id)
     }
 
-    pub fn retry(&mut self, token: &str) -> Result<(), String> {
+    pub fn check(&mut self, token: &str) -> Result<(), String> {
         let launch = self
             .pending
             .iter_mut()
             .find(|op| op.token() == token && !op.sending && op.destination.is_none())
-            .ok_or("This operation is no longer waiting to be retried.")?;
-        if !self.dispatch.submit_branch(launch.command.clone()) {
-            return Err("The engine is busy or disconnected. Nothing was sent.".into());
+            .ok_or("This operation is no longer waiting to be checked.")?;
+        if !self.dispatch.check_branch(launch.command.clone()) {
+            return Err("The engine is busy. Check delivery again.".into());
         }
         launch.sending = true;
         Ok(())
@@ -165,14 +179,13 @@ impl Branches {
             .pending
             .iter()
             .position(|op| op.token() == token && op.sending && op.destination.is_none())
-            .ok_or("Unexpected receipt. Retry the original operation.")?;
+            .ok_or("Unexpected receipt. Check the original request.")?;
         let launch = &mut self.pending[index];
         launch.sending = false;
-        let result =
-            outcome.ok_or("Delivery is unknown. Retry the original operation to check it.")?;
+        let result = outcome.ok_or(UNCONFIRMED)?;
         let receipt = result.receipt();
         if receipt.command_id != token || result.branch.as_deref() != Some(&launch.command) {
-            return Err("Unexpected receipt. Retry the original operation.".into());
+            return Err("Unexpected receipt. Check the original request.".into());
         }
         if !receipt.accepted {
             self.journal.reject(launch)?;
@@ -185,7 +198,7 @@ impl Branches {
         let dest = receipt
             .session_id
             .as_deref()
-            .ok_or("Missing session in receipt. Retry the original operation.")?;
+            .ok_or("Missing session in receipt. Check the original request.")?;
         self.journal.accept(launch, dest)?;
         launch.destination = Some(dest.into());
         Ok(())
@@ -203,19 +216,18 @@ impl Branches {
             .find(|op| op.token() == token)
             .ok_or(STORAGE)?;
         let id = launch.destination().ok_or(STORAGE)?.to_owned();
-        let token = token.to_owned();
+        let command = launch.command.clone();
         let engine = self.engine.clone();
         Ok(tokio::task::spawn_blocking(move || {
-            let control = engine
-                .read_session_activity(&id)
-                .map_err(|_| "Could not verify the created session.")?;
-            if control.session_id != id || control.summary.id != id {
+            let proof = engine.local_branch_receipt(&command)?;
+            if !proof.receipt.accepted || proof.receipt.session_id.as_ref() != Some(&id) {
                 return Err("The created session does not match its source.".into());
             }
             Ok(Destination {
-                token,
-                epoch: control.epoch,
-                summary: control.summary,
+                token: proof.receipt.command_id,
+                epoch: proof.epoch,
+                id,
+                available: proof.available,
             })
         }))
     }
@@ -227,7 +239,7 @@ impl Branches {
             .position(|op| op.token() == checked.token)
             .ok_or(STORAGE)?;
         let launch = &self.pending[index];
-        if !launch.matches(&checked.summary) {
+        if launch.destination() != Some(checked.id.as_str()) {
             return Err("The created session does not match its source.".into());
         }
         self.journal.finish(launch)?;

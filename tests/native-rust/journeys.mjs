@@ -2786,10 +2786,15 @@ export const journeys = {
     unavailableSideHistory: true,
     steps: [
       ...openSide(true),
+      { op: 'lose_followup' },
       side('Check side only', true),
       // Working can precede dispatch. Exercise interruption of both live turns.
       { op: 'await_signal', name: 'provider-streaming' },
-      wait({ side_status: 'working', side_history: false, status: 'working', side_editor: true }),
+      wait({ side_status: 'working', side_history: false, status: 'working', fault: true }),
+      { op: 'click_check_side' },
+      wait({ side_status: 'working', side_history: false, status: 'working', side_editor: true, fault: false }),
+      side('private note'),
+      wait({ side_draft_bytes: 12, side_input_bytes: 12, draft_bytes: 0 }),
       capture,
       close,
       wait({ side_confirm: true }),
@@ -2798,7 +2803,13 @@ export const journeys = {
       wait({ status: 'working', side_chat: false, side_undo: true }),
       capture,
       undo,
-      wait({ side_chat: true, side_history: false, side_status: 'interrupted', status: 'working' }),
+      wait({
+        side_chat: true,
+        side_history: false,
+        side_status: 'interrupted',
+        status: 'working',
+        side_draft_bytes: 12
+      }),
       capture,
       { op: 'click_stop' },
       wait({ status: 'interrupted', side_status: 'interrupted' }),
@@ -3376,6 +3387,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       }
     }
     if (hasSide) {
+      if (name === 'side-stop') {
+        const [lost, checked, ...other] = events.at(-1).state.delivery_events
+        assert.ok(lost?.accepted && lost.lost && !lost.check && lost.kind === 'side')
+        assert.deepEqual(checked, { ...lost, lost: false, check: true })
+        assert.deepEqual(other, [])
+      }
       const request = starts[1].input.at(-1).text
       const expected = name === 'side-undo' ? 'Temporary question after undo' : 'Check side only'
       assert.ok(request.endsWith('\nSide request:\n' + expected), 'side draft was lost or duplicated')

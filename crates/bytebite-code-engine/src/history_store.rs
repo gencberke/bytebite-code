@@ -997,6 +997,30 @@ impl HistoryStore {
             )
             .optional()
             .map_err(|e| e.to_string())?;
+        Self::decode_receipt(command_id, payload)
+    }
+
+    pub(super) fn opening_receipt(
+        &self,
+        command_id: &str,
+        source: &str,
+    ) -> Result<Option<CommandReceipt>, String> {
+        let payload = self
+            .connection
+            .query_row(
+                "SELECT payload FROM receipts WHERE command_id=?1 AND session_id=?2",
+                [command_id, source],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        Self::decode_receipt(command_id, payload)
+    }
+
+    fn decode_receipt(
+        command_id: &str,
+        payload: Option<String>,
+    ) -> Result<Option<CommandReceipt>, String> {
         let receipt: Option<CommandReceipt> = payload
             .map(|value| {
                 serde_json::from_str(&value)

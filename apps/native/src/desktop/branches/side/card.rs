@@ -95,14 +95,32 @@ impl Desktop {
             }
             if op.sending() || op.destination().is_some() {
                 info = info.child(caption("Opening side chat…", p));
-            } else if let Some(block) = self.configuration.blocked(Some(&parent)) {
-                info = info.child(caption(block, p));
             } else {
                 let token = op.token().to_owned();
-                info=info.child(caption("Delivery is unknown. Retry checks the original message and sends it if it was not received.",p)).child(button(
-                    format!("retry-side-{key}"),"Retry original message",p,cx,move|s,_,cx|{
-                        if s.side_shown(key){s.send_launch(key,&token,cx);}
-                    }));
+                let parent_id = parent.clone();
+                info = info
+                    .child(caption(
+                        "Delivery is unconfirmed. Checking won’t resend the question.",
+                        p,
+                    ))
+                    .child(button(
+                        format!("check-side-{key}"),
+                        "Check delivery",
+                        p,
+                        cx,
+                        move |s, w, cx| {
+                            if s.active == key && s.side_shown(key) {
+                                s.check_launch(key, &token, cx);
+                                // The check button leaves the tree immediately.
+                                // Keep focus in this card without stealing it on a late reply.
+                                if let Some(child) = s.side_of(key) {
+                                    s.focus_conversation(child, w, cx);
+                                } else if let Some(focus) = s.branches.cards.focus.get(&parent_id) {
+                                    focus.focus(w, cx);
+                                }
+                            }
+                        },
+                    ));
             }
             card = card.child(info.flex_shrink_0());
             if child.is_none() {

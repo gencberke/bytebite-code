@@ -197,14 +197,21 @@ impl Dispatch {
                             let first = matches!(&command, Command::StartSession { .. });
                             #[cfg(feature = "driver")]
                             let request = followup.as_ref().and_then(|_| {
-                                command.message_scope()?;
                                 let kind = match &command {
+                                    Command::StartSideChat { .. } => "side",
                                     Command::SendMessage { .. } => "send",
                                     Command::SteerTurn { .. } => "steer",
                                     Command::QueueMessage { .. } => "queue",
-                                    _ => "other",
+                                    _ if command.message_scope().is_some() => "other",
+                                    _ => return None,
                                 };
-                                Some((kind, matches!(target, Operation::CheckMessage)))
+                                Some((
+                                    kind,
+                                    matches!(
+                                        target,
+                                        Operation::CheckMessage | Operation::CheckBranch
+                                    ),
+                                ))
                             });
                             let result = dispatch(command, target).await;
                             // Lose only a genuine, matching accepted follow-up result,
@@ -216,7 +223,7 @@ impl Dispatch {
                             {
                                 let receipt = result.as_ref().ok().map(|v| v.receipt());
                                 let lost = *armed
-                                    && kind == "send"
+                                    && matches!(kind, "send" | "side")
                                     && !check
                                     && receipt.is_some_and(|r| {
                                         r.accepted
@@ -402,6 +409,12 @@ impl Dispatch {
             command,
             Command::CreateFork { .. } | Command::StartSideChat { .. }
         ) && self.enqueue(command, None)
+    }
+
+    pub(crate) fn check_branch(&self, command: Command) -> bool {
+        self.ordinary
+            .try_send(Submission::Deliver(command, Operation::CheckBranch))
+            .is_ok()
     }
 
     fn enqueue(&self, command: Command, target: Option<LocalTarget>) -> bool {

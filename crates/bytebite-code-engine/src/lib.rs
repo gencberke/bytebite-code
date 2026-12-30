@@ -42,6 +42,7 @@ mod limit_recovery;
 mod live_fragments;
 mod live_output;
 mod live_work;
+mod local_branch;
 mod local_errors;
 mod local_message;
 mod local_sessions;
@@ -101,6 +102,7 @@ use bytebite_code_provider::{
     RuntimeRegistry, TurnRequest,
 };
 use history_store::HistoryStore;
+pub use local_branch::LocalBranchReceipt;
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
 pub use local_sessions::{LocalSession, LocalSessions};
 pub use local_target::LocalTarget;

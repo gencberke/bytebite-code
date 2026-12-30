@@ -175,6 +175,7 @@ enum Step {
     ReleaseReconnect,
     ClickStop,
     ClickCheckDelivery,
+    ClickCheckSide,
     ClickReopenSideDraft,
     ClickEditStopped,
     ClickEditQueued,
@@ -999,6 +1000,7 @@ impl Plan {
                 },
                 Step::ClickStop
                 | Step::ClickCheckDelivery
+                | Step::ClickCheckSide
                 | Step::ClickReopenSideDraft
                 | Step::ClickEditStopped
                 | Step::ClickEditQueued
@@ -1027,6 +1029,7 @@ impl Plan {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
                             Step::ClickCheckDelivery => Control::CheckDelivery,
+                            Step::ClickCheckSide => Control::CheckSide,
                             Step::ClickReopenSideDraft => Control::ReopenSideDraft,
                             Step::ClickEditStopped => Control::EditStopped,
                             Step::ClickEditQueued => Control::EditQueued,
@@ -2232,6 +2235,7 @@ pub(super) enum Control {
     Sidebar(SidebarControl),
     Stop,
     CheckDelivery,
+    CheckSide,
     ReopenSideDraft,
     EditStopped,
     EditQueued,
@@ -2251,6 +2255,7 @@ impl Control {
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
             Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
+            Self::CheckSide => return Some(format!("check-side-{}", d.active)),
             Self::ReopenSideDraft => return Some(format!("reopen-draft-{}", d.side_of(d.active)?)),
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
@@ -2393,6 +2398,9 @@ impl Control {
             }
             Self::CheckDelivery => {
                 !d.covered() && d.popover.is_none() && tab.uncertain && tab.sending.is_none()
+            }
+            Self::CheckSide => {
+                !d.covered() && d.popover.is_none() && d.side_shown(d.active) && d.online
             }
             Self::ReopenSideDraft => {
                 !d.covered()

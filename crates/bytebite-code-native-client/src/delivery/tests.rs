@@ -19,6 +19,8 @@ use std::{
 };
 use tokio::{sync::mpsc::UnboundedSender, time::timeout};
 
+mod branches;
+
 const LIMIT: Duration = Duration::from_secs(10);
 const FIRST: &str = "first message";
 const EDIT: &str = "first message\nlater edit";
@@ -43,6 +45,8 @@ impl Provider for Peer {
             runtime_mode: "manual".into(),
             capabilities: bytebite_code_contracts::ProviderCapabilities {
                 continuation: true,
+                interrupt: true,
+                fork: true,
                 ..Default::default()
             },
         }
