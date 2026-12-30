@@ -4,7 +4,7 @@ use bytebite_code_contracts::{
     Command, ModelInfo, ProviderAvailability, ProviderCapabilities, ProviderCheck, ProviderDriver,
     ProviderProfileConfig,
 };
-use bytebite_code_engine::{Engine, ProviderRegistry};
+use bytebite_code_engine::{Engine, LocalTarget, ProviderRegistry};
 use bytebite_code_provider::{
     Provider, ProviderDescriptor, RuntimeRegistry, sign_in::SignInRequest,
 };
@@ -559,4 +559,59 @@ async fn quit_ends_a_stalled_sign_in_before_the_host_deadline() {
     assert!(engine.shutdown_within(Duration::from_secs(5)).await);
     assert!(account.cancelling.load(Ordering::SeqCst));
     assert!(account.ended.load(Ordering::SeqCst));
+}
+
+#[tokio::test]
+async fn queued_local_sign_in_cannot_launch_an_edited_executable() {
+    let data = tempfile::tempdir().unwrap();
+    let account = Arc::<Account>::default();
+    let (engine, instance) = open_with_work(data.path(), &account);
+    wait(|| check(&engine, &instance).error.is_some()).await;
+    let before = engine.subscribe().snapshot;
+    let original = &before.provider_profiles[0];
+    let target = |snapshot: &bytebite_code_contracts::Snapshot| {
+        let check = snapshot
+            .provider_checks
+            .iter()
+            .find(|c| c.provider_instance == instance)
+            .unwrap();
+        LocalTarget::sign_in(&snapshot.epoch, check, snapshot.provider_profiles.first())
+    };
+    let request = || Command::SignInProvider {
+        command_id: uuid(),
+        provider_instance: instance.clone(),
+        email: Some("person@example.test".into()),
+    };
+    let edit = engine.dispatch(Command::EditProviderProfile {
+        command_id: uuid(),
+        profile_id: original.id.clone(),
+        expected_revision: original.revision.clone(),
+        config: ProviderProfileConfig {
+            driver: original.driver,
+            display_name: original.display_name.clone(),
+            config_home: original.config_home.clone(),
+            executable_path: Some(
+                data.path()
+                    .join("another-cli")
+                    .to_string_lossy()
+                    .into_owned(),
+            ),
+        },
+    });
+    assert!(edit.accepted, "{edit:?}");
+    wait(|| check(&engine, &instance).error.is_some()).await;
+    let after = engine.subscribe().snapshot;
+    assert_eq!(after.provider_profiles[0].provider_instance, instance);
+    let stale = engine.dispatch_current(request(), &target(&before));
+    assert!(
+        !stale.accepted,
+        "an earlier sign-in must not use a changed executable"
+    );
+    assert!(account.emails.lock().unwrap().is_empty());
+    let fresh = engine.dispatch_current(request(), &target(&after));
+    assert!(fresh.accepted, "{fresh:?}");
+    account.finish.notify_one();
+    wait(|| check(&engine, &instance).availability.is_some()).await;
+    assert_eq!(account.emails.lock().unwrap().len(), 1);
+    engine.shutdown().await;
 }

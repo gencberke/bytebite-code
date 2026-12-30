@@ -2,7 +2,10 @@
 //! Stop names a Turn on a runtime. A message also depends on launch choices
 //! and on the queue that determined how it should be delivered.
 use super::State;
-use bytebite_code_contracts::{Command, SessionSummary, TurnOverview, TurnStatus};
+use bytebite_code_contracts::{
+    Command, ProviderCheck, ProviderCheckFailure, ProviderProfile, SessionSummary, TurnOverview,
+    TurnStatus,
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -16,6 +19,12 @@ pub struct LocalTarget {
 enum Action {
     Stop,
     ReceiptOnly,
+    SignIn {
+        instance: String,
+        revision: Option<String>,
+        failure: Option<ProviderCheckFailure>,
+        retry: bool,
+    },
     Retention {
         key: String,
         previous: Option<u32>,
@@ -57,6 +66,20 @@ impl LocalTarget {
         Self {
             epoch: String::new(),
             action: Action::ReceiptOnly,
+        }
+    }
+
+    /// A label or executable edit can preserve an instance. A background
+    /// check can also finish while a browser request is still queued.
+    pub fn sign_in(epoch: &str, check: &ProviderCheck, profile: Option<&ProviderProfile>) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::SignIn {
+                instance: check.provider_instance.clone(),
+                revision: profile.map(|p| p.revision.clone()),
+                failure: check.failure.clone(),
+                retry: check.sign_in.is_some(),
+            },
         }
     }
 
@@ -183,6 +206,36 @@ impl LocalTarget {
     pub(super) fn current(&self, state: &State, command: &Command) -> bool {
         if state.closing || state.epoch != self.epoch {
             return false;
+        }
+        if let Action::SignIn {
+            instance,
+            revision,
+            failure,
+            retry,
+        } = &self.action
+        {
+            let Command::SignInProvider {
+                provider_instance, ..
+            } = command
+            else {
+                return false;
+            };
+            let Some(check) = state.provider_checks.get(instance) else {
+                return false;
+            };
+            return provider_instance == instance
+                && !check.checking
+                && !check.sign_in.as_ref().is_some_and(|s| s.running)
+                && !check.install.as_ref().is_some_and(|i| i.running)
+                && check.failure == *failure
+                && check.sign_in.is_some() == *retry
+                && state
+                    .providers
+                    .active_profiles
+                    .iter()
+                    .find(|p| &p.provider_instance == instance)
+                    .map(|p| &p.revision)
+                    == revision.as_ref();
         }
         if let Action::Retention { key, previous } = &self.action {
             let Command::SaveSetting { setting, .. } = command else {

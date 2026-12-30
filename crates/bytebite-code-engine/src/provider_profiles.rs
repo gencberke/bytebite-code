@@ -168,8 +168,11 @@ fn validated_profile(
         .map(|profile| profile.provider_instance.clone())
         .unwrap_or_else(id);
     Ok(ProviderProfile {
+        // The add receipt already carries the new UUID. Use it for the
+        // initial revision too, so a client can distinguish creation from
+        // a later edit even when both arrive in its first snapshot.
+        revision: previous.map_or_else(|| profile_id.clone(), |_| id()),
         id: profile_id,
-        revision: id(),
         provider_instance,
         driver: config.driver,
         display_name: name.into(),
