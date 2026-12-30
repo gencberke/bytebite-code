@@ -11,7 +11,8 @@ static BOOL matchesLaunch(NSRunningApplication *host, const char *birth) {
     unsigned long long start = strtoull(birth, &end, 10);
     struct proc_bsdinfo info = {0};
     NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
-    return session && ![session[@"CGSSessionScreenIsLocked"] boolValue] &&
+    return session && [session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue] &&
+        ![session[@"CGSSessionScreenIsLocked"] boolValue] && !CGDisplayIsAsleep(CGMainDisplayID()) &&
         start && end && !*end &&
         proc_pidinfo(host.processIdentifier, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) == sizeof(info) &&
         info.pbi_start_tvsec * 1000000ULL + info.pbi_start_tvusec == start;

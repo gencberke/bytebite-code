@@ -41,6 +41,7 @@ function replay() {
     samples.push({
       at,
       active: true,
+      unlocked: true,
       power: 'AC',
       thermal: 0,
       complete: true,

@@ -55,6 +55,11 @@ export async function nativeHidden({ child, record, root, counter, stop, steps }
 }
 
 export async function hiddenDwell(record, counter, pid, slotAt) {
+  // Leave room for the confirmed restore. Sampling is allowed only while
+  // the native driver is on its long timer. Its journal is rechecked later.
+  const checkSlot = () => {
+    if (slotAt !== undefined) assert.ok(Date.now() < slotAt + slotMs - 10000, 'driver timer nearly over')
+  }
   const startUs = guard(record, pid)
   const phase = (record.hidden = { pid, startUs, slotAt, dwellMs, cadence, samples: [], transitions: [] })
   const read = async (mode = 'observe') => {
@@ -73,6 +78,7 @@ export async function hiddenDwell(record, counter, pid, slotAt) {
     } while (performance.now() < deadline)
     throw Error(hidden ? 'host did not hide' : 'host did not return to foreground')
   }
+  checkSlot()
   const before = await read()
   assert.ok(before.unlocked && before.active && !before.hidden, 'host unavailable before hide')
   phase.power = before.power
@@ -88,6 +94,7 @@ export async function hiddenDwell(record, counter, pid, slotAt) {
       const delay = base + dt - performance.now()
       if (delay > 0) await sleep(delay)
       assert.ok(performance.now() - base - dt < cadence, 'hidden sampler fell behind')
+      checkSlot()
       const sample = await read('sample')
       phase.samples.push(sample)
       assert.ok(sample.unlocked && sample.hidden && !sample.active, 'app no longer hidden or screen locked')

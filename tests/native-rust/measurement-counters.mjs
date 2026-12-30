@@ -57,6 +57,12 @@ static NSRunningApplication *pinnedHost(pid_t pid, const char *path, const char 
     return app;
 }
 
+static BOOL consoleAvailable(void) {
+    NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+    return session && [session[(__bridge NSString *)kCGSessionOnConsoleKey] boolValue] &&
+        ![session[@"CGSSessionScreenIsLocked"] boolValue] && !CGDisplayIsAsleep(CGMainDisplayID());
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 3 && argc != 5) return 2;
@@ -64,10 +70,8 @@ int main(int argc, char **argv) {
         char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
         if (pid < 2 || !proc_pidpath(pid, path, sizeof(path)) || strcmp(path, argv[2])) return 3;
         NSRunningApplication *target = nil;
-        BOOL unlocked = NO;
+        BOOL unlocked = consoleAvailable();
         if (argc == 5) {
-            NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
-            unlocked = session != nil && ![session[@"CGSSessionScreenIsLocked"] boolValue];
             target = pinnedHost(pid, path, argv[3]);
             if (!target) return 4;
             if (!strcmp(argv[4], "hide")) {
@@ -106,18 +110,21 @@ int main(int argc, char **argv) {
         collect(rows, pid, @"host");
         CFTypeRef info = IOPSCopyPowerSourcesInfo();
         NSString *power = info ? (__bridge NSString *)IOPSGetProvidingPowerSourceType(info) : nil;
+        unlocked = unlocked && consoleAvailable();
         NSDictionary *result = @{
             @"at": @((long long)(NSDate.date.timeIntervalSince1970 * 1000)),
             @"active": (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier == pid) ? @YES : @NO,
+            @"unlocked": unlocked ? @YES : @NO,
             @"power": power ?: @"unknown",
             @"thermal": @(NSProcessInfo.processInfo.thermalState),
             @"coalition": @(owner), @"complete": @(complete), @"rows": rows.allValues
         };
         if (target) {
-            if (target.terminated || !pinnedHost(pid, path, argv[3])) return 7;
+            if (target.terminated) return 7;
+            target = pinnedHost(pid, path, argv[3]);
+            if (!target) return 7;
             NSMutableDictionary *state = [result mutableCopy];
             state[@"hidden"] = target.hidden ? @YES : @NO;
-            state[@"unlocked"] = unlocked ? @YES : @NO;
             result = state;
         }
         NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];

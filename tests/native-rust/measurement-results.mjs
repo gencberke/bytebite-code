@@ -165,6 +165,7 @@ export function analyze(record) {
   require(record.marks.every(({ state: s }) => s.active_window && s.visible), 'window inactive or occluded')
   require(record.marks.every(({ state: s }) => !s.fault), 'application notice or fault')
   require(samples.length > 0 && samples.every((s) => s.active), 'foreground lost')
+  require(samples.every((s) => s.unlocked === true), 'screen asleep, locked or off console')
   require(samples.every(
     (s) => s.power !== 'unknown' && s.power === samples[0].power && s.thermal < 2
   ), 'power or thermal state')

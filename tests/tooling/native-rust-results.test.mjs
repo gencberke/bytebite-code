@@ -71,6 +71,7 @@ function replay(rounds = 1, period = 12000) {
     samples.push({
       at,
       active: true,
+      unlocked: true,
       complete: true,
       power: 'AC',
       thermal: 0,
@@ -171,6 +172,13 @@ test('the shared route excludes warm-up and compares the same recovery point acr
   analyze(reduced)
   assert.equal(reduced.status, 'excluded')
   assert.ok(reduced.reasons.includes('Full Motion required'))
+
+  const asleep = replay(3, 15000)
+  asleep.route = route
+  asleep.samples[Math.floor(asleep.samples.length / 2)].unlocked = false
+  analyze(asleep)
+  assert.equal(asleep.status, 'excluded')
+  assert.ok(asleep.reasons.includes('screen asleep, locked or off console'))
 })
 
 test('one shared peer can reuse a Turn ID in distinct threads, but Stop must match both IDs', () => {
