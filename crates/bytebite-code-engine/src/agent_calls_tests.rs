@@ -102,6 +102,7 @@ struct Script {
     call_seconds: std::sync::atomic::AtomicU32,
     /// Where the instances keep `first.json` and `second.json` (GEN-386).
     extensions: Mutex<Option<std::path::PathBuf>>,
+    server_sign_ins: Mutex<Vec<String>>,
 }
 
 impl Script {
@@ -159,6 +160,20 @@ impl Provider for Peer {
 
     fn extension_sources(&self) -> &'static [bytebite_code_provider::extensions::ExtensionSource] {
         extension_proposals_tests::sources(self.1)
+    }
+
+    fn signs_in_to_servers(&self) -> bool {
+        self.0.extensions.lock().unwrap().is_some()
+    }
+
+    async fn sign_in_to_server(
+        &self,
+        _: &std::path::Path,
+        name: &str,
+        _: bytebite_code_provider::sign_in::SignInRequest,
+    ) -> Result<(), String> {
+        self.0.server_sign_ins.lock().unwrap().push(name.into());
+        Ok(())
     }
 
     fn is_compaction(&self, text: &str, only_text: bool) -> bool {

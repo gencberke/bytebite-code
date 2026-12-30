@@ -95,18 +95,36 @@ impl Engine {
     /// Wait for the user to finish in the browser. Dropping this stops the harness.
     /// Other extension changes stay available meanwhile.
     pub async fn sign_in_to_server(&self, request: ServerSignIn) -> Result<(), String> {
+        self.start_server_sign_in(request, None).await
+    }
+
+    /// Bind a local confirmation to the exact profile declaration the user reviewed.
+    pub async fn sign_in_to_reviewed_server(
+        &self,
+        request: ServerSignIn,
+        revision: String,
+    ) -> Result<(), String> {
+        self.start_server_sign_in(request, Some(revision)).await
+    }
+
+    async fn start_server_sign_in(
+        &self,
+        request: ServerSignIn,
+        revision: Option<String>,
+    ) -> Result<(), String> {
         let context = self.extension_context()?;
         let provider = context
             .providers
             .get(&request.instance)
             .filter(|p| p.signs_in_to_servers())
             .ok_or("Sign in to this server from the harness.")?;
+        let workspace = self.cli_directory(&request.instance, &provider).await?;
+        // Finish asynchronous setup before checking the declaration for this launch.
         let wanted = request.clone();
-        tokio::task::spawn_blocking(move || context.declared_server(&wanted))
+        tokio::task::spawn_blocking(move || context.declared_server(&wanted, revision.as_deref()))
             .await
             .map_err(|_| STALE)??;
         let registry = self.cli_registry(&request.instance, &provider)?;
-        let workspace = self.cli_directory(&request.instance, &provider).await?;
         let (cancel, cancelled) = oneshot::channel();
         let (finish, finished) = oneshot::channel();
         let id = uuid::Uuid::new_v4();
@@ -184,23 +202,42 @@ impl Drop for Abandoned<'_> {
 
 impl Inventory {
     /// Only a profile's own remote server. A project's would run the harness in that project.
-    fn declared_server(&self, request: &ServerSignIn) -> Result<(), String> {
+    fn declared_server(
+        &self,
+        request: &ServerSignIn,
+        revision: Option<&str>,
+    ) -> Result<(), String> {
         let mut list = Sources::default();
-        self.collect(
+        let complete = self.collect(
             &mut list,
             Instant::now() + Duration::from_secs(4),
             Scope::Configs,
         );
+        if revision.is_some() && !complete {
+            return Err(STALE.into());
+        }
         let source = list
             .files
             .remove(&request.id)
-            .filter(|s| s.project.is_none() && s.readers.contains(&request.instance))
+            .filter(|s| {
+                !s.ambiguous && s.project.is_none() && s.readers.contains(&request.instance)
+            })
             .ok_or(STALE)?;
-        let Format::Config(read, _) = source.format else {
+        let Format::Config(read, writer) = source.format else {
             return Err(STALE.into());
         };
+        // Conflicting alternatives (e.g. JSON and JSONC) lose their writer
+        // during collection. A name-only CLI cannot select one of those files.
+        if revision.is_some() && writer.is_none() && !source.alternatives.is_empty() {
+            return Err(STALE.into());
+        }
         let root = OpenWorkspace::open(&source.root).map_err(|_| STALE)?;
         let text = source.read_text(&root, &mut { LIMIT }).map_err(|_| STALE)?;
+        if let Some(expected) = revision
+            && source.revision(&root, Some(&text)).map_err(|_| STALE)? != expected
+        {
+            return Err(STALE.into());
+        }
         let remote = read(&text).ok_or(STALE)?.into_iter().any(|row| {
             row.kind == ExtensionKind::McpServer
                 && row.name == request.name

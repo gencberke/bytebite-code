@@ -167,11 +167,14 @@ impl Extensions {
                         Review {
                             title: format!("Sign in to {}?", product.name),
                             note: format!("{} will open your browser and keep the credentials. Leaving this page stops sign-in.", self.profile(instance)),
-                            operation: Operation::SignIn(ServerSignIn {
-                                instance: instance.clone(),
-                                id: file.id.clone(),
-                                name: item.name.clone(),
-                            }),
+                            operation: Operation::SignIn {
+                                request: ServerSignIn {
+                                    instance: instance.clone(),
+                                    id: file.id.clone(),
+                                    name: item.name.clone(),
+                                },
+                                revision: file.revision.clone(),
+                            },
                         },
                     ));
                 }

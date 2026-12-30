@@ -20,7 +20,10 @@ pub(super) enum Operation {
         commit: String,
         path: String,
     },
-    SignIn(ServerSignIn),
+    SignIn {
+        request: ServerSignIn,
+        revision: String,
+    },
 }
 
 impl Operation {
@@ -113,8 +116,8 @@ impl Operation {
                     .map_err(|_| "Could not save the Skill.")??;
                 Ok("Skill saved in the ByteBite library. Choose access in Installed.".into())
             }
-            Self::SignIn(request) => {
-                engine.sign_in_to_server(request).await?;
+            Self::SignIn { request, revision } => {
+                engine.sign_in_to_server(request, revision).await?;
                 Ok("The sign-in command finished. Check the account in your harness.".into())
             }
         }
@@ -171,7 +174,7 @@ impl Extensions {
             return;
         }
         let engine = self.engine.clone();
-        if matches!(operation, Operation::SignIn(_)) {
+        if matches!(operation, Operation::SignIn { .. }) {
             self.request(
                 "Waiting for sign-in…",
                 operation.run(engine, Vec::new()),

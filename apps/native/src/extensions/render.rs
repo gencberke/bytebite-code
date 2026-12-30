@@ -671,7 +671,7 @@ impl Extensions {
             if !changes.is_empty() {
                 body = body.child(self.note("Native settings can also affect the CLI and other clients. Running Sessions may keep their current access."));
             }
-        } else if matches!(review.operation, Operation::SignIn(_)) {
+        } else if matches!(review.operation, Operation::SignIn { .. }) {
             action = "Sign in";
         }
         body.child(

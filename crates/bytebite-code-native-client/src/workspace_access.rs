@@ -413,8 +413,14 @@ impl LocalWorkspace {
         self.engine.add_skill_files(name, files)
     }
 
-    pub async fn sign_in_to_server(&self, request: ServerSignIn) -> Result<(), String> {
-        self.engine.sign_in_to_server(request).await
+    pub async fn sign_in_to_server(
+        &self,
+        request: ServerSignIn,
+        revision: String,
+    ) -> Result<(), String> {
+        self.engine
+            .sign_in_to_reviewed_server(request, revision)
+            .await
     }
 
     pub fn resolve_extension_proposal(

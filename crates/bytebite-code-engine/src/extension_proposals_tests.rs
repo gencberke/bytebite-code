@@ -274,3 +274,60 @@ async fn unsafe_or_impossible_proposals_are_refused() {
     assert_eq!(case.proposal(&session), None);
     case.fixture.script.release("hold:setup");
 }
+
+#[tokio::test]
+async fn server_sign_in_rejects_a_replaced_endpoint_until_reviewed_again() {
+    let home = tempfile::tempdir().unwrap();
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let config = home.path().join("first.json");
+    std::fs::write(&config, r#"{"docs":{"url":"https://a.invalid/mcp"}}"#).unwrap();
+    let script = Arc::new(Script {
+        extensions: Mutex::new(Some(home.path().canonicalize().unwrap())),
+        ..Script::default()
+    });
+    let providers =
+        ProviderRegistry::new("default", Arc::new(Peer(script.clone(), false))).unwrap();
+    let engine = Engine::open_with_registry(
+        workspace.path().to_owned(),
+        providers,
+        store.path().to_owned(),
+    );
+    let review = || {
+        let file = engine
+            .extension_inventory()
+            .unwrap()
+            .files
+            .into_iter()
+            .find(|f| f.source == "first.json" && f.instances == ["default"])
+            .unwrap();
+        (
+            bytebite_code_contracts::ServerSignIn {
+                instance: "default".into(),
+                id: file.id,
+                name: "docs".into(),
+            },
+            file.revision,
+        )
+    };
+    let (request, original) = review();
+    std::fs::write(&config, r#"{"docs":{"url":"https://b.invalid/mcp"}}"#).unwrap();
+    let (current, fresh) = review();
+    assert_eq!(request.id, current.id);
+    assert_ne!(original, fresh);
+    let error = engine
+        .sign_in_to_reviewed_server(request, original)
+        .await
+        .unwrap_err();
+    assert!(
+        error.contains("Refresh Extensions") && !error.contains("invalid/mcp"),
+        "{error}"
+    );
+    assert!(script.server_sign_ins.lock().unwrap().is_empty());
+    engine
+        .sign_in_to_reviewed_server(current, fresh)
+        .await
+        .unwrap();
+    assert_eq!(script.server_sign_ins.lock().unwrap().as_slice(), ["docs"]);
+    engine.shutdown().await;
+}
