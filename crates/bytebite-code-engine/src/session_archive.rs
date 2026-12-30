@@ -17,6 +17,27 @@ use bytebite_code_contracts::{
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
 
+/// A local Restore stays bound to the archive the user actually saw.
+/// Wall-clock archive times can repeat. Keep the observation out of the
+/// persisted and remote contracts, whose lifetimes exceed this engine's.
+#[derive(Clone, Debug)]
+pub struct LocalArchiveEntry {
+    pub details: ArchivedSession,
+    pub epoch: String,
+    pub observed: u32,
+}
+
+impl LocalArchiveEntry {
+    pub fn restore_target(&self) -> super::LocalTarget {
+        super::LocalTarget::restore_archive(&self.epoch, &self.details.session_id, self.observed)
+    }
+}
+
+pub struct LocalArchivePage {
+    pub sessions: Vec<LocalArchiveEntry>,
+    pub next_cursor: Option<String>,
+}
+
 pub(super) const DAY_MS: f64 = 86_400_000.0;
 /// While the period is on, Sessions are checked again at least this often, so
 /// a due Session that still had work, or one unpinned since, is not missed.
@@ -867,6 +888,31 @@ impl Engine {
             })
             .await;
         })));
+    }
+
+    /// Read both the displayed page and each transition from one snapshot.
+    /// An unrelated event must not invalidate an unchanged archive row.
+    pub fn read_local_archived_sessions(
+        &self,
+        query: ArchivedSessionQuery,
+    ) -> Result<LocalArchivePage, String> {
+        let state = self.0.lock_state()?;
+        if !Self::history_readable(&state) || state.store.is_none() {
+            return Err("History is unavailable".into());
+        }
+        let page = state.archived_sessions(&query)?;
+        Ok(LocalArchivePage {
+            sessions: page
+                .sessions
+                .into_iter()
+                .map(|details| LocalArchiveEntry {
+                    observed: state.sessions[&details.session_id].archive_sequence,
+                    epoch: state.epoch.clone(),
+                    details,
+                })
+                .collect(),
+            next_cursor: page.next_cursor,
+        })
     }
 
     /// Archived Sessions, newest archived first, with their title, Project and archive time.

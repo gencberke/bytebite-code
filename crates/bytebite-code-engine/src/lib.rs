@@ -104,6 +104,7 @@ pub use local_target::LocalTarget;
 use managed_workspace::ManagedWorkspace;
 pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
+pub use session_archive::{LocalArchiveEntry, LocalArchivePage};
 use session_state::SessionState;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},

@@ -20,6 +20,10 @@ enum Action {
         session: String,
         observed: u32,
     },
+    RestoreArchive {
+        session: String,
+        observed: u32,
+    },
     UndoArchive {
         session: String,
         archived: u32,
@@ -49,6 +53,16 @@ impl LocalTarget {
         Self {
             epoch: epoch.into(),
             action: Action::Archive {
+                session: session.into(),
+                observed,
+            },
+        }
+    }
+
+    pub(super) fn restore_archive(epoch: &str, session: &str, observed: u32) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::RestoreArchive {
                 session: session.into(),
                 observed,
             },
@@ -139,6 +153,20 @@ impl LocalTarget {
             ) => {
                 return *id == row.id
                     && row.archive.is_none()
+                    && session.archive_sequence <= *observed
+                    && *observed <= state.sequence;
+            }
+            (
+                Action::RestoreArchive {
+                    session: id,
+                    observed,
+                },
+                Command::RestoreSession { .. },
+            ) => {
+                // Entries loaded at startup have revision zero. The epoch
+                // keeps that initial observation local to this engine.
+                return *id == row.id
+                    && row.archive.is_some()
                     && session.archive_sequence <= *observed
                     && *observed <= state.sequence;
             }

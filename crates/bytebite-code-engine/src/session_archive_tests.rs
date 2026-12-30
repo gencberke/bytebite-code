@@ -190,6 +190,16 @@ fn archived(engine: &Engine) -> Vec<(String, ArchiveReason)> {
         .collect()
 }
 
+fn displayed_archive(engine: &Engine) -> LocalTarget {
+    let page = engine
+        .read_local_archived_sessions(ArchivedSessionQuery {
+            cursor: None,
+            limit: Some(1),
+        })
+        .unwrap();
+    page.sessions[0].restore_target()
+}
+
 fn saved_reason(engine: &Engine, session: &str) -> Option<String> {
     let state = engine.0.state.lock().unwrap();
     state
@@ -273,6 +283,7 @@ async fn stale_local_actions_cannot_claim_or_undo_another_archive() {
     assert!(engine.dispatch(archive("other", &id)).accepted);
     let first = archive_sequence(&mut events, &id);
     let undo = LocalTarget::undo_archive(epoch, &id, first);
+    let displayed = displayed_archive(&engine);
     let first_at = engine.0.state.lock().unwrap().sessions[&id]
         .summary
         .archive
@@ -299,6 +310,8 @@ async fn stale_local_actions_cannot_claim_or_undo_another_archive() {
         let row = &mut state.sessions.get_mut(&id).unwrap().summary;
         row.archive.as_mut().unwrap().archived_at_ms = first_at;
     }
+    let late = engine.dispatch_current(restore("late-restore", &id), &displayed);
+    assert!(!late.accepted, "{late:?}");
     let late = engine.dispatch_current(restore("late-undo", &id), &undo);
     assert!(!late.accepted, "{late:?}");
     assert_eq!(saved_reason(&engine, &id).as_deref(), Some("manual"));
@@ -384,7 +397,7 @@ async fn manual_archive_and_restore_are_durable_idempotent_and_refuse_hidden_wor
 
     let mut events = engine.subscribe().events;
     let command = restore("restore-first", &first);
-    let restored = engine.dispatch(command.clone());
+    let restored = engine.dispatch_current(command.clone(), &displayed_archive(&engine));
     assert!(restored.accepted, "{restored:?}");
     assert_eq!(engine.dispatch(command), restored);
     let updates = drain(&mut events);
