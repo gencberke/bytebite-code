@@ -24,6 +24,7 @@ const text = { type: 'string' }
 const { values } = parseArgs({
   options: {
     stage: text,
+    'frame-diagnostic': { type: 'boolean', default: false },
     first: { ...text, default: 'tauri' },
     history: { type: 'boolean', default: false },
     preview: { type: 'boolean', default: false },
@@ -43,6 +44,11 @@ assert.match(values.pairs, /^(?:[1-9]|10)$/, 'expected 1 to 10 pairs')
 assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned beta source SHA')
 const targetPairs = Number(values.pairs)
 const diagnostic = values['background-diagnostic']
+const frameDiagnostic = values['frame-diagnostic']
+assert.ok(
+  !frameDiagnostic || (!diagnostic && !values.panes && !values.history && !values.preview),
+  'callback diagnostics require the foreground stream route'
+)
 assert.ok(!values.hidden || (values.preview && !diagnostic), '--hidden requires foreground --preview')
 const report = (pairs) => {
   const result = summarize(pairs)
@@ -162,6 +168,7 @@ async function run() {
     machine,
     targetPairs,
     first: values.first,
+    frameDiagnostic,
     runnerSource,
     identity,
     diagnostic,
@@ -192,6 +199,7 @@ async function run() {
         diagnostic,
         measureHidden: values.hidden,
         loadAverage: loadavg(),
+        frameDiagnostic,
         startedAt: new Date().toISOString(),
         samples: [],
         sampleErrors: [],
@@ -226,7 +234,22 @@ async function run() {
   }
   await save('summary.json', summary)
   console.log('Matched pairs', summary.counts.matched, 'of', targetPairs)
-  if (diagnostic) {
+  if (frameDiagnostic) {
+    assert.equal(summary.counts.matched, 0, 'diagnostic frames cannot score as resource runs')
+    for (const pair of pairs) {
+      for (const client of pair.order) {
+        const record = pair[client]
+        console.log(pair.number, client, record.cadence, record.launchEvidence)
+        if (
+          record.cadence?.status !== 'diagnostic' ||
+          record.launchEvidence?.status !== 'diagnostic' ||
+          record.reasons.length !== 1
+        )
+          process.exitCode = 2
+      }
+      if (JSON.stringify(pair.tauri.conditions) !== JSON.stringify(pair.gpui.conditions)) process.exitCode = 2
+    }
+  } else if (diagnostic) {
     assert.equal(summary.counts.matched, 0, 'background runs must never enter a paired score')
     console.log('Background diagnostic only. See individual raw records for process counts and footprint.')
   } else if (summary.counts.matched !== targetPairs) process.exitCode = 2

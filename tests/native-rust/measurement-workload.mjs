@@ -14,6 +14,7 @@ import { monitor } from './measurement-counters.mjs'
 import { drivePaneGates, paneMarks, paneSteps, runBrowserPanes, verifyPanePeer } from './measurement-panes.mjs'
 import { previewMarks, previewSteps, readFrame, runBrowserPreview, verifyPreviewPeer } from './measurement-preview.mjs'
 import { historyMarks, historySteps, scrollHistory } from './measurement-history.mjs'
+import { samplingMs } from './measurement-cadence.mjs'
 import { armRenderRound } from './measurement-paint.mjs'
 import { markScreens } from './measurement-results.mjs'
 
@@ -69,13 +70,37 @@ const baselineSteps = [
   pause(900)
 ]
 
-async function pageState(browser) {
-  return browser.execute(() => {
+async function pageState(browser, checkReady) {
+  return browser.execute((checkReady) => {
     const root = document.documentElement
     const turns = document.querySelectorAll('[data-turn-status]')
     const turn = turns.length === 1 ? turns[0].dataset : null
     const inputs = document.querySelectorAll('textarea[aria-label="Message"]')
+    const ready = {}
+    if (checkReady) {
+      const visible = (node) => {
+        if (!node) return false
+        const rect = node.getBoundingClientRect()
+        return (
+          rect.width > 0 &&
+          rect.height > 0 &&
+          node.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2))
+        )
+      }
+      const input = inputs[0]
+      ready.composerReady =
+        inputs.length === 1 &&
+        !input.readOnly &&
+        !input.disabled &&
+        document.activeElement === input &&
+        visible(input) &&
+        turns.length === 0
+      ready.rowVisible = [...document.querySelectorAll('[data-session-row-id]')].some(visible)
+      ready.engineReady = !!document.querySelector('[data-engine-ready="true"]')
+      ready.readyAt = Date.now()
+    }
     return {
+      ...ready,
       status: turn?.turnStatus ?? null,
       turn_id: turn?.turnId ?? null,
       session_id: turn?.sessionId ?? null,
@@ -92,7 +117,7 @@ async function pageState(browser) {
       material: root.dataset.windowMaterial ?? 'off',
       sidebar_rows: document.querySelectorAll('[data-session-row-id]').length
     }
-  })
+  }, checkReady)
 }
 
 export async function tauri({ binary, scratch, root, service, counter, record }) {
@@ -151,7 +176,11 @@ export async function tauri({ binary, scratch, root, service, counter, record })
       const checkpoint = async (name, extra) => {
         if (record.route.name === 'preview') extra = { frame: await browser.execute(readFrame) }
         const at = Date.now()
-        record.marks.push({ name, at, state: { ...(await pageState(browser)), ...extra } })
+        record.marks.push({
+          name,
+          at,
+          state: { ...(await pageState(browser, name === 'usable' && !!record.frameDiagnostic)), ...extra }
+        })
       }
       await composerReady(browser)
       await browser.$('[data-session-row-id]').waitForExist({ timeout: 10000 })
@@ -196,7 +225,7 @@ export async function tauri({ binary, scratch, root, service, counter, record })
         assert.equal(await input.getValue(), '', 'fresh Session must have an empty draft')
         await input.setValue(prompt)
         assert.equal(await input.getValue(), prompt)
-        await browser.execute(armRenderRound, round, prompt, prefix)
+        await browser.execute(armRenderRound, round, prompt, prefix, record.frameDiagnostic ? samplingMs : 0)
         await checkpoint('send')
         await browser.keys('Enter')
         await until(
@@ -277,6 +306,7 @@ export async function gpui({ binary, root, counter, record }) {
         : panes
           ? { BYTEBITE_CODE_NATIVE_MEASURE_PANES: '1' }
           : { BYTEBITE_CODE_NATIVE_MEASURE_RENDER: '1' }),
+    ...(record.frameDiagnostic ? { BYTEBITE_CODE_NATIVE_CALLBACK_MS: String(samplingMs) } : {}),
     BYTEBITE_CODE_DATA_DIR: join(root, 'store'),
     BYTEBITE_CODE_WORKSPACE: join(root, 'workspace'),
     BYTEBITE_CODE_CODEX_CONTROL_DIR: control,

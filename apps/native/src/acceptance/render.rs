@@ -20,6 +20,12 @@ struct Observation {
     turn_id: Option<String>,
     input_ms: f64,
     render_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    callbacks: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    witness_ms: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    callback_error: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<&'static str>,
 }
@@ -30,6 +36,7 @@ struct Probe {
     key: TabId,
     painted: bool,
     rows: Vec<Observation>,
+    callback_diagnostic: bool,
 }
 
 impl Global for Probe {}
@@ -65,6 +72,8 @@ pub(super) fn install(window: &Window, cx: &mut App) {
             key: 0,
             painted: false,
             rows: Vec::with_capacity(9),
+            callback_diagnostic: env::var_os("BYTEBITE_CODE_NATIVE_CALLBACK_MS").as_deref()
+                == Some("3000".as_ref()),
         });
     }
 }
@@ -118,6 +127,9 @@ pub(super) fn begin(
         turn_id,
         input_ms: probe.now(),
         render_ms: None,
+        callbacks: Vec::new(),
+        witness_ms: None,
+        callback_error: None,
         error: if !visible {
             Some("inactive window at input")
         } else if !valid {
@@ -126,7 +138,47 @@ pub(super) fn begin(
             None
         },
     });
+    if probe.callback_diagnostic && kind == Input::Key && visible && valid {
+        sample_callback(window, desktop.clone(), probe.rows.len() - 1);
+    }
     Ok(())
+}
+
+// Schedules callback opportunities during the bounded diagnostic only.
+// No refresh, notify or scene mutation. GPUI still wakes the display link.
+fn sample_callback(window: &Window, desktop: WeakEntity<Desktop>, index: usize) {
+    window.on_next_frame(move |window, cx| {
+        let probe = cx.global::<Probe>();
+        let now = probe.now();
+        let row = &probe.rows[index];
+        let valid = probe.rows.len() == index + 1
+            && window.window_handle() == probe.window
+            && window.is_visible()
+            && window.is_window_active()
+            && row.callbacks.len() < 2048
+            && desktop
+                .read_with(cx, |d, _| {
+                    d.active == probe.key
+                        && d.tabs
+                            .get(&probe.key)
+                            .and_then(|tab| tab.active_turn())
+                            .is_some_and(|turn| {
+                                turn.status == TurnStatus::Working
+                                    && row.session_id.as_ref() == Some(&turn.session_id)
+                                    && row.turn_id.as_ref() == Some(&turn.id)
+                            })
+                })
+                .unwrap_or(false);
+        let row = &mut cx.global_mut::<Probe>().rows[index];
+        if !valid {
+            row.callback_error = Some("stream window lost or interrupted");
+            return;
+        }
+        row.callbacks.push(now);
+        if now - row.input_ms < 3000. {
+            sample_callback(window, desktop, index);
+        }
+    });
 }
 
 pub(in crate::desktop) fn editor(
@@ -181,6 +233,10 @@ pub(in crate::desktop) fn target(
                     return;
                 }
                 probe.painted = true;
+                if probe.callback_diagnostic {
+                    let now = probe.now();
+                    probe.rows[index].witness_ms = Some(now);
+                }
                 window.on_next_frame(move |window, cx| {
                     let probe = cx.global_mut::<Probe>();
                     if probe.rows.len() != index + 1 {

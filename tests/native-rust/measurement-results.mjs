@@ -3,6 +3,7 @@
 import { checkPaneEvidence, paneMarks } from './measurement-panes.mjs'
 import { checkPreviewEvidence, previewMarks } from './measurement-preview.mjs'
 import { historyEvidence, historyMarks } from './measurement-history.mjs'
+import { cadenceEvidence, launchEvidence } from './measurement-cadence.mjs'
 import { renderObservations } from './measurement-paint.mjs'
 
 const mib = 1024 ** 2
@@ -281,7 +282,12 @@ export function analyze(record) {
       else metrics[name + '.' + key] = footprint(nearest, accept)
     }
   }
-  record.metrics = metrics
+  if (record.frameDiagnostic) {
+    record.cadence = cadenceEvidence(record)
+    record.launchEvidence = launchEvidence(record)
+    reasons.add('callback diagnostic, no resource score')
+  }
+  record.metrics = record.frameDiagnostic ? {} : metrics
   record.missing = missing
   record.reasons = [...reasons]
   record.status = reasons.size ? 'excluded' : 'measured'

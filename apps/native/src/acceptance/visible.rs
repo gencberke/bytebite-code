@@ -116,7 +116,35 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
                 })
             });
         state["history_top_id"] = json!(top.map(|t| &t.id));
-        state["history_at_end"] = json!(list.is_scrolled_to_end());
+        // A virtual list can keep older rows unmeasured indefinitely. Check
+        // the bottom edge of the actual latest Turn in the viewport instead
+        // of interpreting an unknown total height as a missing tail.
+        let at_end = top.and_then(|_| {
+            let history = tab.history.as_ref()?;
+            let last = history.turns.last()?;
+            if last.id != history.control.latest_turn.as_ref()?.id {
+                return Some(false);
+            }
+            let viewport = list.viewport_bounds();
+            let tail = history.turns.len() - 1;
+            // A freshly prepended page can invalidate the measurements below
+            // the viewport. A measured earlier row covering its bottom edge
+            // still proves there is more to scroll.
+            if !list.is_following_tail()
+                && (index..tail)
+                    .map_while(|i| list.bounds_for_item(i))
+                    .any(|row| row.bottom() >= viewport.bottom())
+            {
+                return Some(false);
+            }
+            let bounds = list.bounds_for_item(tail)?;
+            Some(
+                bounds.bottom() > viewport.top()
+                    && bounds.bottom() <= viewport.bottom() + px(1.)
+                    && bounds.intersect(&viewport).size.width > px(0.),
+            )
+        });
+        state["history_at_end"] = json!(at_end.or_else(|| list.is_scrolled_to_end()));
         state["history_paging"] = json!(tab.paging);
     }
     let Some(frame) = cx.try_global::<PaneFrames>() else {

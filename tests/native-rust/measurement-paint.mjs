@@ -1,6 +1,6 @@
 // This function is serialized into the measured page. The host only arms
 // the round and collects the rows. Its polling clock never enters a row.
-export function armRenderRound(round, prompt, prefix) {
+export function armRenderRound(round, prompt, prefix, callbackMs) {
   window.__pairedRender ??= { rows: [] }
   const probe = window.__pairedRender
   probe.listeners?.abort()
@@ -82,6 +82,27 @@ export function armRenderRound(round, prompt, prefix) {
       return
     }
     if (initial) Object.assign(row, { sessionId: initial.dataset.sessionId, turnId: initial.dataset.turnId })
+    if (kind === 'key' && callbackMs === 3000) {
+      row.callbacks = []
+      const tick = () => {
+        const now = performance.now()
+        if (
+          seen.stop ||
+          !foreground() ||
+          !initial.isConnected ||
+          initial.dataset.turnStatus !== 'working' ||
+          initial.dataset.sessionId !== row.sessionId ||
+          initial.dataset.turnId !== row.turnId ||
+          row.callbacks.length >= 2048
+        ) {
+          row.callbackError = 'stream window lost or interrupted'
+          return
+        }
+        row.callbacks.push(now)
+        if (now - inputMs < callbackMs) requestAnimationFrame(tick)
+      }
+      requestAnimationFrame(tick)
+    }
     let matched = false
     const frame = () => {
       const now = performance.now()
@@ -107,8 +128,10 @@ export function armRenderRound(round, prompt, prefix) {
           row.renderMs = now
           return
         }
-        if (ready) matched = true
-        else if (matched) row.error = 'visible result changed before next frame'
+        if (ready) {
+          matched = true
+          if (callbackMs) row.witnessMs = performance.now()
+        } else if (matched) row.error = 'visible result changed before next frame'
       } else if (row.sessionId) row.error = 'Turn disappeared'
       if (!row.error) requestAnimationFrame(frame)
     }
