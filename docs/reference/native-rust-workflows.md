@@ -335,3 +335,152 @@ additional reproducible failure in the supplied code. The existing journeys
 now exercise the new transitions without separate launches for each
 control. Windows passed 31 local checks at `14cb8d6e`. Platform UI and
 visual qualification remain separate.
+
+## Local files, Changes, terminal, media and previews
+
+`a1fbc5e6..1bb51509` covers the 50 entries in workflow five. The runnable
+build and checksums are in `candidates/1bb51509`. Mac evidence is
+under `artifacts/gen-410/night-20261230/`. The driver used the real native
+window, disposable stores, local workspaces and scripted providers.
+Where a launch or copy was intercepted, the evidence stops at that boundary.
+
+### Workspace state and user actions
+
+- **Changes.** The inspector requests a Git snapshot for the selected
+  path and layer. Reloading just the diff left Back showing an older list
+  (`changes-refresh-red`, step 18). The list and selection now move
+  together. The inspector and open Session details refresh when another
+  Session in that workspace finishes. `linked-panel-a`, `linked-sessions-a`,
+  `details-change-linked` and `changes-disappear` include an empty list and a
+  disappearing patch. The focused-window refresh floor is ten seconds.
+  There is no poll per key.
+- **Review.** An edited or staged file cannot silently replace the original
+  quoted lines. `diff-review-b` checked the warning. Removing a comment then
+  left focus on its unmounted button. `comment-edit-b` passed 79 steps,
+  including eight checks of both drafts and their saved state after adding,
+  editing, cancelling and removing the original range. Only the two initial
+  Turns reached the peer.
+- **Files.** Preserve names and paths across refresh. The old tree opened
+  the next row after a rename. `files-rename-red`, `files-lost-red` and
+  `files-up-red` cover three ways to lose the selection. `files-up-green`
+  and `deleted-search` also check recovery after recreation. Output links
+  use the full path. `generated-green` opened the fifth CSV despite a duplicate
+  basename. `generated-mixed` separated five outputs from one change.
+- **Tabs.** `panel-menu-c` passed 111 steps and 44 after restart. Drag a tab,
+  move it from either menu action without replacing the selected file, reach
+  both overflow edges using the keyboard and hide and reopen the panel.
+  Compare the restored window before deliberately resizing it.
+- **Editor.** The client checks the workspace and resolves the saved editor
+  at launch. A late error used to show up in a different Session. In
+  `editor-position-b`, a real link opened line 1, column 3. The private
+  launcher probe held the request through a switch, failed once, and saw
+  the same target on Retry. Duplicate input while opening caused no launch.
+  The general editor spec allows external absolute targets. The narrower
+  GEN-410 `extra-editor-route` rule retains workspace confinement.
+  `doc-image-red` and `doc-image-green` cover explicit file actions on a
+  verified local file with an invalid image. This does not grant access to
+  absent files, links or denied entries.
+- **Terminal.** `export-refresh-a` checked the resume command digest and
+  explicit refresh twice. The first refresh imported one Turn and the second
+  imported none. Neither launched a provider. The route is Session details
+  and the user's own terminal. `handoff-unicode-green-b` checks macOS folder
+  spelling. No user terminal, real editor or system clipboard was used.
+
+### Saved files and reply content
+
+- **Attachments.** The engine owns the sent bytes. `attachment-focus-green`
+  verified wrapping between dialog controls on an image and a text attachment.
+  `saved-images-b` removed the test sources before Send and opened two distinct
+  charts named Chart.png through Session details. Temporarily withholding
+  just the first private copy produced a visible failure. Retry returned
+  its original ID and decoded color. Escape restored visible focus and the
+  draft. The first run lost focus on the closed Details row.
+- **Replies.** `fence-complete` shows readable source during an incomplete
+  fence, then a diagram and highlighted Rust. `illustration-green` separates
+  a pending preview from an invalid diagram or rejected formula.
+  `rich-links-app` and `links-missing-green` protect references across cards.
+  `local-tables-a` checked five CSV or Markdown digests, numeric order in
+  both directions, stable ties, reset and the inline source order.
+- **Gallery and live pages.** Only visible picture cards compete for reads
+  (`image-visible-green`). `gallery-trap-fix` checked keyboard containment,
+  activation of the correct file and focus on return. Failed live pages wait
+  for explicit Retry. `live-retry-route`, `live-focus-green` and
+  `expanded-return` check temporary covers, expansion and narrow return.
+  Windows video codecs, host counts on all targets and graphical comparison
+  remain platform checks.
+
+### Playback and document controls
+
+- The verified recording owns duration and the last playable offset. The
+  previous decoder lost four seconds from two PCM fixtures. `sound-duration-b`
+  checked the last 250 ms against 2,000 samples. `sound-clocks-green` and
+  `sound-replaced` keep each Chat's paused position and discard stale state
+  after replacement at the same path. These check playback state and sample
+  counts. They do not qualify speakers or system codecs.
+- `sound-seek-b` turned six rapid key presses into an initial request and
+  one final request. Dragging sends one seek on release. An independent
+  review found that Stop during opening could resume at 10 s. The same
+  operation in `sound-opening-green` resumes at zero. A superseded Pause
+  cannot restart playback. `opening-handoff` includes 24 switches, one
+  worker and one replaceable pending request. Repeated links share the
+  time but only the initiating card owns the controls.
+- Escape restores the current number before closing an expanded file.
+  Page Up once stayed on page 2 (`doc-paging-red`). `doc-copy-a` checked
+  the actual scaled PDF selection against the digest of “Weekly activity”
+  at 75%. `doc-bounds` checked scrolling and the 50–300% limits. `docs-more`
+  covered a 40-page PDF, Word, sheet selection, a broken PDF and Retry.
+  Encrypted input is refused in the isolated reader tests.
+- The supplied deck only has text. The first custom image-only slide
+  failed at step 18 in `local-slide-test/slide-red`. `slide-final-a` checked
+  48 steps through the original deck and PDF. The title and subtitle use
+  the layout and master boxes. `local-slide-mixed/slide-mixed-a` checked
+  56 steps including a PNG at 10%, a JPEG at 40%, expansion, 150%, 75%
+  and a return to the parked second slide. The external target has a
+  matching package member. It still showed only the caption and warning.
+  `slide-photo-red` failed on the internal JPEG. `slide-photo-b` passed
+  22 document checks in 0.02 s after a 9.73 s build. The diagnostic app
+  took 23.46 s to build and the original deck journey took 4.61 s.
+- The passive reader uses revision-bound ranges and one slide task per
+  inspector. Only local slide, layout, master and raster parts participate.
+  Decoded frames share an 8 MiB allowance per slide. Each slide releases
+  its GPU images when evicted or parked. Nonrepresentable pages explicitly
+  fall back to text. Complex DrawingML, theme details, master artwork,
+  Word pagination and images, and spreadsheet styling and charts remain
+  visual comparison gaps. The navigation evidence does not establish
+  fidelity for these states.
+
+### Seven open and close cycles
+
+`local-slide-life/slide-life-b` opened a two-slide presentation seven
+times in the same hidden Mac driver, navigated to the image-only page
+and returned to Changes. Each page used a 1,536 × 1,152 PNG. The 114
+steps produced one scripted Turn. Host physical footprint sampled at
+400 ms peaked at 111.11 MiB. The last three open-page medians were
+103.39 MiB each. The final 30 s and 60 s samples both read 88.52 MiB.
+After five seconds of the last idle interval, process physical disk
+read and write counters stayed flat. This isolated lifetime check
+excludes helper and provider costs. Keep the paired foreground workload
+and GPU measurements separate.
+
+### Review and remaining checks
+
+The files below are in `review/` at the evidence root. The candidate
+is a diagnostic build with a private launcher and scripted peer. Use the
+per-run source manifests to identify the earlier builds.
+
+- `local-files-neon.md` led to selection guards, Retry and queued refresh
+  fixes. The parent Changes list has no wrapped source rows to remount.
+  `local-media-neon.md` led to mounted keyboard targets, focus return and
+  gallery control fixes. The expanded reply has its own mount path. The
+  shell cover and page lifetime decisions precede the individual card
+  mounts. The supplied snippets alone did not include these gates.
+- `local-audio-neon.md` and `local-ownership-opus.md` led to the bounded
+  handoff, stale source, duplicate controls and Stop fixes above. The
+  proposed editor identity race required reassigning a Session after its
+  first receipt. No such reassignment was found on this route.
+- The app journeys share the same scripted Turn where possible. The
+  additional checks protect stale selections, missing files, playback
+  handoff, quote ownership and access to original content. The earlier
+  Windows runs passed 33 checks at `f1599d4f` and 13 at `2602c7f1`.
+  The latter run took 0.74 s after a 520.95 s build. These were compiled
+  controls without interactive desktop access. Debian remained on battery.
