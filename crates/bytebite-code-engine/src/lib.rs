@@ -472,6 +472,9 @@ impl State {
                     if state.summary.archive.is_some() != session.archive.is_some() {
                         state.archive_sequence = self.sequence;
                     }
+                    if state.summary.archive_wait != session.archive_wait {
+                        state.archive_wait_sequence = self.sequence;
+                    }
                     state.summary = session.clone();
                     state.detail.title = session.title.clone();
                     state.detail.project_id = session.project_id.clone();
@@ -2288,7 +2291,9 @@ impl Engine {
     ) -> Option<CommandReceipt> {
         if !matches!(
             operation,
-            Command::ArchiveSession { .. } | Command::RestoreSession { .. }
+            Command::ArchiveSession { .. }
+                | Command::RestoreSession { .. }
+                | Command::CancelArchiveWait { .. }
         ) && let Some(session) = operation.session_id()
             && self.load_latest_turn(state, session).is_err()
         {

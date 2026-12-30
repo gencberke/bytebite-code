@@ -1067,6 +1067,41 @@ async fn cancelling_a_waiting_archive_delivers_the_results_and_keeps_the_session
     });
 }
 
+#[tokio::test]
+async fn delayed_cancel_cannot_drop_a_new_archive_wait_on_the_same_turn() {
+    let (fixture, _store) = checked_fixture().await;
+    let (parent, _) = fixture
+        .idle_parent_with("hold:parent", &[("hold:child", "Child")])
+        .await;
+    let request = || {
+        assert!(
+            fixture
+                .archive_with_tasks(&parent, ArchiveDelegatedTasks::AfterTheyEnd)
+                .accepted
+        );
+        let control = fixture.engine.read_session_control(&parent).unwrap();
+        crate::LocalTarget::cancel_archive_wait(&control.epoch, &parent, control.sequence)
+    };
+    let cancel = || Command::CancelArchiveWait {
+        command_id: id(),
+        session_id: parent.clone(),
+    };
+    let old = request();
+    let first = fixture.archive_wait(&parent).unwrap();
+    fixture.accept(cancel());
+    let current = request();
+    assert_eq!(fixture.archive_wait(&parent), Some(first.clone()));
+    let stale = fixture.engine.dispatch_current(cancel(), &old);
+    assert!(!stale.accepted);
+    assert_eq!(fixture.archive_wait(&parent), Some(first));
+    // A repeated request is idempotent, and other engine events do not
+    // change the identity of an existing wait.
+    request();
+    assert!(fixture.engine.dispatch_current(cancel(), &current).accepted);
+    assert!(fixture.archive_wait(&parent).is_none());
+    fixture.script.release("hold:child");
+}
+
 /// When the last task ends and something else blocks the archive, the
 /// request ends, the Session says why, and the owed result is queued as
 /// usual.

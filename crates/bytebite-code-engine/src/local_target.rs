@@ -20,6 +20,10 @@ enum Action {
         session: String,
         observed: u32,
     },
+    CancelArchiveWait {
+        session: String,
+        observed: u32,
+    },
     RestoreArchive {
         session: String,
         observed: u32,
@@ -53,6 +57,16 @@ impl LocalTarget {
         Self {
             epoch: epoch.into(),
             action: Action::Archive {
+                session: session.into(),
+                observed,
+            },
+        }
+    }
+
+    pub fn cancel_archive_wait(epoch: &str, session: &str, observed: u32) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::CancelArchiveWait {
                 session: session.into(),
                 observed,
             },
@@ -144,6 +158,21 @@ impl LocalTarget {
         // A Session can emit several SessionArchived notifications while
         // still archived. Only an actual transition changes the generation.
         match (&self.action, command) {
+            (
+                Action::CancelArchiveWait {
+                    session: id,
+                    observed,
+                },
+                Command::CancelArchiveWait { .. },
+            ) => {
+                return *id == row.id
+                    && row.archive.is_none()
+                    && session.archive_wait_sequence <= *observed
+                    && row.archive_wait.as_ref().is_some_and(|request| {
+                        request.state == bytebite_code_contracts::ArchiveWaitState::Waiting
+                    })
+                    && *observed <= state.sequence;
+            }
             (
                 Action::Archive {
                     session: id,
