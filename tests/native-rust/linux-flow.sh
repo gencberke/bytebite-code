@@ -28,11 +28,16 @@ export HOME="$root/home" XDG_RUNTIME_DIR="$root/runtime" XAUTHORITY="$root/Xauth
 export XDG_CACHE_HOME="$HOME/.cache" XDG_CONFIG_HOME="$HOME/.config" XDG_DATA_HOME="$HOME/.local/share"
 export CODEX_HOME="$root/store/codex-home" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null
 unset WAYLAND_DISPLAY DBUS_SESSION_BUS_ADDRESS XDG_SESSION_TYPE
-git init -qb main --template="$root/template" "$root/workspace"
-git -C "$root/workspace" -c user.name=QA -c user.email=local@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m initial
+journey=${3:-streamed}
+project="$root/workspace"
+if [[ $journey == activity-worktree ]]; then project="$root/repository"; fi
+git init -qb main --template="$root/template" "$project"
+git -C "$project" -c user.name=QA -c user.email=local@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m initial
+if [[ $journey == activity-worktree ]]; then
+  git -C "$project" worktree add -q -b activity-check "$root/workspace"
+fi
 touch "$root/control/more" "$root/control/interrupt-terminal" "$XAUTHORITY"
 # Mirror the inputs in screens.mjs and journeys.mjs without Node in the image.
-journey=${3:-streamed}
 scenario=streamed
 case "$journey" in
   onboarding) export BYTEBITE_CODE_NATIVE_FIRST_RUN=1 ;;
@@ -40,7 +45,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|activity-idle|activity-archive|archive-tray|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|session-menu-keys)
+  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|activity-idle|activity-archive|activity-worktree|archive-tray|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|session-menu-keys)
     if [[ $journey == initial-provider* ]]; then touch "$root/control/primary-signed-out"; fi
     if [[ $journey == initial-provider-* ]]; then touch "$root/control/hold-second"; fi
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
@@ -251,6 +256,7 @@ case "$journey" in
   question-receipt|archive-undo|archive-tray) captures=3 ;;
   # Hover the only row while editing a different draft.
   activity-archive) captures=2 ;;
+  activity-worktree) captures=1 ;;
   stream-reply|delta-reply) captures=5 ;;
   tail-reply) captures=6 ;;
   long-reply|large-diff) captures=4 ;;

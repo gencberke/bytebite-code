@@ -183,6 +183,7 @@ impl Desktop {
             self.sidebar_state.undo = Default::default();
         }
         self.model = model;
+        self.refresh_activity_checkouts(cx);
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
         self.online = true;

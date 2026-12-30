@@ -1754,6 +1754,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    state["activity_worktree"] = json!(
+        d.summary(d.active)
+            .and_then(|session| d.activity_worktree(&session.workspace))
+    );
     state
 }
 

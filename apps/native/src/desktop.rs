@@ -590,6 +590,7 @@ impl Desktop {
             }
             if window.is_window_active() {
                 this.check_accounts_on_focus();
+                this.refresh_activity_checkouts(cx);
             }
             if window.is_window_active() && !cfg!(feature = "acceptance") {
                 this.preferences
@@ -698,6 +699,7 @@ impl Desktop {
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
         self.update_detail_agents(&events, cx);
+        let mut refresh_checkouts = false;
         let mut sidebar = false;
         let mut refresh = false;
         let mut archive_changed = false;
@@ -709,7 +711,10 @@ impl Desktop {
             self.sidebar_state.undo.observe(&event);
             use EngineUpdate::*;
             match &event.update {
-                CheckoutSwitched { .. } => self.before_checkout(cx),
+                CheckoutSwitched { .. } => {
+                    refresh_checkouts = true;
+                    self.before_checkout(cx);
+                }
                 DraftChanged { draft: Some(next) } => self.reconcile_branch(next),
                 BackgroundTaskChanged { session_id, task } => {
                     if let Some(details) = &mut self.details {
@@ -731,7 +736,13 @@ impl Desktop {
                         outcome.message.as_deref().unwrap_or("Removal failed.")
                     ));
                 }
-                TurnChanged { session_id, turn } => self.stops.observe(session_id, turn),
+                TurnChanged { session_id, turn } => {
+                    refresh_checkouts |= matches!(
+                        turn.status,
+                        TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Interrupted
+                    );
+                    self.stops.observe(session_id, turn);
+                }
                 SessionRemoved { session_id } | SessionArchived { session_id } => {
                     self.cancel_selection_for(session_id);
                     self.stops.remove(session_id)
@@ -759,6 +770,12 @@ impl Desktop {
             if let SessionChanged { session } = &event.update
                 && session.archive.is_none()
             {
+                let previous = self.model.session(&session.id);
+                if previous
+                    .is_none_or(|old| old.workspace != session.workspace || old.archive.is_some())
+                {
+                    refresh_checkouts |= self.new_activity_workspace(&session.workspace);
+                }
                 if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
                     t.archive
                         .as_ref()
@@ -771,7 +788,7 @@ impl Desktop {
                     retry.insert(key);
                     refresh = true;
                 }
-                if self.model.session(&session.id).is_none() {
+                if previous.is_none() {
                     // If closing was deferred while a draft was being saved,
                     // a later Restore must also restart the first transcript.
                     for (&key, tab) in &self.tabs {
@@ -940,6 +957,9 @@ impl Desktop {
                     .follow_close(k, before, self.navigation.revision);
             }
             self.settle_archive_undo(window, cx);
+        }
+        if refresh_checkouts {
+            self.refresh_activity_checkouts(cx);
         }
         if sidebar {
             self.sync_branches(window, cx);

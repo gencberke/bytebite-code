@@ -20,7 +20,7 @@ mod time;
 
 use bytebite_code_contracts::{SettingsSnapshot, Snapshot};
 
-pub use activity_view::{ActivityRow, merged};
+pub use activity_view::{ActivityRow, merged, merged_with_checkouts};
 pub use filters::ActivityFilters;
 pub use settings::{ActivityGrouping, sidebar_grouping};
 pub use time::{age, age_with_deadline};

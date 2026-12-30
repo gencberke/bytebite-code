@@ -1,7 +1,7 @@
 use std::cmp::Ordering;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use bytebite_code_contracts::{SessionSummary, Snapshot};
+use bytebite_code_contracts::{SessionSummary, Snapshot, WorkspaceCheckout};
 
 use crate::activity::Group;
 use crate::activity::filters::ActivityFilters;
@@ -61,6 +61,26 @@ pub fn merged<'a, 'r>(
     filters: &ActivityFilters,
     opened: Option<(&str, &str)>,
 ) -> (Vec<Group<ActivityRow<'a>>>, usize, i64) {
+    merged_with_checkouts(
+        computers,
+        grouping,
+        now_ms,
+        filters,
+        opened,
+        &HashMap::new(),
+    )
+}
+
+/// Only the local computer owns these Git readings. A peer may use the exact
+/// same workspace path for a different checkout.
+pub fn merged_with_checkouts<'a, 'r>(
+    computers: impl IntoIterator<Item = (&'a str, &'a Snapshot, &'r state::ReadTimes)>,
+    grouping: ActivityGrouping,
+    now_ms: i64,
+    filters: &ActivityFilters,
+    opened: Option<(&str, &str)>,
+    local: &HashMap<String, WorkspaceCheckout>,
+) -> (Vec<Group<ActivityRow<'a>>>, usize, i64) {
     let mut hidden = 0;
     let today_start = time::local_day_start_ms(now_ms);
     let since = filters.period_start_ms(today_start);
@@ -96,12 +116,21 @@ pub fn merged<'a, 'r>(
                 state::needs_you_rank(state)
             };
             let attention = rank.is_some();
-            if opened != Some((computer, session.id.as_str()))
-                && !filters.matches(computer, session, state, attention, since)
+            let linked = if computer == "local"
+                && !filters.worktree.is_empty()
+                && let Some(checkout) = local.get(&session.workspace)
             {
+                checkout.is_worktree
+            } else {
+                session.worktree.is_some()
+            };
+            let matches = |state, attention| {
+                filters.matches(computer, session, state, attention, since, linked)
+            };
+            if opened != Some((computer, session.id.as_str())) && !matches(state, attention) {
                 // An Idle filter can reveal a row even when the list is empty.
                 if let Some(at) = expiry.filter(|&at| at > now_ms)
-                    && filters.matches(computer, session, SessionState::Idle, false, since)
+                    && matches(SessionState::Idle, false)
                 {
                     refresh = refresh.min(at);
                 }

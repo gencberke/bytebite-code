@@ -103,6 +103,7 @@ impl State {
 
 impl Desktop {
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
+        self.watch_activity_checkouts(visible, cx);
         let computers = &mut self.sidebar_state.computers;
         if visible == computers.active {
             return;

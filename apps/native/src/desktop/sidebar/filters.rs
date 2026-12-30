@@ -185,12 +185,13 @@ impl State {
             let opened = selected
                 .filter(|id| self.opened.as_deref() == Some(*id))
                 .map(|id| ("local", id));
-            let (groups, hidden, refresh) = activity::merged(
+            let (groups, hidden, refresh) = activity::merged_with_checkouts(
                 self.computers.inputs(model),
                 activity::sidebar_grouping(&model.settings),
                 chrono::Utc::now().timestamp_millis(),
                 &self.filters,
                 opened,
+                &self.checkouts.values,
             );
             // A tab opened outside Activity becomes sticky only after it
             // actually matched these filters. A peer can have the same ID.

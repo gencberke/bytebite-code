@@ -64,6 +64,7 @@ impl ActivityFilters {
         state: SessionState,
         attention: bool,
         since_ms: f64,
+        linked: bool,
     ) -> bool {
         if !self.environment.is_empty() && !self.environment.iter().any(|value| value == computer) {
             return false;
@@ -92,11 +93,7 @@ impl ActivityFilters {
             }
         }
         if !self.worktree.is_empty() {
-            let worktree = if session.worktree.is_some() {
-                "linked"
-            } else {
-                "plain"
-            };
+            let worktree = if linked { "linked" } else { "plain" };
             if !self.worktree.iter().any(|value| value == worktree) {
                 return false;
             }

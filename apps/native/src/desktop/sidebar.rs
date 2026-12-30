@@ -1,5 +1,6 @@
 mod archive_tray;
 mod archive_undo;
+mod checkouts;
 mod computers;
 mod filters;
 mod indicator;
@@ -57,6 +58,7 @@ impl Render for SessionRows {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) undo: archive_undo::Undo,
+    checkouts: checkouts::Checkouts,
     computers: computers::Computers,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
@@ -333,12 +335,13 @@ impl Desktop {
                 .filter(|id| self.activity && state.opened.as_deref() == Some(*id))
                 .map(|id| ("local", id));
             let all = activity::ActivityFilters::default();
-            activity::merged(
+            activity::merged_with_checkouts(
                 state.computers.inputs(&self.model),
                 activity::ActivityGrouping::default(),
                 now,
                 if self.activity { &state.filters } else { &all },
                 opened,
+                &state.checkouts.values,
             )
             .0
             .into_iter()
@@ -650,11 +653,20 @@ impl Desktop {
         });
         let name = computer.map_or_else(|| name.to_owned(), |c| format!("{c} · {name}"));
         let provider = provider_label(&s.provider);
-        let label = format!(
+        let worktree = if owner.is_none() {
+            self.activity_worktree(&s.workspace)
+        } else {
+            None
+        };
+        let mut label = format!(
             "{}, {name}, {provider}, {}, {age}",
             s.title,
             status.map_or(if s.unread { "Unread" } else { "Idle" }, |mark| mark.label)
         );
+        if let Some(branch) = worktree {
+            label.push_str(", Worktree ");
+            label.push_str(branch);
+        }
         let menu_open = self
             .menu_trigger
             .as_ref()
@@ -680,10 +692,31 @@ impl Desktop {
             refresh.set(refresh.get().min(next_age));
         }
         let age = caption(age, p).text_color(secondary);
-        let mut details = row()
-            .w_full()
-            .gap(px(8.))
-            .child(caption(name, p).text_color(secondary).flex_1().truncate());
+        let project = caption(name, p).text_color(secondary).min_w_0().truncate();
+        let place = if let Some(branch) = worktree.filter(|_| !compact) {
+            let tip = format!("Worktree · {branch}");
+            row().flex_1().gap(px(6.)).child(project).child(
+                row()
+                    .id("session-worktree")
+                    .min_w(px(14.))
+                    .flex_shrink(99.)
+                    .overflow_hidden()
+                    .gap(px(4.))
+                    .child(mark("folder-git-2", 14., secondary))
+                    .child(
+                        caption(branch.to_owned(), p)
+                            .text_color(secondary)
+                            .min_w_0()
+                            .truncate(),
+                    )
+                    .tooltip(move |w, cx| {
+                        gpui_component::tooltip::Tooltip::new(tip.clone()).build(w, cx)
+                    }),
+            )
+        } else {
+            project.flex_1()
+        };
+        let mut details = row().w_full().gap(px(8.)).child(place);
         // Only the local menu has a command route here. A peer owns its own Session IDs.
         let quick_archive = self.activity && owner.is_none() && !self.editing_session();
         let show_actions = menu_open || touch;

@@ -3,7 +3,8 @@ use bytebite_code_contracts::{
     ArchiveReason, ChildRequests, CommandCatalog, CompactionTrigger, DelegatedBy, MessageQueue,
     ModelSelection, PROFILE_RETIRED_REASON, PROVIDER_REMOVED_REASON, Project, ProviderUpdates,
     QueuedMessage, SessionArchive, SessionLimit, SessionSummary, SessionWorktree,
-    SessionWorktreeState, Setting, SettingsSnapshot, Snapshot, TurnStatus, WorktreeProvenance,
+    SessionWorktreeState, Setting, SettingsSnapshot, Snapshot, TurnStatus, WorkspaceCheckout,
+    WorktreeProvenance,
 };
 use chrono::{Local, TimeZone};
 use serde_json::{Value, json};
@@ -639,6 +640,18 @@ fn project_rows_keep_snapshot_indices_when_another_project_is_added() {
     assert_eq!(rows(&snap), vec![vec![(2, "other")], app, vec![]]);
 }
 
+fn linked_worktree() -> Box<SessionWorktree> {
+    Box::new(SessionWorktree {
+        path: "/work/tree".into(),
+        name: "tree".into(),
+        common_dir: "/work/.git".into(),
+        subfolder: String::new(),
+        checkout_folder: "/work".into(),
+        provenance: WorktreeProvenance::Reused,
+        state: SessionWorktreeState::Ready,
+    })
+}
+
 #[test]
 fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
     let now = local_ms(2026, 11, 29, 10, 0);
@@ -660,15 +673,7 @@ fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
     read_done_fresh.last_activity_at_ms = (now - 10_000) as f64;
     let mut worked = session("worked");
     worked.project_id = Some("other".into());
-    worked.worktree = Some(Box::new(SessionWorktree {
-        path: "/work/tree".into(),
-        name: "tree".into(),
-        common_dir: "/work/.git".into(),
-        subfolder: String::new(),
-        checkout_folder: "/work".into(),
-        provenance: WorktreeProvenance::Reused,
-        state: SessionWorktreeState::Ready,
-    }));
+    worked.worktree = Some(linked_worktree());
     worked.last_activity_at_ms = local_ms(2026, 11, 20, 12, 0) as f64;
 
     let snap = snapshot(
@@ -862,6 +867,51 @@ fn merged_activity_keeps_duplicate_ids_distinct_and_sorts_across_computers() {
     assert_eq!(hidden, 1);
     assert_eq!(groups[0].sessions.len(), 1);
     assert_eq!(groups[0].sessions[0].source, 0);
+}
+
+#[test]
+fn local_checkout_overrides_session_worktrees_without_affecting_a_peer_at_the_same_path() {
+    let mut request = session("request");
+    request.pending_requests = 1;
+    let mut former = session("former");
+    former.pending_requests = 1;
+    former.workspace = "/work/tree".into();
+    former.worktree = Some(linked_worktree());
+    let shared = snapshot(vec![request, former, session("finished")], vec![]);
+    let reads = state::ReadTimes::default();
+    let inputs = [("mobile", &shared, &reads), ("local", &shared, &reads)];
+    let grouping = ActivityGrouping {
+        attention: true,
+        last_activity: false,
+    };
+    let filters = ActivityFilters {
+        worktree: vec!["linked".into()],
+        status: vec!["attention".into(), "idle".into()],
+        ..Default::default()
+    };
+    let checkout = |is_worktree| WorkspaceCheckout {
+        label: "main".into(),
+        is_worktree,
+        detached: false,
+    };
+    let local = std::collections::HashMap::from([
+        ("/workspace".into(), checkout(true)),
+        ("/work/tree".into(), checkout(false)),
+    ]);
+    let (groups, hidden, at) =
+        merged_with_checkouts(inputs, grouping, 29_999, &filters, None, &local);
+    let visible: Vec<_> = groups
+        .iter()
+        .flat_map(|group| &group.sessions)
+        .map(|row| (row.source, row.session.id.as_str()))
+        .collect();
+    assert_eq!(visible, [(0, "former"), (1, "request")]);
+    assert_eq!((hidden, at), (2, 30_000));
+    let (groups, _, at) = merged_with_checkouts(inputs, grouping, 30_000, &filters, None, &local);
+    assert_eq!(groups[1].sessions.len(), 1);
+    assert_eq!(groups[1].sessions[0].source, 1);
+    assert_eq!(groups[1].sessions[0].session.id, "finished");
+    assert_eq!(at, i64::MAX);
 }
 
 #[test]

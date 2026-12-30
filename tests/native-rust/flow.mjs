@@ -33,6 +33,7 @@ assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' ne
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const remote = name === 'remote'
+const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
 if (name === 'idle-composer') {
   assert.ok(!values.background && !values.occluded, 'The idle composer requires a focused window')
@@ -42,20 +43,12 @@ if (
   (offlineGrant ||
     name === 'remote-pairing-focus' ||
     journey.html ||
-    [
-      'question-pair',
-      'question-receipt',
-      'mac-quit',
-      'mac-focus-login',
-      'activity-idle',
-      'activity-archive',
-      'archive-undo'
-    ].includes(name))
+    activeList ||
+    ['question-pair', 'question-receipt', 'mac-quit', 'mac-focus-login'].includes(name))
 ) {
   throw new Error('This journey requires a visible window')
 }
-if (name === 'activity-idle' || name === 'activity-archive' || name === 'archive-undo')
-  assert.ok(!values.occluded, 'Activity needs a visible window')
+if (activeList) assert.ok(!values.occluded, 'Activity needs a visible window')
 const reply = journey.reply ?? values.reply
 const questionPair = name === 'question-pair' || name === 'question-receipt'
 const largeOutput = name === 'large-output' || name === 'archive-session'
@@ -143,7 +136,11 @@ if (values.occluded || values.background) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1
 if (values.background) env.BYTEBITE_CODE_NATIVE_BACKGROUND = '1'
 if (values['first-run'] || journey.firstRun) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
 const git = (...args) => execFileSync('git', args, { env, cwd: root, windowsHide: true })
-const project = remote ? join(workspace, 'remote-workbench') : workspace
+const project = remote
+  ? join(workspace, 'remote-workbench')
+  : name === 'activity-worktree'
+    ? path('repository')
+    : workspace
 git('init', '-q', '-b', 'main', '--template=' + path('template'), project)
 if (remote) {
   if (!windows) env.SHELL = '/bin/sh'
@@ -166,6 +163,7 @@ git(
   '-m',
   'initial'
 )
+if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
 if (name === 'panel-workspace-keys') {
   for (const file of ['alpha.txt', 'baker.txt', 'bravo.txt', 'romeo.txt']) {
     await writeFile(join(workspace, file), file + '\n', { flag: 'wx' })

@@ -1051,6 +1051,16 @@ export const journeys = {
       { op: 'check_draft', text: unsent, new_session: true }
     ]
   },
+  'activity-worktree': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ visible: true, sidebar: true, activity: false, menu: null, activity_worktree: null }),
+      sidebar('activity'),
+      wait({ ...listedReply, activity_worktree: 'activity-check' }),
+      capture
+    ]
+  },
   'activity-archive': {
     reply: 'Completed',
     steps: [
@@ -2145,6 +2155,7 @@ const singleTurnCaptures = new Map([
   ['session-menu-keys', 4],
   ['activity-archive', 3],
   ['archive-tray', 4],
+  ['activity-worktree', 1],
   ['archive-undo', 6],
   ['large-output', 6],
   ['question-receipt', 3],
