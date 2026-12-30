@@ -180,6 +180,7 @@ impl Desktop {
             || self.model.snapshot.sequence != model.snapshot.sequence;
         // An unchanged subscription cannot hide a different archive occurrence.
         if reload_history {
+            self.release_undo_focus(window, cx);
             self.sidebar_state.undo = Default::default();
         }
         let new_epoch = self.model.snapshot.epoch != model.snapshot.epoch;

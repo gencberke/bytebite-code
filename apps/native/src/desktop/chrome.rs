@@ -253,7 +253,7 @@ impl Desktop {
                         .get(&key)?
                         .archive
                         .as_ref()
-                        .map(|a| a.title.clone())
+                        .map(|a| a.details.title.clone())
                 })
                 .filter(|s| !s.is_empty())
                 .unwrap_or_else(|| "New session".into());

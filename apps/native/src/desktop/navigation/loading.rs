@@ -146,7 +146,7 @@ impl Tab {
             generation: self.generation,
             session,
             epoch: epoch.to_owned(),
-            archive: self.archive.as_ref().map(|row| row.archived_at_ms),
+            archive: self.archive.as_ref().map(|row| row.details.archived_at_ms),
             position,
             destination,
             refresh,
@@ -256,7 +256,7 @@ impl Desktop {
         }
         if !valid
             || tab.session.as_ref() != Some(&intent.session)
-            || tab.archive.as_ref().map(|row| row.archived_at_ms) != intent.archive
+            || tab.archive.as_ref().map(|row| row.details.archived_at_ms) != intent.archive
         {
             cx.notify();
             return;
@@ -333,7 +333,7 @@ impl Desktop {
         let generation = tab.generation;
         let session = tab.session.clone();
         let epoch = self.model.snapshot.epoch.clone();
-        let archive = tab.archive.as_ref().map(|row| row.archived_at_ms);
+        let archive = tab.archive.as_ref().map(|row| row.details.archived_at_ms);
         tab.loading.wake = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(500))
@@ -345,7 +345,7 @@ impl Desktop {
                         && this.online
                         && t.session == session
                         && this.model.snapshot.epoch == epoch
-                        && t.archive.as_ref().map(|row| row.archived_at_ms) == archive
+                        && t.archive.as_ref().map(|row| row.details.archived_at_ms) == archive
                 }) else {
                     return;
                 };
@@ -442,6 +442,12 @@ impl Tab {
             self.list.scroll_to_end();
         }
         self.loading.behind = transcript.is_none();
+        if let Some(entry) = &mut self.archive {
+            // A gap can hide a new archive with the same wall-clock time.
+            // Only a newly published history can rebind its Restore action.
+            entry.epoch.clone_from(&history.control.epoch);
+            entry.observed = history.control.sequence;
+        }
         self.install_history(history);
         if !intent.refresh {
             self.fault = None;

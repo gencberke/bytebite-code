@@ -1,6 +1,7 @@
 //! Host-bound application preferences. No independent profile discovery or
 //! provider calls. The local engine owns the saved values and diagnostics.
 mod archive;
+pub use archive::Stamp as ArchiveStamp;
 pub use archive::archived_label;
 mod releases;
 mod retention;
@@ -45,7 +46,7 @@ enum Change {
     Setting(String, Option<Value>),
     // Only a list action owns a row error. The conversation and Undo
     // handle their own receipts but all four controls share pending state.
-    Restore(String, Option<u64>),
+    Restore(String, Option<archive::Stamp>),
 }
 
 impl GeneralState {
@@ -214,9 +215,19 @@ impl Preferences {
         if let Change::Restore(session, Some(stamp)) = action
             && self.archive_watched()
         {
-            self.general_state
-                .archive
-                .restore_result(&session, stamp, error.as_deref());
+            let shown =
+                self.general_state
+                    .archive
+                    .restore_result(&session, &stamp, error.as_deref());
+            if !shown && error.is_some() {
+                // A replaced or paged-out row cannot carry this refusal.
+                // Let the desktop display it when only the tray is open.
+                if !self.visible {
+                    cx.notify();
+                    return false;
+                }
+                self.notice = error;
+            }
         } else if error.is_some() {
             self.notice = error;
         }

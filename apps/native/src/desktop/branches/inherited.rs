@@ -338,7 +338,7 @@ impl Desktop {
                         };
                         let source = &reading.place.source;
                         if source.accepts(source.anchor(), &control.summary) {
-                            s.open_archived_relative(&control.summary, w, cx);
+                            s.open_archived_relative(&control, w, cx);
                         } else {
                             s.notice = Some("Could not verify the original session.".into());
                         }

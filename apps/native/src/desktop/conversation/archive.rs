@@ -53,7 +53,7 @@ impl Desktop {
                     "Restore",
                     p,
                     cx,
-                    move |this, _, cx| {
+                    move |this, window, cx| {
                         if this.covered()
                             || !this.online
                             || this.closing()
@@ -71,30 +71,35 @@ impl Desktop {
                         let (Some(archive), Some(history)) = (&tab.archive, &tab.history) else {
                             return;
                         };
-                        if this.preferences.read(cx).restoring(&archive.session_id)
-                            || history.control.session_id != archive.session_id
+                        if this
+                            .preferences
+                            .read(cx)
+                            .restoring(&archive.details.session_id)
+                            || archive.epoch != this.model.snapshot.epoch
+                            || history.control.session_id != archive.details.session_id
                             || history.control.epoch != this.model.snapshot.epoch
                             || history
                                 .control
                                 .summary
                                 .archive
-                                .is_none_or(|a| a.archived_at_ms != archive.archived_at_ms)
+                                .is_none_or(|a| a.archived_at_ms != archive.details.archived_at_ms)
                         {
                             return;
                         }
                         let token = id();
-                        let session = archive.session_id.clone();
+                        let session = archive.details.session_id.clone();
                         let command = Command::RestoreSession {
                             command_id: token.clone(),
                             session_id: session.clone(),
                         };
-                        if this.send(command, cx) {
+                        if this.send_observed(command, Some(archive.restore_target()), cx) {
                             this.preferences.update(cx, |prefs, cx| {
                                 prefs.track_restore(token.clone(), &session, None, cx)
                             });
                             let tab = this.tabs.get_mut(&key).unwrap();
                             tab.archive_restore = Some(token);
                             tab.fault = None;
+                            this.focus.focus(window, cx);
                         }
                     },
                 )
@@ -155,7 +160,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Option<AnyElement> {
         let tab = self.tabs.get(&key)?;
-        let row_id = &tab.archive.as_ref()?.session_id;
+        let row_id = &tab.archive.as_ref()?.details.session_id;
         let history = tab.history.as_ref()?;
         let turn = history
             .turns

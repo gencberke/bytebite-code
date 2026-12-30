@@ -83,7 +83,7 @@ struct RetainedStop {
 
 struct Tab {
     // Archive membership never enters the active session snapshot.
-    archive: Option<bytebite_code_contracts::ArchivedSession>,
+    archive: Option<bytebite_code_engine::LocalArchiveEntry>,
     archive_restore: Option<String>,
     session: Option<String>,
     input: Entity<TextareaState>,
@@ -189,7 +189,7 @@ enum Popover {
     Resources,
     Updates,
     Activity,
-    ArchiveIds(String, u64),
+    ArchiveIds(String, crate::preferences::ArchiveStamp),
     Shortcuts,
     Awake,
     Checkout,
@@ -822,7 +822,7 @@ impl Desktop {
                 if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
                     t.archive
                         .as_ref()
-                        .is_some_and(|a| a.session_id == session.id)
+                        .is_some_and(|a| a.details.session_id == session.id)
                 }) {
                     tab.archive = None;
                     tab.archive_restore = None;
@@ -1177,9 +1177,11 @@ impl Desktop {
             &command,
             Command::SelectSession { .. } | Command::RestoreSession { .. }
         ) && command.session_id().is_some_and(|id| {
-            self.tabs
-                .values()
-                .any(|t| t.archive.as_ref().is_some_and(|row| row.session_id == id))
+            self.tabs.values().any(|t| {
+                t.archive
+                    .as_ref()
+                    .is_some_and(|row| row.details.session_id == id)
+            })
         }) {
             return Err("This session is archived. Restore it first.");
         }

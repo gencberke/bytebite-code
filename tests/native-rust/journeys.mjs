@@ -1032,6 +1032,31 @@ export const journeys = {
       capture
     ]
   },
+  'archive-restore-race': {
+    reply: 'Completed',
+    steps: [
+      ...openSettingsArchive(),
+      hitArchive('settings_restore'),
+      wait({ settings_archive: { reads: 1, rows: 1, settled: true, confirming: true } }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, settings_page: 'Archive' }),
+      { op: 'hold_reconnect' },
+      { op: 'hold_ordinary' },
+      hitArchive('settings_restore'),
+      wait({ settings_archive: { reads: 1, rows: 1, settled: false, confirming: false } }),
+      { op: 'rearchive_session' },
+      { op: 'release_dispatch' },
+      // Wait for the stale Restore receipt before allowing a replacement snapshot.
+      wait({ online: false, settings_archive: { reads: 1, rows: 1, settled: true, confirming: false } }),
+      capture,
+      { op: 'release_reconnect' },
+      wait({ online: true, sessions: 0, settings_archive: { reads: 2, rows: 1, settled: true, confirming: false } }),
+      hitArchive('open'),
+      wait({ settings: false, archive_history: true, sessions: 0, turns: 1 }),
+      { op: 'check_no_composer' },
+      capture
+    ]
+  },
   'archive-restore-offline': {
     reply: 'Completed',
     steps: [
@@ -1106,7 +1131,6 @@ export const journeys = {
       wait({ archive_tab: true, archive_history: true, editor: false, sessions: 0, history: true }),
       { op: 'check_no_composer' },
       capture,
-      ...copyReply([archivedReply]),
       wait({ archive_tab: true, editor: false, sessions: 0 }),
       sidebar('archived'),
       wait({ archive_open: false, archived_rows: null, archive_tab: true }),
@@ -1115,6 +1139,8 @@ export const journeys = {
       { op: 'subscription_gaps' },
       wait({ online: false, archive_tab: true, archive_history: true }),
       { op: 'hold_reconnect' },
+      ...copyReply([archivedReply]),
+      wait({ online: false, archive_tab: true, editor: false, sessions: 0 }),
       { op: 'release_reconnect' },
       wait({
         online: true,
@@ -2558,7 +2584,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(params('thread/resume').length, 0)
       assert.equal(params('thread/inject_items').length + params('turn/steer').length, 0)
     }
-    if (name === 'archive-offline' || name === 'archive-refresh' || name === 'archive-restore-offline') {
+    if (['archive-offline', 'archive-refresh', 'archive-restore-offline', 'archive-restore-race'].includes(name)) {
       assert.equal(params('thread/start').length, 1)
       assert.equal(
         params('thread/resume').length + params('thread/inject_items').length + params('turn/steer').length,
@@ -2566,6 +2592,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       )
       const [original, , after] = events.filter((e) => e.capture).map((e) => e.state)
       if (name === 'archive-offline') assert.equal(after.session_id, original.session_id)
+      if (name === 'archive-restore-race') {
+        assert.ok(original.session_id && original.turn_id)
+        assert.equal(after.session_id, original.session_id)
+        assert.equal(after.turn_id, original.turn_id)
+      }
     }
     if (name === 'activity-archive' || name === 'archive-undo') {
       assert.equal(starts[0].input.length, 1)

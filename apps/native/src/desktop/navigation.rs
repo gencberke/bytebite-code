@@ -283,11 +283,11 @@ impl Desktop {
 
     pub(super) fn open_archived(
         &mut self,
-        entry: bytebite_code_contracts::ArchivedSession,
+        entry: bytebite_code_engine::LocalArchiveEntry,
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        let session = entry.session_id.clone();
+        let session = entry.details.session_id.clone();
         // Keep the user's current surface and selection on any refusal. The
         // connection bar or the in-progress action already explains a block.
         if !self.online || !self.dismiss(cx) {

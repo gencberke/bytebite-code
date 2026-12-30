@@ -29,6 +29,7 @@ pub(in crate::desktop) struct Undo {
     offer: Option<(Pending, Instant)>,
     restore: Option<Pending>,
     expiry: Option<Task<()>>,
+    focus: Option<FocusHandle>,
 }
 
 impl Undo {
@@ -170,11 +171,17 @@ impl Undo {
     // The tab selected automatically as the archived one closes is not a
     // new user choice. Never make the same exception for a later switch.
     pub(in crate::desktop) fn follow_close(&mut self, key: TabId, before: u64, after: u64) {
-        if let Some(p) = &mut self.archive
-            && p.observed.is_some()
-            && p.origin == Some((key, before))
+        // A failed draft save can defer the close until after publication or Undo.
+        for p in self
+            .archive
+            .iter_mut()
+            .filter(|p| p.observed.is_some())
+            .chain(self.offer.iter_mut().map(|(p, _)| p))
+            .chain(self.restore.iter_mut())
         {
-            p.origin = Some((key, after));
+            if p.origin == Some((key, before)) {
+                p.origin = Some((key, after));
+            }
         }
     }
 
@@ -265,12 +272,27 @@ impl Desktop {
         }
     }
 
+    pub(in crate::desktop) fn release_undo_focus(&mut self, window: &mut Window, cx: &mut Cx) {
+        if let Some(focus) = self.sidebar_state.undo.focus.take()
+            && focus.is_focused(window)
+            && self.sidebar
+            && self.peer.is_none()
+        {
+            self.archive_heading.focus(window, cx);
+        }
+    }
+
     pub(in crate::desktop) fn settle_archive_undo(&mut self, window: &mut Window, cx: &mut Cx) {
+        let published = self.sidebar_state.undo.publish(Instant::now());
+        if published || self.sidebar_state.undo.offer.is_none() {
+            self.release_undo_focus(window, cx);
+        }
         let undo = &mut self.sidebar_state.undo;
-        if undo.publish(Instant::now()) {
-            undo.expiry = Some(cx.spawn(async move |view, cx| {
+        if published {
+            undo.focus = Some(cx.focus_handle().tab_stop(true));
+            undo.expiry = Some(cx.spawn_in(window, async move |view, cx| {
                 cx.background_executor().timer(OFFER).await;
-                let _ = view.update(cx, |this, cx| {
+                let _ = view.update_in(cx, |this, window, cx| {
                     let undo = &mut this.sidebar_state.undo;
                     if undo
                         .offer
@@ -279,6 +301,7 @@ impl Desktop {
                     {
                         undo.offer = None;
                         undo.expiry = None;
+                        this.release_undo_focus(window, cx);
                         cx.notify();
                     }
                 });
@@ -302,7 +325,7 @@ impl Desktop {
         }
     }
 
-    fn undo_archive(&mut self, expected: &str, cx: &mut Cx) {
+    fn undo_archive(&mut self, expected: &str, window: &mut Window, cx: &mut Cx) {
         if !self.online || self.closing() || self.popover.is_some() {
             return;
         }
@@ -328,6 +351,7 @@ impl Desktop {
             let token = command.id().to_owned();
             let sent = self.send_observed(command, Some(target), cx);
             if sent {
+                self.release_undo_focus(window, cx);
                 self.preferences.update(cx, |prefs, cx| {
                     prefs.track_restore(token, &session, None, cx)
                 });
@@ -360,13 +384,13 @@ impl Desktop {
                         "Undo",
                         p,
                         cx,
-                        move |this, window, cx| {
-                            // The offer vanishes on restore or expiry. Keep window
-                            // shortcuts routed through a control that survives it.
-                            this.archive_heading.focus(window, cx);
-                            this.undo_archive(&token, cx);
-                        },
+                        move |this, window, cx| this.undo_archive(&token, window, cx),
                     )
+                    .track_focus(self.sidebar_state.undo.focus.as_ref()?)
+                    .on_mouse_down(MouseButton::Left, |_, window, cx| {
+                        window.prevent_default();
+                        cx.stop_propagation();
+                    })
                     .when(pending, |b| b.tab_stop(false).cursor_default().opacity(0.5))
                     .h(px(24.))
                     .text_size(px((p.ui_size - 2.).max(10.))),
@@ -585,6 +609,34 @@ mod tests {
             };
             undo.receipt(restore.id(), &result);
             assert!(undo.reopen(4).is_none());
+        }
+    }
+
+    #[test]
+    fn a_deferred_close_follows_the_offer_or_restore_only_without_intervening_edits() {
+        let now = Instant::now();
+        for submitted in [false, true] {
+            for before in [4, 5] {
+                let mut undo = requested();
+                undo.observe(&archived("one", 41));
+                undo.follow_close(7, 4, 4); // Draft save failed.
+                undo.receipt("archive", &receipt("archive", "one"));
+                assert!(undo.publish(now));
+                if !submitted {
+                    undo.follow_close(7, before, before + 1);
+                }
+                let (command, _) = undo.begin_restore("archive", "epoch", now).unwrap();
+                undo.restore_submitted(true);
+                if submitted {
+                    undo.follow_close(7, before, before + 1);
+                }
+                undo.active("one", 42);
+                undo.receipt(command.id(), &receipt(command.id(), "one"));
+                assert_eq!(
+                    undo.reopen(before + 1).as_deref(),
+                    (before == 4).then_some("one")
+                );
+            }
         }
     }
 

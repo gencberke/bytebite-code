@@ -52,10 +52,11 @@ fn archive_entry(row: &SessionSummary, project_name: Option<String>) -> Option<A
 impl Desktop {
     pub(super) fn open_archived_relative(
         &mut self,
-        row: &SessionSummary,
+        control: &bytebite_code_contracts::SessionControl,
         w: &mut Window,
         cx: &mut Cx,
     ) {
+        let row = &control.summary;
         let project_name = self
             .model
             .snapshot
@@ -67,7 +68,15 @@ impl Desktop {
             self.notice = Some("Could not verify this archived session.".into());
             return;
         };
-        self.open_archived(entry, w, cx);
+        self.open_archived(
+            bytebite_code_engine::LocalArchiveEntry {
+                details: entry,
+                epoch: control.epoch.clone(),
+                observed: control.sequence,
+            },
+            w,
+            cx,
+        );
     }
 
     pub(super) fn fork_marker(
@@ -143,7 +152,7 @@ impl Desktop {
                         if s.summary(key)
                             .is_some_and(|row| linked(row, &marker, &control.summary))
                         {
-                            s.open_archived_relative(&control.summary, w, cx);
+                            s.open_archived_relative(&control, w, cx);
                         } else {
                             s.notice = Some("Could not verify this fork.".into());
                         }

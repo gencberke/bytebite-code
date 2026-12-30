@@ -1,19 +1,21 @@
 //! Expand the local archive inside the sidebar. The list and Settings
 //! watch the same paged read, with no reads when both are closed.
 use super::*;
-use bytebite_code_contracts::ArchivedSession;
+use crate::preferences::ArchiveStamp;
+use bytebite_code_engine::LocalArchiveEntry;
 
 impl Desktop {
     fn archive_card(
         &self,
-        entry: &ArchivedSession,
+        archive: &LocalArchiveEntry,
         selected: bool,
         restoring: bool,
         p: Palette,
         cx: &Cx,
     ) -> Div {
+        let entry = &archive.details;
         let id = entry.session_id.clone();
-        let stamp = entry.archived_at_ms.to_bits();
+        let stamp = ArchiveStamp::of(archive);
         let secondary = p.sidebar.blend(p.foreground.opacity(0.8));
         let project = entry
             .project_name
@@ -44,12 +46,13 @@ impl Desktop {
             .text_color(p.muted)
             .child(crate::preferences::archived_label(entry.archived_at_ms));
         let open_id = id.clone();
+        let open_stamp = stamp.clone();
         let open = action(
             format!("open-archived-{}", entry.session_id),
             entry.title.clone(),
             p,
             cx,
-            move |this, w, cx| this.read_from_tray(&open_id, stamp, w, cx),
+            move |this, w, cx| this.read_from_tray(&open_id, &open_stamp, w, cx),
         )
         .w_full()
         .flex_col()
@@ -63,6 +66,7 @@ impl Desktop {
         .child(title)
         .child(date);
         let restore_id = id.clone();
+        let restore_stamp = stamp.clone();
         let restore = icon(
             format!("restore-{}", entry.session_id),
             format!("Restore {}", entry.title),
@@ -71,7 +75,7 @@ impl Desktop {
             cx,
             move |this, w, cx| {
                 if !restoring {
-                    this.restore_from_tray(&restore_id, stamp, w, cx);
+                    this.restore_from_tray(&restore_id, &restore_stamp, w, cx);
                 }
             },
         )
@@ -103,7 +107,7 @@ impl Desktop {
                 MouseButton::Right,
                 cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
-                    this.tray_ids(&id, stamp, w, cx);
+                    this.tray_ids(&id, &stamp, w, cx);
                 }),
             )
             .child(open)
@@ -249,10 +253,21 @@ impl Desktop {
                 .tabs
                 .get(&self.active)
                 .and_then(|t| t.archive.as_ref())
-                .is_some_and(|a| a.session_id == row.session_id);
+                .is_some_and(|a| {
+                    a.details.session_id == row.details.session_id
+                        && a.epoch == row.epoch
+                        && a.observed >= row.observed
+                        && a.details.archived_at_ms == row.details.archived_at_ms
+                });
         column()
             .w_full()
-            .child(self.archive_card(row, selected, prefs.restoring(&row.session_id), p, cx))
+            .child(self.archive_card(
+                row,
+                selected,
+                prefs.restoring(&row.details.session_id),
+                p,
+                cx,
+            ))
             .when_some(page.restore_error(row), |el, error| {
                 el.child(
                     caption(error.to_owned(), p)
@@ -266,26 +281,23 @@ impl Desktop {
     fn tray_entry<'a>(
         &self,
         session: &str,
-        stamp: u64,
+        stamp: &ArchiveStamp,
         cx: &'a App,
-    ) -> Option<&'a ArchivedSession> {
+    ) -> Option<&'a LocalArchiveEntry> {
         let prefs = self.preferences.read(cx);
         let page = prefs.tray()?;
-        if !self.sidebar
-            || !self.online
-            || self.closing()
-            || self.model.session(session).is_some()
-            || page.loading
+        if !self.sidebar || self.closing() || self.model.session(session).is_some() || page.loading
         {
             return None;
         }
         page.rows
             .iter()
-            .find(|row| row.session_id == session && row.archived_at_ms.to_bits() == stamp)
+            .find(|row| row.details.session_id == session && stamp.matches(row))
     }
 
-    fn read_from_tray(&mut self, session: &str, stamp: u64, w: &mut Window, cx: &mut Cx) {
-        if !self.can_select_tab(cx) || self.preferences.read(cx).restoring(session) {
+    fn read_from_tray(&mut self, session: &str, stamp: &ArchiveStamp, w: &mut Window, cx: &mut Cx) {
+        if !self.online || !self.can_select_tab(cx) || self.preferences.read(cx).restoring(session)
+        {
             return;
         }
         if let Some(row) = self.tray_entry(session, stamp, cx).cloned() {
@@ -293,10 +305,17 @@ impl Desktop {
         }
     }
 
-    fn restore_from_tray(&mut self, session: &str, stamp: u64, w: &mut Window, cx: &mut Cx) {
-        if self.tray_entry(session, stamp, cx).is_none()
-            || self.preferences.read(cx).restoring(session)
-            || !self.can_select_tab(cx)
+    fn restore_from_tray(
+        &mut self,
+        session: &str,
+        stamp: &ArchiveStamp,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(entry) = self.tray_entry(session, stamp, cx) else {
+            return;
+        };
+        if !self.online || self.preferences.read(cx).restoring(session) || !self.can_select_tab(cx)
         {
             return;
         }
@@ -305,24 +324,28 @@ impl Desktop {
             command_id: token.clone(),
             session_id: session.to_owned(),
         };
-        if self.send(command, cx) {
+        if self.send_observed(command, Some(entry.restore_target()), cx) {
             self.archive_heading.focus(w, cx);
             self.preferences.update(cx, |prefs, cx| {
-                prefs.track_restore(token, session, Some(stamp), cx);
+                prefs.track_restore(token, session, Some(stamp.clone()), cx);
             });
         }
     }
 
-    fn tray_ids(&mut self, session: &str, stamp: u64, w: &mut Window, cx: &mut Cx) {
+    fn tray_ids(&mut self, session: &str, stamp: &ArchiveStamp, w: &mut Window, cx: &mut Cx) {
         if self.tray_entry(session, stamp, cx).is_some() {
-            self.toggle(Popover::ArchiveIds(session.to_owned(), stamp), w, cx);
+            self.toggle(
+                Popover::ArchiveIds(session.to_owned(), stamp.clone()),
+                w,
+                cx,
+            );
         }
     }
 
     pub(in crate::desktop) fn archived_ids_menu(
         &self,
         session: &str,
-        stamp: u64,
+        stamp: &ArchiveStamp,
         p: Palette,
         cx: &Cx,
     ) -> Div {
@@ -330,6 +353,7 @@ impl Desktop {
         let Some(entry) = self.tray_entry(session, stamp, cx) else {
             return menu.child(caption("Session unavailable", p));
         };
+        let entry = &entry.details;
         for (key, label, value) in [
             (
                 "copy-archive-session",

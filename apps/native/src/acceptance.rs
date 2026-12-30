@@ -149,6 +149,7 @@ enum Step {
     FillOrdinary,
     HoldControl,
     ReleaseDispatch,
+    RearchiveSession,
     SubscriptionGaps,
     HoldReconnect,
     ReleaseReconnect,
@@ -612,6 +613,46 @@ impl Plan {
                         })
                     })??;
                     ensure!(held.is_some(), "could not hold dispatch");
+                }
+                Step::RearchiveSession => {
+                    use bytebite_code_contracts::{ArchivedSessionQuery, Command};
+
+                    ensure!(held.is_some(), "hold Restore before the competing writes");
+                    let engine =
+                        cx.update(|_, cx| desktop.read_with(cx, |d, _| d.host.engine.clone()))??;
+                    // Another writer uses this same isolated store, bypassing only
+                    // the desktop queue. Both transitions go through engine admission.
+                    tokio::task::spawn_blocking(move || -> Result<()> {
+                        let page = engine
+                            .read_archived_sessions(ArchivedSessionQuery {
+                                cursor: None,
+                                limit: Some(2),
+                            })
+                            .map_err(anyhow::Error::msg)?;
+                        let [entry] = page.sessions.as_slice() else {
+                            anyhow::bail!("expected one archived session");
+                        };
+                        for command in [
+                            Command::RestoreSession {
+                                command_id: super::id(),
+                                session_id: entry.session_id.clone(),
+                            },
+                            Command::ArchiveSession {
+                                command_id: super::id(),
+                                session_id: entry.session_id.clone(),
+                            },
+                        ] {
+                            let receipt = engine.dispatch(command);
+                            ensure!(
+                                receipt.accepted
+                                    && receipt.session_id.as_ref() == Some(&entry.session_id),
+                                "competing archive transition failed: {:?}",
+                                receipt.error
+                            );
+                        }
+                        Ok(())
+                    })
+                    .await??;
                 }
                 Step::ReleaseDispatch => {
                     held.take()
@@ -1601,9 +1642,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("archive_undo_id".into(), json!(offer.map(|(session, _)| session))),
             ("archive_open".into(), json!(d.preferences.read(cx).tray().is_some())),
             ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
-            ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.session_id))))),
+            ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.details.session_id))))),
             ("archived_rows".into(), json!(d.preferences.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
-            ("archived_id".into(), json!(d.preferences.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.session_id))),
+            ("archived_id".into(), json!(d.preferences.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.details.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
             ("idle_only".into(), json!(d.sidebar_state.driver_idle_only())),
             ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar_state.driver_kept(&s.id)))),
@@ -2060,7 +2101,7 @@ impl Control {
                 } else {
                     "open-archived"
                 };
-                Some(format!("{action}-{}", entry.session_id))
+                Some(format!("{action}-{}", entry.details.session_id))
             }
             Hover | QuickArchive | SessionMenu | Open if d.activity && d.popover.is_none() => {
                 let [row] = rows.as_slice() else { return None };

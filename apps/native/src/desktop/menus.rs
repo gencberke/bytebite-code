@@ -213,7 +213,7 @@ impl Desktop {
             }
             Popover::ArchiveIds(id, stamp) => {
                 attachment = Some((Anchor::TopLeft, Anchor::TopLeft, 0.));
-                self.archived_ids_menu(id, *stamp, p, cx)
+                self.archived_ids_menu(id, stamp, p, cx)
             }
             Popover::Awake => {
                 attachment = Some((Anchor::TopRight, Anchor::BottomRight, -6.));

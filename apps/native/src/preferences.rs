@@ -4,6 +4,7 @@ mod account;
 mod appearance;
 mod controls;
 mod general;
+pub use general::ArchiveStamp;
 pub use general::archived_label;
 mod launch_at_login;
 mod notifications;
@@ -49,7 +50,7 @@ pub enum PreferencesEvent {
     SidebarSubmitted { token: String, value: Value },
     SigningOut,
     Close,
-    OpenArchive(bytebite_code_contracts::ArchivedSession),
+    OpenArchive(bytebite_code_engine::LocalArchiveEntry),
     OpenPeer(crate::remote::Peer, String),
 }
 
@@ -371,6 +372,15 @@ impl Preferences {
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.send_observed(command, None, cx)
+    }
+
+    fn send_observed(
+        &mut self,
+        command: Command,
+        target: Option<bytebite_code_engine::LocalTarget>,
+        cx: &mut Context<Self>,
+    ) {
         if self.onboarding && self.setup_read_only {
             return;
         }
@@ -387,7 +397,7 @@ impl Preferences {
             }
             _ => None,
         };
-        self.notice = if self.dispatch.send(command) {
+        self.notice = if self.dispatch.submit(command, target) {
             if let Some(event) = sidebar {
                 cx.emit(event);
             }
