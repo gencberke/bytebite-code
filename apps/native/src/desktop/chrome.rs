@@ -696,7 +696,7 @@ impl Desktop {
                 self.sync_composer_hint(key, window, cx);
                 self.conversation(key, width - right - rail - inset, window, cx)
             } else {
-                self.welcome(key, width - right - rail, window, cx)
+                self.welcome(key, width - right - rail, cx)
             };
             let bounds = pane.body.clone();
             let chat = column()

@@ -30,7 +30,7 @@ use line::{faint, timestamp};
 
 #[derive(Default)]
 pub(super) struct ConversationState {
-    transcript: std::cell::OnceCell<Entity<Transcript>>,
+    content: std::cell::OnceCell<Entity<TabContent>>,
     details: HashMap<String, bool>,
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
@@ -277,14 +277,14 @@ impl ConversationState {
 
 /// GPUI associates keyed Markdown state (including its fade timer) with
 /// the rendering entity. Keep that lifetime local to this tab's viewport.
-struct Transcript {
+struct TabContent {
     desktop: WeakEntity<Desktop>,
     key: TabId,
     width: f32,
     _updates: Subscription,
 }
 
-impl Transcript {
+impl TabContent {
     fn new(key: TabId, width: f32, cx: &mut Cx) -> Entity<Self> {
         let desktop = cx.entity();
         cx.new(|cx| Self {
@@ -296,11 +296,15 @@ impl Transcript {
     }
 }
 
-impl Render for Transcript {
+impl Render for TabContent {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.desktop
-            .update(cx, |d, cx| {
-                d.transcript_body(self.key, self.width, window, cx)
+            .update(cx, |d, cx| match d.tabs.get(&self.key) {
+                None => div(),
+                Some(tab) if tab.session.is_none() => {
+                    d.welcome_content(self.key, self.width, window, cx)
+                }
+                Some(_) => d.transcript_body(self.key, self.width, window, cx),
             })
             .unwrap_or_else(|_| div())
     }
@@ -315,7 +319,7 @@ impl Desktop {
             .flat_map(|key| std::iter::once(key).chain(self.side_of(key)))
         {
             let tab = &self.tabs[&key];
-            if let Some(view) = tab.conversation.transcript.get()
+            if let Some(view) = tab.conversation.content.get()
                 && let Some(session) = &tab.session
                 && events.iter().any(|event| matches!(
                     &event.update, EngineUpdate::ContentAppended { session_id, .. } if session == session_id
@@ -324,6 +328,25 @@ impl Desktop {
                 cx.notify(view.entity_id());
             }
         }
+    }
+
+    pub(super) fn tab_content(
+        &self,
+        key: TabId,
+        width: f32,
+        cx: &mut Cx,
+    ) -> impl IntoElement + use<> {
+        let view = self.tabs[&key]
+            .conversation
+            .content
+            .get_or_init(|| TabContent::new(key, width, cx));
+        if view.read(cx).width != width {
+            view.update(cx, |view, cx| {
+                view.width = width;
+                cx.notify();
+            });
+        }
+        view.clone().cached(StyleRefinement::default().size_full())
     }
 
     fn transcript_body(&mut self, key: TabId, width: f32, window: &mut Window, cx: &mut Cx) -> Div {
@@ -431,17 +454,7 @@ impl Desktop {
                         .map(|line| line.mx(px(12.))),
                 );
             } else {
-                let view = tab
-                    .conversation
-                    .transcript
-                    .get_or_init(|| Transcript::new(key, width, cx));
-                if view.read(cx).width != width {
-                    view.update(cx, |view, cx| {
-                        view.width = width;
-                        cx.notify();
-                    });
-                }
-                area = area.child(view.clone().cached(StyleRefinement::default().size_full()));
+                area = area.child(self.tab_content(key, width, cx));
             }
             let reload = history.needs_latest_read(self.online);
             if reload

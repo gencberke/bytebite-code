@@ -662,7 +662,17 @@ impl Desktop {
         self.reference_target(key, outer.child(body.child(tools)), cx)
     }
 
-    pub(super) fn welcome(&self, key: TabId, width: f32, window: &Window, cx: &Cx) -> Div {
+    pub(super) fn welcome(&self, key: TabId, width: f32, cx: &mut Cx) -> Div {
+        column()
+            .flex_1()
+            .min_h_0()
+            .relative()
+            .overflow_hidden()
+            .child(self.scene.clone())
+            .child(self.tab_content(key, width, cx))
+    }
+
+    pub(super) fn welcome_content(&self, key: TabId, width: f32, window: &Window, cx: &Cx) -> Div {
         let p = self.palette;
         let draft = self.model.snapshot.draft.as_ref();
         let place = draft
@@ -841,29 +851,21 @@ impl Desktop {
             input = input.child(caption(error.clone(), p).px(px(14.)).text_color(p.warning));
         }
         let compact = window.viewport_size().height < px(640.);
-        column()
-            .flex_1()
-            .min_h_0()
-            .relative()
-            .overflow_hidden()
-            .items_center()
-            .justify_center()
-            .child(self.scene.clone())
-            .child(
-                column()
-                    .w_full()
-                    .px(px(18.))
-                    .max_w(px(932.))
-                    .gap(px(if compact { 18. } else { 32. }))
-                    .when(!compact, |el| el.pt(px(144.)))
-                    .child(
-                        column()
-                            .items_center()
-                            .gap(px(4.))
-                            .child(greeting)
-                            .child(title),
-                    )
-                    .child(input),
-            )
+        column().size_full().items_center().justify_center().child(
+            column()
+                .w_full()
+                .px(px(18.))
+                .max_w(px(932.))
+                .gap(px(if compact { 18. } else { 32. }))
+                .when(!compact, |el| el.pt(px(144.)))
+                .child(
+                    column()
+                        .items_center()
+                        .gap(px(4.))
+                        .child(greeting)
+                        .child(title),
+                )
+                .child(input),
+        )
     }
 }
