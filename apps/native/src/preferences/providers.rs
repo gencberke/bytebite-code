@@ -1,3 +1,5 @@
+mod sign_in;
+
 use super::{
     controls::{actions, button, column},
     *,
@@ -10,6 +12,11 @@ use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 pub(super) enum ProfileForm {
     Choose,
+    ClaudeSignIn {
+        instance: String,
+        profile: Option<ProviderProfile>,
+        email: Entity<InputState>,
+    },
     Configure {
         saving: Option<String>,
         original: Option<ProviderProfile>,
@@ -303,6 +310,45 @@ impl Preferences {
         })
         .ghost();
         match form {
+            ProfileForm::ClaudeSignIn {
+                instance,
+                profile,
+                email,
+            } => {
+                let name = profile
+                    .as_ref()
+                    .map_or("Claude Code", |p| p.display_name.as_str());
+                let card = self.card().child(
+                    self.row(
+                        "Email (optional)",
+                        &format!("Pre-fill the Claude sign-in page for {name}."),
+                        div()
+                            .w(px(240.))
+                            .child(Input::new(email).aria_label("Account email")),
+                    ),
+                );
+                let available = self.can_prefill(instance, profile.as_ref());
+                let field = email.entity_id();
+                column()
+                    .child(self.section("Sign in to Claude Code", card))
+                    .when(!available, |el| {
+                        el.child(self.note("Sign-in is no longer available for this account."))
+                    })
+                    .child(
+                        actions().child(cancel).child(
+                            button(
+                                "confirm-claude-sign-in",
+                                "Sign in",
+                                cx,
+                                move |this, _, cx| {
+                                    this.sign_in_with_email(field, cx);
+                                },
+                            )
+                            .primary()
+                            .disabled(!available),
+                        ),
+                    )
+            }
             ProfileForm::Choose => {
                 let mut choices = self.card();
                 for entry in &self.removed {
@@ -513,6 +559,7 @@ impl Preferences {
         let weak = cx.weak_entity();
         let selected = check.provider_instance.clone();
         let provider = check.provider.clone();
+        let prefill = self.can_prefill(&selected, profile.as_ref());
         let add = match provider.as_str() {
             "Codex" => Some(ProviderDriver::Codex),
             "Claude" => Some(ProviderDriver::Claude),
@@ -528,6 +575,28 @@ impl Preferences {
             .flex_shrink_0()
             .child(div().font_weight(FontWeight::BOLD).child("···"))
             .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                if prefill {
+                    let weak = weak.clone();
+                    let instance = selected.clone();
+                    let profile = profile.clone();
+                    menu = menu.item(PopupMenuItem::new("Sign in with email…").on_click(
+                        move |_, window, cx| {
+                            let _ = weak.update(cx, |this, cx| {
+                                if this.profile_form.is_none()
+                                    && this.can_prefill(&instance, profile.as_ref())
+                                {
+                                    this.profile_form = Some(ProfileForm::ClaudeSignIn {
+                                        instance: instance.clone(),
+                                        profile: profile.clone(),
+                                        email: cx.new(|cx| InputState::new(window, cx)),
+                                    });
+                                    this.notice = None;
+                                    cx.notify();
+                                }
+                            });
+                        },
+                    ));
+                }
                 if let Some(original) = profile.clone().filter(|_| !cfg!(feature = "acceptance")) {
                     let weak = weak.clone();
                     menu = menu.item(PopupMenuItem::new("Edit…").on_click(move |_, window, cx| {
@@ -633,6 +702,9 @@ impl Preferences {
                 },
             ))
         } else if check.sign_in.as_ref().is_some_and(|s| s.running) {
+            if let Some(link) = self.sign_in_link(check, profile, cx) {
+                controls = controls.child(link);
+            }
             Some((
                 "Cancel",
                 Command::CancelProviderSignIn {

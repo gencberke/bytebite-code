@@ -4,6 +4,8 @@
 mod access;
 mod catalog;
 mod discovery;
+mod filters;
+mod library;
 mod operations;
 mod render;
 mod sources;
@@ -21,6 +23,7 @@ use gpui_component::input::{InputEvent, InputState};
 use std::collections::BTreeSet;
 
 use access::Product;
+use library::{CommandOpening, LibraryFilter};
 use operations::{Operation, Review};
 
 pub enum ExtensionsEvent {
@@ -73,16 +76,18 @@ pub struct Extensions {
     collection: Option<catalog::Collection>,
     inventory: ExtensionInventory,
     products: Vec<Product>,
+    search_files: Vec<library::SearchFile>,
     detail: Option<usize>,
-    kind: Option<ExtensionKind>,
-    project: Option<String>,
-    harness: Option<String>,
+    filter: LibraryFilter,
+    opening: Option<CommandOpening>,
+    installed_search: Entity<InputState>,
+    installed_return_page: usize,
     page: usize,
     search: Entity<InputState>,
     source: Entity<InputState>,
     name: Entity<InputState>,
     selector: Entity<InputState>,
-    _subscription: gpui::Subscription,
+    _subscriptions: [gpui::Subscription; 2],
     proposal: Option<ExtensionProposal>,
     proposal_generation: u64,
     setup: Option<Setup>,
@@ -103,14 +108,17 @@ impl Extensions {
         let mut input =
             |label: &'static str| cx.new(|cx| InputState::new(window, cx).placeholder(label));
         let search = input("Search extensions");
+        let installed_search = input("Search installed");
         let source = input("Server name, HTTPS address or owner/repository");
         let name = input("Server ID");
         let selector = input("Exact plugin or package ID");
-        let subscription = cx.subscribe(&search, |view, _, event, cx| {
-            if matches!(event, InputEvent::Change) {
-                view.page = 0;
-                cx.notify();
-            }
+        let subscriptions = [&search, &installed_search].map(|field| {
+            cx.subscribe(field, |view, _, event, cx| {
+                if matches!(event, InputEvent::Change) {
+                    view.page = 0;
+                    cx.notify();
+                }
+            })
         });
         Self {
             engine,
@@ -123,16 +131,18 @@ impl Extensions {
             collection: None,
             inventory: ExtensionInventory::default(),
             products: Vec::new(),
+            search_files: Vec::new(),
             detail: None,
-            kind: None,
-            project: None,
-            harness: None,
+            filter: LibraryFilter::default(),
+            opening: None,
+            installed_search,
+            installed_return_page: 0,
             page: 0,
             search,
             source,
             name,
             selector,
-            _subscription: subscription,
+            _subscriptions: subscriptions,
             proposal: None,
             proposal_generation: 0,
             setup: None,
@@ -201,12 +211,17 @@ impl Extensions {
                 .collect(),
         };
         self.tab = Tab::Discover;
-        self.project = None;
-        self.harness = None;
-        self.kind = None;
+        self.filter = LibraryFilter::default();
+        self.opening = None;
         self.proposal = None;
         self.notice = None;
-        for field in [&self.source, &self.name, &self.search, &self.selector] {
+        for field in [
+            &self.source,
+            &self.name,
+            &self.search,
+            &self.installed_search,
+            &self.selector,
+        ] {
             field.update(cx, |input, cx| input.set_value("", window, cx));
         }
         self.reload(window, cx);
@@ -222,22 +237,27 @@ impl Extensions {
         cx: &mut Context<Self>,
     ) {
         self.collection = None;
-        self.kind = Some(ExtensionKind::Skill);
-        self.tab = if no_match {
-            Tab::Discover
-        } else {
-            Tab::Installed
-        };
-        self.harness = Some(instance.to_string());
-        self.project = self
+        self.tab = Tab::Installed;
+        let project = self
             .scope
             .projects
             .iter()
             .find(|p| p.root == workspace)
-            .map(|p| p.id.clone());
+            .map(|p| p.id.clone())
+            .unwrap_or_default();
+        self.opening = Some(CommandOpening {
+            project: project.clone(),
+            harness: instance.to_owned(),
+            missed: no_match.then(|| query.to_owned()),
+        });
+        self.filter = LibraryFilter {
+            project: Some(project),
+            harness: Some(instance.to_owned()),
+            kind: None,
+        };
         self.detail = None;
         self.page = 0;
-        self.search.update(cx, |input, cx| {
+        self.installed_search.update(cx, |input, cx| {
             input.set_value(query.to_string(), window, cx)
         });
         cx.notify();
@@ -295,7 +315,7 @@ impl Extensions {
             return true;
         }
         if self.detail.take().is_some() {
-            self.page = 0;
+            self.page = std::mem::take(&mut self.installed_return_page);
             self.notice = None;
             if self.collection.is_some() {
                 self.tab = Tab::Discover;
@@ -317,6 +337,7 @@ impl Extensions {
         self.clear_page();
         self.inventory = ExtensionInventory::default();
         self.products.clear();
+        self.search_files.clear();
         self.proposal = None;
         cx.notify();
     }
@@ -331,6 +352,7 @@ impl Extensions {
         self.results = None;
         self.detail = None;
         self.page = 0;
+        self.installed_return_page = 0;
         self.error = None;
     }
 
@@ -339,6 +361,7 @@ impl Extensions {
         self.loading = true;
         self.inventory = ExtensionInventory::default();
         self.products.clear();
+        self.search_files.clear();
         let engine = self.engine.clone();
         let session = self.scope.session.clone();
         let proposal_generation = self.proposal_generation;
@@ -371,6 +394,17 @@ impl Extensions {
                         }
                         match inventory {
                             Ok((inventory, products)) => {
+                                view.search_files = inventory
+                                    .files
+                                    .iter()
+                                    .map(|file| {
+                                        library::SearchFile::new(
+                                            file,
+                                            view.project_label(file),
+                                            file.instances.iter().map(|id| view.profile(id)),
+                                        )
+                                    })
+                                    .collect();
                                 view.inventory = inventory;
                                 view.products = products;
                             }
@@ -383,6 +417,13 @@ impl Extensions {
             });
         }));
         cx.notify();
+    }
+
+    fn project_label(&self, file: &ExtensionFile) -> &str {
+        file.project_id
+            .as_ref()
+            .and_then(|id| self.scope.projects.iter().find(|p| &p.id == id))
+            .map_or("Profile defaults", |p| p.name.as_str())
     }
 
     fn profile(&self, id: &str) -> String {

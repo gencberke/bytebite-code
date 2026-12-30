@@ -1,3 +1,4 @@
+use super::library::kind_name;
 use super::operations::accepts_servers;
 use super::*;
 use bytebite_code_provider::extensions::endpoint;
@@ -43,14 +44,6 @@ pub(super) fn mark(name: &'static str, size: f32, color: Hsla) -> Svg {
         .size(px(size))
         .flex_none()
         .text_color(color)
-}
-
-fn kind_name(kind: ExtensionKind) -> &'static str {
-    match kind {
-        ExtensionKind::McpServer => "MCP server",
-        ExtensionKind::Plugin => "Plugin",
-        ExtensionKind::Skill => "Skill",
-    }
 }
 
 impl Extensions {
@@ -226,14 +219,18 @@ impl Extensions {
                 .child(mark("search", 16., p.muted))
                 .child(
                     div().min_w_0().flex_1().child(
-                        Input::new(&self.search)
-                            .aria_label("Search extensions")
-                            .appearance(false)
-                            .bordered(false)
-                            .focus_bordered(false)
-                            .w_full()
-                            .text_color(p.foreground)
-                            .text_size(px(p.ui_size)),
+                        Input::new(if self.tab == Tab::Installed {
+                            &self.installed_search
+                        } else {
+                            &self.search
+                        })
+                        .aria_label("Search extensions")
+                        .appearance(false)
+                        .bordered(false)
+                        .focus_bordered(false)
+                        .w_full()
+                        .text_color(p.foreground)
+                        .text_size(px(p.ui_size)),
                     ),
                 )
         };
@@ -339,115 +336,67 @@ impl Extensions {
         tabs
     }
 
-    fn filters(&self, cx: &Context<Self>) -> Div {
-        let mut bar = row();
-        for (kind, name) in [
-            (None, "All types"),
-            (Some(ExtensionKind::McpServer), "MCP servers"),
-            (Some(ExtensionKind::Skill), "Skills"),
-            (Some(ExtensionKind::Plugin), "Plugins"),
-        ] {
-            let button = button(name, name, cx, move |v, _, cx| {
-                v.kind = kind;
-                v.page = 0;
-                cx.notify();
-            });
-            bar = bar.child(if kind == self.kind {
-                button.primary()
-            } else {
-                button
-            });
-        }
-        let profiles = self
-            .inventory
-            .files
-            .iter()
-            .flat_map(|file| file.instances.iter().cloned())
-            .collect::<BTreeSet<_>>();
-        let mut scopes = row();
-        let all = button("all-scope", "All scopes", cx, |v, _, cx| {
-            v.project = None;
-            v.page = 0;
-            cx.notify();
-        });
-        scopes = scopes.child(if self.project.is_none() {
-            all.primary()
-        } else {
-            all
-        });
-        let mut targets = vec![(String::new(), "Profile defaults".to_owned())];
-        targets.extend(
-            self.scope
-                .projects
-                .iter()
-                .map(|p| (p.id.clone(), p.name.clone())),
-        );
-        for (index, (id, name)) in targets.into_iter().enumerate() {
-            let selected = self.project.as_ref() == Some(&id);
-            let entry = button(("scope", index), name, cx, move |v, _, cx| {
-                v.project = Some(id.clone());
-                v.page = 0;
-                cx.notify();
-            });
-            scopes = scopes.child(if selected { entry.primary() } else { entry });
-        }
-        let all = button("all-harnesses", "All harnesses", cx, |v, _, cx| {
-            v.harness = None;
-            v.page = 0;
-            cx.notify();
-        });
-        let mut harnesses = row().child(if self.harness.is_none() {
-            all.primary()
-        } else {
-            all
-        });
-        for (i, id) in profiles.into_iter().enumerate() {
-            let selected = self.harness.as_ref() == Some(&id);
-            let entry = button(("profile", i), self.profile(&id), cx, move |v, _, cx| {
-                v.harness = Some(id.clone());
-                v.page = 0;
-                cx.notify();
-            });
-            harnesses = harnesses.child(if selected { entry.primary() } else { entry });
-        }
-        column().child(bar).child(scopes).child(harnesses)
-    }
-
     fn installed(&self, cx: &Context<Self>) -> Div {
-        let query = self.query(cx);
+        let search = self.installed_search.read(cx).value();
+        let query = search.trim().to_lowercase();
         let mut body = column().child(self.filters(cx)).child(self.note("Local declarations show what a harness can read. They do not establish a live connection."));
-        let mut products = self
-            .products
-            .iter()
-            .enumerate()
-            .filter(|(_, p)| {
-                self.kind.is_none_or(|kind| p.kind == kind)
-                    && self.items(p).any(|(f, e)| {
-                        self.project
-                            .as_deref()
-                            .is_none_or(|id| f.project_id.as_deref().unwrap_or("") == id)
-                            && self
-                                .harness
-                                .as_ref()
-                                .is_none_or(|id| f.instances.contains(id))
-                            && (query.is_empty()
-                                || p.name.to_lowercase().contains(&query)
-                                || e.name.to_lowercase().contains(&query)
-                                || f.source.to_lowercase().contains(&query))
-                    })
-            })
-            .collect::<Vec<_>>();
-        products.sort_by_key(|(_, p)| kind_name(p.kind));
-        let count = products.len();
+        let matches = |p: &Product, (f, e): (usize, usize)| {
+            self.filter.matches(
+                &self.inventory.files[f],
+                e,
+                p,
+                &query,
+                &self.search_files[f],
+            )
+        };
+        let mut products = Vec::with_capacity(PAGE);
+        let mut totals = [0usize; 3];
+        let mut count = 0;
+        let start = self.page * PAGE;
+        for (index, product) in self.products.iter().enumerate() {
+            if product.entries.iter().any(|&entry| matches(product, entry)) {
+                totals[library::kind_order(product.kind)] += 1;
+                if count >= start && products.len() < PAGE {
+                    products.push((index, product));
+                }
+                count += 1;
+            }
+        }
+        if let Some(opening) = &self.opening {
+            let same_project = self.filter.project.as_ref() == Some(&opening.project);
+            if same_project && opening.project.is_empty() {
+                body =
+                    body.child(self.note(
+                        "This folder has no saved project match. Showing profile sources only.",
+                    ));
+            }
+            if same_project
+                && count > 0
+                && !search.is_empty()
+                && self.filter.harness.as_ref() == Some(&opening.harness)
+                && opening.missed.as_deref() == Some(search.as_ref())
+            {
+                body = body.child(self.note(format!("{} returned no match for /{search} in this session. Select a local result to check access.", self.profile(&opening.harness))));
+            }
+        }
         let mut last = None;
-        for (i, p) in products.into_iter().skip(self.page * PAGE).take(PAGE) {
+        for (i, p) in products {
             if last != Some(p.kind) {
-                body = body.child(title(format!("{}s", kind_name(p.kind))).mt_3());
+                let total = totals[library::kind_order(p.kind)];
+                body = body.child(title(format!("{}s  {total}", kind_name(p.kind))).mt_3());
                 last = Some(p.kind);
             }
-            let readers = self
-                .items(p)
-                .flat_map(|(file, _)| &file.instances)
+            let readers = p
+                .entries
+                .iter()
+                .filter(|&&entry| matches(p, entry))
+                .flat_map(|&(f, _)| &self.inventory.files[f].instances)
+                .filter(|id| {
+                    self.filter
+                        .harness
+                        .as_ref()
+                        .is_none_or(|selected| selected == *id)
+                })
                 .map(|id| self.profile(id))
                 .collect::<BTreeSet<_>>()
                 .into_iter()
@@ -465,11 +414,7 @@ impl Extensions {
                 let (f, e) = p.entries[0];
                 let file = &self.inventory.files[f];
                 let entry = &file.entries[e];
-                let scope = file
-                    .project_id
-                    .as_ref()
-                    .and_then(|id| self.scope.projects.iter().find(|p| &p.id == id))
-                    .map_or("Profile defaults", |p| p.name.as_str());
+                let scope = self.project_label(file);
                 if !file.library {
                     summary = summary.child(self.note(format!(
                         "{scope} · {}{}",
@@ -487,6 +432,7 @@ impl Extensions {
                     row().child(summary).child(
                         button(("inspect", i), "Manage", cx, move |v, window, cx| {
                             v.detail = Some(i);
+                            v.installed_return_page = v.page;
                             v.page = 0;
                             v.change_page(window, cx);
                         })
@@ -496,7 +442,11 @@ impl Extensions {
             );
         }
         if count == 0 {
-            body = body.child(self.note("No matching extensions in this scope."));
+            body = body.child(self.note(if self.products.is_empty() {
+                "No extensions found in supported local sources."
+            } else {
+                "No matching installed extensions"
+            }));
         }
         body.child(self.pager(count, cx)).child(self.ask(cx))
     }

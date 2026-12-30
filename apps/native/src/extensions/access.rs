@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 pub(super) struct Product {
     pub name: String,
+    pub search_name: String,
     pub kind: ExtensionKind,
     pub entries: Vec<(usize, usize)>,
 }
@@ -49,13 +50,18 @@ pub(super) fn group(inventory: &ExtensionInventory) -> Vec<Product> {
                 };
                 products.push(Product {
                     name: name.to_owned(),
+                    search_name: name.to_lowercase(),
                     kind: item.kind,
                     entries: vec![(f, e)],
                 });
             }
         }
     }
-    products.sort_by_cached_key(|p| p.name.to_lowercase());
+    products.sort_by(|a, b| {
+        library::kind_order(a.kind)
+            .cmp(&library::kind_order(b.kind))
+            .then_with(|| a.search_name.cmp(&b.search_name))
+    });
     products
 }
 
