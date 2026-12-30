@@ -496,7 +496,7 @@ impl Engine {
                 if reference.is_empty() {
                     return;
                 }
-                if let Some(existing) = session.detail.provider_conversation_reference.as_ref().or_else(||session.summary.external_origin.as_ref().map(|origin|&origin.conversation_id)) {
+                if let Some(existing) = session.summary.provider_conversation_reference.as_ref().or_else(||session.summary.external_origin.as_ref().map(|origin|&origin.conversation_id)) {
                     if existing != &reference {
                         // Never replace a conversation with another provider handle.
                         if let Some(runtime) = state.runtime_mut(session_id) {
@@ -518,7 +518,7 @@ impl Engine {
                         );
                         return;
                     }
-                    if session.detail.provider_conversation_reference.is_some() { return; }
+                    if session.summary.provider_conversation_reference.is_some() { return; }
                 }
                 let mut summary = summary.into_owned();
                 summary.external_origin=None;

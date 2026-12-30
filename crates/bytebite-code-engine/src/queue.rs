@@ -190,8 +190,8 @@ impl Engine {
                 .draft
                 .as_ref()
                 .filter(|draft| {
-                    draft.provider_instance == session.detail.provider_instance
-                        && draft.provider == session.detail.provider
+                    draft.provider_instance == session.summary.provider_instance
+                        && draft.provider == session.summary.provider
                 })
                 .and_then(|draft| draft.availability.as_ref())
                 .map(|availability| availability.models.as_slice())
@@ -201,7 +201,7 @@ impl Engine {
             .then(|| {
                 state
                     .providers
-                    .adapter(&session.detail.provider_instance)
+                    .adapter(&session.summary.provider_instance)
                     .and_then(|provider| provider.work_mode_catalog())
             })
             .flatten();
@@ -220,7 +220,7 @@ impl Engine {
         let proposal = match bytebite_code_queue::decide(
             bytebite_code_queue::Input {
                 queue: &session.summary.queue,
-                provider: &session.detail.provider,
+                provider: &session.summary.provider,
                 models,
                 latest_status: latest.map(|turn| turn.status),
                 runtime_mode: label
@@ -239,11 +239,11 @@ impl Engine {
         if enqueue
             && state
                 .providers
-                .adapter(&session.detail.provider_instance)
+                .adapter(&session.summary.provider_instance)
                 .is_some()
             && !Self::valid_work_modes(
                 state,
-                &session.detail.provider_instance,
+                &session.summary.provider_instance,
                 session.summary.next_work_modes.as_ref(),
             )
         {
@@ -330,7 +330,7 @@ impl Engine {
                 || state.deleting_sessions.contains(&session_id)
                 // The head waits for a branch switch; its end kicks the queue.
                 || state
-                    .admit_during_branch_switch(&session.detail.workspace)
+                    .admit_during_branch_switch(&session.summary.workspace)
                     .is_err()
             {
                 return;
@@ -348,13 +348,13 @@ impl Engine {
             }) {
                 return;
             }
-            let provider_instance = session.detail.provider_instance.clone();
-            let workspace = PathBuf::from(&session.detail.workspace);
+            let provider_instance = session.summary.provider_instance.clone();
+            let workspace = PathBuf::from(&session.summary.workspace);
             let obstacle = if let Err(message) = state.admit_while_updating(&provider_instance) {
                 Some(Obstacle::ProviderUpdating(message))
             } else if state
                 .providers
-                .adapter(&session.detail.provider_instance)
+                .adapter(&session.summary.provider_instance)
                 .is_none()
             {
                 Some(Obstacle::ProviderInstanceUnavailable)
@@ -372,7 +372,7 @@ impl Engine {
                 );
                 return;
             }
-            let Some(owner) = state.providers.adapter(&session.detail.provider_instance) else {
+            let Some(owner) = state.providers.adapter(&session.summary.provider_instance) else {
                 return;
             };
             // Older stores may contain an agent message that would be
@@ -536,9 +536,9 @@ impl Engine {
             || session.summary.queue.paused
             || state.runtime_blocks(&session_id)
             || state.deleting_sessions.contains(&session_id)
-            || session.detail.provider_instance != *provider_instance
+            || session.summary.provider_instance != *provider_instance
             || state
-                .admit_during_branch_switch(&session.detail.workspace)
+                .admit_during_branch_switch(&session.summary.workspace)
                 .is_err()
             || session
                 .detail
@@ -564,7 +564,7 @@ impl Engine {
             self.drop_stale_notices(&mut state, &session_id);
             return;
         }
-        let workspace = PathBuf::from(&session.detail.workspace);
+        let workspace = PathBuf::from(&session.summary.workspace);
         if workspace != prepared.workspace {
             self.hold_queue_head(
                 &mut state,
@@ -626,12 +626,12 @@ impl Engine {
         let skills = match head.skills.as_deref() {
             None => Ok(Vec::new()),
             Some(skills) => {
-                match state.resolve_skills(provider_instance, &session.detail.workspace, skills) {
+                match state.resolve_skills(provider_instance, &session.summary.workspace, skills) {
                     super::command_catalog::SkillResolution::Ready(skills) => Ok(skills),
                     super::command_catalog::SkillResolution::Refused(reason) => Err(reason),
                     super::command_catalog::SkillResolution::Loading => {
                         let (instance, folder) =
-                            (provider_instance.clone(), session.detail.workspace.clone());
+                            (provider_instance.clone(), session.summary.workspace.clone());
                         self.ensure_command_catalog(&mut state, &instance, &folder);
                         return;
                     }
@@ -650,7 +650,7 @@ impl Engine {
             .or_else(|| {
                 state
                     .providers
-                    .adapter(&session.detail.provider_instance)
+                    .adapter(&session.summary.provider_instance)
                     .is_none()
                     .then_some(Obstacle::ProviderInstanceUnavailable)
             });
@@ -697,7 +697,7 @@ impl Engine {
                     .and_then(|entry| entry.work_modes.as_ref()),
             ) {
                 Some("The queued work mode is no longer supported".to_string())
-            } else if session.detail.provider_conversation_reference.is_none() {
+            } else if session.summary.provider_conversation_reference.is_none() {
                 Some("The provider conversation was not confirmed".into())
             } else {
                 None
@@ -766,7 +766,7 @@ impl Engine {
         let mut summary = session.summary.clone();
         summary.queue = queue;
         // The refusal above already requires a confirmed conversation.
-        let Some(reference) = session.detail.provider_conversation_reference.clone() else {
+        let Some(reference) = session.summary.provider_conversation_reference.clone() else {
             return;
         };
         let timestamp = now();

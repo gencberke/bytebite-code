@@ -1148,14 +1148,13 @@ fn capabilities(
     delegation: AgentDelegationLimits,
     call: CapabilitiesCall,
 ) -> Result<AgentCapabilities, AgentCallFailure> {
-    let session = &state
+    let session = state
         .sessions
         .get(&scope.session_id)
-        .ok_or(AgentCallFailure::InvalidCredential)?
-        .detail;
+        .ok_or(AgentCallFailure::InvalidCredential)?;
     // The calling Turn's settings, which `start_session` and `stop_session`
     // hold the caller to, not those the user chose for its next Turn.
-    let latest = session.turns.last();
+    let latest = session.detail.turns.last();
     let selection = latest.map(|turn| &turn.model_selection);
     let modes = latest.and_then(|turn| turn.work_modes.as_ref());
     let offset = call.model_offset.unwrap_or_default();
@@ -1188,9 +1187,9 @@ fn capabilities(
     }
     let mut reply = AgentCapabilities {
         caller: AgentCaller {
-            session_id: session.id.clone(),
+            session_id: session.summary.id.clone(),
             provider_instance: scope.provider_instance.clone(),
-            provider: session.provider.clone(),
+            provider: session.summary.provider.clone(),
             model: selection.map(|selection| selection.model.clone()),
             effort: selection.and_then(|selection| selection.effort.clone()),
             runtime_mode: modes.map(|modes| modes.runtime_mode.clone()),

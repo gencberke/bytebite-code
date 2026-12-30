@@ -476,18 +476,6 @@ impl State {
                         state.archive_wait_sequence = self.sequence;
                     }
                     state.summary = session.clone();
-                    state.detail.title = session.title.clone();
-                    state.detail.project_id = session.project_id.clone();
-                    state.detail.pinned = session.pinned;
-                    state.detail.unread = session.unread;
-                    state.detail.queue = session.queue.clone();
-                    state.detail.next_model_selection = session.next_model_selection.clone();
-                    state.detail.next_work_modes = session.next_work_modes.clone();
-                    state.detail.last_activity_at_ms = session.last_activity_at_ms;
-                    state.detail.provider_conversation_reference =
-                        session.provider_conversation_reference.clone();
-                    // A retried new worktree moves the Session's folder (GEN-74).
-                    state.detail.workspace = session.workspace.clone();
                     if let Some(old_workspace) = old_workspace {
                         self.turn_changes.cancel_session(&session.id);
                         self.forget_turn_workspace(&old_workspace);
@@ -2924,7 +2912,7 @@ impl Engine {
                         Some(id) => state
                             .sessions
                             .get(id)
-                            .map(|s| s.detail.provider_instance.clone()),
+                            .map(|s| s.summary.provider_instance.clone()),
                         None => state.draft.as_ref().map(|s| s.provider_instance.clone()),
                     };
                     let target_matches = instance.as_deref()

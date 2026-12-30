@@ -1,14 +1,21 @@
 use super::{live_output::LiveOutputTail, session_preview};
-use bytebite_code_contracts::{
-    ApprovalRequest, HistoryItem, Item, ItemKind, Session, SessionSummary, Turn,
-};
+use bytebite_code_contracts::{ApprovalRequest, HistoryItem, Item, ItemKind, SessionSummary, Turn};
 use std::collections::{HashMap, hash_map::RandomState};
 use std::hash::BuildHasher;
+
+/// Only the live rows needed by the engine. Session metadata, including
+/// the durable queue, belongs to SessionState::summary.
+#[derive(Default)]
+pub(super) struct LiveHistory {
+    pub turns: Vec<Turn>,
+    pub items: Vec<Item>,
+    pub requests: Vec<ApprovalRequest>,
+}
 
 /// Live indexing is local to a Session. Provider references are scoped by Turn.
 pub(super) struct SessionState {
     pub summary: SessionSummary,
-    pub detail: Session,
+    pub detail: LiveHistory,
     /// Session-local frontier for unread live output, independent of desktop selection.
     pub content_sequence: u32,
     /// Last change of archive membership in this engine epoch. An Undo
@@ -120,29 +127,9 @@ impl SessionState {
     }
 
     pub fn new(summary: SessionSummary) -> Self {
-        let detail = Session {
-            provider_config_home: summary.provider_config_home.clone(),
-            next_model_selection: summary.next_model_selection.clone(),
-            next_work_modes: summary.next_work_modes.clone(),
-            queue: summary.queue.clone(),
-            project_id: summary.project_id.clone(),
-            pinned: summary.pinned,
-            unread: summary.unread,
-            id: summary.id.clone(),
-            title: summary.title.clone(),
-            workspace: summary.workspace.clone(),
-            provider: summary.provider.clone(),
-            provider_instance: summary.provider_instance.clone(),
-            provider_conversation_reference: summary.provider_conversation_reference.clone(),
-            created_at_ms: summary.created_at_ms,
-            last_activity_at_ms: summary.last_activity_at_ms,
-            turns: vec![],
-            items: vec![],
-            requests: vec![],
-        };
         Self {
             summary,
-            detail,
+            detail: LiveHistory::default(),
             content_sequence: 0,
             archive_sequence: 0,
             archive_wait_sequence: 0,

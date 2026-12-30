@@ -156,7 +156,7 @@ impl Engine {
         // A new worktree that was not created never reached the provider: its
         // retry opens the provider conversation afresh (GEN-74).
         let mut side_opening = None;
-        let reference = match &session.detail.provider_conversation_reference {
+        let reference = match &session.summary.provider_conversation_reference {
             Some(reference) => Some(reference.clone()),
             None if matches!(kind, FollowUp::UserMessage)
                 && session
@@ -207,7 +207,7 @@ impl Engine {
         };
         if state
             .providers
-            .adapter(&session.detail.provider_instance)
+            .adapter(&session.summary.provider_instance)
             .is_none()
         {
             receipt.error = Some(Obstacle::ProviderInstanceUnavailable.refusal());
@@ -225,13 +225,13 @@ impl Engine {
         }
         if !Self::valid_work_modes(
             state,
-            &session.detail.provider_instance,
+            &session.summary.provider_instance,
             session.summary.next_work_modes.as_ref(),
         ) {
             receipt.error = Some("The selected work mode is no longer supported".into());
             return None;
         }
-        let workspace = PathBuf::from(&session.detail.workspace);
+        let workspace = PathBuf::from(&session.summary.workspace);
         let previous = session.detail.turns.last();
         if previous.is_none() && session.summary.fork.is_none() {
             receipt.error = Some("This session has no turn to continue.".into());
@@ -283,7 +283,7 @@ impl Engine {
         let waiting = compact_first.then(|| {
             let catalog = state
                 .providers
-                .adapter(&session.detail.provider_instance)
+                .adapter(&session.summary.provider_instance)
                 .and_then(|provider| provider.work_mode_catalog());
             let modes = session.summary.next_work_modes.clone().or_else(|| {
                 catalog
@@ -336,7 +336,7 @@ impl Engine {
                 runtime_mode: RuntimeModeLabel::FromWorkModes {
                     fallback: fallback(),
                 },
-                provider_instance: session.detail.provider_instance.clone(),
+                provider_instance: session.summary.provider_instance.clone(),
                 workspace,
                 text,
                 attachment_summaries: attachments.and_then(attachments::LoadAttachments::summaries),

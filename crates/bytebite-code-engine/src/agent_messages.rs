@@ -360,7 +360,7 @@ impl Engine {
                 }
                 let session = &state.sessions[&send.session_id];
                 let provider_instance = session.summary.provider_instance.clone();
-                let workspace = PathBuf::from(&session.detail.workspace);
+                let workspace = PathBuf::from(&session.summary.workspace);
                 let Some(provider) = state
                     .providers
                     .adapter(&provider_instance)
@@ -787,7 +787,7 @@ impl Engine {
                 AgentAdmissionReason::WorkspaceUnavailable,
             ));
         }
-        if session.detail.provider_conversation_reference.is_none() {
+        if session.summary.provider_conversation_reference.is_none() {
             return Some(not_admitted(
                 "That Session's provider conversation was never confirmed, so it cannot be \
                  continued."

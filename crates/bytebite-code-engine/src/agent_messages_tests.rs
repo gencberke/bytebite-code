@@ -883,7 +883,7 @@ async fn a_message_that_cannot_start_a_turn_is_not_admitted_and_commits_nothing(
         .sessions
         .get_mut(&target)
         .unwrap()
-        .detail
+        .summary
         .provider_conversation_reference
         .take();
     for mode in [None, Some(AgentSendMode::Queue)] {
@@ -902,7 +902,7 @@ async fn a_message_that_cannot_start_a_turn_is_not_admitted_and_commits_nothing(
         .sessions
         .get_mut(&target)
         .unwrap()
-        .detail
+        .summary
         .provider_conversation_reference = reference;
     let control = fixture.engine.read_session_control(&target).unwrap();
     assert_eq!(control.latest_turn.unwrap().position, 0);
