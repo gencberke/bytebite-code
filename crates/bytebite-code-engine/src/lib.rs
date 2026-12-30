@@ -44,6 +44,7 @@ mod live_output;
 mod live_work;
 mod local_errors;
 mod local_message;
+mod local_sessions;
 mod local_target;
 mod managed_workspace;
 pub mod measurement;
@@ -101,6 +102,7 @@ use bytebite_code_provider::{
 };
 use history_store::HistoryStore;
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
+pub use local_sessions::{LocalSession, LocalSessions};
 pub use local_target::LocalTarget;
 use managed_workspace::ManagedWorkspace;
 pub use provider_registry::ProviderRegistry;
@@ -219,6 +221,7 @@ struct State {
     sequence: u32,
     /// Last committed removal of an imported session within this engine epoch.
     import_removal: Option<u32>,
+    local_sessions: Option<LocalSessions>,
     remote_updates: remote_agent::RemoteUpdates,
     /// A worker is returning the disk space of deleted Sessions (GEN-388).
     returning_space: bool,
@@ -1068,6 +1071,7 @@ impl Engine {
             epoch,
             sequence: 0,
             import_removal: None,
+            local_sessions: None,
             remote_updates: Default::default(),
             returning_space: false,
             sessions: HashMap::new(),
@@ -1507,6 +1511,9 @@ impl Engine {
         }
     }
     fn sequence_exhausted(state: &mut State) {
+        if let Some(local) = &state.local_sessions {
+            local.invalidate();
+        }
         state.storage = Some(StorageState {
             path: state
                 .storage
@@ -1520,6 +1527,9 @@ impl Engine {
     }
     /// Durable and live history use the same sequence for local and remote readers.
     fn broadcast_update(&self, state: &mut State, update: EngineUpdate) {
+        if let Some(local) = &state.local_sessions {
+            local.observe(state, &update);
+        }
         let sequence = state.sequence;
         state
             .remote_updates

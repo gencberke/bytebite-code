@@ -363,3 +363,35 @@ async fn local_delivery_failure_is_distinct_from_a_definite_refusal() {
     );
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn local_editor_reads_do_not_wait_for_engine_history_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::open(
+        workspace.path().into(),
+        Arc::new(IdleProvider),
+        directory.path().into(),
+    );
+    let sessions = engine.local_sessions();
+    let accepted = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "hello".into(),
+        expected_draft_revision: None,
+    });
+    let id = accepted.session_id.unwrap();
+    let (publish, read) = std::sync::mpsc::sync_channel(1);
+    let held = engine.0.lock_state().unwrap();
+    let worker = std::thread::spawn(move || {
+        let _ = publish.send(sessions.confirmed(&id));
+    });
+    let result = read.recv_timeout(Duration::from_secs(2));
+    drop(held);
+    worker.join().unwrap();
+    let row = result
+        .expect("the editor waited for the engine lock")
+        .unwrap()
+        .unwrap();
+    assert!(!row.side && !row.archived);
+    engine.shutdown().await;
+}

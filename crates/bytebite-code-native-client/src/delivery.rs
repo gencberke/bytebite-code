@@ -6,8 +6,8 @@ use crate::{
     dispatch::{DeliveryCheck, Dispatch, Evidence, Receipts},
     drafts::{self, DraftStore, LOCAL, Outgoing},
 };
-use bytebite_code_contracts::{Command, CommandReceipt, HistoryReadErrorCode};
-use bytebite_code_engine::{Engine, LocalTarget};
+use bytebite_code_contracts::{Command, CommandReceipt};
+use bytebite_code_engine::{Engine, LocalSessions, LocalTarget};
 pub use drafts::{Action, Draft, Mode, ReceiptHints, ReviewComment, Shortcuts};
 use std::sync::Arc;
 
@@ -29,6 +29,7 @@ pub struct Submitted {
 pub struct Composers {
     pub(crate) store: DraftStore,
     pub(crate) engine: Engine,
+    sessions: LocalSessions,
     dispatch: Dispatch,
     owner: Arc<()>,
 }
@@ -108,6 +109,7 @@ impl Composers {
         (
             Self {
                 store,
+                sessions: engine.local_sessions(),
                 engine,
                 dispatch,
                 owner: Arc::new(()),
@@ -140,17 +142,28 @@ impl Composers {
         if !Arc::ptr_eq(&self.owner, &editor.owner) {
             return Err("The editor is no longer available.".into());
         }
+        if let Some(id) = editor.session()
+            && self
+                .sessions
+                .known(id)
+                .is_none_or(|row| row.side != editor.side)
+        {
+            return Err("The editor is no longer available.".into());
+        }
         Ok(())
     }
 
     /// A failed composer read must not hide control of a running Turn.
     /// This handle grants no editing or delivery until the real row is read.
     pub fn active_controls(&self, id: &str, model: &Model) -> Option<Opened> {
-        let row = model.session(id)?;
-        if row.archive.is_some() || !row.latest_turn_status.is_active() {
+        let row = self.sessions.known(id)?;
+        if row.archived
+            || !row.active
+            || row.side != model.session(id)?.side_chat_parent_id.is_some()
+        {
             return None;
         }
-        let mut editor = self.editor(Some(id), row.side_chat_parent_id.is_some());
+        let mut editor = self.editor(Some(id), row.side);
         editor.loaded = false;
         Some(Opened {
             editor,
@@ -160,9 +173,20 @@ impl Composers {
     }
 
     pub fn open_editor(&self, session: Option<&str>, model: &Model) -> Result<Opened, String> {
-        let side = session
-            .and_then(|id| model.session(id))
-            .is_some_and(|s| s.side_chat_parent_id.is_some());
+        let side = if let Some(id) = session {
+            let row = self.sessions.known(id).ok_or("Session not found.")?;
+            // Missing active rows are normal for archived Sessions and late events.
+            // The displayed role can veto a mismatch but cannot grant a role.
+            let displayed_side = model
+                .session(id)
+                .is_some_and(|s| s.side_chat_parent_id.is_some());
+            if row.side != displayed_side {
+                return Err("The session changed. Reopen it before editing.".into());
+            }
+            row.side
+        } else {
+            false
+        };
         let editor = self.editor(session, side);
         let (mut draft, uncertain) = self.store.composer(LOCAL, editor.key())?;
         if side && !uncertain {
@@ -186,13 +210,21 @@ impl Composers {
     /// Accept removal only after the engine confirms the Session is gone.
     /// Archive and unavailable storage do not mean deletion.
     pub fn session_removed(&self, id: &str) -> Result<(), String> {
-        match self.engine.read_session_activity(id) {
-            Err(error) if error.code == HistoryReadErrorCode::SessionNotFound => {
-                self.store.discard_session(LOCAL, id)
-            }
-            Ok(_) => Ok(()),
-            Err(_) => Err("Could not confirm the removed session. Its draft was kept.".into()),
+        if self.sessions.confirmed(id)?.is_none() {
+            self.store.discard_session(LOCAL, id)?;
         }
+        Ok(())
+    }
+
+    /// Skip flushing an already-open destination that has since disappeared.
+    /// Settlement checks again after the flush.
+    pub fn first_destination_available(&self, outcome: &CommandOutcome) -> Result<bool, String> {
+        let id = outcome.receipt().session_id.as_deref().ok_or(UNKNOWN)?;
+        Ok(!outcome.destination_unavailable
+            && self
+                .sessions
+                .confirmed(id)?
+                .is_some_and(|row| !row.archived && !row.side))
     }
 
     pub fn earlier_message(
@@ -332,14 +364,10 @@ impl Composers {
         if outcome.awaiting_fork() || outcome.message_key.as_deref() != Some(editor.key()) {
             return Err(UNKNOWN.into());
         }
-        let receipt = outcome.receipt;
         let first = editor.session.is_none();
-        let unavailable = if receipt.accepted && first {
-            let id = receipt.session_id.as_deref().ok_or(UNKNOWN)?;
-            outcome.destination_unavailable || !self.engine.session_is_active(id)?
-        } else {
-            false
-        };
+        let unavailable =
+            first && outcome.receipt().accepted && !self.first_destination_available(&outcome)?;
+        let receipt = outcome.receipt;
         let result = if editor.side {
             self.store.settle_side(editor.key(), &receipt)?;
             drafts::Settlement {

@@ -70,6 +70,10 @@ mod recording {
             Self(Mutex::new(value))
         }
 
+        pub(crate) fn is_poisoned(&self) -> bool {
+            self.0.is_poisoned()
+        }
+
         #[track_caller]
         pub(crate) fn lock(&self) -> LockResult<EngineGuard<'_, T>> {
             let site = Location::caller();

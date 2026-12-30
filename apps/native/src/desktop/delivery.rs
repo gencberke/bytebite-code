@@ -581,6 +581,7 @@ impl Desktop {
                 None
             };
             if let Some(other) = other
+                && self.composers.first_destination_available(&outcome)?
                 && !self.persist(other)
             {
                 return Err("Could not save the destination draft.".into());

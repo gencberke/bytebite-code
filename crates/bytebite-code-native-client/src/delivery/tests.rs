@@ -311,34 +311,132 @@ fn recover(delete: bool, edit: &str) {
 }
 
 #[test]
-fn a_caller_cannot_publish_a_lookup_as_a_new_session_message() {
+fn a_changed_snapshot_cannot_convert_a_saved_editor_into_a_side_chat() {
+    use bytebite_code_contracts::TurnStatus;
     let directory = tempfile::tempdir().unwrap();
-    let (starts, requests) = async_channel::unbounded();
+    let (starts, _requests) = async_channel::bounded(1);
     let peer = Peer {
         probes: Arc::default(),
         starts,
     };
     launch(async {
-        let (engine, model, client, _results) = open(directory.path(), &peer);
-        let opened = client.open_editor(Some("one"), &model).unwrap();
-        let text = draft(FIRST);
-        client.edit(&opened.editor, &text).unwrap();
+        let (engine, model, client, results) = open(directory.path(), &peer);
+        let new = client.open_editor(None, &model).unwrap();
+        client.edit(&new.editor, &draft(FIRST)).unwrap();
+        let token = client
+            .send(&new.editor, &draft(FIRST), first(FIRST), false, None, None)
+            .unwrap();
+        let accepted = result(&results, &token.token).await.unwrap();
+        let id = accepted.receipt().session_id.clone().unwrap();
+        let (_, mut changed, _) = Connection::start(engine.clone()).unwrap();
+        let row = changed
+            .snapshot
+            .sessions
+            .iter_mut()
+            .find(|s| s.id == id)
+            .unwrap();
+        row.side_chat_parent_id = Some("invented".into());
+        row.latest_turn_status = TurnStatus::Working;
+        assert!(client.open_editor(Some(&id), &changed).is_err());
+        assert!(client.active_controls(&id, &changed).is_none());
+        // An old snapshot may legitimately predate the newly created main Session.
+        let main = client.open_editor(Some(&id), &model).unwrap();
+        client.edit(&main.editor, &draft("saved")).unwrap();
+        // A caller cannot turn a new Send into an unresolvable receipt check.
         let command = Command::SendMessage {
             command_id: "presentation".into(),
-            session_id: "one".into(),
-            text: FIRST.into(),
+            session_id: id.clone(),
+            text: "saved".into(),
         };
-        let sent = client.send(
-            &opened.editor,
-            &text,
-            command,
-            false,
-            Some(bytebite_code_engine::LocalTarget::receipt_only()),
-            None,
+        assert!(
+            client
+                .send(
+                    &main.editor,
+                    &draft("saved"),
+                    command,
+                    false,
+                    Some(bytebite_code_engine::LocalTarget::receipt_only()),
+                    None,
+                )
+                .is_err()
         );
-        assert!(sent.is_err());
-        assert!(!client.has_pending(&opened.editor));
-        assert!(requests.try_recv().is_err());
+        assert!(!client.has_pending(&main.editor));
+        let delivered = client.received(&new.editor, accepted).unwrap();
+        assert_eq!(delivered.next.draft, draft("saved"));
         timeout(LIMIT, engine.shutdown()).await.unwrap();
     });
+}
+
+#[test]
+fn held_first_receipt_keeps_the_later_edit_after_delete_or_archive() {
+    use bytebite_code_contracts::{EngineUpdate, TurnStatus};
+    for delete in [true, false] {
+        let directory = tempfile::tempdir().unwrap();
+        let (starts, _requests) = async_channel::bounded(1);
+        let peer = Peer {
+            probes: Arc::default(),
+            starts,
+        };
+        launch(async {
+            let (engine, model, client, results) = open(directory.path(), &peer);
+            let mut events = engine.subscribe().events;
+            let new = client.open_editor(None, &model).unwrap();
+            client.edit(&new.editor, &draft(FIRST)).unwrap();
+            let token = client
+                .send(&new.editor, &draft(FIRST), first(FIRST), false, None, None)
+                .unwrap();
+            let accepted = result(&results, &token.token).await.unwrap();
+            assert!(accepted.receipt().accepted);
+            let id = accepted.receipt().session_id.clone().unwrap();
+            client.edit(&new.editor, &draft(EDIT)).unwrap();
+            timeout(LIMIT, async {
+                loop {
+                    let update = events.recv().await.unwrap().update;
+                    if let EngineUpdate::SessionChanged { session } = update
+                        && session.id == id
+                        && session.latest_turn_status == TurnStatus::Completed
+                    {
+                        break;
+                    }
+                }
+            })
+            .await
+            .unwrap();
+            let (_, stale, _) = Connection::start(engine.clone()).unwrap();
+            let opened = client.open_editor(Some(&id), &stale).unwrap();
+            client.edit(&opened.editor, &draft("existing")).unwrap();
+            let action = if delete {
+                Command::DeleteSession {
+                    command_id: "remove".into(),
+                    session_id: id.clone(),
+                    remove_worktree: false,
+                }
+            } else {
+                Command::ArchiveSession {
+                    command_id: "remove".into(),
+                    session_id: id.clone(),
+                }
+            };
+            assert!(client.actions().send(action));
+            let removed = result(&results, "remove").await.unwrap();
+            assert!(removed.receipt().accepted, "{:?}", removed.receipt());
+            // Even before the UI sees the removal, never merge into that destination.
+            let delivered = client.received(&new.editor, accepted).unwrap();
+            assert!(delivered.unavailable && delivered.keep_editor);
+            assert!(delivered.next.editor.session().is_none());
+            assert_eq!(delivered.next.draft, draft("later edit"));
+            assert!(!delivered.next.uncertain);
+            client.session_removed(&id).unwrap();
+            if delete {
+                assert!(client.edit(&opened.editor, &draft("resurrect")).is_err());
+                assert!(client.open_editor(Some(&id), &stale).is_err());
+            } else {
+                let (_, archived, _) = Connection::start(engine.clone()).unwrap();
+                assert!(archived.session(&id).is_none());
+                let reopened = client.open_editor(Some(&id), &archived).unwrap();
+                assert_eq!(reopened.draft, draft("existing"));
+            }
+            timeout(LIMIT, engine.shutdown()).await.unwrap();
+        });
+    }
 }
