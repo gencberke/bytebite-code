@@ -2,6 +2,17 @@
 //! beta never share a writable store with this process.
 #![cfg_attr(all(not(debug_assertions), windows), windows_subsystem = "windows")]
 
+// Keep the private product name literal for static menu and prompt labels.
+// Registration, profile and activation identifiers have independent lifetimes.
+macro_rules! native_app_name {
+    () => {
+        "ByteBite Code Native"
+    };
+}
+
+const APP_NAME: &str = native_app_name!();
+const QUIT_LABEL: &str = concat!("Quit ", native_app_name!());
+
 mod desktop;
 mod icons;
 #[cfg(target_os = "macos")]
@@ -112,7 +123,7 @@ fn keybindings(cx: &mut App) {
         application.extend([
             MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Hide ByteBite Code Native", HideApplication),
+            MenuItem::action(concat!("Hide ", native_app_name!()), HideApplication),
             MenuItem::action("Hide Others", HideOthers),
             MenuItem::action("Show All", ShowAll),
             MenuItem::separator(),
@@ -129,13 +140,13 @@ fn keybindings(cx: &mut App) {
             MenuItem::separator(),
         ]);
     }
-    application.push(MenuItem::action("Quit ByteBite Code Native", Quit));
+    application.push(MenuItem::action(QUIT_LABEL, Quit));
     edit.extend([
         MenuItem::action("Search sessions", Search),
         MenuItem::action("Find in session", Find),
     ]);
     cx.set_menus([
-        Menu::new("ByteBite Code Native").items(application),
+        Menu::new(APP_NAME).items(application),
         Menu::new("File").items([
             MenuItem::action("New session", NewSession),
             MenuItem::action("New tab", NewTab),
@@ -221,7 +232,7 @@ fn main() -> anyhow::Result<()> {
                 drop(_guard);
                 runtime.shutdown_timeout(Duration::from_secs(1));
                 #[cfg(target_os = "macos")]
-                eprintln!("Could not open ByteBite Code Native. {error}");
+                eprintln!("Could not open {APP_NAME}. {error}");
                 startup::show_error();
             }
             return Err(error);
@@ -288,7 +299,7 @@ fn main() -> anyhow::Result<()> {
             window_bounds: Some(bounds),
             window_min_size: Some(size(px(800.), px(600.))),
             titlebar: Some(TitlebarOptions {
-                title: Some("ByteBite Code Native".into()),
+                title: Some(APP_NAME.into()),
                 appears_transparent: cfg!(target_os = "macos"),
                 traffic_light_position: Some(point(px(13.), px(11.))),
             }),
@@ -322,7 +333,7 @@ fn main() -> anyhow::Result<()> {
                 });
             }
             Err(error) => {
-                eprintln!("Could not open ByteBite Code Native. {error}");
+                eprintln!("Could not open {APP_NAME}. {error}");
                 let _ = cx.update(|cx| finish_quit(cx));
             }
         })

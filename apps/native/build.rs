@@ -83,6 +83,18 @@ fn main() {
     // 1 MiB default PE stack in unoptimized builds. Match the Unix stack
     // reserve. Windows commits pages lazily as the UI thread uses them.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        // GPUI already supplies RT_MANIFEST. The Start shortcut and Installed
+        // Apps both use the first icon in the main executable.
+        println!("cargo:rerun-if-changed=app-icon.rc");
+        println!("cargo:rerun-if-changed=../desktop/src-tauri/icons/icon.ico");
+        embed_resource::compile_for(
+            "app-icon.rc",
+            ["bytebite-code-native"],
+            embed_resource::NONE,
+        )
+        .manifest_required()
+        .expect("embed the Windows application icon");
+
         let stack = if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             "/STACK:8388608"
         } else {

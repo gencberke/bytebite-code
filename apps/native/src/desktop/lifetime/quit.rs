@@ -56,7 +56,7 @@ impl QuitRisks {
         match (self.stop_work, losses.is_empty()) {
             (false, true) => None,
             (true, true) => Some((
-                "Stop work and quit ByteBite Code?",
+                concat!("Stop work and quit ", native_app_name!(), "?"),
                 "Running tasks will stop. Your saved sessions and drafts will remain.".into(),
                 "Stop and quit",
             )),

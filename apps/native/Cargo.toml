@@ -58,6 +58,9 @@ bytebite-code-contracts = { path = "../../crates/bytebite-code-contracts" }
 bytebite-code-provider = { path = "../../crates/bytebite-code-provider" }
 bytebite-code-native-client = { path = "../../crates/bytebite-code-native-client" }
 
+[build-dependencies]
+embed-resource = "=3.0.12"
+
 [dev-dependencies]
 bytebite-code-native-client = { path = "../../crates/bytebite-code-native-client", features = ["test-support"] }
 

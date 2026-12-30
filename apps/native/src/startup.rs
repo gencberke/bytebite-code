@@ -1,6 +1,6 @@
 //! A failed launch has no Desktop. Never pass diagnostics, paths, or a
 //! partially opened profile into this window.
-use crate::{Quit, icons::DesktopIcons};
+use crate::{APP_NAME, QUIT_LABEL, Quit, icons::DesktopIcons};
 use gpui::{
     App, Bounds, Context, FocusHandle, FontWeight, KeyBinding, Menu, MenuItem, Role,
     TitlebarOptions, Window, WindowBounds, WindowOptions, div, prelude::*, px, size,
@@ -10,7 +10,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 
-const TITLE: &str = "ByteBite Code Native couldn’t start";
+const TITLE: &str = concat!(native_app_name!(), " couldn’t start");
 const DETAIL: &str = "Check whether another copy is running. If the problem continues, keep your saved data in place and contact support.";
 
 struct StartupError {
@@ -43,7 +43,7 @@ impl Render for StartupError {
                     Button::new("close-startup-error")
                         .primary()
                         .label("Close")
-                        .accessibility_label("Close and quit ByteBite Code Native")
+                        .accessibility_label(concat!("Close and quit ", native_app_name!()))
                         .track_focus(&self.close)
                         .on_click(|_, _, cx| cx.quit()),
                 ),
@@ -79,8 +79,7 @@ pub(super) fn show_error() {
                 .map(|key| KeyBinding::new(key, Quit, None)),
         );
         cx.on_action(|_: &Quit, cx| cx.quit());
-        cx.set_menus([Menu::new("ByteBite Code Native")
-            .items([MenuItem::action("Quit ByteBite Code Native", Quit)])]);
+        cx.set_menus([Menu::new(APP_NAME).items([MenuItem::action(QUIT_LABEL, Quit)])]);
         cx.on_window_closed(|cx, _| cx.quit()).detach();
         let bounds = Bounds::centered(None, size(px(472.), px(236.)), cx);
         let options = WindowOptions {
@@ -88,7 +87,7 @@ pub(super) fn show_error() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             window_min_size: Some(size(px(440.), px(220.))),
             titlebar: Some(TitlebarOptions {
-                title: Some("ByteBite Code Native".into()),
+                title: Some(APP_NAME.into()),
                 appears_transparent: false,
                 traffic_light_position: None,
             }),

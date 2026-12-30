@@ -1401,7 +1401,7 @@ impl Render for Desktop {
                 .track_focus(&self.focus)
                 .items_center()
                 .justify_center()
-                .child("Closing ByteBite Code…");
+                .child(concat!("Closing ", native_app_name!(), "…"));
         }
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
