@@ -758,7 +758,7 @@ try {
     }
   } else {
     assert.ok(
-      events.every((e) => e.state.pages.hosts === 0 && e.state.pages.children === 0),
+      events.every((e) => e.state.page_starts === 0 && e.state.pages.hosts === 0 && e.state.pages.children === 0),
       'unexpected web content in an ordinary flow'
     )
   }
@@ -846,6 +846,7 @@ try {
         assert.equal(e.index, i)
         assert.equal(e.op, reopen[i].op)
         assert.equal(e.protocol, protocol)
+        assert.equal(e.state.page_starts, 0)
         assert.equal(e.state.pages.hosts + e.state.pages.children, 0)
         if (values.background) assert.ok(!e.state.active_window && !e.state.visible)
       }
@@ -1116,6 +1117,15 @@ try {
     })
   )
 } finally {
+  // Coordination can fail while the driver is still waiting for a signal.
+  // Reap our host before removing its private binaries, even with inherited pipes.
+  if (child.pid && child.exitCode === null && child.signalCode === null) {
+    const stopped = new Promise((resolve) => child.once('exit', resolve))
+    child.kill('SIGTERM')
+    const force = setTimeout(() => child.kill('SIGKILL'), 2000)
+    await stopped
+    clearTimeout(force)
+  }
   clearTimeout(soft)
   clearTimeout(hard)
   if (child.exitCode !== null || child.signalCode !== null) await rm(directory, { recursive: true })

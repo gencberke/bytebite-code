@@ -657,7 +657,9 @@ impl Plan {
                     frame(cx, deadline, true).await?;
                 }
             }
+            let mut observed = None;
             let mut capture = None;
+            let mut pending_image = None;
             let mut retry_offset = None;
             let mut pending_id = None;
             let mut fork_attempt = None;
@@ -1085,6 +1087,7 @@ impl Plan {
                     loop {
                         let actual = cx.update(|w, cx| snapshot(desktop, w, cx))??;
                         if state.iter().all(|(key, val)| actual.get(key) == Some(val)) {
+                            observed = Some(actual);
                             break;
                         }
                         ensure!(
@@ -1110,23 +1113,22 @@ impl Plan {
                     cx.update(|w, _| w.resize(size(px(*width as f32), px(*height as f32))))?;
                 }
                 Step::Capture => {
-                    #[cfg(target_os = "linux")]
-                    let (image, source) = cx.update(|w, _| x11::capture(w))??;
-                    #[cfg(not(target_os = "linux"))]
-                    let (image, source) = {
-                        let image = cx.update(|w, _| w.render_to_image())??;
-                        let source =
-                            json!({"source":"gpui","width":image.width(),"height":image.height()});
-                        (image, source)
-                    };
+                    let (image, source, state) = cx.update(|w, cx| -> Result<_> {
+                        #[cfg(target_os = "linux")]
+                        let (image, source) = x11::capture(w)?;
+                        #[cfg(not(target_os = "linux"))]
+                        let (image, source) = {
+                            let image = w.render_to_image()?;
+                            let source = json!({
+                                "source":"gpui","width":image.width(),"height":image.height()
+                            });
+                            (image, source)
+                        };
+                        Ok((image, source, snapshot(desktop, w, cx)?))
+                    })??;
+                    observed = Some(state);
                     capture = Some(source);
-                    let first = image.pixels().next().context("empty frame")?;
-                    ensure!(image.pixels().any(|p| p != first), "uniform frame");
-                    let path = self.directory.join(format!("{index:03}.png"));
-                    let mut file = File::create_new(path)?;
-                    cx.background_executor()
-                        .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
-                        .await?;
+                    pending_image = Some(image);
                 }
                 Step::QuoteSidePassage { passage } => cx.update(|w, cx| -> Result<()> {
                     desktop.update(cx, |d, cx| -> Result<()> {
@@ -2093,7 +2095,13 @@ impl Plan {
                     w.dispatch_action(action, cx);
                 })?,
             }
-            let mut state = cx.update(|window, cx| snapshot(desktop, window, cx))??;
+            let mut state = match observed {
+                Some(state) => state,
+                None => cx.update(|window, cx| snapshot(desktop, window, cx))??,
+            };
+            let at = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)?
+                .as_millis() as u64;
             if capture.is_some() && state["peer_edit_files"] == 2 {
                 let samples = cx.update(|_, cx| {
                     desktop.read_with(cx, |d, cx| {
@@ -2162,11 +2170,21 @@ impl Plan {
                 state["wire_bytes_before_send"] =
                     json!(fs::metadata(root.join("trace/codex.jsonl"))?.len());
             }
+            // Encoding can yield to other updates. Freeze the observation before it does.
+            if let Some(image) = pending_image {
+                let first = image.pixels().next().context("empty frame")?;
+                ensure!(image.pixels().any(|p| p != first), "uniform frame");
+                let path = self.directory.join(format!("{index:03}.png"));
+                let mut file = File::create_new(path)?;
+                cx.background_executor()
+                    .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
+                    .await?;
+            }
             writeln!(
                 self.log,
                 "{}",
                 json!({"kind":"native_driver","protocol":PROTOCOL,"index":index,"op":op,"state":state,"capture":capture,
-                    "at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
+                    "at":at,
                     "name":match step {Step::Mark{name}|Step::AwaitSignal{name}=>Some(name),_=>None}})
             )?;
         }

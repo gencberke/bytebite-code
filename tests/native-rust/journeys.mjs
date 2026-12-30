@@ -5079,6 +5079,23 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (['side-stop', 'side-stop-locked', 'side-recovery'].includes(name)) {
+    // Retries share a provider thread. Its interrupted terminals identify the actual turns.
+    const stopped = trace
+      .filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+      .map((e) => e.message.params)
+      .filter((p) => p.turn.status === 'interrupted')
+      .map((p) => [p.threadId, p.turn.id])
+    assert.ok(
+      stopped.every(([thread, turn]) => thread && turn),
+      'missing interrupted provider identity'
+    )
+    assert.deepEqual(
+      params('turn/interrupt').map((p) => [p.threadId, p.turnId]),
+      stopped,
+      'wrong provider turn for Side chat Stop'
+    )
+  }
   if (name === 'changes-refresh' || name === 'panel-editor') {
     assert.deepEqual(
       starts.map((start) => start.input.map((part) => part.text)),
