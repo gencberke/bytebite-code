@@ -44,6 +44,7 @@ pub(super) enum Origin {
 
 struct Card {
     page: Page,
+    expand: gpui::FocusHandle,
     stamp: String,
     host: Option<preview::PageHost>,
     error: Option<String>,
@@ -341,21 +342,18 @@ impl Desktop {
         let Some(id) = self.pages.expanded.take() else {
             return false;
         };
-        let file = self
-            .pages
-            .entries
-            .get(&id)
-            .filter(|card| card.ready && card.page.is_file());
+        let card = self.pages.entries.get(&id).filter(|card| card.ready);
         #[cfg(any(target_os = "windows", target_os = "macos"))]
-        if let Some(host) = file.and_then(|card| card.host.as_ref()) {
+        if let Some(host) = card.and_then(|card| card.host.as_ref()) {
             host.focus_parent();
         }
-        if file.is_none()
-            || !self
-                .inspector
-                .update(cx, |panel, cx| panel.focus_page_expansion(&id, window, cx))
-        {
-            self.focus_editor(window, cx);
+        match card {
+            Some(card) if !card.page.is_file() => card.expand.focus(window, cx),
+            Some(_)
+                if self
+                    .inspector
+                    .update(cx, |panel, cx| panel.focus_page_expansion(&id, window, cx)) => {}
+            _ => self.focus_editor(window, cx),
         }
         cx.notify();
         true
@@ -472,15 +470,19 @@ impl Desktop {
                 },
             ));
         let action = page.clone();
-        if ready {
-            top = top.child(icon(
+        if let Some(card) = card.filter(|card| card.ready) {
+            let expand = icon(
                 format!("expand-{id}"),
                 "Expand page",
                 "expand",
                 p,
                 cx,
                 move |this, w, cx| this.activate_card(&action, w, cx),
-            ));
+            )
+            .track_focus(&card.expand);
+            #[cfg(feature = "driver")]
+            let expand = expand.key_context("DriverExpandReply");
+            top = top.child(expand);
         } else if held || error.is_some() {
             top = top.child(button(
                 format!("run-{id}"),

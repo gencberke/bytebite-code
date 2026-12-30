@@ -2175,6 +2175,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
         "page_starts":d.pages.driver_starts,
+        "reply_expand_focused":w.context_stack().iter().any(|c| c.contains("DriverExpandReply")),
         "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
         "projects":d.model.snapshot.projects.len(),

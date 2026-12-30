@@ -3335,6 +3335,11 @@ export const journeys = {
       click(1239, 34),
       visibleCard,
       capture,
+      // Space should activate the original expand button, never the draft.
+      press('space'),
+      { ...wait({ pages: pages(true, true), draft_bytes: 0 }), timeout_ms: 3500 },
+      press('escape'),
+      wait({ pages: pages(true), reply_expand_focused: true, editor: false, draft_bytes: 0 }),
       { op: 'action', action: 'new_tab' },
       wait({ session: false, pages: empty }),
       capture,
