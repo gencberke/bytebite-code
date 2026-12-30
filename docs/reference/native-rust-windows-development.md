@@ -10,12 +10,132 @@ contains the Windows test inputs for `8677ebe3`. When the original Mac tree
 returns, compare and port only the later local commits. Exclude the recovery
 commit itself. The previous evidence index ends at `f41bd835`.
 
-For the next handoff, start with the source inventory and the outstanding
-integration dependencies below. The local `artifacts/gen-410/windows-development/port/`
+The local `artifacts/gen-410/windows-development/port/`
 directory groups patches by handoff revision. Its `series.json` lists each
 commit in order, its paths and the patch checksum. Compare individual changes
 with the original Mac branch and pending work before porting them. Never replay
 the series wholesale over newer changes.
+
+## Start the cross-platform comparison
+
+Pin **beta.1** to `8e353f04af16718bc9c9d6a9f10e8f950ee8b891` and the
+**Windows candidate** to `ca6ae9f8` on `gen-410-windows-recovery`.
+Record both HEADs, hashes, OS, display server, scale, theme and client
+size. The staged beta is an acceptance build. Verify released packages
+separately.
+
+1. **Reconcile on Mac.** Preserve the original branch, pending files,
+   `tray-c.diff`, private packaging inputs and the latest review. Verify
+   its actual HEAD and ancestry against `8677ebe3` and the reported
+   `7a773a41`. Use a clean, separate comparison tree. Extract the local
+   `port/<handoff>.zip` named in Linear outside it. In the extracted folder run
+   `shasum -a 256 -c SHA256SUMS`, then from the clean Mac root run
+   `node "$PORT/compare.mjs" > "$REPORT"` with both paths outside the tree.
+   Inspect exact file matches, intermediate versions and conflicts. Forward
+   and reverse checks each use the unchanged target. Dependencies between
+   patches can make both checks fail. Compare overlapping hunks with pending
+   work and port only missing behavior in order. Skip `85e5ac3c`. Never
+   apply the whole series to Mac or substitute the Windows snapshot for its
+   history. Record the resulting integrated SHA before the platform matrix.
+2. **Prepare independent inputs.** Use the saved Windows builds below
+   or a clean beta checkout with its own dependencies and target.
+   Run `pnpm native:build --release --stage` in that checkout.
+   `artifacts/native-build/latest-stage.txt` points to the folder containing
+   `identity.json` and `bin/`. Keep them together. Run all commands below
+   from the candidate with `BETA_STAGE` set to that folder. Use cached
+   dependencies, Rust 1.101.0, Git, Node and pnpm 12.18.0. With prepared
+   dependencies set `pnpm_config_verify_deps_before_run=false` in the
+   build environment to avoid automatic dependency relinking. Serialize builds
+   and runs. Do not launch the executables directly. The runners create
+   separate homes, stores and repositories using scripted peers.
+3. **Preflight each side independently.** A missing beta stage does not
+   block driver journeys or pure comparisons. A failed menu should not
+   block welcome or keyboard checks. A local desktop check needs neither
+   the full Remote gateway nor the browser Wasm build.
+
+```sh
+# On macOS and Linux append -p bytebite-code-runtime --bin bytebite-code-launcher
+cargo build --locked --offline --release --features bytebite-code-native/driver -p bytebite-code-native --bin bytebite-code-native -p bytebite-code-codex --bin bytebite-code-scripted-codex
+node tests/native-rust/flow.mjs --bin target/release --check-build
+node tests/native-rust/reference.mjs "$BETA_STAGE" --check-stage
+```
+
+| Target | Prerequisites and limits |
+| --- | --- |
+| Windows 11 x64 | MSVC, Windows SDK, WebView2 and an unlocked desktop. Here use `$BETA_STAGE = "artifacts/gen-410/windows-platform/beta1-8e353f04"`. Substitute `artifacts/gen-410/windows-platform/ca6ae9f8/bin` for `target/release` to reuse the saved driver. |
+| macOS | Xcode tools and SDK, Metal, WebKit and a logged-in graphical session. Build the launcher alongside the driver. Use visible windows for focus checks. Reserve Accessibility input for an authorized physical test. |
+| Debian, Ubuntu and Arch x86_64 | See [Linux build requirements](../platforms.md#building-on-linux). Include ALSA headers, XKB, Wayland/X11 and a working graphics backend. The private X11 runner needs Bash, coreutils, procfs, Xvfb, xauth, mcookie, Git and dbus-run-session as a normal user. Web content separately needs `bytebite-code-native-page`, bubblewrap, GTK 3, WebKitGTK 4.1, libsoup3 and the relevant codecs. Xvfb cannot prove native Wayland behavior. Check laptop power and thermal safeguards before load. |
+
+Announce visible windows first. For a short startup check run
+`node tests/native-rust/reference.mjs "$BETA_STAGE" --welcome` on a
+graphical desktop with embedded driver ports 4445 and 4446 free. On Windows
+and Mac run `node tests/native-rust/flow.mjs --bin target/release --case welcome`.
+Substitute `session-keys`, `window-commands`, `settings-retry` or `local-log`
+for independent driver checks. For the later screen comparison use
+`--overlays` instead of `--welcome` on beta and `--case screens` on Rust.
+Match named frames in `tests/native-rust/screens.mjs`. Both sides use
+`Acceptance flow`, the same stream and a new Git repository on `main`.
+
+On Linux set `$STEPS` to a new file path outside the checkout. Use the
+first printed run directory for `$RUN`. Export and replay checks can run
+on another Node host with the same source. Keep the platform argument
+set to the actual target.
+
+```sh
+node tests/native-rust/journey-input.mjs welcome linux --out "$STEPS"
+bash tests/native-rust/linux-flow.sh target/release "$STEPS" welcome
+node tests/native-rust/journey-input.mjs welcome linux --check "$RUN"
+```
+
+### Platform changes and evidence
+
+| Source and reference | Evidence here | Still open |
+| --- | --- | --- |
+| `77e017d6` · Google authorization, `external_link.rs` | Both hosts share the system browser launcher. A fake opener covered failure and explicit retry without a real login. | Exercise cancellation, a stale origin, browser refusal and return on each desktop. |
+| `2a2039e6` · `app/session-notifications.ts`, [notifications](../specs/notifications.md) | Seven observer and delivery tests with a recording sink cover reconnect, suppression, replacement and removal. | Check real permission, activation, badge and withdrawal behavior through each OS service. |
+| `eb3e5821` · [close and Quit](../specs/window-close-and-quit.md) | Two private store tests and a Windows pipe test passed. A repeat launch signals only the locked profile. The driver bypasses production forwarding. | Exercise simultaneous launches, minimized windows, a cancelable Quit and final shutdown. Verify Mac Services, Hide, Edit, Dock reopen and Cmd+W. Verify Linux session D-Bus activation with and without a bus, under X11 and Wayland. |
+| `eb3e5821` · `lib/shortcuts.ts`, `tests/composer-caret-keys.test.tsx` | Windows release driver `30797fdd3dd8`, 23 steps, one capture, three scripted sends across two threads. Ctrl+arrows moved between Sessions and kept a nonempty draft in place. | Check Cmd+arrows on Mac, IME, non-US layouts and physical focus on all targets. |
+| `ca6ae9f8` · `tests/native-rust/` | Four preparation checks, Bash syntax and both Windows preflights passed. The beta host hash starts with `651be50e42db`. Eight staged binaries matched. Both welcome runs initialized a scripted peer and sent zero Turns. | Keep beta and Rust image review, broad behavior checks and platform acceptance open. |
+
+The Windows driver, two beta captures, run logs and 18 input files are in
+`artifacts/gen-410/windows-platform/ca6ae9f8/`. See `target/platform-*.log`
+for the selected checks. At scale 1 the beta measured 1264 × 841 before
+viewport correction. Both visible dark windows then recorded 1280 × 850
+client areas and PNGs. The beta embedded driver logged a reset on Quit and
+a refused cleanup connection after exit. The host and scripted peer exited,
+both ports were free and the runner returned success.
+
+Both ordinary Windows entry points passed separate offline checks.
+
+```sh
+cargo check --locked --offline -p bytebite-code-native --bin bytebite-code-native
+cargo check --locked --offline -p bytebite-code-desktop --bin bytebite-code-desktop
+```
+
+Selecting both in one command requested uncached `link-section 0.19.5`. Neither
+ordinary app was launched. The driver was built during integration, before
+a comment-only clarification in `acceptance.rs` and runner edits. Its
+hash identifies the actual executable. The recorded keyboard input matched
+the final export.
+
+**Remaining code and integration.** Resolve original Mac changes and signed
+bundle identities before wiring launch, login items, notifications, migration
+and updates into distributed builds. Linux still needs the Wayland blur
+protocol where supported and Unicode/IME input in the isolated page helper
+(`apps/native-page/src/display.rs` currently handles single-byte text).
+Reconcile the launcher and helper layout in Debian/Ubuntu and Arch packages.
+Test helper isolation before accepting embedded Linux content. Verify real
+macOS WebKit, power assertions and window controls, Linux logind, Secret
+Service, clipboard, codecs, process recovery, scaling and window placement
+on target systems. The Windows build cannot establish those results.
+
+**Pure comparison candidates.** In the later session evaluate
+`erkamyaman/rust-anything` first on `updateNotes` vs `update_notes`
+(fences, CRLF and heading boundaries) and `recordUpgrade` vs
+`record_upgrade` (in-memory previous version, beta ordering and downgrade).
+Then consider notification target selection from immutable Session snapshots.
+Keep OS calls, WebViews, profile writes and screenshots outside that comparison.
+No tool was installed or evaluated for these comparisons.
 
 ## Source inventory
 
