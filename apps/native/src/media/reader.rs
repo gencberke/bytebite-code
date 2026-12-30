@@ -28,6 +28,10 @@ pub(super) struct Reader {
 }
 
 impl Reader {
+    pub(super) fn byte_len(&self) -> u64 {
+        self.size
+    }
+
     pub fn open(
         engine: LocalWorkspace,
         runtime: Handle,

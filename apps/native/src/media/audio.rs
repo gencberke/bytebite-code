@@ -3,7 +3,7 @@
 mod bookmark;
 use super::{LocalWorkspace, reader::Reader};
 pub(super) use bookmark::{Bookmarks, Recording};
-use rodio::{Decoder, OutputStream, Sink, Source, buffer::SamplesBuffer};
+use rodio::{Decoder, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
 use std::{
     sync::{
         Arc, Mutex,
@@ -170,6 +170,17 @@ impl Player {
     }
 }
 
+fn decoder<R: std::io::Read + std::io::Seek + Send + Sync + 'static>(
+    input: R,
+    byte_len: u64,
+) -> Result<Decoder<R>, &'static str> {
+    Decoder::builder()
+        .with_data(input)
+        .with_byte_len(byte_len)
+        .build()
+        .map_err(|_| DECODE)
+}
+
 fn stream(
     reader: Reader,
     owner: u64,
@@ -182,7 +193,8 @@ fn stream(
     if !current(owner) {
         return Ok(());
     }
-    let mut decoder = Decoder::new(reader).map_err(|_| DECODE)?;
+    let byte_len = reader.byte_len();
+    let mut decoder = decoder(reader, byte_len)?;
     let (bookmarks, recording) = bookmark;
     // Serialize progress with device handoff. A retired worker must never
     // clear the successor's position, even if its stopped sink looks empty.
@@ -208,9 +220,10 @@ fn stream(
     if !current(owner) {
         return Ok(());
     }
-    let (_stream, handle) = OutputStream::try_default().map_err(|_| DEVICE)?;
+    let mut stream = OutputStreamBuilder::open_default_stream().map_err(|_| DEVICE)?;
+    stream.log_on_drop(false);
     let new_sink = || -> Result<Arc<Sink>, &'static str> {
-        let sink = Arc::new(Sink::try_new(&handle).map_err(|_| DEVICE)?);
+        let sink = Arc::new(Sink::connect_new(stream.mixer()));
         let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
         if !current(owner) {
             return Err("Playback stopped.");
@@ -304,6 +317,28 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn recording_duration_and_seek_match_the_pcm_timeline() {
+        // Unsigned mono silence at 8 kHz. Exercise the workspace decoder without an audio device.
+        for millis in [11000_u32, 11500] {
+            let samples = millis * 8;
+            let mut wav = Vec::from(*b"RIFF");
+            wav.extend((36 + samples).to_le_bytes());
+            wav.extend(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
+            wav.extend(8000_u32.to_le_bytes());
+            wav.extend(8000_u32.to_le_bytes());
+            wav.extend(b"\x01\0\x08\0data");
+            wav.extend(samples.to_le_bytes());
+            wav.resize(44 + samples as usize, 128);
+            let len = wav.len() as u64;
+            let mut source = decoder(std::io::Cursor::new(wav), len).unwrap();
+            let end = Duration::from_millis(millis.into());
+            assert_eq!(source.total_duration(), Some(end));
+            source.try_seek(end - Duration::from_millis(250)).unwrap();
+            assert_eq!(source.count(), 2000);
+        }
+    }
 
     #[test]
     fn retired_audio_worker_cannot_report_eof_or_a_late_error() {
