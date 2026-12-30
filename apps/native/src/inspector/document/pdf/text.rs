@@ -1,11 +1,12 @@
-//! Extract mapped text in PDF paint order inside the isolated raster worker.
+//! Extract mapped text and its baseline inside the isolated raster worker.
 use super::super::selection::{Glyph, MAX_GLYPHS, MAX_MAPPING, MAX_TEXT};
+use super::reading_order::{self, Positioned};
 use hayro::{
     hayro_interpret::{
         BlendMode, ClipPath, Context, Device, DrawMode, DrawProps, Image, ImageDrawProps,
         InterpreterCache, InterpreterSettings, Paint, SoftMask, TransformExt,
         font::{Glyph as PdfGlyph, GlyphRun},
-        hayro_cmap::BfString,
+        hayro_cmap::{BfString, WritingMode},
         interpret_page,
     },
     hayro_syntax::Pdf,
@@ -46,7 +47,7 @@ struct Text {
     clip: Rect,
     stack: Vec<Rect>,
     outlines: HashMap<u128, Rect>,
-    glyphs: Vec<Glyph>,
+    glyphs: Vec<Positioned>,
     bytes: usize,
     failed: bool,
     last_fill: Option<usize>,
@@ -54,7 +55,11 @@ struct Text {
 
 impl Text {
     fn finish(self) -> Vec<Glyph> {
-        if self.failed { Vec::new() } else { self.glyphs }
+        if self.failed {
+            Vec::new()
+        } else {
+            reading_order::arrange(self.glyphs)
+        }
     }
 
     fn push(&mut self, clip: Rect) {
@@ -66,13 +71,14 @@ impl Text {
         self.clip = self.clip.intersect(clip);
     }
 
-    fn append(&mut self, text: String, bounds: [f32; 4]) {
+    fn append(&mut self, text: String, bounds: [f32; 4], transform: Affine, vertical: bool) {
         if self.glyphs.len() >= MAX_GLYPHS || self.bytes + text.len() > MAX_TEXT {
             self.failed = true;
             return;
         }
         self.bytes += text.len();
-        self.glyphs.push(Glyph { text, bounds });
+        self.glyphs
+            .push(Positioned::new(text, bounds, transform, vertical));
     }
 }
 
@@ -105,6 +111,13 @@ impl Device<'_> for Text {
                 continue;
             };
             let text = match mapping {
+                // Expand only presentation ligatures. Do not normalize other
+                // characters (for example superscripts and mathematical symbols).
+                BfString::Char('\u{fb00}') => "ff".into(),
+                BfString::Char('\u{fb01}') => "fi".into(),
+                BfString::Char('\u{fb02}') => "fl".into(),
+                BfString::Char('\u{fb03}') => "ffi".into(),
+                BfString::Char('\u{fb04}') => "ffl".into(),
                 BfString::Char(c) => c.to_string(),
                 BfString::String(s) => s,
             };
@@ -156,13 +169,21 @@ impl Device<'_> for Text {
                 continue;
             }
             if let Some(i) = previous {
-                if i < start && self.glyphs[i].bounds == bounds && self.glyphs[i].text == text {
+                if i < start
+                    && self.glyphs[i].glyph.bounds == bounds
+                    && self.glyphs[i].glyph.text == text
+                {
                     previous = Some(i + 1);
                     continue;
                 }
                 previous = None;
             }
-            self.append(text, bounds);
+            self.append(
+                text,
+                bounds,
+                transform,
+                matches!(run.writing_mode(), WritingMode::Vertical),
+            );
             if self.failed {
                 return;
             }
@@ -228,10 +249,10 @@ mod tests {
         let mut text = Text::default();
         let bounds = [0., 0., 1., 1.];
         for _ in 0..MAX_TEXT / MAX_MAPPING {
-            text.append("é".repeat(MAX_MAPPING / 2), bounds);
+            text.append("é".repeat(MAX_MAPPING / 2), bounds, Affine::IDENTITY, false);
         }
         assert!(!text.failed);
-        text.append("é".into(), bounds);
+        text.append("é".into(), bounds, Affine::IDENTITY, false);
         assert!(text.finish().is_empty());
     }
 }

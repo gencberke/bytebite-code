@@ -1,5 +1,6 @@
 //! Single-page CPU rasterization in the preview worker. The worker's process
 //! limits also cover parser state, decompression and intermediate surfaces.
+mod reading_order;
 mod text;
 use super::selection::Glyph;
 use hayro::{
@@ -149,6 +150,7 @@ impl Document {
 
 #[cfg(test)]
 mod tests {
+    use super::super::selection::{boundary, decode, encode, selected_text};
     use super::{Document, MAX_PIXELS, MAX_SIDE, raster_size};
     use std::fmt::Write;
 
@@ -159,18 +161,34 @@ mod tests {
     }
 
     fn with_content(media: &str, trailer: &str, paint: &str) -> Vec<u8> {
-        let objects = [
+        with_mapping(media, trailer, paint, None)
+    }
+
+    fn with_mapping(media: &str, trailer: &str, paint: &str, cmap: Option<&str>) -> Vec<u8> {
+        let mapping = if cmap.is_some() {
+            "/ToUnicode 6 0 R"
+        } else {
+            ""
+        };
+        let mut objects = vec![
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             format!(
-                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [{media}] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [{media}] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica {mapping} >> >> >> >>"
             ),
             "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
             "<< /Type /Page /Parent 2 0 R /CropBox [2 2 16 10] /Rotate 90 /Contents 5 0 R >>"
                 .into(),
             format!("<< /Length {} >>\nstream\n{paint}\nendstream", paint.len()),
         ];
+        if let Some(cmap) = cmap {
+            objects.push(format!(
+                "<< /Length {} >>\nstream\n{cmap}\nendstream",
+                cmap.len()
+            ));
+        }
+        let size = objects.len() + 1;
         let mut pdf = String::from("%PDF-1.7\n");
-        let mut xref = String::from("xref\n0 6\n0000000000 65535 f \n");
+        let mut xref = format!("xref\n0 {size}\n0000000000 65535 f \n");
         for (i, object) in objects.iter().enumerate() {
             writeln!(xref, "{:010} 00000 n ", pdf.len()).unwrap();
             writeln!(pdf, "{} 0 obj\n{object}\nendobj", i + 1).unwrap();
@@ -178,7 +196,7 @@ mod tests {
         let offset = pdf.len();
         writeln!(
             pdf,
-            "{xref}trailer\n<< /Size 6 /Root 1 0 R {trailer} >>\nstartxref\n{offset}\n%%EOF"
+            "{xref}trailer\n<< /Size {size} /Root 1 0 R {trailer} >>\nstartxref\n{offset}\n%%EOF"
         )
         .unwrap();
         pdf.into_bytes()
@@ -229,6 +247,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn rotated_selection_follows_the_baseline_and_copies_complete_unicode_mappings() {
+        let cmap = "/CIDInit /ProcSet findresource begin 12 dict begin begincmap
+            /CMapName /Test def /CMapType 2 def
+            1 begincodespacerange <00> <FF> endcodespacerange
+            2 beginbfchar <48> <00660069> <69> <FB03> endbfchar
+            endcmap CMapName currentdict /CMap defineresource pop end end";
+        let bytes = with_mapping("0 0 60 25", "", "BT /F1 5 Tf 3 4 Td (Hi) Tj ET", Some(cmap));
+        let page = Document::open(bytes).unwrap().draw(1).unwrap();
+        let glyphs = decode(&encode(&page.glyphs), page.width, page.height).unwrap();
+        assert_eq!(glyphs.len(), 2);
+        let [l, t, r, b] = glyphs[0].bounds;
+        let x = (l + r) * 0.5;
+        let start = boundary(&glyphs, x, t + (b - t) * 0.1, false).unwrap();
+        let end = boundary(&glyphs, x, b - (b - t) * 0.1, true).unwrap();
+        assert_eq!(selected_text(&glyphs[start..end]), "fi");
+        assert_eq!(selected_text(&glyphs), "fiffi");
+    }
+
+    #[test]
+    fn copy_reads_columns_in_order_and_skips_repainted_and_invisible_runs() {
+        let paint = "BT /F1 10 Tf
+            1 0 0 1 90 50 Tm (C) Tj
+            1 0 0 1 10 50 Tm (A) Tj
+            1 0 0 1 90 30 Tm (D) Tj
+            1 0 0 1 10 30 Tm (B) Tj
+            1 0 0 1 10 50 Tm (A) Tj
+            3 Tr 1 0 0 1 40 20 Tm (hidden) Tj ET";
+        let bytes = with_content("0 0 130 80", "", paint);
+        let page = Document::open(bytes).unwrap().draw(0).unwrap();
+        let glyphs = decode(&encode(&page.glyphs), page.width, page.height).unwrap();
+        assert_eq!(selected_text(&glyphs), "A\nB\nC\nD");
     }
 
     #[test]

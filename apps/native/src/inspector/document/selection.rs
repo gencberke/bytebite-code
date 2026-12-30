@@ -8,9 +8,44 @@ pub(super) const MAX_MAPPING: usize = 32;
 const RECORD: usize = 4 * size_of::<f32>() + 1;
 pub(super) const MAX_PACKET: usize = RECORD * MAX_GLYPHS + MAX_TEXT;
 
+/// The dominant baseline direction in raster coordinates. Keep the hit map
+/// the same size by sharing the mapping length byte (at most 32 bytes).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub(super) enum Direction {
+    #[default]
+    Right,
+    Down,
+    Left,
+    Up,
+}
+
+impl Direction {
+    pub fn project(self, x: f32, y: f32) -> (f32, f32) {
+        match self {
+            Self::Right => (x, y),
+            Self::Down => (y, -x),
+            Self::Left => (-x, -y),
+            Self::Up => (-y, x),
+        }
+    }
+}
+
 pub(super) struct Glyph {
+    pub direction: Direction,
+    pub line_start: bool,
     pub bounds: [f32; 4],
     pub text: String,
+}
+
+impl Glyph {
+    /// Inline and cross-line coordinates, independent of page rotation.
+    pub fn logical_bounds(&self) -> [f32; 4] {
+        let [l, t, r, b] = self.bounds;
+        let (x, y) = self.direction.project(l, t);
+        let (u, v) = self.direction.project(r, b);
+        [x.min(u), y.min(v), x.max(u), y.max(v)]
+    }
 }
 
 pub(super) fn encode(glyphs: &[Glyph]) -> Vec<u8> {
@@ -19,7 +54,9 @@ pub(super) fn encode(glyphs: &[Glyph]) -> Vec<u8> {
         for n in g.bounds {
             data.extend(n.to_le_bytes());
         }
-        data.push(g.text.len() as u8);
+        // Two direction bits, one line break bit and five bits for 1..=32.
+        let length = (g.text.len() as u8).saturating_sub(1);
+        data.push(((g.direction as u8) << 6) | (u8::from(g.line_start) << 5) | length);
         data.extend(g.text.as_bytes());
     }
     data
@@ -49,10 +86,14 @@ pub(super) fn decode(mut data: &[u8], width: u32, height: u32) -> Option<Vec<Gly
             return None;
         }
         let (&len, rest) = data.split_first()?;
-        let len = len as usize;
-        if !(1..=MAX_MAPPING).contains(&len) {
-            return None;
-        }
+        let direction = match len >> 6 {
+            0 => Direction::Right,
+            1 => Direction::Down,
+            2 => Direction::Left,
+            _ => Direction::Up,
+        };
+        let line_start = len & 0x20 != 0;
+        let len = usize::from(len & 0x1f) + 1;
         remaining = remaining.checked_sub(len)?;
         let (utf8, rest) = rest.split_at_checked(len)?;
         let text = std::str::from_utf8(utf8).ok()?;
@@ -60,6 +101,8 @@ pub(super) fn decode(mut data: &[u8], width: u32, height: u32) -> Option<Vec<Gly
             return None;
         }
         glyphs.push(Glyph {
+            direction,
+            line_start,
             bounds,
             text: text.to_owned(),
         });
@@ -102,7 +145,8 @@ pub(super) fn boundary(glyphs: &[Glyph], x: f32, y: f32, dragging: bool) -> Opti
     let mut closest = None;
     let mut best = f32::INFINITY;
     for (i, g) in glyphs.iter().enumerate() {
-        let [l, t, r, b] = g.bounds;
+        let (x, y) = g.direction.project(x, y);
+        let [l, t, r, b] = g.logical_bounds();
         let dx = (l - x).max(x - r).max(0.);
         let dy = (t - y).max(y - b).max(0.);
         if !dragging && dx.max(dy) > ((b - t) * 0.35).max(1.) {
@@ -124,11 +168,13 @@ pub(super) fn selected_text(glyphs: &[Glyph]) -> String {
     let mut text = String::new();
     for (i, g) in glyphs.iter().enumerate() {
         if i > 0 {
-            let [left, top, right, bottom] = glyphs[i - 1].bounds;
-            let [l, t, r, b] = g.bounds;
+            let [left, top, right, bottom] = glyphs[i - 1].logical_bounds();
+            let [l, t, r, b] = g.logical_bounds();
             let height = (bottom - top).max(b - t);
-            if (t >= bottom || top >= b)
-                && (l < left || r < right || (t - top).abs() > height * 1.5)
+            if g.line_start
+                || g.direction != glyphs[i - 1].direction
+                || ((t >= bottom || top >= b)
+                    && (l < left || r < right || (t - top).abs() > height * 1.5))
             {
                 text.push('\n');
             } else if l - right > height * 0.35
@@ -149,6 +195,8 @@ mod tests {
 
     fn glyph(text: &str, x: f32, y: f32) -> Glyph {
         Glyph {
+            direction: Direction::Right,
+            line_start: false,
             text: text.to_string(),
             bounds: [x, y, x + 6., y + 10.],
         }
