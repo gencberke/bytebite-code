@@ -1,8 +1,11 @@
-use super::{controls::column, general::Unattended, *};
-use bytebite_code_contracts::{IDLE_COMPACTION_SETTING_KEY, SESSION_VIEW_SETTING_KEY};
+use super::{
+    controls::column,
+    general::{Choice, Unattended},
+    *,
+};
+use bytebite_code_contracts::SESSION_VIEW_SETTING_KEY;
 
 use crate::activity::SIDEBAR_SETTING_KEY as SIDEBAR;
-const PERMISSIONS: &str = "general.defaultRuntimeMode";
 
 /// Change only the displayed field. Sidebar grouping and card settings also
 /// have writers outside Settings, and older versions may store fewer fields.
@@ -35,60 +38,22 @@ impl Preferences {
             draft.as_ref().unwrap_or_else(|| self.value(key)),
             |value, field| &value[*field],
         );
-        let current = match (key, value.as_str()) {
-            (PERMISSIONS, Some("auto-accept-edits")) => Some("approval-required"),
-            (_, value) => value,
-        };
-        let unknown_editor = key == "editor"
-            && self.settings.settings.iter().any(|entry| entry.key == key)
-            && !options.iter().any(|(id, _)| Some(*id) == current);
         let selected = options
             .iter()
-            .find(|(id, _)| Some(*id) == current)
-            .map_or(if unknown_editor { "" } else { options[0].0 }, |(id, _)| {
-                *id
-            });
+            .find(|(id, _)| Some(*id) == value.as_str())
+            .map_or(options[0].0, |(id, _)| *id);
         let control = self.choice_control(title, selected, options, cx, move |this, next, cx| {
             if transcript {
                 this.edit_transcript(replace_field(&this.transcript_draft(), path, next), cx);
-            } else if key == PERMISSIONS && next == "provider" {
-                this.send(
-                    Command::ClearSetting {
-                        command_id: id(),
-                        key: key.into(),
-                    },
-                    cx,
-                );
             } else {
                 this.save(key, replace_field(this.editing_value(key), path, next), cx);
             }
         });
-        if key == PERMISSIONS {
-            self.row_with_detail(title, Some(self.permission_detail(detail)), control)
-        } else if unknown_editor {
-            self.row(
-                title,
-                "The saved editor is unrecognized. Choose an editor.",
-                control,
-            )
-        } else {
-            self.row(title, detail, control)
-        }
+        self.row(title, detail, control)
     }
 
     pub(super) fn editor(&self, cx: &Context<Self>) -> Div {
-        self.setting_choices(
-            "Preferred editor",
-            "",
-            "editor",
-            &[],
-            &[
-                ("system", "Default app"),
-                ("vscode", "VS Code"),
-                ("cursor", "Cursor"),
-            ],
-            cx,
-        )
+        self.choice_row(Choice::Editor, "", cx)
     }
 
     pub(super) fn general(&self, cx: &Context<Self>) -> Div {
@@ -97,14 +62,7 @@ impl Preferences {
                 self.section(
                     "Workspace",
                     self.card()
-                        .child(self.setting_choices(
-                            "Open file links in",
-                            "",
-                            "general.fileLinkTarget",
-                            &[],
-                            &[("side-panel", "Side panel"), ("editor", "Preferred editor")],
-                            cx,
-                        ))
+                        .child(self.choice_row(Choice::FileLinks, "", cx))
                         .child(self.editor(cx)),
                 ),
             )
@@ -222,40 +180,21 @@ impl Preferences {
     }
 
     pub(super) fn sessions(&self, cx: &Context<Self>) -> Div {
-        let new = self.card().child(self.setting_choices(
-            "Default permissions",
+        let new = self.card().child(self.choice_row(
+            Choice::Permissions,
             "You can still change them in the composer.",
-            PERMISSIONS,
-            &[],
-            &[
-                ("provider", "Each provider’s default"),
-                ("read-only", "Read only"),
-                ("approval-required", "Ask"),
-                ("auto", "Auto"),
-                ("full-access", "Full access"),
-            ],
             cx,
         ));
         let conversation = self
             .card()
-            .child(self.setting_choices(
-                "Messages sent while the agent works",
+            .child(self.choice_row(
+                Choice::FollowUp,
                 if cfg!(target_os="macos") { "Queue for the next turn or steer the current one. ⌘Enter does the other for one message." } else { "Queue for the next turn or steer the current one. Ctrl+Enter does the other for one message." },
-                "general.followUpBehavior",
-                &[],
-                &[("queue", "Queue"), ("steer", "Steer")],
                 cx,
             ))
-            .child(self.setting_choices(
-                "Compact idle sessions",
+            .child(self.choice_row(
+                Choice::Compaction,
                 "Compacts sessions over 200,000 tokens before their prompt cache expires, when you return, or never.",
-                IDLE_COMPACTION_SETTING_KEY,
-                &[],
-                &[
-                    ("beforeCacheExpires", "While you’re away"),
-                    ("onReturn", "When you return"),
-                    ("off", "Never"),
-                ],
                 cx,
             ));
         let unattended = self.card()

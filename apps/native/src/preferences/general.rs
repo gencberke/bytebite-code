@@ -5,7 +5,7 @@ pub use archive::archived_label;
 mod releases;
 mod retention;
 mod saves;
-pub(super) use saves::Unattended;
+pub(super) use saves::{Choice, Unattended};
 mod titles;
 mod usage;
 

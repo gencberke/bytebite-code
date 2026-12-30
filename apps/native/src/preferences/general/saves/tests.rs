@@ -1,6 +1,6 @@
 use super::{
-    Command, Detail, Form, Outcome, SESSION_VIEW_SETTING_KEY, Saves, Setting, SettingsSnapshot,
-    State, Unattended, Value, json,
+    Choice, Command, Detail, Form, Outcome, SESSION_VIEW_SETTING_KEY, Saves, Setting,
+    SettingsSnapshot, State, Unattended, Value, json,
 };
 use bytebite_code_contracts::{ReasoningDetail, ToolDetail};
 
@@ -203,4 +203,153 @@ fn lost_receipt_replays_before_new_edits_and_a_late_read_cannot_replace_the_stre
     form.finish(&token, Outcome::Accepted(snapshot(7, second)));
     assert_eq!(form.committed, Detail::default());
     assert_eq!(form.draft, None);
+}
+
+fn choose(form: &mut Form<&'static str>, value: &'static str) -> Command {
+    let mut command = None;
+    form.select(value, |sent| {
+        command = Some(sent);
+        true
+    });
+    command.expect("expected a choice")
+}
+
+#[test]
+fn a_lower_permission_supersedes_full_access_even_if_its_receipt_is_lost() {
+    for pending in [false, true] {
+        let mut form = Choice::Permissions.form();
+        form.sync(&SettingsSnapshot {
+            sequence: 1,
+            settings: vec![Setting {
+                key: form.key.into(),
+                value: json!("auto-accept-edits"),
+            }],
+        });
+        assert_eq!(form.committed, "approval-required");
+        let high = choose(&mut form, "full-access");
+        let revision = form.revision;
+        let correction = if pending {
+            form.select("approval-required", |_| {
+                panic!("wait for the previous command")
+            });
+            let mut next = None;
+            form.finish_choice(high.id(), Outcome::Unconfirmed, |command| {
+                next = Some(command);
+                true
+            });
+            next.expect("expected a correction")
+        } else {
+            form.finish_choice(high.id(), Outcome::Unconfirmed, |_| {
+                panic!("no automatic replay")
+            });
+            choose(&mut form, "approval-required")
+        };
+        let Command::SaveSetting {
+            command_id,
+            setting,
+        } = correction
+        else {
+            panic!("expected Ask")
+        };
+        assert_ne!(command_id, high.id());
+        assert_eq!(setting.key, "general.defaultRuntimeMode");
+        assert_eq!(setting.value, json!("approval-required"));
+        form.finish(&command_id, Outcome::Refused("Busy".into()));
+        assert!(
+            form.retry_choice(revision, "full-access", |_| panic!("stale retry"))
+                .is_none()
+        );
+        assert_eq!(form.draft, Some("approval-required"));
+        let (fresh, value) = submit(&mut form, true);
+        assert_ne!(fresh, command_id);
+        assert_eq!(value, json!("approval-required"));
+    }
+}
+
+#[test]
+fn provider_default_clears_the_key_and_refresh_never_rewrites_it() {
+    let mut form = Choice::Permissions.form();
+    form.sync(&SettingsSnapshot {
+        sequence: 2,
+        settings: vec![Setting {
+            key: form.key.into(),
+            value: json!("full-access"),
+        }],
+    });
+    let Command::ClearSetting { command_id, key } = choose(&mut form, "provider") else {
+        panic!("expected the provider default to clear the key")
+    };
+    assert_eq!(key, "general.defaultRuntimeMode");
+    form.finish(&command_id, Outcome::Unconfirmed);
+    assert_eq!(form.committed, "full-access");
+    let mut replay = None;
+    let revision = form.revision;
+    assert!(
+        form.retry_choice(revision, "provider", |command| {
+            replay = Some(command);
+            true
+        })
+        .is_none()
+    );
+    assert!(
+        matches!(replay, Some(Command::ClearSetting { command_id: id, key: name }) if id == command_id && name == key)
+    );
+    form.finish(&command_id, Outcome::ReadFailed);
+    let token = form.retry_choice(revision, "provider", |_| panic!("refresh is read-only"));
+    assert_eq!(token.as_deref(), Some(command_id.as_str()));
+    form.finish_choice(
+        &command_id,
+        Outcome::Accepted(SettingsSnapshot {
+            sequence: 3,
+            settings: vec![],
+        }),
+        |_| panic!("no further commands"),
+    );
+    assert_eq!(form.committed, "provider");
+    assert!(form.draft.is_none() && form.error().is_none());
+}
+
+#[test]
+fn an_unknown_editor_and_a_refused_replacement_survive_an_unrelated_save() {
+    let mut saves = Saves::default();
+    let editor = &mut saves.choices[Choice::Editor as usize];
+    let mut settings = SettingsSnapshot {
+        sequence: 1,
+        settings: vec![Setting {
+            key: "editor".into(),
+            value: json!("other-editor"),
+        }],
+    };
+    editor.sync(&settings);
+    assert_eq!(editor.committed, "");
+    let sent = choose(editor, "cursor");
+    editor.finish(sent.id(), Outcome::Refused("Busy".into()));
+    settings.sequence += 1;
+    settings.settings.push(Setting {
+        key: "general.fileLinkTarget".into(),
+        value: json!("editor"),
+    });
+    editor.sync(&settings);
+    assert_eq!(editor.committed, "");
+    assert_eq!(editor.draft, Some("cursor"));
+    assert!(editor.error().is_some());
+    let mut retry = None;
+    assert!(
+        editor
+            .retry_choice(editor.revision, "cursor", |command| {
+                retry = Some(command);
+                true
+            })
+            .is_none()
+    );
+    let Some(Command::SaveSetting {
+        command_id,
+        setting,
+    }) = retry
+    else {
+        panic!("expected an editor retry")
+    };
+    assert_ne!(command_id, sent.id());
+    assert_eq!(setting.key, "editor");
+    assert_eq!(setting.value, json!("cursor"));
 }

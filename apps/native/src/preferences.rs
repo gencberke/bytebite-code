@@ -622,38 +622,66 @@ impl Preferences {
                         ),
                 )
             })
-            .when_some(self.notice.clone(), |pane, message| {
-                pane.child(self.error(message).px(px(padding)).py_2())
-            })
-            .when_some(self.transcript_error(), |pane, error| {
-                pane.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px(px(padding))
-                        .py_2()
-                        .child(self.error(format!("Transcript: {error}")).flex_1())
-                        .child(controls::button(
-                            "retry-transcript",
-                            self.transcript_retry_label(),
-                            cx,
-                            |this, _, cx| {
-                                this.retry_transcript(cx);
-                            },
-                        )),
-                )
-            })
-            .when(self.unattended_error(), |pane| {
-                pane.child(self.unattended_feedback(padding, cx))
-            })
+            .when(
+                self.notice.is_some()
+                    || self.transcript_error().is_some()
+                    || self.unattended_error()
+                    || self.choice_error(),
+                |pane| {
+                    pane.child(
+                        div()
+                            .id("settings-feedback")
+                            .flex_shrink_0()
+                            .max_h(px(160.))
+                            .overflow_y_scroll()
+                            .child(
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .flex_shrink_0()
+                                    .when_some(self.notice.clone(), |pane, message| {
+                                        pane.child(self.error(message).px(px(padding)).py_2())
+                                    })
+                                    .when_some(self.transcript_error(), |pane, error| {
+                                        pane.child(
+                                            div()
+                                                .flex()
+                                                .items_center()
+                                                .gap_2()
+                                                .px(px(padding))
+                                                .py_2()
+                                                .child(
+                                                    self.error(format!("Transcript: {error}"))
+                                                        .flex_1(),
+                                                )
+                                                .child(controls::button(
+                                                    "retry-transcript",
+                                                    self.transcript_retry_label(),
+                                                    cx,
+                                                    |this, _, cx| {
+                                                        this.retry_transcript(cx);
+                                                    },
+                                                )),
+                                        )
+                                    })
+                                    .when(self.unattended_error(), |pane| {
+                                        pane.child(self.unattended_feedback(padding, cx))
+                                    })
+                                    .when(self.choice_error(), |footer| {
+                                        footer.child(self.choice_feedback(padding, cx))
+                                    }),
+                            ),
+                    )
+                },
+            )
             .when(
                 status
                     && (self.general_state.saving_settings()
                         || self.saving_preferences()
                         || (self.notice.is_none()
                             && self.transcript_error().is_none()
-                            && !self.unattended_error())),
+                            && !self.unattended_error()
+                            && !self.choice_error())),
                 |pane| {
                     pane.child(
                         div()

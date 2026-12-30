@@ -48,17 +48,24 @@ fn effort_label(effort: &str) -> String {
 }
 
 impl Preferences {
-    pub(in crate::preferences) fn permission_detail(&self, description: &str) -> Div {
-        let level = match self.value("general.defaultRuntimeMode").as_str() {
-            Some("read-only") => Some(PermissionLevel::ReadOnly),
-            Some("approval-required" | "auto-accept-edits") => {
-                Some(PermissionLevel::ApprovalRequired)
-            }
-            Some("auto") => Some(PermissionLevel::Auto),
-            Some("full-access") => Some(PermissionLevel::FullAccess),
+    pub(in crate::preferences) fn permission_detail(
+        &self,
+        description: &str,
+        selected: &str,
+        saved: Option<&str>,
+        full_access_possible: bool,
+    ) -> Div {
+        let level = match selected {
+            "read-only" => Some(PermissionLevel::ReadOnly),
+            "approval-required" => Some(PermissionLevel::ApprovalRequired),
+            "auto" => Some(PermissionLevel::Auto),
+            "full-access" => Some(PermissionLevel::FullAccess),
             _ => None,
         };
         let mut lines = column().gap_1().child(self.note(description.to_owned()));
+        if let Some(saved) = saved {
+            lines = lines.child(self.note(format!("Last confirmed: {saved}.")));
+        }
         let modes = ["Codex", "Claude", "Antigravity", "OpenCode"]
             .into_iter()
             .filter_map(|provider| {
@@ -85,10 +92,15 @@ impl Preferences {
             })
             .collect::<Vec<_>>();
         if !modes.is_empty() {
-            lines = lines.child(self.note(modes.join(" · ")));
+            let modes = modes.join(" · ");
+            lines = lines.child(self.note(if saved.is_some() {
+                format!("Preview: {modes}")
+            } else {
+                modes
+            }));
         }
-        if level == Some(PermissionLevel::FullAccess) {
-            lines = lines.child(self.note("Agents edit files and run commands without asking first. Use it only for workspaces you trust.").text_color(self.palette.warning));
+        if level == Some(PermissionLevel::FullAccess) || full_access_possible {
+            lines = lines.child(self.note("With Full access, agents edit files and run commands without asking first. Use it only for workspaces you trust.").text_color(self.palette.warning));
         }
         lines
     }

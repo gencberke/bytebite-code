@@ -1,7 +1,9 @@
 //! Each preference owns its draft, receipt and retry. Only committed settings
 //! affect the application. A read after acceptance covers no-ops without events.
+mod choices;
 use super::*;
 use bytebite_code_contracts::{SESSION_VIEW_SETTING_KEY, SessionViewPreferences as Detail};
+pub(in crate::preferences) use choices::Choice;
 
 #[derive(Clone)]
 struct Write<T> {
@@ -42,6 +44,7 @@ pub(in crate::preferences) enum Unattended {
 
 pub(super) struct Saves {
     transcript: Form<Detail>,
+    choices: [Form<&'static str>; 5],
     unattended: [Form<bool>; 3],
 }
 
@@ -51,6 +54,7 @@ impl Default for Saves {
         let on = |v: Option<&Value>| v.and_then(Value::as_bool).unwrap_or(true);
         Self {
             transcript: Form::new(SESSION_VIEW_SETTING_KEY, Detail::from_setting),
+            choices: Choice::ALL.map(Choice::form),
             unattended: [
                 Form::new("general.autoContinue", off),
                 Form::new("general.autoResumeLimited", off),
@@ -143,12 +147,20 @@ impl<T: Copy + Eq + serde::Serialize> Form<T> {
                 revision: self.revision,
             },
         };
-        let sent = send(Command::SaveSetting {
-            command_id: write.id.clone(),
-            setting: Setting {
+        let value = json!(write.value);
+        let sent = send(if self.key == choices::PERMISSIONS && value == "provider" {
+            Command::ClearSetting {
+                command_id: write.id.clone(),
                 key: self.key.into(),
-                value: json!(write.value),
-            },
+            }
+        } else {
+            Command::SaveSetting {
+                command_id: write.id.clone(),
+                setting: Setting {
+                    key: self.key.into(),
+                    value,
+                },
+            }
         });
         self.state = if sent {
             State::Saving(write)
@@ -227,6 +239,9 @@ impl Preferences {
     pub(in crate::preferences) fn sync_saves(&mut self, settings: &SettingsSnapshot) {
         let saves = &mut self.general_state.saves;
         saves.transcript.sync(settings);
+        for form in &mut saves.choices {
+            form.sync(settings);
+        }
         for form in &mut saves.unattended {
             form.sync(settings);
         }
@@ -263,6 +278,10 @@ impl Preferences {
     pub(in crate::preferences) fn saving_preferences(&self) -> bool {
         let saves = &self.general_state.saves;
         matches!(saves.transcript.state, State::Saving(_))
+            || saves
+                .choices
+                .iter()
+                .any(|f| matches!(f.state, State::Saving(_)))
             || saves
                 .unattended
                 .iter()
@@ -399,7 +418,10 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) -> bool {
         let saves = &self.general_state.saves;
-        if !saves.transcript.sending(token) && !saves.unattended.iter().any(|f| f.sending(token)) {
+        if !saves.transcript.sending(token)
+            && !saves.choices.iter().any(|f| f.sending(token))
+            && !saves.unattended.iter().any(|f| f.sending(token))
+        {
             return false;
         }
         let outcome = match result {
@@ -437,6 +459,9 @@ impl Preferences {
         if saves.transcript.sending(token) {
             saves.transcript.finish(token, outcome);
             self.submit_transcript(false, cx);
+        } else if let Some(form) = saves.choices.iter_mut().find(|f| f.sending(token)) {
+            form.finish_choice(token, outcome, |command| self.dispatch.send(command));
+            cx.notify();
         } else if let Some(form) = saves.unattended.iter_mut().find(|f| f.sending(token)) {
             // Only the selected switch can initiate its next write.
             form.finish(token, outcome);
