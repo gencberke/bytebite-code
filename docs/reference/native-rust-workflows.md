@@ -670,3 +670,101 @@ It does not change the original gap inventory or certify visual parity.
   the plan-only commit during the build. No live provider, update,
   installed app, desktop notification service or user profile was used.
   Platform qualification and visual comparison remain open.
+
+## Local notifications and updates
+
+The local part of workflow 7 spans `14896e5b..6209f2b6`. Of the 60 original
+inventory rows, 44 explicitly name Remote and `extra-startup` describes a
+signed-in Remote switch. The following 15 rows concern the local desktop.
+Evidence is under the Mac root above, including the private driver in
+`candidates/6209f2b6`. Each earlier result belongs to its recorded inputs.
+
+### Notifications
+
+- `settings-notifications`, `settings-events`, `settings-prompt`,
+  `settings-permission` and `settings-unavailable` share the process
+  notification worker. The OS supplies permission. One request can be in
+  flight, and its result cannot enable notifications after leaving the
+  page or changing engine. A pending opt-out takes effect immediately.
+  The client retains the last accepted choice until its event arrives.
+  A rejected later save cannot discard it. An uncertain outcome suppresses
+  affected alerts until a fresh snapshot or a confirmed replacement.
+  `resume-notify-receipt-red-tests` and `resume-notify-offline-red` exposed
+  a missing sequence and a lost category edit. `resume-notification-selections`
+  persisted both categories off with the master switch on across a gap
+  (27 steps). `resume-uncertain-alert-red-tests` delivered one unwanted
+  alert. All nine checks passed in `resume-uncertain-alert-green-tests`.
+- `shell-notification` and `shell-missing` use the ordinary Session selection
+  route. `resume-notification-open-c` opens the original from Settings, then
+  a missing target. The New draft survives with its exact text, one scripted
+  Turn in total (20 steps, 3.22 s). The driver enters after OS activation.
+  Permission and delivery use a recording center. Native service availability,
+  OS permission prompts, actual activation and badges remain target checks.
+  The first probe had no scripted completion and never reached activation.
+
+### Provider releases
+
+- `status-updates`, `status-checking`, `status-available` and `status-failed`
+  share pending actions across Providers and the status menu. The engine
+  validates the selected offer or result again under its lock. A queued
+  dismissal cannot erase a newer failure. A second account cannot launch
+  another installer for the same kind. Manual instructions remain copyable.
+  See `resume-update-dismiss-{red,green}-tests`, `resume-update-twice-red-tests`,
+  `resume-update-once-tests` and `resume-update-status-final` (27 steps).
+  Frame 016 shows the second control locked and 024 the unavailable result.
+  No actual provider installation ran.
+- The success indicator counts three seconds only while visible, focused
+  and the updates menu is closed. A failed automatic dismissal cannot erase
+  the user's own error. A single deadline retries with bounded backoff.
+  See `resume-auto-red-b-tests`, `resume-auto-green-tests` and
+  `resume-auto-notice-tests`.
+
+### Application releases
+
+- `settings-changelog`, `settings-channel` and `status-app-update` use the
+  installed history, saved channel and an independent app check. The host
+  supplies no key or transport in a private build. Manual refresh reports
+  the need for a release build without contacting a catalog.
+  `resume-release-beta` records the private failure and persisted Beta
+  choice in 23 steps. `resume-release-c-check` verifies the two offline
+  paths to the installed notes in 23 steps.
+- `extra-signed-update` has a shared confirmation and restart path. The
+  selected offer, channel and package are checked again. A fresh user
+  choice invalidates the old download. The engine compares the saved
+  channel when reserving idle shutdown. Restart cannot authorize Stop or
+  discard. Failed saves and new work block it. Only clean shutdown and
+  release of both locks allow the single handoff. A disposed test package
+  and a declining installer exercised this path, including reopening the
+  same store with the old host still alive. See `resume-restart-{red,green}-tests`,
+  `resume-app-updates-tests` (14 checks) and `resume-update-locks-tests` (3).
+  `resume-release-b-quit` covered marked text and cancelling Quit during
+  work in 17 and 41 steps. The earlier hidden run could not commit marked
+  text on blur. Both checks used focused windows.
+- Distribution identity, a pinned key, bounded live transport, scheduled
+  checks, platform installation, installer preparation and relaunch remain
+  open for signed upgrade rehearsal in step 7. No private candidate offers
+  a simulated upgrade. No release, platform or visual acceptance is claimed.
+
+### Independent review and boundary
+
+Opus findings in `review/resume-updates-opus.md` and
+`review/resume-restart-qa-opus.md` led to bounded dismissal retries,
+channel validation, preservation of the shutdown result, layout flush
+before reservation and a test of both locks. An absent Settings value
+is null, so imported Beta remains the fallback. Frame capture changes
+memory only. A finishing window cannot schedule a new layout write.
+
+Gemini Neon reviewed through `a5ca1597` in `review/resume-alerts-neon.md`.
+The unconfirmed opt-out failed before the fix. Closing to background
+retains the same receiver, and a new Desktop creates its own notification
+state. Resetting submitted edits on every same-epoch gap would lose pending
+choices. Settings alone does not pause a visible indicator. The beta allows
+a guarded single-kind action during a release check and blocks Update all.
+See the beta's `provider-update-requests.ts` and the provider checks spec.
+
+The cross-workflow exit evidence includes `cap-app/lost-first-receipt.log`
+and `lost-send-context.log` for late delivery, the restart evidence under
+workflow 1, and `archive-oneclick-v1` for both Restore surfaces including
+offline recovery and a competing restore. Linux completed 24 focused
+checks at `3717b8c3` after cooling (18 min 12 s compile, 1.12 s test
+process). That run covers awake, provider setup and retention only.
