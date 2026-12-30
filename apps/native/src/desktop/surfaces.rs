@@ -1,6 +1,28 @@
 //! Focus ownership for transient views. Only a visible surface may subscribe to
 //! live usage, offer suggestions or continue a pending branch switch.
 use super::*;
+use crate::remote::archive::Archived;
+
+pub(super) enum Listed {
+    Active { epoch: String, session: String },
+    Archived(Archived),
+}
+
+impl Listed {
+    fn epoch(&self) -> &str {
+        match self {
+            Self::Active { epoch, .. } => epoch,
+            Self::Archived(row) => &row.epoch,
+        }
+    }
+
+    fn current(&self, desktop: &Desktop, peer: &crate::remote::Peer, cx: &Cx) -> bool {
+        match self {
+            Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session),
+            Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
+        }
+    }
+}
 
 pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsaved draft text and queue edits kept only in this window will be lost.";
 
@@ -154,7 +176,7 @@ impl Desktop {
         &mut self,
         peer: crate::remote::Peer,
         label: String,
-        target: Option<(String, String)>,
+        target: Option<Listed>,
         window: &mut Window,
         cx: &mut Cx,
     ) {
@@ -166,7 +188,13 @@ impl Desktop {
         {
             return;
         }
-        let epoch = target.as_ref().map(|(epoch, _)| epoch.as_str());
+        if target
+            .as_ref()
+            .is_some_and(|row| !row.current(self, &peer, cx))
+        {
+            return;
+        }
+        let epoch = target.as_ref().map(Listed::epoch);
         let Some(retained) = self.remote_drafts.take_for_epoch(&peer, epoch) else {
             self.switching_peer = true;
             let answer = window.prompt(
@@ -188,7 +216,7 @@ impl Desktop {
                         && this.preferences.read(cx).can_close()
                         && target
                             .as_ref()
-                            .is_none_or(|(epoch, session)| this.listed_peer(&peer, epoch, session))
+                            .is_none_or(|row| row.current(this, &peer, cx))
                     {
                         this.remote_drafts = Retained::default();
                         this.enter_peer(peer, label, target, Retained::default(), window, cx);
@@ -208,7 +236,7 @@ impl Desktop {
         &mut self,
         peer: crate::remote::Peer,
         label: String,
-        target: Option<(String, String)>,
+        target: Option<Listed>,
         retained: Retained,
         window: &mut Window,
         cx: &mut Cx,
@@ -226,8 +254,10 @@ impl Desktop {
                 retained,
                 cx,
             );
-            if let Some((epoch, session)) = target {
-                view.open_listed(epoch, session);
+            match target {
+                Some(Listed::Active { epoch, session }) => view.open_listed(epoch, session, false),
+                Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),
+                None => {}
             }
             self.sidebar_state.transfer_to_reader(&peer, &mut view);
             view.set_window_visible(self.usage_watch.visible, cx);

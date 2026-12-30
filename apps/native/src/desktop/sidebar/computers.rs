@@ -1,4 +1,4 @@
-//! One visible Activity list owns one lease and one reader per live peer.
+//! Activity and the open archive share one lease. Only Activity follows live rows.
 //! Hiding the sidebar drops all tasks, including any pending transport reads.
 use super::*;
 use crate::peer::{
@@ -18,6 +18,7 @@ enum Access {
 #[derive(Default)]
 pub(super) struct Computers {
     active: bool,
+    following: bool,
     returning: Vec<ReadTransfer>,
     access: Access,
     lease: Option<Task<()>>,
@@ -46,14 +47,20 @@ impl Computers {
         Some(self.returning.remove(index))
     }
 
+    fn stop_following(&mut self) {
+        self.watchers.clear();
+        self.incomplete = false;
+        for mut owner in std::mem::take(&mut self.items) {
+            if let Some(reads) = owner.take_reads() {
+                self.park(reads);
+            }
+        }
+    }
+
     fn reset(&mut self, active: bool) -> bool {
         let had_rows = !self.items.is_empty();
         if self.active && !active {
-            for mut owner in std::mem::take(&mut self.items) {
-                if let Some(reads) = owner.take_reads() {
-                    self.park(reads);
-                }
-            }
+            self.stop_following();
         }
         *self = Self {
             returning: std::mem::take(&mut self.returning),
@@ -103,17 +110,34 @@ impl State {
 
 impl Desktop {
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
-        self.watch_activity_checkouts(visible, cx);
+        let following = visible && self.activity;
+        self.watch_activity_checkouts(following, cx);
+        let prefs = self.preferences.read(cx);
+        let archive = visible && prefs.tray().is_some() && !prefs.signing_out();
+        let active = following || archive;
+        let opening = archive && self.sidebar_state.peer_archives.is_none();
+        if !archive {
+            self.sidebar_state.peer_archives = None;
+        } else if opening {
+            self.sidebar_state.peer_archives = Some(Vec::new());
+        }
         let computers = &mut self.sidebar_state.computers;
-        if visible == computers.active {
+        if !active {
+            if computers.active && computers.reset(false) {
+                self.rebuild_sidebar();
+            }
             return;
         }
-        let had_rows = computers.reset(visible);
-        if visible && !self.preferences.read(cx).signing_out() {
-            self.start_activity_lease(cx);
-        }
-        if had_rows {
+        let start = !computers.active || opening || (following && !computers.following);
+        let park = computers.following && !following;
+        computers.active = true;
+        computers.following = following;
+        if park {
+            computers.stop_following();
             self.rebuild_sidebar();
+        }
+        if start && !self.preferences.read(cx).signing_out() {
+            self.start_activity_lease(cx);
         }
     }
 
@@ -122,9 +146,13 @@ impl Desktop {
             view.update(cx, |v, _| v.clear_read_marks(None));
         }
         let computers = &mut self.sidebar_state.computers;
+        self.sidebar_state.peer_archives = None;
         computers.returning.clear();
         // Keep the visit open without starting another read on the next paint.
-        if computers.reset(computers.active) {
+        let following = computers.following;
+        let had_rows = computers.reset(computers.active);
+        computers.following = following;
+        if had_rows {
             self.rebuild_sidebar();
         }
         cx.notify();
@@ -152,6 +180,11 @@ impl Desktop {
     }
 
     fn reconcile_activity(&mut self, inventory: ActivityInventory, cx: &mut Cx) {
+        let confirmed = inventory.confirmed();
+        self.reconcile_archives(confirmed, inventory.archives, cx);
+        if !self.sidebar_state.computers.following {
+            return;
+        }
         let computers = &mut self.sidebar_state.computers;
         let now = chrono::Utc::now().timestamp_millis();
         computers.returning.retain_mut(|r| {
@@ -323,7 +356,10 @@ impl Desktop {
             self.open_peer_at(
                 peer.clone(),
                 owner.label.clone(),
-                Some((epoch.to_owned(), session.to_owned())),
+                Some(super::super::surfaces::Listed::Active {
+                    epoch: epoch.to_owned(),
+                    session: session.to_owned(),
+                }),
                 window,
                 cx,
             );

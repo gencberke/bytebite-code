@@ -102,8 +102,18 @@ enum ActivityChange {
     },
 }
 
+/// A verified outgoing binding can outlive the transport. The label alone
+/// never authorizes a read. Only a current Peer may supply a page.
+pub struct ArchiveComputer {
+    pub binding: String,
+    pub label: String,
+    pub laptop: bool,
+    pub peer: Option<Peer>,
+}
+
 #[derive(Default)]
 pub struct ActivityInventory {
+    pub archives: Vec<ArchiveComputer>,
     pub sources: Vec<ActivitySource>,
     pub incomplete: bool,
     availability: Availability,
@@ -208,7 +218,12 @@ impl ActivityInventory {
             incomplete: true,
             availability: Availability::Uncertain,
             sources: vec![],
+            archives: vec![],
         }
+    }
+
+    pub fn confirmed(&self) -> bool {
+        !matches!(self.availability, Availability::Uncertain)
     }
 
     fn from_status(status: &crate::remote::Status, allowed: impl Fn(&Peer) -> bool) -> Self {
@@ -243,28 +258,33 @@ impl ActivityInventory {
                 continue;
             }
             bound = true;
-            let Some(peer) = device.peer else {
-                result.incomplete = true;
-                dialing |= binding.active && device.accepting;
-                continue;
-            };
-            if !allowed(&peer) {
-                result.incomplete = true;
-                continue;
-            }
-            if result.sources.len() == Self::MAX_COMPUTERS {
-                result.incomplete = true;
-                break;
-            }
-            let Some(cursor) = status.cursor(&peer) else {
-                result.incomplete = true;
-                continue;
-            };
             let laptop = client.snapshot.as_ref().is_some_and(|s| {
                 s.devices.iter().any(|d| {
                     d.endpoint_id == device.endpoint_id && d.kind == Some(RemoteDeviceKind::Laptop)
                 })
             });
+            let peer = device.peer.filter(|peer| allowed(peer));
+            result.archives.push(ArchiveComputer {
+                binding: binding.request_id.clone(),
+                label: device.label.clone(),
+                laptop,
+                peer: peer.clone(),
+            });
+            let Some(peer) = peer else {
+                result.incomplete = true;
+                dialing |= binding.active && device.accepting;
+                continue;
+            };
+            // Archive reads are independently paged. The active Session
+            // watcher limit must not hide an otherwise visible archive.
+            if result.sources.len() == Self::MAX_COMPUTERS {
+                result.incomplete = true;
+                continue;
+            }
+            let Some(cursor) = status.cursor(&peer) else {
+                result.incomplete = true;
+                continue;
+            };
             result.sources.push(ActivitySource {
                 peer,
                 label: device.label,
@@ -568,9 +588,10 @@ impl PeerView {
 
     /// Only seed a new reader. Its normal lease and overview must still verify
     /// the exact grant, epoch and session before any detail can be displayed.
-    pub fn open_listed(&mut self, epoch: String, session: String) {
+    pub fn open_listed(&mut self, epoch: String, session: String, archived: bool) {
         if self.snapshot.is_none() && self.reconnect_epoch.as_ref().is_none_or(|e| e == &epoch) {
             self.selected = Some(session);
+            self.archived = archived;
             self.reconnect_epoch = Some(epoch);
         } else {
             self.notice = Some(

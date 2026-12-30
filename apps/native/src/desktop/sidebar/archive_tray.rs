@@ -1,33 +1,134 @@
-//! Expand the local archive inside the sidebar. The list and Settings
-//! watch the same paged read, with no reads when both are closed.
+//! The tray composes owner-scoped pages into one virtual list. Settings
+//! and this computer share a single reader and observed local Restore.
+use super::archive_computers::Load;
 use super::*;
 use crate::preferences::ArchiveStamp;
+use crate::remote::{Peer, archive::Archived};
+use bytebite_code_contracts::ArchivedSession;
 use bytebite_code_native_client::workspace_access::LocalArchiveEntry;
 
+#[derive(Clone, PartialEq, Eq)]
+pub(in crate::desktop) enum ArchiveTarget {
+    Local(String, ArchiveStamp),
+    Peer(Archived),
+}
+
+impl ArchiveTarget {
+    fn key(&self) -> String {
+        match self {
+            Self::Local(id, _) => id.clone(),
+            Self::Peer(row) => format!(
+                "peer-{}",
+                serde_json::json!([row.peer.activity_id(), row.epoch, row.session])
+            ),
+        }
+    }
+}
+
+struct Group {
+    rows: usize,
+    footer: Option<Footer>,
+}
+
+enum Footer {
+    Loading,
+    Error(String),
+    More,
+    Empty,
+}
+
+impl Footer {
+    fn for_page(empty: bool, loading: bool, error: Option<&str>, more: bool) -> Option<Self> {
+        if loading {
+            Some(Self::Loading)
+        } else if let Some(error) = error {
+            Some(Self::Error(error.to_owned()))
+        } else if more {
+            Some(Self::More)
+        } else {
+            empty.then_some(Self::Empty)
+        }
+    }
+
+    fn render(&self, peer: Option<&Peer>, p: Palette, cx: &Cx) -> Div {
+        let key = |name: &str| match peer {
+            Some(peer) => format!("{name}-{}", peer.activity_id()),
+            None => name.to_owned(),
+        };
+        let mut body = column();
+        let (name, label, retry) = match self {
+            Self::Loading => return caption("Reading archived sessions…", p).px_2().py_1(),
+            Self::Empty => return caption("No archived sessions.", p).px_2().py_1(),
+            Self::Error(error) => {
+                body = body.child(
+                    caption(error.clone(), p)
+                        .id(SharedString::from(key("archive-list-error")))
+                        .role(Role::Alert)
+                        .text_color(p.danger)
+                        .px_2()
+                        .py_1(),
+                );
+                ("retry-archive-tray", "Retry", true)
+            }
+            Self::More => ("archive-more", "Show more", false),
+        };
+        let target = peer.cloned();
+        body.child(button(
+            key(name),
+            label,
+            p,
+            cx,
+            move |this, w, cx| match target.as_ref() {
+                Some(peer) => {
+                    this.load_peer_archive(peer, if retry { Load::Retry } else { Load::Next }, cx)
+                }
+                None => this.tray_more(w, cx),
+            },
+        ))
+    }
+}
+
+struct Card<'a> {
+    entry: &'a ArchivedSession,
+    target: ArchiveTarget,
+    computer: Option<&'a str>,
+    selected: bool,
+    writable: bool,
+    restoring: bool,
+    error: Option<&'a str>,
+}
+
 impl Desktop {
-    fn archive_card(
-        &self,
-        archive: &LocalArchiveEntry,
-        selected: bool,
-        restoring: bool,
-        p: Palette,
-        cx: &Cx,
-    ) -> Div {
-        let entry = &archive.details;
-        let id = entry.session_id.clone();
-        let stamp = ArchiveStamp::of(archive);
+    fn archive_card(&self, card: Card<'_>, p: Palette, cx: &Cx) -> Div {
+        let Card {
+            entry,
+            target,
+            computer,
+            selected,
+            writable,
+            restoring,
+            error,
+        } = card;
+        let key = target.key();
+        let label = computer.map_or_else(
+            || entry.title.clone(),
+            |name| format!("{} on {name}", entry.title),
+        );
         let secondary = p.sidebar.blend(p.foreground.opacity(0.8));
-        let project = entry
-            .project_name
-            .clone()
-            .unwrap_or_else(|| "Without a project".into());
+        let project = entry.project_name.clone().unwrap_or_else(|| {
+            if entry.project_id.is_some() {
+                "Project".into()
+            } else {
+                "Without a project".into()
+            }
+        });
         let mut project_row = row()
             .w_full()
             .gap(px(6.))
             .pr(px(24.))
             .text_size(px((p.ui_size - 2.).max(10.)))
             .text_color(secondary);
-        if entry.project_name.is_some() {
+        if entry.project_id.is_some() {
             project_row = project_row.child(mark("folder", 14., secondary));
         }
         project_row = project_row.child(div().flex_1().min_w_0().truncate().child(project));
@@ -45,14 +146,16 @@ impl Desktop {
             .text_size(px((p.ui_size - 2.).max(10.)))
             .text_color(p.muted)
             .child(crate::preferences::archived_label(entry.archived_at_ms));
-        let open_id = id.clone();
-        let open_stamp = stamp.clone();
+        let open_target = target.clone();
         let open = action(
-            format!("open-archived-{}", entry.session_id),
-            entry.title.clone(),
+            format!("open-archived-{key}"),
+            label.clone(),
             p,
             cx,
-            move |this, w, cx| this.read_from_tray(&open_id, &open_stamp, w, cx),
+            move |this, w, cx| match &open_target {
+                ArchiveTarget::Local(id, stamp) => this.read_from_tray(id, stamp, w, cx),
+                ArchiveTarget::Peer(row) => this.read_peer_archive(row, w, cx),
+            },
         )
         .w_full()
         .flex_col()
@@ -65,34 +168,40 @@ impl Desktop {
         .child(project_row)
         .child(title)
         .child(date);
-        let restore_id = id.clone();
-        let restore_stamp = stamp.clone();
-        let restore = icon(
-            format!("restore-{}", entry.session_id),
-            format!("Restore {}", entry.title),
-            "rotate-ccw",
-            p,
-            cx,
-            move |this, w, cx| {
-                if !restoring {
-                    this.restore_from_tray(&restore_id, &restore_stamp, w, cx);
-                }
-            },
-        )
-        .size(px(24.))
-        .absolute()
-        .top(px(4.))
-        .right(px(8.))
-        .tab_stop(!restoring)
-        .when(restoring, |d| d.cursor_default())
-        .opacity(if restoring { 0.5 } else { 0. })
-        .group_hover("archive-card", move |s| {
-            s.opacity(if restoring { 0.5 } else { 1. })
-        })
-        .focus_visible(move |s| {
-            s.opacity(if restoring { 0.5 } else { 1. })
-                .border_1()
-                .border_color(p.accent)
+        let restore_target = target.clone();
+        let restore = writable.then(|| {
+            icon(
+                format!("restore-{key}"),
+                format!("Restore {label}"),
+                "rotate-ccw",
+                p,
+                cx,
+                move |this, w, cx| {
+                    if !restoring {
+                        match &restore_target {
+                            ArchiveTarget::Local(id, stamp) => {
+                                this.restore_from_tray(id, stamp, w, cx)
+                            }
+                            ArchiveTarget::Peer(row) => this.restore_peer_archive(row, w, cx),
+                        }
+                    }
+                },
+            )
+            .size(px(24.))
+            .absolute()
+            .top(px(4.))
+            .right(px(8.))
+            .tab_stop(!restoring)
+            .when(restoring, |d| d.cursor_default())
+            .opacity(if restoring { 0.5 } else { 0. })
+            .group_hover("archive-card", move |s| {
+                s.opacity(if restoring { 0.5 } else { 1. })
+            })
+            .focus_visible(move |s| {
+                s.opacity(if restoring { 0.5 } else { 1. })
+                    .border_1()
+                    .border_color(p.accent)
+            })
         });
 
         column()
@@ -107,11 +216,21 @@ impl Desktop {
                 MouseButton::Right,
                 cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
-                    this.tray_ids(&id, &stamp, w, cx);
+                    if this.tray_details(&target, cx).is_some() {
+                        this.toggle(Popover::ArchiveIds(target.clone()), w, cx);
+                    }
                 }),
             )
             .child(open)
-            .child(restore)
+            .children(restore)
+            .when_some(error, |el, text| {
+                el.child(
+                    caption(text.to_owned(), p)
+                        .text_color(p.danger)
+                        .px_2()
+                        .py_1(),
+                )
+            })
     }
 }
 
@@ -130,7 +249,21 @@ impl Desktop {
     pub(super) fn archive_tray(&self, p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
         let prefs = self.preferences.read(cx);
         let open = prefs.tray().is_some();
-        let count = prefs.archive_count();
+        let computers = self
+            .sidebar_state
+            .peer_archives
+            .as_deref()
+            .unwrap_or_default();
+        let count = prefs
+            .archive_count()
+            .and_then(|local| {
+                computers.iter().try_fold(local, |(n, more), section| {
+                    let page = &section.page;
+                    (page.ready() && page.error().is_none() && section.live().is_some())
+                        .then_some((n + page.rows().len(), more || page.has_more()))
+                })
+            })
+            .map(|(n, more)| format!("{n}{}", if more { "+" } else { "" }));
         let undo = self.archive_undo_row(p, cx);
         let top = if undo.is_some() { 64. } else { 36. };
         let header = action("archive", "Archived", p, cx, |this, _, cx| {
@@ -173,38 +306,35 @@ impl Desktop {
         let Some(page) = self.preferences.read(cx).tray() else {
             return tray;
         };
-        let count = page.rows.len();
-        let more = page.next.is_some();
-        let loading = page.loading;
-        let error = page.error.clone();
-        let footer = if loading {
-            Some(caption("Reading archived sessions…", p).px_2().py_1())
-        } else if let Some(error) = error {
-            Some(
-                column()
-                    .child(
-                        caption(error, p)
-                            .id("archive-list-error")
-                            .role(Role::Alert)
-                            .text_color(p.danger)
-                            .px_2()
-                            .py_1(),
+        let grouped = !computers.is_empty();
+        let mut footer = Footer::for_page(
+            page.rows.is_empty(),
+            page.loading,
+            page.error.as_deref(),
+            page.next.is_some(),
+        );
+        let mut groups = vec![Group {
+            rows: page.rows.len(),
+            footer: if grouped { footer.take() } else { None },
+        }];
+        for section in computers {
+            let page = &section.page;
+            groups.push(Group {
+                rows: page.rows().len(),
+                footer: section.live().and_then(|_| {
+                    Footer::for_page(
+                        page.rows().is_empty(),
+                        page.loading(),
+                        page.error(),
+                        page.has_more(),
                     )
-                    .child(button(
-                        "retry-archive-tray",
-                        "Retry",
-                        p,
-                        cx,
-                        Self::tray_more,
-                    )),
-            )
-        } else if more {
-            Some(column().child(button("archive-more", "Show more", p, cx, Self::tray_more)))
-        } else if count == 0 {
-            Some(caption("No archived sessions.", p).px_2().py_1())
-        } else {
-            None
-        };
+                }),
+            });
+        }
+        let count = groups
+            .iter()
+            .map(|group| group.rows + usize::from(grouped) + usize::from(group.footer.is_some()))
+            .sum::<usize>();
         let mut tray = tray;
         if count != 0 {
             let height = (window.viewport_size().height.as_f32() / 2.
@@ -226,7 +356,7 @@ impl Desktop {
                 list(
                     state,
                     cx.processor(move |this, index, _, cx| {
-                        this.tray_row(index, p, cx).into_any_element()
+                        this.tray_row(&groups, index, p, cx).into_any_element()
                     }),
                 )
                 .with_sizing_behavior(ListSizingBehavior::Infer)
@@ -234,49 +364,117 @@ impl Desktop {
                 .max_h(px(height)),
             );
         }
-        tray.children(footer)
+        tray.children(footer.as_ref().map(|f| f.render(None, p, cx)))
     }
 
     fn tray_more(&mut self, _: &mut Window, cx: &mut Cx) {
         self.preferences.update(cx, |prefs, cx| prefs.tray_more(cx));
     }
 
-    fn tray_row(&self, index: usize, p: Palette, cx: &Cx) -> Div {
+    fn tray_row(&self, groups: &[Group], mut index: usize, p: Palette, cx: &Cx) -> Div {
         let prefs = self.preferences.read(cx);
         let Some(page) = prefs.tray() else {
             return div();
         };
-        let Some(row) = page.rows.get(index) else {
-            return div();
-        };
-        let selected = !self.covered()
-            && self
-                .tabs
-                .get(&self.active)
-                .and_then(|t| t.archive.as_ref())
-                .is_some_and(|a| {
-                    a.details.session_id == row.details.session_id
-                        && a.epoch == row.epoch
-                        && a.observed >= row.observed
-                        && a.details.archived_at_ms == row.details.archived_at_ms
-                });
-        column()
-            .w_full()
-            .child(self.archive_card(
-                row,
-                selected,
-                prefs.restoring(&row.details.session_id),
-                p,
-                cx,
-            ))
-            .when_some(page.restore_error(row), |el, error| {
-                el.child(
-                    caption(error.to_owned(), p)
-                        .text_color(p.danger)
-                        .px_2()
-                        .py_1(),
-                )
-            })
+        for (number, group) in groups.iter().enumerate() {
+            let computer = match number.checked_sub(1) {
+                Some(i) => {
+                    let Some(section) = self
+                        .sidebar_state
+                        .peer_archives
+                        .as_ref()
+                        .and_then(|v| v.get(i))
+                    else {
+                        return div();
+                    };
+                    Some(section)
+                }
+                None => None,
+            };
+            let name = computer.map_or("This computer", |c| c.label.as_str());
+            if groups.len() > 1 {
+                if index == 0 {
+                    let glyph = if computer.is_some_and(|c| c.laptop) {
+                        "laptop"
+                    } else {
+                        "desktop"
+                    };
+                    let offline = computer.map_or(!self.online, |c| c.live().is_none());
+                    return row()
+                        .h(px(30.))
+                        .gap(px(6.))
+                        .px(px(8.))
+                        .text_color(p.muted)
+                        .child(mark(glyph, 14., p.muted))
+                        .child(caption(name.to_owned(), p).flex_1().min_w_0().truncate())
+                        .when(offline, |r| r.child(caption("Offline", p)));
+                }
+                index -= 1;
+            }
+            if index < group.rows {
+                let card = if let Some(section) = computer {
+                    let (Some(entry), Some(peer), Some(epoch)) = (
+                        section.page.rows().get(index),
+                        section.peer.as_ref(),
+                        section.page.epoch(),
+                    ) else {
+                        return div();
+                    };
+                    let target = Archived::new(peer, epoch, entry);
+                    Card {
+                        entry,
+                        computer: Some(name),
+                        selected: false,
+                        writable: section.live().is_some_and(Peer::manage)
+                            && self.remote.readable(peer),
+                        restoring: self.restoring_peer(&target),
+                        error: section.restore_error(&target),
+                        target: ArchiveTarget::Peer(target),
+                    }
+                } else {
+                    let Some(row) = page.rows.get(index) else {
+                        return div();
+                    };
+                    let selected = !self.covered()
+                        && self
+                            .tabs
+                            .get(&self.active)
+                            .and_then(|t| t.archive.as_ref())
+                            .is_some_and(|a| {
+                                a.details.session_id == row.details.session_id
+                                    && a.epoch == row.epoch
+                                    && a.observed >= row.observed
+                                    && a.details.archived_at_ms == row.details.archived_at_ms
+                            });
+                    Card {
+                        entry: &row.details,
+                        target: ArchiveTarget::Local(
+                            row.details.session_id.clone(),
+                            ArchiveStamp::of(row),
+                        ),
+                        computer: (groups.len() > 1).then_some(name),
+                        selected,
+                        writable: self.online,
+                        restoring: prefs.restoring(&row.details.session_id),
+                        error: page.restore_error(row),
+                    }
+                };
+                return self.archive_card(card, p, cx);
+            }
+            index -= group.rows;
+            if let Some(footer) = &group.footer {
+                if index == 0 {
+                    return match computer {
+                        Some(section) => section
+                            .live()
+                            .map_or_else(div, |peer| footer.render(Some(peer), p, cx)),
+                        None => footer.render(None, p, cx),
+                    };
+                }
+                index -= 1;
+            }
+        }
+        div()
     }
 
     fn tray_entry<'a>(
@@ -336,50 +534,67 @@ impl Desktop {
         }
     }
 
-    fn tray_ids(&mut self, session: &str, stamp: &ArchiveStamp, w: &mut Window, cx: &mut Cx) {
-        if self.tray_entry(session, stamp, cx).is_some() {
-            self.toggle(
-                Popover::ArchiveIds(session.to_owned(), stamp.clone()),
-                w,
-                cx,
-            );
+    fn tray_details<'a>(
+        &'a self,
+        target: &ArchiveTarget,
+        cx: &'a Cx,
+    ) -> Option<&'a ArchivedSession> {
+        match target {
+            ArchiveTarget::Local(id, stamp) => Some(&self.tray_entry(id, stamp, cx)?.details),
+            ArchiveTarget::Peer(row) if self.listed_archive(row, cx) => {
+                self.archive_section(&row.peer)?.page.find(row)
+            }
+            _ => None,
         }
     }
 
     pub(in crate::desktop) fn archived_ids_menu(
         &self,
-        session: &str,
-        stamp: &ArchiveStamp,
+        target: &ArchiveTarget,
         p: Palette,
         cx: &Cx,
     ) -> Div {
         let mut menu = panel(p).w(px(214.)).p(px(4.));
-        let Some(entry) = self.tray_entry(session, stamp, cx) else {
+        let Some(entry) = self.tray_details(target, cx) else {
             return menu.child(caption("Session unavailable", p));
         };
-        let entry = &entry.details;
-        for (key, label, value) in [
-            (
-                "copy-archive-session",
-                "Copy session ID",
-                Some(&entry.session_id),
-            ),
-            (
-                "copy-archive-thread",
-                "Copy thread ID",
-                entry.provider_conversation_reference.as_ref(),
-            ),
+        menu = menu.child(caption(entry.title.clone(), p).truncate().px_2().py_1());
+        for (key, label, thread) in [
+            ("copy-archive-session", "Copy session ID", false),
+            ("copy-archive-thread", "Copy thread ID", true),
         ] {
-            if let Some(value) = value.filter(|s| !s.is_empty()).cloned() {
-                menu = menu.child(menu_item(key, label, "copy", p, cx, move |this, _, cx| {
-                    if crate::clipboard::CopyIntent::begin(cx)
-                        .write(value.clone(), cx)
-                        .is_err()
-                    {
-                        this.notice = Some(format!("Could not copy. {value}"));
-                    }
-                }));
+            if thread
+                && entry
+                    .provider_conversation_reference
+                    .as_deref()
+                    .is_none_or(str::is_empty)
+            {
+                continue;
             }
+            let target = target.clone();
+            menu = menu.child(menu_item(key, label, "copy", p, cx, move |this, _, cx| {
+                let Some(entry) = this.tray_details(&target, cx) else {
+                    return;
+                };
+                let value = if thread {
+                    let Some(id) = entry
+                        .provider_conversation_reference
+                        .as_ref()
+                        .filter(|v| !v.is_empty())
+                    else {
+                        return;
+                    };
+                    id.clone()
+                } else {
+                    entry.session_id.clone()
+                };
+                if crate::clipboard::CopyIntent::begin(cx)
+                    .write(value.clone(), cx)
+                    .is_err()
+                {
+                    this.notice = Some(format!("Could not copy. {value}"));
+                }
+            }));
         }
         menu
     }

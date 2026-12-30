@@ -183,7 +183,7 @@ enum Popover {
     Resources,
     Updates,
     Activity,
-    ArchiveIds(String, crate::preferences::ArchiveStamp),
+    ArchiveIds(sidebar::ArchiveTarget),
     Shortcuts,
     Awake,
     Checkout,
@@ -326,6 +326,7 @@ impl Desktop {
                     .update(cx, |this, cx| {
                         let directory = grants.borrow_and_update();
                         activity::preview::check_grant(this, directory.as_ref(), cx);
+                        this.check_archive_grants(directory.as_ref(), cx);
                         if let Some(peer) = &this.peer {
                             peer.update(cx, |view, cx| {
                                 activity::preview::check_grant(view, directory.as_ref(), cx)

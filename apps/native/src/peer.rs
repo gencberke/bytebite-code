@@ -3,7 +3,8 @@
 mod actions;
 mod activity;
 pub use activity::{
-    ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ReadTransfer,
+    ActivityComputer, ActivityInventory, ActivityLease, ActivitySource, ArchiveComputer,
+    ReadTransfer,
 };
 mod attachments;
 mod delivery;

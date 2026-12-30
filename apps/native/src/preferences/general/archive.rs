@@ -192,15 +192,9 @@ impl Preferences {
         state.tray_open.then_some(state)
     }
 
-    pub fn archive_count(&self) -> Option<String> {
+    pub fn archive_count(&self) -> Option<(usize, bool)> {
         let state = &self.general_state.archive;
-        (state.loaded && state.error.is_none()).then(|| {
-            format!(
-                "{}{}",
-                state.rows.len(),
-                if state.next.is_some() { "+" } else { "" }
-            )
-        })
+        (state.loaded && state.error.is_none()).then_some((state.rows.len(), state.next.is_some()))
     }
 
     pub fn set_tray(&mut self, open: bool, cx: &mut Context<Self>) {

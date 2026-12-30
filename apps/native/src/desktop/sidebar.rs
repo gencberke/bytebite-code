@@ -1,4 +1,6 @@
+mod archive_computers;
 mod archive_tray;
+pub(super) use archive_tray::ArchiveTarget;
 mod archive_undo;
 mod checkouts;
 mod choices;
@@ -68,6 +70,8 @@ pub(super) struct State {
     checkouts: checkouts::Checkouts,
     choices: choices::Choices,
     computers: computers::Computers,
+    peer_archives: Option<Vec<archive_computers::Section>>,
+    peer_restores: Vec<crate::remote::archive::Archived>,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
     filter: Option<filters::Field>,

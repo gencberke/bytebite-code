@@ -784,7 +784,7 @@ impl Desktop {
             };
         let collapsed = sidebar == 0. && self.peer.is_none();
         let listing = sidebar > 0. || self.sidebar_peeking();
-        let observe = listing && self.activity && self.usage_watch.visible && window.is_visible();
+        let observe = listing && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);
         if !listing {
             self.sidebar_state.row_refresh.set(i64::MAX);

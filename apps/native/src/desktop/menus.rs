@@ -179,9 +179,9 @@ impl Desktop {
                 attachment = Some((Anchor::BottomCenter, Anchor::TopCenter, 6.));
                 self.environment_menu(p, cx)
             }
-            Popover::ArchiveIds(id, stamp) => {
+            Popover::ArchiveIds(target) => {
                 attachment = Some((Anchor::TopLeft, Anchor::TopLeft, 0.));
-                self.archived_ids_menu(id, stamp, p, cx)
+                self.archived_ids_menu(target, p, cx)
             }
             Popover::Awake => {
                 attachment = Some((Anchor::TopRight, Anchor::BottomRight, -6.));

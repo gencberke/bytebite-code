@@ -1,0 +1,319 @@
+//! A tray visit owns one page reader per computer. Losing a transport can
+//! keep the last confirmed rows. Losing the binding must forget them.
+use super::*;
+use crate::peer::ArchiveComputer;
+use crate::remote::{
+    Directory, Peer,
+    archive::Archived,
+    lifecycle::{Request, ResultState},
+    owned_read,
+};
+use bytebite_code_native_client::remote::archive::Archive;
+
+#[derive(Default)]
+pub(super) struct Section {
+    pub binding: String,
+    pub label: String,
+    pub laptop: bool,
+    pub page: Archive,
+    pub(super) peer: Option<Peer>,
+    failures: Vec<(Archived, &'static str)>,
+    online: bool,
+    read: Option<(String, Task<()>)>,
+}
+
+impl Section {
+    pub(super) fn live(&self) -> Option<&Peer> {
+        self.peer.as_ref().filter(|_| self.online)
+    }
+
+    pub(super) fn restore_error(&self, target: &Archived) -> Option<&'static str> {
+        self.failures
+            .iter()
+            .find(|(row, _)| row == target)
+            .map(|(_, message)| *message)
+    }
+
+    fn pause(&mut self) {
+        self.read = None;
+        self.page.cancel();
+        self.online = false;
+    }
+}
+
+pub(super) enum Load {
+    Refresh,
+    Next,
+    Retry,
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn check_archive_grants(
+        &mut self,
+        directory: Option<&Directory>,
+        cx: &mut Cx,
+    ) {
+        let Some(sections) = &mut self.sidebar_state.peer_archives else {
+            return;
+        };
+        let mut changed = false;
+        sections.retain_mut(|source| {
+            let Some(directory) = directory else {
+                changed = true;
+                return false;
+            };
+            let Some(peer) = &source.peer else {
+                // A label without a live route never carries Session data.
+                changed |= !directory.has_read_grant();
+                return directory.has_read_grant();
+            };
+            if !directory.retains_read_grant(peer) {
+                changed = true;
+                return false;
+            }
+            if source.online && !directory.lists(peer) {
+                changed = true;
+                source.pause();
+            }
+            true
+        });
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn reconcile_archives(
+        &mut self,
+        confirmed: bool,
+        inventory: Vec<ArchiveComputer>,
+        cx: &mut Cx,
+    ) {
+        let Some(sections) = &mut self.sidebar_state.peer_archives else {
+            return;
+        };
+        if !confirmed {
+            if sections.iter().any(|s| s.online) {
+                for section in sections {
+                    section.pause();
+                }
+                cx.notify();
+            }
+            return;
+        }
+        let grants = self.remote.grant_changes();
+        let mut prior = std::mem::take(sections);
+        let mut refresh = Vec::new();
+        let mut changed = prior.len() != inventory.len();
+        for device in inventory {
+            let old = prior.iter().position(|s| s.binding == device.binding);
+            changed |= old != Some(0);
+            let mut section = old.map(|i| prior.remove(i)).unwrap_or_default();
+            if let Some(peer) = &section.peer
+                && !grants
+                    .borrow()
+                    .as_ref()
+                    .is_some_and(|d| d.retains_read_grant(peer))
+            {
+                section = Section::default();
+                changed = true;
+            }
+            changed |= section.label != device.label || section.laptop != device.laptop;
+            section.binding = device.binding;
+            section.label = device.label;
+            section.laptop = device.laptop;
+            let next = device.peer.filter(|peer| self.remote.readable(peer));
+            if let Some(peer) = next {
+                if section.live() != Some(&peer) {
+                    section.pause();
+                    section.online = true;
+                    section.peer = Some(peer.clone());
+                    refresh.push(peer);
+                    changed = true;
+                }
+            } else if section.online {
+                section.pause();
+                changed = true;
+            }
+            sections.push(section);
+        }
+        for peer in refresh {
+            self.load_peer_archive(&peer, Load::Refresh, cx);
+        }
+        if changed {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn archive_section(&self, peer: &Peer) -> Option<&Section> {
+        self.sidebar_state
+            .peer_archives
+            .as_ref()?
+            .iter()
+            .find(|s| s.live() == Some(peer))
+    }
+
+    pub(super) fn load_peer_archive(&mut self, peer: &Peer, load: Load, cx: &mut Cx) {
+        if self.closing()
+            || self.preferences.read(cx).tray().is_none()
+            || !self.remote.readable(peer)
+        {
+            return;
+        }
+        let Some(section) = self
+            .sidebar_state
+            .peer_archives
+            .as_mut()
+            .and_then(|rows| rows.iter_mut().find(|s| s.live() == Some(peer)))
+        else {
+            return;
+        };
+        let Some(offset) = (match load {
+            Load::Refresh => Some(section.page.refresh()),
+            Load::Next => section.page.more(),
+            Load::Retry => section.page.retry(),
+        }) else {
+            return;
+        };
+        let token = id();
+        let pending = token.clone();
+        let peer = peer.clone();
+        let reader = peer.clone();
+        let remote = self.remote.clone();
+        let read = cx.spawn(async move |this, cx| {
+            let result = owned_read(async move { remote.archived_page(&reader, offset).await })
+                .await
+                .unwrap_or_else(|_| Err("Archive read stopped.".into()));
+            let _ = this.update(cx, |this, cx| {
+                let Some(section) = this
+                    .sidebar_state
+                    .peer_archives
+                    .as_mut()
+                    .and_then(|rows| rows.iter_mut().find(|s| s.live() == Some(&peer)))
+                else {
+                    return;
+                };
+                if !section
+                    .read
+                    .as_ref()
+                    .is_some_and(|(key, _)| key == &pending)
+                {
+                    return;
+                }
+                section.read = None;
+                if !this.remote.readable(&peer) || this.preferences.read(cx).tray().is_none() {
+                    section.pause();
+                } else {
+                    let epoch = this
+                        .sidebar_state
+                        .computers
+                        .items
+                        .iter()
+                        .find(|c| c.peer == peer)
+                        .map(|c| c.snapshot.epoch.as_str());
+                    section.page.finish(&peer, epoch, result);
+                    section
+                        .failures
+                        .retain(|(row, _)| section.page.find(row).is_some());
+                }
+                cx.notify();
+            });
+        });
+        section.read = Some((token, read));
+        cx.notify();
+    }
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn listed_archive(&self, row: &Archived, cx: &Cx) -> bool {
+        !self.closing()
+            && (self.sidebar || self.sidebar_peeking())
+            && self.peer.is_none()
+            && self.preferences.read(cx).tray().is_some()
+            && self.remote.readable(&row.peer)
+            && self
+                .archive_section(&row.peer)
+                .is_some_and(|s| s.page.find(row).is_some())
+    }
+
+    pub(super) fn read_peer_archive(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
+        if !self.listed_archive(row, cx) || self.restoring_peer(row) || !self.can_select_tab(cx) {
+            return;
+        }
+        if let Some(section) = self.archive_section(&row.peer) {
+            self.open_peer_at(
+                row.peer.clone(),
+                section.label.clone(),
+                Some(super::super::surfaces::Listed::Archived(row.clone())),
+                w,
+                cx,
+            );
+        }
+    }
+
+    pub(super) fn restoring_peer(&self, row: &Archived) -> bool {
+        self.sidebar_state
+            .peer_restores
+            .iter()
+            .any(|p| p.peer == row.peer && p.session == row.session)
+    }
+
+    pub(super) fn restore_peer_archive(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
+        if !self.listed_archive(row, cx)
+            || self.restoring_peer(row)
+            || !row.peer.manage()
+            || !self.can_select_tab(cx)
+        {
+            return;
+        }
+        self.archive_heading.focus(w, cx);
+        let row = row.clone();
+        self.sidebar_state.peer_restores.push(row.clone());
+        let remote = self.remote.clone();
+        // The confirmed action survives closing the list. Only the exact
+        // computer and archive occurrence can receive a late error.
+        cx.spawn(async move |this, cx| {
+            let result = tokio::spawn({
+                let row = row.clone();
+                async move { Request::restore(remote, &row).await }
+            })
+            .await
+            .unwrap_or(ResultState::Unknown);
+            let _ = this.update(cx, |this, cx| {
+                this.sidebar_state.peer_restores.retain(|p| p != &row);
+                cx.notify();
+                let Some(section) = this
+                    .sidebar_state
+                    .peer_archives
+                    .as_mut()
+                    .and_then(|all| all.iter_mut().find(|s| s.live() == Some(&row.peer)))
+                else {
+                    return;
+                };
+                if !this.remote.readable(&row.peer) {
+                    return;
+                }
+                section.failures.retain(|(other, _)| other != &row);
+                let message = match result {
+                    ResultState::Changed => None,
+                    ResultState::Unknown => Some(
+                        "Restore could not be confirmed. Check this computer before trying again.",
+                    ),
+                    ResultState::Stale => {
+                        Some("This archived session changed. Check the list and try again.")
+                    }
+                    ResultState::Declined | ResultState::Blocked(_) => {
+                        Some("This computer declined Restore.")
+                    }
+                };
+                if let Some(message) = message
+                    && section.page.find(&row).is_some()
+                {
+                    section.failures.push((row.clone(), message));
+                }
+                this.load_peer_archive(&row.peer, Load::Refresh, cx);
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+}
