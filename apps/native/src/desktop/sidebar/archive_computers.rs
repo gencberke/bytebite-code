@@ -59,7 +59,9 @@ impl Section {
     pub(super) fn pause(&mut self) {
         self.read = None;
         self.watch = None;
-        self.page.cancel();
+        if !self.page.cancel() {
+            self.cursor = None;
+        }
         self.online = false;
     }
 }
@@ -166,11 +168,13 @@ impl Desktop {
             let next = device.peer.filter(|peer| self.remote.readable(peer));
             if let Some(peer) = next {
                 if section.live() != Some(&peer) {
-                    let resume = section.page.ready()
-                        && section.page.error().is_none()
-                        && section.cursor.is_some()
-                        && section.cursor == device.cursor;
                     section.pause();
+                    let same_peer = section.peer.as_ref() == Some(&peer);
+                    if !same_peer {
+                        section.failures.clear();
+                    }
+                    let resume =
+                        same_peer && section.cursor.is_some() && section.cursor == device.cursor;
                     section.online = true;
                     section.peer = Some(peer.clone());
                     section.cursor = device.cursor;
@@ -179,6 +183,13 @@ impl Desktop {
                         refresh.push(peer.clone());
                     }
                     changed = true;
+                } else if section.cursor.is_none() && device.cursor.is_some() {
+                    // A route can be readable before its first Wait cursor.
+                    // Cover the unobserved interval before following it.
+                    section.cursor = device.cursor;
+                    if section.page.gap() {
+                        refresh.push(peer.clone());
+                    }
                 }
                 if following && sources.iter().any(|a| a.peer == peer) {
                     section.watch = None;
@@ -200,8 +211,7 @@ impl Desktop {
                                     return false;
                                 };
                                 cursor = next;
-                                section.cursor = Some(cursor.clone());
-                                this.update_peer_archive(&peer, change, cx);
+                                this.update_peer_archive(&peer, Some(&cursor), change, cx);
                                 true
                             });
                             if !matches!(keep, Ok(true)) {
@@ -232,10 +242,21 @@ impl Desktop {
             .find(|s| s.live() == Some(peer))
     }
 
-    pub(super) fn update_peer_archive(&mut self, peer: &Peer, change: ArchiveUpdate, cx: &mut Cx) {
+    pub(super) fn update_peer_archive(
+        &mut self,
+        peer: &Peer,
+        cursor: Option<&str>,
+        change: ArchiveUpdate,
+        cx: &mut Cx,
+    ) {
         let Some(section) = self.live_archive_mut(peer) else {
             return;
         };
+        // Record the cursor whose delta we consumed. A status snapshot can
+        // be ahead of the last installed Activity change during hand-off.
+        if let Some(cursor) = cursor {
+            section.cursor = Some(cursor.to_owned());
+        }
         if let ArchiveUpdate::Changed {
             epoch,
             sequence,
@@ -251,12 +272,15 @@ impl Desktop {
             if replaced {
                 section.page = Archive::default();
                 section.failures.clear();
-            } else if !section.page.needs_refresh(sequence, active.as_deref()) {
+            } else if !section.page.changed(sequence, active) {
                 return;
             }
         } else {
             // The cursor could now refer to a replacement store.
             section.epoch = None;
+            if !section.page.gap() {
+                return;
+            }
         }
         self.load_peer_archive(peer, Load::Refresh, cx);
     }
@@ -322,13 +346,17 @@ impl Desktop {
                         .iter()
                         .find(|c| c.peer == peer)
                         .map(|c| c.snapshot.epoch.as_str());
-                    section
-                        .page
-                        .finish(&peer, section.epoch.as_deref().or(epoch), result);
+                    let again =
+                        section
+                            .page
+                            .finish(&peer, section.epoch.as_deref().or(epoch), result);
                     section
                         .failures
                         .retain(|(row, _)| section.page.find(row).is_some());
                     this.reconcile_peer_offer(&peer);
+                    if again {
+                        this.load_peer_archive(&peer, Load::Refresh, cx);
+                    }
                 }
                 cx.notify();
             });
@@ -347,7 +375,7 @@ impl Desktop {
             && self.remote.readable(&row.peer)
             && self
                 .archive_section(&row.peer)
-                .is_some_and(|s| s.page.find(row).is_some())
+                .is_some_and(|s| s.page.actionable() && s.page.find(row).is_some())
     }
 
     pub(super) fn read_peer_archive(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
@@ -369,7 +397,7 @@ impl Desktop {
         self.sidebar_state
             .peer_restores
             .iter()
-            .any(|p| p.peer == row.peer && p.session == row.session)
+            .any(|p| p.belongs_to(&row.peer) && p.epoch == row.epoch && p.session == row.session)
     }
 
     pub(super) fn restore_peer_archive(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
@@ -441,7 +469,7 @@ impl Desktop {
                 && section.page.find(row).is_some()
             {
                 section.failures.push((row.clone(), message));
-                inline = true;
+                inline = section.page.actionable() && !section.page.loading();
             }
         }
         let refresh = !matches!(result, ResultState::Declined | ResultState::Blocked(_));
@@ -452,8 +480,28 @@ impl Desktop {
         {
             self.notice = Some(message.into());
         }
-        if refresh && visible {
-            self.load_peer_archive(&row.peer, Load::Refresh, cx);
+        if refresh
+            && let Some(section) = self
+                .sidebar_state
+                .peer_archives
+                .as_mut()
+                .and_then(|sections| {
+                    sections
+                        .iter_mut()
+                        .find(|s| s.peer.as_ref().is_some_and(|p| row.belongs_to(p)))
+                })
+        {
+            // A disconnected or renegotiated device must not resume the
+            // pre-Restore prefix. Only read through its current live route.
+            if let Some(peer) = section.live().cloned()
+                && self.remote.readable(&peer)
+                && self.preferences.read(cx).tray().is_some()
+            {
+                self.load_peer_archive(&peer, Load::Refresh, cx);
+            } else {
+                section.cursor = None;
+                section.pause();
+            }
         }
     }
 }

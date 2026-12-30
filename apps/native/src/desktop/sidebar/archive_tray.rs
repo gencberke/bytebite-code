@@ -503,13 +503,15 @@ impl Desktop {
                         return div();
                     };
                     let target = Archived::new(peer, epoch, entry);
+                    let readable = section.page.actionable()
+                        && section.live().is_some()
+                        && self.remote.readable(peer);
                     Card {
                         entry,
                         computer: Some(name),
                         selected: false,
-                        readable: section.live().is_some() && self.remote.readable(peer),
-                        writable: section.live().is_some_and(Peer::manage)
-                            && self.remote.readable(peer),
+                        readable,
+                        writable: readable && peer.manage(),
                         restoring: self.restoring_peer(&target),
                         error: section.restore_error(&target),
                         target: ArchiveTarget::Peer(target),

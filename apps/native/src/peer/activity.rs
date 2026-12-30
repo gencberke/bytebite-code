@@ -557,6 +557,10 @@ impl ActivityChange {
 }
 
 impl ActivitySource {
+    pub fn applied_cursor(&self) -> &str {
+        &self.cursor
+    }
+
     pub fn archive_update(&self) -> Option<ArchiveUpdate> {
         Some(self.pending.as_ref()?.1.archive_update())
     }

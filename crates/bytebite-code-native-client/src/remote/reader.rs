@@ -831,6 +831,8 @@ mod tests {
         archive.finish(&peer, None, page(0, archived(0, 32, 10, Some(32))));
         assert_eq!(archive.more(), Some(32));
         assert_eq!(archive.more(), None);
+        // An unrelated active row must not repeatedly cancel a slow tail read.
+        assert!(!archive.needs_refresh(11, Some(&["active".into()])));
         archive.finish(&peer, Some("host"), Err("offline".into()));
         assert!(archive.error().is_some());
         assert_eq!(archive.rows().len(), 32);
@@ -847,8 +849,17 @@ mod tests {
         assert!(!archive.needs_refresh(10, None));
         assert!(!archive.has_more());
         let click = super::super::archive::Archived::new(&peer, "host", &archive.rows()[0]);
+        let tail = super::super::archive::Archived::new(&peer, "host", &archive.rows()[32]);
         archive.refresh();
-        assert_eq!(archive.rows().len(), 33);
+        assert!(!archive.actionable());
+        archive.finish(&peer, None, Err("lost".into()));
+        assert!(!archive.actionable());
+        assert_eq!(archive.retry(), Some(0));
+        archive.finish(&peer, None, page(0, archived(0, 32, 10, Some(32))));
+        assert!(archive.actionable());
+        assert!(!archive.supersedes(&tail, 10));
+        archive.refresh();
+        assert_eq!(archive.rows().len(), 32);
         assert!(archive.find(&click).is_some());
         // Same Session, same title and the same archived bit. A second
         // archive occurrence must invalidate the old menu and Restore.
@@ -860,6 +871,66 @@ mod tests {
         assert_eq!(archive.rows().len(), 1);
         assert_eq!(archive.sequence(), Some(11));
         assert!(archive.find(&click).is_none());
+        assert!(archive.supersedes(&click, 10));
+        assert!(archive.supersedes(&tail, 10));
+        assert!(!archive.supersedes(&click, 12));
+    }
+
+    #[test]
+    fn archive_cursor_can_resume_cancelled_more_but_not_a_cancelled_refresh() {
+        use crate::remote::archive::{Archive, ArchivePage};
+
+        let peer = crate::remote::devices::test_peer();
+        let mut archive = Archive::default();
+        archive.refresh();
+        let page = ArchivePage::decode(&peer, 0, archived(0, 32, 10, Some(32)));
+        assert!(!archive.finish(&peer, None, page));
+        assert_eq!(archive.more(), Some(32));
+        assert!(archive.cancel());
+        assert!(archive.changed(11, None));
+        archive.refresh();
+        assert!(!archive.cancel());
+        assert_eq!(archive.rows().len(), 32);
+    }
+
+    #[test]
+    fn archive_keeps_reading_through_activity_and_checks_newly_loaded_rows() {
+        use crate::remote::archive::{Archive, ArchivePage};
+
+        let peer = crate::remote::devices::test_peer();
+        let page = |offset, reply| ArchivePage::decode(&peer, offset, reply);
+        let mut archive = Archive::default();
+        archive.refresh();
+        for sequence in 11..15 {
+            assert!(!archive.changed(sequence, Some(vec!["elsewhere".into()])));
+        }
+        assert!(!archive.finish(&peer, None, page(0, archived(0, 32, 10, Some(32)))));
+        assert_eq!(archive.more(), Some(32));
+        // Row 32 was restored after the host captured the outstanding tail.
+        assert!(!archive.changed(15, Some(vec!["32".into()])));
+        assert!(archive.finish(&peer, None, page(32, archived(32, 33, 10, None))));
+        archive.refresh();
+        assert!(!archive.changed(16, None));
+        assert!(!archive.finish(&peer, None, page(0, archived(0, 32, 16, None))));
+        assert_eq!(archive.rows().len(), 32);
+        assert_eq!(archive.sequence(), Some(16));
+    }
+
+    #[test]
+    fn archive_gap_during_failed_tail_keeps_rows_but_retries_from_zero() {
+        use crate::remote::archive::{Archive, ArchivePage};
+
+        let peer = crate::remote::devices::test_peer();
+        let mut archive = Archive::default();
+        archive.refresh();
+        let page = ArchivePage::decode(&peer, 0, archived(0, 32, 10, Some(32)));
+        archive.finish(&peer, None, page);
+        assert_eq!(archive.more(), Some(32));
+        assert!(!archive.gap());
+        assert!(!archive.finish(&peer, None, Err("offline".into())));
+        assert_eq!(archive.rows().len(), 32);
+        assert!(archive.error().is_some());
+        assert_eq!(archive.retry(), Some(0));
     }
 
     #[test]

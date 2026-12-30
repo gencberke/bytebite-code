@@ -70,6 +70,12 @@ impl Archived {
         }
     }
 
+    /// For invalidation and duplicate suppression only. Dispatch still
+    /// requires a readable, fully negotiated Peer.
+    pub fn belongs_to(&self, peer: &Peer) -> bool {
+        self.peer.same_grant(peer)
+    }
+
     pub fn matches(&self, stamp: SessionArchive) -> bool {
         self.timestamp == stamp.archived_at_ms.to_bits() && self.reason == stamp.reason
     }
@@ -216,6 +222,10 @@ impl ArchivePage {
 pub struct Archive {
     loaded: Option<ArchivePage>,
     pending: Option<u32>,
+    // Evaluate changes against the page that actually arrives, including
+    // rows not yet visible at the time of the notification.
+    changes: Vec<(u32, Option<Vec<String>>)>,
+    gap: bool,
     failure: Option<(u32, &'static str)>,
 }
 
@@ -259,8 +269,39 @@ impl Archive {
             return true;
         };
         sequence > page.sequence
-            && (self.loading()
-                || active.is_none_or(|ids| ids.iter().any(|id| page.ids.contains(id))))
+            && active.is_none_or(|ids| ids.iter().any(|id| page.ids.contains(id)))
+    }
+
+    /// True means start a refresh now. An outstanding read keeps its
+    /// ownership and can satisfy several changes in one response.
+    pub fn changed(&mut self, sequence: u32, active: Option<Vec<String>>) -> bool {
+        if !self.loading() {
+            return self.needs_refresh(sequence, active.as_deref());
+        }
+        if !self.gap && self.sequence().is_none_or(|s| s < sequence) {
+            // One notification holds at most WIDTH IDs. Bound the queue
+            // even if this read outlives a full page of notifications.
+            if self.changes.len() < WIDTH as usize {
+                self.changes
+                    .push((sequence, active.filter(|ids| ids.len() <= WIDTH as usize)));
+            } else {
+                self.gap = true;
+            }
+        }
+        false
+    }
+
+    pub fn gap(&mut self) -> bool {
+        self.gap = self.loading();
+        !self.gap
+    }
+
+    fn take_changes(&mut self) -> bool {
+        let changes = std::mem::take(&mut self.changes);
+        std::mem::take(&mut self.gap)
+            || changes
+                .iter()
+                .any(|(s, ids)| self.needs_refresh(*s, ids.as_deref()))
     }
 
     pub fn epoch(&self) -> Option<&str> {
@@ -279,6 +320,12 @@ impl Archive {
         self.pending.is_some()
     }
 
+    /// Keep old rows visible while replacing them. Only a continuation
+    /// can leave the loaded prefix safe to act on.
+    pub fn actionable(&self) -> bool {
+        self.ready() && self.pending != Some(0) && !matches!(self.failure, Some((0, _)))
+    }
+
     pub fn has_more(&self) -> bool {
         self.loaded.as_ref().is_some_and(|p| p.next.is_some())
     }
@@ -289,6 +336,8 @@ impl Archive {
 
     /// The previous prefix remains readable until the replacement arrives.
     pub fn refresh(&mut self) -> u32 {
+        self.changes.clear();
+        self.gap = false;
         self.pending = Some(0);
         self.failure = None;
         0
@@ -308,18 +357,36 @@ impl Archive {
         self.pending
     }
 
-    pub fn cancel(&mut self) {
-        self.pending = None;
+    /// Only preserve the current cursor if its prefix remains valid.
+    /// Cancelling Show more alone does not invalidate earlier pages.
+    pub fn cancel(&mut self) -> bool {
+        let refreshing = self.pending.take() == Some(0);
+        let changed = self.take_changes();
+        !refreshing && !changed && self.ready() && self.failure.is_none()
     }
 
     /// An expected epoch comes from a live host snapshot when available.
     /// No old grant or epoch can contribute rows to the replacement.
+    /// Return true when changes during this request need one follow-up.
     pub fn finish(
         &mut self,
         peer: &Peer,
         epoch: Option<&str>,
         result: Result<ArchivePage, String>,
-    ) {
+    ) -> bool {
+        self.accept(peer, epoch, result);
+        if !self.take_changes() {
+            return false;
+        }
+        if let Some((offset, _)) = &mut self.failure {
+            // Leave a fault visible for Retry, starting at a fresh prefix.
+            *offset = 0;
+            return false;
+        }
+        true
+    }
+
+    fn accept(&mut self, peer: &Peer, epoch: Option<&str>, result: Result<ArchivePage, String>) {
         let Some(offset) = self.pending.take() else {
             return;
         };

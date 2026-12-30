@@ -254,7 +254,17 @@ impl Desktop {
             .and_then(|_| source.archive_update());
         let incoming = computers.returning.iter().find(|r| r.peer == source.peer);
         let keep = match source.publish(&self.remote, &mut computers.items, incoming) {
-            Some(false) => return true,
+            Some(false) => {
+                if let Some(update) = archive {
+                    self.update_peer_archive(
+                        &source.peer,
+                        Some(source.applied_cursor()),
+                        update,
+                        cx,
+                    );
+                }
+                return true;
+            }
             Some(true) => {
                 if let Some(reads) = computers.take_reads(&source.peer)
                     && let Some(owner) = computers.items.iter_mut().find(|s| s.peer == source.peer)
@@ -274,7 +284,14 @@ impl Desktop {
         };
         self.reconcile_peer_offer(&source.peer);
         if let Some(update) = archive {
-            self.update_peer_archive(&source.peer, update, cx);
+            // Preserve invalidation on an epoch mismatch, but never commit
+            // a Wait that Activity rejected.
+            self.update_peer_archive(
+                &source.peer,
+                keep.then_some(source.applied_cursor()),
+                update,
+                cx,
+            );
         }
         self.rebuild_sidebar();
         cx.notify();

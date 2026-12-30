@@ -116,6 +116,8 @@ impl Archive {
         if let Some(error) = error {
             self.restore_errors
                 .insert(target.to_owned(), (stamp.clone(), error.into()));
+            // A concurrent refresh may replace the row before the next paint.
+            return !self.loading;
         } else {
             self.restore_errors.remove(target);
             self.rows.retain(|row| row.details.session_id != target);
@@ -136,6 +138,9 @@ impl Archive {
             self.rows.clear();
         }
         let Some(page) = page else {
+            if !more {
+                self.restore_errors.clear();
+            }
             self.error = Some("Archived sessions could not be read.".into());
             self.next = None;
             self.retry_prefix = self.rows.len().saturating_add(requested);
@@ -158,7 +163,11 @@ impl Archive {
                 .filter(|row| seen.insert(row.details.session_id.clone())),
         );
         self.next = page.next_cursor;
-        self.restore_errors.retain(|id, _| seen.contains(id));
+        self.restore_errors.retain(|id, (stamp, _)| {
+            self.rows
+                .iter()
+                .any(|row| row.details.session_id == *id && stamp.matches(row))
+        });
     }
 }
 
@@ -578,6 +587,30 @@ mod tests {
             assert_eq!(archive.stamp("2").unwrap().epoch, "next");
             assert!(!archive.restore_result("2", &Stamp::of(&entry(2)), Some("old")));
             assert_eq!(archive.restore_error(archive.rows.last().unwrap()), None);
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_refusal_that_may_lose_its_row_must_reach_the_window() {
+        for failed_read in [false, true] {
+            let mut archive = Archive {
+                rows: vec![entry(1)],
+                loading: true,
+                ..Default::default()
+            };
+            let old = Stamp::of(&archive.rows[0]);
+            assert!(!archive.restore_result("1", &old, Some("Restoration was declined.")));
+            let mut newer = entry(1);
+            newer.observed += 1;
+            archive.finish_read(
+                (!failed_read).then_some(LocalArchivePage {
+                    sessions: vec![newer],
+                    next_cursor: None,
+                }),
+                false,
+                PAGE_SIZE,
+            );
+            assert_eq!(archive.restore_error_count(), 0);
         }
     }
 
