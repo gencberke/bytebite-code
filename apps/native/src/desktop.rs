@@ -685,12 +685,30 @@ impl Desktop {
                     }
                     InspectorEvent::CloseSideChat(id) => this.close_side_tab(id, window, cx),
                     InspectorEvent::Close => this.toggle_panel(window, cx),
-                    InspectorEvent::Comment(comment) => {
-                        if let Some(tab) = this.tabs.get_mut(&this.active) {
-                            tab.draft.comments.push(comment.clone());
+                    InspectorEvent::Comment {
+                        session_id,
+                        workspace,
+                        comment,
+                    } => {
+                        let key = this.active;
+                        let matches = this.summary(key).is_some_and(|session| {
+                            &session.id == session_id
+                                && &session.workspace == workspace
+                                && session.archive.is_none()
+                        });
+                        let result = if matches {
+                            this.edit_comments(key, cx, |draft| {
+                                draft.comments.push(comment.clone());
+                                Ok(true)
+                            })
+                        } else {
+                            Err("The review no longer belongs to the selected workspace.".into())
+                        };
+                        source.update(cx, |view, cx| view.comment_result(result.is_ok(), cx));
+                        match result {
+                            Ok(()) => this.focus_editor(window, cx),
+                            Err(error) => this.notice = Some(error),
                         }
-                        this.persist(this.active);
-                        this.focus_editor(window, cx);
                     }
                     InspectorEvent::OpenEditor {
                         session_id,

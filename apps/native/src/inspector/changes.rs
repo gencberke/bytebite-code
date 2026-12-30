@@ -5,7 +5,11 @@ use bytebite_code_contracts::{
     WorkspaceChangeKind as Kind, WorkspaceChangeLayer as Layer, WorkspaceChangesData,
     WorkspacePatchAvailability as Availability,
 };
+use sha2::{Digest, Sha256};
 use std::{collections::HashSet, sync::Arc};
+
+mod review;
+pub(super) use review::Range;
 
 pub(super) enum Read {
     Summary,
@@ -131,15 +135,21 @@ fn list(mut files: Vec<WorkspaceFileChange>, truncated: bool) -> Page {
     page
 }
 
-/// The captured line and both coordinates belong to the patch the user
-/// actually reviewed, even after a refresh replaces that patch.
-#[derive(Clone)]
-pub(super) struct Selection {
-    pub path: Arc<str>,
-    layer: &'static str,
+#[derive(Clone, Copy)]
+pub(super) struct Point {
     section: u64,
+    old: Option<u32>,
+    next: Option<u32>,
+    anchors: (u32, u32),
+}
+
+pub(super) struct Selection {
+    pub path: String,
+    pub layer: String,
+    pub section: u64,
     pub label: String,
     pub diff: String,
+    pub patch_id: [u8; 32],
 }
 
 impl Selection {
@@ -185,35 +195,24 @@ impl Hunk {
         })
     }
 
-    fn row(
-        &mut self,
-        line: &str,
-        path: &Arc<str>,
-        layer: &'static str,
-        section: u64,
-    ) -> Option<Row> {
+    fn row(&mut self, line: &str, section: u64) -> Option<Row> {
         let (old, next) = (self.old, self.next);
         let anchors = self.anchors;
-        let (style, label, header, numbers) = match line.as_bytes().first()? {
+        let (style, old, next, numbers) = match line.as_bytes().first()? {
             b'+' if self.next_count > 0 && next > 0 => {
                 self.next = next.checked_add(1)?;
                 self.next_count -= 1;
                 (
                     Style::Addition,
-                    format!("+{next}"),
-                    format!("@@ -{},0 +{next},1 @@", anchors.0),
+                    None,
+                    Some(next),
                     format!("       {next:>5}"),
                 )
             }
             b'-' if self.old_count > 0 && old > 0 => {
                 self.old = old.checked_add(1)?;
                 self.old_count -= 1;
-                (
-                    Style::Deletion,
-                    format!("−{old}"),
-                    format!("@@ -{old},1 +{},0 @@", anchors.1),
-                    format!("{old:>5}       "),
-                )
+                (Style::Deletion, Some(old), None, format!("{old:>5}       "))
             }
             b' ' if self.old_count > 0 && self.next_count > 0 && old > 0 && next > 0 => {
                 self.old = old.checked_add(1)?;
@@ -223,28 +222,23 @@ impl Hunk {
                 self.anchors = (old, next);
                 (
                     Style::Code,
-                    next.to_string(),
-                    format!("@@ -{old},1 +{next},1 @@"),
+                    Some(old),
+                    Some(next),
                     format!("{old:>5}  {next:>5}"),
                 )
             }
             _ => return None,
         };
-        let mut row = Row::new(line, style).note(numbers);
-        let diff = format!("{header}\n{line}");
-        if diff.encode_utf16().count() <= 32_000
-            && path.encode_utf16().count() <= 2048
-            && !path.contains(['\n', '\r', '\0'])
-        {
-            row.action = Some(Action::Comment(Selection {
-                path: path.clone(),
-                layer,
-                section,
-                label,
-                diff,
-            }));
-        }
-        Some(row)
+        Some(
+            Row::new(line, style)
+                .note(numbers)
+                .action(Action::Comment(Point {
+                    section,
+                    old,
+                    next,
+                    anchors,
+                })),
+        )
     }
 }
 
@@ -266,7 +260,7 @@ pub(super) fn diff(file: &WorkspaceFileChange) -> Result<Page, String> {
         return Ok(page);
     };
     page.code = true;
-    let path: Arc<str> = file.path.as_str().into();
+    page.patch_id = Some(Sha256::digest(patch).into());
     let mut hunk = None;
     let mut section = 0;
     let mut has_hunk = false;
@@ -290,7 +284,7 @@ pub(super) fn diff(file: &WorkspaceFileChange) -> Result<Page, String> {
                 page.rows.push(Row::new(line, Style::Muted));
                 continue;
             }
-            if let Some(row) = block.row(line, &path, layer, section) {
+            if let Some(row) = block.row(line, section) {
                 page.rows.push(row);
             } else {
                 return Err("The patch could not be read safely. Refresh Changes.".into());
@@ -311,14 +305,69 @@ mod tests {
     fn review_keeps_the_original_edit_anchor_across_deletions_and_separate_hunks() {
         let file=WorkspaceFileChange {path:"src/main.rs".into(),layer:Layer::Unstaged,change:Kind::Modified,additions:2,deletions:1,
             availability:Availability::Ready,patch:Some("diff --git a/file b/file\n@@ -10,2 +10,2 @@\n same\n-old\n+new\n@@ -40,0 +41 @@\n+another".into()),message:None};
-        let rows = diff(&file).unwrap().rows;
+        let page = diff(&file).unwrap();
         drop(file);
-        let snapshot = |i: usize| match &rows[i].action {
-            Some(Action::Comment(selection)) => selection.diff.clone(),
-            _ => panic!("missing comment target"),
-        };
+        let snapshot = |i: usize| page.excerpt(i).unwrap().diff;
         assert_eq!(snapshot(2), "@@ -11,1 +10,0 @@\n-old");
         assert_eq!(snapshot(3), "@@ -10,0 +11,1 @@\n+new");
         assert_eq!(snapshot(5), "@@ -40,0 +41,1 @@\n+another");
+    }
+
+    #[test]
+    fn upward_range_quotes_only_displayed_hunks_and_freezes_before_refresh() {
+        let mut file = WorkspaceFileChange {
+            path: "src/main.rs".into(),
+            layer: Layer::Staged,
+            change: Kind::Modified,
+            additions: 2,
+            deletions: 1,
+            availability: Availability::Ready,
+            patch: Some("@@ -10,2 +10,2 @@\n same\n-old\n+new\n@@ -40,0 +41 @@\n+another".into()),
+            message: None,
+        };
+        let mut page = diff(&file).unwrap();
+        page.select_diff(5, false, true);
+        page.select_diff(2, true, true);
+        let quote = page.excerpt(2).unwrap();
+        assert_eq!(quote.label, "−11–+41");
+        assert!(quote.matches_page(&page));
+        file.patch =
+            Some("@@ -10,2 +10,2 @@\n same\n-old\n+edited\n@@ -40,0 +41 @@\n+another".into());
+        let refreshed = diff(&file).unwrap();
+        assert!(refreshed.diff_range.is_none());
+        assert!(!quote.matches_page(&refreshed));
+        let ReviewComment::Diff { diff, layer, .. } = quote.comment("Check this".into()) else {
+            panic!()
+        };
+        assert_eq!(layer, "staged");
+        assert_eq!(
+            diff,
+            "@@ -11,1 +11,1 @@\n-old\n+new\n@@ -40,0 +41,1 @@\n+another"
+        );
+    }
+
+    #[test]
+    fn review_rejects_cross_section_and_oversized_utf16_excerpts() {
+        let file = WorkspaceFileChange {
+            path: "link".into(),
+            layer: Layer::Unstaged,
+            change: Kind::Modified,
+            additions: 2,
+            deletions: 1,
+            availability: Availability::Ready,
+            patch: Some(format!(
+                "@@ -1 +0,0 @@\n-old\ndiff --git a/link b/link\n@@ -0,0 +1,2 @@\n+ok\n+{}",
+                "😀".repeat(16000)
+            )),
+            message: None,
+        };
+        let mut page = diff(&file).unwrap();
+        page.select_diff(1, false, false);
+        page.select_diff(3, true, false);
+        assert!(page.excerpt(3).is_err());
+        page.select_diff(3, false, false);
+        assert_eq!(page.excerpt(3).unwrap().section, 1);
+        page.select_diff(4, true, false);
+        assert!(page.excerpt(4).is_err());
     }
 }

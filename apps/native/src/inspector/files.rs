@@ -115,9 +115,9 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
                     column: None,
                 }));
             }
-            Kind::Deleted | Kind::Symlink | Kind::Other => {
+            Kind::Deleted => row.style = Style::Deleted,
+            Kind::Symlink | Kind::Other => {
                 row.note = match entry.kind {
-                    Kind::Deleted => "Deleted",
                     Kind::Symlink => "Unavailable symlink",
                     _ => "Unavailable",
                 }
@@ -147,6 +147,8 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
     rows
 }
 
+mod git_marks;
+pub(super) use git_marks::GitMarks;
 mod position;
 mod search;
 mod tree;

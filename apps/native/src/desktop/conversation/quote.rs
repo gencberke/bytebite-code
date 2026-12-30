@@ -42,8 +42,19 @@ impl Desktop {
         comment: &str,
         cx: &mut Cx,
     ) -> Result<(), String> {
+        self.edit_comments(key, cx, |draft| add(draft, text, comment))
+    }
+
+    pub(in crate::desktop) fn edit_comments(
+        &mut self,
+        key: TabId,
+        cx: &mut Cx,
+        edit: impl FnOnce(&mut Draft) -> Result<bool, &'static str>,
+    ) -> Result<(), String> {
         let tab = &self.tabs[&key];
-        if tab.sending.is_some()
+        if tab.archive.is_some()
+            || self.editing_queue(key)
+            || tab.sending.is_some()
             || tab.uncertain
             || tab.intake.busy()
             || tab.pending_branch.is_some()
@@ -55,7 +66,7 @@ impl Desktop {
             return Err("Could not add to the draft. Finish sending or editing first.".into());
         }
         let mut next = tab.draft.clone();
-        if add(&mut next, text, comment)? {
+        if edit(&mut next)? {
             if !self.is_side(key) {
                 self.store
                     .save(LOCAL, &tab.key(), &next)

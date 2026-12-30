@@ -35,7 +35,11 @@ pub enum InspectorEvent {
     PreviewHtml(HtmlFile),
     ExpandHtml(String),
     StopTask(bytebite_code_contracts::Command),
-    Comment(ReviewComment),
+    Comment {
+        session_id: String,
+        workspace: String,
+        comment: ReviewComment,
+    },
     OpenSession(String),
     OpenEditor {
         session_id: String,
@@ -84,7 +88,7 @@ enum Action {
     Folder { path: String, expanded: bool },
     More(files::More),
     Session(String),
-    Comment(changes::Selection),
+    Comment(changes::Point),
     Copy,
     Task(session::TaskAction),
 }
@@ -106,6 +110,7 @@ enum Style {
     Code,
     Addition,
     Deletion,
+    Deleted,
     Hunk,
 }
 
@@ -158,6 +163,9 @@ struct Page {
     html_digest: Option<[u8; 32]>,
     markdown: Option<gpui::SharedString>,
     preview_markdown: bool,
+    git_marks: files::GitMarks,
+    patch_id: Option<[u8; 32]>,
+    diff_range: Option<changes::Range>,
     tree_focus: Option<usize>,
     tree_typeahead: files::TreeTypeAhead,
     notice: String,
@@ -256,6 +264,8 @@ pub struct Inspector {
     session: Option<Selection>,
     tabs: tabs::Tabs,
     file_search: Option<files::Search>,
+    git_read: Option<Task<()>>,
+    diff_focus: gpui::FocusHandle,
     screen: Screen,
     back: Vec<Screen>,
     editor: Option<CommentEditor>,
@@ -322,7 +332,7 @@ impl Inspector {
                 && !view.side_selected()
                 && matches!(
                     view.screen.location,
-                    Location::File { .. } | Location::Root(Tab::New)
+                    Location::File { .. } | Location::Root(Tab::New | Tab::Files)
                 )
             {
                 view.refresh_visible(window, cx);
@@ -348,6 +358,8 @@ impl Inspector {
             session: None,
             tabs: Default::default(),
             file_search: None,
+            git_read: None,
+            diff_focus: cx.focus_handle().tab_stop(true),
             screen: Screen::new(Location::Root(Tab::New)),
             back: Vec::new(),
             editor: None,
@@ -583,6 +595,7 @@ impl Inspector {
         if !self.visible || self.side_selected() {
             return;
         }
+        self.git_read = None;
         if matches!(self.screen.location, Location::Root(Tab::New)) {
             self.read_overview(window, cx);
             return;
@@ -745,6 +758,12 @@ impl Inspector {
                     view.reload(window, cx);
                     return;
                 }
+                if matches!(view.screen.location, Location::Root(Tab::Files))
+                    && view.git_read.is_none()
+                    && view.screen.page.binding.is_some()
+                {
+                    view.read_git_marks(cx);
+                }
                 view.after_task_read(window, cx);
                 cx.notify();
             });
@@ -773,10 +792,20 @@ impl Inspector {
             Action::More(more) => {
                 self.folder(index, more.path.clone(), false, Some(more), window, cx)
             }
-            Action::Comment(selection) => {
+            Action::Comment(_) => {
                 if self.editor.is_some() || self.session.as_ref().is_none_or(|s| s.archived) {
                     return;
                 }
+                let selection = match self.screen.page.excerpt(index) {
+                    Ok(selection) => selection,
+                    Err(message) => {
+                        self.screen.page.notice = message.into();
+                        cx.notify();
+                        return;
+                    }
+                };
+                self.screen.page.notice.clear();
+                self.screen.page.diff_range = None;
                 let input = cx.new(|cx| {
                     TextareaState::new(window, cx)
                         .rows(3)
@@ -793,10 +822,20 @@ impl Inspector {
         }
     }
 
-    fn submit_comment(&mut self, cx: &mut Context<Self>) {
-        if self.session.as_ref().is_none_or(|s| s.archived) {
-            return;
+    // Keep the input and its frozen diff until the owning draft has been saved.
+    pub fn comment_result(&mut self, saved: bool, cx: &mut Context<Self>) {
+        if saved {
+            self.editor = None;
+        } else if let Some(editor) = &mut self.editor {
+            editor.error = Some("Could not save to this draft. Check the session and try again.");
         }
+        cx.notify();
+    }
+
+    fn submit_comment(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.session.as_ref().filter(|s| !s.archived) else {
+            return;
+        };
         let Some(editor) = &mut self.editor else {
             return;
         };
@@ -805,8 +844,11 @@ impl Inspector {
             editor.error = Some("Enter a comment of up to 16,000 characters.");
         } else {
             let snapshot = editor.selection.comment(body.trim().into());
-            self.editor = None;
-            cx.emit(InspectorEvent::Comment(snapshot));
+            cx.emit(InspectorEvent::Comment {
+                session_id: session.id.clone(),
+                workspace: session.workspace.clone(),
+                comment: snapshot,
+            });
         }
         cx.notify();
     }
