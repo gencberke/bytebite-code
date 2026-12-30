@@ -49,14 +49,9 @@ impl Results {
         if query != current.trim().replace('\\', "/") {
             return false;
         }
-        if let Some(paths) = paths {
-            self.paths = paths;
-        } else {
-            *self = Self {
-                failed: true,
-                ..Default::default()
-            };
-        }
+        // A read failure does not revoke the user's choice of a path.
+        self.failed = paths.is_none();
+        self.paths = paths.unwrap_or_default();
         true
     }
 }
@@ -133,7 +128,10 @@ impl Inspector {
         };
         let query = self.screen.file_query.trim().replace('\\', "/");
         if !refresh || query.is_empty() {
-            search.results = Results::default();
+            // A failed workspace scan stays failed until Retry, refresh or
+            // clearing the filter. Typing must not rescan on each keystroke.
+            search.results.paths.clear();
+            search.results.selected = None;
             search.scroll = ScrollHandle::new();
         }
         cx.notify();
@@ -247,13 +245,15 @@ impl Inspector {
             key @ ("up" | "down") if search.task.is_none() && !search.results.paths.is_empty() => {
                 let results = &mut search.results;
                 let selected = results.selected_index();
-                let next = if key == "up" {
-                    selected.and_then(|i| i.checked_sub(1))
-                } else {
-                    Some(selected.map_or(0, |i| (i + 1).min(results.paths.len() - 1)))
-                };
-                results.selected = next.map(|i| results.paths[i].clone());
-                search.scroll.scroll_to_item(next.unwrap_or(0));
+                if key == "down" || selected.is_some() {
+                    let next = if key == "up" {
+                        selected.and_then(|i| i.checked_sub(1))
+                    } else {
+                        Some(selected.map_or(0, |i| (i + 1).min(results.paths.len() - 1)))
+                    };
+                    results.selected = next.map(|i| results.paths[i].clone());
+                    search.scroll.scroll_to_item(next.unwrap_or(0));
+                }
                 cx.notify();
             }
             _ => return,
@@ -435,5 +435,8 @@ mod tests {
         assert_eq!(results.enter_index(), None);
         assert!(results.finish("rs", "rs", None));
         assert!(results.failed && results.paths.is_empty());
+        // Retrying a failed refresh must not turn a removed selection into the first match.
+        assert!(results.finish("rs", "rs", Some(vec!["a.rs".into()])));
+        assert_eq!(results.enter_index(), None);
     }
 }

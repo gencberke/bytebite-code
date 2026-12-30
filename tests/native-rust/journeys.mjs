@@ -2093,6 +2093,8 @@ export const journeys = {
       // Explicit selection was removed. Enter must not follow the row number.
       { op: 'input', target: 'panel_search', text: '', submit: true },
       wait({ panel_kind: 'files', file_open: null, file_match: null }),
+      // No row exists above a removed selection. Up cannot choose a new path implicitly.
+      press('up'),
       { op: 'input', target: 'panel_search', text: '', submit: true },
       press('down'),
       wait({ file_match: 'romero.txt' }),

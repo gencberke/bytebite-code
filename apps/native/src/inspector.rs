@@ -838,10 +838,14 @@ impl Inspector {
             return;
         }
         self.tasks.leave();
+        // A turn can settle while an initial patch is still opening. Its
+        // queued refresh belongs to the workspace even if we leave the patch.
+        let refresh = self.tabs.refresh;
         self.invalidate(cx);
         if let Some(screen) = self.back.pop() {
             self.screen = screen;
-            if self.screen.page.title.is_empty()
+            if (refresh && matches!(self.screen.location, Location::Root(Tab::Changes)))
+                || self.screen.page.title.is_empty()
                 || matches!(
                     self.screen.location,
                     Location::Root(Tab::Session) | Location::Detail(session::Detail::Task(_))
