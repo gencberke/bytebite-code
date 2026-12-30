@@ -13,6 +13,7 @@
 mod fences;
 mod illustration;
 pub mod selection;
+mod syntax;
 mod table;
 mod visual;
 
@@ -68,7 +69,12 @@ pub fn assistant(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    markdown(id, text, completed, palette, None, None, window, cx)
+    let mode = if completed {
+        Mode::Plain
+    } else {
+        Mode::Streaming
+    };
+    markdown(id, text, mode, palette, None, None, window, cx)
 }
 
 /// Only a local, completed assistant message can attach a file handler.
@@ -87,64 +93,29 @@ pub fn reply(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let files = files.map(std::sync::Arc::new);
-    let mut offset = 0;
-    let mut children = Vec::new();
-    for fence in fences::visuals(text) {
-        let key = format!("{id}-visual-{}", fence.span.start);
-        let rendered = match fence.kind {
-            fences::Kind::Visual => visual::render(&key, &fence.source, palette, window, cx),
-            fences::Kind::Diagram | fences::Kind::Formula => {
-                illustration::render(&key, fence.kind, &fence.source, palette, window, cx)
-            }
-        };
-        if let Some(element) = rendered {
-            let prefix = &text[offset..fence.span.start];
-            if !prefix.trim().is_empty() {
-                children.push(markdown(
-                    &format!("{id}-prose-{offset}"),
-                    prefix,
-                    true,
-                    palette,
-                    files.clone(),
-                    selection.clone(),
-                    window,
-                    cx,
-                ));
-            }
-            children.push(element);
-            offset = fence.span.end;
-        }
-    }
-    if children.is_empty() {
-        return markdown(id, text, true, palette, files, selection, window, cx);
-    }
-    if !text[offset..].trim().is_empty() {
-        children.push(markdown(
-            &format!("{id}-prose-{offset}"),
-            &text[offset..],
-            true,
-            palette,
-            files,
-            selection,
-            window,
-            cx,
-        ));
-    }
-    div()
-        .flex()
-        .flex_col()
-        .w_full()
-        .min_w_0()
-        .gap(px(8.))
-        .children(children)
-        .into_any_element()
+    markdown(
+        id,
+        text,
+        Mode::Reply,
+        palette,
+        files.map(std::sync::Arc::new),
+        selection,
+        window,
+        cx,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Streaming,
+    Plain,
+    Reply,
 }
 
 fn markdown(
     id: &str,
     text: &str,
-    completed: bool,
+    mode: Mode,
     palette: crate::theme::Palette,
     files: Option<std::sync::Arc<FileLinks>>,
     selection: Option<selection::Handler>,
@@ -155,6 +126,7 @@ fn markdown(
     let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
     let style = message_style(palette, mono);
     let element_id = ElementId::Name(SharedString::from(format!("sphyrna.assistant/{id}")));
+    let completed = mode != Mode::Streaming;
     let motion = if completed || cx.reduce_motion() {
         TextViewMotion::default()
     } else {
@@ -175,6 +147,12 @@ fn markdown(
     .code_block_actions(move |block, window, cx| {
         code_block_actions(&code_id, block, palette, window, cx)
     });
+
+    if mode == Mode::Reply {
+        view = view
+            .shared_code_block_highlighter(syntax::highlighter(palette.dark))
+            .markdown_extensions(fences::extensions(id, shared_text.clone(), palette));
+    }
 
     if completed {
         let table_id = id.to_string();

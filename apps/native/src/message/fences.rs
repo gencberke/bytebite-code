@@ -1,7 +1,11 @@
-//! Only completed top-level assistant fences can be enhanced. Keep the exact
-//! Markdown on either side so an invalid fragment remains readable as code.
+//! Keep visual replies in the original Markdown tree so nested blocks retain
+//! their list numbering, quote styling and surrounding source positions.
+use super::{Mode, illustration, markdown, markdown_extensions, visual};
+use crate::theme::Palette;
+use gpui::SharedString;
+use gpui_base::text::{MarkdownExtensions, MarkdownNode, markdown_ast::Node};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
-use std::ops::Range;
+use std::{ops::Range, sync::OnceLock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Kind {
@@ -29,55 +33,113 @@ impl Kind {
     }
 }
 
-pub(super) struct Fence {
-    pub kind: Kind,
-    pub span: Range<usize>,
-    pub source: String,
+struct Fence {
+    kind: Kind,
+    span: Range<usize>,
+    source: String,
 }
 
-pub(super) fn visuals(text: &str) -> Vec<Fence> {
-    if !text.contains(['~', '`']) {
-        return Vec::new();
-    }
-    let mut depth = 0;
+pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> MarkdownExtensions {
+    let id = id.to_owned();
+    let eligible = OnceLock::new();
+    markdown_extensions()
+        .block_parser(move |node, context| {
+            let Node::Code(code) = node else {
+                return None;
+            };
+            let kind = Kind::identify(code.lang.as_deref()?)?;
+            if code.meta.is_some() {
+                return None;
+            }
+            let raw = context.node_source(node)?;
+            let indent = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+            let start = context.offset() + node.position()?.start.offset + indent;
+            // The AST also accepts unterminated fences. Require a real closing
+            // delimiter and share the per-reply budget across all containers.
+            let fence = eligible
+                .get_or_init(|| visuals(&text))
+                .iter()
+                .find(|f| f.span.start == start && f.kind == kind)?;
+            Some(
+                MarkdownNode::new("reply-visual", (start, kind))
+                    .text(fence.source.clone())
+                    .markdown(raw.to_owned()),
+            )
+        })
+        .block_renderer("reply-visual", move |node, window, cx| {
+            let &(start, kind) = node.data::<(usize, Kind)>().expect("reply visual");
+            let key = format!("{id}-visual-{start}");
+            let source = node.as_text();
+            match kind {
+                Kind::Visual => visual::render(&key, source, palette, window, cx),
+                Kind::Diagram | Kind::Formula => {
+                    illustration::render(&key, kind, source, palette, window, cx)
+                }
+            }
+            .unwrap_or_else(|| {
+                // Keep Copy available while the worker runs or if parsing fails.
+                // Re-fence the de-indented body so it can never become prose.
+                let language = node
+                    .as_markdown()
+                    .trim_start()
+                    .lines()
+                    .next()
+                    .unwrap_or_default();
+                let language = language.trim_start_matches(['~', '`', ' ']).trim();
+                let literal = literal_code(language, source);
+                markdown(&key, &literal, Mode::Plain, palette, None, None, window, cx)
+            })
+        })
+}
+
+fn literal_code(language: &str, source: &str) -> String {
+    let longest = source
+        .lines()
+        .map(|line| line.trim_start().bytes().take_while(|b| *b == b'~').count())
+        .max()
+        .unwrap_or_default();
+    let marker = "~".repeat((longest + 1).max(3));
+    format!("{marker}{language}\n{source}\n{marker}")
+}
+
+fn visuals(text: &str) -> Vec<Fence> {
     let mut fence: Option<Fence> = None;
+    let mut content_end = 0;
     let mut found = Vec::new();
     let options = Options::ENABLE_GFM | Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH;
     for (event, span) in Parser::new_ext(text, options).into_offset_iter() {
         match event {
-            Event::Start(tag) => {
-                if depth == 0
-                    && let Tag::CodeBlock(CodeBlockKind::Fenced(language)) = tag
-                    && let Some(kind) = Kind::identify(&language)
-                    && closed(&text[span.clone()])
-                {
-                    fence = Some(Fence {
-                        kind,
-                        span,
-                        source: String::new(),
-                    });
-                }
-                depth += 1;
+            Event::Start(Tag::CodeBlock(CodeBlockKind::Fenced(language))) => {
+                content_end = span.start;
+                fence = Kind::identify(&language).map(|kind| Fence {
+                    kind,
+                    span,
+                    source: String::new(),
+                });
             }
-            Event::End(tag) => {
-                depth -= 1;
-                if depth == 0
-                    && tag == TagEnd::CodeBlock
-                    && let Some(mut f) = fence.take()
-                {
-                    if f.source.ends_with('\n') {
-                        f.source.pop();
-                    }
-                    if f.source.encode_utf16().count() <= f.kind.limit() {
-                        found.push(f);
-                    }
-                    if found.len() == 16 {
-                        break;
-                    }
+            Event::End(TagEnd::CodeBlock) => {
+                let Some(mut f) = fence.take() else {
+                    continue;
+                };
+                // Container prefixes belong to Markdown, not to the code.
+                // An indented marker that is part of the body is not a closer.
+                let tail = &text[content_end..f.span.end];
+                if !tail.trim_end().ends_with(['~', '`']) {
+                    continue;
+                }
+                if f.source.ends_with('\n') {
+                    f.source.pop();
+                }
+                if f.source.encode_utf16().count() <= f.kind.limit() {
+                    found.push(f);
+                }
+                if found.len() == 16 {
+                    break;
                 }
             }
-            Event::Text(value) if fence.is_some() => {
+            Event::Text(value) => {
                 if let Some(current) = &mut fence {
+                    content_end = span.end;
                     if current.source.len() + value.len() > 3 * current.kind.limit() + 1 {
                         fence = None;
                     } else {
@@ -89,19 +151,6 @@ pub(super) fn visuals(text: &str) -> Vec<Fence> {
         }
     }
     found
-}
-
-fn closed(raw: &str) -> bool {
-    let Some((head, body)) = raw.trim_end().split_once('\n') else {
-        return false;
-    };
-    let head = head.trim_start();
-    let Some(mark) = head.chars().next() else {
-        return false;
-    };
-    let count = head.chars().take_while(|&c| c == mark).count();
-    let closing = body.rsplit('\n').next().unwrap_or_default().trim();
-    count >= 3 && closing.len() >= count && closing.chars().all(|c| c == mark)
 }
 
 #[cfg(test)]
@@ -124,7 +173,7 @@ mod tests {
     }
 
     #[test]
-    fn only_complete_top_level_visual_fences_are_enhanced() {
+    fn only_complete_visual_fences_are_enhanced() {
         let text = "Before\n\n~~~visual\n<p>Safe</p>\n~~~\n\nAfter";
         let all = visuals(text);
         assert_eq!(all.len(), 1);
@@ -134,10 +183,21 @@ mod tests {
         for source in [
             "~~~visual\nplain",
             "~~~html\nvisual\n~~~",
-            "> ~~~visual\n> body\n> ~~~",
+            "> ~~~visual\n> body\n>     ~~~",
             "~~~~markdown\n~~~visual\ntext\n~~~\n~~~~",
         ] {
             assert!(visuals(source).is_empty());
         }
+    }
+
+    #[test]
+    fn nested_fences_keep_only_their_body_and_share_the_reply_budget() {
+        let source = "> 1. ~~~mermaid\n>    graph LR\n>    A --> B\n>    ~~~\n\n- ~~~math\n  x\n  ~~~\n\n> ~~~visual\n> <p>Safe</p>\n> ~~~\n\n";
+        let rows = visuals(source);
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0].source, "graph LR\nA --> B");
+        assert_eq!(rows[1].source, "x");
+        assert_eq!(rows[2].source, "<p>Safe</p>");
+        assert_eq!(visuals(&source.repeat(6)).len(), 16);
     }
 }
