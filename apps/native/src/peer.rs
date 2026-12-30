@@ -57,6 +57,14 @@ pub struct ArchiveProbe(pub fn(&str, &App) -> Option<gpui::AnyElement>);
 #[cfg(feature = "driver")]
 impl gpui::Global for ArchiveProbe {}
 
+#[cfg(feature = "driver")]
+pub struct DriverComposer<'a> {
+    pub focus: FocusHandle,
+    pub session: &'a str,
+    pub text: &'a str,
+    pub files: &'a [crate::remote::attachments::Attachment],
+}
+
 pub struct PeerView {
     remote: Remote,
     files: Option<Entity<files::Files>>,
@@ -199,6 +207,25 @@ impl PeerView {
 
     pub fn upload_at_risk(&self, cx: &App) -> bool {
         self.upload_unconfirmed || self.upload_in_progress(cx)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_composer(&self, cx: &App) -> Option<DriverComposer<'_>> {
+        let c = self.composer.as_ref()?;
+        (self.can_act()
+            && !self.starting
+            && self.peer.manage()
+            && self.draft_key().as_ref() == Some(&c.key)
+            && c.picking.is_none()
+            && c.unsaved.is_none()
+            && c.draft.pending.is_none()
+            && c.input.read(cx).value().as_ref() == c.draft.text.as_str())
+        .then(|| DriverComposer {
+            focus: c.input.focus_handle(cx),
+            session: &c.key.session,
+            text: &c.draft.text,
+            files: &c.attachments,
+        })
     }
 
     #[cfg(feature = "driver")]

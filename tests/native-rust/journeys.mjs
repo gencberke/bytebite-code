@@ -992,10 +992,19 @@ export function windowCommandSteps(platform) {
   ]
 }
 
-const archivePrompt = (name) => (name === 'archive-host' ? 'Review the remote project.' : 'Review my local project.')
+const pairPrompts = {
+  'archive-host': 'Review the remote project.',
+  'archive-reader': 'Review my local project.',
+  'retain-host-a': 'Review the first project.',
+  'retain-host-b': 'Review the second project.',
+  'retain-reader': 'Review the local project.'
+}
+const pairSession = (name) =>
+  completedSession().map((step) => (step.op === 'text' ? { ...step, text: pairPrompts[name] } : step))
+
 function archiveOn(name) {
   return [
-    ...completedSession().map((step) => (step.op === 'text' ? { ...step, text: archivePrompt(name) } : step)),
+    ...pairSession(name),
     click(475, 18),
     wait({ menu: 'session' }),
     hitArchive('archive'),
@@ -1014,9 +1023,69 @@ const archiveGroup = (manage, rows = 1) => ({
   archived_rows: 1,
   peer_view: false
 })
+const peerDraft = (text, files) => ({
+  peer_view: true,
+  peer_edit_sha256: createHash('sha256').update(text).digest('hex'),
+  peer_edit_files: files
+})
 const pair = (phase) => ({ op: 'desktop_pair', phase })
 
+const hostVisit = (host) => ({
+  reply: 'Completed review.',
+  steps: [
+    ...pairSession('retain-host-' + host),
+    pair('host_' + host),
+    wait({ sessions: 1, turns: 1, status: 'completed', draft_files: 0 }),
+    { op: 'check_draft', text: '' },
+    capture
+  ]
+})
+const remoteNotes = { a: 'private draft for the first host', b: 'private draft for the second host' }
+const visitDraft = (host, edit) => [
+  sidebar('open_host_' + host),
+  ...(edit
+    ? [
+        wait(peerDraft('', 0)),
+        { op: 'focus_peer_composer' },
+        wait({ peer_edit_focused: true }),
+        { op: 'input', target: 'peer', text: remoteNotes[host], submit: false },
+        wait(peerDraft(remoteNotes[host], 0)),
+        { op: 'drop_peer_files', alternate: host === 'b' }
+      ]
+    : []),
+  wait(peerDraft(remoteNotes[host], 2)),
+  ...(edit ? [{ op: 'files', gesture: 'remove_sources' }] : []),
+  capture,
+  sidebar('this_computer'),
+  { ...wait({ peer_view: false, editor: true, session: false, draft_files: 0, both_hosts: true }), timeout_ms: 30000 },
+  { op: 'check_draft', new_session: true, text: unsent },
+  { op: 'check_quit_prompt', expected: true },
+  capture
+]
+
 export const journeys = {
+  'retain-host-a': hostVisit('a'),
+  'retain-host-b': hostVisit('b'),
+  'retain-reader': {
+    reply: 'Completed local review.',
+    steps: [
+      ...pairSession('retain-reader'),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, editor: true, sessions: 1 }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', new_session: true, text: unsent },
+      pair('bind_a'),
+      pair('bind_b'),
+      sidebar('activity'),
+      { ...wait({ activity: true, both_hosts: true, peer_view: false }), timeout_ms: 30000 },
+      { op: 'check_quit_prompt', expected: false },
+      ...visitDraft('a', true),
+      ...visitDraft('b', true),
+      ...visitDraft('a', false),
+      ...visitDraft('b', false),
+      pair('finish')
+    ]
+  },
   'archive-host': {
     reply: 'Completed skylark review.',
     steps: [
@@ -3391,6 +3460,38 @@ function checkSingleTurn(name, trace, events, params, threadId) {
   return { frames, providerTurn: first.turnId }
 }
 
+export function checkRetainedOwners(first, second, reader) {
+  const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
+  const [local, a, homeA, b, homeB, againA, backA, againB, backB] = frames(reader)
+  for (const [events, edit, resumed, note] of [
+    [first, a, againA, remoteNotes.a],
+    [second, b, againB, remoteNotes.b]
+  ]) {
+    const [before, after] = frames(events)
+    assert.ok(before.session_id && before.turn_id)
+    assert.equal(after.session_id, before.session_id)
+    assert.equal(after.turn_id, before.turn_id)
+    for (const visit of [edit, resumed]) {
+      assert.equal(visit.peer_edit_session, before.session_id)
+      assert.equal(visit.peer_edit_sha256, peerDraft(note, 2).peer_edit_sha256)
+      assert.deepEqual(
+        visit.peer_samples.map((f) => f.name),
+        ['Notes.txt', 'Chart.png']
+      )
+      assert.ok(visit.peer_samples.every((f) => /^[a-f0-9]{64}$/.test(f.sha256)))
+    }
+    assert.deepEqual(resumed.peer_samples, edit.peer_samples)
+  }
+  assert.equal(new Set([local.session_id, a.peer_edit_session, b.peer_edit_session]).size, 3)
+  for (const i of [0, 1]) assert.notEqual(a.peer_samples[i].sha256, b.peer_samples[i].sha256)
+  for (const back of [homeA, homeB, backA, backB]) {
+    assert.equal(back.peer_view, false)
+    assert.equal(back.peer_edit_session, null)
+    assert.equal(back.draft_files, 0)
+    assert.equal(back.draft_bytes, Buffer.byteLength(unsent))
+  }
+}
+
 export function checkComputerArchive(hostEvents, readerEvents) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
   const [original, archived, restored, rearchived, independent, undone] = frames(hostEvents)
@@ -3464,10 +3565,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
-  if (name === 'archive-host' || name === 'archive-reader') {
+  if (Object.hasOwn(pairPrompts, name)) {
     assert.deepEqual(
       starts.map((p) => p.input[0].text),
-      [archivePrompt(name)]
+      [pairPrompts[name]]
     )
     assert.equal(params('thread/start').length, 1)
     assert.equal(params('thread/resume').length + params('thread/inject_items').length + params('turn/steer').length, 0)

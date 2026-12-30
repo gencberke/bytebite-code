@@ -12,13 +12,18 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 
-const HOST: &str = "Archive host";
+pub(super) const HOST: &str = "Archive host";
+pub(super) const OTHER: &str = "Second host";
 const READER: &str = "Archive reader";
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Phase {
     Host,
+    HostA,
+    HostB,
+    BindA,
+    BindB,
     HostArchive,
     HostRestore,
     Offered,
@@ -68,7 +73,7 @@ async fn submit(remote: &Remote, action: Request) -> Result<Reply> {
     }
 }
 
-async fn enroll(remote: &Remote, register: bool) -> Result<()> {
+async fn enroll(remote: &Remote, register: bool, label: &str) -> Result<()> {
     let Account {
         port,
         username,
@@ -84,7 +89,7 @@ async fn enroll(remote: &Remote, register: bool) -> Result<()> {
     );
     let enable = Client::Enable {
         origin: format!("http://127.0.0.1:{port}"),
-        label: (if register { HOST } else { READER }).into(),
+        label: label.into(),
         username,
         password,
         register,
@@ -107,8 +112,10 @@ fn scopes(manage: bool) -> Vec<Scope> {
     }
 }
 
-async fn host(remote: &Remote) -> Result<()> {
-    enroll(remote, true).await?;
+async fn host(remote: &Remote, phase: Phase) -> Result<()> {
+    let second = matches!(phase, Phase::HostB);
+    let archive = matches!(phase, Phase::Host);
+    enroll(remote, !second, if second { OTHER } else { HOST }).await?;
     ensure!(matches!(
         submit(remote, Request::Incoming(Host::Allow)).await?,
         Reply::Ok
@@ -117,7 +124,9 @@ async fn host(remote: &Remote) -> Result<()> {
     ensure!(online.grants.is_empty() && online.pending.is_empty() && online.host_id.is_some());
     send("online").await?;
     let mut first: Option<Pair> = None;
-    for manage in [false, true] {
+    // The archive journey exercises scope replacement. Each additional
+    // retention host instead receives its own two-sided management grant.
+    for manage in [false, true].into_iter().filter(|m| archive || *m) {
         let reader: Pair = receive().await?;
         let status = wait_status(remote, |s| !s.pending.is_empty()).await?;
         let [pair] = status.pending.as_slice() else {
@@ -170,28 +179,44 @@ async fn host(remote: &Remote) -> Result<()> {
         send("granted").await?;
     }
     ensure!(
-        receive::<String>().await? == "restored",
+        receive::<String>().await? == if archive { "restored" } else { "finish" },
         "unexpected coordinator command"
     );
     Ok(())
 }
 
-async fn reader(remote: &Remote, manage: bool) -> Result<()> {
-    if !manage {
-        enroll(remote, false).await?;
+async fn reader(remote: &Remote, phase: Phase) -> Result<()> {
+    let dual = matches!(phase, Phase::BindA | Phase::BindB);
+    let manage = !matches!(phase, Phase::Read);
+    let target = if matches!(phase, Phase::BindB) {
+        OTHER
+    } else {
+        HOST
+    };
+    if matches!(phase, Phase::Read | Phase::BindA) {
+        enroll(remote, false, READER).await?;
     }
+    let count = if dual { 2 } else { 1 };
     let (host_id, client_id) = loop {
         let status = remote
             .status()
             .await
             .map_err(|_| anyhow::anyhow!("reader status failed"))?;
         let devices = status.devices();
-        ensure!(devices.len() <= 1, "unexpected computers");
-        if let [device] = devices.as_slice()
+        ensure!(devices.len() <= count, "unexpected computers");
+        if !dual
+            && let [device] = devices.as_slice()
             && device.accepting
         {
             ensure!(device.label == HOST && !device.signed_out);
-            if manage {
+        }
+        if devices.len() == count
+            && let Some(device) = devices.iter().find(|d| d.label == target && d.accepting)
+        {
+            ensure!(
+                !device.signed_out && devices.iter().filter(|d| d.label == target).count() == 1
+            );
+            if manage && !dual {
                 let Some(peer) = &device.peer else {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
@@ -232,7 +257,11 @@ async fn reader(remote: &Remote, manage: bool) -> Result<()> {
             .status()
             .await
             .map_err(|_| anyhow::anyhow!("reader status failed"))?;
-        if let [device] = status.devices().as_slice()
+        let devices = status.devices();
+        if devices.len() == count
+            && let Some(device) = devices
+                .iter()
+                .find(|d| d.host_id.as_ref() == Some(&host_id))
             && let (Some(binding), Some(peer)) = (&device.binding, &device.peer)
             && binding.request_id == request.request_id
             && remote.readable(peer)
@@ -255,7 +284,8 @@ async fn reader(remote: &Remote, manage: bool) -> Result<()> {
 pub(super) async fn run(phase: Phase, remote: Remote) -> Result<()> {
     send(phase).await?;
     match phase {
-        Phase::Host => return host(&remote).await,
+        Phase::Host => return host(&remote, phase).await,
+        Phase::HostA | Phase::HostB => host(&remote, phase).await?,
         Phase::Restored => return Ok(()),
         Phase::HostArchive | Phase::Offered => {
             let expected = if matches!(phase, Phase::HostArchive) {
@@ -273,8 +303,8 @@ pub(super) async fn run(phase: Phase, remote: Remote) -> Result<()> {
             receive::<String>().await? == "finish",
             "unexpected host event"
         ),
-        Phase::Read | Phase::Manage => {
-            return reader(&remote, matches!(phase, Phase::Manage)).await;
+        Phase::Read | Phase::Manage | Phase::BindA | Phase::BindB => {
+            return reader(&remote, phase).await;
         }
         Phase::Finish => {}
     }

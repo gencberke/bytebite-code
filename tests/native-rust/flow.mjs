@@ -129,11 +129,21 @@ if (values['check-build']) {
   process.exit(0)
 }
 
-if (name === 'archive-host' || name === 'archive-reader') {
-  assert.equal(name, 'archive-reader', 'use --case archive-reader to run both desktops')
+if (
+  name === 'archive-host' ||
+  name === 'archive-reader' ||
+  name.startsWith('retain-host-') ||
+  name === 'retain-reader'
+) {
+  assert.ok(name === 'archive-reader' || name === 'retain-reader', 'launch desktop pairing via the reader')
   assert.ok(!values.background && !values.occluded, 'desktop pairing needs visible windows')
   const { desktopPair } = await import('./desktop-pair.mjs')
-  await desktopPair({ driverFiles, binary, gateway: resolve(values.bin, binary('directory')) })
+  await desktopPair({
+    driverFiles,
+    binary,
+    gateway: resolve(values.bin, binary('directory')),
+    dual: name === 'retain-reader'
+  })
   process.exit(0)
 }
 

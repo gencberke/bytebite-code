@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createPrivateRoot, privateDirectory } from '../remote/private-exchange.mjs'
-import { journeys, checkDelivery, checkComputerArchive } from './journeys.mjs'
+import { journeys, checkDelivery, checkComputerArchive, checkRetainedOwners } from './journeys.mjs'
 import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
 
 async function prepare(root, name, driverFiles, binary) {
@@ -186,7 +186,7 @@ async function shutdown({ child, done }) {
   await done
 }
 
-export async function desktopPair({ driverFiles, binary, gateway }) {
+export async function desktopPair({ driverFiles, binary, gateway, dual = false }) {
   // Use the short scratch prefix from flow.mjs for the macOS launcher.
   const root = process.platform === 'darwin' ? await mkdtemp('/private/tmp/bb-') : createPrivateRoot()
   const children = []
@@ -215,8 +215,10 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
   let result
   try {
     await privateDirectory(root)
-    const primary = await prepare(root, 'archive-host', driverFiles, binary)
-    const secondary = await prepare(root, 'archive-reader', driverFiles, binary)
+    const primary = await prepare(root, dual ? 'retain-host-a' : 'archive-host', driverFiles, binary)
+    const other = dual ? await prepare(root, 'retain-host-b', driverFiles, binary) : null
+    const secondary = await prepare(root, dual ? 'retain-reader' : 'archive-reader', driverFiles, binary)
+    if (other) assert.deepEqual(other.files, primary.files, 'mismatched desktop binaries')
     assert.deepEqual(primary.files, secondary.files, 'mismatched desktop binaries')
     const port = await directory(root, gateway, launch)
     const account = {
@@ -226,15 +228,20 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
     }
     const sensitive = [account.username, account.password]
     const deadline = Date.now() + 240000
-    const host = desktop(primary, launch, deadline)
-    await host.expect('host')
-    host.send(account)
-    await host.expect('online', Date.now() + 30000)
+    async function startHost(profile, phase) {
+      const host = desktop(profile, launch, deadline)
+      await host.expect(phase)
+      host.send(account)
+      await host.expect('online', Date.now() + 30000)
+      return host
+    }
+    const host = await startHost(primary, dual ? 'host_a' : 'host')
+    const second = other && (await startHost(other, 'host_b'))
     const reader = desktop(secondary, launch, deadline)
-    for (const phase of ['read', 'manage']) {
+    async function connect(host, phase, enroll) {
       await reader.expect(phase)
       const until = Date.now() + 30000
-      if (phase === 'read') reader.send(account)
+      if (enroll) reader.send(account)
       // Each side compares the full other prompt against its own, including
       // the digits, identities, scope set and expiry. Never print either.
       const request = await reader.read(until, 'request')
@@ -245,21 +252,41 @@ export async function desktopPair({ driverFiles, binary, gateway }) {
       host.send(await reader.read(until, 'confirmation'))
       await host.expect('granted', until)
       await reader.expect('connected', until)
+      return request
     }
-    await reader.expect('restored')
-    host.send('restored')
-    await Promise.all([host.expect('host_archive'), reader.expect('offered')])
-    host.send('offered')
-    await host.expect('host_restore')
-    reader.send('host_restore')
+    if (second) {
+      const a = await connect(host, 'bind_a', true)
+      const b = await connect(second, 'bind_b', false)
+      assert.ok(
+        a.clientId === b.clientId && a.hostId !== b.hostId && a.requestId !== b.requestId,
+        'expected one reader and two independent hosts'
+      )
+    } else {
+      await connect(host, 'read', true)
+      await connect(host, 'manage', false)
+      await reader.expect('restored')
+      host.send('restored')
+      await Promise.all([host.expect('host_archive'), reader.expect('offered')])
+      host.send('offered')
+      await host.expect('host_restore')
+      reader.send('host_restore')
+    }
     await reader.expect('finish')
     const readerEvents = await reader.events(sensitive)
     host.send('finish')
     const hostEvents = await host.events(sensitive)
-    await checkComputerArchive(hostEvents, readerEvents)
+    let secondEvents
+    if (second) {
+      second.send('finish')
+      secondEvents = await second.events(sensitive)
+      checkRetainedOwners(hostEvents, secondEvents, readerEvents)
+    } else {
+      await checkComputerArchive(hostEvents, readerEvents)
+    }
     evidence = createPrivateRoot()
     await privateDirectory(evidence)
     await publish(primary, hostEvents, evidence)
+    if (other) await publish(other, secondEvents, evidence)
     await publish(secondary, readerEvents, evidence)
     signal.throwIfAborted()
     result = { result: 'passed', evidence, ...primary.files }

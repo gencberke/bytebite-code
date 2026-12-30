@@ -211,6 +211,11 @@ enum Step {
     Sidebar {
         control: SidebarControl,
     },
+    FocusPeerComposer,
+    DropPeerFiles {
+        #[serde(default)]
+        alternate: bool,
+    },
     CheckNoComposer,
     CheckNoPeerRestore,
     CheckMessageCollapsed,
@@ -263,6 +268,7 @@ enum Pointer {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum InputTarget {
+    Peer,
     Answer,
     Side,
     Queue,
@@ -409,7 +415,10 @@ impl Plan {
             ensure!(
                 matches!(
                     pairing.as_slice(),
-                    [Phase::Host, Phase::HostArchive, Phase::HostRestore]
+                    [Phase::HostA]
+                        | [Phase::HostB]
+                        | [Phase::BindA, Phase::BindB, Phase::Finish]
+                        | [Phase::Host, Phase::HostArchive, Phase::HostRestore]
                         | [
                             Phase::Read,
                             Phase::Manage,
@@ -849,7 +858,14 @@ impl Plan {
                         pause(cx).await;
                     }
                 }
-                Step::CheckNoComposer | Step::CheckNoPeerRestore | Step::CheckMessageCollapsed | Step::CheckDiffCollapsed => {
+                Step::FocusPeerComposer => cx.update(|w, cx| -> Result<()> {
+                    let focus = desktop.read_with(cx, |d, cx| {
+                        d.peer.as_ref()?.read(cx).driver_composer(cx).map(|c| c.focus)
+                    })?.context("remote composer unavailable")?;
+                    focus.focus(w, cx);
+                    Ok(())
+                })??,
+                Step::DropPeerFiles { .. } | Step::CheckNoComposer | Step::CheckNoPeerRestore | Step::CheckMessageCollapsed | Step::CheckDiffCollapsed => {
                     let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
                     let control = if matches!(step, Step::CheckNoPeerRestore) {
                         Control::Sidebar(SidebarControl::RestorePeer)
@@ -880,9 +896,21 @@ impl Plan {
                         })
                     })?;
                     frame(cx, deadline, true).await?;
-                    let painted =
-                        cx.update(|_, cx| cx.remove_global::<ControlTarget>().center.is_some())?;
-                    if matches!(step, Step::CheckNoPeerRestore) {
+                    let center = cx.update(|_, cx| cx.remove_global::<ControlTarget>().center)?;
+                    let painted = center.is_some();
+                    if let Step::DropPeerFiles { alternate } = step {
+                        let point = center.context("remote composer was not painted")?;
+                        let enter = if *alternate { files::Gesture::EnterAlternate } else { files::Gesture::Enter };
+                        for gesture in [enter, files::Gesture::Drop] {
+                            cx.update(|w, cx| -> Result<()> {
+                                ensure!(desktop.read_with(cx, |d, cx| {
+                                    d.peer.as_ref().is_some_and(|v| v.read(cx).driver_composer(cx).is_some())
+                                })?, "remote composer unavailable");
+                                files.perform_at(&gesture, &self.directory, point, w, cx)
+                            })??;
+                            frame(cx, deadline, true).await?;
+                        }
+                    } else if matches!(step, Step::CheckNoPeerRestore) {
                         ensure!(!painted,"read-only computer painted Restore");
                     } else if matches!(step, Step::CheckDiffCollapsed) {
                         ensure!(painted, "The collapsed diff card did not return");
@@ -1357,9 +1385,19 @@ impl Plan {
                         text.len() <= 1024 && !text.contains(char::is_control),
                         "unexpected field input"
                     );
+                    let peer_focus = if matches!(target, InputTarget::Peer) {
+                        desktop.read_with(cx, |d, cx| {
+                            d.peer.as_ref()?.read(cx).driver_composer(cx).map(|c| c.focus)
+                        })?
+                    } else {
+                        None
+                    };
                     let valid = |w: &Window, cx: &App| {
                         desktop
                             .read_with(cx, |d, cx| match target {
+                                InputTarget::Peer => !*submit
+                                    && d.peer.is_some()
+                                    && peer_focus.as_ref().is_some_and(|f| f.is_focused(w)),
                                 InputTarget::Answer => {
                                     d.driver_question(w, cx).is_some_and(|q| q.editing)
                                 }
@@ -1580,6 +1618,8 @@ impl Plan {
                     let limit = if matches!(
                         phase,
                         desktop_pair::Phase::Host
+                            | desktop_pair::Phase::HostA
+                            | desktop_pair::Phase::HostB
                             | desktop_pair::Phase::HostArchive
                             | desktop_pair::Phase::HostRestore
                     ) {
@@ -1764,6 +1804,24 @@ impl Plan {
                 })?,
             }
             let mut state = cx.update(|window, cx| snapshot(desktop, window, cx))??;
+            if capture.is_some() && state["peer_edit_files"] == 2 {
+                let samples = cx.update(|_, cx| {
+                    desktop.read_with(cx, |d, cx| {
+                        use sha2::{Digest, Sha256};
+                        let c = d.peer.as_ref()?.read(cx).driver_composer(cx)?;
+                        Some(
+                            c.files
+                                .iter()
+                                .map(|file| {
+                                    let digest = Sha256::digest(file.bytes.as_slice());
+                                    json!({"name":file.name, "sha256":format!("{digest:x}")})
+                                })
+                                .collect::<Vec<_>>(),
+                        )
+                    })
+                })??;
+                state["peer_samples"] = json!(samples);
+            }
             if let Some(events) = &followup {
                 while let Ok(event) = events.try_recv() {
                     delivery_events.push(event);
@@ -1906,7 +1964,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let session = turn.and_then(|t| d.model.session(&t.session_id));
     let undo = &d.sidebar_state.undo;
     let offer = d.driver_offer();
-    let active_peer = d.driver_activity_archive();
+    let active_peer = d.driver_activity_archive(None);
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -1916,6 +1974,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .sum();
     let viewport = w.viewport_size();
     let peer_group = d.driver_archive_group();
+    let peer_edit = d
+        .peer
+        .as_ref()
+        .and_then(|peer| peer.read(cx).driver_composer(cx));
     let peer_hit = d
         .peer
         .as_ref()
@@ -2040,11 +2102,20 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
             ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.details.session_id))))),
             ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
+            ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
+                .iter().all(|label| d.driver_activity_archive(Some(label)).is_some()))),
             ("peer_active".into(),json!(active_peer.is_some())),
             ("peer_view".into(), json!(d.peer.is_some())),
             ("selecting".into(), json!(d.navigation.selecting())),
             ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
+            ("peer_edit_session".into(), json!(peer_edit.as_ref().map(|c| c.session))),
+            ("peer_edit_files".into(), json!(peer_edit.as_ref().map(|c| c.files.len()))),
+            ("peer_edit_focused".into(), json!(peer_edit.as_ref().is_some_and(|c| c.focus.is_focused(w)))),
+            ("peer_edit_sha256".into(), json!(peer_edit.as_ref().map(|c| {
+                use sha2::{Digest, Sha256};
+                format!("{:x}", Sha256::digest(c.text.as_bytes()))
+            }))),
             ("peer_hit_session".into(), json!(peer_hit.map(|(session, _)| session))),
             ("peer_hit_sha256".into(), json!(peer_hit.map(|(_, text)| {
                 use sha2::{Digest, Sha256};
@@ -2401,6 +2472,8 @@ pub(super) enum SidebarControl {
     HoverOther,
     HoverActivity,
     QuickArchive,
+    OpenHostA,
+    OpenHostB,
     QuickPeerArchive,
     SessionMenu,
     Undo,
@@ -2611,7 +2684,17 @@ impl Control {
                 let (_, token, _) = d.driver_offer()?;
                 Some(format!("undo-archive-{token}"))
             }
-            QuickPeerArchive if d.popover.is_none() => Some(d.driver_activity_archive()?.0),
+            QuickPeerArchive if d.activity && d.popover.is_none() => {
+                Some(d.driver_activity_archive(None)?.0)
+            }
+            OpenHostA | OpenHostB if d.activity && d.popover.is_none() => {
+                let label = if control == OpenHostA {
+                    desktop_pair::HOST
+                } else {
+                    desktop_pair::OTHER
+                };
+                Some(d.driver_activity_archive(Some(label))?.0)
+            }
             CopyArchiveSession if matches!(d.popover, Some(super::Popover::ArchiveIds(..))) => {
                 Some("copy-archive-session".into())
             }

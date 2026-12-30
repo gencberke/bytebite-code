@@ -189,16 +189,33 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_activity_archive(&self) -> Option<(String, &str)> {
-        let [computer] = self.sidebar_state.computers.items.as_slice() else {
-            return None;
+    pub(in crate::desktop) fn driver_activity_archive(
+        &self,
+        owner: Option<&str>,
+    ) -> Option<(String, &str)> {
+        let computers = self.sidebar_state.computers.items.as_slice();
+        let computer = match (owner, computers) {
+            (None, [only]) => only,
+            (Some(label), [a, b]) if a.label != b.label => {
+                computers.iter().find(|c| c.label == label)?
+            }
+            _ => return None,
         };
         let [row] = computer.snapshot.sessions.as_slice() else {
             return None;
         };
         let epoch = &computer.snapshot.epoch;
         let peer = &computer.peer;
-        (self.listed_peer(peer, epoch, &row.id) && peer.manage())
-            .then(|| (button_id(peer, epoch, &row.id), row.id.as_str()))
+        (self.listed_peer(peer, epoch, &row.id) && peer.manage()).then(|| {
+            let id = if owner.is_some() {
+                format!(
+                    "remote-session-{}",
+                    json!([peer.activity_id(), epoch, row.id])
+                )
+            } else {
+                button_id(peer, epoch, &row.id)
+            };
+            (id, row.id.as_str())
+        })
     }
 }
