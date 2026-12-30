@@ -34,6 +34,7 @@ pub struct Editor {
     key: String,
     session: Option<String>,
     side: bool,
+    loaded: bool,
 }
 
 impl Editor {
@@ -43,8 +44,14 @@ impl Editor {
     pub fn session(&self) -> Option<&str> {
         self.session.as_deref()
     }
+    pub fn loaded(&self) -> bool {
+        self.loaded
+    }
     pub fn same_editor(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.owner, &other.owner) && self.key == other.key && self.side == other.side
+        Arc::ptr_eq(&self.owner, &other.owner)
+            && self.key == other.key
+            && self.side == other.side
+            && self.loaded == other.loaded
     }
 }
 
@@ -122,14 +129,34 @@ impl Composers {
             key,
             session: session.map(str::to_owned),
             side,
+            loaded: true,
         }
     }
 
     pub(crate) fn verify(&self, editor: &Editor) -> Result<(), String> {
+        if !editor.loaded {
+            return Err("Open the saved draft before editing this message.".into());
+        }
         if !Arc::ptr_eq(&self.owner, &editor.owner) {
             return Err("The editor is no longer available.".into());
         }
         Ok(())
+    }
+
+    /// A failed composer read must not hide control of a running Turn.
+    /// This handle grants no editing or delivery until the real row is read.
+    pub fn active_controls(&self, id: &str, model: &Model) -> Option<Opened> {
+        let row = model.session(id)?;
+        if row.archive.is_some() || !row.latest_turn_status.is_active() {
+            return None;
+        }
+        let mut editor = self.editor(Some(id), row.side_chat_parent_id.is_some());
+        editor.loaded = false;
+        Some(Opened {
+            editor,
+            draft: Draft::default(),
+            uncertain: false,
+        })
     }
 
     pub fn open_editor(&self, session: Option<&str>, model: &Model) -> Result<Opened, String> {

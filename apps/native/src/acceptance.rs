@@ -153,7 +153,10 @@ enum Step {
     HoldMessageCopy,
     ReleaseMessageCopy,
     HoldFirstReceipt,
-    WaitFirstReceipt,
+    WaitFirstReceipt {
+        #[serde(default)]
+        working: bool,
+    },
     ReleaseFirstReceipt,
     HoldOrdinary,
     FillOrdinary,
@@ -631,7 +634,7 @@ impl Plan {
                     })??;
                     ensure!(first_wait.is_some(), "could not arm first receipt");
                 }
-                Step::WaitFirstReceipt => {
+                Step::WaitFirstReceipt { working } => {
                     use tokio::sync::oneshot::error::TryRecvError;
                     let mut wait = first_wait.take().context("first receipt not armed")?;
                     let held = loop {
@@ -649,16 +652,24 @@ impl Plan {
                         .as_deref()
                         .context("no accepted Session")?;
                     ensure!(receipt.turn_id.is_some(), "no accepted Turn");
-                    // Ensure the original provider work finished even in the
-                    // lost-result case. Do not let shutdown interrupt that work.
+                    // The lost-result journeys still require completion before shutdown.
+                    // A live Stop journey must collect the receipt while work is ongoing.
+                    let expected = if *working {
+                        super::TurnStatus::Working
+                    } else {
+                        super::TurnStatus::Completed
+                    };
                     while !cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| {
-                            d.model.session(session).is_some_and(|row| {
-                                row.latest_turn_status == super::TurnStatus::Completed
-                            })
+                            d.model
+                                .session(session)
+                                .is_some_and(|row| row.latest_turn_status == expected)
                         })
                     })?? {
-                        ensure!(Instant::now() < deadline, "admitted Turn did not complete");
+                        ensure!(
+                            Instant::now() < deadline,
+                            "admitted Turn did not reach {expected:?}"
+                        );
                         pause(cx).await;
                     }
                     first_receipt = Some(held);

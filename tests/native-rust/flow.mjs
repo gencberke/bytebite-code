@@ -280,23 +280,37 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
-  if (name === 'draft-write-retry' && (await observed(eventsFile, '"name":"begin-lock"'))) {
-    // Hold only the disposable composer. The app can still read its last
-    // committed edit while the second writer prevents a new transaction.
+  // Gate the lock on actual peer work, not just a Working summary.
+  if (journey.stopBeforeReceipt && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"'))) {
+    await writeFile(join(control, 'provider-streaming'), '', { flag: 'wx' })
+  }
+  const blockRead = name === 'stop-before-receipt-locked'
+  if ((blockRead || name === 'draft-write-retry') && (await observed(eventsFile, '"name":"begin-lock"'))) {
+    // Only the disposable composer is locked. IMMEDIATE permits draft reads.
+    // EXCLUSIVE in rollback-journal mode must also block opening another editor.
     const { DatabaseSync } = await import('node:sqlite')
     const file = path('store/composer.sqlite3')
     assert.equal(await realpath(file), file)
     const db = new DatabaseSync(file, { timeout: 1000 })
     try {
-      db.exec('BEGIN IMMEDIATE')
+      if (blockRead) assert.equal(db.prepare('PRAGMA journal_mode').get().journal_mode, 'delete')
+      db.exec(blockRead ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE')
       const read = db.prepare('SELECT target, draft, attempts FROM composer ORDER BY scope, target')
       const before = read.all()
       assert.equal(before.length, 1)
-      assert.deepEqual(JSON.parse(before[0].attempts), [])
+      const attempts = JSON.parse(before[0].attempts)
+      if (blockRead) assert.ok(Array.isArray(attempts) && attempts.length === 1, 'expected one pending send')
+      else assert.deepEqual(attempts, [])
       await writeFile(join(control, 'locked'), '', { flag: 'wx' })
-      assert.ok(await observed(eventsFile, '"name":"refused"'), 'missing refusal while locked')
+      if (blockRead) {
+        // On driver failure let the normal exit diagnostics show the last observed state.
+        const stopped = await observed(eventsFile, '"name":"stopped"')
+        assert.ok(stopped || child.exitCode !== null || child.signalCode !== null, 'no Stop while locked')
+      } else {
+        assert.ok(await observed(eventsFile, '"name":"refused"'), 'missing refusal while locked')
+      }
       db.exec('ROLLBACK')
-      assert.deepEqual(read.all(), before, 'the refused edit changed the committed draft')
+      assert.deepEqual(read.all(), before, 'the locked composer changed')
     } finally {
       db.close()
     }

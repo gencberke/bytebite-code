@@ -40,6 +40,7 @@ impl Desktop {
 
     pub(super) fn composer_read_only(&self, key: TabId) -> bool {
         self.storage_unavailable()
+            || self.tabs.get(&key).is_none_or(|tab| !tab.editor.loaded())
             || self.continuation_block(key).is_some()
             || self.editing_saved_comment(key)
             || self.editing_queue(key)
@@ -505,6 +506,23 @@ impl Desktop {
         }
         if let Some(status) = blocked {
             outer = outer.child(caption(status, p).px(px(8.)));
+        }
+        if !tab.editor.loaded() {
+            outer = outer.child(
+                row()
+                    .gap(px(8.))
+                    .px(px(8.))
+                    .child(
+                        caption("Could not open the saved draft. Editing is paused.", p).flex_1(),
+                    )
+                    .child(button(
+                        format!("reopen-draft-{key}"),
+                        "Retry",
+                        p,
+                        cx,
+                        move |this, w, cx| this.reopen_draft(key, w, cx),
+                    )),
+            );
         }
         if let Some(fault) = &tab.fault {
             outer = outer.child(

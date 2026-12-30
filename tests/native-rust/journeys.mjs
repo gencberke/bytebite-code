@@ -129,6 +129,58 @@ function lateFirstReceipt(interrupted) {
   }
 }
 
+// Follow the published row while New still owns the pending first message.
+// Never infer its identity from the title or from the number of rows.
+function stopBeforeReceipt(locked) {
+  const suffix = unsent.slice(question.length)
+  return {
+    stopBeforeReceipt: true,
+    steps: [
+      ...completedSession().slice(0, 4),
+      { op: 'hold_first_receipt' },
+      press('enter'),
+      { op: 'wait_first_receipt', working: true },
+      wait({ session: false, sessions: 1, sending: true, editor: true, sidebar: true, activity: false }),
+      { op: 'text', text: suffix },
+      { op: 'check_draft', new_session: true, text: unsent, pending_first: true },
+      sidebar('activity'),
+      wait({ activity: true, saved_activity: true }),
+      { op: 'await_signal', name: 'provider-streaming' },
+      ...(locked
+        ? [
+            { op: 'mark', name: 'begin-lock' },
+            { op: 'await_signal', name: 'locked' }
+          ]
+        : []),
+      sidebar('open'),
+      wait({ session: true, sessions: 1, tabs: 2, status: 'working', stop_pending: false, read_only: locked }),
+      capture,
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', stop_pending: false }),
+      capture,
+      ...(locked
+        ? [
+            { op: 'mark', name: 'stopped' },
+            { op: 'await_signal', name: 'writable' }
+          ]
+        : []),
+      { op: 'release_first_receipt' },
+      wait({
+        session: true,
+        tabs: 1,
+        sessions: 1,
+        status: 'interrupted',
+        history: true,
+        turns: 1,
+        sending: false,
+        read_only: false
+      }),
+      { op: 'check_draft', text: suffix.trimStart() },
+      capture
+    ]
+  }
+}
+
 function disconnectedStop(alreadyPressed) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -1310,6 +1362,8 @@ export const journeys = {
       capture
     ]
   },
+  'stop-before-receipt': stopBeforeReceipt(false),
+  'stop-before-receipt-locked': stopBeforeReceipt(true),
   'late-first-receipt': lateFirstReceipt(false),
   'lost-first-receipt': lateFirstReceipt(true),
   'draft-write-retry': {
@@ -2481,6 +2535,8 @@ export const journeys = {
 // The UI and the provider have separate identifiers. Hold each pair stable
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
+  ['stop-before-receipt', 3],
+  ['stop-before-receipt-locked', 3],
   ['session-menu-keys', 4],
   ['activity-archive', 3],
   ['archive-tray', 4],
@@ -2507,7 +2563,7 @@ function checkSingleTurn(name, trace, events, params, threadId) {
     assert.equal(frame.turn_id, turn, 'capture changed turn')
   }
 
-  const stopped = name === 'large-output'
+  const stopped = name === 'large-output' || journeys[name]?.stopBeforeReceipt
   const status = stopped ? 'interrupted' : 'completed'
   assert.equal(frames.at(-1).status, status)
   assert.equal(params('turn/steer').length, 0, 'unexpected steering')
@@ -2688,7 +2744,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
-    if (name === 'late-first-receipt' || name === 'lost-first-receipt') {
+    if (journeys[name]?.stopBeforeReceipt || name === 'late-first-receipt' || name === 'lost-first-receipt') {
       assert.deepEqual(
         starts[0].input.filter((item) => item.type === 'text').map((item) => item.text),
         [question]
@@ -3075,6 +3131,22 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.deepEqual(
         frames.map((f) => f.status),
         [...Array(5).fill('working'), 'interrupted']
+      )
+      return starts.length
+    }
+    if (journeys[name]?.stopBeforeReceipt) {
+      const held = events.find((e) => e.op === 'wait_first_receipt').state.held_first
+      assert.ok(held?.command_id && held.session_id && held.turn_id)
+      assert.equal(events.find((e) => e.op === 'check_draft').state.pending_first, held.command_id)
+      const [working, interrupted, settled] = single.frames
+      assert.deepEqual(working.held_first, held)
+      assert.deepEqual(interrupted.held_first, held)
+      assert.equal(settled.held_first, undefined)
+      assert.equal(working.session_id, held.session_id)
+      assert.equal(working.turn_id, held.turn_id)
+      assert.deepEqual(
+        single.frames.map((s) => s.status),
+        ['working', 'interrupted', 'interrupted']
       )
       return starts.length
     }

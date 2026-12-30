@@ -96,9 +96,15 @@ impl Desktop {
         } = match self.composers.open_editor(session.as_deref(), &self.model) {
             Ok(state) => state,
             Err(error) => {
-                self.notice = Some(format!("Could not open the saved draft. {error}"));
-                cx.notify();
-                return None;
+                let Some(controls) = session
+                    .as_deref()
+                    .and_then(|id| self.composers.active_controls(id, &self.model))
+                else {
+                    self.notice = Some(format!("Could not open the saved draft. {error}"));
+                    cx.notify();
+                    return None;
+                };
+                controls
             }
         };
         let key = self.next_tab;
@@ -118,7 +124,11 @@ impl Desktop {
             &input,
             window,
             move |this, input, event: &InputEvent, window, cx| {
-                if this.tabs.get(&key).is_none_or(|tab| tab.archive.is_some()) {
+                if this
+                    .tabs
+                    .get(&key)
+                    .is_none_or(|tab| tab.archive.is_some() || !tab.editor.loaded())
+                {
                     return;
                 }
                 if matches!(event, InputEvent::Blur | InputEvent::Change)
@@ -250,6 +260,35 @@ impl Desktop {
         );
         self.restore_file_names(key, cx);
         Some(key)
+    }
+
+    pub(super) fn reopen_draft(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        let Some(tab) = self
+            .tabs
+            .get_mut(&key)
+            .filter(|tab| !tab.editor.loaded() && tab.archive.is_none())
+        else {
+            return;
+        };
+        let state = match self
+            .composers
+            .open_editor(tab.session.as_deref(), &self.model)
+        {
+            Ok(state) => state,
+            Err(error) => {
+                self.notice = Some(format!("Could not open the saved draft. {error}"));
+                cx.notify();
+                return;
+            }
+        };
+        tab.editor = state.editor;
+        tab.draft = state.draft;
+        tab.set_uncertain(state.uncertain, &self.composers);
+        tab.input.update(cx, |input, cx| {
+            input.set_value(editor_text(&tab.draft.text), window, cx)
+        });
+        self.restore_file_names(key, cx);
+        cx.notify();
     }
 
     pub(super) fn focus_editor(&self, window: &mut Window, cx: &mut Cx) {

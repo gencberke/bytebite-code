@@ -96,6 +96,12 @@ impl Desktop {
         if tab.archive.is_some() {
             return true;
         }
+        // A controls-only tab has no edit to flush. In particular a late
+        // first receipt must merge against the stored destination, not this
+        // placeholder. The client also rejects writes through this handle.
+        if !tab.editor.loaded() {
+            return !tab.saving.pending() && tab.draft == Draft::default();
+        }
         if let Err(error) = self.composers.edit(&tab.editor, &tab.draft) {
             tab.saving = DraftSave::Failed;
             self.notice = Some(format!("{SAVE_FAILURE}{error}"));
