@@ -8,7 +8,7 @@ pub(super) struct Composer {
     pub(super) input: Entity<TextareaState>,
     pub(super) drop_area: std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>,
     pub(super) attachments: Vec<attachments::Attachment>,
-    pub(super) picking: Option<Task<()>>,
+    pub(super) picking: Option<(Uuid, Task<()>)>,
     _listener: Subscription,
     pub(super) draft: Draft,
     pub(super) unsaved: Option<&'static str>,
@@ -29,7 +29,7 @@ impl PeerView {
         })
     }
 
-    fn ensure_composer(
+    pub(super) fn ensure_composer(
         &mut self,
         key: &DraftKey,
         window: &mut Window,

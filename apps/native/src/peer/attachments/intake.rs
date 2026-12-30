@@ -111,7 +111,8 @@ impl PeerView {
         let bytes = bytes + self.parked_files.1;
         let remaining = TOTAL - c.attachments.iter().map(|a| a.bytes.len()).sum::<usize>();
         self.notice = None;
-        c.picking = Some(cx.spawn(async move |this, cx| {
+        let pick = Uuid::new_v4();
+        let task = cx.spawn(async move |this, cx| {
             let result = match select.await {
                 Ok(batch) => tokio::task::spawn_blocking(move || {
                     let files = load(batch, count, remaining)?;
@@ -128,7 +129,7 @@ impl PeerView {
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |this, cx| {
-                let Some(c) = this.composer.as_mut().filter(|c| c.key == key) else {
+                let Some(c) = this.composer.as_mut().filter(|c| c.picking.as_ref().is_some_and(|(id, _)| *id == pick)) else {
                     return;
                 };
                 c.picking = None;
@@ -148,8 +149,48 @@ impl PeerView {
                     Err(e) => this.notice = Some(e.into()),
                 }
             });
-        }));
+        });
+        c.picking = Some((pick, task));
         cx.notify();
+    }
+
+    fn removal_button(c: &actions::Composer, index: Option<usize>, cx: &Context<Self>) -> Button {
+        // GPUI carries a press across redraws by element ID. A fresh editor
+        // or batch must not inherit the press, even at the same row index.
+        let editor = c.input.entity_id();
+        let batch = c.draft.attachment_set.clone();
+        let (action, label) = match index {
+            Some(i) => (format!("remove-attachment-{i}"), "Remove"),
+            None => ("clear-missing".into(), "Remove missing attachments"),
+        };
+        Button::new(format!(
+            "{action}-{editor}-{}",
+            batch.as_deref().unwrap_or_default()
+        ))
+        .small()
+        .label(label)
+        .on_click(cx.listener(move |this, _, _, cx| {
+            let Some(c) = this.composer.as_mut() else {
+                return;
+            };
+            if this.sending
+                || c.input.entity_id() != editor
+                || batch.is_none()
+                || c.draft.attachment_set != batch
+                || c.draft.pending.is_some()
+                || c.picking.is_some()
+            {
+                return;
+            }
+            match index {
+                Some(i) if i < c.attachments.len() => {
+                    c.attachments.remove(i);
+                }
+                None if c.attachments.is_empty() => {}
+                _ => return,
+            }
+            this.store_attachments(cx);
+        }))
     }
 
     pub(in crate::peer) fn attachment_panel(&self, mut panel: Div, cx: &Context<Self>) -> Div {
@@ -221,13 +262,16 @@ impl PeerView {
         if locked {
             return panel;
         }
-        if c.picking.is_some() {
+        if let Some((id, _)) = &c.picking {
+            let pick = *id;
             return panel.child(
-                Button::new("cancel-file-pick")
+                Button::new(format!("cancel-file-pick-{pick}"))
                     .small()
                     .label("Cancel adding files")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        if let Some(c) = &mut this.composer {
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(c) = &mut this.composer
+                            && c.picking.as_ref().is_some_and(|(id, _)| *id == pick)
+                        {
                             c.picking = None;
                             cx.notify();
                         }
@@ -235,10 +279,10 @@ impl PeerView {
             );
         }
         if c.draft.attachment_set.is_some() && c.attachments.is_empty() {
-            panel=panel.child(self.note("Files are no longer attached. Select them again or remove them before sending."))
-                .child(Button::new("clear-missing").small().label("Remove missing attachments").on_click(cx.listener(|this,_,_,cx|{
-                    if this.composer.as_ref().is_some_and(|c|c.attachments.is_empty() && c.draft.pending.is_none()){this.store_attachments(cx);}
-                })));
+            panel = panel.child(self.note(
+                "Files are no longer attached. Select them again or remove them before sending.",
+            ))
+                .child(Self::removal_button(c, None, cx));
         }
         if !c.attachments.is_empty() {
             let mut list = div()
@@ -246,7 +290,6 @@ impl PeerView {
                 .max_h(px(124.))
                 .overflow_y_scroll();
             for (index, file) in c.attachments.iter().enumerate() {
-                let token = c.draft.attachment_set.clone();
                 list = list.child(
                     div()
                         .flex()
@@ -254,22 +297,7 @@ impl PeerView {
                         .items_center()
                         .child(div().flex_1().min_w_0().truncate().child(file.name.clone()))
                         .child(self.note(format!("{} bytes", file.bytes.len())))
-                        .child(
-                            Button::new(format!("remove-attachment-{index}"))
-                                .small()
-                                .label("Remove")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    if let Some(c) = this.composer.as_mut().filter(|c| {
-                                        c.draft.attachment_set == token
-                                            && c.draft.pending.is_none()
-                                            && c.picking.is_none()
-                                            && index < c.attachments.len()
-                                    }) {
-                                        c.attachments.remove(index);
-                                        this.store_attachments(cx);
-                                    }
-                                })),
-                        ),
+                        .child(Self::removal_button(c, Some(index), cx)),
                 );
             }
             if !key.starting {
@@ -292,7 +320,7 @@ impl PeerView {
                     .gap_2()
                     .items_center()
                     .child(
-                        Button::new("attach-private")
+                        Button::new(("attach-private", c.input.entity_id()))
                             .small()
                             .label("Attach files")
                             .disabled(!enabled)
@@ -333,7 +361,84 @@ impl PeerView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[::core::prelude::v1::test]
+    use ::core::prelude::v1::test;
+    #[cfg(feature = "driver")]
+    #[gpui::test]
+    fn a_press_cannot_remove_the_file_that_replaced_its_target(cx: &mut TestAppContext) {
+        struct Row(Entity<PeerView>);
+        impl Render for Row {
+            fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+                self.0.update(cx, |view, cx| {
+                    let c = view.composer.as_ref().unwrap();
+                    div().child(PeerView::removal_button(c, Some(0), cx))
+                })
+            }
+        }
+        cx.update(gpui_component::init);
+        Remote::with_local_account(|remote| {
+            let mut status =
+                retention::tests::status("account", "host", "grant", &["read", "operate"]);
+            status.client.origin = Some("server".into());
+            remote.test_reader_directory(&status.client);
+            let peer = status.devices().pop().unwrap().peer.unwrap();
+            let key = DraftKey {
+                peer: peer.clone(),
+                epoch: "store".into(),
+                session: "s".into(),
+                starting: false,
+            };
+            let (row, cx) = cx.add_window_view(|window, cx| {
+                Row(cx.new(|cx| {
+                    let mut view = PeerView::new(
+                        remote.clone(),
+                        peer,
+                        "Remote".into(),
+                        Palette::new(false, false),
+                        Retained::default(),
+                        cx,
+                    );
+                    view.lease = None;
+                    view.ensure_composer(&key, window, cx).unwrap();
+                    view
+                }))
+            });
+            let replace = |name: &str, cx: &mut VisualTestContext| {
+                cx.update(|_, cx| {
+                    row.update(cx, |row, cx| {
+                        row.0.update(cx, |view, cx| {
+                            view.composer.as_mut().unwrap().attachments = vec![Attachment {
+                                name: name.into(),
+                                bytes: Arc::new(vec![1]),
+                            }];
+                            view.store_attachments(cx);
+                        });
+                        cx.notify();
+                    })
+                });
+                cx.run_until_parked();
+                remote.composer_draft(&key).unwrap().attachment_set.unwrap()
+            };
+            replace("first.txt", cx);
+            let at = point(px(10.), px(10.));
+            cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            let second = replace("second.txt", cx);
+            cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            assert_eq!(
+                remote.composer_draft(&key).unwrap().attachment_set,
+                Some(second)
+            );
+            cx.simulate_click(at, Modifiers::default());
+            assert!(
+                remote
+                    .composer_draft(&key)
+                    .unwrap()
+                    .attachment_set
+                    .is_none()
+            );
+        });
+    }
+
+    #[test]
     fn local_intake_captures_only_selected_bytes_and_enforces_remaining_budget() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file.txt");
