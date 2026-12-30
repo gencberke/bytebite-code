@@ -3,6 +3,7 @@
 pub(super) mod navigation;
 pub(super) mod office;
 mod pdf;
+mod selection;
 mod stream;
 pub(super) mod view;
 pub(super) use stream::Frame;

@@ -1,6 +1,9 @@
 //! A live PDF has one process. The engine supplies the bytes in revision-checked
-//! chunks. Only fixed-size page requests and bounded pixels cross the pipes.
-use super::{CHANGED, Engine, INVALID, LIMIT, MIB, Source, pdf};
+//! chunks. A bounded text layer follows each successful pixel response.
+use super::{
+    CHANGED, Engine, INVALID, LIMIT, MIB, Source, pdf,
+    selection::{self, Glyph},
+};
 use crate::render_process::{Process, Renderer, bounded};
 use std::{
     io::{self, Read, Write},
@@ -45,6 +48,9 @@ pub(super) fn serve() -> Option<()> {
             output.write_all(&page.width.to_le_bytes()).ok()?;
             output.write_all(&page.height.to_le_bytes()).ok()?;
             output.write_all(&page.bgra).ok()?;
+            let layer = selection::encode(&page.glyphs);
+            output.write_all(&(layer.len() as u32).to_le_bytes()).ok()?;
+            output.write_all(&layer).ok()?;
         } else {
             output.write_all(&[0; 8]).ok()?;
         }
@@ -169,10 +175,18 @@ impl Stream {
                 }
                 let mut pixels = vec![0; pixel_bytes(width, height)?];
                 output.read_exact(&mut pixels).await.ok()?;
+                let size = output.read_u32_le().await.ok()? as usize;
+                if size > selection::MAX_PACKET {
+                    return None;
+                }
+                let mut bytes = vec![0; size];
+                output.read_exact(&mut bytes).await.ok()?;
+                let glyphs = selection::decode(&bytes, width, height)?;
                 let image = image::RgbaImage::from_raw(width, height, pixels)?;
                 Some(Some(Frame {
                     width,
                     height,
+                    glyphs: glyphs.into(),
                     image: std::sync::Arc::new(gpui::RenderImage::new(vec![image::Frame::new(
                         image,
                     )])),
@@ -192,6 +206,7 @@ pub(in crate::inspector) struct Frame {
     pub width: u32,
     pub height: u32,
     pub image: std::sync::Arc<gpui::RenderImage>,
+    pub(super) glyphs: std::sync::Arc<[Glyph]>,
 }
 
 fn pixel_bytes(width: u32, height: u32) -> Option<usize> {

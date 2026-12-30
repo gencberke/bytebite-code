@@ -1,5 +1,7 @@
 //! Single-page CPU rasterization in the preview worker. The worker's process
 //! limits also cover parser state, decompression and intermediate surfaces.
+mod text;
+use super::selection::Glyph;
 use hayro::{
     PixmapSettings, RenderCache, RenderSettings,
     hayro_interpret::InterpreterSettings,
@@ -20,6 +22,7 @@ pub(super) struct Page {
     pub width: u32,
     pub height: u32,
     pub bgra: Vec<u8>,
+    pub glyphs: Vec<Glyph>,
 }
 
 // Pdf::new tries an empty password and doesn't expose the trailer's encryption
@@ -139,6 +142,7 @@ impl Document {
             width,
             height,
             bgra,
+            glyphs: text::extract(&self.pdf, index, scale, width, height),
         })
     }
 }
@@ -151,11 +155,14 @@ mod tests {
     // Generate the cross-reference offsets from the actual bytes. Page one
     // has a red left half; page two uses a rotated, inset crop box.
     fn document(media: &str, trailer: &str) -> Vec<u8> {
-        let paint = "1 0 0 rg 0 0 10 12 re f";
+        with_content(media, trailer, "1 0 0 rg 0 0 10 12 re f")
+    }
+
+    fn with_content(media: &str, trailer: &str, paint: &str) -> Vec<u8> {
         let objects = [
             "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
             format!(
-                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [{media}] /Resources << >> >>"
+                "<< /Type /Pages /Kids [3 0 R 4 0 R] /Count 2 /MediaBox [{media}] /Resources << /Font << /F1 << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> >> >> >>"
             ),
             "<< /Type /Page /Parent 2 0 R /Contents 5 0 R >>".into(),
             "<< /Type /Page /Parent 2 0 R /CropBox [2 2 16 10] /Rotate 90 /Contents 5 0 R >>"
@@ -195,6 +202,33 @@ mod tests {
         assert_eq!((second.width, second.height), (16, 28));
         assert!(doc.draw(2).is_none());
         assert_eq!(doc.draw(0).unwrap().bgra, first.bgra);
+    }
+
+    #[test]
+    fn text_layer_tracks_the_actual_raster_including_rotated_crops() {
+        let bytes = with_content("0 0 60 25", "", "BT /F1 5 Tf 3 4 Td (Hi) Tj ET");
+        let doc = Document::open(bytes).unwrap();
+        for index in 0..2 {
+            let page = doc.draw(index).unwrap();
+            assert_eq!(
+                page.glyphs
+                    .iter()
+                    .map(|g| g.text.as_str())
+                    .collect::<String>(),
+                "Hi"
+            );
+            for g in &page.glyphs {
+                let [l, t, r, b] = g.bounds;
+                assert!(l >= 0. && t >= 0. && r <= page.width as f32 && b <= page.height as f32);
+                assert!(
+                    (t.floor() as u32..b.ceil() as u32).any(|y| {
+                        (l.floor() as u32..r.ceil() as u32)
+                            .any(|x| page.bgra[((y * page.width + x) * 4) as usize] < 200)
+                    }),
+                    "glyph did not overlap its pixels on page {index}"
+                );
+            }
+        }
     }
 
     #[test]

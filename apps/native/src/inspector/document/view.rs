@@ -1,6 +1,7 @@
 //! Virtual pages belong to the currently visible tab. Keep only nearby
 //! rasters. A parked tab keeps a revision-bound page and offset, not a worker.
-use super::{Engine, Frame, Position, navigation};
+mod text_layer;
+use super::{Engine, Frame, Position, navigation, selection::Selection};
 use crate::inspector::{Inspector, Screen};
 use gpui::{
     AnyElement, Context, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage, StyledImage,
@@ -30,6 +31,8 @@ pub(in crate::inspector) struct View {
     list: ListState,
     keep: Range<usize>,
     frames: HashMap<usize, Frame>,
+    text_focus: gpui::FocusHandle,
+    selection: Option<Selection>,
     loading: Option<(usize, Task<()>)>,
     failed: HashSet<usize>,
     zoom: u8,
@@ -125,6 +128,8 @@ impl Inspector {
                 owner,
                 list: state.clone(),
                 frames: HashMap::new(),
+                text_focus: cx.focus_handle(),
+                selection: None,
                 keep: navigation::nearby(&state),
                 loading: None,
                 failed: Default::default(),
@@ -142,6 +147,13 @@ impl Inspector {
 impl View {
     fn keep(&mut self, nearby: Range<usize>, cx: &mut Context<Self>) {
         self.keep = nearby;
+        if self
+            .selection
+            .as_ref()
+            .is_some_and(|s| !self.keep.contains(&s.start.page) || !self.keep.contains(&s.end.page))
+        {
+            self.selection = None;
+        }
         self.frames.retain(|index, picture| {
             let keep = self.keep.contains(index);
             if !keep {
@@ -236,11 +248,15 @@ impl View {
                     .w_full()
                     .overflow_x_scroll()
                     .child(
-                        img(pixels)
+                        div()
+                            .relative()
                             .w(px(w))
                             .h(px(h))
                             .flex_none()
-                            .object_fit(ObjectFit::Contain),
+                            .child(img(pixels).size_full().object_fit(ObjectFit::Contain))
+                            .when(!frame.glyphs.is_empty(), |body| {
+                                body.child(self.text_layer(index, frame, cx))
+                            }),
                     ),
             );
         } else if self.failed.contains(&index) {
@@ -326,12 +342,30 @@ impl Render for View {
             });
         });
         let weak = cx.weak_entity();
-        list(self.list.clone(), move |index, window, cx| {
+        let pages = list(self.list.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| this.row(index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         })
         .flex_1()
         .min_h_0()
-        .w_full()
+        .w_full();
+        div()
+            .id("pdf-reader")
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h_0()
+            .w_full()
+            .track_focus(&self.text_focus)
+            .on_key_down(cx.listener(Self::copy_selection))
+            .on_mouse_up(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| this.finish_selection()),
+            )
+            .on_mouse_up_out(
+                gpui::MouseButton::Left,
+                cx.listener(|this, _, _, _| this.finish_selection()),
+            )
+            .child(pages)
     }
 }
