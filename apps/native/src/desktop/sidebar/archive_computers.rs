@@ -134,7 +134,6 @@ impl Desktop {
             }
             return;
         }
-        let following = self.sidebar_state.computers.following;
         let grants = self.remote.grant_changes();
         let mut prior = std::mem::take(sections);
         let mut refresh = Vec::new();
@@ -191,7 +190,7 @@ impl Desktop {
                         refresh.push(peer.clone());
                     }
                 }
-                if following && sources.iter().any(|a| a.peer == peer) {
+                if sources.iter().any(|a| a.peer == peer) {
                     section.watch = None;
                 } else if section.watch.is_none()
                     && let Some(mut cursor) = section.cursor.clone()

@@ -2687,7 +2687,7 @@ impl Control {
             QuickPeerArchive if d.activity && d.popover.is_none() => {
                 Some(d.driver_activity_archive(None)?.0)
             }
-            OpenHostA | OpenHostB if d.activity && d.popover.is_none() => {
+            OpenHostA | OpenHostB if d.popover.is_none() => {
                 let label = if control == OpenHostA {
                     desktop_pair::HOST
                 } else {

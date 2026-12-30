@@ -35,7 +35,8 @@ impl Desktop {
     ) {
         let peer = &candidate.peer;
         let session = &candidate.session;
-        if self.closing()
+        if !self.activity
+            || self.closing()
             || self.popover.is_some()
             || !peer.manage()
             || !self.listed_peer(peer, &candidate.epoch, session)
@@ -206,7 +207,10 @@ impl Desktop {
         };
         let epoch = &computer.snapshot.epoch;
         let peer = &computer.peer;
-        (self.listed_peer(peer, epoch, &row.id) && peer.manage()).then(|| {
+        ((owner.is_some() || self.activity)
+            && self.listed_peer(peer, epoch, &row.id)
+            && peer.manage())
+        .then(|| {
             let id = if owner.is_some() {
                 format!(
                     "remote-session-{}",

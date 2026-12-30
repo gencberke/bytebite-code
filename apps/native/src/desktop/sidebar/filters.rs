@@ -128,7 +128,7 @@ impl State {
         model: &'a Model,
         active: bool,
         selected: Option<&str>,
-    ) -> Vec<activity::Group<activity::ActivityRow<'a>>> {
+    ) -> Vec<computers::Section<'a>> {
         self.hidden = 0;
         self.empty = false;
         if active {
@@ -158,9 +158,12 @@ impl State {
             self.refresh = refresh;
             self.hidden = hidden;
             self.empty = groups.is_empty() && !self.filters.is_empty();
-            return groups;
+            return vec![computers::Section {
+                owner: None,
+                groups,
+            }];
         }
-        activity::project_rows(&model.snapshot)
+        self.computers.project_sections(&model.snapshot)
     }
 }
 

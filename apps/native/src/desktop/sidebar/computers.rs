@@ -1,4 +1,4 @@
-//! Activity and the open archive share one lease. Only Activity follows live rows.
+//! Projects, Activity and the open archive share one lease and one live list per peer.
 //! Hiding the sidebar drops all tasks, including any pending transport reads.
 use super::*;
 use crate::peer::{
@@ -10,16 +10,47 @@ use bytebite_code_contracts::Snapshot;
 #[derive(Default)]
 pub(super) struct Computers {
     active: bool,
-    pub(super) following: bool,
+    pub(super) local_label: Option<String>,
+    pub(super) local_laptop: bool,
     returning: Vec<ReadTransfer>,
     access: HashMap<ReadGrant, bool>,
     lease: Option<Task<()>>,
-    watchers: HashMap<Peer, Task<()>>,
+    // Computer order comes from the menu inventory, never network completion.
+    watchers: HashMap<Peer, (usize, Task<()>)>,
     pub(super) items: Vec<ActivityComputer>,
     pub(super) incomplete: bool,
 }
 
+pub(super) struct Section<'a> {
+    pub(super) owner: Option<&'a ActivityComputer>,
+    pub(super) groups: Vec<activity::Group<activity::ActivityRow<'a>>>,
+}
+
 impl Computers {
+    fn order_items(&mut self) {
+        self.items
+            .sort_by_key(|c| self.watchers.get(&c.peer).map(|(position, _)| *position));
+    }
+
+    pub(super) fn project_sections<'a>(&'a self, local: &'a Snapshot) -> Vec<Section<'a>> {
+        let mut sections = Vec::with_capacity(self.items.len() + 1);
+        sections.push(Section {
+            owner: None,
+            groups: activity::project_rows(local),
+        });
+        for owner in &self.items {
+            let mut groups = activity::project_rows(&owner.snapshot);
+            groups.retain(|g| g.project_id.is_some() || !g.sessions.is_empty());
+            // Keep empty slots until rendering. Their indices identify later
+            // peers both in the list and during keyboard navigation.
+            sections.push(Section {
+                owner: Some(owner),
+                groups,
+            });
+        }
+        sections
+    }
+
     fn park(&mut self, mut transfer: ReadTransfer) {
         let now = chrono::Utc::now().timestamp_millis();
         self.returning
@@ -108,11 +139,9 @@ impl State {
 
 impl Desktop {
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
-        let following = visible && self.activity;
-        self.watch_activity_checkouts(following, cx);
+        self.watch_activity_checkouts(visible && self.activity, cx);
         let prefs = self.preferences.read(cx);
         let archive = visible && prefs.tray().is_some() && !prefs.signing_out();
-        let active = following || archive;
         let opening = archive && self.sidebar_state.peer_archives.is_none();
         if !archive {
             if self.sidebar_state.visiting_archive && prefs.tray().is_some() && !prefs.signing_out()
@@ -131,20 +160,14 @@ impl Desktop {
             self.sidebar_state.peer_archives = Some(Vec::new());
         }
         let computers = &mut self.sidebar_state.computers;
-        if !active {
+        if !visible {
             if computers.active && computers.reset(false) {
                 self.rebuild_sidebar();
             }
             return;
         }
-        let start = !computers.active || opening || following != computers.following;
-        let park = computers.following && !following;
+        let start = !computers.active || opening;
         computers.active = true;
-        computers.following = following;
-        if park {
-            computers.stop_following();
-            self.rebuild_sidebar();
-        }
         if start && !self.preferences.read(cx).signing_out() {
             self.start_activity_lease(cx);
         }
@@ -158,9 +181,7 @@ impl Desktop {
         self.sidebar_state.peer_archives = None;
         computers.returning.clear();
         // Keep the visit open without starting another read on the next paint.
-        let following = computers.following;
         let had_rows = computers.reset(computers.active);
-        computers.following = following;
         if had_rows {
             self.rebuild_sidebar();
         }
@@ -191,15 +212,16 @@ impl Desktop {
     fn reconcile_activity(&mut self, inventory: ActivityInventory, cx: &mut Cx) {
         let confirmed = inventory.confirmed();
         self.reconcile_archives(confirmed, inventory.archives, &inventory.sources, cx);
-        if !self.sidebar_state.computers.following {
-            return;
-        }
         let computers = &mut self.sidebar_state.computers;
         let now = chrono::Utc::now().timestamp_millis();
         computers.returning.retain_mut(|r| {
             r.retain_live(now) && inventory.sources.iter().any(|s| s.peer == r.peer)
         });
-        let mut changed = computers.incomplete != inventory.incomplete;
+        let mut changed = computers.incomplete != inventory.incomplete
+            || computers.local_label != inventory.local_label
+            || computers.local_laptop != inventory.local_laptop;
+        computers.local_label = inventory.local_label;
+        computers.local_laptop = inventory.local_laptop;
         computers.incomplete = inventory.incomplete;
         computers
             .watchers
@@ -216,8 +238,10 @@ impl Desktop {
             }
             true
         });
-        for source in inventory.sources {
-            if computers.watchers.contains_key(&source.peer) {
+        for (position, source) in inventory.sources.into_iter().enumerate() {
+            if let Some((old, _)) = computers.watchers.get_mut(&source.peer) {
+                changed |= *old != position;
+                *old = position;
                 continue;
             }
             let remote = self.remote.clone();
@@ -234,9 +258,10 @@ impl Desktop {
                     }
                 }
             });
-            computers.watchers.insert(peer, task);
+            computers.watchers.insert(peer, (position, task));
         }
         if changed {
+            computers.order_items();
             self.rebuild_sidebar();
             cx.notify();
         }
@@ -266,6 +291,7 @@ impl Desktop {
                 return true;
             }
             Some(true) => {
+                computers.order_items();
                 if let Some(reads) = computers.take_reads(&source.peer)
                     && let Some(owner) = computers.items.iter_mut().find(|s| s.peer == source.peer)
                 {
@@ -322,6 +348,8 @@ impl Desktop {
         if !directory.has_bindings() {
             // Confirmed removal has no reason to run another status read.
             computers.lease = None;
+            computers.local_label = None;
+            computers.local_laptop = false;
         }
         if computers.watchers.len() != old || (!directory.has_bindings() && computers.incomplete) {
             computers.incomplete = directory.has_bindings();
@@ -337,7 +365,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn listed_peer(&self, peer: &Peer, epoch: &str, session: &str) -> bool {
         let computers = &self.sidebar_state.computers;
-        if !self.activity || !computers.active || self.peer.is_some() {
+        if !computers.active || self.peer.is_some() {
             return false;
         }
         let Some((i, item)) = computers
@@ -354,10 +382,12 @@ impl Desktop {
         let shown = self.sidebar_rows.iter().any(|r| {
             matches!(r, Row::Session {source, session: id, ..} if *source == i + 1 && id == session)
         });
-        shown
-            || self
-                .adjacent_target(0, false)
+        let adjacent = |direction| {
+            self.adjacent_target(direction, false)
                 .is_some_and(|(source, id)| source == i + 1 && id == session)
+        };
+        // Projects keyboard navigation also crosses folded and paged shelves.
+        shown || adjacent(0) || (!self.activity && (adjacent(-1) || adjacent(1)))
     }
 
     pub(super) fn open_listed_peer(
@@ -369,8 +399,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if !self.listed_peer(peer, epoch, session) {
-            self.notice =
-                Some("This remote session is no longer available. Refresh Activity.".into());
+            self.notice = Some("This remote session is no longer available.".into());
             cx.notify();
             return;
         }
@@ -421,16 +450,14 @@ mod tests {
             }
     }
 
-    #[test]
-    fn hiding_and_visiting_a_peer_preserves_both_computers_read_deadlines() {
+    fn owner(host: &str, at: i64) -> super::ActivityComputer {
         use super::ActivityComputer;
-        use crate::activity::state::{ReadTimes, SessionState};
+        use crate::activity::state::ReadTimes;
         use serde_json::{from_value, json};
 
-        let owner = |host: &str, at: i64| {
-            let status = linked(host);
-            let peer = status.devices().into_iter().find_map(|d| d.peer).unwrap();
-            let snapshot: super::Snapshot = from_value(json!({
+        let status = linked(host);
+        let peer = status.devices().into_iter().find_map(|d| d.peer).unwrap();
+        let snapshot: super::Snapshot = from_value(json!({
                 "epoch":"store","sequence":10,"providerUpdates":{"checksEnabled":false,"entries":[]},
                 "projects":[],"sessions":[{
                     "id":"same", "title":"Session","workspace":"test","provider":"test","providerInstance":"test",
@@ -438,18 +465,95 @@ mod tests {
                     "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
                 }]
             })).unwrap();
-            let mut old = snapshot.clone();
-            old.sessions[0].unread = true;
-            let mut reads = ReadTimes::default();
-            reads.reconcile(&old, &snapshot, at);
-            ActivityComputer {
-                peer,
-                label: host.into(),
-                laptop: false,
-                snapshot,
-                reads,
-            }
+        let mut old = snapshot.clone();
+        old.sessions[0].unread = true;
+        let mut reads = ReadTimes::default();
+        reads.reconcile(&old, &snapshot, at);
+        ActivityComputer {
+            peer,
+            label: host.into(),
+            laptop: false,
+            snapshot,
+            reads,
+        }
+    }
+
+    #[test]
+    fn projects_keep_folded_shelves_and_identical_session_ids_on_their_own_computer() {
+        use super::super::{Row, list_rows};
+        let mut empty = owner("empty", 0);
+        empty.snapshot.sessions.clear();
+        let local = empty.snapshot.clone();
+        let folder = |host| {
+            let mut computer = owner(host, 0);
+            computer.snapshot.sessions[0].project_id = Some("shared".into());
+            computer
+                .snapshot
+                .projects
+                .push(bytebite_code_contracts::Project {
+                    id: "shared".into(),
+                    name: "Folder".into(),
+                    root: "Folder".into(),
+                    pinned: false,
+                    position: 0,
+                });
+            computer
         };
+        let visit = Computers {
+            items: vec![folder("A"), empty, folder("B")],
+            ..Default::default()
+        };
+        let list = |collapsed| {
+            list_rows(
+                visit.project_sections(&local),
+                false,
+                "compact",
+                None,
+                &collapsed,
+                &Default::default(),
+            )
+        };
+        let rows = list(Default::default());
+        let devices = rows
+            .iter()
+            .filter_map(|r| match r {
+                Row::Computer { source } => Some(*source),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(devices, [0, 1, 3]);
+        assert!(matches!(
+            &rows[1],
+            Row::Heading {
+                source: 0,
+                count: 0,
+                ..
+            }
+        ));
+        let first = rows
+            .iter()
+            .find_map(|r| match r {
+                Row::Heading { source: 1, key, .. } => Some(key.clone()),
+                _ => None,
+            })
+            .unwrap();
+        let folded = list([first].into());
+        let sessions = folded
+            .iter()
+            .filter_map(|r| match r {
+                Row::Session {
+                    source, session, ..
+                } => Some((*source, session.as_str())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(sessions, [(3, "same")]);
+    }
+
+    #[test]
+    fn hiding_and_visiting_a_peer_preserves_both_computers_read_deadlines() {
+        use crate::activity::state::SessionState;
+
         let now = chrono::Utc::now().timestamp_millis();
         let mut visit = Computers {
             active: true,

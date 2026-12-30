@@ -1079,10 +1079,12 @@ export const journeys = {
       { op: 'check_draft', new_session: true, text: unsent },
       pair('bind_a'),
       pair('bind_b'),
-      sidebar('activity'),
-      { ...wait({ activity: true, both_hosts: true, peer_view: false }), timeout_ms: 30000 },
+      { ...wait({ activity: false, both_hosts: true, peer_view: false }), timeout_ms: 15000 },
+      capture,
       { op: 'check_quit_prompt', expected: false },
       ...visitDraft('a', true),
+      sidebar('activity'),
+      wait({ activity: true, both_hosts: true, peer_view: false }),
       ...visitDraft('b', true),
       ...visitDraft('a', false),
       ...visitDraft('b', false),
@@ -3465,7 +3467,8 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 
 export function checkRetainedOwners(first, second, reader) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
-  const [local, a, homeA, b, homeB, againA, backA, againB, backB] = frames(reader)
+  const [local, projects, a, homeA, b, homeB, againA, backA, againB, backB] = frames(reader)
+  assert.ok(projects.both_hosts && !projects.activity && !homeA.activity && homeB.activity)
   for (const [events, edit, resumed, note] of [
     [first, a, againA, remoteNotes.a],
     [second, b, againB, remoteNotes.b]

@@ -120,7 +120,12 @@ const PAGE: usize = 25;
 
 #[derive(PartialEq, Eq)]
 pub(super) enum Row {
+    Computer {
+        source: usize,
+    },
     Heading {
+        source: usize,
+        show_count: bool,
         key: String,
         title: String,
         count: usize,
@@ -192,6 +197,81 @@ fn shelf<T>(
     }
 }
 
+fn list_rows(
+    sections: Vec<computers::Section<'_>>,
+    activity: bool,
+    layout: &'static str,
+    selected: Option<(usize, &str)>,
+    collapsed: &HashSet<String>,
+    show_counts: &HashMap<String, usize>,
+) -> Vec<Row> {
+    let headings = sections.len() > 1;
+    let mut rows = Vec::new();
+    for (source, section) in sections.into_iter().enumerate() {
+        let owner = section.owner;
+        if owner.is_some() && section.groups.is_empty() {
+            continue;
+        }
+        if headings {
+            rows.push(Row::Computer { source });
+        }
+        for group in section.groups {
+            let limited = !activity && group.id != "pinned";
+            let key = if let Some(owner) = owner {
+                // Peer shelves live only in this window. Never share the local
+                // persisted Projects namespace, even with identical IDs.
+                format!(
+                    "peer:{}",
+                    json!([
+                        owner.peer.activity_id(),
+                        owner.snapshot.epoch,
+                        group.project_id.is_some(),
+                        group.id
+                    ])
+                )
+            } else if activity {
+                format!("activity:{}", group.id)
+            } else {
+                format!("projects:{}", group.id)
+            };
+            rows.push(Row::Heading {
+                source,
+                show_count: if activity {
+                    matches!(group.id.as_str(), "needs-you" | "working" | "done")
+                } else {
+                    group.project_id.is_none() && group.id == "pinned"
+                },
+                key: key.clone(),
+                title: group.title,
+                count: group.sessions.len(),
+                project: group.project_id,
+            });
+            if collapsed.contains(&key) {
+                continue;
+            }
+            let shown = if limited {
+                show_counts.get(&key).copied().unwrap_or(INITIAL)
+            } else {
+                usize::MAX
+            };
+            let members = group.sessions.into_iter().map(|item| {
+                let keep = limited
+                    && (selected == Some((source, item.session.id.as_str()))
+                        || kept(item.session, item.background));
+                (item, keep)
+            });
+            shelf(&mut rows, key, shown, members, |item| Row::Session {
+                source: if activity { item.source } else { source },
+                session: item.session.id.clone(),
+                index: item.index,
+                background: item.background,
+                layout,
+            });
+        }
+    }
+    rows
+}
+
 fn sidebar_palette(mut p: Palette) -> Palette {
     p.hover = p.foreground.opacity(if p.dark { 0.05 } else { 0.04 });
     p
@@ -235,48 +315,17 @@ impl Desktop {
             .tabs
             .get(&self.active)
             .and_then(|t| t.session.as_deref());
-        let groups = self
+        let sections = self
             .sidebar_state
             .grouped(&self.model, self.activity, selected);
-        let mut rows = Vec::new();
-        for group in groups {
-            let limited = !self.activity && group.id != "pinned";
-            let key = format!(
-                "{}:{}",
-                if self.activity {
-                    "activity"
-                } else {
-                    "projects"
-                },
-                group.id
-            );
-            rows.push(Row::Heading {
-                key: key.clone(),
-                title: group.title,
-                count: group.sessions.len(),
-                project: group.project_id,
-            });
-            if self.collapsed.contains(&key) {
-                continue;
-            }
-            let shown = if limited {
-                self.show_counts.get(&key).copied().unwrap_or(INITIAL)
-            } else {
-                usize::MAX
-            };
-            let members = group.sessions.into_iter().map(|item| {
-                let keep = limited
-                    && (selected == Some(&item.session.id) || kept(item.session, item.background));
-                (item, keep)
-            });
-            shelf(&mut rows, key, shown, members, |item| Row::Session {
-                source: item.source,
-                session: item.session.id.clone(),
-                index: item.index,
-                background: item.background,
-                layout,
-            });
-        }
+        let mut rows = list_rows(
+            sections,
+            self.activity,
+            layout,
+            selected.map(|id| (0, id)),
+            &self.collapsed,
+            &self.show_counts,
+        );
         if self.activity && rows.is_empty() && !self.sidebar_state.empty {
             rows.push(Row::Empty);
         }
@@ -361,12 +410,18 @@ impl Desktop {
                 .and_then(|tab| tab.session.clone()),
         );
         let now = chrono::Utc::now().timestamp_millis();
-        let snapshot = &self.model.snapshot;
         let mut ids: Vec<(usize, String)> = if !self.activity && direction != 0 {
-            activity::groups(snapshot, &self.model.settings, false, now)
-                .into_iter()
-                .flat_map(|g| g.sessions)
-                .map(|id| (0, id))
+            self.sidebar_state
+                .computers
+                .inputs(&self.model)
+                .enumerate()
+                .take_while(|(source, _)| !local_only || *source == 0)
+                .flat_map(|(source, (_, snapshot, _))| {
+                    activity::groups(snapshot, &self.model.settings, false, now)
+                        .into_iter()
+                        .flat_map(|group| group.sessions)
+                        .map(move |id| (source, id))
+                })
                 .collect()
         } else if direction == 0 {
             let state = &self.sidebar_state;
@@ -401,7 +456,7 @@ impl Desktop {
                 })
                 .collect()
         };
-        if local_only || !self.activity {
+        if local_only {
             ids.retain(|(source, _)| *source == 0);
         }
         adjacent(&ids, selected.map(|id| (0, id)).as_ref(), direction)
@@ -441,17 +496,80 @@ impl Desktop {
         let slot = index;
         let p = sidebar_palette(self.palette);
         match self.sidebar_rows.get(index) {
+            Some(Row::Computer { source }) => {
+                let (label, laptop) = match source {
+                    0 => (
+                        self.sidebar_state
+                            .computers
+                            .local_label
+                            .as_deref()
+                            .unwrap_or("This computer"),
+                        self.sidebar_state.computers.local_laptop,
+                    ),
+                    _ => {
+                        let Some(owner) = self.sidebar_state.computers.source(*source) else {
+                            return div().into_any_element();
+                        };
+                        (owner.label.as_str(), owner.laptop)
+                    }
+                };
+                column()
+                    .w_full()
+                    .when(index > 0, |d| {
+                        d.pt(px(16.))
+                            .child(separator(p).my(px(0.)))
+                            .child(div().h(px(12.)))
+                    })
+                    .child(
+                        row()
+                            .h(px(24.))
+                            .px(px(8.))
+                            .gap(px(8.))
+                            .child(mark(
+                                if laptop { "laptop" } else { "desktop" },
+                                16.,
+                                p.muted,
+                            ))
+                            .child(
+                                caption(label.to_owned(), p)
+                                    .text_color(p.foreground)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate(),
+                            ),
+                    )
+                    .into_any_element()
+            }
             Some(Row::Heading {
+                source,
+                show_count,
                 key,
                 title,
                 count,
                 project,
             }) => {
                 let collapsed = self.collapsed.contains(key);
-                let show_count = matches!(
-                    key.as_str(),
-                    "activity:needs-you" | "activity:working" | "activity:done" | "projects:pinned"
-                );
+                let show_count = *show_count;
+                let first = index == 0
+                    || matches!(self.sidebar_rows.get(index - 1), Some(Row::Computer { .. }));
+                let top = if first { 0. } else { 16. };
+                if *source != 0 && show_count {
+                    // A peer's Pinned section is a plain heading, without a fold action.
+                    return column()
+                        .w_full()
+                        .pt(px(top))
+                        .pb(px(2.))
+                        .child(
+                            row()
+                                .h(px(24.))
+                                .px(px(8.))
+                                .child(caption(title.clone(), p).font_weight(FontWeight::MEDIUM))
+                                .child(fill())
+                                .child(caption(count.to_string(), p)),
+                        )
+                        .into_any_element();
+                }
                 let glyph = match (project.is_some(), collapsed) {
                     (true, true) => "folder",
                     (true, false) => "folder-open",
@@ -482,7 +600,7 @@ impl Desktop {
                                 if !this.collapsed.remove(&group) {
                                     this.collapsed.insert(group.clone());
                                 }
-                                if !this.activity {
+                                if group.starts_with("projects:") {
                                     this.schedule_layout(window, cx);
                                 }
                                 this.rebuild_sidebar();
@@ -513,7 +631,9 @@ impl Desktop {
                             d.child(fill()).child(caption(count.to_string(), p))
                         }),
                     );
-                if let Some(project) = project {
+                if *source == 0
+                    && let Some(project) = project
+                {
                     let menu_id = project.clone();
                     let target = project.clone();
                     header = header
@@ -597,7 +717,7 @@ impl Desktop {
                 }
                 column()
                     .w_full()
-                    .pt(px(if index == 0 { 0. } else { 16. }))
+                    .pt(px(top))
                     .pb(px(2.))
                     .child(header)
                     .into_any_element()
@@ -709,9 +829,18 @@ impl Desktop {
         let name = project
             .map(|pr| pr.name.as_str())
             .unwrap_or("Without a project");
-        let computer = owner.map(|o| o.label.as_str()).or_else(|| {
-            (self.activity && cards["computerNames"] == "every").then_some("This computer")
-        });
+        let computer = owner
+            .filter(|_| self.activity)
+            .map(|o| o.label.as_str())
+            .or_else(|| {
+                (self.activity && cards["computerNames"] == "every").then_some(
+                    self.sidebar_state
+                        .computers
+                        .local_label
+                        .as_deref()
+                        .unwrap_or("This computer"),
+                )
+            });
         let name = computer.map_or_else(|| name.to_owned(), |c| format!("{c} · {name}"));
         let provider = provider_label(&s.provider);
         let worktree = if owner.is_none() {
@@ -724,6 +853,12 @@ impl Desktop {
             s.title,
             status.map_or(if s.unread { "Unread" } else { "Idle" }, |mark| mark.label)
         );
+        if !self.activity
+            && let Some(owner) = owner
+        {
+            label.push_str(", ");
+            label.push_str(&owner.label);
+        }
         if let Some(branch) = worktree {
             label.push_str(", Worktree ");
             label.push_str(branch);
@@ -1312,7 +1447,8 @@ impl Desktop {
                 |d| d.child(self.activity_notice(p, cx)),
             )
             .when(
-                self.activity && self.sidebar_state.computers.incomplete,
+                (self.activity || !self.sidebar_state.computers.items.is_empty())
+                    && self.sidebar_state.computers.incomplete,
                 |d| {
                     d.child(
                         caption("Some computers could not be listed.", p)
@@ -1352,7 +1488,7 @@ impl tip::List for Desktop {
         let (computer, snapshot) =
             match &key.peer {
                 None if self.online => (0, &self.model.snapshot),
-                Some(peer) if self.activity => {
+                Some(peer) => {
                     let (slot, owner) =
                         self.sidebar_state.computers.items.iter().enumerate().find(
                             |(_, owner)| &owner.peer == peer && owner.current(&self.remote),
