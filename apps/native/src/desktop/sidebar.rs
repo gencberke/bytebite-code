@@ -837,10 +837,7 @@ impl Desktop {
                 )
             },
         );
-        let identity = format!(
-            "preview-{slot}-{}-{layout}-{}-{control_id}",
-            self.activity, snapshot.epoch
-        );
+        let identity = format!("preview-{}-{}-{control_id}", self.activity, snapshot.epoch);
         let mut control = action(control_id, label, p, cx, move |this, w, cx| {
             if let Some((peer, epoch)) = &remote {
                 this.open_listed_peer(peer, epoch, &target, w, cx);
@@ -882,7 +879,7 @@ impl Desktop {
             control,
             identity,
             || tip::Key {
-                slot,
+                slot: slot.into(),
                 session: s.id.clone(),
                 epoch: snapshot.epoch.clone(),
                 peer: owner.map(|o| o.peer.clone()),
@@ -1303,29 +1300,34 @@ impl tip::List for Desktop {
         {
             return None;
         }
+        let (computer, snapshot) =
+            match &key.peer {
+                None if self.online => (0, &self.model.snapshot),
+                Some(peer) if self.activity => {
+                    let (slot, owner) =
+                        self.sidebar_state.computers.items.iter().enumerate().find(
+                            |(_, owner)| &owner.peer == peer && owner.current(&self.remote),
+                        )?;
+                    (slot + 1, &owner.snapshot)
+                }
+                _ => return None,
+            };
+        let identifies = |row: &Row| {
+            matches!(row, Row::Session {source, session, ..}
+            if *source == computer && session == &key.session)
+        };
+        if !self
+            .sidebar_rows
+            .get(key.slot.get())
+            .is_some_and(identifies)
+        {
+            key.slot.set(self.sidebar_rows.iter().position(identifies)?);
+        }
         let Row::Session {
-            source,
-            session,
-            index,
-            background,
-            ..
-        } = self.sidebar_rows.get(key.slot)?
+            index, background, ..
+        } = self.sidebar_rows.get(key.slot.get())?
         else {
             return None;
-        };
-        if session != &key.session {
-            return None;
-        }
-        let snapshot = match (*source, &key.peer) {
-            (0, None) if self.online => &self.model.snapshot,
-            (number, Some(peer)) if self.activity => {
-                let owner = self.sidebar_state.computers.source(number)?;
-                if &owner.peer != peer || !owner.current(&self.remote) {
-                    return None;
-                }
-                &owner.snapshot
-            }
-            _ => return None,
         };
         let row = snapshot.sessions.get(*index)?;
         (key.epoch == snapshot.epoch && row.id == key.session && row.archive.is_none()).then_some(

@@ -195,14 +195,14 @@ impl PeerView {
                         .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)));
 
                     let identity = format!(
-                        "peer-preview-{}-{}-{}-{}-{}",
-                        self.visit, self.activity, snapshot.epoch, group.id, row.id
+                        "peer-preview-{}-{}-{}-{}",
+                        self.visit, self.activity, snapshot.epoch, row.id
                     );
                     entry = tip::trigger(
                         entry,
                         identity,
                         || tip::Key {
-                            slot: 0,
+                            slot: 0.into(),
                             session: row.id.clone(),
                             epoch: snapshot.epoch.clone(),
                             peer: Some(self.peer.clone()),

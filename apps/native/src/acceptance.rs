@@ -246,6 +246,7 @@ enum Step {
 #[serde(rename_all = "snake_case")]
 enum Pointer {
     Move,
+    Exit,
     Press,
     Drag,
     Release,
@@ -1208,6 +1209,13 @@ impl Plan {
                             let root = self.directory.parent().context("missing driver root")?;
                             retry_offset =
                                 Some(fs::metadata(root.join("trace/codex.jsonl"))?.len());
+                        }
+                        if matches!(step, Step::Pointer { action: Pointer::Exit, .. }) {
+                            w.dispatch_event(PlatformInput::MouseExited(gpui::MouseExitEvent {
+                                position: point,
+                                ..Default::default()
+                            }), cx);
+                            return Ok(());
                         }
                         let held = matches!(step, Step::Pointer { action: Pointer::Drag | Pointer::Release, .. });
                         w.dispatch_event(

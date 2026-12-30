@@ -125,6 +125,7 @@ impl Desktop {
                 } else {
                     2. * chrome::BAR
                 }
+            && w.mouse_position().y < w.viewport_size().height
             && w.is_window_active()
         {
             Peek::WaitForExit
@@ -165,6 +166,19 @@ impl Desktop {
         canvas(
             |_, _, _| (),
             move |_, _, w, _| {
+                // Leaving through the left edge need not generate a final
+                // MouseMove. The platform may report the last inside point.
+                let exited = weak.clone();
+                w.on_mouse_event(move |e: &MouseExitEvent, phase, w, cx| {
+                    if phase == DispatchPhase::Capture {
+                        let _ = exited.update(cx, |this, cx| {
+                            this.leave_peek(e.pressed_button.is_some(), w, cx);
+                            if this.sidebar_state.peek == Peek::WaitForExit {
+                                this.sidebar_state.peek = Peek::Closed;
+                            }
+                        });
+                    }
+                });
                 let moved = weak.clone();
                 w.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
                     if phase == DispatchPhase::Capture

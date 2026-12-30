@@ -1282,6 +1282,11 @@ export const journeys = {
       wait({ draft_bytes: 10 }),
       pointer('move', 4, 320),
       wait({ sidebar: false, sidebar_peek: true, editor: true }),
+      // Crossing out to the left need not produce an in-window mouse move.
+      pointer('exit', 0, 320),
+      wait({ sidebar_peek: false, editor: true }),
+      pointer('move', 4, 320),
+      wait({ sidebar_peek: true }),
       // Escape cancels a pending hover without shielding the sidebar.
       pointer('move', 112, 232),
       wait({ session_preview: 'pending' }),
@@ -1317,6 +1322,15 @@ export const journeys = {
       wait({ width: 960, height: 760, sidebar: false, sidebar_peek: false }),
       capture,
       // The narrow Awake button is the final control in the 40 px rail.
+      pointer('move', 4, 320),
+      wait({ sidebar_peek: true }),
+      press('escape'),
+      wait({ sidebar_peek: false }),
+      pointer('exit', 0, 320),
+      pointer('move', 4, 320),
+      wait({ sidebar_peek: true }),
+      pointer('move', 600, 320),
+      wait({ sidebar_peek: false }),
       click(20, 736),
       wait({ menu: 'awake' }),
       press('escape'),

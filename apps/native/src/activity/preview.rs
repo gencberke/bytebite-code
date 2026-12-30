@@ -12,7 +12,8 @@ use gpui_component::WindowExt;
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 pub struct Key {
-    pub slot: usize,
+    /// Location is a lookup hint. Focus follows a Session when the list reorders.
+    pub slot: Cell<usize>,
     pub session: String,
     pub epoch: String,
     pub peer: Option<Peer>,
@@ -41,12 +42,11 @@ struct Trigger {
 struct Intent {
     row: Rc<Trigger>,
     keyboard: bool,
-    revision: (f64, TurnStatus, SessionState),
 }
 
 pub struct Preview {
     intent: Rc<Intent>,
-    open: bool,
+    opened: Option<(f64, TurnStatus, SessionState)>,
     excerpt: Excerpt,
     _read: Task<()>,
     #[cfg(feature = "driver")]
@@ -93,9 +93,11 @@ pub fn dismiss<V: List>(list: &mut V, cx: &mut Context<V>) -> bool {
     let Some(preview) = list.preview().take() else {
         return false;
     };
-    cx.notify();
+    if preview.opened.is_some() {
+        cx.notify();
+    }
     // Cancel even during the hover delay. Only a visible card owns Escape.
-    preview.open
+    preview.opened.is_some()
 }
 
 fn end<V: List>(list: &mut V, row: &Rc<Trigger>, keyboard: bool, cx: &mut Context<V>) {
@@ -137,8 +139,12 @@ pub fn trigger<V: List>(
     });
     let row = anchor.read(cx).clone();
     let measured = row.clone();
+    let click = row.clone();
+    let scroll = row.clone();
     button
         .track_focus(&row.focus)
+        .on_any_mouse_down(cx.listener(move |list, _, _, cx| end(list, &click, false, cx)))
+        .on_scroll(cx.listener(move |list, _, _, cx| end(list, &scroll, false, cx)))
         .on_mouse_move(cx.listener(move |list, e: &MouseMoveEvent, _, cx| {
             if e.pressed_button.is_some() {
                 end(list, &row, false, cx);
@@ -196,14 +202,10 @@ fn begin<V: List>(
     w: &mut Window,
     cx: &mut Context<V>,
 ) {
-    let Some(entry) = current(list, &row, keyboard, w, cx) else {
+    if current(list, &row, keyboard, w, cx).is_none() {
         return;
-    };
-    let intent = Rc::new(Intent {
-        row,
-        keyboard,
-        revision: entry.revision(),
-    });
+    }
+    let intent = Rc::new(Intent { row, keyboard });
     let pending = intent.clone();
     let job = cx.spawn_in(w, async move |this, cx| {
         if !keyboard {
@@ -212,7 +214,7 @@ fn begin<V: List>(
                 .await;
         }
         let key = &pending.row.key;
-        let Ok(Some(request)) = this.update_in(cx, |list, w, cx| {
+        let Ok(Some((request, revision))) = this.update_in(cx, |list, w, cx| {
             if !list
                 .preview()
                 .as_ref()
@@ -220,14 +222,17 @@ fn begin<V: List>(
             {
                 return None;
             }
-            let entry = current(list, &pending.row, keyboard, w, cx)?;
-            if entry.revision() != pending.revision {
+            // Work may settle while the pointer is still. Read the Turn
+            // that is current when the card opens.
+            let Some(entry) = current(list, &pending.row, keyboard, w, cx) else {
+                dismiss(list, cx);
                 return None;
-            }
+            };
+            let revision = entry.revision();
             let request = list.request(key, &entry);
-            list.preview().as_mut()?.open = true;
+            list.preview().as_mut()?.opened = Some(revision);
             cx.notify();
-            Some(request)
+            Some((request, revision))
         }) else {
             return;
         };
@@ -236,7 +241,7 @@ fn begin<V: List>(
         };
         let _ = this.update_in(cx, |list, w, cx| {
             if current(list, &pending.row, keyboard, w, cx)
-                .is_some_and(|e| e.revision() == pending.revision)
+                .is_some_and(|e| e.revision() == revision)
                 && let Some(card) = list.preview().as_mut()
                 && Rc::ptr_eq(&card.intent, &pending)
             {
@@ -245,21 +250,28 @@ fn begin<V: List>(
             }
         });
     });
+    // A short hover changes no pixels. Remove a previous card immediately,
+    // but wait until this intent actually opens before repainting its list.
+    let replacing = list.preview().as_ref().is_some_and(|p| p.opened.is_some());
     *list.preview() = Some(Preview {
         intent,
-        open: false,
+        opened: None,
         excerpt: Excerpt::default(),
         _read: job,
         #[cfg(feature = "driver")]
         painted: Rc::default(),
     });
-    cx.notify();
+    if replacing {
+        cx.notify();
+    }
 }
 
 pub fn overlay<V: List>(list: &mut V, w: &mut Window, cx: &mut Context<V>) -> Option<Div> {
-    let intent = list.preview().as_ref()?.intent.clone();
+    let preview = list.preview().as_ref()?;
+    let revision = preview.opened?;
+    let intent = preview.intent.clone();
     let row = current(list, &intent.row, intent.keyboard, w, cx);
-    if row.as_ref().is_none_or(|r| r.revision() != intent.revision) {
+    if row.as_ref().is_none_or(|r| r.revision() != revision) {
         let refresh = row.is_some();
         cx.defer_in(w, move |list, w, cx| {
             if list
@@ -278,7 +290,7 @@ pub fn overlay<V: List>(list: &mut V, w: &mut Window, cx: &mut Context<V>) -> Op
     let entry = row?;
     let p = entry.palette;
     let now = chrono::Utc::now().timestamp_millis();
-    let status = Indicator::for_state(intent.revision.2, None, p);
+    let status = Indicator::for_state(revision.2, None, p);
     let model = entry.session.latest_model_selection.model.clone();
     let age = age_with_deadline(entry.session.last_activity_at_ms, now).0;
     let bounds = intent.row.bounds.get();
@@ -303,9 +315,6 @@ pub fn overlay<V: List>(list: &mut V, w: &mut Window, cx: &mut Context<V>) -> Op
     .absolute()
     .size_full();
     let root = div().absolute().inset_0().child(listener);
-    if !preview.open {
-        return Some(root);
-    }
     let e = &preview.excerpt;
     let model = if e.model.is_empty() {
         model
