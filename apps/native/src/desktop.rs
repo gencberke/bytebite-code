@@ -1123,7 +1123,7 @@ impl Desktop {
                 .visible_tabs()
                 .any(|k| self.tabs.get(&k).is_some_and(|t| t.session.is_none()));
         if covered {
-            self.pages.clear();
+            self.pages.cover();
         }
         for (&key, tab) in &self.tabs {
             let session = if !covered && self.visible_tabs().any(|k| k == key) {

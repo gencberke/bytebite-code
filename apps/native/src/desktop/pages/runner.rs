@@ -42,6 +42,10 @@ impl Desktop {
             pending: None,
         };
         self.pages.entries.insert(key.clone(), card);
+        #[cfg(feature = "driver")]
+        {
+            self.pages.driver_starts += 1;
+        }
         cx.notify();
         let Ok(marker) = marker else { return };
 

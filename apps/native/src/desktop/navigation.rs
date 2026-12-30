@@ -355,6 +355,10 @@ impl Desktop {
         if self.covered() || self.pages.is_expanded() {
             return;
         }
+        if self.panel_covers_editor(window) {
+            self.focus.focus(window, cx);
+            return;
+        }
         if let Some(tab) = self
             .tabs
             .get(&self.active)

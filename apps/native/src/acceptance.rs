@@ -2174,6 +2174,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
+        "page_starts":d.pages.driver_starts,
         "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
         "projects":d.model.snapshot.projects.len(),
@@ -2830,6 +2831,7 @@ pub(super) enum OutputControl {
     Message,
     MessageNext,
     MessageRetry,
+    PageRetry,
     MessageLess,
     ReplyCopy,
     Activity,
@@ -3072,6 +3074,7 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::Output(OutputControl::PageRetry) => return d.pages.missing_reply_retry(d.active),
             Self::Approval(action) => {
                 use bytebite_code_contracts::ApprovalOptionKind::{AllowOnce, Deny};
                 let (slot, request) = match action {
@@ -3453,6 +3456,13 @@ impl Control {
                         .is_some_and(|h| h.control.summary.archive.is_some())
             }
             Self::Archive(_) => false,
+            Self::Output(OutputControl::PageRetry) => {
+                d.popover.is_none()
+                    && !d.covered()
+                    && !d.show_inspector
+                    && tab.archive.is_none()
+                    && self.action_id(d, cx).is_some()
+            }
             Self::Output(
                 OutputControl::Activity
                 | OutputControl::Diff

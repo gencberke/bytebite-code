@@ -442,6 +442,17 @@ const pages = (open, expanded = false) => ({
 })
 const visibleCard = wait({ pages: pages(true) })
 const empty = pages(false)
+const missingReport = { ...empty, failed: 1 }
+const liveReport = `<!doctype html><html><meta charset="utf-8">
+      <style>body{font:18px system-ui;background:#18354b;color:#eef8fa}main{margin:30px}
+      button{font:inherit;padding:8px 20px;border:0;background:#bfe5fc;color:#123;border-radius:9px}</style>
+      <main><h2>Local preview</h2><p id="status">Opening…</p><button>Add one</button></main>
+      <script>
+        let n = 0
+        function show(){document.querySelector('#status').textContent='Running locally · count '+n}
+        document.querySelector('button').onclick=()=>{n++;show()}
+        show()
+      </script></html>`
 
 function importSession(settled) {
   const tab = { op: 'key', key: 'tab' }
@@ -3268,18 +3279,45 @@ export const journeys = {
       { op: 'check_draft', text: 'keep' }
     ]
   },
+  'live-card-retry': {
+    reply: 'Local chart\n\n[Report](report.html)',
+    html: liveReport,
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, pages: empty }),
+      { op: 'resize', width: 960, height: 850 },
+      wait({ width: 960, height: 850, sidebar: true }),
+      { op: 'text', text: question },
+      press('enter'),
+      wait({ status: 'completed', reply: true, turns: 1 }),
+      { op: 'action', action: 'split' },
+      wait({ panes: 2, tabs: 2, session: false }),
+      { op: 'action', action: 'previous_tab' },
+      { ...wait({ panes: 2, session: true, inspector: false, pages: missingReport }), timeout_ms: 35000 },
+      capture,
+      // A new read will now succeed. Only the reader's Retry may start it.
+      { op: 'mark', name: 'restore-report' },
+      { op: 'await_signal', name: 'report-restored' },
+      { op: 'action', action: 'settings' },
+      wait({ settings: true, pages: missingReport }),
+      press('escape'),
+      wait({ settings: false, pages: missingReport }),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      wait({ panes: 2, inspector: true, sidebar: true, width: 960 }),
+      // Confirm the active conversation is actually covered in this split.
+      { op: 'check_no_composer' },
+      capture,
+      { op: 'action', action: 'toggle_panel' },
+      { ...wait({ inspector: false, pages: missingReport }), timeout_ms: 4000 },
+      capture,
+      hitOutput('page_retry'),
+      { ...visibleCard, timeout_ms: 35000 },
+      capture
+    ]
+  },
   'live-card': {
     reply: 'Local chart\n\n[Report](report.html)',
-    html: `<!doctype html><html><meta charset="utf-8">
-      <style>body{font:18px system-ui;background:#18354b;color:#eef8fa}main{margin:30px}
-      button{font:inherit;padding:8px 20px;border:0;background:#bfe5fc;color:#123;border-radius:9px}</style>
-      <main><h2>Local preview</h2><p id="status">Opening…</p><button>Add one</button></main>
-      <script>
-        let n = 0
-        function show(){document.querySelector('#status').textContent='Running locally · count '+n}
-        document.querySelector('button').onclick=()=>{n++;show()}
-        show()
-      </script></html>`,
+    html: liveReport,
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, pages: empty }),
       { op: 'resize', width: 1280, height: 850 },

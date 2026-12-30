@@ -49,6 +49,8 @@ assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' ne
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const video = name === 'panel-video'
+const retryPage = name === 'live-card-retry'
+if (retryPage) assert.ok(!values.occluded, 'live-card-retry requires a visible window')
 if (video) assert.ok(windows && !values.occluded, 'panel-video requires a visible Windows WebView2 host')
 const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
@@ -261,7 +263,8 @@ if (journey.holdSecond) await writeFile(join(control, 'hold-second'), '')
 if (name === 'tail-reply') await writeFile(join(control, 'partial-tail'), '')
 if (name === 'delta-reply') await writeFile(join(control, 'stream-deltas'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
-if (journey.html) await writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
+const writeReport = () => writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
+if (journey.html && !retryPage) await writeReport()
 await writeFile(steps, JSON.stringify(program))
 await writeFile(
   path('run.json'),
@@ -415,6 +418,10 @@ try {
   if (name === 'panel-workspace-keys' && (await observed(eventsFile, '"name":"rename-selection"'))) {
     await rename(join(workspace, 'romeo.txt'), join(workspace, 'romero.txt'))
     await writeFile(join(control, 'selection-renamed'), '', { flag: 'wx' })
+  }
+  if (retryPage && (await observed(eventsFile, '"name":"restore-report"'))) {
+    await writeReport()
+    await writeFile(join(control, 'report-restored'), '', { flag: 'wx' })
   }
   if (name === 'changes-refresh' && (await observed(eventsFile, '"name":"edit-workspace"'))) {
     // The same path now has both an index patch and a working tree patch.
@@ -656,9 +663,31 @@ try {
     }
     assert.notDeepEqual(events.at(-1).state.window_size, preview.window_size, 'resize did not change restore bounds')
   }
+  if (retryPage) {
+    const frames = events.filter((e) => e.capture).map((e) => e.state)
+    assert.equal(frames.length, 4)
+    const [missing, covered, returned, ready] = frames
+    assert.ok(missing.session_id && missing.turn_id && missing.page_starts > 0)
+    for (const state of frames) {
+      assert.equal(state.session_id, missing.session_id)
+      assert.equal(state.turn_id, missing.turn_id)
+      assert.equal(state.active, missing.active)
+    }
+    assert.equal(covered.inspector, true)
+    assert.equal(covered.pages.children, 0)
+    assert.equal(returned.inspector, false)
+    assert.deepEqual(returned.pages, missing.pages)
+    assert.equal(returned.page_starts, missing.page_starts, 'report restarted before Retry')
+    assert.equal(ready.page_starts, missing.page_starts + 1, 'Retry must start one preview')
+    assert.equal(ready.pages.ready, 1)
+    assert.equal(events.at(-1).state.page_starts, ready.page_starts)
+  }
   if (journey.html || video) {
     assert.ok(
-      events.every(({ state: { pages: p } }) => p.hosts <= 1 && p.children <= 1 && p.failed === 0),
+      events.every(
+        ({ state: { pages: p } }) =>
+          p.hosts <= 1 && p.children <= 1 && (p.failed === 0 || (retryPage && p.failed === 1))
+      ),
       'overlapping or failed preview'
     )
     if (windows) {

@@ -40,7 +40,7 @@ impl Desktop {
         } else {
             self.sidebar_clock = None;
             self.sync_activity_computers(false, cx);
-            self.pages.clear();
+            self.pages.cover();
         }
     }
 

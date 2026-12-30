@@ -620,11 +620,10 @@ impl Desktop {
         let split = self.layout.split();
         let panel = self.panel_for(key);
         let side = self.side_shown(key);
-        let replaces = (panel.is_some() || side) && split && width < 400.
-            || side && !split && width < MIN_CHAT + MIN_PANEL;
+        let replaces = Self::replaces_chat(width, split, panel.is_some(), side);
         self.side_width_changed(key, side && replaces);
         if replaces {
-            self.pages.remove_replies(key);
+            self.pages.cover_replies(key);
         }
         let right = if panel.is_none() && !side {
             0.
@@ -838,15 +837,7 @@ impl Desktop {
         }
     }
 
-    fn workbench(&mut self, window: &mut Window, cx: &mut Cx) -> Div {
-        if !cx.has_active_drag() {
-            self.layout.preview = None;
-        }
-        let total = window.viewport_size().width.as_f32();
-        let p = self.palette;
-        let sessions = !self.library && !self.settings;
-        let split = sessions && self.layout.split();
-        let stacked = split && self.layout.vertical;
+    fn sidebar_extent(&self, total: f32, sessions: bool, split: bool) -> f32 {
         let single_panel = !split
             && sessions
             && !self.on_remote_tab()
@@ -858,11 +849,53 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        let sidebar = if self.sidebar && (!single_panel || total >= 220. + min) {
+        if self.sidebar && (!single_panel || total >= 220. + min) {
             self.sidebar_width.min(total - min).max(0.)
         } else {
             0.
-        };
+        }
+    }
+
+    fn pane_width(frame: f32, split: bool, stacked: bool) -> f32 {
+        if split {
+            (frame / if stacked { 1. } else { 2. }).max(320.)
+        } else {
+            frame
+        }
+    }
+
+    fn replaces_chat(width: f32, split: bool, panel: bool, side: bool) -> bool {
+        (panel || side) && split && width < 400. || side && !split && width < MIN_CHAT + MIN_PANEL
+    }
+
+    // A hidden editor cannot receive the next shortcut. Use the same
+    // geometry as the frame, including the sidebar and stacked panes.
+    pub(super) fn panel_covers_editor(&self, window: &Window) -> bool {
+        let panel = self.panel_for(self.active).is_some();
+        let side = self.side_shown(self.active);
+        if !panel && !side {
+            return false;
+        }
+        let split = self.layout.split();
+        let total = window.viewport_size().width.as_f32();
+        let width = Self::pane_width(
+            total - self.sidebar_extent(total, true, split),
+            split,
+            self.layout.vertical,
+        );
+        Self::replaces_chat(width, split, panel, side)
+    }
+
+    fn workbench(&mut self, window: &mut Window, cx: &mut Cx) -> Div {
+        if !cx.has_active_drag() {
+            self.layout.preview = None;
+        }
+        let total = window.viewport_size().width.as_f32();
+        let p = self.palette;
+        let sessions = !self.library && !self.settings;
+        let split = sessions && self.layout.split();
+        let stacked = split && self.layout.vertical;
+        let sidebar = self.sidebar_extent(total, sessions, split);
         let collapsed = sidebar == 0.;
         let listing = sidebar > 0. || self.sidebar_peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
@@ -966,11 +999,7 @@ impl Desktop {
             main = main.child(frame);
         } else {
             let columns = if split && !stacked { 2. } else { 1. };
-            let width = if split {
-                (frame_width / columns).max(320.)
-            } else {
-                frame_width
-            };
+            let width = Self::pane_width(frame_width, split, stacked);
             let mut groups = div()
                 .flex()
                 .relative()

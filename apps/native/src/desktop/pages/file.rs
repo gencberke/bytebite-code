@@ -44,10 +44,11 @@ impl Cards {
         before != self.entries.len()
     }
 
-    // In a narrow split the inspector itself replaces the conversation.
-    pub(in crate::desktop) fn remove_replies(&mut self, key: TabId) {
+    // A narrow inspector covers the conversation. Release running hosts,
+    // but keep each failure attached to its reply until an explicit Retry.
+    pub(in crate::desktop) fn cover_replies(&mut self, key: TabId) {
         self.entries
-            .retain(|_, card| card.page.tab != key || card.page.is_file());
+            .retain(|_, card| card.page.tab != key || card.page.is_file() || card.error.is_some());
         self.validate();
     }
 }

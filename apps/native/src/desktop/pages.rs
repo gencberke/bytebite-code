@@ -14,6 +14,8 @@ pub(super) struct Cards {
     entries: HashMap<String, Card>,
     expanded: Option<String>,
     #[cfg(feature = "driver")]
+    pub(super) driver_starts: usize,
+    #[cfg(feature = "driver")]
     observations: std::cell::RefCell<Vec<Box<dyn Fn() -> Option<bool>>>>,
 }
 
@@ -94,6 +96,8 @@ impl Cards {
             entries: HashMap::new(),
             expanded: None,
             #[cfg(feature = "driver")]
+            driver_starts: 0,
+            #[cfg(feature = "driver")]
             observations: Default::default(),
         }
     }
@@ -139,6 +143,18 @@ impl Cards {
         if self.expanded.as_deref() == Some(key) {
             self.expanded = None;
         }
+    }
+
+    #[cfg(feature = "driver")]
+    pub(super) fn missing_reply_retry(&self, key: TabId) -> Option<String> {
+        let mut cards = self.entries.values();
+        let card = cards.next()?;
+        (cards.next().is_none()
+            && card.page.tab == key
+            && !card.page.is_file()
+            && card.isolated
+            && card.error.is_some())
+        .then(|| format!("run-{}", card.page.id))
     }
 
     #[cfg(feature = "driver")]
@@ -303,6 +319,11 @@ impl Desktop {
                         if visible {
                             this.start_page(page, false, window, cx);
                         } else if this.pages.expanded.as_ref() != Some(&page.id)
+                            && this
+                                .pages
+                                .entries
+                                .get(&page.id)
+                                .is_some_and(|card| card.error.is_none())
                             && this.pages.entries.remove(&page.id).is_some()
                         {
                             cx.notify();
