@@ -30,6 +30,20 @@ impl Navigation {
 }
 
 impl Desktop {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_question_retry(&self) -> Option<&str> {
+        let control = self.request_control(self.active)?;
+        let [request] = control.pending_requests.as_slice() else {
+            return None;
+        };
+        let form = self.responses.forms.values().find(|form| {
+            form.target.driver_owner() == control.session_id && form.target.request.id == request.id
+        })?;
+        let original = form.submitted.as_ref()?.retry()?;
+        self.live_target(self.active, &form.target)
+            .then(|| original.id())
+    }
+
     pub(in crate::desktop::requests) fn question_card(
         &self,
         key: TabId,
@@ -361,7 +375,15 @@ impl Desktop {
             "Next"
         };
         let pressed = prompt.clone();
-        let advance = button(format!("next-{id}"), label, p, cx, move |d, w, cx| {
+        let palette = if answered {
+            Palette {
+                hover: p.accent.opacity(0.9),
+                ..p
+            }
+        } else {
+            p
+        };
+        let advance = button(format!("next-{id}"), label, palette, cx, move |d, w, cx| {
             if let Some(id) = retry.as_deref() {
                 pressed.retry(id, d, w, cx);
             } else if !locked {
@@ -374,9 +396,14 @@ impl Desktop {
             b.tab_stop(false).cursor_default().opacity(0.5)
         });
         #[cfg(feature = "driver")]
-        let advance = advance
-            .relative()
-            .child(question_target(key, QuestionControl::Advance));
+        let advance = advance.relative().child(question_target(
+            key,
+            if retryable && active {
+                QuestionControl::Retry
+            } else {
+                QuestionControl::Advance
+            },
+        ));
         if retryable {
             card = card.child(caption("Delivery is unconfirmed.", p).px(px(16.)));
         }

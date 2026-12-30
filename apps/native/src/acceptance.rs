@@ -178,6 +178,7 @@ enum Step {
     HoldMessageCopy,
     ReleaseMessageCopy,
     LoseFollowup,
+    LoseAnswer,
     HoldFirstReceipt,
     WaitFirstReceipt {
         #[serde(default)]
@@ -524,7 +525,7 @@ impl Plan {
         })??;
         let mut files = files::Samples::default();
         let mut held = None;
-        let mut followup = None;
+        let mut delivery_probe = None;
         let mut delivery_events: Vec<Value> = Vec::new();
         let mut first_wait = None;
         let mut first_receipt = None;
@@ -755,12 +756,18 @@ impl Plan {
                 Step::ReleaseMessageCopy => {
                     drop(copy_permit.take().context("no message copy held")?);
                 }
-                Step::LoseFollowup => {
-                    ensure!(followup.is_none(), "follow-up already armed");
-                    followup = cx.update(|_, cx| {
-                        desktop.read_with(cx, |d, _| d.dispatch.lose_followup())
+                Step::LoseFollowup | Step::LoseAnswer => {
+                    ensure!(delivery_probe.is_none(), "delivery probe already armed");
+                    delivery_probe = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| {
+                            if matches!(step, Step::LoseAnswer) {
+                                d.dispatch.lose_answer()
+                            } else {
+                                d.dispatch.lose_followup()
+                            }
+                        })
                     })??;
-                    ensure!(followup.is_some(), "could not arm follow-up loss");
+                    ensure!(delivery_probe.is_some(), "could not arm delivery probe");
                 }
                 Step::HoldFirstReceipt => {
                     ensure!(
@@ -1931,7 +1938,7 @@ impl Plan {
                 })??;
                 state["peer_samples"] = json!(samples);
             }
-            if let Some(events) = &followup {
+            if let Some(events) = &delivery_probe {
                 while let Ok(event) = events.try_recv() {
                     delivery_events.push(event);
                 }
@@ -2498,6 +2505,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    if let Some(token) = d.driver_question_retry() {
+        state["question_retry"] = json!(true);
+        state["question_retry_token"] = json!(token);
+    }
     if let Some(parent) = session.filter(|s| {
         s.archive.is_none() && s.delegated_by.is_none() && s.running_delegated_tasks == Some(2)
     }) {
@@ -2767,6 +2778,7 @@ pub(super) enum QuestionControl {
     Choice(usize),
     Field,
     Advance,
+    Retry,
 }
 
 pub(super) fn question_target(key: TabId, control: QuestionControl) -> impl IntoElement {
@@ -3443,6 +3455,9 @@ impl Control {
                     && !d.covered()
                     && d.visible_tabs().count() == 1
                     && tab.active_turn().is_some()
+            }
+            Self::Question(QuestionControl::Retry) => {
+                !d.covered() && d.popover.is_none() && d.driver_question_retry().is_some()
             }
             Self::Question(_) => {
                 d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()

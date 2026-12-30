@@ -126,6 +126,8 @@ enum Submission {
     #[cfg(feature = "driver")]
     LoseFollowup(Sender<serde_json::Value>),
     #[cfg(feature = "driver")]
+    LoseAnswer(Sender<serde_json::Value>),
+    #[cfg(feature = "driver")]
     HoldFirstReceipt(tokio::sync::oneshot::Sender<HeldFirstReceipt>),
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
@@ -181,10 +183,17 @@ impl Dispatch {
                 let mut first_receipt = None;
                 #[cfg(feature = "driver")]
                 let mut followup: Option<(Sender<serde_json::Value>, bool)> = None;
+                #[cfg(feature = "driver")]
+                let mut answer: Option<(
+                    Sender<serde_json::Value>,
+                    Option<Command>,
+                )> = None;
                 while let Ok(submission) = inbox.recv().await {
                     match submission {
                         #[cfg(feature = "driver")]
                         Submission::LoseFollowup(events) => followup = Some((events, true)),
+                        #[cfg(feature = "driver")]
+                        Submission::LoseAnswer(events) => answer = Some((events, None)),
                         #[cfg(feature = "driver")]
                         Submission::HoldFirstReceipt(reply) => first_receipt = Some(reply),
                         #[cfg(feature = "driver")]
@@ -215,6 +224,32 @@ impl Dispatch {
                                     ),
                                 ))
                             });
+                            // Fail before admission: an accepted response would retire
+                            // this actionable prompt. Never fabricate a receipt or log text.
+                            #[cfg(feature = "driver")]
+                            if let Command::AnswerQuestion {
+                                session_id,
+                                request_id,
+                                ..
+                            } = &command
+                                && matches!(target, Operation::Admit(None))
+                                && let Some((events, original)) = answer.take()
+                            {
+                                let _ = events.try_send(serde_json::json!({
+                                    "token": token, "session": session_id, "request": request_id,
+                                    "blocked": original.is_none(),
+                                    "same_command": original.as_ref().map(|first| first == &command),
+                                }));
+                                if original.is_none() {
+                                    answer = Some((events, Some(command)));
+                                    let error =
+                                        Err("Answer delivery could not be confirmed.".to_owned());
+                                    if results.send(((token, error), None)).await.is_err() {
+                                        break;
+                                    }
+                                    continue;
+                                }
+                            }
                             let result = dispatch(command, target).await;
                             // Lose only a genuine, matching accepted follow-up result,
                             // after the real dispatch. Keep the original worker and
@@ -331,6 +366,13 @@ impl Dispatch {
             .try_send(Submission::HoldFirstReceipt(reply))
             .ok()?;
         Some(wait)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn lose_answer(&self) -> Option<Receiver<serde_json::Value>> {
+        let (events, receive) = bounded(2);
+        self.control.try_send(Submission::LoseAnswer(events)).ok()?;
+        Some(receive)
     }
 
     /// Arm only the ordinary lane. Four events suffice to expose a third

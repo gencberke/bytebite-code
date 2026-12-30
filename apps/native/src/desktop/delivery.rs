@@ -528,7 +528,10 @@ impl Desktop {
         if self.session_action_receipt(token, &result, window, cx) {
             return;
         }
-        self.responses.receipt(token, &result);
+        if self.responses.receipt(token, &result) {
+            cx.notify();
+            return;
+        }
         let key = self
             .tabs
             .iter()

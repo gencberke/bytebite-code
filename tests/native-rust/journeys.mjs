@@ -673,9 +673,10 @@ function answerPair() {
     { op: 'input', target: 'answer', text: 'Violet' },
     promptState(1, 2, 0, 6, true),
     capture,
-    // Keep the question open while its tab disappears. Enter must act in the replacement tab.
-    { op: 'action', action: 'new_tab' },
-    wait({ session: false, tabs: 2, question: null }),
+    // Move focus to the empty split, then close the original tab. Neither
+    // transition may clear the answer or bind Enter to a stale editor.
+    { op: 'action', action: 'split' },
+    wait({ session: false, panes: 2, tabs: 2, question: null }),
     { op: 'action', action: 'previous_tab' },
     promptState(1, 2, 0, 6),
     { op: 'action', action: 'close_tab' },
@@ -701,7 +702,11 @@ function answerPair() {
     press('backspace'),
     wait({ draft_bytes: 0 }),
     capture,
+    { op: 'lose_answer' },
     hitQuestion('advance'),
+    wait({ question_retry: true, status: 'working', sessions: 1, turns: 1 }),
+    capture,
+    hitQuestion('retry'),
     // Inspect the engine's accepted answer before the peer resolves it.
     promptState(1, 2, 0, 6, false, true),
     hitQuestion({ step: 1 }),
@@ -4977,6 +4982,18 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           assert.equal(p.turn.id, turn)
           exchange.push(['terminal', p.turn.status])
         }
+      }
+      if (name === 'question-pair') {
+        const [retry, ...extra] = events.filter((e) => e.capture && e.state.question_retry)
+        assert.ok(retry && !extra.length, 'missing or duplicate retry card')
+        const [lost, resent, ...more] = events.at(-1).state.delivery_events
+        assert.ok(lost.token && lost.request && lost.blocked && !more.length)
+        assert.deepEqual(retry.state.delivery_events, [lost], 'unexpected automatic retry')
+        assert.equal(lost.token, retry.state.question_retry_token)
+        assert.equal(lost.session, retry.state.session_id)
+        assert.equal(lost.session, events.at(-1).state.session_id)
+        assert.equal(retry.state.turn_id, events.at(-1).state.turn_id)
+        assert.deepEqual(resent, { ...lost, blocked: false, same_command: true })
       }
       if (name === 'question-many') {
         const answers = { color: { answers: ['Violet'] }, shape: { answers: ['Square'] } }

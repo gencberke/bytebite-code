@@ -95,11 +95,13 @@ pub(super) struct Dock {
 }
 
 impl Responses {
+    /// A retryable answer owns its delivery warning until retry or retirement.
+    /// Other failures still need the desktop's general error reporting.
     pub(in crate::desktop) fn receipt(
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
-    ) {
+    ) -> bool {
         for form in self.forms.values_mut() {
             let Some(submission) = form.submitted.as_mut() else {
                 continue;
@@ -115,10 +117,14 @@ impl Responses {
                 {
                     submission.unconfirmed = false
                 }
-                _ => submission.unconfirmed = true,
+                _ => {
+                    submission.unconfirmed = true;
+                    return submission.retry().is_some() && actionable(&form.target.request);
+                }
             }
             break;
         }
+        false
     }
 
     pub(in crate::desktop) fn reconnect(&mut self, epoch: &str) {
