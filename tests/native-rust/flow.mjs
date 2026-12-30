@@ -280,6 +280,28 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'draft-write-retry' && (await observed(eventsFile, '"name":"begin-lock"'))) {
+    // Hold only the disposable composer. The app can still read its last
+    // committed edit while the second writer prevents a new transaction.
+    const { DatabaseSync } = await import('node:sqlite')
+    const file = path('store/composer.sqlite3')
+    assert.equal(await realpath(file), file)
+    const db = new DatabaseSync(file, { timeout: 1000 })
+    try {
+      db.exec('BEGIN IMMEDIATE')
+      const read = db.prepare('SELECT target, draft, attempts FROM composer ORDER BY scope, target')
+      const before = read.all()
+      assert.equal(before.length, 1)
+      assert.deepEqual(JSON.parse(before[0].attempts), [])
+      await writeFile(join(control, 'locked'), '', { flag: 'wx' })
+      assert.ok(await observed(eventsFile, '"name":"refused"'), 'missing refusal while locked')
+      db.exec('ROLLBACK')
+      assert.deepEqual(read.all(), before, 'the refused edit changed the committed draft')
+    } finally {
+      db.close()
+    }
+    await writeFile(join(control, 'writable'), '', { flag: 'wx' })
+  }
   if (name === 'remote-offline-write-error') {
     // Deny the atomic replacement of just this private sample. Keep the
     // previous profile intact so a successful retry has to replace it.

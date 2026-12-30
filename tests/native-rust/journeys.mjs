@@ -1243,6 +1243,29 @@ export const journeys = {
       capture
     ]
   },
+  'draft-write-retry': {
+    steps: [
+      ...completedSession().slice(0, 4),
+      { op: 'check_draft', new_session: true, text: question },
+      wait({ fault: false, sessions: 0, editor: true }),
+      { op: 'mark', name: 'begin-lock' },
+      { op: 'await_signal', name: 'locked' },
+      { op: 'mark', name: 'before-edit' },
+      { op: 'text', text: ' keep this unsent note' },
+      press('enter'),
+      wait({ fault: true, sessions: 0, sending: false, draft_bytes: unsent.length }),
+      { op: 'mark', name: 'refused' },
+      { op: 'await_signal', name: 'writable' },
+      // Another edit retries the pending draft without pressing Send.
+      { op: 'text', text: '!' },
+      { op: 'check_draft', new_session: true, text: unsent + '!' },
+      wait({ fault: false, sessions: 0, sending: false, draft_bytes: unsent.length + 1 })
+    ],
+    reopen: [
+      wait({ online: true, editor: true, sessions: 0, sending: false, draft_bytes: unsent.length + 1 }),
+      { op: 'check_draft', new_session: true, text: unsent + '!' }
+    ]
+  },
   'idle-composer': {
     reply: 'Completed',
     steps: [
@@ -2558,6 +2581,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     return 0
   }
   if (
+    name === 'draft-write-retry' ||
     name === 'initial-provider-permissions' ||
     name === 'palette-accents' ||
     name === 'remote-pairing-focus' ||
