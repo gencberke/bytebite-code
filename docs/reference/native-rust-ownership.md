@@ -64,3 +64,29 @@ following assignments track the risks separately from that decision.
 | Deleted or archived destinations and Side chat or fork launch retries | Conversation and forks. `f02394f0` verifies the source and lineage. `8b0f88e4` closes a stranded reservation on explicit check. `c8fd482e` separates an earlier failed opening from a later [binding on another computer](native-rust-workflows.md#cross-computer-delivery-and-independent-review). |
 | Result routing across unrelated screens and notification fall-through | Host notifications. Trace a background result to its owning surface. |
 | Background streaming redraws the desktop | Resource measurement. Compare hidden and visible frames with Full Motion enabled. |
+
+### Cross-host verification
+
+The split and its initial corrections span `5009e60a..9cfe36fc`. Later
+workflow changes retain the same package edges. Under
+`artifacts/gen-410/night-20261230/` the following checks distinguish
+linkage, delivery behavior and operating system coverage.
+
+- The staged Mac patch in `client-v1-core/source` matches the full diff
+  from `1e562a53` to `b0b5e0e3`. Twelve focused client checks in
+  `split-v3` exercised late and missing receipts, later edits, recovery,
+  locked storage and Stop without GPUI. The assembled Mac application ran
+  32 cases across `client-v1-core`, `client-v1-archive` and `client-v1-other`.
+  The negative dependency cases and their corrections are recorded in
+  `boundary-review-red.log` and `boundary-review-final.log` (8 passed).
+- The same source tree at `c8fd482e` built on Apple silicon, Windows and
+  Debian x64. The Windows client ran 57 selected tests in 6.72 seconds
+  (`binding-win-tests.log`). Its noninteractive session cannot establish
+  window behavior. A runnable Mac driver build is in `candidates/c8fd482e`.
+- The Debian release driver ran five isolated X11 journeys in 126 steps
+  (`linux-stage3/split-3`). Reconnection preserved the second send,
+  interrupted work remained interrupted, Archive restored its target,
+  and the tray and tab journeys retained both unsent edits. Each run
+  matched its pinned input, provider trace and final database state.
+  These runs predate later changes to the archive controls. They establish
+  the package split on Linux, leaving those newer flows to their own checks.
