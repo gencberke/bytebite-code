@@ -443,7 +443,7 @@ try {
       ? { onboarding: true, setup_step: 'Welcome' }
       : { onboarding: false, editor: true }
     // Reopen the same isolated profile, without any resize step or new
-    // dispatch. A previous version marker simulates an in-place upgrade.
+    // provider turn. A previous version marker simulates an in-place upgrade.
     const version = path('store/installed-version')
     const installed = video ? await readFile(version, 'utf8') : null
     if (video) {
@@ -476,8 +476,25 @@ try {
         assert.equal(await readFile(version, 'utf8'), installed)
       }
       if (journey.reopen) {
-        assert.equal(log.at(-1).state.session_id, events.at(-1).state.session_id)
-        assert.equal(log.at(-1).state.turn_id, events.at(-1).state.turn_id)
+        let expected = events.at(-1).state
+        if (name === 'late-first-receipt' || name === 'lost-first-receipt') {
+          const original = events.find((e) => e.op === 'wait_first_receipt').state.held_first
+          assert.ok(original.command_id && original.session_id && original.turn_id)
+          const pending = events.find((e) => e.state.pending_first)?.state
+          assert.equal(pending?.pending_first, original.command_id)
+          assert.ok(pending.sending && !pending.session)
+          if (name === 'lost-first-receipt') {
+            assert.deepEqual(expected.held_first, original)
+            assert.equal(log.find((e) => e.state.pending_first)?.state.pending_first, original.command_id)
+            assert.deepEqual(log.find((e) => e.op === 'wait_first_receipt').state.held_first, original)
+            expected = original
+          } else {
+            assert.equal(expected.session_id, original.session_id)
+            assert.equal(expected.turn_id, original.turn_id)
+          }
+        }
+        assert.equal(log.at(-1).state.session_id, expected.session_id)
+        assert.equal(log.at(-1).state.turn_id, expected.turn_id)
       }
       if (video || journey.reopen) {
         assert.deepEqual(

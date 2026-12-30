@@ -142,6 +142,8 @@ enum Step {
         new_session: bool,
         #[serde(default)]
         recalled_files: bool,
+        #[serde(default)]
+        pending_first: bool,
     },
     HoldPageReads,
     ReleasePageReads {
@@ -150,6 +152,9 @@ enum Step {
     },
     HoldMessageCopy,
     ReleaseMessageCopy,
+    HoldFirstReceipt,
+    WaitFirstReceipt,
+    ReleaseFirstReceipt,
     HoldOrdinary,
     FillOrdinary,
     HoldControl,
@@ -401,6 +406,8 @@ impl Plan {
         })??;
         let mut files = files::Samples::default();
         let mut held = None;
+        let mut first_wait = None;
+        let mut first_receipt = None;
         let mut copy_permit = None;
         let mut read_permits = None;
         let mut intake_permit = None;
@@ -476,6 +483,7 @@ impl Plan {
             }
             let mut capture = None;
             let mut retry_offset = None;
+            let mut pending_id = None;
             let mut painted_output = None;
             match step {
                 Step::HoldReconnect | Step::ReleaseReconnect => {
@@ -611,6 +619,57 @@ impl Plan {
                 }
                 Step::ReleaseMessageCopy => {
                     drop(copy_permit.take().context("no message copy held")?);
+                }
+                Step::HoldFirstReceipt => {
+                    ensure!(
+                        first_wait.is_none() && first_receipt.is_none(),
+                        "first receipt already armed"
+                    );
+                    first_wait = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| d.dispatch.hold_first_receipt())
+                    })??;
+                    ensure!(first_wait.is_some(), "could not arm first receipt");
+                }
+                Step::WaitFirstReceipt => {
+                    use tokio::sync::oneshot::error::TryRecvError;
+                    let mut wait = first_wait.take().context("first receipt not armed")?;
+                    let held = loop {
+                        match wait.try_recv() {
+                            Ok(value) => break value,
+                            Err(TryRecvError::Closed) => anyhow::bail!("first receipt cancelled"),
+                            Err(TryRecvError::Empty) => {}
+                        }
+                        ensure!(Instant::now() < deadline, "no accepted first receipt");
+                        pause(cx).await;
+                    };
+                    let receipt = held.receipt();
+                    let session = receipt
+                        .session_id
+                        .as_deref()
+                        .context("no accepted Session")?;
+                    ensure!(receipt.turn_id.is_some(), "no accepted Turn");
+                    // Ensure the original provider work finished even in the
+                    // lost-result case. Do not let shutdown interrupt that work.
+                    while !cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| {
+                            d.model.session(session).is_some_and(|row| {
+                                row.latest_turn_status == super::TurnStatus::Completed
+                            })
+                        })
+                    })?? {
+                        ensure!(Instant::now() < deadline, "admitted Turn did not complete");
+                        pause(cx).await;
+                    }
+                    first_receipt = Some(held);
+                }
+                Step::ReleaseFirstReceipt => {
+                    ensure!(
+                        first_receipt
+                            .take()
+                            .context("no accepted receipt held")?
+                            .release(),
+                        "could not return the first receipt to the result channel"
+                    );
                 }
                 Step::HoldOrdinary | Step::HoldControl => {
                     ensure!(held.is_none(), "dispatch already held");
@@ -845,6 +904,7 @@ impl Plan {
                     queued_text,
                     new_session,
                     recalled_files,
+                    pending_first,
                 } => loop {
                     let saved = cx.update(|_, cx| -> Result<bool> {
                         desktop.read_with(cx, |d, cx| -> Result<bool> {
@@ -872,7 +932,7 @@ impl Plan {
                                 tab.input.read(cx).value().as_ref() == text.as_str(),
                                 "editor content changed"
                             );
-                            if tab.saving.pending() || tab.sending.is_some() {
+                            if tab.saving.pending() || (!*pending_first && tab.sending.is_some()) {
                                 return Ok(false);
                             }
                             let (stored, pending) = d
@@ -880,7 +940,23 @@ impl Plan {
                                 .composer(super::LOCAL, &tab.key())
                                 .map_err(anyhow::Error::msg)?;
                             ensure!(stored == expected, "saved draft changed");
-                            ensure!(!pending && !tab.uncertain, "delivery still unresolved");
+                            if *pending_first {
+                                ensure!(*new_session && pending, "missing pending first send");
+                                let commands = d.store.pending(super::LOCAL, &tab.key()).map_err(anyhow::Error::msg)?;
+                                let [bytebite_code_contracts::Command::StartSession { command_id, .. }] =
+                                    commands.as_slice() else {
+                                        anyhow::bail!("expected exactly one pending first send")
+                                    };
+                                if let Some(held) = &first_receipt {
+                                    ensure!(tab.sending.as_ref() == Some(command_id)
+                                        && held.receipt().command_id == *command_id, "wrong held attempt");
+                                } else {
+                                    ensure!(tab.sending.is_none() && tab.uncertain, "expected explicit retry");
+                                }
+                                pending_id = Some(command_id.clone());
+                            } else {
+                                ensure!(!pending && !tab.uncertain, "delivery still unresolved");
+                            }
                             if *recalled_files {
                                 files::check_recall(d, tab)?;
                             }
@@ -1435,6 +1511,17 @@ impl Plan {
                 })?,
             }
             let mut state = cx.update(|window, cx| snapshot(desktop, window, cx))??;
+            if let Some(command) = pending_id {
+                state["pending_first"] = json!(command);
+            }
+            if let Some(held) = &first_receipt {
+                let receipt = held.receipt();
+                state["held_first"] = json!({
+                    "command_id": receipt.command_id,
+                    "session_id": receipt.session_id,
+                    "turn_id": receipt.turn_id
+                });
+            }
             if let Some(output) = painted_output {
                 state["painted_output"] = output;
             }

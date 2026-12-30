@@ -62,6 +62,73 @@ function completedSession() {
   ]
 }
 
+// A completed provider Turn must already exist before the extra words are
+// typed. The editor is still New session because its receipt has not arrived.
+function lateFirstReceipt(interrupted) {
+  const suffix = unsent.slice(question.length)
+  const remaining = suffix.trimStart()
+  const pending = { op: 'check_draft', new_session: true, text: unsent, pending_first: true }
+  const admit = [
+    { op: 'hold_first_receipt' },
+    press('enter'),
+    { op: 'wait_first_receipt' },
+    wait({ session: false, sessions: 1, sending: true, editor: true })
+  ]
+  const settled = {
+    session: true,
+    sessions: 1,
+    turns: 1,
+    history: true,
+    status: 'completed',
+    sending: false,
+    fault: false
+  }
+  const retained = interrupted ? remaining : remaining + '!'
+  const finish = [
+    { op: 'release_first_receipt' },
+    wait({ ...settled, draft_bytes: retained.length }),
+    { op: 'check_draft', text: retained }
+  ]
+  const fresh = wait({ online: true, session: false, sessions: 1, editor: true, sending: false })
+  const empty = { op: 'check_draft', new_session: true, text: '' }
+  return {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, 4),
+      ...admit,
+      { op: 'text', text: suffix },
+      pending,
+      // The interrupted run ends with the actual result still in the driver.
+      // Exercise the final edit without waiting for its debounce before release.
+      ...(interrupted ? [] : [{ op: 'text', text: '!' }, ...finish])
+    ],
+    reopen: interrupted
+      ? [
+          fresh,
+          pending,
+          // Explicitly retry. A second provider Turn is never acceptable.
+          ...admit,
+          ...finish,
+          { op: 'action', action: 'new_tab' },
+          fresh,
+          empty,
+          { op: 'action', action: 'previous_tab' },
+          wait(settled),
+          { op: 'check_draft', text: remaining }
+        ]
+      : [
+          fresh,
+          empty,
+          wait({ sidebar: true, activity: false }),
+          sidebar('activity'),
+          wait({ activity: true }),
+          sidebar('open'),
+          wait(settled),
+          { op: 'check_draft', text: retained }
+        ]
+  }
+}
+
 function disconnectedStop(alreadyPressed) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -1243,6 +1310,8 @@ export const journeys = {
       capture
     ]
   },
+  'late-first-receipt': lateFirstReceipt(false),
+  'lost-first-receipt': lateFirstReceipt(true),
   'draft-write-retry': {
     steps: [
       ...completedSession().slice(0, 4),
@@ -2619,6 +2688,14 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
+    if (name === 'late-first-receipt' || name === 'lost-first-receipt') {
+      assert.deepEqual(
+        starts[0].input.filter((item) => item.type === 'text').map((item) => item.text),
+        [question]
+      )
+      assert.equal(params('thread/start').length, 1)
+      assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
+    }
     const single = singleTurnCaptures.has(name) ? checkSingleTurn(name, trace, events, params, ids[0]) : null
     if (journeys[name]?.twoAccounts) {
       assert.equal(params('thread/start').length, 1)

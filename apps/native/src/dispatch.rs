@@ -22,7 +22,31 @@ impl DeliveryCheck {
     }
 }
 
+// A driver can own exactly one real accepted result. The worker stays free
+// to process later messages. Dropping this value simulates lost delivery.
+#[cfg(feature = "driver")]
+pub struct HeldFirstReceipt {
+    token: String,
+    outcome: CommandOutcome,
+    results: Sender<ResultMessage>,
+}
+
+#[cfg(feature = "driver")]
+impl HeldFirstReceipt {
+    pub fn receipt(&self) -> &bytebite_code_contracts::CommandReceipt {
+        &self.outcome.receipt
+    }
+
+    pub fn release(self) -> bool {
+        self.results
+            .try_send((self.token, Ok(self.outcome)))
+            .is_ok()
+    }
+}
+
 enum Submission {
+    #[cfg(feature = "driver")]
+    HoldFirstReceipt(tokio::sync::oneshot::Sender<HeldFirstReceipt>),
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
     Deliver(Command, Option<LocalTarget>),
@@ -69,8 +93,12 @@ impl Dispatch {
             let dispatch = dispatch.clone();
             let read = read.clone();
             tokio::spawn(async move {
+                #[cfg(feature = "driver")]
+                let mut first_receipt = None;
                 while let Ok(submission) = inbox.recv().await {
                     match submission {
+                        #[cfg(feature = "driver")]
+                        Submission::HoldFirstReceipt(reply) => first_receipt = Some(reply),
                         #[cfg(feature = "driver")]
                         Submission::Hold(release) => {
                             let _ =
@@ -79,7 +107,28 @@ impl Dispatch {
                         }
                         Submission::Deliver(command, target) => {
                             let token = command.id().to_owned();
+                            #[cfg(feature = "driver")]
+                            let first = matches!(&command, Command::StartSession { .. });
                             let result = dispatch(command, target).await;
+                            #[cfg(feature = "driver")]
+                            let result = match result {
+                                Ok(outcome)
+                                    if first
+                                        && outcome.receipt.accepted
+                                        && outcome.receipt.command_id == token =>
+                                {
+                                    if let Some(reply) = first_receipt.take() {
+                                        let _ = reply.send(HeldFirstReceipt {
+                                            token,
+                                            outcome,
+                                            results: results.clone(),
+                                        });
+                                        continue;
+                                    }
+                                    Ok(outcome)
+                                }
+                                other => other,
+                            };
                             if results.send((token, result)).await.is_err() {
                                 break;
                             }
@@ -120,6 +169,15 @@ impl Dispatch {
             | Command::CancelProviderSignIn { .. } => &self.control,
             _ => &self.ordinary,
         }
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn hold_first_receipt(&self) -> Option<tokio::sync::oneshot::Receiver<HeldFirstReceipt>> {
+        let (reply, wait) = tokio::sync::oneshot::channel();
+        self.ordinary
+            .try_send(Submission::HoldFirstReceipt(reply))
+            .ok()?;
+        Some(wait)
     }
 
     /// Delay a real action without synthesizing its receipt. Dropping the
