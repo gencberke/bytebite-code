@@ -1,7 +1,9 @@
 //! Device names and removal belong to the current account directory.
 use super::*;
 use crate::preferences::account::{computer_name, name_change};
+use bytebite_code_contracts::RemoteRole;
 use gpui_component::input::InputEvent;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -24,6 +26,7 @@ struct Target {
     host_username: Option<String>,
     device_id: String,
     endpoint_id: String,
+    keys: BTreeMap<String, RemoteRole>,
     label: String,
     signed_out: bool,
     grant: Option<Grant>,
@@ -36,9 +39,7 @@ impl Target {
         let snapshot = client.snapshot.as_ref().filter(|_| client.available)?;
         let id = client.client_id.as_ref()?;
         let key = snapshot.devices.iter().find(|key| {
-            &key.endpoint_id == id
-                && !key.suspended
-                && key.role == bytebite_code_contracts::RemoteRole::Client
+            &key.endpoint_id == id && !key.suspended && key.role == RemoteRole::Client
         })?;
         Some(Self {
             origin: client.origin.clone()?,
@@ -49,6 +50,7 @@ impl Target {
             host_username: status.host.username.clone(),
             device_id: key.device_id.clone().unwrap_or_else(|| id.clone()),
             endpoint_id: id.clone(),
+            keys: BTreeMap::new(),
             label: computer_name(status).to_owned(),
             signed_out: false,
             grant: None,
@@ -70,6 +72,7 @@ impl Target {
             host_username: status.host.username.clone(),
             device_id: device.id.clone(),
             endpoint_id: device.endpoint_id.clone(),
+            keys: device.keys.clone(),
             label: device.label.clone(),
             signed_out: device.signed_out,
             grant: device.grant.as_ref().map(|g| Grant {
@@ -108,7 +111,12 @@ impl Target {
         (self.endpoint_id != self.client_id && self.current(status)).then(|| {
             Request::ForgetDevice {
                 endpoint_id: self.endpoint_id.clone(),
-                client_id: self.grant.as_ref().map(|grant| grant.client_id.clone()),
+                client_ids: self
+                    .keys
+                    .iter()
+                    .filter(|(_, role)| self.host_id.is_some() && **role == RemoteRole::Client)
+                    .map(|(id, _)| id.clone())
+                    .collect(),
             }
         })
     }
@@ -302,7 +310,6 @@ mod tests {
     use super::*;
     use bytebite_code_contracts::{
         RemoteClientStatus, RemoteDirectoryDevice, RemoteDirectorySnapshot, RemoteHostStatus,
-        RemoteRole,
     };
 
     fn status() -> Status {
@@ -391,8 +398,8 @@ mod tests {
             if endpoint_id == "host" && label == "New name"));
         assert!(target.rename(&current, " Laptop ").is_none());
         assert!(matches!(target.remove(&current),
-            Some(Request::ForgetDevice { endpoint_id, client_id: Some(client) })
-            if endpoint_id == "host" && client == "client"));
+            Some(Request::ForgetDevice { endpoint_id, client_ids })
+            if endpoint_id == "host" && client_ids == ["client"]));
         current.host.grants[0].request_id = "replacement".into();
         assert!(target.remove(&current).is_none());
         assert!(target.rename(&current, "Other").is_none());
@@ -404,11 +411,30 @@ mod tests {
         assert!(signed_out.rename(&current, "Other").is_none());
         assert!(matches!(
             signed_out.remove(&current),
-            Some(Request::ForgetDevice {
-                client_id: None,
-                ..
-            })
+            Some(Request::ForgetDevice { client_ids, .. }) if client_ids == ["client"]
         ));
+    }
+
+    #[::core::prelude::v1::test]
+    fn removal_binds_all_directory_keys_even_without_visible_grants() {
+        let mut current = status();
+        current.host.grants.clear();
+        let original = Target::new(&current.devices()[0], &current).unwrap();
+        let keys = &mut current.client.snapshot.as_mut().unwrap().devices;
+        let mut second = keys[0].clone();
+        second.endpoint_id = "second".into();
+        keys.push(second);
+        assert!(original.remove(&current).is_none());
+        let target = Target::new(&current.devices()[0], &current).unwrap();
+        assert!(matches!(target.remove(&current),
+            Some(Request::ForgetDevice { endpoint_id, client_ids })
+            if endpoint_id == "host" && client_ids == ["client", "second"]));
+        current.client.snapshot.as_mut().unwrap().devices[2].role = RemoteRole::Host;
+        assert!(target.remove(&current).is_none());
+        current.host.host_id = None;
+        let outgoing_only = Target::new(&current.devices()[0], &current).unwrap();
+        assert!(matches!(outgoing_only.remove(&current),
+            Some(Request::ForgetDevice { client_ids, .. }) if client_ids.is_empty()));
     }
 
     #[::core::prelude::v1::test]

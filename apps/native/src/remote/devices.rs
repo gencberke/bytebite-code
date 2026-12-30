@@ -13,6 +13,9 @@ pub struct Device {
     pub saved_only: bool,
     pub label: String,
     pub endpoint_id: String,
+    // Removal covers every directory key of this device, including clients
+    // whose approval has not yet appeared in the host's published grants.
+    pub(crate) keys: BTreeMap<String, RemoteRole>,
     pub host_id: Option<String>,
     pub online: bool,
     pub signed_out: bool,
@@ -183,6 +186,10 @@ impl Status {
                 saved_only: false,
                 label: first.label.clone(),
                 endpoint_id: first.endpoint_id.clone(),
+                keys: keys
+                    .iter()
+                    .map(|key| (key.endpoint_id.clone(), key.role))
+                    .collect(),
                 host_id: target.map(|host| host.endpoint_id.clone()),
                 online,
                 signed_out: keys.iter().all(|key| key.suspended),
@@ -215,6 +222,7 @@ impl Status {
                 saved_only: true,
                 label: grant.label.clone(),
                 endpoint_id: grant.client_id.clone(),
+                keys: BTreeMap::new(),
                 host_id: None,
                 online: false,
                 signed_out: false,

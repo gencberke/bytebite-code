@@ -167,7 +167,7 @@ impl Remote {
     pub(crate) fn forget_device(
         &self,
         endpoint_id: String,
-        client_id: Option<String>,
+        client_ids: Vec<String>,
     ) -> impl Future<Output = Result<ClientResult, String>> + Send + 'static + use<> {
         let remote = self.clone();
         let mut account = self.status_order.sign_outs.subscribe();
@@ -176,9 +176,16 @@ impl Remote {
             if signing_out || account.has_changed().unwrap_or(true) {
                 return Err(CHANGED.into());
             }
-            if let Some(client_id) = client_id {
-                remote.host(HostAction::Revoke { client_id }).await?;
+            // A failed save still cuts the key in memory. Cut the others
+            // too, but leave the directory row available for a retry.
+            let mut cuts = Ok(());
+            for client_id in client_ids {
+                if account.has_changed().unwrap_or(true) {
+                    return Err(CHANGED.into());
+                }
+                cuts = cuts.and(remote.host(HostAction::Revoke { client_id }).await);
             }
+            cuts?;
             tokio::select! {
                 biased;
                 _ = account.changed() => Err(CHANGED.into()),
@@ -431,30 +438,53 @@ mod tests {
 
     #[tokio::test]
     async fn forgetting_a_device_cuts_local_access_even_when_the_directory_is_unavailable() {
-        let (mut remote, engine, root) = local_account();
-        let profile = root.join("remote-host.json");
-        fs::write(&profile, include_bytes!("host/disabled-host.json")).unwrap();
-        remote.host = RemoteHost::new(engine.clone(), Some(&root));
-        let saved = remote.status().await.unwrap().host;
-        let client = saved.grants[0].client_id.clone();
-        let forget = || remote.forget_device(client.clone(), Some(client.clone()));
-        let stale = forget();
-        drop(remote.status_order.signing_out());
-        assert!(matches!(stale.await, Err(error) if error == CHANGED));
-        assert_eq!(remote.status().await.unwrap().host.grants.len(), 1);
-        // There is no signed-in outgoing account and no network. The directory
-        // cannot finish removal, but restarting must not restore local access.
-        assert!(forget().await.is_err());
-        let after = remote.status().await.unwrap().host;
-        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
-        remote.host.shutdown();
-        drop(remote);
-        engine.shutdown().await;
-        fs::remove_dir_all(root).unwrap();
-        assert!(after.grants.is_empty());
-        assert_eq!(after.pending_revocations, 1);
-        assert_eq!(disk["grants"], serde_json::json!([]));
-        assert_eq!(disk["revocations"], serde_json::json!([client]));
+        for fail_save in [false, true] {
+            let (mut remote, engine, root) = local_account();
+            let path = root.join("remote-host.json");
+            let mut profile: serde_json::Value =
+                serde_json::from_str(include_str!("host/disabled-host.json")).unwrap();
+            let mut staged = profile["grants"][0].clone();
+            staged["clientId"] = "unconfirmed-client".into();
+            staged["requestId"] = "lost-reply".into();
+            profile["approvals"] = serde_json::json!([staged]);
+            fs::write(&path, profile.to_string()).unwrap();
+            remote.host = RemoteHost::new(engine.clone(), Some(&root));
+            let saved = remote.status().await.unwrap().host;
+            assert_eq!(saved.grants.len(), 1);
+            let client = saved.grants[0].client_id.clone();
+            let clients = vec!["unconfirmed-client".to_owned(), client.clone()];
+            let forget = || remote.forget_device(client.clone(), clients.clone());
+            let stale = forget();
+            drop(remote.status_order.signing_out());
+            assert!(matches!(stale.await, Err(error) if error == CHANGED));
+            assert_eq!(remote.status().await.unwrap().host.pending_revocations, 0);
+
+            // A blocked first save must not leave the second key connected.
+            if fail_save {
+                fs::remove_file(&path).unwrap();
+                fs::create_dir(&path).unwrap();
+            }
+            // No outgoing account or network. A late acknowledgement must
+            // have no staged approval left to promote after restart.
+            assert!(forget().await.is_err());
+            let (after, dirty) = remote.settings_status().await.unwrap();
+            assert_eq!(dirty, fail_save);
+            if fail_save {
+                fs::remove_dir(&path).unwrap();
+                remote.retry_access_save().unwrap();
+            }
+            let disk: serde_json::Value =
+                serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            remote.host.shutdown();
+            drop(remote);
+            engine.shutdown().await;
+            fs::remove_dir_all(root).unwrap();
+            assert!(after.host.grants.is_empty());
+            assert_eq!(after.host.pending_revocations, 2);
+            assert_eq!(disk["grants"], serde_json::json!([]));
+            assert_eq!(disk["approvals"], serde_json::json!([]));
+            assert_eq!(disk["revocations"], serde_json::json!(clients));
+        }
     }
 
     #[tokio::test]

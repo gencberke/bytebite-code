@@ -102,7 +102,7 @@ pub(super) enum Request {
     Outgoing(Client),
     ForgetDevice {
         endpoint_id: String,
-        client_id: Option<String>,
+        client_ids: Vec<String>,
     },
     Setup {
         endpoint: String,
@@ -130,9 +130,9 @@ impl Request {
             Self::Outgoing(action) => tokio::spawn(async move { remote.client(action).await }),
             Self::ForgetDevice {
                 endpoint_id,
-                client_id,
+                client_ids,
             } => {
-                let forget = remote.forget_device(endpoint_id, client_id);
+                let forget = remote.forget_device(endpoint_id, client_ids);
                 tokio::spawn(forget)
             }
             Self::Setup {
