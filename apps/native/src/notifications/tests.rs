@@ -372,4 +372,17 @@ async fn an_unconfirmed_opt_out_stays_quiet_until_the_saved_choice_is_known() {
         &fresh,
     );
     assert_eq!(counts(&host).await, (1, 1));
+
+    // Only crossing the receipt boundary changes the view, including when
+    // the event that gets us there has nothing to do with Settings.
+    host.submitted("quiet".into(), off);
+    assert!(host.receipt("quiet", Some(true), Some(6)));
+    for sequence in 5..=7 {
+        let event = EngineEvent {
+            sequence,
+            update: request("later"),
+        };
+        assert_eq!(host.event(&event, &fresh), sequence == 6);
+    }
+    assert!(host.pending_options().is_none());
 }

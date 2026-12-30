@@ -287,18 +287,16 @@ impl Desktop {
                 }
             }
             Theme(mode) => {
-                let mut prefs = theme::appearance_from_settings(&self.model.settings);
-                prefs.mode = *mode;
-                self.send(
-                    Command::SaveSetting {
-                        command_id: id(),
-                        setting: Setting {
-                            key: bytebite_code_contracts::APPEARANCE_SETTING_KEY.into(),
-                            value: serde_json::json!(prefs),
-                        },
-                    },
-                    cx,
-                );
+                if !self.online
+                    || self.closing()
+                    || !self
+                        .preferences
+                        .update(cx, |prefs, cx| prefs.choose_theme(&self.model, *mode, cx))
+                {
+                    self.notice =
+                        Some("The engine is busy or disconnected. Nothing was sent.".into());
+                }
+                cx.notify();
             }
             ToggleSidebar => self.toggle_sidebar(window, cx),
             Sidebar(activity) => self.sidebar_setting(*activity, None, cx),

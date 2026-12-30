@@ -32,6 +32,7 @@ pub(super) struct GeneralState {
     restore_focus: Option<archive::RestoreFocus>,
     retention: Option<retention::Proposal>,
     periods: retention::Periods,
+    pending_epoch: String,
     pending: Vec<(String, Change)>,
     saves: saves::Saves,
 }
@@ -53,6 +54,8 @@ enum Log {
 struct Change {
     key: String,
     value: Option<Value>,
+    // An accepted object remains the base for edits until the stream catches up.
+    through: Option<u32>,
 }
 
 impl GeneralState {
@@ -72,6 +75,7 @@ impl GeneralState {
             restore_focus: None,
             retention: None,
             periods: Default::default(),
+            pending_epoch: String::new(),
             pending: Vec::new(),
             saves: Default::default(),
         }
@@ -91,6 +95,18 @@ impl GeneralState {
         self.pending.retain(|(id, _)| id != token);
     }
 
+    pub(super) fn observe_changes(&mut self, model: &Model) -> bool {
+        let sequence = model.snapshot.sequence.max(model.settings.sequence);
+        let reset = self.pending_epoch != model.snapshot.epoch;
+        if reset {
+            self.pending_epoch.clone_from(&model.snapshot.epoch);
+        }
+        let before = self.pending.len();
+        self.pending
+            .retain(|(_, change)| !reset && change.through.is_none_or(|end| sequence < end));
+        self.pending.len() != before
+    }
+
     pub(super) fn saving_settings(&self) -> bool {
         !self.pending.is_empty()
     }
@@ -107,13 +123,16 @@ impl Preferences {
         if key == crate::activity::SIDEBAR_SETTING_KEY {
             return self.value(key);
         }
+        self.pending_value(key).unwrap_or_else(|| self.value(key))
+    }
+
+    pub(super) fn pending_value(&self, key: &str) -> Option<&Value> {
         self.general_state
             .pending
             .iter()
             .rev()
             .filter(|(_, change)| change.key == key)
             .find_map(|(_, change)| change.value.as_ref())
-            .unwrap_or_else(|| self.value(key))
     }
 
     pub(super) fn dismiss_general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
@@ -131,25 +150,15 @@ impl Preferences {
     }
 
     pub(super) fn track_change(&mut self, command: &Command) -> Option<String> {
-        if !self.onboarding
-            && !matches!(
-                self.page,
-                Page::Sessions
-                    | Page::Transcript
-                    | Page::General
-                    | Page::Archive
-                    | Page::Sidebar
-                    | Page::Appearance
-                    | Page::Scene
-            )
-        {
-            return None;
-        }
         let (key, value) = match command {
-            Command::SaveSetting { setting, .. } => (
-                setting.key.clone(),
-                (self.onboarding || setting.value.is_object()).then(|| setting.value.clone()),
-            ),
+            Command::SaveSetting { setting, .. }
+                if setting.key != crate::connection::NOTIFICATION_SETTING_KEY =>
+            {
+                (
+                    setting.key.clone(),
+                    (self.onboarding || setting.value.is_object()).then(|| setting.value.clone()),
+                )
+            }
             Command::ClearSetting { key, .. } => (key.clone(), None),
             Command::SetInactivityArchive { .. } => (
                 bytebite_code_contracts::INACTIVITY_ARCHIVE_SETTING_KEY.into(),
@@ -158,10 +167,24 @@ impl Preferences {
             _ => return None,
         };
         let token = command.id().to_owned();
-        self.general_state
-            .pending
-            .push((token.clone(), Change { key, value }));
+        self.general_state.pending.push((
+            token.clone(),
+            Change {
+                key,
+                value,
+                through: None,
+            },
+        ));
         Some(token)
+    }
+
+    pub fn receipt_observed(&self, sequence: u32) -> bool {
+        self.provider_receipt_observed(sequence)
+            || self
+                .general_state
+                .pending
+                .iter()
+                .any(|(_, change)| change.through.is_some_and(|end| sequence >= end))
     }
 
     pub(super) fn general_receipt(
@@ -174,11 +197,6 @@ impl Preferences {
         if self.preference_receipt(command_id, result, cx) {
             return true;
         }
-        if self.setup_receipt(command_id, result, waiting, cx)
-            || self.profile_receipt(command_id, result, waiting, cx)
-        {
-            return true;
-        }
         let Some(index) = self
             .general_state
             .pending
@@ -187,6 +205,18 @@ impl Preferences {
         else {
             return false;
         };
+        if let Some(end) = waiting
+            && matches!(result, Ok(r) if r.command_id == command_id && r.accepted)
+        {
+            // Full setting writes share one FIFO. During a stream outage
+            // keep only the newest accepted value per key, plus unacknowledged edits.
+            let pending = &mut self.general_state.pending;
+            let key = pending[index].1.key.clone();
+            pending[index].1.through = Some(end);
+            pending
+                .retain(|(id, edit)| id == command_id || edit.key != key || edit.through.is_none());
+            return true;
+        }
         let (_, action) = self.general_state.pending.remove(index);
         if matches!(
             action.key.as_str(),

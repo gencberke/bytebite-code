@@ -1103,7 +1103,12 @@ impl Desktop {
                     | UsageLimitsRemoved { .. }
                     | CheckoutSwitched { .. }
             );
-            self.notifications.event(&event, &self.model.settings);
+            if self.notifications.event(&event, &self.model.settings) {
+                if self.preferences.read(cx).showing_notifications() {
+                    self.preferences.update(cx, |_, cx| cx.notify());
+                }
+                cx.notify();
+            }
             let panels = match &event.update {
                 SettingChanged { setting } => setting.key == crate::inspector::PANEL_SETTING,
                 SettingRemoved { key } => key == crate::inspector::PANEL_SETTING,
@@ -1194,7 +1199,7 @@ impl Desktop {
                 && self
                     .preferences
                     .read(cx)
-                    .provider_receipt_observed(self.model.snapshot.sequence));
+                    .receipt_observed(self.model.snapshot.sequence));
         if sync {
             self.sync_surface(window, cx);
         } else if sessions_changed && (self.settings || self.onboarding()) {

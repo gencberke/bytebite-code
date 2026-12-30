@@ -505,7 +505,7 @@ pub(crate) async fn dispatch(
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
             ) || matches!(&other, Command::SaveSetting { setting, .. }
-                if matches!(setting.key.as_str(), crate::activity::SIDEBAR_SETTING_KEY | NOTIFICATION_SETTING_KEY));
+                if matches!(setting.key.as_str(), crate::activity::SIDEBAR_SETTING_KEY | NOTIFICATION_SETTING_KEY | APPEARANCE_SETTING_KEY | SESSION_VIEW_SETTING_KEY));
             let origin = CommandOutcome::origin(&other);
             let branch = matches!(
                 &other,
@@ -552,7 +552,7 @@ pub(crate) async fn dispatch(
 
 #[cfg(test)]
 #[tokio::test]
-async fn notification_receipt_covers_the_saved_category_before_the_next_edit() {
+async fn setting_receipts_cover_the_saved_fields_before_the_next_edit() {
     let root = tempfile::tempdir().unwrap();
     let engine = Engine::new(
         root.path().to_owned(),
@@ -561,26 +561,36 @@ async fn notification_receipt_covers_the_saved_category_before_the_next_edit() {
         )),
     );
     let (mut model, mut events) = subscribe(&engine).unwrap();
-    let value = serde_json::json!({"enabled":true,"inputNeeded":false,"workCompletes":true});
-    let outcome = dispatch(
-        engine.clone(),
-        Command::SaveSetting {
-            command_id: "disable-input".into(),
-            setting: Setting {
-                key: "notifications".into(),
-                value: value.clone(),
+    for (key, value) in [
+        (
+            NOTIFICATION_SETTING_KEY,
+            serde_json::json!({"enabled":true,"inputNeeded":false,"workCompletes":true}),
+        ),
+        (
+            APPEARANCE_SETTING_KEY,
+            serde_json::json!({"conversationFontSize":16}),
+        ),
+    ] {
+        let outcome = dispatch(
+            engine.clone(),
+            Command::SaveSetting {
+                command_id: format!("edit-{key}"),
+                setting: Setting {
+                    key: key.into(),
+                    value: value.clone(),
+                },
             },
-        },
-        Operation::Admit(None),
-    )
-    .await
-    .unwrap();
-    assert!(outcome.receipt().accepted);
-    // Hold the stream until the receipt, then consume only what it promises.
-    while model.snapshot.sequence < outcome.through() {
-        model.apply(events.try_recv().unwrap());
+            Operation::Admit(None),
+        )
+        .await
+        .unwrap();
+        assert!(outcome.receipt().accepted);
+        // Hold the stream until the receipt, then consume only what it promises.
+        while model.snapshot.sequence < outcome.through() {
+            model.apply(events.try_recv().unwrap());
+        }
+        assert_eq!(model.setting(key), Some(&value), "{key}");
     }
-    assert_eq!(model.setting("notifications"), Some(&value));
     engine.shutdown().await;
 }
 

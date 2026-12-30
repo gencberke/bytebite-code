@@ -277,6 +277,7 @@ impl Preferences {
         let read_only = onboarding && snapshot.storage.as_ref().is_some_and(|s| s.error.is_some());
         let mut redraw =
             opening || reset || changed || dark_changed || self.setup_read_only != read_only;
+        redraw |= self.general_state.observe_changes(model);
         self.setup_read_only = read_only;
         // Once a job starts, the engine takes over. Never attach an old
         // refusal to a replaced profile or to a later provider check.
@@ -455,7 +456,9 @@ impl Preferences {
         // A reconnect can read settings after the Session snapshot.
         let settings_wait = waiting.filter(|n| *n > settings_sequence);
         self.notification_receipt(token, result, settings_wait, cx)
-            || self.general_receipt(token, result, waiting, cx)
+            || self.setup_receipt(token, result, waiting, cx)
+            || self.profile_receipt(token, result, waiting, cx)
+            || self.general_receipt(token, result, settings_wait, cx)
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {

@@ -230,9 +230,11 @@ impl Edits {
             && self.submitted.iter().all(|(_, value)| value.allows(kind))
     }
 
-    fn observed(&mut self, sequence: u32) {
+    fn observed(&mut self, sequence: u32) -> bool {
+        let mut changed = false;
         if matches!(self.unconfirmed, Some((Some(end),_)) if sequence >= end) {
             self.unconfirmed = None;
+            changed = true;
             if self.feedback == Some(SaveFailure::Unconfirmed) {
                 self.feedback = None;
             }
@@ -242,7 +244,9 @@ impl Edits {
             .is_some_and(|(through, _)| sequence >= through)
         {
             self.accepted = None;
+            changed = true;
         }
+        changed
     }
 }
 
@@ -505,12 +509,18 @@ impl Notifications {
         result.recv().await.unwrap_or(Permission::Unavailable)
     }
 
-    pub fn event(&self, event: &EngineEvent, settings: &SettingsSnapshot) {
+    /// A text event can complete an earlier edit even with Settings hidden.
+    /// Return whether a view of the notification options needs refreshing.
+    pub fn event(&self, event: &EngineEvent, settings: &SettingsSnapshot) -> bool {
         if !self.0.connected.get() {
-            return;
+            return false;
         }
-        // Keep following the stream even when Settings has been closed.
-        self.0.edits.borrow_mut().observed(event.sequence);
+        let changed = self.0.edits.borrow_mut().observed(event.sequence);
+        self.observe_event(event, settings);
+        changed
+    }
+
+    fn observe_event(&self, event: &EngineEvent, settings: &SettingsSnapshot) {
         match &event.update {
             EngineUpdate::SessionRemoved { session_id }
             | EngineUpdate::SessionArchived { session_id } => {

@@ -61,6 +61,33 @@ fn preset(value: &mut AppearancePreferences, theme: ColorTheme, dark: bool) {
 }
 
 impl Preferences {
+    /// The command palette can edit appearance without ever opening Settings.
+    /// Share pending writes and use the live snapshot when the page is hidden.
+    pub fn choose_theme(
+        &mut self,
+        model: &Model,
+        mode: AppearanceMode,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        self.general_state.observe_changes(model);
+        let mut value = self
+            .pending_value(APPEARANCE_SETTING_KEY)
+            .map(AppearancePreferences::from_setting)
+            .unwrap_or_else(|| appearance_from_settings(&model.settings));
+        value.mode = mode;
+        self.send_to(
+            Command::SaveSetting {
+                command_id: id(),
+                setting: Setting {
+                    key: APPEARANCE_SETTING_KEY.into(),
+                    value: json!(value),
+                },
+            },
+            None,
+            cx,
+        )
+    }
+
     fn appearance_change(
         &mut self,
         cx: &mut Context<Self>,
