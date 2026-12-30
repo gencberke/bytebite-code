@@ -263,10 +263,47 @@ terminates the private app during provider work and checks the same Turn after r
 
 Between `8e353f04` and `1501f44d`, the runtime change to evaluate is
 `7b729c6c`, merged by `bde14a7f`. The other changes affect documentation
-and beta.2 versioning. Keep the beta.1 identity for comparison. The glibc
-arena change belongs to the beta Linux host. Do not apply its environment
-mutation to the native host without measuring retention and child inheritance.
-The isolated Debian comparison starts at `7a65a2eb`, with default and two
-arenas in reverse order, explicit caller values, an empty override and
-`GLIBC_TUNABLES`. Record the effect before adopting a limit. No allocator
-override is part of this baseline.
+and beta.2 versioning. Keep the beta.1 identity for comparison. Leave the
+caller's allocator environment unchanged on Linux.
+
+### Linux allocator sensitivity
+
+The integrated driver at `7a65a2eb` ran on Debian x64 with glibc 2.41 in
+private 1280 × 850 Xvfb windows. Each fresh profile sent one message,
+streamed 448 bytes in 64 fragments and interrupted the same Turn once.
+The settled window started 2.5 seconds after the interruption. Each cell
+shows median / peak in MiB. Private memory covers the app. Tree PSS includes
+the launcher and scripted provider. The display server and sampler are
+outside the tree. B used `MALLOC_ARENA_MAX=2`. The last run used only
+`GLIBC_TUNABLES=glibc.malloc.arena_max=5`.
+
+| Caller setting | Active private | Active tree PSS | Settled private | Settled tree PSS |
+| --- | ---: | ---: | ---: | ---: |
+| A1 · unset | 206.96 / 207.02 | 219.40 / 219.46 | 207.70 / 207.70 | 220.20 / 220.20 |
+| B1 · 2 | 205.63 / 205.66 | 218.17 / 218.19 | 206.14 / 206.14 | 218.68 / 218.68 |
+| B2 · 2 | 205.11 / 205.14 | 217.59 / 217.62 | 205.59 / 205.59 | 218.07 / 218.07 |
+| A2 · unset | 208.09 / 208.20 | 220.54 / 220.65 | 208.99 / 208.99 | 221.50 / 221.50 |
+| 5 | 206.20 / 206.23 | 218.71 / 218.74 | 206.90 / 206.90 | 219.40 / 219.40 |
+| Empty string | 207.65 / 207.75 | 220.14 / 220.25 | 208.43 / 208.45 | 220.93 / 220.95 |
+| Tunable · 5 | 205.27 / 205.30 | 217.82 / 217.85 | 205.90 / 205.90 | 218.45 / 218.45 |
+
+B reduced active private memory by 1.33 and 2.98 MiB in the two pairs.
+The repeated A runs differed by 1.13 MiB and the B runs by 0.52 MiB.
+Settled private memory fell by 1.56 and 3.40 MiB. The benefit on this
+small workload does not justify changing the environment inherited by
+user tools. Process samples verified all seven settings down to the actual
+scripted provider, including absence and an explicit empty value. Revisit
+an app-only limit if representative multi-core runs show a larger benefit.
+
+Thermal pauses invalidated the initial run and a second batch. The complete
+batch used one CPU at nice 15 or lower priority, with the whole disposable
+test scope capped at half a CPU in 5 ms periods. All seven runs finished
+without a pause. This isolates allocator sensitivity under that constraint.
+It provides no interactive timing or live WebView comparison.
+
+The measurement Mac retains the driver inputs, process samples, executable
+hashes, events and provider markers under
+`artifacts/gen-410/night-20261230/linux-study/paired50/`. The combined
+`complete.json` SHA-256 is
+`dfc1f671385684067c6c3e3a5d588f5b4c32b1a7ada04f08db4229a6ecc3cc05`.
+The parent directory retains the pinned runner and the exact steps.
