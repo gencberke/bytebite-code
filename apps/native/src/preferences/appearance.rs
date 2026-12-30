@@ -170,18 +170,19 @@ impl Preferences {
         &self,
         title: &'static str,
         detail: &'static str,
+        value: &mut AppearancePreferences,
         range: RangeInclusive<u8>,
         size: fn(&mut AppearancePreferences) -> &mut u8,
         font: fn(&mut AppearancePreferences) -> &mut T,
         fonts: &[(T, &str)],
         cx: &Context<Self>,
     ) -> Div {
-        let mut value = self.appearance.clone();
-        let current = *size(&mut value);
+        let current = *size(value);
+        let (min, max) = (*range.start(), *range.end());
         let font_choice = self.select_control(
             title,
             144.,
-            *font(&mut value),
+            *font(value),
             fonts
                 .iter()
                 .map(|(f, n)| (*f, n.to_string(), true))
@@ -189,6 +190,16 @@ impl Preferences {
             cx,
             move |this, new, cx| this.appearance_change(cx, |a| *font(a) = new),
         );
+        let larger = button((title, 1usize), "+", cx, move |this, _, cx| {
+            this.appearance_change(cx, |a| {
+                let field = size(a);
+                *field = field.saturating_add(1).min(max);
+            })
+        });
+        #[cfg(feature = "driver")]
+        let larger = larger.when(title == "Conversation", |b| {
+            b.key_context("DriverLargerConversation")
+        });
         let control = actions().child(font_choice).child(
             actions()
                 .gap_0()
@@ -196,12 +207,15 @@ impl Preferences {
                 .rounded_md()
                 .child(
                     button((title, 0usize), "−", cx, move |this, _, cx| {
-                        this.appearance_change(cx, |a| *size(a) = current.saturating_sub(1))
+                        this.appearance_change(cx, |a| {
+                            let field = size(a);
+                            *field = field.saturating_sub(1).max(min);
+                        })
                     })
                     .ghost()
                     .w(px(28.))
                     .px_0()
-                    .disabled(current <= *range.start())
+                    .disabled(current <= min)
                     .accessibility_label(format!("Smaller {} text", title.to_lowercase())),
                 )
                 .child(
@@ -211,14 +225,12 @@ impl Preferences {
                         .child(format!("{current} px")),
                 )
                 .child(
-                    button((title, 1usize), "+", cx, move |this, _, cx| {
-                        this.appearance_change(cx, |a| *size(a) = current.saturating_add(1))
-                    })
-                    .ghost()
-                    .w(px(28.))
-                    .px_0()
-                    .disabled(current >= *range.end())
-                    .accessibility_label(format!("Larger {} text", title.to_lowercase())),
+                    larger
+                        .ghost()
+                        .w(px(28.))
+                        .px_0()
+                        .disabled(current >= max)
+                        .accessibility_label(format!("Larger {} text", title.to_lowercase())),
                 ),
         );
         self.row(title, detail, control)
@@ -275,11 +287,15 @@ impl Preferences {
                 cx,
                 |this, v, cx| this.appearance_change(cx, |a| a.motion = v),
             ));
+        // The displayed bounds and successive steps follow the latest admitted edit.
+        let mut typography =
+            AppearancePreferences::from_setting(self.editing_value(APPEARANCE_SETTING_KEY));
         let text = self
             .card()
             .child(self.area(
                 "Sidebar",
                 "Sessions, tabs, menus and settings.",
+                &mut typography,
                 UI_FONT_SIZES,
                 |a| &mut a.ui_font_size,
                 |a| &mut a.font,
@@ -292,6 +308,7 @@ impl Preferences {
             .child(self.area(
                 "Conversation",
                 "Messages, tool lines and the composer.",
+                &mut typography,
                 CONVERSATION_FONT_SIZES,
                 |a| &mut a.conversation_font_size,
                 |a| &mut a.conversation_font,
@@ -305,6 +322,7 @@ impl Preferences {
             .child(self.area(
                 "Code",
                 "Code blocks, diffs and command output.",
+                &mut typography,
                 CODE_FONT_SIZES,
                 |a| &mut a.code_font_size,
                 |a| &mut a.code_font,

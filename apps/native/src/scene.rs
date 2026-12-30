@@ -485,6 +485,13 @@ impl Scene {
         self.last_tick = Some(now);
     }
 
+    /// Stop the clock immediately on close-to-hide. The selected surface and
+    /// preview stay mounted. Window activation restores focus on return.
+    pub fn suspend_until_activation(&mut self, cx: &mut Context<Self>) {
+        self.focused = false;
+        self.refresh_motion(cx);
+    }
+
     fn observe_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.observers.is_some() {
             return;

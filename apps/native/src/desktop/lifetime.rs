@@ -185,9 +185,8 @@ impl Desktop {
                 cx.notify();
                 return;
             }
-            self.scene.update(cx, |scene, cx| {
-                scene.configure(&self.model.settings, self.palette.dark, false, cx)
-            });
+            self.scene
+                .update(cx, |scene, cx| scene.suspend_until_activation(cx));
             self.sync_window_reads(false, cx);
             cx.hide();
             return;

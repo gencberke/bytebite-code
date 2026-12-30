@@ -167,7 +167,7 @@ fn markdown(
     let style = message_style(palette, mono);
     let element_id = ElementId::Name(SharedString::from(format!("sphyrna.assistant/{id}")));
     let completed = mode != Mode::Streaming;
-    let motion = if completed || cx.reduce_motion() {
+    let motion = if completed || crate::theme::motion_reduced(palette.motion, cx.reduce_motion()) {
         TextViewMotion::default()
     } else {
         TextViewMotion::default()

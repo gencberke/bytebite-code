@@ -3602,8 +3602,19 @@ export const journeys = {
       wait({ settings_page: 'Providers', default_removed: false }),
       { op: 'release_dispatch' },
       wait({ settings_page: 'Providers', default_removed: true }),
+      { op: 'focus_sessions_page' },
+      ...Array.from({ length: 5 }, () => press('shift_tab')),
+      press('space'),
+      wait({ settings_page: 'Appearance', text_sizes: [14, 14, 12] }),
+      { op: 'focus_larger_conversation' },
+      { op: 'hold_ordinary' },
+      press('space'),
+      press('space'),
+      wait({ text_sizes: [14, 14, 12] }),
+      { op: 'release_dispatch' },
+      wait({ text_sizes: [14, 16, 12] }),
       press('escape'),
-      wait({ settings: false, sessions: 0 })
+      wait({ settings: false, sessions: 0, text_sizes: [14, 16, 12] })
     ]
   },
   'local-log': {
@@ -4628,7 +4639,19 @@ export const journeys = {
       { op: 'release_intake' },
       wait({ preparing_files: false, draft_files: 2, notice: null }),
       { op: 'files', gesture: 'remove_sources' },
-      capture
+      capture,
+      { op: 'action', action: 'settings' },
+      wait({ settings_page: 'General' }),
+      { op: 'focus_sessions_page' },
+      ...Array.from({ length: 3 }, () => press('shift_tab')),
+      press('space'),
+      wait({ settings_page: 'Scene', active_window: true, visible: true }),
+      capture,
+      { op: 'hide_and_reopen' },
+      wait({ settings_page: 'Scene', active_window: true, visible: true }),
+      capture,
+      press('escape'),
+      wait({ settings: false, draft_files: 2, draft_bytes: unsent.length })
     ]
   },
   'main-stop': {
@@ -6002,7 +6025,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(keys.at(-2).state.stop_armed, true, 'a repeated keydown confirmed Stop before keyup')
     }
     if (name === 'mac-quit') {
-      const [before, cancelled, stopped] = events.filter((e) => e.capture).map((e) => e.state)
+      const [before, cancelled, stopped, preview, returned] = events.filter((e) => e.capture).map((e) => e.state)
+      assert.equal(preview.scene.moving, true, 'expected a moving Scene preview before hide')
+      assert.equal(returned.scene.moving, true, 'Scene preview stayed paused after reopen')
+      assert.ok(returned.scene.frames > preview.scene.frames, 'no Scene preview painted on return')
       assert.ok(before.session_id && before.turn_id)
       for (const frame of [cancelled, stopped]) {
         assert.equal(frame.session_id, before.session_id)

@@ -151,6 +151,7 @@ enum Step {
     FocusOpenLog,
     FocusCloseLog,
     FocusSessionsPage,
+    FocusLargerConversation,
     FocusContinue,
     FocusResume,
     FocusRetryContinue,
@@ -1769,6 +1770,7 @@ impl Plan {
                 | Step::FocusOpenLog
                 | Step::FocusCloseLog
                 | Step::FocusSessionsPage
+                | Step::FocusLargerConversation
                 | Step::FocusContinue
                 | Step::FocusResume
                 | Step::FocusRetryContinue
@@ -1812,6 +1814,7 @@ impl Plan {
                         Step::FocusOpenLog => "DriverOpenLog",
                         Step::FocusCloseLog => "DriverCloseLog",
                         Step::FocusSessionsPage => "DriverSessionsPage",
+                        Step::FocusLargerConversation => "DriverLargerConversation",
                         Step::FocusContinue => "DriverContinue",
                         Step::FocusResume => "DriverResume",
                         Step::FocusRetryContinue => "DriverRetryContinue",
@@ -2305,6 +2308,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
         "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.settings,cx.reduce_motion()),
         "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
+        "text_sizes":[d.palette.ui_size as u8, d.palette.chat_size as u8, d.palette.code_size as u8],
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
         "page_starts":d.pages.driver_starts,

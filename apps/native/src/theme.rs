@@ -71,6 +71,7 @@ pub struct Palette {
     pub ui_size: f32,
     pub chat_size: f32,
     pub code_size: f32,
+    pub motion: MotionPreference,
     pub dark: bool,
 }
 
@@ -107,6 +108,7 @@ impl Palette {
             DEFAULT_UI_FONT_SIZE,
             DEFAULT_CHAT_FONT_SIZE,
             DEFAULT_CODE_FONT_SIZE,
+            MotionPreference::System,
         )
     }
 
@@ -135,6 +137,7 @@ impl Palette {
             f32::from(preferences.ui_font_size),
             f32::from(preferences.conversation_font_size),
             f32::from(preferences.code_font_size),
+            preferences.motion,
         )
     }
 
@@ -152,6 +155,7 @@ impl Palette {
         ui_size: f32,
         chat_size: f32,
         code_size: f32,
+        motion: MotionPreference,
     ) -> Self {
         let share = f64::from(contrast.min(100)) / 100.0;
         let dark = colors.tone() == Tone::Dark;
@@ -235,6 +239,7 @@ impl Palette {
             ui_size,
             chat_size,
             code_size,
+            motion,
             dark,
         }
     }
