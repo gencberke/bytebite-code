@@ -9,9 +9,12 @@ import { composerReady } from '../native/measurement-page.mjs'
 
 const prefix = 'Codex peer is working.'
 const prompts = ['Continue stream A', 'Interrupt stream B']
-const streams = ['A', 'B'].map((letter) => ({
-  reply: Array.from({ length: 60 }, (_, n) => ' ' + letter + String(n).padStart(2, '0')).join(''),
-  fragments: 60,
+// Both streams advance throughout the scored four seconds. B then waits for
+// Stop at a fixed byte boundary while A continues. A wall-clock click can
+// race an extra fragment on either driver.
+const streams = [60, 32].map((fragments, i) => ({
+  reply: Array.from({ length: fragments }, (_, n) => ' ' + 'AB'[i] + String(n).padStart(2, '0')).join(''),
+  fragments,
   perTick: 1,
   intervalMs: 160
 }))
@@ -48,6 +51,7 @@ export const paneSteps = [
   mark('together'),
   pause(paneRoute.togetherMs),
   mark('target'),
+  wait({ status: 'working', reply_bytes: prefix.length + streams[1].reply.length }),
   { op: 'click_stop' },
   wait({ status: 'interrupted' }),
   pause(350),
@@ -100,7 +104,8 @@ async function releaseStreams(control) {
 
 async function finishRemaining(control) {
   await until(
-    async () => (await jsonLines(join(control, 'peer.jsonl'))).some((e) => e.stage === 'measure-stream-emitted'),
+    async () =>
+      (await jsonLines(join(control, 'peer.jsonl'))).filter((e) => e.stage === 'measure-stream-emitted').length === 2,
     'remaining stream emitted'
   )
   await writeFile(join(control, 'continue'), '')
@@ -201,6 +206,10 @@ export async function runBrowserPanes(app, checkpoint) {
   await observe('together')
   await sleep(paneRoute.togetherMs)
   await observe('target')
+  await until(async () => {
+    const [target] = await browser.execute(pagePanes)
+    return target?.sessionId === b && target.status === 'working' && target.reply === prefix + streams[1].reply
+  }, 'B finished streaming and is waiting for Stop')
   await browser.$(left + ' button[aria-label="Stop the agent"]').click({ button: 'left' })
   await browser.$(left + ' [data-turn-status="interrupted"]').waitForExist()
   await sleep(350)
@@ -227,13 +236,21 @@ export function verifyPanePeer(events) {
   const stops = events.filter((e) => e.stage === 'interrupt')
   assert.equal(received.length, 2)
   assert.equal(events.filter((e) => e.stage === 'turn-started').length, 2)
-  assert.equal(events.filter((e) => e.stage === 'measure-stream-emitted').length, 1)
+  const emitted = events.filter((e) => e.stage === 'measure-stream-emitted')
+  assert.deepEqual(
+    emitted.map((e) => e.value.bytes),
+    [streams[1].reply.length, streams[0].reply.length]
+  )
   assert.deepEqual(
     events.filter((e) => e.stage === 'terminal').map((e) => e.value),
     ['interrupted', 'completed']
   )
   assert.equal(new Set(received.map((e) => e.value.params.threadId)).size, 2)
   assert.equal(stops.length, 1, 'one targeted Stop')
+  assert.ok(
+    events.indexOf(emitted[0]) < events.indexOf(stops[0]) && events.indexOf(stops[0]) < events.indexOf(emitted[1]),
+    'Stop must fall between the two emission boundaries'
+  )
   assert.equal(terminals.length, 2)
   assert.ok(deltas.every((e) => received.some((r) => r.value.params.threadId === e.value.params.threadId)))
   const turns = received.map(({ pid, value: { params } }, i) => {
@@ -248,7 +265,7 @@ export function verifyPanePeer(events) {
     assert.ok(turnId && changes.every((e) => e.pid === pid && e.value.params.turnId === turnId))
     assert.ok(events.indexOf(received[i]) < events.indexOf(changes[0]))
     const fragments = changes.length - 1
-    assert.ok(i ? fragments > 0 && fragments < streams[i].fragments : fragments === streams[i].fragments)
+    assert.equal(fragments, streams[i].fragments)
     const reply = changes.map((e) => e.value.params.delta).join('')
     assert.equal(reply, prefix + streams[i].reply.slice(0, fragments * 4))
     assert.ok(events.indexOf(changes[1]) < events.indexOf(stops[0]), 'both streams must emit before Stop')

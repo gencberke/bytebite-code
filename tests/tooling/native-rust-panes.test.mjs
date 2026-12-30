@@ -22,8 +22,9 @@ function journal() {
   }
   for (let n = 0; n < 60; n++) {
     delta('a', paneRoute.streams[0].reply.slice(4 * n, 4 * n + 4))
-    if (n < 30) delta('b', paneRoute.streams[1].reply.slice(4 * n, 4 * n + 4))
-    if (n === 29) {
+    if (n < 32) delta('b', paneRoute.streams[1].reply.slice(4 * n, 4 * n + 4))
+    if (n === 31) {
+      add('measure-stream-emitted', { bytes: 128 })
       add('interrupt', { threadId: 'b', turnId })
       end('b', 'interrupted')
     }
@@ -125,4 +126,18 @@ test('a different amount of work before Stop cannot enter paired scores', () => 
   const summary = summarize([{ number: 1, tauri: first, gpui: second }])
   assert.deepEqual(summary.matched, [])
   assert.match(summary.excluded[0].reason, /fragment counts/)
+})
+
+test('a targeted Stop arriving before B reaches its fixed reply length cannot score', () => {
+  const events = journal()
+  const stop = events.splice(
+    events.findIndex((e) => e.stage === 'interrupt'),
+    1
+  )[0]
+  events.splice(
+    events.findIndex((e) => e.stage === 'measure-stream-emitted'),
+    0,
+    stop
+  )
+  assert.throws(() => verifyPanePeer(events), /emission boundaries/)
 })
