@@ -435,6 +435,23 @@ impl RunningTasks {
         self.0.is_empty()
     }
 
+    pub(super) fn matches_review(
+        &self,
+        parent: &str,
+        reviewed: &std::collections::BTreeSet<String>,
+    ) -> bool {
+        let mut count = 0;
+        for (id, task) in &self.0 {
+            if task.parent == parent {
+                if !reviewed.contains(id) {
+                    return false;
+                }
+                count += 1;
+            }
+        }
+        count == reviewed.len()
+    }
+
     /// Whether `session` delegated a task that still runs.
     pub(super) fn of_parent(&self, session: &str) -> bool {
         self.0.values().any(|task| task.parent == session)

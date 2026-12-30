@@ -320,6 +320,9 @@ try {
       await writeFile(join(control, 'release-b'), '', { flag: 'wx' })
       if (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 5)) {
         await writeFile(join(control, 'follow-b-started'), '', { flag: 'wx' })
+        if (await observed(join(control, 'peer.jsonl'), '"value":"interrupted"', 2)) {
+          await writeFile(join(control, 'children-stopped'), '', { flag: 'wx' })
+        }
       }
     }
   }
@@ -625,15 +628,24 @@ try {
     // Releasing the attachment on Quit can legitimately clean remaining terminals.
     const end = events.at(-1).state.wire_bytes_before_quit
     assert.ok(Number.isSafeInteger(end) && end > 0 && end <= wire.length, 'missing task check boundary')
-    const during = parseLines(wire.subarray(0, end))
+    const stop = delegateWait ? events.find((e) => e.name === 'before-stop').state.wire_bytes_before_stop : end
+    assert.ok(Number.isSafeInteger(stop) && stop > 0 && stop <= end)
+    const during = parseLines(wire.subarray(0, stop))
     if (delegateWait) {
-      // Quit can interrupt the children. Both must still be running after returning to the parent.
+      // Only the newly reviewed A + B2 confirmation can interrupt these two Turns.
+      const stopping = parseLines(wire.subarray(stop, end))
+      const interrupted = stopping
+        .filter((e) => e.direction === 'out' && e.message.method === 'turn/interrupt')
+        .map((e) => e.message.params)
+      assert.equal(interrupted.length, 2)
+      // Quit can interrupt children too. Prove both requests preceded Quit.
       const release = events.find((e) => e.name === 'release-b').state
       const boundary = release.wire_bytes_before_followup
       assert.ok(Number.isSafeInteger(boundary) && boundary > 0 && boundary < end)
       const initial = parseLines(wire.subarray(0, boundary))
       const starts = (entries) =>
         entries.filter((e) => e.direction === 'out' && e.message.method === 'turn/start').map((e) => e.message.params)
+      assert.equal(starts(stopping).length, 0)
       const first = starts(initial)
       assert.equal(first.length, 3)
       const parent = first[0].threadId
@@ -663,6 +675,15 @@ try {
       assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === 'turn/interrupt'))
       const all = starts(during)
       assert.equal(all.length, 5)
+      const originalA = first.find((p) => p.input[0].text === 'Hold archive child A')
+      assert.deepEqual(interrupted.map((p) => p.threadId).sort(), [originalA.threadId, b].sort())
+      assert.ok(interrupted.every((p) => p.turnId))
+      assert.notEqual(interrupted.find((p) => p.threadId === b).turnId, ends(during)[1].turn.id)
+      const stopped = ends(parseLines(wire)).filter((p) => p.turn.status === 'interrupted')
+      assert.deepEqual(
+        stopped.map((p) => [p.threadId, p.turn.id]).sort(),
+        interrupted.map((p) => [p.threadId, p.turnId]).sort()
+      )
       const sequence = during.filter((e) => e.message.method === 'turn/completed' || e.message.method === 'turn/start')
       const tail = sequence.slice(4).map(({ message }) => [message.method, message.params.threadId])
       assert.deepEqual(tail.slice(0, 2), [

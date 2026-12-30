@@ -20,6 +20,10 @@ enum Action {
         session: String,
         observed: u32,
     },
+    ArchiveDelegated {
+        session: String,
+        reviewed: std::collections::BTreeSet<String>,
+    },
     CancelArchiveWait {
         session: String,
         observed: u32,
@@ -59,6 +63,22 @@ impl LocalTarget {
             action: Action::Archive {
                 session: session.into(),
                 observed,
+            },
+        }
+    }
+
+    /// A follow-up can replace a task without changing the title, child
+    /// Session or number of running tasks shown in an open archive dialog.
+    pub fn archive_delegated(
+        epoch: &str,
+        session: &str,
+        reviewed: &[bytebite_code_contracts::RunningDelegatedTask],
+    ) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::ArchiveDelegated {
+                session: session.into(),
+                reviewed: reviewed.iter().map(|task| task.task_id.clone()).collect(),
             },
         }
     }
@@ -158,6 +178,18 @@ impl LocalTarget {
         // A Session can emit several SessionArchived notifications while
         // still archived. Only an actual transition changes the generation.
         match (&self.action, command) {
+            (
+                Action::ArchiveDelegated {
+                    session: id,
+                    reviewed,
+                },
+                Command::ArchiveWithDelegatedTasks { .. },
+            ) => {
+                return *id == row.id
+                    && row.archive.is_none()
+                    && !reviewed.is_empty()
+                    && state.running_tasks.matches_review(id, reviewed);
+            }
             (
                 Action::CancelArchiveWait {
                     session: id,

@@ -1277,7 +1277,7 @@ impl Plan {
                                     | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
-                                        | ArchiveControl::AfterTasks | ArchiveControl::CancelWait
+                                        | ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CloseReview | ArchiveControl::CancelWait
                                 )
                             ) || cx
                                 .update(|_, cx| cx.global::<ControlTarget>().center.is_some())?
@@ -1961,10 +1961,15 @@ impl Plan {
                 state["wire_bytes_before_retry"] = json!(offset);
             }
             if let Step::Mark { name } = step
-                && matches!(name.as_str(), "tasks-observed" | "release-b")
+                && matches!(
+                    name.as_str(),
+                    "tasks-observed" | "release-b" | "before-stop"
+                )
             {
                 let root = self.directory.parent().context("missing driver root")?;
-                let field = if name == "release-b" {
+                let field = if name == "before-stop" {
+                    "wire_bytes_before_stop"
+                } else if name == "release-b" {
                     "wire_bytes_before_followup"
                 } else {
                     "wire_bytes_before_quit"
@@ -2184,6 +2189,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("delete_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverDelete")))),
             ("session_pinned".into(), json!(session.map(|s| s.pinned))),
             ("session_editing".into(), json!(d.editing_session())),
+            ("archive_refused".into(), json!(d.archive_refused())),
             (
                 "selected_suggestion".into(),
                 json!(d.suggestions.read(cx).driver_selected_suggestion()),
@@ -2771,6 +2777,8 @@ pub(super) enum ChildControl {
 pub(super) enum ArchiveControl {
     Archive,
     AfterTasks,
+    StopTasks,
+    CloseReview,
     CancelWait,
     Open,
     SettingsRestore,
@@ -3095,6 +3103,8 @@ impl Control {
                 };
                 return Some(format!("{prefix}-{}-{}", d.model.snapshot.epoch, item.id));
             }
+            Self::Archive(ArchiveControl::CloseReview) => return Some("session-cancel".into()),
+            Self::Archive(ArchiveControl::StopTasks) => return Some("stop-and-archive".into()),
             Self::Archive(ArchiveControl::AfterTasks) => return Some("archive-after".into()),
             Self::Archive(ArchiveControl::CancelWait) => {
                 let session = d.summary(d.active)?;
@@ -3302,14 +3312,19 @@ impl Control {
             Self::Workspace | Self::Permissions | Self::Model => {
                 d.popover.is_none() && tab.session.is_none() && !d.covered()
             }
-            Self::Archive(ArchiveControl::AfterTasks | ArchiveControl::CancelWait) => {
+            Self::Archive(
+                ArchiveControl::AfterTasks
+                | ArchiveControl::StopTasks
+                | ArchiveControl::CloseReview
+                | ArchiveControl::CancelWait,
+            ) => {
                 d.online
                     && !d.covered()
                     && tab.archive.is_none()
                     && d.summary(d.active).is_some_and(|s| {
                         s.archive.is_none() && s.running_delegated_tasks == Some(2)
                     })
-                    && if self == Self::Archive(ArchiveControl::AfterTasks) {
+                    && if self != Self::Archive(ArchiveControl::CancelWait) {
                         d.editing_session()
                             && matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     } else {

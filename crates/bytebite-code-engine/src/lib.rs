@@ -2292,6 +2292,7 @@ impl Engine {
         if !matches!(
             operation,
             Command::ArchiveSession { .. }
+                | Command::ArchiveWithDelegatedTasks { .. }
                 | Command::RestoreSession { .. }
                 | Command::CancelArchiveWait { .. }
         ) && let Some(session) = operation.session_id()

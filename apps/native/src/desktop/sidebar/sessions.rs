@@ -100,6 +100,18 @@ fn waiting(s: &SessionSummary) -> bool {
 }
 
 impl Desktop {
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn archive_refused(&self) -> bool {
+        self.sidebar_state
+            .session_edit
+            .as_ref()
+            .is_some_and(|edit| {
+                matches!(edit.action, SessionAction::Archive(_))
+                    && edit.pending.is_none()
+                    && edit.error.is_some()
+            })
+    }
+
     pub(in crate::desktop) fn editing_session(&self) -> bool {
         self.sidebar_state.session_edit.is_some()
     }
@@ -168,7 +180,9 @@ impl Desktop {
                     command_id,
                 }
             }
-            (SessionAction::Archive(running), Submit::Resolve(tasks)) if !running.is_empty() => {
+            (SessionAction::Archive(running), Submit::Resolve(tasks))
+                if !running.is_empty() && edit.error.is_none() =>
+            {
                 Command::ArchiveWithDelegatedTasks {
                     session_id,
                     command_id,
@@ -179,9 +193,18 @@ impl Desktop {
         };
         let archive = matches!(edit.action, SessionAction::Archive(_));
         let token = command.id().to_owned();
-        // Delegated-task choices use their own confirmation and can register a wait.
+        // A second window can start another task on the same child while
+        // this dialog stays open. Bind both choices to the displayed tasks.
         let sent = if matches!(&command, Command::ArchiveSession { .. }) {
             self.send_archive(command, edit.title.clone(), cx)
+        } else if let SessionAction::Archive(reviewed) = &edit.action {
+            let observed =
+                bytebite_code_native_client::workspace_access::LocalTarget::archive_delegated(
+                    &edit.epoch,
+                    &edit.session,
+                    reviewed,
+                );
+            self.send_observed(command, Some(observed), cx)
         } else {
             self.send(command, cx)
         };
@@ -292,7 +315,9 @@ impl Desktop {
                         .font_weight(FontWeight::MEDIUM)
                         .child(format!("Archive “{}”?", edit.title)),
                 );
-                if !tasks.is_empty() {
+                if !tasks.is_empty() && edit.error.is_some() {
+                    body = body.child("Reopen the session menu to review the current tasks.");
+                } else if !tasks.is_empty() {
                     let one = tasks.len() == 1;
                     body = body.child(if one {
                         "This session has a delegated task running.".to_owned()
