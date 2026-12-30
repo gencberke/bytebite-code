@@ -591,6 +591,10 @@ fn luminance(color: Rgb) -> f64 {
     0.2126 * to_linear(color[0]) + 0.7152 * to_linear(color[1]) + 0.0722 * to_linear(color[2])
 }
 
+pub(crate) fn srgb_contrast(foreground: u32, background: u32) -> f64 {
+    contrast_ratio(rgb(foreground), rgb(background))
+}
+
 /// WCAG contrast ratio between two opaque colors.
 fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
     let (high, low) = {

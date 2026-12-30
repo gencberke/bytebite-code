@@ -123,9 +123,15 @@ impl Position {
             cancel: cancel.0.clone(),
             deadline: Instant::now() + Duration::from_secs(15),
         };
-        let permit = WORKERS
-            .try_acquire()
-            .map_err(|_| "Other previews are still loading. Try again shortly.")?;
+        // A rapid jump can supersede both slide workers before the next
+        // cancellation check. Wait for a slot without queuing blocking jobs.
+        let busy = "Other previews are still loading. Try again shortly.";
+        let permit = if self.opened && self.source.format == Format::Pptx {
+            WORKERS.acquire().await.map_err(|_| busy)?
+        } else {
+            WORKERS.try_acquire().map_err(|_| busy)?
+        };
+        guard.check()?;
         let result = worker(move || {
             let _permit = permit;
             let mut page = Page::new(&self.source.path);

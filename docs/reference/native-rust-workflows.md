@@ -484,3 +484,13 @@ per-run source manifests to identify the earlier builds.
   Windows runs passed 33 checks at `f1599d4f` and 13 at `2602c7f1`.
   The latter run took 0.74 s after a 520.95 s build. These were compiled
   controls without interactive desktop access. Debian remained on battery.
+- Follow-up on `local-slides-neon.md`. A malformed relationship hid a
+  readable caption at step 39 of `local-slide-contrast/slide-contrast-red`.
+  The same 45 steps passed in `slide-contrast-c`. Light text now uses dark
+  ink on plain white paper, while text on an image retains its own color.
+  A jump drops obsolete work before admitting the next visible read.
+  `local-slide-jump/slide-jump-a` reached the correct twelfth and first
+  pages after rapid jumps across expensive slides (49 steps). The
+  screenshots verify the displayed pages, not worker cancellation latency.
+  Windows passed 25 document and table checks at `1bb51509` before this
+  follow-up, with 520.96 s for compilation and 0.76 s for execution.

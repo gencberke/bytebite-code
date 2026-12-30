@@ -323,7 +323,7 @@ pub struct Inspector {
     suspended: std::collections::HashMap<(String, String), CommentEditor>,
     generation: u64,
     task: Option<Task<()>>,
-    slide_task: Option<Task<()>>,
+    slide_task: Option<(usize, Task<()>)>,
     document_number: Option<document::navigation::Number>,
     document_expanded: bool,
     preview_focus: gpui::FocusHandle,

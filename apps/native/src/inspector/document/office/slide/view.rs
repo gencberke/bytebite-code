@@ -62,7 +62,7 @@ impl Scene {
                     .flex_col()
                     .text_size(px(size))
                     .line_height(relative(1.15))
-                    .text_color(rgb(shape.color.unwrap_or(0x000000)))
+                    .text_color(rgb(shape.color.unwrap_or(0)))
                     .when(shape.bold == Some(true), |el| {
                         el.font_weight(FontWeight::BOLD)
                     })

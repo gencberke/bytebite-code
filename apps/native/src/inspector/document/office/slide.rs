@@ -138,6 +138,24 @@ pub(super) fn read<R: Read + Seek>(
     part: &str,
     canvas: Option<[i64; 2]>,
 ) -> Result<Option<Scene>> {
+    // The slide text is independently validated by the reading layout.
+    // A missing template or bad picture must not hide otherwise readable
+    // content. Cancellation and revision failures are never downgraded.
+    match positioned(archive, budget, part, canvas) {
+        Err(reason) if reason == INVALID || reason == LIMIT => {
+            budget.check()?;
+            Ok(None)
+        }
+        result => result,
+    }
+}
+
+fn positioned<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    budget: &Budget,
+    part: &str,
+    canvas: Option<[i64; 2]>,
+) -> Result<Option<Scene>> {
     let Some([w, h]) = canvas else {
         return Ok(None);
     };
@@ -167,7 +185,7 @@ pub(super) fn read<R: Read + Seek>(
     let mut images = Vec::new();
     let mut loaded = HashMap::new();
     let mut remaining = 8 * MIB;
-    for shape in shapes {
+    for mut shape in shapes {
         if shape.image.is_none() && shape.text.trim().is_empty() {
             continue;
         }
@@ -187,14 +205,7 @@ pub(super) fn read<R: Read + Seek>(
                 if images.len() >= 16 {
                     return Ok(None);
                 }
-                let image = match picture::read(archive, budget, name, &mut remaining) {
-                    Ok(image) => image,
-                    Err(reason) if reason == INVALID || reason == LIMIT => {
-                        budget.check()?;
-                        return Ok(None);
-                    }
-                    Err(reason) => return Err(reason),
-                };
+                let image = picture::read(archive, budget, name, &mut remaining)?;
                 let index = images.len();
                 images.push(image);
                 loaded.insert(name, index);
@@ -203,6 +214,23 @@ pub(super) fn read<R: Read + Seek>(
         } else {
             None
         };
+        // A light master title can disappear on our white paper. Use
+        // default ink there, but preserve intentional text over a photo.
+        if picture.is_none()
+            && shape
+                .color
+                .is_some_and(|ink| crate::theme::srgb_contrast(ink, 0xffffff) < 3.)
+            && !layers.iter().any(|layer: &Layer| {
+                let [left, top, width, height] = layer.rect;
+                layer.picture.is_some()
+                    && x < left + width
+                    && left < x + cx
+                    && y < top + height
+                    && top < y + cy
+            })
+        {
+            shape.color = None;
+        }
         layers.push(Layer {
             rect,
             shape,

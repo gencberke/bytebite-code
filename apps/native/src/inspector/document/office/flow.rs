@@ -56,6 +56,7 @@ impl Inspector {
                     })
                 });
             }
+            self.slide_task = None;
             self.screen.office = Some(Anchor {
                 revision: doc.source.revision.clone(),
                 binding: doc.source.binding.clone(),
@@ -74,6 +75,15 @@ impl Inspector {
             && let Some(anchor) = &self.screen.office
         {
             let range = navigation::nearby(&anchor.list);
+            // Drop the obsolete future so its cooperative worker releases
+            // the range reader instead of blocking a jump to a distant page.
+            if self
+                .slide_task
+                .as_ref()
+                .is_some_and(|(index, _)| !range.contains(index))
+            {
+                self.slide_task = None;
+            }
             let content = &mut self.screen.page.office;
             content.pages.retain(|i, _| range.contains(i));
             content.failed.retain(|i| range.contains(i));
@@ -294,7 +304,7 @@ impl Inspector {
                 let doc = doc.clone();
                 let engine = self.engine.clone();
                 let generation = self.generation;
-                self.slide_task = Some(cx.spawn_in(window, async move |weak, cx| {
+                let task = cx.spawn_in(window, async move |weak, cx| {
                     let result = doc.read(engine, index).await;
                     _ = weak.update_in(cx, |view, _, cx| {
                         if view.generation != generation {
@@ -325,7 +335,8 @@ impl Inspector {
 
                         cx.notify();
                     });
-                }));
+                });
+                self.slide_task = Some((index, task));
             }
         }
         // Keep the last sheet of paper reachable at the same reading line.
