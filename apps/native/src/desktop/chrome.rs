@@ -9,6 +9,7 @@ use crate::{
 
 use gpui_component::WindowExt;
 use navigation::{Pane, Placement, TabDrag};
+use sidebar::StatusPosition;
 
 /// The focused input can also be a question, quote, search or a side chat.
 /// Let GPUI resolve ownership and discard registrations from removed views.
@@ -131,7 +132,7 @@ fn insertion(pane: &Pane, dragged: TabId, x: Pixels) -> Option<TabId> {
     })
 }
 
-const BAR: f32 = 36.;
+pub(super) const BAR: f32 = 36.;
 const MIN_CHAT: f32 = 240.;
 pub(super) const MIN_PANEL: f32 = 320.;
 
@@ -553,6 +554,7 @@ impl Desktop {
         &mut self,
         pane: &Pane,
         width: f32,
+        status: bool,
         window: &mut Window,
         cx: &mut Cx,
         header: impl Fn(&Self, f32, &Cx) -> Div,
@@ -580,6 +582,19 @@ impl Desktop {
         } else {
             self.panel_width.min(width - MIN_CHAT).max(MIN_PANEL)
         };
+        let position =
+            status.then(|| StatusPosition::collapsed(if replaces { width } else { width - right }));
+        let rail = StatusPosition::reserved(position);
+        // Keep the existing minimum chat width when shrinking a docked panel.
+        let right = if replaces {
+            width - rail
+        } else if rail > 0. && right > 0. && !split {
+            right.min((width - rail - MIN_CHAT).max(MIN_PANEL))
+        } else if rail > 0. && split {
+            right.min((width - rail - 200.).max(0.))
+        } else {
+            right
+        };
         let mut body = row()
             .items_stretch()
             .relative()
@@ -600,15 +615,15 @@ impl Desktop {
         if !replaces {
             let session = self.tabs[&key].session.is_some();
             let inset = if session && key == self.active && self.popover == Some(Popover::Detail) {
-                details::margin(width - right)
+                details::margin(width - right - rail)
             } else {
                 0.
             };
             let view = if session {
                 self.sync_composer_hint(key, window, cx);
-                self.conversation(key, width - right - inset, window, cx)
+                self.conversation(key, width - right - rail - inset, window, cx)
             } else {
-                self.welcome(key, width - right, window, cx)
+                self.welcome(key, width - right - rail, window, cx)
             };
             let bounds = pane.body.clone();
             let chat = column()
@@ -668,7 +683,7 @@ impl Desktop {
                     .min_w_0()
                     .overflow_hidden()
                     .child(header(self, width - right, cx))
-                    .child(chat.min_h_0().flex_1().mr(px(inset))),
+                    .child(self.status_body(chat.min_h_0().flex_1().mr(px(inset)), position, cx)),
             );
         }
         if side {
@@ -699,7 +714,7 @@ impl Desktop {
             column()
                 .size_full()
                 .child(header(self, width, cx))
-                .child(body)
+                .child(self.status_body(body, position, cx))
         } else {
             body
         }
@@ -767,15 +782,14 @@ impl Desktop {
             } else {
                 0.
             };
-        self.sync_activity_computers(
-            sidebar > 0. && self.activity && self.usage_watch.visible && window.is_visible(),
-            cx,
-        );
+        let collapsed = sidebar == 0. && self.peer.is_none();
+        let listing = sidebar > 0. || self.sidebar_peeking();
+        let observe = listing && self.activity && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);
-        if sidebar <= 0. {
+        if !listing {
             self.sidebar_state.row_refresh.set(i64::MAX);
         }
-        if sidebar > 0. && self.activity {
+        if listing && self.activity {
             if self.sidebar_state.refresh <= chrono::Utc::now().timestamp_millis() {
                 self.rebuild_sidebar();
                 // A scene tick may reach the grouping deadline before the
@@ -841,29 +855,30 @@ impl Desktop {
                 frame_width,
                 cx,
             ));
-            frame = if let Some(peer) = &self.peer {
-                frame.child(fill().min_h_0().child(peer.clone()))
+            let position = collapsed.then(|| StatusPosition::collapsed(frame_width));
+            let page = if let Some(peer) = &self.peer {
+                fill().min_h_0().child(peer.clone())
             } else if self.settings {
-                frame.child(fill().min_h_0().child(self.preferences.clone()))
+                fill().min_h_0().child(self.preferences.clone())
             } else if self.library {
-                self.extensions
-                    .update(cx, |view, cx| view.set_panel_width(frame_width, cx));
-                frame.child(fill().min_h_0().child(self.extensions.clone()))
+                self.extensions.update(cx, |view, cx| {
+                    view.set_panel_width(frame_width - StatusPosition::reserved(position), cx)
+                });
+                fill().min_h_0().child(self.extensions.clone())
             } else {
-                frame.child(
-                    column()
-                        .flex_1()
-                        .items_center()
-                        .justify_center()
-                        .child(button(
-                            "recover-draft",
-                            "Retry opening draft",
-                            p,
-                            cx,
-                            |s, w, cx| s.open(None, false, w, cx),
-                        )),
-                )
+                column()
+                    .flex_1()
+                    .items_center()
+                    .justify_center()
+                    .child(button(
+                        "recover-draft",
+                        "Retry opening draft",
+                        p,
+                        cx,
+                        |s, w, cx| s.open(None, false, w, cx),
+                    ))
             };
+            frame = frame.child(self.status_body(page, position, cx));
             main = main.child(frame);
         } else {
             let columns = if split && !stacked { 2. } else { 1. };
@@ -893,11 +908,14 @@ impl Desktop {
                     .when(i > 0 && !stacked, |el| {
                         el.border_l_1().border_color(p.border)
                     })
-                    .child(
-                        self.pane_body(pane, width, window, cx, |this, available, cx| {
-                            header(this, Some(pane), i == 0, available, cx)
-                        }),
-                    );
+                    .child(self.pane_body(
+                        pane,
+                        width,
+                        collapsed && i == usize::from(stacked),
+                        window,
+                        cx,
+                        |this, available, cx| header(this, Some(pane), i == 0, available, cx),
+                    ));
                 groups = groups.child(frame);
             }
             if let Some((_, landing)) = self.layout.preview
@@ -927,6 +945,7 @@ impl Desktop {
         // The virtual list builds its rows during layout. Collect their
         // deadlines before arming one wakeup for rows, tabs and grouping.
         cx.defer_in(window, move |this, window, cx| {
+            this.sync_activity_computers(observe && !this.closing(), cx);
             let deadline = refresh.get().min(this.sidebar_state.row_refresh.get());
             let visible = this.usage_watch.visible && window.is_visible();
             activity::sync_clock(this, |view| &mut view.sidebar_clock, visible, deadline, cx);
@@ -992,6 +1011,9 @@ impl Desktop {
                             )),
                     ),
             );
+        }
+        if collapsed && !self.sidebar {
+            area = self.sidebar_edge(area, window, cx);
         }
         if let Some(search) = &self.search {
             if search.read(cx).is_find() {
@@ -1116,6 +1138,7 @@ impl Desktop {
         }
         if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
             self.layout.preview = None;
+            self.close_sidebar_peek(window, cx);
             cx.stop_propagation();
             return;
         }
@@ -1143,6 +1166,12 @@ impl Desktop {
         // An expanded preview owns Escape. A hidden Find bar, queue edit
         // or Stop shortcut must not act on the same key.
         if key == "escape" && self.expanded_preview(cx) {
+            return;
+        }
+        if key == "escape" && self.sidebar_peeking() && self.popover.is_none() {
+            self.close_sidebar_peek(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         // A click on a transcript control moves focus out of Find. Escape
@@ -1380,6 +1409,9 @@ impl Render for Desktop {
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
         self.sync_file_drag(window, cx);
+        if self.sidebar_peeking() && !self.can_peek(window, cx) {
+            self.retire_sidebar_peek(window, cx);
+        }
         if self.pages.active() && self.pages_covered(window, cx) {
             self.pages.cover();
         }

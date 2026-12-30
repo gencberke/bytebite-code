@@ -275,7 +275,7 @@ impl Desktop {
     pub(in crate::desktop) fn release_undo_focus(&mut self, window: &mut Window, cx: &mut Cx) {
         if let Some(focus) = self.sidebar_state.undo.focus.take()
             && focus.is_focused(window)
-            && self.sidebar
+            && (self.sidebar || self.sidebar_peeking())
             && self.peer.is_none()
         {
             self.archive_heading.focus(window, cx);

@@ -238,6 +238,14 @@ after its first offscreen frame. It checks visibility and activation at
 every recorded step. Use a visible run for launch, presentation, timing
 and interactions that require visibility, including live questions.
 
+Run `sidebar-peek` in a visible, active test window. The driver collapses
+the sidebar, opens Usage and Keep computer awake at different widths, and
+dismisses the temporary list without arming Stop. It drags a Session from
+that list to the tab strip over a different active tab. The list must
+withdraw before release. The original tab, draft and single provider Turn
+must survive the drop. The test waits for the reveal to reach its target
+before using the card and checks menu dismissal separately.
+
 ## Connected browser with the native host
 
 This separate functional check opens a GPUI window on the Mac. Build the

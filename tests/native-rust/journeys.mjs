@@ -6,6 +6,7 @@ import { checkWelcome, question, screens, welcome } from './screens.mjs'
 
 const wait = (state) => ({ op: 'wait', state })
 const click = (x, y) => ({ op: 'click', x, y })
+const pointer = (action, x, y) => ({ op: 'pointer', action, x, y })
 const capture = { op: 'capture' }
 const press = (key) => ({ op: 'key', key })
 const switchList = (direction, list) => [
@@ -1221,6 +1222,67 @@ export const journeys = {
       { op: 'action', action: 'previous_tab' },
       wait({ editor: true, session: true, tabs: 2, turns: 1 }),
       { op: 'check_draft', text: unsent },
+      capture
+    ]
+  },
+  'sidebar-peek': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'focus_sidebar_toggle' },
+      wait({ visible: true, sidebar: true, sidebar_toggle_focused: true }),
+      press('space'),
+      wait({ sidebar: false, sidebar_peek: false, sidebar_toggle_focused: true }),
+      capture,
+      // 1280 px main panel. The five controls sit at bottom left.
+      click(72, 824),
+      wait({ menu: 'usage' }),
+      press('escape'),
+      wait({ menu: null, editor: true }),
+      { op: 'text', text: 'unfinished' },
+      wait({ draft_bytes: 10 }),
+      pointer('move', 4, 320),
+      wait({ sidebar: false, sidebar_peek: true, editor: true }),
+      capture,
+      press('escape'),
+      wait({ sidebar: false, sidebar_peek: false, stop_armed: false, editor: true, draft_bytes: 10 }),
+      { op: 'check_draft', text: 'unfinished' },
+      pointer('move', 600, 320),
+      // Drag the existing Session out over a different tab. The floating
+      // list withdraws without destroying the source before mouse-up.
+      { op: 'action', action: 'new_tab' },
+      wait({ tabs: 2, session: false, editor: true }),
+      pointer('move', 4, 320),
+      wait({ sidebar_peek: true }),
+      pointer('press', 87, 237),
+      pointer('drag', 124, 239),
+      wait({ dragging: true }),
+      pointer('drag', 510, 18),
+      wait({ sidebar_peek: false, dragging: true, session: false }),
+      pointer('release', 510, 18),
+      wait({ dragging: false, sidebar: false, sidebar_peek: false, session: true, tabs: 2, editor: true }),
+      { op: 'check_draft', text: 'unfinished' },
+      { op: 'resize', width: 960, height: 760 },
+      wait({ width: 960, height: 760, sidebar: false, sidebar_peek: false }),
+      capture,
+      // The narrow Awake button is the final control in the 40 px rail.
+      click(20, 736),
+      wait({ menu: 'awake' }),
+      press('escape'),
+      wait({ menu: null, editor: true }),
+      pointer('move', 4, 320),
+      wait({ sidebar: false, sidebar_peek: true }),
+      click(55, 733),
+      wait({ sidebar_peek: true, menu: 'updates' }),
+      pointer('move', 600, 320),
+      wait({ sidebar_peek: true, menu: 'updates' }),
+      press('escape'),
+      wait({ sidebar_peek: true, menu: null }),
+      pointer('move', 615, 320),
+      wait({ sidebar: false, sidebar_peek: false, stop_armed: false, draft_bytes: 10 }),
+      { op: 'check_draft', text: 'unfinished' },
+      click(20, 632),
+      wait({ settings: true, sidebar: false, sidebar_peek: false }),
       capture
     ]
   },
@@ -2943,6 +3005,7 @@ const singleTurnCaptures = new Map([
   ['stop-before-receipt', 3],
   ['intake-queue-race', 3],
   ['stop-before-receipt-locked', 3],
+  ['sidebar-peek', 4],
   ['session-menu-keys', 4],
   ['activity-archive', 3],
   ['archive-tray', 4],

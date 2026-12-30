@@ -58,7 +58,7 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|archive-restore-race|activity-idle|activity-archive|activity-worktree|archive-tray|archive-undo|attachments|extensions|workspace-notice|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|session-menu-keys|session-keys|window-commands)
+  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|archive-restore-race|activity-idle|activity-archive|activity-worktree|archive-tray|archive-undo|attachments|extensions|workspace-notice|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|sidebar-peek|session-menu-keys|session-keys|window-commands)
     if [[ $journey == initial-provider* ]]; then touch "$root/control/primary-signed-out"; fi
     if [[ $journey == initial-provider-* ]]; then touch "$root/control/hold-second"; fi
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
@@ -279,7 +279,7 @@ case "$journey" in
   activity-worktree) captures=1 ;;
   stream-reply|delta-reply) captures=5 ;;
   tail-reply) captures=6 ;;
-  long-reply|large-diff) captures=4 ;;
+  long-reply|large-diff|sidebar-peek) captures=4 ;;
   *) captures=0 ;;
 esac
 if (( captures > 0 )); then

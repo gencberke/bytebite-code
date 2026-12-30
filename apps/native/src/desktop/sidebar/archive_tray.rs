@@ -117,6 +117,7 @@ impl Desktop {
 
 impl Desktop {
     pub(in crate::desktop) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Cx) {
+        self.sidebar_state.peek = Default::default();
         self.sidebar = !self.sidebar;
         self.schedule_layout(window, cx);
         if !self.sidebar {
@@ -286,7 +287,10 @@ impl Desktop {
     ) -> Option<&'a LocalArchiveEntry> {
         let prefs = self.preferences.read(cx);
         let page = prefs.tray()?;
-        if !self.sidebar || self.closing() || self.model.session(session).is_some() || page.loading
+        if !(self.sidebar || self.sidebar_peeking())
+            || self.closing()
+            || self.model.session(session).is_some()
+            || page.loading
         {
             return None;
         }

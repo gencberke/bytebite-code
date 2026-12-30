@@ -233,7 +233,21 @@ enum Step {
         x: u16,
         y: u16,
     },
+    Pointer {
+        x: u16,
+        y: u16,
+        action: Pointer,
+    },
     Capture,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Pointer {
+    Move,
+    Press,
+    Drag,
+    Release,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -483,6 +497,7 @@ impl Plan {
                         | Step::CheckSideDraft { .. }
                         | Step::Capture
                         | Step::Click { .. }
+                        | Step::Pointer { .. }
                         | Step::Scroll { .. }
                         | Step::Text {
                             immediate: false,
@@ -1085,8 +1100,9 @@ impl Plan {
                 | Step::ClickPermissions
                 | Step::ClickModel
                 | Step::ClickFork
+                | Step::Pointer { .. }
                 | Step::Click { .. } => {
-                    let point = if let Step::Click { x, y } = step {
+                    let point = if let Step::Click { x, y } | Step::Pointer { x, y, .. } = step {
                         let point = gpui::point(px(*x as f32), px(*y as f32));
                         let viewport = cx.update(|w, _| w.viewport_size())?;
                         ensure!(
@@ -1192,15 +1208,18 @@ impl Plan {
                             retry_offset =
                                 Some(fs::metadata(root.join("trace/codex.jsonl"))?.len());
                         }
+                        let held = matches!(step, Step::Pointer { action: Pointer::Drag | Pointer::Release, .. });
                         w.dispatch_event(
                             PlatformInput::MouseMove(MouseMoveEvent {
                                 position: point,
+                                pressed_button: held.then_some(MouseButton::Left),
                                 ..Default::default()
                             }),
                             cx,
                         );
                         let button = match step {
-                            Step::HoverWorkspaceNotice => return Ok(()),
+                            Step::Pointer { action: Pointer::Move | Pointer::Drag, .. }
+                            | Step::HoverWorkspaceNotice => return Ok(()),
                             Step::Sidebar {
                                 control: SidebarControl::Hover | SidebarControl::Status,
                             } => return Ok(()),
@@ -1209,15 +1228,20 @@ impl Plan {
                             } => MouseButton::Right,
                             _ => MouseButton::Left,
                         };
-                        w.dispatch_event(
-                            PlatformInput::MouseDown(MouseDownEvent {
-                                position: point,
-                                button,
-                                click_count: 1,
-                                ..Default::default()
-                            }),
-                            cx,
-                        );
+                        if !held {
+                            w.dispatch_event(
+                                PlatformInput::MouseDown(MouseDownEvent {
+                                    position: point,
+                                    button,
+                                    click_count: 1,
+                                    ..Default::default()
+                                }),
+                                cx,
+                            );
+                        }
+                        if matches!(step, Step::Pointer { action: Pointer::Press, .. }) {
+                            return Ok(());
+                        }
                         if matches!(step, Step::ClickStop) {
                             render::begin(render::Input::Stop, desktop, w, cx)?;
                         }
@@ -2140,6 +2164,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let shown = d.sidebar_state.grouping(&d.model);
     let saved = crate::activity::sidebar_grouping(&d.model.settings);
     state["activity_groups"] = json!([shown.attention, shown.last_activity]);
+    state["dragging"] = json!(cx.has_active_drag());
+    state["sidebar_peek"] = json!(d.sidebar_peeking() && d.sidebar_state.peek_visible.get());
     state["saved_activity"] = json!(super::sidebar::activity_view(&d.model));
     state["saved_groups"] = json!([saved.attention, saved.last_activity]);
     state["activity_worktree"] = json!(

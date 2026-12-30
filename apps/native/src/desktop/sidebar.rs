@@ -6,6 +6,8 @@ mod computers;
 mod filters;
 mod indicator;
 pub(super) use indicator::Indicator;
+mod peek;
+pub(super) use peek::StatusPosition;
 mod projects;
 mod sessions;
 use super::*;
@@ -59,6 +61,9 @@ impl Render for SessionRows {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) undo: archive_undo::Undo,
+    peek: peek::Peek,
+    #[cfg(feature = "driver")]
+    pub(super) peek_visible: std::cell::Cell<bool>,
     checkouts: checkouts::Checkouts,
     choices: choices::Choices,
     computers: computers::Computers,
@@ -938,6 +943,115 @@ impl Desktop {
             .child(position(menu, 8.))
     }
 
+    fn status_controls(&self, position: StatusPosition, cx: &Cx) -> Div {
+        let p = if position == StatusPosition::Sidebar {
+            sidebar_palette(self.palette)
+        } else {
+            self.palette
+        };
+        let mut footer = match position {
+            StatusPosition::Rail => column().items_center().pb(px(12.)).w(px(40.)),
+            StatusPosition::Bottom => row().h(px(36.)).absolute().left_0().bottom(px(8.)),
+            StatusPosition::Sidebar => row().h(px(36.)),
+        }
+        .flex_shrink_0()
+        .gap(px(2.))
+        .px(px(8.))
+        .child(
+            icon("settings", "Settings", "settings", p, cx, |this, w, cx| {
+                if this.dismiss(cx) {
+                    this.show_settings(false, w, cx);
+                }
+            })
+            .size(px(24.)),
+        );
+        for (which, popover, glyph) in [
+            (usage::Panel::Updates, Popover::Updates, "circle-arrow-up"),
+            (usage::Panel::Usage, Popover::Usage, "chart-column"),
+            (usage::Panel::Resources, Popover::Resources, "gauge"),
+        ] {
+            if which == usage::Panel::Usage && position == StatusPosition::Sidebar {
+                footer = footer.child(fill());
+            }
+            let highlight = which == usage::Panel::Updates
+                && self
+                    .model
+                    .snapshot
+                    .provider_updates
+                    .entries
+                    .iter()
+                    .any(|e| {
+                        matches!(
+                            e.state,
+                            ProviderUpdateState::Available | ProviderUpdateState::Failed
+                        )
+                    });
+            let popup = popover.clone();
+            footer = footer.child(
+                menu_icon(
+                    format!("sidebar-{which:?}"),
+                    usage::label(which, &self.model),
+                    glyph,
+                    p,
+                    cx,
+                    move |this, w, cx| this.toggle(popover.clone(), w, cx),
+                )
+                .size(px(24.))
+                .when(highlight || self.popover.as_ref() == Some(&popup), |d| {
+                    d.bg(p.selected)
+                }),
+            );
+        }
+        let awake = self.awake.status();
+        let label = format!("Keep computer awake, {}", menus::awake_status(&awake));
+        let open = self.popover == Some(Popover::Awake);
+        let ink = if open || awake.state == KeepAwakeState::Held {
+            p.foreground
+        } else {
+            p.foreground.opacity(0.8)
+        };
+        let cup = div()
+            .relative()
+            .size(px(16.))
+            .child(mark("coffee", 16., ink));
+        let cup = match awake.state {
+            KeepAwakeState::Held => cup.child(
+                div()
+                    .absolute()
+                    .top(px(-2.))
+                    .right(px(-2.))
+                    .size(px(6.))
+                    .rounded_full()
+                    .bg(p.foreground),
+            ),
+            KeepAwakeState::Failed => cup.child(
+                div()
+                    .absolute()
+                    .top(px(-4.))
+                    .right(px(-4.))
+                    .size(px(10.))
+                    .rounded(px(2.))
+                    .bg(p.sidebar)
+                    .child(mark("warning", 10., p.warning)),
+            ),
+            KeepAwakeState::Inactive => cup,
+        };
+        footer = footer.child(
+            menu_action("keep-awake", label.clone(), p, cx, |this, w, cx| {
+                this.toggle(Popover::Awake, w, cx)
+            })
+            .size(px(24.))
+            .justify_center()
+            .aria_expanded(open)
+            .when(open, |d| d.bg(p.hover))
+            .child(cup)
+            .tooltip(move |w, cx| {
+                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+            }),
+        );
+        footer
+    }
+
     pub(super) fn sidebar_view(&self, window: &mut Window, cx: &mut Cx) -> Div {
         let p = sidebar_palette(self.palette);
         let new_session = !self.library
@@ -1103,103 +1217,7 @@ impl Desktop {
             .session_rows
             .clone()
             .cached(StyleRefinement::default().size_full());
-        let mut footer = row()
-            .flex_shrink_0()
-            .h(px(36.))
-            .gap(px(2.))
-            .px(px(8.))
-            .child(
-                icon("settings", "Settings", "settings", p, cx, |this, w, cx| {
-                    if this.dismiss(cx) {
-                        this.show_settings(false, w, cx);
-                    }
-                })
-                .size(px(24.)),
-            );
-        for (which, popover, glyph) in [
-            (usage::Panel::Updates, Popover::Updates, "circle-arrow-up"),
-            (usage::Panel::Usage, Popover::Usage, "chart-column"),
-            (usage::Panel::Resources, Popover::Resources, "gauge"),
-        ] {
-            if which == usage::Panel::Usage {
-                footer = footer.child(fill());
-            }
-            let highlight = which == usage::Panel::Updates
-                && self
-                    .model
-                    .snapshot
-                    .provider_updates
-                    .entries
-                    .iter()
-                    .any(|e| {
-                        matches!(
-                            e.state,
-                            ProviderUpdateState::Available | ProviderUpdateState::Failed
-                        )
-                    });
-            let popup = popover.clone();
-            footer = footer.child(
-                menu_icon(
-                    format!("sidebar-{which:?}"),
-                    usage::label(which, &self.model),
-                    glyph,
-                    p,
-                    cx,
-                    move |this, w, cx| this.toggle(popover.clone(), w, cx),
-                )
-                .size(px(24.))
-                .when(highlight || self.popover.as_ref() == Some(&popup), |d| {
-                    d.bg(p.selected)
-                }),
-            );
-        }
-        let awake = self.awake.status();
-        let label = format!("Keep computer awake, {}", menus::awake_status(&awake));
-        let open = self.popover == Some(Popover::Awake);
-        let ink = if open || awake.state == KeepAwakeState::Held {
-            p.foreground
-        } else {
-            p.foreground.opacity(0.8)
-        };
-        let cup = div()
-            .relative()
-            .size(px(16.))
-            .child(mark("coffee", 16., ink));
-        let cup = match awake.state {
-            KeepAwakeState::Held => cup.child(
-                div()
-                    .absolute()
-                    .top(px(-2.))
-                    .right(px(-2.))
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(p.foreground),
-            ),
-            KeepAwakeState::Failed => cup.child(
-                div()
-                    .absolute()
-                    .top(px(-4.))
-                    .right(px(-4.))
-                    .size(px(10.))
-                    .rounded(px(2.))
-                    .bg(p.sidebar)
-                    .child(mark("warning", 10., p.warning)),
-            ),
-            KeepAwakeState::Inactive => cup,
-        };
-        footer = footer.child(
-            menu_action("keep-awake", label.clone(), p, cx, |this, w, cx| {
-                this.toggle(Popover::Awake, w, cx)
-            })
-            .size(px(24.))
-            .justify_center()
-            .aria_expanded(open)
-            .when(open, |d| d.bg(p.hover))
-            .child(cup)
-            .tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
-            }),
-        );
+        let footer = self.status_controls(StatusPosition::Sidebar, cx);
         let archive = self.archive_tray(p, window, cx);
         column()
             .w(px(self.sidebar_width))

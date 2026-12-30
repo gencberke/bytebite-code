@@ -256,6 +256,7 @@ pub struct Desktop {
     menu_anchor: Bounds<Pixels>,
     menu_trigger: Option<SharedString>,
     sidebar_toggle: FocusHandle,
+    peek_focus: FocusHandle,
     session_menu_return: Option<FocusHandle>,
     session_menu_rename: FocusHandle,
     escape_press: chrome::EscapePress,
@@ -554,6 +555,7 @@ impl Desktop {
             menu_anchor: Bounds::default(),
             menu_trigger: None,
             sidebar_toggle: cx.focus_handle().tab_stop(true),
+            peek_focus: cx.focus_handle(),
             session_menu_return: None,
             session_menu_rename: cx.focus_handle().tab_stop(true),
             escape_press: chrome::EscapePress::Up,
@@ -588,6 +590,9 @@ impl Desktop {
         cx.observe_window_visibility(window, |this, visibility, window, cx| {
             this.sync_attachments(window, cx);
             let visible = visibility == WindowVisibility::Visible;
+            if !visible {
+                this.close_sidebar_peek(window, cx);
+            }
             this.sync_window_reads(visible, cx);
             this.notifications
                 .foreground(visible && window.is_window_active());
@@ -599,6 +604,7 @@ impl Desktop {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
+                this.close_sidebar_peek(window, cx);
                 this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
