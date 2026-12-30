@@ -3,7 +3,31 @@
 use super::*;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Default, Clone)]
+impl Page {
+    pub(in crate::inspector) fn collapse_folders(&mut self) {
+        let focus = self.tree_focus.take();
+        let mut root_count: usize = 0;
+        let mut index = 0;
+        self.rows.retain_mut(|row| {
+            let root = row.depth == 0;
+            if root {
+                root_count += 1;
+                if let Some(Action::Folder { expanded, .. }) = &mut row.action {
+                    *expanded = false;
+                }
+            }
+            if focus == Some(index) {
+                self.tree_focus = root_count.checked_sub(1);
+            }
+            index += 1;
+            root
+        });
+        self.tree_typeahead = Default::default();
+        self.notice.clear();
+    }
+}
+
+#[derive(Default)]
 pub(in crate::inspector) struct TreeAnchor {
     expanded: HashSet<String>,
     counts: HashMap<String, usize>,
@@ -20,6 +44,18 @@ fn path(row: &Row) -> Option<&str> {
 }
 
 impl TreeAnchor {
+    // The New tab uses the list of loaded paths. Rebuilding the tree needs
+    // only folder counts and the focused path, even for a 10,000-row tree.
+    pub(in crate::inspector) fn for_refresh(&self) -> Self {
+        Self {
+            expanded: self.expanded.clone(),
+            counts: self.counts.clone(),
+            focus: self.focus.clone(),
+            binding: self.binding.clone(),
+            files: Vec::new(),
+        }
+    }
+
     pub(in crate::inspector) fn capture(page: &Page) -> Self {
         let mut anchor = Self {
             binding: page.binding.clone(),
@@ -129,6 +165,40 @@ pub(in crate::inspector) async fn root(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn collapse_keeps_root_paging_and_focus_on_the_selected_branch() {
+        let folder = |path: &str, depth| Row {
+            depth,
+            ..Row::new(path, Style::Folder).action(Action::Folder {
+                path: path.into(),
+                expanded: true,
+            })
+        };
+        let mut page = Page::new("Files");
+        page.rows = vec![
+            folder("docs", 0),
+            folder("docs/api", 1),
+            folder("src", 0),
+            folder("src/ui", 1),
+            Row {
+                depth: 2,
+                ..Row::new("main.rs", Style::File)
+            },
+            Row::new("Load more", Style::Normal).action(Action::More(More {
+                path: String::new(),
+                cursor: "next".into(),
+                binding: None,
+                revision: None,
+            })),
+        ];
+        page.tree_focus = Some(4);
+        page.collapse_folders();
+        assert_eq!(page.tree_focus, Some(1));
+        assert_eq!(page.rows.len(), 3);
+        assert_eq!(path(&page.rows[1]), Some("src"));
+        assert!(matches!(page.rows[2].action, Some(Action::More(_))));
+        assert!(TreeAnchor::capture(&page).expanded.is_empty());
+    }
     #[test]
     fn focus_tracks_paths_after_insertion_and_falls_back_to_the_closest_folder() {
         let parent = || {

@@ -1,0 +1,134 @@
+//! Soft wraps change layout only. Both lists use the same row indices,
+//! selectable text, copy actions and diff comment targets.
+use super::{Inspector, Location, Screen};
+#[cfg(feature = "driver")]
+use gpui::InteractiveElement;
+use gpui::{Context, ListAlignment, ListOffset, ListState, ScrollStrategy, px};
+use gpui_component::{
+    Selectable, Sizable,
+    button::{Button, ButtonVariants},
+};
+
+impl Screen {
+    pub(super) fn can_wrap(&self) -> bool {
+        let page = &self.page;
+        matches!(self.location, Location::File { .. } | Location::Diff(_))
+            && page.code
+            && page.document.is_none()
+            && page.rows.first().is_some_and(|row| row.cells.is_none())
+    }
+
+    // Preserve the source row, not the pixel offset, when the line height changes.
+    // A parked tab only needs the deferred position, never the measured list.
+    pub(super) fn release_wrapped(&mut self) {
+        if let Some(state) = self.wrapped.take() {
+            self.scroll
+                .scroll_to_item_strict(state.logical_scroll_top().item_ix, ScrollStrategy::Top);
+        }
+    }
+
+    pub(super) fn mount_wrapped(&mut self) {
+        if !self.wrap || !self.can_wrap() {
+            return;
+        }
+        let scroll = self.scroll.0.borrow();
+        let index = if let Some(target) = scroll.deferred_scroll_to_item {
+            target.item_index
+        } else if let Some(size) = scroll
+            .last_item_size
+            .filter(|size| size.item.height > px(0.))
+        {
+            (-scroll.base_handle.offset().y / size.item.height).floor() as usize
+        } else {
+            0
+        };
+        let count = self.page.rows.len();
+        // GPUI measures visible rows lazily and invalidates heights on resize.
+        let list = ListState::new(count, ListAlignment::Top, px(80.));
+        list.scroll_to(ListOffset {
+            item_ix: index.min(count - 1),
+            offset_in_item: px(0.),
+        });
+        self.wrapped = Some(list);
+    }
+}
+
+impl Inspector {
+    pub(super) fn wrap_button(&self, cx: &Context<Self>) -> Button {
+        let generation = self.generation;
+        let button = Button::new("wrap-lines");
+        #[cfg(feature = "driver")]
+        let button = button.key_context("DriverWrapLines");
+        button
+            .small()
+            .ghost()
+            .label("Wrap lines")
+            .selected(self.screen.wrap)
+            .toggled(self.screen.wrap)
+            .on_click(cx.listener(move |this, _, _, cx| {
+                if this.generation != generation || !this.screen.can_wrap() {
+                    return;
+                }
+                let screen = &mut this.screen;
+                screen.wrap = !screen.wrap;
+                if screen.wrap {
+                    screen.mount_wrapped();
+                } else {
+                    screen.release_wrapped();
+                }
+                if matches!(screen.location, Location::Diff(_))
+                    && let Some(changes) = this.back.last_mut()
+                {
+                    changes.wrap = screen.wrap;
+                }
+                cx.notify();
+            }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::inspector::{Action, Page};
+
+    #[test]
+    fn wrapping_preserves_source_identity_and_restores_the_visible_row_on_return() {
+        let mut screen = Screen::new(Location::File {
+            path: "notes.txt".into(),
+            line: None,
+            column: None,
+        });
+        let mut page = Page::new("notes.txt");
+        page.code = true;
+        let original = "  e\u{301} 👩‍💻\t漢字 ".repeat(90);
+        page.source_line("header", "1".into());
+        page.source_line(&original, "2".into());
+        page.source_line("footer", "3".into());
+        screen.page = page;
+        screen.wrap = true;
+        screen.scroll.scroll_to_item(1, ScrollStrategy::Center);
+        screen.mount_wrapped();
+        let list = screen.wrapped.as_ref().unwrap();
+        assert_eq!(list.logical_scroll_top().item_ix, 1);
+        assert_eq!(list.item_count(), 3);
+        list.scroll_to(ListOffset {
+            item_ix: 2,
+            offset_in_item: px(5.),
+        });
+        screen.release_wrapped();
+        screen.mount_wrapped();
+        assert_eq!(
+            screen
+                .wrapped
+                .as_ref()
+                .unwrap()
+                .logical_scroll_top()
+                .item_ix,
+            2
+        );
+        let row = &screen.page.rows[1];
+        assert_eq!(row.text, original);
+        assert_eq!(row.note, "2");
+        assert!(matches!(row.action, Some(Action::Copy)));
+    }
+}

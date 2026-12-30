@@ -378,15 +378,22 @@ impl Inspector {
                 );
             }
             header = header.child(div().flex_1().min_w_0());
-            if deck.current != NEW && !self.side_selected() && !self.loading {
+            let files = deck.current == Key::Tool(Tab::Files);
+            if deck.current != NEW && !self.side_selected() && (files || !self.loading) {
                 header = header.child(
                     Button::new("refresh")
                         .ghost()
                         .small()
                         .icon(IconName::RefreshCw)
-                        .tooltip("Refresh")
+                        .tooltip(if files && self.loading {
+                            "Refreshing files…"
+                        } else if files {
+                            "Refresh files"
+                        } else {
+                            "Refresh"
+                        })
                         .on_click(cx.listener(move |this, _, w, cx| {
-                            if this.generation == generation {
+                            if this.generation == generation && !this.loading {
                                 this.reload(w, cx)
                             }
                         })),

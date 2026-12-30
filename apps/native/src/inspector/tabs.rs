@@ -237,6 +237,7 @@ impl Tabs {
 }
 
 pub(super) fn clear_body(screen: &mut Screen) {
+    screen.release_wrapped();
     screen.release_document();
     let page = &mut screen.page;
     *page = Page {
@@ -319,6 +320,7 @@ impl Inspector {
         self.tasks.leave();
         self.invalidate(cx);
         self.tabs.search = None;
+        self.file_search = None;
         self.tabs.overview = Default::default();
         let mut screen = std::mem::replace(&mut self.screen, Screen::new(Location::Root(Tab::New)));
         let mut back = std::mem::take(&mut self.back);
@@ -476,6 +478,9 @@ impl Inspector {
                 && matches!(location, Location::File { .. }))
         {
             let mut screen = Screen::new(location);
+            if let Some(position) = self.tabs.deck.positions.get(&key) {
+                screen.wrap = position.screen.wrap;
+            }
             screen.table_source = positioned;
             screen.reveal = positioned;
             self.tabs.deck.positions.insert(
@@ -489,14 +494,14 @@ impl Inspector {
         self.resume_panel(w, cx);
         self.panel_changed(cx);
     }
-    pub(super) fn tree_anchor(&self) -> files::TreeAnchor {
+    pub(super) fn tree_anchor(&mut self) -> files::TreeAnchor {
         if matches!(self.screen.location, Location::Root(Tab::Files))
             && self.screen.page.binding.is_some()
         {
-            files::TreeAnchor::capture(&self.screen.page)
-        } else {
-            self.tabs.deck.tree.clone()
+            // Keep the latest expansion state even if this refresh fails or is parked.
+            self.tabs.deck.tree = files::TreeAnchor::capture(&self.screen.page);
         }
+        self.tabs.deck.tree.for_refresh()
     }
     pub(super) fn binding(&self) -> Option<String> {
         self.tabs.deck.binding.clone()

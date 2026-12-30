@@ -11,6 +11,7 @@ pub use html::{HtmlFile, HtmlFrame};
 mod render;
 mod session;
 mod tabs;
+mod wrapping;
 pub use tabs::saved::{PanelStore, SETTING as PANEL_SETTING, SavedPanel};
 
 use crate::{drafts::ReviewComment, theme::Palette};
@@ -203,11 +204,14 @@ impl Page {
 
 struct Screen {
     location: Location,
+    file_query: String,
     document_view: Option<(Entity<document::view::View>, gpui::ListState)>,
     document_anchor: Option<document::view::Anchor>,
     office: Option<document::office::Anchor>,
     page: Page,
     scroll: UniformListScrollHandle,
+    wrap: bool,
+    wrapped: Option<gpui::ListState>,
     table_source: bool,
     reveal: bool,
 }
@@ -215,7 +219,10 @@ struct Screen {
 impl Screen {
     fn new(location: Location) -> Self {
         Self {
+            wrap: matches!(location, Location::Root(Tab::Changes) | Location::Diff(_)),
+            wrapped: None,
             location,
+            file_query: String::new(),
             document_view: None,
             document_anchor: None,
             office: None,
@@ -246,6 +253,7 @@ pub struct Inspector {
     palette: Palette,
     session: Option<Selection>,
     tabs: tabs::Tabs,
+    file_search: Option<files::Search>,
     screen: Screen,
     back: Vec<Screen>,
     editor: Option<CommentEditor>,
@@ -294,6 +302,8 @@ impl Inspector {
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
             "zoom":page.zoom,
+            "file_match":self.driver_file_match(), "file_wrap": self.screen.wrap,
+            "file_open":match &self.screen.location { Location::File { path, .. } => Some(path), _ => None },
             "tree_name":tree_name})
     }
 
@@ -333,6 +343,7 @@ impl Inspector {
             palette: Palette::new(false, false),
             session: None,
             tabs: Default::default(),
+            file_search: None,
             screen: Screen::new(Location::Root(Tab::New)),
             back: Vec::new(),
             editor: None,
@@ -364,6 +375,11 @@ impl Inspector {
             || self.palette.muted != palette.muted
             || self.palette.ui_size != palette.ui_size
             || self.palette.code_size != palette.code_size;
+        if self.palette.code_size != palette.code_size
+            && let Some(list) = &self.screen.wrapped
+        {
+            list.remeasure();
+        }
         self.palette = palette;
         let Some(session) = session else {
             self.save_panel(cx);
@@ -515,6 +531,9 @@ impl Inspector {
         }
         self.tasks.leave();
         let old = std::mem::replace(&mut self.screen, Screen::new(location));
+        if matches!(self.screen.location, Location::Diff(_)) {
+            self.screen.wrap = old.wrap;
+        }
         if !matches!(old.location, Location::File { .. }) {
             self.back.push(old);
         }
@@ -568,7 +587,10 @@ impl Inspector {
         let location = self.screen.location.clone();
         let binding = self.binding();
         let sheet = self.screen.office.as_ref().and_then(|a| a.bookmark());
-        let anchor = matches!(location, Location::Root(Tab::Files)).then(|| self.tree_anchor());
+        let anchor = matches!(location, Location::Root(Tab::Files)).then(|| {
+            self.refresh_file_search(window, cx);
+            self.tree_anchor()
+        });
         if matches!(
             location,
             Location::File { .. } | Location::Root(Tab::Files) | Location::Diff(_)
@@ -671,6 +693,7 @@ impl Inspector {
         self.screen.reveal = false;
         self.screen.release_document();
         self.screen.page = page;
+        self.screen.mount_wrapped();
     }
 
     fn document_part(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {

@@ -41,7 +41,7 @@ pub(super) fn status(catalog: &CommandCatalog, provider: &str) -> (String, bool)
     }
 }
 
-pub(super) struct Files {
+pub(crate) struct Files {
     paths: Vec<(String, String)>,
     file_count: usize,
     pub partial: bool,
@@ -65,7 +65,13 @@ impl Files {
         }
     }
 
-    pub fn matches(&self, query: &str) -> Vec<Choice> {
+    pub(super) fn matches(&self, query: &str) -> Vec<Choice> {
+        self.matching_paths(query)
+            .map(|(path, folder)| Choice::File { path, folder })
+            .collect()
+    }
+
+    pub(crate) fn matching_paths(&self, query: &str) -> impl Iterator<Item = (String, bool)> + '_ {
         const LIMIT: usize = 80;
         let needle = query.to_lowercase();
         let mut groups: [Vec<usize>; 4] = Default::default();
@@ -98,10 +104,6 @@ impl Files {
             .into_iter()
             .flatten()
             .take(LIMIT)
-            .map(|i| Choice::File {
-                path: self.paths[i].0.clone(),
-                folder: i >= self.file_count,
-            })
-            .collect()
+            .map(|i| (self.paths[i].0.clone(), i >= self.file_count))
     }
 }

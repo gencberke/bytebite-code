@@ -18,7 +18,7 @@ use std::sync::Arc;
 
 use edit::Token;
 pub use edit::{split_session_references, with_session_reference};
-use options::Files;
+pub(crate) use options::Files;
 
 pub enum CommandsEvent {
     Replace {

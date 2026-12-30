@@ -147,7 +147,9 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
     rows
 }
 
+mod search;
 mod tree;
+pub(super) use search::Search;
 pub(super) use tree::{TreeAnchor, root};
 
 impl Inspector {
@@ -595,6 +597,7 @@ impl Inspector {
             };
             this.screen.reveal = line.is_some();
             this.screen.table_source = table_source;
+            this.screen.wrapped = None;
             this.screen.scroll = gpui::UniformListScrollHandle::new();
             this.install_page(page);
         });
@@ -747,6 +750,12 @@ impl Inspector {
         let Some(key) = typed_key(event) else {
             return;
         };
+        if key == "/" {
+            self.focus_file_search(window, cx);
+            window.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         // Do not feed discarded keys into the next prefix. A held letter
         // should not append or rescan the entire tree on every OS repeat.
         if self.loading || (event.is_held && key.chars().count() == 1) {

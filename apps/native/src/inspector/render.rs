@@ -37,6 +37,9 @@ impl Inspector {
         let page = &self.screen.page;
         let p = self.palette;
         let mut header = strip(p.border).text_size(px((p.ui_size - 1.).max(11.)));
+        if matches!(self.screen.location, Location::Root(Tab::Files)) {
+            return self.file_toolbar(header, cx);
+        }
         if !self.back.is_empty() {
             let generation = self.generation;
             header = header.child(icon_button("back", IconName::ArrowLeft, "Back").on_click(
@@ -113,6 +116,9 @@ impl Inspector {
                     },
                 )));
             }
+        }
+        if self.screen.can_wrap() && !page.preview_markdown && self.html_frame(cx).is_none() {
+            header = header.child(self.wrap_button(cx));
         }
         if let Some(path) = &page.file {
             let generation = self.generation;
@@ -237,6 +243,7 @@ impl Inspector {
     fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
         let p = self.palette;
         let is_code = self.screen.page.code;
+        let wrap = self.screen.wrapped.is_some();
         let height = if is_code {
             (p.code_size + 9.).max(21.)
         } else {
@@ -244,13 +251,20 @@ impl Inspector {
         };
         let mut line = div()
             .id(("inspector-row", index))
-            .h(px(height))
             .flex()
-            .items_center()
             .gap_2()
             .pl(px(12. + row.depth.min(20) as f32 * 14.))
             .pr_3()
-            .whitespace_nowrap();
+            .when(wrap, |line| {
+                line.w_full()
+                    .min_h(px(height))
+                    .line_height(px(height))
+                    .items_start()
+                    .whitespace_normal()
+            })
+            .when(!wrap, |line| {
+                line.h(px(height)).items_center().whitespace_nowrap()
+            });
         if self.screen.page.tree_focus == Some(index) {
             line = line.bg(p.selected);
         }
@@ -287,6 +301,8 @@ impl Inspector {
             line = line.font_family("monospace").text_size(px(p.code_size));
             if !row.note.is_empty() {
                 let gutter = div()
+                    .flex_none()
+                    .whitespace_nowrap()
                     .text_color(p.muted)
                     .min_w(px(38.))
                     .text_right()
@@ -308,8 +324,16 @@ impl Inspector {
                     line = line.child(gutter);
                 }
             }
-            if comment && enabled {
-                line = line.child(icon(IconName::Plus, p.muted))
+            if comment && (enabled || wrap) {
+                line = line.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .h(px(height))
+                        .w(px(14.))
+                        .when(enabled, |slot| slot.child(icon(IconName::Plus, p.muted))),
+                )
             }
             if self.screen.page.highlight == Some(index) {
                 line = line.bg(p.selected);
@@ -388,13 +412,18 @@ impl Inspector {
         }
         if selectable {
             let id = gpui::SharedString::from(format!("source-{}-{index}", self.generation));
-            return line
-                .child(gpui_base::SelectableText::new(id, row.text.clone()).in_paint_order())
-                .into_any_element();
+            let text = gpui_base::SelectableText::new(id, row.text.clone()).in_paint_order();
+            if wrap {
+                return line
+                    .child(div().flex_1().min_w_0().child(text))
+                    .into_any_element();
+            }
+            return line.child(text).into_any_element();
         }
         line = line.child(
             div()
                 .when(!is_code, |this| this.flex_1().min_w_0().truncate())
+                .when(wrap, |this| this.flex_1().min_w_0())
                 .child(row.text.clone()),
         );
         if !is_code {
@@ -464,6 +493,9 @@ impl Render for Inspector {
         self.mount_office(cx);
         self.sync_document_number(window, cx);
         root = root.child(self.navigation(cx));
+        if let Some(results) = self.file_results(cx) {
+            return root.child(results);
+        }
         if let Some(error) = &self.error {
             root = root.child(
                 div()
@@ -682,6 +714,19 @@ impl Render for Inspector {
                     .p_3()
                     .child(image),
             );
+        } else if let Some(state) = &self.screen.wrapped {
+            let rows = gpui::list(
+                state.clone(),
+                cx.processor(|this, index: usize, _, cx| {
+                    this.screen
+                        .page
+                        .rows
+                        .get(index)
+                        .map(|row| this.row(index, row, cx))
+                        .unwrap_or_else(|| div().into_any_element())
+                }),
+            );
+            root = root.child(rows.flex_1().min_h_0().w_full());
         } else if !page.rows.is_empty() {
             let mut list = uniform_list(
                 "inspector-lines",
