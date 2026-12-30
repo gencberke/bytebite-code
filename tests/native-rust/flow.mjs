@@ -272,6 +272,7 @@ await writeFile(
   )
 )
 for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control, flag), '')
+if (journey.approval?.command) await writeFile(join(control, 'review-command'), journey.approval.command)
 if (questionPair) await writeFile(join(control, name === 'question-receipt' ? 'long-receipt' : 'long-question'), '')
 if (largeOutput) await writeFile(join(workspace, 'large-command-source.txt'), journey.source)
 if (name === 'large-diff') await writeFile(join(control, 'continue'), '')

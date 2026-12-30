@@ -560,6 +560,8 @@ const receiptPages = [
   '🦈 Which shape should we use?'
 ]
 
+const deniedCommand = ['review ' + 'x'.repeat(16376), '🦈 --do-not-run']
+
 function approvalJourney(once) {
   const label = once ? 'Run once' : 'Decline'
   const hit = (control) => ({ op: 'click_approval', control })
@@ -573,11 +575,12 @@ function approvalJourney(once) {
     fault: false
   })
   return {
-    approval: { label, decision: once ? 'accept' : 'decline' },
+    approval: { label, decision: once ? 'accept' : 'decline', command: once ? undefined : deniedCommand.join('') },
     steps: [
       ...completedSession().slice(0, 5),
       pending('open'),
       capture,
+      ...(once ? [] : Array(3).fill({ op: 'scroll', x: 561, y: 490, delta: -2048 })),
       hit('details'),
       capture,
       hit('details'),
@@ -598,6 +601,16 @@ function approvalJourney(once) {
       wait({ activity: true }),
       sidebar('open'),
       settled,
+      ...(once
+        ? []
+        : [
+            hitOutput('activity'),
+            hitOutput('receipt'),
+            outputPage(1, 2, deniedCommand[0]),
+            hitOutput('receipt_next'),
+            outputPage(2, 2, deniedCommand[1]),
+            settled
+          ]),
       capture
     ]
   }
@@ -4916,6 +4929,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         if (direction === 'in' && method === 'item/commandExecution/requestApproval') {
           assert.equal(p.threadId, ids[0])
           assert.equal(p.turnId, single.providerTurn)
+          if (journeys[name].approval.command) assert.equal(p.command, journeys[name].approval.command)
           exchange.push(['request', id])
         } else if (direction === 'out' && (Object.hasOwn(message, 'result') || Object.hasOwn(message, 'error'))) {
           exchange.push(['answer', id, message.result])

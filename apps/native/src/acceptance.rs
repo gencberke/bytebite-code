@@ -3425,7 +3425,9 @@ impl Control {
                         .is_some_and(|turn| turn.status == super::TurnStatus::Completed)
             }
             Self::Output(
-                OutputControl::Message
+                OutputControl::Receipt
+                | OutputControl::ReceiptNext
+                | OutputControl::Message
                 | OutputControl::MessageNext
                 | OutputControl::MessageLess
                 | OutputControl::MessageRetry,

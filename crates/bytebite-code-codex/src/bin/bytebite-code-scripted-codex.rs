@@ -2218,7 +2218,9 @@ async fn serve() {
                     if requires_approval && !thread_state.approval_sent {
                         if approval_kind=="fileChange" {notify("item/started",json!({"threadId":thread,"turnId":turn,"item":item("approval-work","fileChange",&thread_state.workspace,"inProgress")})).await;}
                         let mut params=json!({"threadId":thread,"turnId":turn,"itemId":if approval_kind=="fileChange"{"approval-work"}else{"work"},"startedAtMs":0,"reason":"Access requires a provider-native decision"});
-                        if approval_kind=="commandExecution" {params["command"]=json!(if scenario=="paged-history" {std::fs::read_to_string(thread_state.workspace.join("paging-approval-command.txt")).unwrap()} else {format!("write {}",thread_state.workspace.join("approved.txt").display())});params["cwd"]=json!(thread_state.workspace);params["kind"]=json!("command");params["networkApprovalContext"]=json!({"host":"example.invalid","protocol":"https"});}
+                        if approval_kind=="commandExecution" {params["command"]=json!(if scenario=="paged-history" {std::fs::read_to_string(thread_state.workspace.join("paging-approval-command.txt")).unwrap()} else if scenario=="approval-command" && dir.join("review-command").is_file() {
+                            std::fs::read_to_string(dir.join("review-command")).unwrap()
+                        } else {format!("write {}",thread_state.workspace.join("approved.txt").display())});params["cwd"]=json!(thread_state.workspace);params["kind"]=json!("command");params["networkApprovalContext"]=json!({"host":"example.invalid","protocol":"https"});}
                         else if approval_kind=="fileChange" {params["grantRoot"]=json!(thread_state.workspace.join(".codex"));}
                         else {params["cwd"]=json!(thread_state.workspace);params["permissions"]=json!({"fileSystem":{"write":[thread_state.workspace.join("approved.txt")]}});}
                         if scenario=="correlation" {
