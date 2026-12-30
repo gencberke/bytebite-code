@@ -309,9 +309,13 @@ impl Extensions {
         cx.notify();
     }
 
+    pub fn can_leave(&self) -> bool {
+        !self.writing && self.review.is_none() && self.setup.is_none() && self.waiting.is_none()
+    }
+
     /// Keep the window page open while a decision is pending or a nested view owns Back.
     pub fn back(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        if self.writing || self.review.is_some() || self.setup.is_some() || self.waiting.is_some() {
+        if !self.can_leave() {
             return true;
         }
         if self.detail.take().is_some() {

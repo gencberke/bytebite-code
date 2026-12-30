@@ -116,7 +116,7 @@ impl Desktop {
             || nav.deferred_selection
             || nav.pending.is_some()
             || self.closing()
-            || self.workspace_covered()
+            || (back && self.workspace_covered())
             || self.search.is_some()
             || self.switching_peer
         {
@@ -136,13 +136,24 @@ impl Desktop {
             !current && self.available_place(index)
         };
         // An archived or unconfirmed tab has no visit of its own.
-        if back {
+        let index = if back {
             (0..nav.places.len().min(nav.index + 1))
                 .rev()
                 .find(eligible)
         } else {
             (nav.index + 1..nav.places.len()).find(eligible)
-        }
+        }?;
+        self.page_allows_history(index).then_some(index)
+    }
+
+    // Forward can uncover Settings or Extensions when the engine accepts
+    // a local selection. Other destinations require a visible workspace.
+    fn page_allows_history(&self, index: usize) -> bool {
+        !self.workspace_covered()
+            || ((self.settings || self.library)
+                && !self.onboarding()
+                && self.external.is_none()
+                && matches!(self.navigation.places.get(index), Some(Place::Local(_))))
     }
 
     pub(super) fn can_finish_traversal(
@@ -155,7 +166,8 @@ impl Desktop {
         origin == self.focused_tab()
             && self.online
             && !self.closing()
-            && !self.workspace_covered()
+            && self.page_allows_history(index)
+            && self.can_leave_page(cx)
             && self.search.is_none()
             && self.popover.is_none()
             && !self.pages.is_expanded()
@@ -164,11 +176,15 @@ impl Desktop {
             && self.available_place(index)
     }
 
+    fn can_leave_page(&self, cx: &App) -> bool {
+        !self.library || self.extensions.read(cx).can_leave()
+    }
+
     pub(in crate::desktop) fn navigate(&mut self, back: bool, w: &mut Window, cx: &mut Cx) {
         let Some(index) = self.navigation_target(back) else {
             return;
         };
-        if !self.can_select_tab(cx) || !self.dismiss(cx) {
+        if !self.can_select_tab(cx) || !self.can_leave_page(cx) || !self.dismiss(cx) {
             return;
         }
         self.navigation.revision += 1;

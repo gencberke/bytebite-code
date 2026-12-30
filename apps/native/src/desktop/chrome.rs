@@ -141,8 +141,13 @@ impl Desktop {
         if !self.preferences.read(cx).can_close() {
             return;
         }
-        self.settings_tab = false;
+        self.layout.settings_slot = None;
+        self.hide_settings(w, cx);
+    }
+
+    fn hide_settings(&mut self, w: &mut Window, cx: &mut Cx) {
         if self.settings {
+            self.supersede_traversal();
             self.settings = false;
             self.sync_surface(w, cx);
             self.focus_editor(w, cx);
@@ -224,9 +229,8 @@ impl Desktop {
         let p = self.palette;
         let slot = pane.slot;
         let current = pane.current;
-        let focused = current == self.focused_tab();
         let session_tools = !self.library && !self.settings && self.summary(current).is_some();
-        let settings_tab = focused && self.settings_tab;
+        let settings_tab = self.layout.settings_slot == Some(slot);
         let slots = (pane.tabs.len() + usize::from(settings_tab)).max(1) as f32;
         let limit = (width - if session_tools { 119. } else { 55. } - if split { 32. } else { 0. })
             .max(48.);
@@ -385,6 +389,9 @@ impl Desktop {
                 action("section-Settings", "Settings", p, cx, |this, w, cx| {
                     this.show_settings(false, w, cx)
                 })
+                // The tab opens a window page. Do not select its pane's
+                // editor on mouse-down before the Settings click runs.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .w(px(tab_width))
                 .pl(px(9.))
                 .pr(px(4.))
@@ -889,6 +896,11 @@ impl Desktop {
         if !sessions || self.layout.panes.is_empty() {
             let pane = if self.library {
                 None
+            } else if self.settings {
+                self.layout
+                    .panes
+                    .iter()
+                    .find(|pane| Some(pane.slot) == self.layout.settings_slot)
             } else {
                 self.layout.pane(self.active)
             };
@@ -1342,7 +1354,11 @@ impl Desktop {
     }
 
     fn navigate_back(&mut self, window: &mut Window, cx: &mut Cx) {
-        if self.settings || self.library || self.search.is_some() {
+        if self.settings && self.search.is_none() && self.popover.is_none() {
+            if self.can_select_tab(cx) && !self.modal_blocks_input(window, cx) {
+                self.hide_settings(window, cx);
+            }
+        } else if self.settings || self.library || self.search.is_some() {
             self.close_surface(window, cx);
         } else {
             self.navigate(true, window, cx);
@@ -1380,6 +1396,7 @@ impl Desktop {
             self.close_search(window, cx);
             return;
         } else if self.library {
+            self.supersede_traversal();
             if self.extensions.update(cx, |view, cx| view.back(window, cx)) {
                 return;
             }

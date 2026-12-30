@@ -1086,7 +1086,9 @@ impl Desktop {
         self.supersede_traversal();
         self.library = false;
         self.settings = true;
-        self.settings_tab = true;
+        if self.layout.settings_slot.is_none() {
+            self.layout.settings_slot = self.layout.pane(self.active).map(|p| p.slot);
+        }
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);
         if providers {

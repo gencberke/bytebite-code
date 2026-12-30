@@ -201,7 +201,6 @@ pub struct Desktop {
     model_picker: Option<choices::model::Picker>,
     projects: choices::workspace::Preferences,
     style: appearance::Style,
-    settings_tab: bool,
     environment: choices::Environment,
     host: Arc<Host>,
     composers: Composers,
@@ -467,9 +466,10 @@ impl Desktop {
                     this.open_archived(entry.clone(), window, cx);
                     return;
                 }
+                this.supersede_traversal();
                 this.settings = false;
                 if matches!(event, PreferencesEvent::Close) {
-                    this.settings_tab = false;
+                    this.layout.settings_slot = None;
                 }
                 this.preferences.update(cx, |prefs, cx| prefs.hide(cx));
                 this.sync_surface(window, cx);
@@ -505,7 +505,6 @@ impl Desktop {
             model_picker: None,
             projects: choices::workspace::Preferences::new(host.workspace_preferences()),
             style,
-            settings_tab: false,
             environment: Default::default(),
             branches,
             stops: Default::default(),

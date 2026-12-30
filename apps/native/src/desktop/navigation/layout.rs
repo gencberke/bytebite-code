@@ -6,6 +6,9 @@ use super::{ScrollHandle, TabId};
 pub(in crate::desktop) struct Layout {
     pub(in crate::desktop) panes: Vec<Pane>,
     pub(in crate::desktop) vertical: bool,
+    // A hidden Settings tab belongs to its original strip, independently
+    // of which editor has focus. Transfer it before reusing a closed slot.
+    pub(in crate::desktop) settings_slot: Option<usize>,
     pub(in crate::desktop) preview: Option<(usize, Placement)>,
 }
 
@@ -129,6 +132,9 @@ impl Layout {
         pane.tabs.remove(index);
         if pane.tabs.is_empty() {
             self.panes.retain(|p| !p.tabs.is_empty());
+            if self.settings_slot.is_some() {
+                self.settings_slot = self.panes.first().map(|p| p.slot);
+            }
             self.vertical = false;
             return self.panes.first().map(|p| p.current);
         }
@@ -154,6 +160,9 @@ impl Layout {
             return false;
         };
         pane.tabs = tabs;
+        if self.settings_slot.is_some() {
+            self.settings_slot = Some(pane.slot);
+        }
         self.panes.retain(|p| p.current == focused);
         self.vertical = false;
         self.preview = None;
@@ -311,7 +320,9 @@ mod tests {
         assert_eq!(layout.keys(), [1, 2, 3]);
         assert!(layout.shown(0, 2).is_some());
         assert!(layout.shown(1, 3).is_some());
+        layout.settings_slot = Some(0);
         assert!(layout.join(3));
+        assert_eq!(layout.settings_slot, Some(layout.pane(3).unwrap().slot));
         assert_eq!(layout.keys(), [1, 2, 3]);
         assert_eq!(layout.shown(1, 3).unwrap().tabs, [1, 2, 3]);
     }
@@ -320,6 +331,7 @@ mod tests {
     fn closing_a_pane_cancels_its_drop_preview() {
         let (mut layout, _) = tabs().placed(3, 0, Top, false, 3).unwrap();
         layout.preview = Some((1, Left));
+        layout.settings_slot = Some(1);
         assert_eq!(layout.remove(3), Some(2));
         assert!(layout.preview.is_none());
         assert!(layout.placed(1, 1, Strip(None), false, 2).is_none());
@@ -327,6 +339,7 @@ mod tests {
         assert_eq!(focus, 4);
         assert!(layout.shown(1, 3).is_none());
         assert!(layout.shown(1, 4).is_some());
+        assert_eq!(layout.settings_slot, Some(layout.pane(2).unwrap().slot));
         assert!(layout.placed(3, 0, Strip(None), false, 4).is_none());
         assert!(layout.placed(4, 0, Strip(Some(3)), false, 4).is_none());
         assert!(layout.placed(1, 0, Strip(None), false, 1).is_none());
