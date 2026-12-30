@@ -1488,6 +1488,32 @@ export const journeys = {
   },
   'lost-send-modifier': lostFollowup(false),
   'lost-send-steer': lostFollowup(true),
+  'quit-composing': {
+    steps: [
+      wait({ online: true, sessions: 0, editor: true, draft_bytes: 0 }),
+      { op: 'text', text: 'draft' },
+      { op: 'check_draft', new_session: true, text: 'draft' },
+      { op: 'mark', name: 'begin-lock' },
+      { op: 'await_signal', name: 'locked' },
+      press('preedit'),
+      wait({ composing: true, editor: true, draft_bytes: 5 }),
+      { op: 'action', action: 'quit' },
+      wait({ composing: true, editor: true, closing: false, fault: true, draft_bytes: 5 }),
+      { op: 'mark', name: 'refused' },
+      { op: 'await_signal', name: 'writable' },
+      capture,
+      // Moving focus normally commits the composition. It must survive a cold open.
+      { op: 'action', action: 'settings' },
+      wait({ settings: true, composing: false }),
+      { op: 'action', action: 'close_tab' },
+      wait({ settings: false, editor: true, draft_bytes: 8 }),
+      { op: 'check_draft', new_session: true, text: 'draftに' }
+    ],
+    reopen: [
+      wait({ online: true, editor: true, sessions: 0, draft_bytes: 8 }),
+      { op: 'check_draft', new_session: true, text: 'draftに' }
+    ]
+  },
   'draft-write-retry': {
     steps: [
       ...completedSession().slice(0, 4),
@@ -2956,6 +2982,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   }
   if (
     name === 'draft-write-retry' ||
+    name === 'quit-composing' ||
     name === 'initial-provider-permissions' ||
     name === 'palette-accents' ||
     name === 'remote-pairing-focus' ||

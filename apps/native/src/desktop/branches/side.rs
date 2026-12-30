@@ -18,6 +18,14 @@ pub(super) struct Cards {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn composing_initial_side(&self, cx: &Cx) -> bool {
+        self.branches
+            .cards
+            .drafts
+            .values()
+            .any(|editor| editor.input.read(cx).is_composing())
+    }
+
     // Initial and follow-up editors are deliberately window-local.
     pub(in crate::desktop) fn unsaved_side_drafts(&self) -> HashMap<String, Draft> {
         let initial = self

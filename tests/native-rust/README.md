@@ -168,6 +168,11 @@ The native `draft-write-retry` journey holds an actual writer lock on the
 private composer database. These are distinct failures. Compare the edit,
 admission, dispatch count and reopened draft separately.
 
+In `quit-composing`, the private draft has a saved prefix and a writer
+lock when the input method marks its next character. Quit must leave
+composition active. Release the lock, commit by moving focus, then check
+the complete draft after relaunch.
+
 Use `side-stop-locked` to hold the store unreadable while opening a Side
 chat. Stop only the Side chat, release the lock and use Retry to load the
 editor. The next edit must reach its draft and the active main Session

@@ -73,6 +73,19 @@ impl Desktop {
             cx.notify();
             return false;
         }
+        // Marked text reaches Draft only when the input commits it. Moving
+        // focus for shutdown can blur the editor after the final risk check.
+        if !hide
+            && (self
+                .tabs
+                .values()
+                .any(|tab| tab.input.read(cx).is_composing())
+                || self.composing_initial_side(cx))
+        {
+            self.notice = Some("Finish or cancel text composition before quitting.".into());
+            cx.notify();
+            return false;
+        }
         // Hiding keeps intake running, but Quit must wait for attachments to
         // finish so a late completion cannot land behind the quit decision.
         if !hide && self.tabs.values().any(|tab| tab.intake.busy()) {

@@ -296,7 +296,10 @@ try {
   }
   const sideLock = name === 'side-stop-locked'
   const blockRead = sideLock || name === 'stop-before-receipt-locked'
-  if ((blockRead || name === 'draft-write-retry') && (await observed(eventsFile, '"name":"begin-lock"'))) {
+  if (
+    (blockRead || name === 'draft-write-retry' || name === 'quit-composing') &&
+    (await observed(eventsFile, '"name":"begin-lock"'))
+  ) {
     // Only the disposable composer is locked. IMMEDIATE permits draft reads.
     // EXCLUSIVE in rollback-journal mode must also block opening another editor.
     const { DatabaseSync } = await import('node:sqlite')
