@@ -301,8 +301,10 @@ async fn disabled_notifications_stay_quiet_between_receipt_and_observation() {
             ..off
         },
     );
-    host.receipt("category", Some(true), Some(6));
-    host.receipt("master", Some(false), None);
+    assert!(host.receipt("category", Some(true), Some(6)));
+    assert!(host.save_feedback().is_none());
+    assert!(host.receipt("master", Some(false), None));
+    assert!(host.save_feedback().is_some());
     assert_eq!(host.pending_options(), Some(off));
     send(&host, 4, request("accepted"));
     assert_eq!(counts(&host).await, (1, 0));
@@ -314,6 +316,7 @@ async fn disabled_notifications_stay_quiet_between_receipt_and_observation() {
             ..off
         },
     );
+    assert!(host.save_feedback().is_none());
     host.receipt("again", Some(true), Some(7));
     send(&host, 5, request("before-stream"));
     assert_eq!(counts(&host).await, (1, 0));
@@ -347,12 +350,20 @@ async fn an_unconfirmed_opt_out_stays_quiet_until_the_saved_choice_is_known() {
     let mut off = Options::read(&enabled());
     off.input_needed = false;
     host.submitted("unknown".into(), off);
-    host.receipt("unknown", None, None);
+    assert!(host.receipt("unknown", None, None));
+    assert_eq!(host.save_feedback(), Some(UNCONFIRMED));
+    host.dismiss_save_feedback();
+    assert!(host.save_feedback().is_none());
+    assert!(host.unconfirmed());
+    host.submitted("retry".into(), off);
+    assert!(host.receipt("retry", Some(false), None));
+    assert_eq!(host.save_feedback(), Some(UNCONFIRMED));
     send(&host, 2, request("uncertain"));
     assert_eq!(counts(&host).await, (0, 0));
     let mut fresh = enabled();
     fresh.sequence = 3;
     host.snapshot("one", &sessions, &fresh);
+    assert!(host.save_feedback().is_none());
     host.event(
         &EngineEvent {
             sequence: 4,

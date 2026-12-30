@@ -1,5 +1,5 @@
 use super::*;
-use crate::notifications::{KEY, Notifications, Options, Permission};
+use crate::notifications::{KEY, Notifications, Options, Permission, UNCONFIRMED};
 use bytebite_code_contracts::CommandReceipt;
 
 #[derive(Default)]
@@ -11,11 +11,7 @@ pub(super) struct State {
 
 impl Preferences {
     pub fn refresh_notifications(&mut self, cx: &mut Context<Self>) {
-        if self.visible
-            && !self.onboarding
-            && self.page == Page::Notifications
-            && !self.notification_state.enabling
-        {
+        if self.showing_notifications() && !self.notification_state.enabling {
             self.read_permission(false, cx);
         }
     }
@@ -84,30 +80,46 @@ impl Preferences {
         }
     }
 
-    pub fn notification_receipt(
+    pub fn showing_notifications(&self) -> bool {
+        self.visible && !self.onboarding && self.page == Page::Notifications
+    }
+
+    pub(super) fn leave_notifications(&self, cx: &App) {
+        if self.showing_notifications()
+            && let Some(host) = cx.try_global::<Notifications>()
+        {
+            host.dismiss_save_feedback();
+        }
+    }
+
+    pub(super) fn notification_refusal(&self, cx: &App) -> Option<String> {
+        let host = cx.try_global::<Notifications>()?;
+        // Unconfirmed choices are explained at the switch itself.
+        if self.showing_notifications() && !host.unconfirmed() {
+            return host.save_feedback().map(str::to_owned);
+        }
+        None
+    }
+
+    pub(super) fn notification_receipt(
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
         waiting: Option<u32>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let accepted = result
             .as_ref()
             .ok()
             .filter(|r| r.command_id == token)
             .map(|r| r.accepted);
-        if !cx
+        let handled = cx
             .try_global::<Notifications>()
-            .is_some_and(|host| host.receipt(token, accepted, waiting))
-        {
-            return;
+            .is_some_and(|host| host.receipt(token, accepted, waiting));
+        if handled && self.showing_notifications() {
+            cx.notify();
         }
-        if accepted == Some(false) {
-            self.notice = Some(
-                "Notifications could not be saved. Your last saved choice is still in use.".into(),
-            );
-        }
-        cx.notify();
+        handled
     }
 
     pub(super) fn notifications(&self, cx: &Context<Self>) -> Div {
@@ -119,7 +131,7 @@ impl Preferences {
             .try_global::<Notifications>()
             .is_some_and(Notifications::unconfirmed)
         {
-            "Could not confirm your choices. Some alerts may be paused until you save again or reconnect."
+            UNCONFIRMED
         } else if state.enabling {
             "Checking notification permission…"
         } else if unavailable {

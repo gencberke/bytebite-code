@@ -172,7 +172,7 @@ impl Preferences {
         Some(token)
     }
 
-    pub fn general_receipt(
+    pub(super) fn general_receipt(
         &mut self,
         command_id: &str,
         result: &Result<CommandReceipt, String>,

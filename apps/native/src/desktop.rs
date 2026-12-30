@@ -457,7 +457,7 @@ impl Desktop {
         });
         cx.observe(&preferences, |this, prefs, cx| {
             this.sync_usage_watch(cx);
-            if prefs.read(cx).archive_watched() {
+            if prefs.read(cx).archive_watched() || this.notifications.save_feedback().is_some() {
                 cx.notify();
             }
         })

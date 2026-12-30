@@ -194,10 +194,19 @@ struct Live {
     valid: Arc<AtomicBool>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SaveFailure {
+    Rejected,
+    Unconfirmed,
+}
+
+pub(crate) const UNCONFIRMED: &str = "Could not confirm your notification choices. Some alerts may be paused until you save again or reconnect.";
+
 // The ordered admission lane bounds unacknowledged writes. During a long
 // subscription gap only the newest accepted choice needs to survive.
 #[derive(Default)]
 struct Edits {
+    feedback: Option<SaveFailure>,
     submitted: Vec<(String, Options)>,
     accepted: Option<(u32, Options)>,
     // A missing outcome cannot authorize an alert. Keep only the affected
@@ -224,6 +233,9 @@ impl Edits {
     fn observed(&mut self, sequence: u32) {
         if matches!(self.unconfirmed, Some((Some(end),_)) if sequence >= end) {
             self.unconfirmed = None;
+            if self.feedback == Some(SaveFailure::Unconfirmed) {
+                self.feedback = None;
+            }
         }
         if self
             .accepted
@@ -345,6 +357,9 @@ impl Notifications {
             let mut edits = self.0.edits.borrow_mut();
             edits.observed(settings.sequence);
             edits.unconfirmed = None;
+            if edits.feedback == Some(SaveFailure::Unconfirmed) {
+                edits.feedback = None;
+            }
         }
         let options = Options::read(settings);
         if previous.is_some_and(|old| old != epoch) || !options.enabled {
@@ -393,7 +408,11 @@ impl Notifications {
     }
 
     pub(crate) fn submitted(&self, token: String, options: Options) {
-        self.0.edits.borrow_mut().submitted.push((token, options));
+        {
+            let mut edits = self.0.edits.borrow_mut();
+            edits.feedback = None;
+            edits.submitted.push((token, options));
+        }
         if options.enabled {
             self.retain(|_, live| options.allows(live.kind));
         } else {
@@ -432,7 +451,30 @@ impl Notifications {
                 edits.unconfirmed = Some((None, quiet));
             }
         }
-        edits.submitted.is_empty()
+        // Full saves share one FIFO. A newer pending choice owns feedback,
+        // but an uncertain opt-out above must still suppress alerts.
+        if edits.submitted.is_empty() && accepted != Some(true) {
+            edits.feedback = Some(if edits.unconfirmed.is_some() {
+                SaveFailure::Unconfirmed
+            } else {
+                SaveFailure::Rejected
+            });
+        }
+        true
+    }
+
+    pub fn save_feedback(&self) -> Option<&'static str> {
+        self.0.edits.borrow().feedback.map(|failure| match failure {
+            SaveFailure::Rejected => {
+                "Notifications could not be saved. Your last saved choice is still in use."
+            }
+            SaveFailure::Unconfirmed => UNCONFIRMED,
+        })
+    }
+
+    pub fn dismiss_save_feedback(&self) {
+        // Acknowledging a warning never authorizes delivery.
+        self.0.edits.borrow_mut().feedback = None;
     }
 
     pub fn clear(&self) {

@@ -497,8 +497,6 @@ impl Desktop {
                 .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
         }
         let waiting = (through > self.model.snapshot.sequence).then_some(through);
-        // A reconnect reads settings after the Session snapshot.
-        let notifications_waiting = waiting.filter(|n| *n > self.model.settings.sequence);
         use bytebite_code_native_client::dispatch::StatusReceipt;
         let status = self.status_requests.update(cx, |requests, cx| {
             let status = requests.receipt(token, &result, waiting);
@@ -515,9 +513,9 @@ impl Desktop {
             return;
         }
         if self.preferences.update(cx, |prefs, cx| {
-            prefs.notification_receipt(token, &result, notifications_waiting, cx);
-            prefs.general_receipt(token, &result, waiting, cx)
+            prefs.receipt(token, &result, waiting, self.model.settings.sequence, cx)
         }) {
+            cx.notify();
             return;
         }
         if let Some(tab) = self

@@ -1727,7 +1727,14 @@ impl Render for Desktop {
         }
         if let Some(problem) = self.storage_notice(cx) {
             root = root.child(problem.when(!self.online, |el| el.top(px(42. + BAR))));
-        } else if let Some(notice) = &self.notice {
+        } else if let Some(notice) = self.notice.as_deref().or_else(|| {
+            if self.preferences.read(cx).showing_notifications() {
+                None
+            } else {
+                self.notifications.save_feedback()
+            }
+        }) {
+            let notification = self.notice.is_none();
             let find_open = self
                 .search
                 .as_ref()
@@ -1752,10 +1759,21 @@ impl Render for Desktop {
                     .border_color(p.border)
                     .gap(px(10.))
                     .child(Self::notice_text(notice))
-                    .child(icon("dismiss-notice", "Dismiss", "x", p, cx, |s, _, cx| {
-                        s.notice = None;
-                        cx.notify();
-                    })),
+                    .child(icon(
+                        "dismiss-notice",
+                        "Dismiss",
+                        "x",
+                        p,
+                        cx,
+                        move |s, _, cx| {
+                            if notification {
+                                s.notifications.dismiss_save_feedback();
+                            } else {
+                                s.notice = None;
+                            }
+                            cx.notify();
+                        },
+                    )),
             );
         }
         root.children(self.attachment_overlay(window, cx))

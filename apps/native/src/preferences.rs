@@ -378,10 +378,11 @@ impl Preferences {
                 .is_some_and(providers::ProfileForm::saving)
     }
 
-    pub fn hide(&mut self, _cx: &mut Context<Self>) {
+    pub fn hide(&mut self, cx: &mut Context<Self>) {
         if !self.visible {
             return;
         }
+        self.leave_notifications(cx);
         self.visible = false;
         self.account.pause();
         self.general_state.dismiss();
@@ -402,6 +403,7 @@ impl Preferences {
         if !self.can_close() || self.page == page {
             return;
         }
+        self.leave_notifications(cx);
         self.account.pause();
         self.general_state.dismiss();
         self.look = Default::default();
@@ -417,6 +419,20 @@ impl Preferences {
             self.refresh_archive(cx);
         }
         cx.notify();
+    }
+
+    pub fn receipt(
+        &mut self,
+        token: &str,
+        result: &Result<bytebite_code_contracts::CommandReceipt, String>,
+        waiting: Option<u32>,
+        settings_sequence: u32,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        // A reconnect can read settings after the Session snapshot.
+        let settings_wait = waiting.filter(|n| *n > settings_sequence);
+        self.notification_receipt(token, result, settings_wait, cx)
+            || self.general_receipt(token, result, waiting, cx)
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
@@ -595,6 +611,10 @@ impl Preferences {
         } else {
             self.heading(self.page.label()).into_any_element()
         };
+        let notice = self
+            .notice
+            .clone()
+            .or_else(|| self.notification_refusal(cx));
         let status = matches!(
             self.page,
             Page::General | Page::Appearance | Page::Scene | Page::Sessions | Page::Transcript
@@ -683,7 +703,7 @@ impl Preferences {
                 )
             })
             .when(
-                self.notice.is_some()
+                notice.is_some()
                     || self.transcript_error().is_some()
                     || self.unattended_error()
                     || self.choice_error(),
@@ -699,7 +719,7 @@ impl Preferences {
                                     .flex()
                                     .flex_col()
                                     .flex_shrink_0()
-                                    .when_some(self.notice.clone(), |pane, message| {
+                                    .when_some(notice.clone(), |pane, message| {
                                         pane.child(self.error(message).px(px(padding)).py_2())
                                     })
                                     .when_some(self.transcript_error(), |pane, error| {
@@ -738,7 +758,7 @@ impl Preferences {
                 status
                     && (self.general_state.saving_settings()
                         || self.saving_preferences()
-                        || (self.notice.is_none()
+                        || (notice.is_none()
                             && self.transcript_error().is_none()
                             && !self.unattended_error()
                             && !self.choice_error())),
