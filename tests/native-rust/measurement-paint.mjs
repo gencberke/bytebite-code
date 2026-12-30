@@ -188,7 +188,7 @@ export function renderObservations(record) {
   const reasons = []
   const observations = []
   const sessions = new Set()
-  let lastInput = -1
+  let lastRender = -1
   if (record.diagnostic) reasons.push('background diagnostic')
   if (record.marks.some((m) => !m.state.active_window || !m.state.visible)) reasons.push('inactive or hidden window')
   if (rows.length !== record.route.prompts.length * 3) reasons.push('unexpected number of render observations')
@@ -228,13 +228,13 @@ export function renderObservations(record) {
         !Number.isFinite(inputMs) ||
         !Number.isFinite(renderMs) ||
         inputMs < 0 ||
-        inputMs <= lastInput ||
+        inputMs <= lastRender ||
         renderMs <= inputMs ||
         renderMs - inputMs > 5000
       ) {
         reasons.push(label + ': invalid or expired monotonic timestamps')
       } else {
-        lastInput = inputMs
+        lastRender = renderMs
         observations.push({ round, kind, elapsedMs: renderMs - inputMs })
       }
     }

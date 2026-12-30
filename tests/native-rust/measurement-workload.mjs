@@ -234,6 +234,17 @@ export async function tauri({ binary, scratch, root, service, counter, record })
         )
         const draft = browser.$('textarea[aria-label="Message"]')
         await until(async () => (await draft.getValue()) === '', 'sent draft cleared')
+        // A DOM update may precede the callback that observes it. As on
+        // GPUI, finish observing the first partial before the next input.
+        await until(
+          () =>
+            browser.execute((round) => {
+              const row = window.__pairedRender?.rows.find((r) => r.round === round && r.kind === 'send')
+              return Number.isFinite(row?.renderMs) && !row.error
+            }, round),
+          'observed first partial before typing',
+          6000
+        )
         await checkpoint('stream')
         await browser.keys(route.streamKey)
         await until(async () => (await draft.getValue()) === route.streamKey, 'typed during stream')

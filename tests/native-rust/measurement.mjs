@@ -24,6 +24,7 @@ const text = { type: 'string' }
 const { values } = parseArgs({
   options: {
     stage: text,
+    'with-frame-diagnostic': { type: 'boolean', default: false },
     'frame-diagnostic': { type: 'boolean', default: false },
     first: { ...text, default: 'tauri' },
     history: { type: 'boolean', default: false },
@@ -44,9 +45,11 @@ assert.match(values.pairs, /^(?:[1-9]|10)$/, 'expected 1 to 10 pairs')
 assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned beta source SHA')
 const targetPairs = Number(values.pairs)
 const diagnostic = values['background-diagnostic']
-const frameDiagnostic = values['frame-diagnostic']
+const framesOnly = values['frame-diagnostic']
+const appendFrames = values['with-frame-diagnostic']
+assert.ok(!(appendFrames && framesOnly), 'choose one callback mode')
 assert.ok(
-  !frameDiagnostic || (!diagnostic && !values.panes && !values.history && !values.preview),
+  !(framesOnly || appendFrames) || (!diagnostic && !values.panes && !values.history && !values.preview),
   'callback diagnostics require the foreground stream route'
 )
 assert.ok(!values.hidden || (values.preview && !diagnostic), '--hidden requires foreground --preview')
@@ -86,8 +89,6 @@ const root = join(scratch, 'trial')
 const workspace = join(root, 'workspace')
 const control = join(root, 'control')
 const pristine = join(scratch, 'seed')
-const output = resolve('artifacts/native-rust', new Date().toISOString().replaceAll(':', '-'))
-const save = (path, data) => writeFile(join(output, path), JSON.stringify(data, null, 2) + '\n')
 const command = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', timeout: 60000 }).trim()
 const route = values.history ? historyRoute : values.panes ? paneRoute : values.preview ? previewRoute : baseline
 const spec = values.history ? STORES.stream2000 : STORES.sessions10x
@@ -117,8 +118,6 @@ async function prepare(client, digest) {
 }
 
 async function run() {
-  await mkdir(output, { recursive: true })
-  console.log('Evidence', output)
   const machine = {
     platform: process.platform,
     arch: arch(),
@@ -163,6 +162,18 @@ async function run() {
   assert.equal(generated.items, spec.sessions * spec.turns * spec.items)
   const seed = values.history ? await historySeed(join(pristine, 'history.sqlite3')) : undefined
   const digest = await fileSha256(join(pristine, 'history.sqlite3'))
+  // Both routes use private clones of one immutable generated input.
+  // Each writes its own manifest and summary. They share no app process.
+  const trial = { machine, counter, service, generated, seed, digest }
+  await measure(trial, framesOnly)
+  if (appendFrames) await measure(trial, true)
+}
+
+async function measure({ machine, counter, service, generated, seed, digest }, frameDiagnostic) {
+  const output = resolve('artifacts/native-rust', new Date().toISOString().replaceAll(':', '-'))
+  const save = (path, data) => writeFile(join(output, path), JSON.stringify(data, null, 2) + '\n')
+  await mkdir(output, { recursive: true })
+  console.log('Evidence', output)
   await save('run.json', {
     createdAt: new Date().toISOString(),
     machine,

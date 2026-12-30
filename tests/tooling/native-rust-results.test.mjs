@@ -243,6 +243,10 @@ test('missing events, stale identities and bad clocks cannot fall back to driver
       run.renderRows[3].inputMs = 0
     },
     (run) => {
+      // WebKit exposed the text in DOM before its following callback.
+      run.renderRows[4].inputMs = run.renderRows[3].renderMs - 1
+    },
+    (run) => {
       run.renderRows[0].error = 'focus lost'
     },
     (run) => {

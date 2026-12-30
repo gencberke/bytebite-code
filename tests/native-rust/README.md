@@ -114,6 +114,26 @@ one or more comparisons were excluded. Other failures stop the run.
   Neither observer verifies physical display timing. Per-process GPU
   duration, actual presentation cadence and missed frames remain unmeasured.
 
+## Stream callback diagnostic
+
+Use `--frame-diagnostic` on the foreground stream route to sample three
+seconds of callbacks after the typed key. To run the normal pairs first
+and reuse their generated seed, use `--with-frame-diagnostic` instead.
+Every launch still has a fresh host, database and home. The two runs write
+separate evidence directories and summaries. The diagnostic must have zero
+matched resource pairs. Its exit code checks that every client has valid
+`cadence` and `launchEvidence`, matching conditions and just the expected
+diagnostic exclusion. See each client's JSON for rejected intervals.
+
+Both clients finish the first partial observation before typing. Inputs
+that overlap the preceding observation invalidate callback timing. The
+first round warms the process. The next two report p95 and maximum callback
+gaps separately, including any gap that crosses the three-second boundary.
+GPUI observes a clipped paint followed by a frame callback. WebKit observes
+a visible DOM range and the following animation callback. The sampler itself
+requests callbacks. Do not use its CPU, energy or memory as a baseline.
+Neither callback stream proves display cadence or missed frames.
+
 ## Keyboard checks
 
 On macOS, `node tests/native-rust/flow.mjs --bin target/release --case session-menu-keys --background`
