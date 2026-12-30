@@ -1,6 +1,7 @@
 //! Make the first interactive frame and the final admission check explicit.
 use super::*;
 mod quit;
+use bytebite_code_native_client::app_updates::Restart;
 use quit::QuitRisks;
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -9,13 +10,25 @@ pub(super) enum Phase {
     Open,
     Confirming,
     Finishing,
+    Restarting,
+}
+
+impl Phase {
+    pub(super) fn finishing(self) -> bool {
+        matches!(self, Self::Finishing | Self::Restarting)
+    }
+}
+
+enum Exit {
+    Quit,
+    Restart(bytebite_code_native_client::host::IdleRestart),
 }
 
 impl Desktop {
     // A confirmation can still be cancelled. Once cleanup starts neither
     // a launch, a Dock click nor a late notification may revive the window.
     pub(crate) fn reopen(&self, window: &mut Window, cx: &mut Cx) {
-        if self.close_phase == Phase::Finishing {
+        if self.close_phase.finishing() {
             return;
         }
         self.notifications.clear();
@@ -197,7 +210,7 @@ impl Desktop {
     fn confirm_quit(&mut self, raced: bool, window: &mut Window, cx: &mut Cx) {
         let risks = self.quit_risks(raced, cx);
         let Some((title, detail, confirm)) = risks.prompt() else {
-            return self.quit(risks, window, cx);
+            return self.quit(risks, None, window, cx);
         };
         self.set_close_phase(Phase::Confirming, window, cx);
         let answer = window.prompt(
@@ -212,7 +225,7 @@ impl Desktop {
             let _ = this.update_in(cx, |this, window, cx| {
                 this.set_close_phase(Phase::Open, window, cx);
                 if confirmed && this.can_finish_close(false, cx) {
-                    this.quit(risks, window, cx);
+                    this.quit(risks, None, window, cx);
                 }
                 cx.notify();
             });
@@ -220,7 +233,35 @@ impl Desktop {
         .detach();
     }
 
-    fn quit(&mut self, approved: QuitRisks, window: &mut Window, cx: &mut Cx) {
+    fn refuse_restart(&mut self) {
+        self.app_updates.restart_refused();
+        if let bytebite_code_native_client::app_updates::Phase::Failed(message) =
+            self.app_updates.phase()
+        {
+            self.notice.get_or_insert_with(|| (*message).to_owned());
+        }
+    }
+
+    pub(super) fn request_restart(&mut self, intent: Restart, window: &mut Window, cx: &mut Cx) {
+        // Installing an update never grants consent to stop work or discard an edit.
+        if self.closing()
+            || self.restart_blocked(cx)
+            || !self.can_finish_close(false, cx)
+            || self.quit_risks(false, cx).prompt().is_some()
+        {
+            self.refuse_restart();
+            return;
+        }
+        self.quit(QuitRisks::default(), Some(intent), window, cx);
+    }
+
+    fn quit(
+        &mut self,
+        approved: QuitRisks,
+        restart: Option<Restart>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
         if self.closing() {
             return;
         }
@@ -246,25 +287,60 @@ impl Desktop {
                 let changed = can_close && !approved.permits(&this.quit_risks(false, cx));
                 // Reserving admission is irreversible. All draft and panel
                 // checks must finish first, including after a discard prompt.
-                let raced =
-                    can_close && !changed && !approved.stop_work && !host.reserve_idle_quit();
-                if !can_close || changed || raced {
-                    this.set_close_phase(Phase::Open, w, cx);
-                    if let Some(focus) = previous {
-                        focus.focus(w, cx);
+                let updating = restart.is_some();
+                if can_close && !changed {
+                    if let Some(intent) = restart {
+                        this.capture_frame(w, cx);
+                        if !this.panel_store.unsaved()
+                            && !this.restart_blocked(cx)
+                            && this.flush_layout()
+                            && let Some(reserved) = host.reserve_restart(intent)
+                        {
+                            this.awake.end();
+                            this.close_phase = Phase::Restarting;
+                            return Some(Exit::Restart(reserved));
+                        }
+                    } else if approved.stop_work || host.reserve_idle_quit() {
+                        return Some(Exit::Quit);
                     }
-                    if changed || raced {
-                        this.confirm_quit(raced, w, cx);
-                    }
-                    cx.notify();
-                    return false;
                 }
-                true
+                this.set_close_phase(Phase::Open, w, cx);
+                if let Some(focus) = previous {
+                    focus.focus(w, cx);
+                }
+                if updating {
+                    this.refuse_restart();
+                } else if can_close {
+                    this.confirm_quit(!changed, w, cx);
+                }
+                cx.notify();
+                None
             });
-            if !matches!(ok, Ok(true)) {
+            let Ok(Some(exit)) = ok else {
                 return;
+            };
+            if let Exit::Restart(restart) = exit {
+                if let Err(reason) = tokio::spawn(restart.finish())
+                    .await
+                    .unwrap_or_else(|_| Err("The update worker stopped.".into()))
+                {
+                    eprintln!("App update handoff failed. {reason}");
+                    // The engine is closed. Leave only an explanation and a way out.
+                    if let Ok(answer) = this.update_in(cx, |_, window, cx| {
+                        window.prompt(
+                            PromptLevel::Critical,
+                            "Could not finish the update",
+                            Some("Reopen the app and check for updates again."),
+                            &[PromptButton::new("Close")],
+                            cx,
+                        )
+                    }) {
+                        let _ = answer.await;
+                    }
+                }
+            } else {
+                let _ = tokio::spawn(async move { host.shutdown().await }).await;
             }
-            let _ = tokio::spawn(async move { host.shutdown().await }).await;
             let _ = cx.update(|_, cx| crate::finish_quit(cx));
         })
         .detach();

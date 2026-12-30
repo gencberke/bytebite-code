@@ -1503,7 +1503,7 @@ impl Render for Desktop {
             self.render_count += 1;
             acceptance::visible::start_frame(window, cx);
         }
-        if self.close_phase == lifetime::Phase::Finishing {
+        if self.close_phase.finishing() {
             self.sidebar_clock = None;
             self.sync_activity_computers(false, cx);
             // Unmount interactive descendants, including the platform input

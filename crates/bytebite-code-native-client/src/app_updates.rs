@@ -1,9 +1,11 @@
-//! Package-independent release checks for a distribution host. All inputs are
-//! supplied by the caller. This module has no network, profile or install path.
+//! Release selection, verification and the desktop restart decision.
+//! Only a distribution host can supply a transport, key and installer.
+mod session;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use minisign_verify::{PublicKey, Signature};
 use semver::Version;
 use serde::Deserialize;
+pub use session::{AppUpdates, CHANNEL, Completed, Job, Phase, Restart, Step};
 use std::{
     fs::File,
     io::{self, Read, Seek, Write},

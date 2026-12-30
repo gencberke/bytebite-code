@@ -250,15 +250,17 @@ impl Preferences {
         true
     }
 
+    pub fn saving_channel(&self) -> bool {
+        self.general_state.saving(crate::app_updates::CHANNEL)
+    }
+
     pub(super) fn release_notes(&self, cx: &Context<Self>) -> Div {
         // Read the local release history without invoking any updater.
-        let channel = "bytebite.appUpdateChannel";
-        let saved = self.settings.settings.iter().find(|s| s.key == channel);
-        let beta = saved.map_or_else(
-            || self.general_state.imported_channel == Some(crate::app_updates::Channel::Beta),
-            |s| s.value == "beta",
-        );
-        let channel_value = if beta { "beta" } else { "stable" };
+        use crate::app_updates::{CHANNEL, Channel};
+        let channel_value = Channel::saved(Some(self.value(CHANNEL)))
+            .or(self.general_state.imported_channel)
+            .unwrap_or(Channel::Stable)
+            .key();
         let card = self
             .card()
             .child(self.choices(
@@ -267,7 +269,7 @@ impl Preferences {
                 channel_value,
                 &[("stable", "Stable"), ("beta", "Beta")],
                 cx,
-                move |this, next, cx| this.save(channel, next.into(), cx),
+                move |this, next, cx| this.save(CHANNEL, next.into(), cx),
             ))
             .child(self.row(
                 "Release notes",

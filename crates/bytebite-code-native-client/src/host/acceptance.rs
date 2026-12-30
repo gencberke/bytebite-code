@@ -11,6 +11,28 @@ use std::{
 };
 
 impl super::Host {
+    #[cfg(test)]
+    pub(crate) fn isolated(root: &tempfile::TempDir) -> Result<Arc<Self>, String> {
+        let host = root.path().join("host");
+        let peer = root.path().join(format!(
+            "bytebite-code-scripted-codex{}",
+            env::consts::EXE_SUFFIX
+        ));
+        for path in [&host, &peer] {
+            if !path.exists() {
+                std::fs::File::create_new(path).map_err(|e| e.to_string())?;
+            }
+        }
+        let launch = Launch::configured(&host, |key| match key {
+            "BYTEBITE_CODE_DATA_DIR" => Some(root.path().join("store")),
+            "BYTEBITE_CODE_CODEX_EXECUTABLE" => Some(peer.clone()),
+            _ => None,
+        })?;
+        let (host, _) = Self::open(launch)?.ok_or("The test profile was already active.")?;
+        host.engine.read_settings()?;
+        Ok(Arc::new(host))
+    }
+
     /// Stage a complete, private acceptance store under a caller-owned
     /// temporary root. Dropping the root rolls back the rehearsal.
     pub fn rehearse_beta_profile(

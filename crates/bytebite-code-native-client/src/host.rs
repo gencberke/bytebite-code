@@ -11,7 +11,10 @@ mod agent_endpoint;
 mod providers;
 mod store;
 
-use crate::drafts::DraftStore;
+use crate::{
+    app_updates::{AppUpdates, Channel, Restart},
+    drafts::DraftStore,
+};
 use bytebite_code_agent_endpoint::AgentEndpoint;
 use bytebite_code_engine::{Engine, ErrorLog, LocalError};
 use bytebite_code_remote::RemoteHost;
@@ -30,9 +33,9 @@ pub struct Host {
     pub reopen: Option<async_channel::Receiver<()>>,
     endpoint: Option<Arc<AgentEndpoint>>,
     started: std::sync::Once,
-    stopped: OnceCell<()>,
+    stopped: OnceCell<bool>,
     // Drop last. The engine also locks the database for the lifetime of its clones.
-    _ownership: store::Ownership,
+    ownership: std::sync::Mutex<Option<store::Ownership>>,
 }
 
 #[derive(Clone)]
@@ -93,8 +96,15 @@ impl Host {
     /// and runtime recovery must be owned before provider discovery begins.
     /// None means another instance owns this profile and took the launch.
     pub fn open_or_activate() -> Result<Option<(Self, crate::delivery::LocalMessages)>, String> {
-        #[cfg(feature = "acceptance")]
-        let launch = acceptance::Launch::read()?;
+        Self::open(
+            #[cfg(feature = "acceptance")]
+            acceptance::Launch::read()?,
+        )
+    }
+
+    fn open(
+        #[cfg(feature = "acceptance")] launch: acceptance::Launch,
+    ) -> Result<Option<(Self, crate::delivery::LocalMessages)>, String> {
         #[cfg(feature = "acceptance")]
         let path = launch.store.clone();
         #[cfg(not(feature = "acceptance"))]
@@ -182,7 +192,7 @@ impl Host {
             endpoint,
             started: std::sync::Once::new(),
             stopped: OnceCell::new(),
-            _ownership: ownership,
+            ownership: std::sync::Mutex::new(Some(ownership)),
         };
         let messages = crate::delivery::Composers::new(host.engine.clone(), store);
         Ok(Some((host, messages)))
@@ -207,6 +217,24 @@ impl Host {
         !self.remote.has_live_work() && self.engine.reserve_idle_shutdown()
     }
 
+    pub fn app_updates(&self, saved: Option<Channel>) -> AppUpdates {
+        AppUpdates::private(saved, self.imported_channel)
+    }
+
+    pub fn reserve_restart(self: &Arc<Self>, restart: Restart) -> Option<IdleRestart> {
+        if self.remote.has_live_work()
+            || !self
+                .engine
+                .reserve_idle_restart(restart.saved.map(Channel::key))
+        {
+            return None;
+        }
+        Some(IdleRestart {
+            host: self.clone(),
+            restart,
+        })
+    }
+
     fn close_access(&self) {
         if let Some(reopen) = &self.reopen {
             reopen.close();
@@ -218,8 +246,9 @@ impl Host {
         self.engine.stop_agent_endpoint();
     }
 
-    pub async fn shutdown(&self) {
-        self.stopped
+    pub async fn shutdown(&self) -> bool {
+        *self
+            .stopped
             .get_or_init(|| async {
                 self.close_access();
                 // Match desktop Quit. Only an already accepted installer can
@@ -237,8 +266,29 @@ impl Host {
                     let _ = engine.flush_provider_log();
                 })
                 .await;
+                clean
             })
-            .await;
+            .await
+    }
+}
+
+/// No normal Quit approval can produce this single-use handoff.
+pub struct IdleRestart {
+    host: Arc<Host>,
+    restart: Restart,
+}
+
+impl IdleRestart {
+    pub async fn finish(self) -> Result<(), String> {
+        let clean = self.host.shutdown().await;
+        self.restart.handoff(clean, || {
+            self.host.engine.release_history_for_restart()
+                && self
+                    .host
+                    .ownership
+                    .lock()
+                    .is_ok_and(|mut guard| guard.take().is_some())
+        })
     }
 }
 

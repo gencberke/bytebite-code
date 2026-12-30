@@ -189,6 +189,7 @@ impl Desktop {
         }
         let new_epoch = self.model.snapshot.epoch != model.snapshot.epoch;
         self.model = model;
+        self.observe_app_channel(window, cx);
         if new_epoch {
             self.pause_updated_notice();
             self.usage_watch.updated = Default::default();

@@ -149,7 +149,7 @@ impl Desktop {
         });
     }
 
-    fn layout_write(&mut self) -> impl FnOnce() + Send + 'static + use<> {
+    fn layout_write(&mut self) -> impl FnOnce() -> bool + Send + 'static + use<> {
         let layout = SavedLayout {
             frame: self.window_layout.frame,
             sidebar: self.sidebar,
@@ -172,12 +172,16 @@ impl Desktop {
                 && *current < revision
             {
                 *current = revision;
-                let _ = preferences.save_layout(&layout);
+                return preferences.save_layout(&layout).is_ok();
             }
+            false
         }
     }
 
     pub(super) fn schedule_layout(&mut self, window: &Window, cx: &mut Cx) {
+        if self.close_phase.finishing() {
+            return;
+        }
         self.window_layout.pending = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(350))
@@ -191,9 +195,9 @@ impl Desktop {
         }));
     }
 
-    pub(super) fn flush_layout(&mut self) {
+    pub(super) fn flush_layout(&mut self) -> bool {
         self.window_layout.pending = None;
-        self.layout_write()();
+        self.layout_write()()
     }
 }
 

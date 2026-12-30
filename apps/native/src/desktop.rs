@@ -3,6 +3,7 @@
 #[cfg(feature = "driver")]
 #[path = "acceptance.rs"]
 pub(crate) mod acceptance;
+mod app_updates;
 mod appearance;
 mod branches;
 mod choices;
@@ -231,6 +232,7 @@ pub struct Desktop {
     usage_watch: usage_watch::State,
     close_phase: lifetime::Phase,
     start_pending: bool,
+    app_updates: bytebite_code_native_client::app_updates::AppUpdates,
     upgrade_notice: bool,
     #[cfg(feature = "driver")]
     editor_probe: Option<acceptance::EditorProbe>,
@@ -288,6 +290,10 @@ pub struct Desktop {
 
 impl Desktop {
     pub(crate) fn prepare_for_quit(&mut self) {
+        if self.close_phase == lifetime::Phase::Restarting {
+            // The history and application locks may already belong to the new process.
+            return;
+        }
         self.flush_drafts();
         self.flush_layout();
         self.pages.clear();
@@ -540,6 +546,11 @@ impl Desktop {
             usage_watch: usage_watch::State::new(
                 host.local_settings.watch_usage(),
                 window.visibility() == WindowVisibility::Visible,
+            ),
+            app_updates: host.app_updates(
+                bytebite_code_native_client::app_updates::Channel::saved(
+                    model.setting(bytebite_code_native_client::app_updates::CHANNEL),
+                ),
             ),
             upgrade_notice: host.upgraded,
             host,
@@ -1088,6 +1099,7 @@ impl Desktop {
             self.preferences
                 .update(cx, |prefs, cx| prefs.refresh_archive(cx));
         }
+        self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
         self.pages.retain_current(&self.tabs, &self.model);
         for key in retry {

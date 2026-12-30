@@ -233,3 +233,107 @@ fn installed_notes_are_offered_once_per_upgrade_including_legacy_migration() {
     assert!(record_upgrade(&mut legacy, &stable, true));
     assert!(!record_upgrade(&mut legacy, &stable, true));
 }
+
+fn desktop_updates() -> AppUpdates {
+    use std::sync::Arc;
+    let mut app = AppUpdates::private(None, None);
+    app.distribution = Some(Arc::new(session::Distribution {
+        releases: updates(Package::WindowsX64),
+        catalog: || Ok(Box::new(catalog(&[release("1.2.3", Package::WindowsX64)]))),
+        asset: |_, name| {
+            Ok(Box::new(if name.ends_with(".sig") {
+                SIGNATURE
+            } else {
+                BODY
+            }))
+        },
+        install: |mut package| {
+            let mut bytes = Vec::new();
+            package.read_to_end(&mut bytes).unwrap();
+            assert_eq!(bytes, BODY);
+            Err("installer declined".into())
+        },
+    }));
+    app
+}
+
+fn offer(app: &mut AppUpdates) -> std::sync::Arc<Offer> {
+    let check = app.check().unwrap();
+    assert!(app.check().is_none());
+    assert!(matches!(app.finish(check.run()), Step::Done));
+    let Phase::Available(shown) = app.phase() else {
+        panic!("missing offer")
+    };
+    shown.clone()
+}
+
+#[test]
+fn only_the_confirmed_offer_can_start_one_download_and_a_late_channel_change_cancels_it() {
+    let mut app = AppUpdates::private(None, None);
+    assert!(app.check().is_none());
+    assert!(matches!(app.phase(), Phase::Failed(_)));
+    let mut app = desktop_updates();
+    let stale = offer(&mut app);
+    let current = offer(&mut app);
+    assert!(app.download(&stale, false).is_none());
+    assert!(app.download(&current, true).is_none());
+    let download = app.download(&current, false).unwrap();
+    assert!(app.download(&current, false).is_none());
+    let result = download.run();
+    assert!(app.observe(Some(Channel::Beta)).is_none());
+    assert!(app.observe(Some(Channel::Stable)).is_none());
+    let Step::Recheck(fresh) = app.finish(result) else {
+        panic!("accepted superseded package")
+    };
+    assert!(matches!(app.finish(fresh.run()), Step::Done));
+    assert!(matches!(app.phase(), Phase::Available(_)));
+}
+
+#[test]
+fn refused_restart_leaves_checks_usable_and_failed_shutdown_cannot_reach_the_installer() {
+    let mut app = desktop_updates();
+    let ready = |app: &mut AppUpdates| {
+        let current = offer(app);
+        let download = app.download(&current, false).unwrap();
+        let Step::Restart(intent) = app.finish(download.run()) else {
+            panic!("missing verified package")
+        };
+        intent
+    };
+    drop(ready(&mut app));
+    app.restart_refused();
+    assert!(matches!(app.phase(), Phase::Failed(_)));
+    for (clean, released) in [(false, false), (true, false), (true, true)] {
+        let intent = ready(&mut desktop_updates());
+        let result = intent.handoff(clean, || {
+            assert!(clean);
+            released
+        });
+        assert_eq!(
+            result.unwrap_err() == "installer declined",
+            clean && released
+        );
+    }
+    let _ = ready(&mut app);
+}
+
+#[cfg(feature = "acceptance")]
+#[tokio::test]
+async fn a_verified_restart_releases_both_profile_locks_even_when_the_installer_declines() {
+    use crate::host::Host;
+    let root = tempfile::tempdir().unwrap();
+    let host = Host::isolated(&root).unwrap();
+    let mut updates = desktop_updates();
+    let shown = offer(&mut updates);
+    let downloading = updates.download(&shown, false).unwrap();
+    let Step::Restart(intent) = updates.finish(downloading.run()) else {
+        panic!("expected a verified package")
+    };
+    let reserved = host.reserve_restart(intent).unwrap();
+    assert!(Host::isolated(&root).is_err(), "released before shutdown");
+    assert_eq!(reserved.finish().await.unwrap_err(), "installer declined");
+    // Keep the old Host alive, as the desktop and its quit hook do.
+    let reopened = Host::isolated(&root).unwrap();
+    assert!(host.shutdown().await);
+    assert!(reopened.shutdown().await);
+}

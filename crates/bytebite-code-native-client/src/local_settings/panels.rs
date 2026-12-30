@@ -393,6 +393,9 @@ impl PanelStore {
     pub fn saving(&self) -> bool {
         self.pending.is_some()
     }
+    pub fn unsaved(&self) -> bool {
+        self.changed || self.saving()
+    }
     fn start(&mut self) -> Option<Command> {
         if self.pending.is_some() || !self.changed {
             return None;
