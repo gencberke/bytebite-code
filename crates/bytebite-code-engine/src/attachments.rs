@@ -9,12 +9,7 @@ use bytebite_code_provider::attached_input::PreparedAttachment;
 use rusqlite::{OptionalExtension, Params, params};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
-use std::{
-    borrow::Cow,
-    fs,
-    fs::File,
-    io::{Read, Write},
-};
+use std::{borrow::Cow, fs::File, io::Read};
 
 const MAX_DRAFTS: u32 = 256;
 pub(super) const MAX_PER_MESSAGE: usize = 100;
@@ -196,7 +191,7 @@ pub(super) fn reclaim_pending(attachments_dir: &Path) {
     let Some(_pending) = hold_directory(&pending_dir) else {
         return;
     };
-    let Ok(files) = fs::read_dir(&pending_dir) else {
+    let Ok(files) = std::fs::read_dir(&pending_dir) else {
         return;
     };
     for entry in files.flatten() {
@@ -206,31 +201,12 @@ pub(super) fn reclaim_pending(attachments_dir: &Path) {
             .is_some_and(|name| uuid::Uuid::try_parse(name).is_ok())
         {
             // Removes a link itself, never its target, and refuses directories.
-            let _ = fs::remove_file(pending_dir.join(name));
+            let _ = std::fs::remove_file(pending_dir.join(name));
         }
     }
 }
 
-fn ensure_directory(path: &Path) -> Result<(), String> {
-    fs::create_dir_all(path).map_err(|error| error.to_string())?;
-    if !path.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
-        return Err("Attachment storage is unavailable.".into());
-    }
-    Ok(())
-}
-
-fn write_disk_file(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        ensure_directory(parent)?;
-    }
-    let mut file = File::create_new(path).map_err(|error| error.to_string())?;
-    if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
-        drop(file);
-        let _ = fs::remove_file(path);
-        return Err(error.to_string());
-    }
-    Ok(())
-}
+mod publication;
 
 fn draft_metadata(
     db: &rusqlite::Connection,
@@ -244,7 +220,9 @@ fn draft_metadata(
         params![id, session],
         |row| row.get(0),
     )
-    .map_err(|_| "Attachment not found for this draft.".to_string())
+    .optional()
+    .map_err(|error| error.to_string())?
+    .ok_or_else(|| "Attachment not found for this draft.".to_string())
 }
 
 fn saved_metadata(id: &str, raw: &str) -> Result<MessageAttachment, String> {
@@ -268,28 +246,16 @@ fn open_saved(
     let attachment = saved_metadata(id, raw)?;
     let size = attachment.size_bytes as usize;
     let path = disk_path(attachments_dir, id, &attachment.name);
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
-    }
-    // Open a reparse point itself; the is_file check below then refuses it.
-    // Default sharing keeps deletion possible while the handle stays readable.
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        options.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    }
-    let file = match options.open(&path) {
+    let file = match publication::read(attachments_dir, &path) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             if legacy_blob.len() != size {
                 return Err("The saved attachment file is missing from disk.".into());
             }
-            write_disk_file(&path, legacy_blob)?;
-            options.open(&path).map_err(|error| error.to_string())?
+            publication::Pending::write(attachments_dir, legacy_blob)
+                .and_then(|mut pending| pending.publish(&path))
+                .map_err(|error| error.to_string())?;
+            publication::read(attachments_dir, &path).map_err(|error| error.to_string())?
         }
         Err(error) => return Err(error.to_string()),
     };
@@ -417,10 +383,9 @@ impl Engine {
         // after the draft is durable, so startup can always reclaim either name.
         let path = self.with_attachments(validate)?;
         let directory = path.parent().ok_or("Attachment storage is unavailable.")?;
-        ensure_directory(directory)?;
-        let pending = directory.join(PENDING).join(&attachment.id);
-        write_disk_file(&pending, &prepared.bytes)?;
-        let inserted = self.with_attachments(|state, db, attachments_dir| {
+        let mut pending = publication::Pending::write(directory, &prepared.bytes)
+            .map_err(|error| error.to_string())?;
+        self.with_attachments(|state, db, attachments_dir| {
             if validate(state, db, attachments_dir)? != path {
                 return Err("Attachment storage is unavailable.".into());
             }
@@ -436,17 +401,17 @@ impl Engine {
                     prepared.preview_text
                 ],
             ).map_err(|error| error.to_string())?;
-            if let Err(error) = fs::rename(&pending, &path) {
+            if let Err(error) = pending.publish(&path) {
                 db.execute("DELETE FROM message_attachments WHERE id=?1", [&attachment.id])
                     .map_err(|error| error.to_string())?;
                 return Err(error.to_string());
             }
+            // Keep the ownership row even on a sync error so startup can
+            // reclaim the file if the caller never receives its draft.
+            #[cfg(unix)]
+            pending.sync_directory().map_err(|error| error.to_string())?;
             Ok(())
-        });
-        if let Err(error) = inserted {
-            let _ = fs::remove_file(pending);
-            return Err(error);
-        }
+        })?;
         Ok(attachment)
     }
 

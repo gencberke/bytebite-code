@@ -54,6 +54,11 @@ pub(crate) fn record(tx: &Transaction<'_>, removed: &[(String, String)]) -> Resu
 // Cleanup cannot turn a committed command into a refusal or prevent startup.
 // A lost acknowledgement after unlink is harmless: the next pass sees NotFound.
 pub(crate) fn retry(db: &Connection, directory: &Path, removed: usize) {
+    // A temporarily unavailable root blocks all entries equally. Preserve
+    // their order and avoid rewriting every retry counter on each launch.
+    if !directory.symlink_metadata().is_ok_and(|meta| meta.is_dir()) {
+        return;
+    }
     // Allow one bounded recovery pass plus enough slots for the current
     // deletion. A large Session should not take many launches to release.
     for _ in 0..removed.div_ceil(BATCH).max(1) {

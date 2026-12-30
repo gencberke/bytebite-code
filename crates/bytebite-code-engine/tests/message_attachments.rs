@@ -1820,3 +1820,72 @@ async fn preparation_refuses_a_redirected_attachment_directory() {
     assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn legacy_attachment_restoration_requires_private_staging_and_preserves_existing_files() {
+    let folder = TempDir::new().unwrap();
+    let outside = TempDir::new().unwrap();
+    let engine = open(folder.path(), Arc::new(Peer::default()));
+    let body = b"original bytes";
+    let staged = attach(&engine, None, "legacy.txt", body);
+    let directory = folder.path().join("store/attachments");
+    let path = directory.join(format!("{}-legacy.txt", staged.id));
+    let db = rusqlite::Connection::open(folder.path().join("store/history.sqlite3")).unwrap();
+    assert_eq!(
+        db.execute(
+            "UPDATE message_attachments SET original=?1 WHERE id=?2",
+            rusqlite::params![body.as_slice(), staged.id],
+        )
+        .unwrap(),
+        1
+    );
+    drop(db);
+    fs::remove_file(&path).unwrap();
+    let pending = directory.join(".pending");
+    fs::remove_dir(&pending).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(outside.path(), &pending).unwrap();
+    #[cfg(windows)]
+    junction::create(outside.path(), &pending);
+
+    assert!(engine.read_draft_attachment(None, &staged.id).is_err());
+    assert!(!path.try_exists().unwrap());
+    assert_eq!(fs::read_dir(outside.path()).unwrap().count(), 0);
+    #[cfg(unix)]
+    fs::remove_file(&pending).unwrap();
+    #[cfg(windows)]
+    fs::remove_dir(&pending).unwrap();
+
+    // A shorter file could belong to someone else. Never truncate or replace it.
+    fs::write(&path, b"other").unwrap();
+    assert!(engine.read_draft_attachment(None, &staged.id).is_err());
+    assert_eq!(fs::read(&path).unwrap(), b"other");
+    fs::remove_file(&path).unwrap();
+    let restored = engine.read_draft_attachment(None, &staged.id).unwrap();
+    assert_eq!(STANDARD.decode(restored.data_base64).unwrap(), body);
+    assert_eq!(fs::read(&path).unwrap(), body);
+    assert_eq!(fs::read_dir(pending).unwrap().count(), 0);
+    engine.shutdown().await;
+}
+
+#[tokio::test]
+async fn legacy_attachment_metadata_distinguishes_invalid_storage_from_a_missing_draft() {
+    let folder = TempDir::new().unwrap();
+    let engine = open(folder.path(), Arc::new(Peer::default()));
+    let staged = attach(&engine, None, "note.txt", b"draft");
+    let missing = engine
+        .draft_attachment_metadata(None, "absent")
+        .unwrap_err();
+    let db = rusqlite::Connection::open(folder.path().join("store/history.sqlite3")).unwrap();
+    db.execute(
+        "UPDATE message_attachments SET metadata=CAST(metadata AS BLOB) WHERE id=?1",
+        [&staged.id],
+    )
+    .unwrap();
+    drop(db);
+    let damaged = engine
+        .draft_attachment_metadata(None, &staged.id)
+        .unwrap_err();
+    assert_ne!(damaged, missing);
+    engine.shutdown().await;
+}

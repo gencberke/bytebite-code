@@ -614,9 +614,6 @@ impl HistoryStore {
                ON delegated_tasks(parent_session_id) WHERE delivery='pending';",
             )
             .map_err(|error| error.to_string())?;
-        // A cut that fails leaves the entries as they were, for the read
-        // that meets one to report; it never keeps the history from opening.
-        let _ = super::delegated_tasks::cut_saved_entry_briefs(&connection);
         // An agent pages a Session's messages without stepping over its other
         // Items (GEN-300); any store gets this index, as it gets the one above.
         connection
@@ -626,11 +623,6 @@ impl HistoryStore {
             ))
             .map_err(|error| error.to_string())?;
         super::attachments::removal::initialize(&connection)?;
-        // Only the owning client's explicitly retained local drafts survive.
-        // Queued and message-owned files are durable regardless of the client.
-        super::attachments::reclaim_pending(&attachments_dir);
-        let abandoned = super::attachments::reclaim_drafts(&connection, drafts)?;
-        super::attachments::removal::retry(&connection, &attachments_dir, abandoned);
         // Switching journal modes changes the file header. Only do this after
         // migration succeeds so a rejected legacy store remains byte-for-byte intact.
         if ownership.is_some() {
@@ -656,6 +648,14 @@ impl HistoryStore {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(|e| e.to_string())?;
+        // A cut that fails leaves the entries as they were, for the read
+        // that meets one to report; it never keeps the history from opening.
+        let _ = super::delegated_tasks::cut_saved_entry_briefs(&connection);
+        // Only the owning client's explicitly retained local drafts survive.
+        // Queued and message-owned files are durable regardless of the client.
+        super::attachments::reclaim_pending(&attachments_dir);
+        let abandoned = super::attachments::reclaim_drafts(&connection, drafts)?;
+        super::attachments::removal::retry(&connection, &attachments_dir, abandoned);
         let rewrite_failed = ownership.is_some()
             && super::history_space::track_existing(&connection, &path).is_err();
         drop(wait);
