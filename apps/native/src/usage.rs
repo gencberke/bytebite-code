@@ -18,7 +18,7 @@ mod ui;
 mod updates;
 
 use crate::dispatch::Dispatch;
-use gpui::{AnyElement, App, Window};
+use gpui::{AnyElement, Div, Stateful};
 
 use crate::connection::Model;
 use crate::theme::Palette;
@@ -35,15 +35,13 @@ pub fn panel(
     which: Panel,
     model: &Model,
     p: Palette,
-    dispatch: Dispatch,
-    window: &mut Window,
-    cx: &mut App,
+    dispatch: &Dispatch,
+    session_button: impl Fn(&str, &str) -> Stateful<Div>,
 ) -> AnyElement {
-    let _ = window;
     match which {
-        Panel::Usage => ui::usage_panel(model, p, &dispatch),
-        Panel::Updates => ui::updates_panel(model, p, &dispatch, cx),
-        Panel::Resources => ui::resources_panel(model, p, &dispatch, cx),
+        Panel::Usage => ui::usage_panel(model, p, dispatch),
+        Panel::Updates => ui::updates_panel(model, p, dispatch),
+        Panel::Resources => ui::resources_panel(model, p, session_button),
     }
 }
 

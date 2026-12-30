@@ -506,12 +506,7 @@ fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, colors: boo
     section.into_any_element()
 }
 
-pub(crate) fn updates_panel(
-    model: &Model,
-    p: Palette,
-    dispatch: &Dispatch,
-    _cx: &mut App,
-) -> AnyElement {
+pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> AnyElement {
     let view = updates::view(&model.snapshot);
     let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
     let checking = updates::checking(&view);
@@ -926,8 +921,7 @@ fn installer_output(output: &str, p: Palette) -> Div {
 pub(crate) fn resources_panel(
     model: &Model,
     p: Palette,
-    dispatch: &Dispatch,
-    _cx: &mut App,
+    session_button: impl Fn(&str, &str) -> Stateful<Div>,
 ) -> AnyElement {
     let view = model.resources.as_deref().map(resources::view);
     let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
@@ -996,23 +990,15 @@ pub(crate) fn resources_panel(
         );
     } else {
         let mut list = div().flex().flex_col().p(px(4.)).text_size(xs_size(p));
-        for (index, session) in view.sessions.iter().enumerate() {
-            let dispatch_session = dispatch.clone();
-            let session_id = session.id.clone();
-            let row = div()
-                .id(("resources-session", index))
-                .flex()
-                .flex_row()
-                .items_center()
+        for session in &view.sessions {
+            let row = session_button(&session.id, &session.title)
+                .h_auto()
+                .min_h(px(28.))
                 .gap(px(8.))
                 .w_full()
-                .min_w(px(0.))
-                .min_h(px(28.))
                 .px(px(8.))
                 .py(px(4.))
                 .rounded_lg()
-                .cursor_pointer()
-                .hover(|style| style.bg(p.hover))
                 .child(crate::provider_mark::provider_mark(
                     &session.provider,
                     colors,
@@ -1030,16 +1016,7 @@ pub(crate) fn resources_panel(
                     session.cpu_label.as_deref(),
                     &session.memory_label,
                     p,
-                ))
-                .role(Role::Button)
-                .aria_label(session.title.clone())
-                .on_click(move |_, _, cx| {
-                    status_action(
-                        cx,
-                        &dispatch_session,
-                        StatusAction::OpenSession(session_id.clone()),
-                    );
-                });
+                ));
             list = list.child(row);
         }
         for runtime in &view.runtimes {

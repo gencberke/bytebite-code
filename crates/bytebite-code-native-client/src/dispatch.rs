@@ -15,14 +15,13 @@ pub(crate) fn delivery_id() -> String {
     format!("{DELIVERY_PREFIX}{}", uuid::Uuid::new_v4())
 }
 
-/// Actions in the Usage, Updates and Resources popovers can wait for
+/// Actions in the Usage and Updates popovers can wait for
 /// ordinary queue capacity. Only the composer may admit a message.
 pub enum StatusAction {
     RefreshUsage,
     RefreshUpdates,
     Update(Option<String>),
     Dismiss(String),
-    OpenSession(String),
 }
 
 pub type ResultMessage = (String, Result<CommandOutcome, String>);
@@ -492,10 +491,6 @@ impl Dispatch {
             StatusAction::Dismiss(provider_instance) => Command::DismissProviderUpdate {
                 command_id,
                 provider_instance,
-            },
-            StatusAction::OpenSession(session) => Command::SelectSession {
-                command_id,
-                session_id: Some(session),
             },
         };
         let _ = self

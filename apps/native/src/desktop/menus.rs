@@ -123,7 +123,24 @@ impl Desktop {
                 } else {
                     (Anchor::TopRight, Anchor::BottomRight, -6.)
                 });
-                let content = usage::panel(kind, &self.model, p, self.dispatch.clone(), window, cx);
+                let content = usage::panel(kind, &self.model, p, &self.dispatch, |id, title| {
+                    let session = id.to_owned();
+                    let epoch = self.model.snapshot.epoch.clone();
+                    action(
+                        format!("resources-session-{id}"),
+                        title.to_owned(),
+                        p,
+                        cx,
+                        move |this, window, cx| {
+                            if this.popover == Some(Popover::Resources)
+                                && this.model.snapshot.epoch == epoch
+                                && !this.closing()
+                            {
+                                this.open(Some(session.clone()), false, window, cx);
+                            }
+                        },
+                    )
+                });
                 panel(p).p_0().w(px(width)).overflow_hidden().child(
                     column()
                         .id("status-scroll")
