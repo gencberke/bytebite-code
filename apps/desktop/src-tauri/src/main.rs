@@ -54,7 +54,6 @@ mod clipboard;
 #[path = "clipboard_gtk.rs"]
 mod clipboard;
 mod custom_scenes;
-mod editor;
 mod extension_sources;
 mod external_link;
 mod folder_window;
@@ -138,7 +137,8 @@ async fn open_editor(
     let result = async {
         let search_path = bytebite_code_runtime::provider_path().await;
         let launch = background_worker::run("Editor launch preparation failed", move || {
-            editor::prepare(&engine, &request, search_path)
+            let (workspace, preference) = engine.editor_context(&request.session_id)?;
+            bytebite_code_runtime::editor::prepare(&workspace, preference, &request, search_path)
         })
         .await??;
         launch.run().await

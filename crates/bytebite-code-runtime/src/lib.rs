@@ -3,6 +3,8 @@
 pub const FRAME_LIMIT: usize = 8 * 1024 * 1024;
 pub mod communication;
 mod connection_owner;
+#[cfg(feature = "editor")]
+pub mod editor;
 mod executable_search;
 mod jsonl_transport;
 #[cfg(windows)]

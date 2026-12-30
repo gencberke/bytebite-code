@@ -144,6 +144,9 @@ export const SEAMS = [
       'crates/bytebite-code-engine/src/attachments.rs',
       'crates/bytebite-code-opencode/src/usage_limits.rs',
       'crates/bytebite-code-runtime/src/private_directory.rs',
+      'crates/bytebite-code-native-client/src/drafts/attachments.rs',
+      'crates/bytebite-code-native-client/src/drafts/database.rs',
+      'crates/bytebite-code-native-client/src/host/store.rs',
       'crates/bytebite-code-engine/src/local_errors.rs',
       'crates/bytebite-code-engine/src/provider_log.rs',
       'crates/bytebite-code-engine/src/provider_log/directory.rs',
@@ -152,9 +155,18 @@ export const SEAMS = [
     ]
   },
   {
+    seam: 'Native single-instance activation and reopen on Windows and Linux',
+    files: [
+      'crates/bytebite-code-native-client/src/host.rs',
+      'crates/bytebite-code-native-client/src/host/activation.rs',
+      'crates/bytebite-code-native-client/src/host/activation/windows.rs'
+    ]
+  },
+  {
     seam: 'Open a link, folder or editor',
     files: [
-      'apps/desktop/src-tauri/src/editor.rs',
+      'crates/bytebite-code-runtime/src/editor.rs',
+      'crates/bytebite-code-native-client/src/platform.rs',
       'apps/desktop/src-tauri/src/external_link.rs',
       'apps/desktop/src-tauri/src/folder_window.rs'
     ]
@@ -191,6 +203,7 @@ export const SEAMS = [
     seam: 'Test drivers',
     files: [
       'apps/desktop/src-tauri/src/acceptance.rs',
+      'crates/bytebite-code-native-client/src/host/acceptance.rs',
       'crates/bytebite-code-codex/src/bin/bytebite-code-scripted-codex.rs',
       'crates/bytebite-code-provider-test-support/src/bin/bytebite-code-fake-provider.rs',
       'crates/bytebite-code-provider-test-support/src/bin/bytebite-code-scripted-claude.rs',

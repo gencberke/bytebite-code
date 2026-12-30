@@ -29,7 +29,7 @@ bytebite-code-contracts = { path = "../../../crates/bytebite-code-contracts" }
 bytebite-code-engine = { path = "../../../crates/bytebite-code-engine" }
 bytebite-code-provider = { path = "../../../crates/bytebite-code-provider" }
 bytebite-code-remote = { path = "../../../crates/bytebite-code-remote" }
-bytebite-code-runtime = { path = "../../../crates/bytebite-code-runtime" }
+bytebite-code-runtime = { path = "../../../crates/bytebite-code-runtime", features = ["editor"] }
 bytebite-code-provider-test-support = { path = "../../../crates/bytebite-code-provider-test-support", optional = true }
 tokio.workspace = true
 
@@ -66,18 +66,15 @@ rustix = { version = "1.1.6", features = ["fs"] }
 [target.'cfg(windows)'.dependencies]
 tempfile = "3"
 tauri-plugin-single-instance = "2"
-# Web links (shell open), editors (a process start without inherited handles) and keep awake
-# (a power request).
+# Web links (shell open), window and clipboard operations, and keep awake.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
-    "Win32_Security",
     "Win32_Storage_FileSystem",
     "Win32_System_Com",
     "Win32_System_DataExchange",
     "Win32_System_Memory",
     "Win32_System_Power",
-    "Win32_System_SystemInformation",
     "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_Input_KeyboardAndMouse",
@@ -99,7 +96,3 @@ windows = { version = "0.62", features = [
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["test-util"] }
-
-# The editor start's test holds an inheritable pipe end and reads it.
-[target.'cfg(windows)'.dev-dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_IO", "Win32_System_Pipes"] }

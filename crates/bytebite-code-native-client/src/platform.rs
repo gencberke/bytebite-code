@@ -4,9 +4,6 @@ use bytebite_code_contracts::{EditorOpenRequest, EditorOpenResult, path_spelling
 use bytebite_code_engine::Engine;
 use std::path::{Component, Path};
 
-#[path = "../../../apps/desktop/src-tauri/src/editor.rs"]
-mod editor;
-
 /// Only the document renderer budget is observable. A missing measurement
 /// leaves the separate timeout in effect, as on unsupported platforms.
 pub fn renderer_over_limit(pid: u32) -> bool {
@@ -22,9 +19,14 @@ pub(crate) async fn open_editor(
 ) -> Result<EditorOpenResult, String> {
     let search_path = bytebite_code_runtime::provider_path().await;
     let launch = tokio::task::spawn_blocking(move || {
-        let (root, _) = engine.editor_context(&request.session_id)?;
+        let (root, preference) = engine.editor_context(&request.session_id)?;
         let path = editor_file(&root, &request.path)?;
-        editor::prepare(&engine, &EditorOpenRequest { path, ..request }, search_path)
+        bytebite_code_runtime::editor::prepare(
+            &root,
+            preference,
+            &EditorOpenRequest { path, ..request },
+            search_path,
+        )
     })
     .await
     .map_err(|error| error.to_string())??;

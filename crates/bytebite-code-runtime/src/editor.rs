@@ -1,13 +1,12 @@
 use bytebite_code_contracts::{
     EditorOpenRequest, EditorOpenResult, EditorPreference, path_spelling,
 };
-use bytebite_code_engine::Engine;
 use std::{
     ffi::OsString,
     path::{Path, PathBuf},
 };
 
-pub(crate) struct EditorLaunch {
+pub struct EditorLaunch {
     executable: PathBuf,
     args: Vec<OsString>,
     editor_name: &'static str,
@@ -58,16 +57,18 @@ const CURSOR: KnownEditor = KnownEditor {
     executable: "Cursor.exe",
 };
 
+/// Prepare a launch on a blocking worker. The host supplies the workspace and
+/// committed editor preference read together for the requested Session.
 /// `search_path` is the login shell's PATH that provider discovery found (GEN-128): an app
 /// started from Finder or the Dock inherits a PATH without the user's command-line tools.
-pub(crate) fn prepare(
-    engine: &Engine,
+pub fn prepare(
+    workspace: &Path,
+    preference: EditorPreference,
     request: &EditorOpenRequest,
     search_path: Option<OsString>,
 ) -> Result<EditorLaunch, String> {
     let locations = EditorLocations::of_this_system(search_path)?;
-    let (workspace, preference) = engine.editor_context(&request.session_id)?;
-    locations.prepare(&workspace, preference, request)
+    locations.prepare(workspace, preference, request)
 }
 
 /// The PATH entries and the folder the app runs in, as the search compares them.
@@ -434,7 +435,7 @@ fn resolve_file(workspace: &Path, path: &str) -> Result<PathBuf, String> {
 
 impl EditorLaunch {
     #[cfg(not(windows))]
-    pub(crate) async fn run(self) -> Result<EditorOpenResult, String> {
+    pub async fn run(self) -> Result<EditorOpenResult, String> {
         use std::{process::Stdio, time::Duration};
         use tokio::{process::Command, time::timeout};
         let name = self.editor_name;
@@ -467,7 +468,7 @@ impl EditorLaunch {
     /// and holds none of the app's handles. A first instance is the editor itself, so nothing
     /// waits for it to end.
     #[cfg(windows)]
-    pub(crate) async fn run(self) -> Result<EditorOpenResult, String> {
+    pub async fn run(self) -> Result<EditorOpenResult, String> {
         detached_start::start(&self.executable, &self.args)
             .map_err(|error| format!("Could not launch {}: {error}", self.editor_name))?;
         Ok(self.result)

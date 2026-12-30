@@ -1689,6 +1689,7 @@ dependencies = [
  "bytebite-code-contracts",
  "bytebite-code-owned-process",
  "bytebite-code-provider",
+ "gio",
  "libc",
  "rusqlite",
  "serde",
