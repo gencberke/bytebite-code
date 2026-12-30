@@ -494,3 +494,179 @@ per-run source manifests to identify the earlier builds.
   screenshots verify the displayed pages, not worker cancellation latency.
   Windows passed 25 document and table checks at `1bb51509` before this
   follow-up, with 520.96 s for compilation and 0.76 s for execution.
+
+## Local setup, Settings, Usage and Extensions
+
+The range `c9a2f42b..3717b8c3` covers the 77 local onboarding, settings
+and extension entries in workflow 6. It includes the slide follow-up
+recorded above. Evidence uses the Mac root and private profiles described
+at the start of this file. Each run's `source` lists its inputs, including
+uncommitted changes. The workflow records behavior and limits by family.
+It does not change the original gap inventory or certify visual parity.
+
+### Setup, profiles and commands
+
+- **First run.** A later click can replace an unconfirmed editor or
+  appearance choice. The pending form survives Back. The engine owns
+  each setting and the completion marker. `setup-last-red` failed at
+  step 31. The corrected onboarding and reopen checks covered the final
+  value. `settings-controls/onboarding` passed 37 steps with no provider
+  work dispatched. The optional account step was skipped. For incompatible
+  agents, `setup-manual-b` checked the copied recovery command by digest
+  (10 steps). `setup-older-b` kept an older usable agent available (7).
+  Neither ran an installation.
+- **Account access.** `profile-locked-red` let Cancel hide a submitted
+  removal at step 16. The corrected run held submission and completed
+  42 steps. A changed affected count or profile invalidates confirmation.
+  A refusal before submission leaves the dialog dismissible. A read-only
+  storage transition during the dialog still needs direct verification.
+  A job belongs to one provider instance. The sign-in controls, including
+  Claude email, check the profile again and hold the submitted request
+  until the receipt and its event sequence or a running job. Cancel remains
+  available once the engine takes over. A failed subsequent check no longer
+  hides a failed sign-in's retry in Settings.
+- **Add provider.** `resume-settings-restoration-red` lost a pending
+  restore when navigating away at step 64. `resume-setup-flow-c` passed
+  86 steps with zero Turns. `resume-restore-ready/030.png` shows both
+  setup lines after the scripted provider became ready. The restored
+  instance never requests automatic sign-in. A new named account follows
+  its own first signed-out result, including after a missing tool.
+  A browser attempt consumes that automatic action even on refusal.
+  Read-only review in `review/resume-provider-opus.md` found a revision
+  race before the first displayed check. The initial revision now uses
+  the new UUID returned on add. Edits get fresh revisions, and engine
+  admission checks the observed revision, check and epoch again. The
+  stale executable in `resume-queued-login-red-tests` was accepted.
+  Four focused engine cases passed in `resume-queued-login-green-tests`.
+  Two failures in `resume-setup-red-tests` passed with ten related
+  checks in `resume-setup-b-tests`. Browser work used a fake account.
+- **Recheck.** The row and Check all share admission. With the ordinary
+  lane held, two rapid clicks in `control-double` recorded six accepted
+  commands across the journey. The corrected `control-single` recorded
+  five, the same as one click in `control-after-open`. The 26 steps
+  rechecked a scripted signed-out account and sent a single Turn on the
+  previously selected second account. The fixture disables external
+  browser sign-in. Neither live credentials nor live updates were used.
+- **Diagnostics.** The local error reader and provider folder have
+  separate lifetimes. `settings-controls/local-log` checked focus and
+  both dismissal paths (20 steps). In `control-double/local-log` a
+  directory in place of a reserved log file caused the folder request
+  to fail. Frame 010 showed Retry on the correct row. This tests a
+  failed directory check. File manager launch is still OS-specific.
+
+### Saved choices and display
+
+- **Retention and Sessions.** Confirming a shorter period is conditional
+  on the engine still holding the period that was reviewed.
+  `retention-stale-red` failed before the admission check. `period-guard-a`
+  passed it. The 61-step app journey in `retention-guard-a` also disabled
+  retention during an event gap and verified the stored value.
+  `local-choices/settings-retry` included ordinary lane saturation,
+  independent continuation and resume choices, recovery, refusal and a
+  pending profile removal. It does not simulate a live usage reset.
+- **Titles.** A receipt can precede the stream. With reconnect held,
+  clearing the model still left an effort menu. In `titles-stale-red`
+  that menu wrote the removed model back with high effort. The two
+  controls now share a revision-checked settings read. Refresh never
+  submits a write. In `titles-clear-green` the effort menu disappeared
+  and SQLite still had no title model after reconnect (29 steps, zero
+  dispatches). Selecting a model from the new menu remains possible.
+- **Transcript and Sidebar.** `reads-layout-c` lost the first 16 KiB
+  page after changing the command default. `local-choices-read/large-output`
+  kept manually opened details through two default changes, checked
+  the content digests, paged the growing output and stopped one Turn
+  (47 steps). Compact cards now put the harness after the status when
+  requested. Compare frame 017 of `card-trailing-red` and
+  `card-trailing-green` with the Settings preview.
+- **Appearance and Scene.** Two increments behind a held dispatch
+  produced 15 instead of 16 in `guards-native/settings-retry`. The fixed
+  76 steps in `local-choices` verified 16 in the applied palette and
+  SQLite. Streamed replies now use the saved motion preference. The
+  preference test covers system and explicit choices. After close-to-hide
+  `scene-return-red` found a paused preview. `scene-return-a/mac-quit`
+  verified new painted frames, two staged attachments and the 37-byte
+  draft in 41 steps. Native translucency and frame pacing still need
+  paired target checks.
+
+### Usage, local resources and power
+
+- **History and limits.** `usage-read-red` exposed two lost results.
+  Four checks passed in `usage-read-green`. One scan owns a period at
+  a time. An incomplete scan reports omitted data and a failed reread
+  retains the period's last known result and timestamp. The three totals
+  in `usage-totals-c` were 121, 37 and 121. A writer lock alone did
+  not block the WAL reader. With one table temporarily unavailable in
+  a disposable database, `usage-unavailable-b` kept 121 until Retry
+  returned 126 (26 steps). The restored database passed quick_check.
+  `usage-clock-red` showed an unchanged balance across reset.
+  `usage-clock-green` redrew at the boundary with one scripted read.
+- **Costs.** `resume-usage-a` switched between two periods without
+  sending a Turn. The example charge changed from $0.42 to $0.21,
+  leaving 37 unpriced tokens distinct. Estimates, reported charges and
+  free usage remain separate. A reported charge has no invented split
+  by token type. See frames 011, 014, 016 and 020.
+- **Resources.** A Session row used to dispatch a selection without
+  registering a navigation request. In `resource-open-red` the menu
+  stayed open and the active Session remained hidden. `resource-return-a`
+  used the normal tab path, preserved the other tab's 22-byte draft
+  and stopped the existing Turn (45 steps, one provider dispatch).
+  `tooltip-open-b` exposed CPU on the second sample, retained generation
+  1 into the popover, stopped demand on dismissal and began generation
+  2 without a CPU figure (23 steps). The driver had initially compared
+  an incomplete object with the entire sample. The log already showed
+  a CPU reading. The corrected probe compared full samples.
+- **Keep awake.** The Linux logind call now runs off the UI thread.
+  The controller has one acquisition in flight and retains only the
+  latest request. `hold-and-sign-in` covered a late success after a mode
+  change, refusal, retry and quit with a private fake. The revision
+  assertion moved into the On to Off transition. Real logind cancellation
+  is unverified. A nonresponsive service can still occupy one worker.
+
+### Extensions
+
+- **Server changes.** `server-replaced-red` used a changed declaration
+  after review. `server-replaced-green` checked rejection before login.
+  Mixed setup now preserves each destination outcome. The 38 steps in
+  `extensions-retry-done` wrote a Figma declaration, made the other
+  destination stale and reviewed only its retry. The successful file
+  kept its bytes and inode. The Project kept an unrelated comment.
+  Compare frames 021, 027 and 035. `guards-native/extensions` covered
+  navigation and return to the original Session (41 steps).
+- **Shared Skills.** The engine serializes permissions and link edits.
+  It checks conflicting Project permissions and keeps the link private
+  until the other reader is protected. The local store retains an opaque
+  configuration revision, name, destination and origin in the additive
+  `extension_skill_guards` table. Only an unchanged, app-owned guard
+  can be released after unlink. A failed prerequisite may leave a deny
+  in place. Removing it blindly could erase a manual decision.
+  `skill-guard-red`, `skill-already-off-red` and `skill-removed-red`
+  exposed missing protection, unnecessary refusal and writing to a
+  removed owner. `skill-removed-green` checked reopening the temporary
+  store, a preexisting deny, user edits, conflicting Project permissions,
+  a different origin and removed readers and owners. `guard-adapter-a`
+  covered JSON and JSONC. A linked CLI pair was not exercised.
+- **Retry and stale readers.** A second changed destination used to
+  mask a successful retry of the first one. `resume-two-stale-fixed`
+  confirmed success and retained the other refusal at step 30. A later
+  route removal now blocks creating a shared link even if an old
+  permission still exists. See `skill-stale-route-red-tests`,
+  `skill-stale-route-green-tests` and `skill-stale-nearby-tests`.
+
+### Related fixes and limits
+
+- The document review reopened two cases from workflow 5.
+  `resume-office-a` checked a complete multi-byte cell copy by digest
+  and Word pictures in reading order. External images were not fetched.
+  The preview keeps a 50,000-row, 128-column, 200,000-slot and 16 MiB
+  text limit. Word reflows content and limits picture decoding to
+  32 attempts and 8 MiB. Spreadsheet selection, formatting and exact
+  Word pagination still need comparison.
+- `review/resume-desktop-neon.md` found no new actionable defect in
+  `0768795b..2e22c905`. Mac passed 18 focused checks in
+  `resume-combined-a-tests`. Windows passed 33 checks at `0768795b`
+  and 19 at `2e22c905` (524.75 s compile, 0.90 s execution for the
+  latter). The final Mac diagnostic build took 23.52 s and the Settings
+  journey 5.36 s. `candidates/3717b8c3/PROVENANCE.txt` accounts for
+  the plan-only commit during the build. No live provider, update,
+  installed app, desktop notification service or user profile was used.
+  Platform qualification and visual comparison remain open.
