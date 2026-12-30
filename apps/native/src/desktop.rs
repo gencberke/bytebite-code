@@ -51,9 +51,9 @@ use crate::{
 };
 use async_channel::{Receiver, Sender};
 use bytebite_code_contracts::{
-    AttachedMessageTarget, BranchTarget, Command, CommandReceipt, EngineEvent, EngineUpdate,
-    HistoryItem, HistoryTextValue, ItemKind, ModelSelection, QuestionAnswer, SessionSummary,
-    Setting, SwitchBranchRequest, TurnOverview, TurnStatus, WorkModes,
+    BranchTarget, Command, CommandReceipt, EngineEvent, EngineUpdate, HistoryItem,
+    HistoryTextValue, ItemKind, ModelSelection, QuestionAnswer, SessionSummary, Setting,
+    SwitchBranchRequest, TurnOverview, TurnStatus, WorkModes,
 };
 use bytebite_code_native::archive::LocalArchive;
 use bytebite_code_native_client::delivery::{
@@ -102,7 +102,7 @@ struct Tab {
     deferred_delivery: Option<Box<delivery::Deferred>>,
     saving: delivery::DraftSave,
     intake: intake::Intake,
-    file_names: HashMap<String, String>,
+    draft_files: HashMap<String, edits::DraftFile>,
     uncertain: bool,
     receipts: edits::ReceiptHints,
     checking_delivery: bool,

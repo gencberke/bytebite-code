@@ -3079,8 +3079,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     state["delivery_uncertain"] = json!(tab.is_some_and(|t| t.uncertain));
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
-    state["distinct_modes"] =
-        json!(tab.is_some() && d.mode(d.active, false) != d.mode(d.active, true));
+    state["distinct_modes"] = json!(tab.is_some_and(|_| {
+        let (primary, modified) = d.follow_up_modes(d.active);
+        primary != modified
+    }));
     visible::inspect(d, w, cx, &mut state);
     let shown = d.sidebar_state.grouping(&d.model);
     let saved = crate::activity::sidebar_grouping(&d.model.settings);

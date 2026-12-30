@@ -49,7 +49,7 @@ pub(super) fn accepts_images(
         .is_some_and(|provider| {
             provider.capabilities.image_steering == Some(true) && provider.capabilities.attachments
         })
-        && inputs.iter().all(attachments::sends_as_image)
+        && inputs.iter().all(|input| input.sends_as_image())
 }
 
 fn pending<'a>(summary: &'a SessionSummary, turn_id: &str) -> Option<&'a SteerReceipt> {

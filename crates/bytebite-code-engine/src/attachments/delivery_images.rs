@@ -1,5 +1,5 @@
 //! Fit image blocks to one provider message without changing saved attachments.
-use super::{Saved, saved_bytes, sends_as_image};
+use super::{Saved, saved_bytes};
 use crate::attachment_content::{IMAGE_LIMIT, IMAGE_MAX_EDGE};
 use image::{
     ImageDecoder, ImageFormat, Limits,
@@ -39,7 +39,7 @@ impl ImageCopies {
     }
 
     pub(super) fn prepare(mut files: Vec<Saved>, mut budget: usize) -> Self {
-        files.retain(|(meta, _, _)| sends_as_image(meta));
+        files.retain(|(meta, _, _)| meta.sends_as_image());
         let mut total: usize = files.iter().map(|(m, _, _)| m.size_bytes as usize).sum();
         let mut copies = Self::default();
         if total <= budget {

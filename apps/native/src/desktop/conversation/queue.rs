@@ -1,10 +1,7 @@
 //! The engine owns the queue. The tray holds only unsaved changes and a
 //! command awaiting its own receipt, separate from the ordinary composer.
 use super::*;
-use bytebite_code_contracts::{
-    ChildRequestKind, InteractionMode, MessageAttachmentKind, QueuedMessage, SkillSelection,
-    SteerStatus,
-};
+use bytebite_code_contracts::{ChildRequestKind, QueuedMessage, SkillSelection, SteerStatus};
 use bytebite_code_native_client::workspace_access::LocalTarget;
 
 #[derive(Default)]
@@ -606,38 +603,15 @@ impl Desktop {
         message: &QueuedMessage,
     ) -> Option<&'a str> {
         let turn = self.tabs.get(&key)?.active_turn()?;
-        let target = session.steerable_turn_id.as_deref()?;
-        let caps = &self.model.check(&session.provider_instance)?.capabilities;
-        if self.stops.stopping_turn_id(&session.id, turn).is_some()
-            || !waiting(message)
-            || steering(session, message)
-            || !caps.steering
-            || session.steering_unavailable == Some(true)
-            || session.latest_turn_status != TurnStatus::Working
-            || turn.status != TurnStatus::Working
-            || turn.id != target
-            || turn.compaction.is_some()
-            || turn
-                .work_modes
-                .as_ref()
-                .is_some_and(|m| m.interaction_mode == InteractionMode::Plan)
-            || session
-                .latest_steer
-                .as_ref()
-                .is_some_and(|s| s.turn_id == target && s.status == SteerStatus::Submitting)
-            || message.attachments.iter().flatten().any(|f| {
-                !caps.attachments
-                    || caps.image_steering != Some(true)
-                    || f.kind != MessageAttachmentKind::Image
-                    || !matches!(
-                        f.mime_type.as_str(),
-                        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-                    )
-            })
-        {
+        if !waiting(message) || steering(session, message) {
             return None;
         }
-        Some(target)
+        self.model.queued_steer_target(
+            session,
+            turn,
+            self.stops.stopping_turn_id(&session.id, turn).is_some(),
+            message,
+        )
     }
 }
 

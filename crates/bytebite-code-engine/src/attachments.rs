@@ -636,15 +636,6 @@ fn encode(attachment: &MessageAttachment) -> Result<String, String> {
     serde_json::to_string(attachment).map_err(|error| error.to_string())
 }
 
-/// An attachment the provider receives as an image; these count toward a message's image limit.
-pub(super) fn sends_as_image(attachment: &MessageAttachment) -> bool {
-    attachment.kind == MessageAttachmentKind::Image
-        && matches!(
-            attachment.mime_type.as_str(),
-            "image/gif" | "image/jpeg" | "image/png" | "image/webp"
-        )
-}
-
 mod delivery_images;
 pub(super) use delivery_images::ImageCopies;
 use delivery_images::image_budget;
@@ -695,7 +686,7 @@ impl Engine {
         let files = files.unwrap_or_default();
         let budget = image_budget(
             text,
-            files.iter().filter(|(a, _, _)| sends_as_image(a)).count(),
+            files.iter().filter(|(a, _, _)| a.sends_as_image()).count(),
         );
         ImageCopies::prepare(files, budget)
     }
@@ -729,7 +720,7 @@ impl Engine {
         };
         let budget = image_budget(
             &entry.text,
-            expected.iter().filter(|a| sends_as_image(a)).count(),
+            expected.iter().filter(|a| a.sends_as_image()).count(),
         );
         let ids = expected.iter().map(|m| m.id.clone()).collect::<Vec<_>>();
         let files = open_batch(&state, Some(session_id), Some(entry_id), &ids);
@@ -802,7 +793,7 @@ fn open_batch(
             .map_err(|error| error.to_string())?
             .ok_or("An attachment is missing, not ready, or belongs to another draft.")?;
         let (attachment, path, file) = open_saved(attachments_dir, id, &raw, &legacy_blob)?;
-        let image = sends_as_image(&attachment);
+        let image = attachment.sends_as_image();
         if image {
             image_bytes += attachment.size_bytes as usize;
             if image_bytes > MAX_TOTAL_IMAGE_BYTES {
@@ -823,14 +814,14 @@ fn load(
 ) -> Result<LoadAttachments, String> {
     let files = open_batch(state, session, queued_message, ids)?;
     let mut result = LoadAttachments::new();
-    let count = files.iter().filter(|(m, _, _)| sends_as_image(m)).count();
+    let count = files.iter().filter(|(m, _, _)| m.sends_as_image()).count();
     let mut remaining = delivery.map_or(0, |(text, _)| image_budget(text, count));
     for (attachment, path, file) in files {
         let Some((_, copies)) = delivery else {
             result.metadata.push(attachment);
             continue;
         };
-        if sends_as_image(&attachment) {
+        if attachment.sends_as_image() {
             let copy = copies.get(&attachment.id);
             let size = copy.map_or(attachment.size_bytes as usize, |(_, bytes)| bytes.len());
             remaining = remaining.checked_sub(size).ok_or("These images exceed the provider message size limit. Send fewer or smaller images at a time.")?;
@@ -900,7 +891,7 @@ pub(super) fn edited(
     // Count both retained and newly prepared images against queue storage.
     let image_bytes: usize = result
         .iter()
-        .filter(|attachment| sends_as_image(attachment))
+        .filter(|attachment| attachment.sends_as_image())
         .map(|attachment| attachment.size_bytes as usize)
         .sum();
     if image_bytes > MAX_TOTAL_IMAGE_BYTES {

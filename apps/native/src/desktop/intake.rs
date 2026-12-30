@@ -449,8 +449,9 @@ impl Desktop {
         });
         let tab = self.tabs.get_mut(&key).unwrap();
         for file in files.adopt() {
-            tab.file_names.insert(file.id.clone(), file.name);
-            tab.draft.attachment_ids.push(file.id);
+            let (id, file) = edits::DraftFile::prepared(file);
+            tab.draft_files.insert(id.clone(), file);
+            tab.draft.attachment_ids.push(id);
         }
         if !errors.is_empty() {
             tab.fault = Some(errors.join("\n"));

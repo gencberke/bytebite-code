@@ -1,7 +1,7 @@
 //! Resolve draft metadata and read only paths explicitly selected by the user.
 use super::*;
 impl Desktop {
-    pub(in crate::desktop) fn restore_file_names(&self, key: TabId, cx: &mut Cx) {
+    pub(in crate::desktop) fn restore_draft_files(&self, key: TabId, cx: &mut Cx) {
         let Some(tab) = self
             .tabs
             .get(&key)
@@ -18,7 +18,7 @@ impl Desktop {
                 let label = engine
                     .draft_attachment_metadata(session.as_deref(), &id)
                     .ok()
-                    .map(|meta| meta.name);
+                    .map(|meta| edits::DraftFile::prepared(meta).1);
                 names.insert(id, label);
             }
             (session, names)
@@ -39,11 +39,14 @@ impl Desktop {
                 } else {
                     "Unavailable attachment · remove and reattach"
                 };
-                tab.file_names.extend(
-                    names
-                        .into_iter()
-                        .map(|(id, name)| (id, name.unwrap_or_else(|| unavailable.to_owned()))),
-                );
+                tab.draft_files.extend(names.into_iter().map(|(id, name)| {
+                    (
+                        id,
+                        name.unwrap_or_else(|| {
+                            edits::DraftFile::unavailable(unavailable.to_owned())
+                        }),
+                    )
+                }));
                 cx.notify();
             });
         })
@@ -125,7 +128,7 @@ impl Desktop {
         {
             Ok(draft) => {
                 tab.draft = draft;
-                tab.file_names.remove(file);
+                tab.draft_files.remove(file);
             }
             Err(error) => self.notice = Some(format!("Could not save draft changes. {error}")),
         }

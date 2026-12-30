@@ -37,30 +37,6 @@ pub(super) struct Deferred {
     _released: gpui::Subscription,
 }
 
-pub(super) fn follow_up(
-    command_id: String,
-    session_id: String,
-    text: String,
-    attachment_ids: Vec<String>,
-    skills: Option<Vec<bytebite_code_contracts::SkillSelection>>,
-) -> Command {
-    if attachment_ids.is_empty() && skills.is_none() {
-        Command::SendMessage {
-            command_id,
-            session_id,
-            text,
-        }
-    } else {
-        Command::SubmitAttachedMessage {
-            command_id,
-            target: AttachedMessageTarget::Session { session_id },
-            text,
-            attachment_ids,
-            skills,
-        }
-    }
-}
-
 impl Desktop {
     pub(super) fn schedule_save(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
         let timer = cx.spawn_in(window, async move |this, cx| {
@@ -135,174 +111,52 @@ impl Desktop {
         saved
     }
 
-    pub(super) fn mode(&self, key: TabId, alternate: bool) -> Mode {
+    pub(super) fn follow_up_modes(&self, key: TabId) -> (Mode, Mode) {
         let tab = &self.tabs[&key];
-        let Some(turn) = tab.active_turn() else {
-            if self
-                .summary(key)
-                .is_some_and(|s| !s.queue.entries.is_empty() || s.queue.paused)
-            {
-                return Mode::Queue;
-            }
-            return Mode::Send;
-        };
-        let Some(summary) = self.summary(key) else {
-            return Mode::Queue;
-        };
-        let steer = self.stops.stopping_turn_id(&summary.id, turn).is_none()
-            && turn.status == TurnStatus::Working
-            && summary.steerable_turn_id.as_deref() == Some(turn.id.as_str())
-            && summary.steering_unavailable != Some(true)
-            && self
-                .model
-                .check(&summary.provider_instance)
-                .is_some_and(|check| {
-                    check.capabilities.steering
-                        && (tab.draft.attachment_ids.is_empty()
-                            || check.capabilities.image_steering == Some(true))
-                });
-        let prefer_steer = self
-            .model
-            .setting("general.followUpBehavior")
-            .and_then(|s| s.as_str())
-            == Some("steer");
-        if steer && (prefer_steer != alternate) {
-            Mode::Steer
-        } else {
-            Mode::Queue
-        }
+        let turn = tab.active_turn();
+        let stopping = turn.is_some_and(|turn| {
+            self.stops
+                .stopping_turn_id(&turn.session_id, turn)
+                .is_some()
+        });
+        self.model.follow_up_modes(
+            self.summary(key),
+            turn,
+            stopping,
+            &tab.draft,
+            &tab.draft_files,
+        )
     }
 
     pub(super) fn delivery_keys(&self, key: TabId) -> edits::Shortcuts {
         let tab = &self.tabs[&key];
-        tab.receipts.shortcuts(
-            &tab.draft,
-            tab.latest_delivery_turn(),
-            self.mode(key, false),
-            self.mode(key, true),
-        )
+        let (primary, modified) = self.follow_up_modes(key);
+        tab.receipts
+            .shortcuts(&tab.draft, tab.latest_delivery_turn(), primary, modified)
     }
 
     fn proposal(&self, key: TabId, mode: Mode) -> Result<Command, String> {
         let tab = &self.tabs[&key];
-        let command_id = id();
-        let text = tab.draft.outgoing_text();
-        let attachment_ids = tab.draft.attachment_ids.clone();
-        let skills = (!tab.draft.skills.is_empty()).then(|| tab.draft.skills.clone());
-        if text.trim().is_empty() && skills.is_none() && attachment_ids.is_empty() {
-            return Err("Write a message before sending.".into());
-        }
-        let attachments = !attachment_ids.is_empty() || skills.is_some();
-        let target = if let Some(session_id) = tab.session.clone() {
-            let Some(summary) = self.model.session(&session_id) else {
-                return Err("This session is unavailable.".into());
-            };
+        let destination = if let Some(session) = tab.session.as_deref() {
+            let summary = self
+                .model
+                .session(session)
+                .ok_or("This session is unavailable.")?;
             if tab.opening.is_some() || tab.history.is_none() {
                 return Err("Wait for the session to finish opening.".into());
             }
-            if tab.active_turn().is_none() && summary.latest_turn_status.is_active() {
-                return Err("The active turn is changing. Try again.".into());
-            }
-            if let Some(fork) = &summary.fork
-                && summary.provider_conversation_reference.is_none()
-                && self
-                    .model
-                    .session(&fork.source_id)
-                    .is_some_and(|source| source.latest_turn_status.is_active())
-            {
-                return Err(
-                    "Wait for the source session to finish its turn before sending.".into(),
-                );
-            }
-            if summary.fork.is_some()
-                && summary.provider_conversation_reference.is_none()
-                && (tab.active_turn().is_some()
-                    || !summary.queue.entries.is_empty()
-                    || summary.queue.paused)
-            {
-                return Err("Wait for the fork to connect before sending more work.".into());
-            }
-            match mode {
-                Mode::Steer => {
-                    let expected_turn_id =
-                        tab.active_turn().ok_or("This turn has ended.")?.id.clone();
-                    let expected_provider_instance = summary.provider_instance.clone();
-                    if attachment_ids.is_empty() {
-                        return Ok(Command::SteerTurn {
-                            command_id,
-                            session_id,
-                            expected_turn_id,
-                            expected_provider_instance,
-                            text,
-                            skills,
-                        });
-                    }
-                    AttachedMessageTarget::Steer {
-                        session_id,
-                        expected_turn_id,
-                        expected_provider_instance,
-                    }
-                }
-                Mode::Queue => {
-                    let stopping_turn_id = tab
-                        .active_turn()
-                        .and_then(|turn| self.stops.stopping_turn_id(&session_id, turn));
-                    let model_selection = summary
-                        .next_model_selection
-                        .as_ref()
-                        .unwrap_or(&summary.latest_model_selection)
-                        .clone();
-                    if !attachments {
-                        return Ok(Command::QueueMessage {
-                            command_id,
-                            stopping_turn_id,
-                            session_id,
-                            text,
-                            model_selection,
-                        });
-                    }
-                    AttachedMessageTarget::Queue {
-                        stopping_turn_id,
-                        session_id,
-                        model_selection,
-                    }
-                }
-                Mode::Send => {
-                    return Ok(follow_up(
-                        command_id,
-                        session_id,
-                        text,
-                        attachment_ids,
-                        skills,
-                    ));
-                }
+            let active = tab.active_turn();
+            edits::Destination::Session {
+                summary,
+                active,
+                stopping_turn_id: active
+                    .and_then(|turn| self.stops.stopping_turn_id(session, turn)),
             }
         } else {
-            let draft = self
-                .model
-                .snapshot
-                .draft
-                .as_ref()
-                .ok_or("Choose a provider to start a session.")?;
-            let expected_draft_revision = Some(draft.work_mode_revision.clone());
-            if !attachments {
-                return Ok(Command::StartSession {
-                    command_id,
-                    text,
-                    expected_draft_revision,
-                });
-            }
-            AttachedMessageTarget::Draft {
-                expected_draft_revision,
-            }
+            edits::Destination::New
         };
-        Ok(Command::SubmitAttachedMessage {
-            command_id,
-            target,
-            text,
-            attachment_ids,
-            skills,
-        })
+        self.model
+            .propose_message(id(), &tab.draft, mode, destination, &tab.draft_files)
     }
 
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
@@ -382,7 +236,9 @@ impl Desktop {
             return;
         }
         if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
-            if self.proposal(key, action.mode).is_err() {
+            if let Err(error) = self.proposal(key, action.mode) {
+                self.tabs.get_mut(&key).unwrap().fault = Some(error);
+                cx.notify();
                 return;
             }
             self.branch(key, true, window, cx);
@@ -769,7 +625,7 @@ impl Desktop {
                         });
                     }
                     tab.draft = draft;
-                    tab.file_names
+                    tab.draft_files
                         .retain(|id, _| tab.draft.attachment_ids.contains(id));
                     tab.fault = None;
                     if first && !keep_editor {

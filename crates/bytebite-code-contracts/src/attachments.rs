@@ -21,6 +21,17 @@ pub struct MessageAttachment {
     pub size_bytes: u32,
 }
 
+impl MessageAttachment {
+    /// Only these image formats are sent to the provider as image blocks.
+    pub fn sends_as_image(&self) -> bool {
+        self.kind == MessageAttachmentKind::Image
+            && matches!(
+                self.mime_type.as_str(),
+                "image/gif" | "image/jpeg" | "image/png" | "image/webp"
+            )
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(
     tag = "kind",

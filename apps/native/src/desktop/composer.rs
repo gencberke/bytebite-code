@@ -112,7 +112,7 @@ impl Desktop {
         let hint = match tab.active_turn() {
             None => "Message ByteBite Code",
             Some(turn) if self.composer_stopping(turn) => "Queue a message, then choose Resume",
-            Some(_) if self.mode(key, false) == Mode::Steer => "Steer the current turn",
+            Some(_) if self.follow_up_modes(key).0 == Mode::Steer => "Steer the current turn",
             Some(_) => "Queue a message",
         };
         // set_placeholder notifies the view. Only a transition needs an update.
@@ -162,9 +162,9 @@ impl Desktop {
                 .px(px(4.));
             for (index, file) in tab.draft.attachment_ids.iter().enumerate() {
                 let label = tab
-                    .file_names
+                    .draft_files
                     .get(file)
-                    .cloned()
+                    .map(|entry| entry.name.clone())
                     .unwrap_or_else(|| format!("Attachment {}", index + 1));
                 let file = file.clone();
                 let remove = format!("Remove {label}");

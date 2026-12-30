@@ -64,9 +64,9 @@ impl Desktop {
             return true;
         };
         let mut names = tab
-            .file_names
+            .draft_files
             .values()
-            .map(|s| s.to_ascii_lowercase())
+            .map(|file| file.name.to_ascii_lowercase())
             .collect();
         let mut sources = vec![];
         if let Some(text) = text {

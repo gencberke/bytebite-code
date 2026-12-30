@@ -11,6 +11,8 @@ use bytebite_code_engine::{Engine, LocalSessions, LocalTarget};
 pub use drafts::{Action, Draft, Mode, ReceiptHints, ReviewComment, Shortcuts};
 use std::sync::Arc;
 
+mod follow_up;
+pub use follow_up::{Destination, DraftFile};
 pub mod fork;
 #[cfg(test)]
 mod tests;

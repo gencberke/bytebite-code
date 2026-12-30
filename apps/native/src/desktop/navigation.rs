@@ -281,7 +281,7 @@ impl Desktop {
                 deferred_delivery: None,
                 saving: Default::default(),
                 intake: Default::default(),
-                file_names: HashMap::new(),
+                draft_files: HashMap::new(),
                 uncertain,
                 receipts: delivery::receipt_hints(uncertain, &editor, &self.composers),
                 checking_delivery: false,
@@ -301,7 +301,7 @@ impl Desktop {
                 pending_branch: None,
             },
         );
-        self.restore_file_names(key, cx);
+        self.restore_draft_files(key, cx);
         Some(key)
     }
 
@@ -330,7 +330,7 @@ impl Desktop {
         tab.input.update(cx, |input, cx| {
             input.set_value(editor_text(&tab.draft.text), window, cx)
         });
-        self.restore_file_names(key, cx);
+        self.restore_draft_files(key, cx);
         cx.notify();
     }
 

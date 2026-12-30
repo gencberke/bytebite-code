@@ -134,11 +134,10 @@ impl Desktop {
         let tab = self.tabs.get_mut(&key).unwrap();
         let restored = self.composers.recover_fork(&tab.editor, failed)?;
         for old in restored.originals {
-            tab.file_names.remove(&old);
+            tab.draft_files.remove(&old);
         }
-        for file in restored.files {
-            tab.file_names.insert(file.id, file.name);
-        }
+        tab.draft_files
+            .extend(restored.files.into_iter().map(edits::DraftFile::prepared));
         tab.draft = restored.draft;
         tab.sending = None;
         tab.set_uncertain(restored.uncertain, &self.composers);

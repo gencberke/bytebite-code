@@ -191,8 +191,13 @@ impl Desktop {
             self.notice = Some(format!("Draft could not be saved. {error}"));
             return;
         }
-        tab.file_names
-            .extend(copies.files.adopt().into_iter().map(|f| (f.id, f.name)));
+        tab.draft_files.extend(
+            copies
+                .files
+                .adopt()
+                .into_iter()
+                .map(edits::DraftFile::prepared),
+        );
         tab.saving = Default::default();
         tab.draft = draft;
         let visible = navigation::editor_text(&tab.draft.text);
