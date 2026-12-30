@@ -49,6 +49,7 @@ assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' ne
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const generatedFiles = name === 'generated-files'
+const replyImages = name === 'reply-gallery' || name === 'reply-image-tail'
 const video = name === 'panel-video'
 const retryPage = name === 'live-card-retry'
 if (retryPage) assert.ok(!values.occluded, 'live-card-retry requires a visible window')
@@ -62,6 +63,7 @@ const delegateParked = name === 'delegate-parked'
 const delegateApprovals = name === 'delegate-approvals'
 if (
   generatedFiles ||
+  replyImages ||
   journey.taskDetails ||
   ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)
 ) {
@@ -235,7 +237,7 @@ const git = await initializeWorkspace(root, project, env, async (run) => {
 if (name === 'panel-deleted') await rm(join(workspace, 'review.txt'))
 if (name === 'changes-refresh') await writeFile(join(workspace, 'review.txt'), 'before\n')
 if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
-if (name === 'reply-gallery') {
+if (replyImages) {
   for (const file of ['chart.png', 'map.png']) {
     await copyFile(resolve('apps/desktop/src-tauri/icons/icon.png'), join(workspace, file), constants.COPYFILE_EXCL)
   }

@@ -130,14 +130,12 @@ impl Media {
             };
             body = body.child(thumbnail);
         } else {
-            if self.loading.len() < 2
-                && self.attempted.len() < PICTURES
-                && !self.attempted.contains(path)
-                && self.selection.is_none()
+            if self.can_preview(path) {
+                body = body.relative().child(self.watch_image(key, cx));
+            } else if self.loading.len() < 2
+                && !self.loading.contains_key(path)
+                && (self.attempted.contains(path) || self.attempted.len() >= PICTURES)
             {
-                self.load_picture(path, window, cx);
-            }
-            if self.loading.len() < 2 && !self.loading.contains_key(path) {
                 let failed = self.failed.get(path).copied();
                 if let Some(reason) = failed {
                     body = body.child(div().text_color(p.muted).child(reason));
@@ -162,6 +160,43 @@ impl Media {
             }
         }
         body.child(self.link(path, label, p, cx)).into_any_element()
+    }
+
+    fn can_preview(&self, path: &str) -> bool {
+        self.loading.len() < 2
+            && self.attempted.len() < PICTURES
+            && !self.attempted.contains(path)
+            && self.selection.is_none()
+    }
+
+    // A virtual row can contain many screens of text. Only a painted card
+    // may compete for the bounded automatic reads, after layout is complete.
+    fn watch_image(&self, path: String, cx: &Context<Self>) -> impl IntoElement + use<> {
+        let weak = cx.weak_entity();
+        let generation = self.generation;
+        gpui::canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                if !window.is_visible()
+                    || bounds.intersect(&window.content_mask().bounds).is_empty()
+                {
+                    return;
+                }
+                window.defer(cx, move |window, cx| {
+                    let _ = weak.update(cx, |view, cx| {
+                        if view.generation == generation
+                            && window.is_visible()
+                            && view.can_preview(&path)
+                        {
+                            view.load_picture(&path, window, cx);
+                        }
+                    });
+                });
+            },
+        )
+        .absolute()
+        .inset_0()
+        .size_full()
     }
 
     fn load_picture(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {

@@ -3329,6 +3329,15 @@ export const journeys = {
       capture
     ]
   },
+  'reply-image-tail': {
+    // Broken references above the viewport must not use up the preview budget.
+    reply: [...Array.from({ length: 24 }, (_, i) => '![Missing](' + i + '.png)'), '![Chart](chart.png)'].join('\n\n'),
+    steps: [
+      ...completedSession(),
+      { ...wait({ gallery_position: [1, null], turns: 1, editor: true }), timeout_ms: 4000 },
+      capture
+    ]
+  },
   'reply-gallery': {
     reply: '![Chart](chart.png)\n\n![Map](map.png)',
     steps: [
