@@ -484,9 +484,18 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **State:** review required for later Mac work, the Windows changes and
-  the integrated candidate. Application evidence and owner acceptance remain open.
-- **Last reviews:** The combined Gemini Neon review covered
+- **Paused before step 5.** The [second local architecture review](../reference/native-rust-ownership.md#second-review-before-platform-qualification)
+  started at `c2a1bfb6`. The Mac diagnostic driver passed 17 targeted
+  journeys at `14520386`. After the final receipt shortcut correction,
+  `b17b3294` passed both affected journeys and the journal checks.
+  The owner must explicitly authorize step 5.
+  Cross-platform evidence for this revision, beta.1 visual comparisons,
+  resource targets, upgrade checks and owner acceptance remain open.
+- **Remaining local risk.** A branch opening interrupted before binding
+  can retain its question after the source Session is deleted. Keep the
+  journal intact pending a deletion policy and durable evidence. See the
+  [failure path](../reference/native-rust-ownership.md#retained-costs-and-failure-paths).
+- **Earlier reviews.** The combined Gemini Neon review covered
   `a799e60f..18758839`. Independent Claude Opus QA covered attachment
   intake, Quit and Remote receipts. Its findings led to checks for
   interrupted saves, retried reads and deferred AppKit termination.

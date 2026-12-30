@@ -9,9 +9,9 @@ schema, storage or admission change.
 | --- | --- | --- |
 | `apps/native` binary | Process startup, GPUI window and shutdown order | Opens the client host, attaches event and result receivers and passes scoped actions to the window. |
 | `apps/native` presentation | Visible text and selection, composing input, layout, focus, tabs, scroll anchors, local display preferences and which bounded pages are visible | Maps gestures into actions. A tab holds an editor issued by the client. A pending indicator is a view of an action in flight. It cannot attest that a message was accepted. |
-| `bytebite-code-native-client` | Host lifetime, durable local edits and attempts, delivery identity, reconciliation, connections, dispatch lanes and projections | Exposes scoped actions, bounded reads and typed outcomes. Keeps the engine handle, draft database and delivery journal private. Does not depend on GPUI or Tauri. |
+| `bytebite-code-native-client` | Host lifetime, durable local edits and attempts, fresh message proposals, delivery identity, reconciliation, connections, dispatch lanes and projections | Exposes scoped actions, bounded reads and typed outcomes. Keeps the engine handle, draft database and delivery journal private. Does not depend on GPUI or Tauri. |
 | `bytebite-code-engine` | Session, Turn, queue, provider admission, authoritative command receipts and history | Verifies the destination, storage and identity before accepting work. Restores durable state and publishes events. Publishes compact Session facts for local editor type and lifetime checks. A message delivery check only reads the recorded receipt. |
-| `bytebite-code-contracts` | Command and projection vocabulary | The Rust view of a message target includes nested attachment destinations. It adds no wire variant. |
+| `bytebite-code-contracts` | Command and projection vocabulary | Message targets include nested attachment destinations. `MessageAttachment::sends_as_image` classifies provider image blocks without a wire change. |
 | Provider adapters and platform implementations, including `bytebite-code-runtime` | Provider protocol, child processes, OS services and preview lifetime | Keep provider work and OS calls outside rendering. Platform projections do not grant storage or engine access. |
 
 ## Follow a send
@@ -49,6 +49,137 @@ only. The reverse traversal rejects UI dependencies in the client. Neither
 test-only edges nor external packages' private graphs are covered. Check
 public API changes separately for indirect handles, unbounded reads and
 ways to submit or settle another editor's work.
+
+## Second review before platform qualification
+
+Starting from `c2a1bfb6`, the design question was which parts would need to
+change if both the Settings layout and the place where a message is sent
+changed tomorrow. From scratch, keep one ordered projection per window,
+short-lived presentation state per surface, a typed local client for
+proposals and durable attempts, and an engine that alone decides admission.
+Adapters translate provider protocols. SQLite commits precede publication.
+A view may request a change or check a receipt. It cannot infer success from
+an absent row, a timer or a closed tab.
+
+### Decisions in risk order
+
+| Exposure and cost of change | Keep or patch locally | Chosen boundary and what would change it |
+| --- | --- | --- |
+| A second paid Turn or a lost edit. Every follow-up, higher risk with restored files and uncertain receipts | Correcting the composer alone leaves a second Steer rule in the tray. A unified command reducer would entangle lookup, fresh admission and the Side chat protocol. | The client projects eligible actions and constructs fresh commands from the captured Turn. Receipt hints and the journal still take precedence. Missing file metadata blocks a fresh active-turn proposal. Move more into the client only if another caller needs the same interaction. |
+| Lost appearance fields. Rapid edits across Settings, first run and the command palette | Disabling controls until receipt leaves a receipt-before-event race. A revisioned patch protocol would also handle independent writers, at a wire and migration cost. | Track setting commands by key and token across page transitions. Keep the edited object until both acceptance and projection, including a newer settings snapshot after reconnect. Clear on rejection or epoch replacement. An independent writer changing the same object or a reproducible partial refusal warrants field intents and revision checks. |
+| Interrupted deletion. Rare, high consequence and high migration cost | A merged history and draft database could eliminate pairing for new profiles. It would migrate unsent work and change rollback and retry semantics. | Retain separate stores and the [paired cleanup](#follow-a-deletion-through-restart). Add two child indexes to history. A deletion protocol for unresolved branch launches needs separate proof and authority. |
+| Restore from four entry points. Changes to one list used to reach Settings, the tray, transcript and Undo | A data-only extraction leaves command identity and expiry tied to the Settings form. A per-view reader doubles reconciliation and gap handling. | One window-owned `LocalArchive` shares reads and row outcomes. Lists own scroll and focus. Move paging into the client if a real headless consumer needs it. |
+| A queue copy per Session update and extra copies when checking a pause. Common while streaming or enqueueing, expensive with long messages | Continuing to mirror fields risks drift. Sharing entire mutable Sessions across threads would couple read lifetimes to the admission lock. | `SessionState.summary` owns current metadata. Private `LiveHistory` holds Turns, Items and Requests. Read a pause by reference and normalize only an owned proposal, before append. Keep the full diagnostic reconstruction and persisted reason strings. |
+| Off-screen fragments. High frequency and low individual impact | A Settings-only check leaves inactive tabs repainting. A per-pane subscription would add independent cursors, gaps and recovery. | Reduce all events. Skip root invalidation only for text with no visible reader and no other pending update needing paint. Revisit when sidebar previews or another surface start reading live text. |
+
+### Two representative changes
+
+**Redesign Settings.** Replacing the Archive list changes
+`preferences/general/archive.rs` and its controls. Deleting this view
+would leave the tray, transcript and Undo able to read and restore.
+Before extraction they called into `Preferences` and shared its general
+save list. `archive.rs` now owns the page cursor, generation, coalesced
+refresh and pending restores. The last viewer releases rows and invalidates
+late reads. A blocking read already running can finish. Commands survive
+both viewers and match the command ID plus the observed archive occurrence
+(Session, epoch and sequence). The engine still rechecks that occurrence.
+A render observer and an explicit viewer transition cost more wiring, but
+closing Settings cannot end a tray operation. `Desktop` keeps Escape,
+input composition, focus transfer and Stop ordering because the active
+editor, overlays and the other pane must agree.
+
+**Move a follow-up.** Previously a surface needed the command branches in
+`desktop/delivery.rs`, the shortcut policy and the tray's own Turn and MIME
+checks. A surface now supplies an editor, visible destination and gestures.
+`delivery/follow_up.rs` selects modes and builds a fresh proposal. The
+existing delivery journal checks an earlier attempt with its original
+identity before any proposal. The tray adds its own waiting-row rule.
+The contract classifies a prepared file once for the draft. Only its
+display name and delivery class stay in the tab. The engine checks the
+current provider, queue, permissions, file ownership and target again.
+That independent check protects against a stale click. The Side chat
+opening reservation and IME deferral have different lifetimes and remain
+separate. A simple copy action still needs the mounted history revision
+and the receiving surface's focus and feedback.
+
+### Retained costs and failure paths
+
+- The connection buffers eight batches of at most 24 events or 8 ms.
+  There is one ordered consumer, with the [dispatch limits](#follow-a-send)
+  and explicit gap recovery. Provider runtime channels include unbounded
+  senders. A 32-event drain limits a burst, not total backlog. A stalled
+  reader or growing backlog under a real adapter would justify a bounded
+  transport with a separate cancellation path. A general actor rewrite
+  would also have to preserve terminal events and Stop under backpressure.
+- A prepared attachment becomes draft-owned, then queue- or Item-owned.
+  The engine records reference changes with the admitting transaction.
+  A lookup never recreates a missing delivery. History schema 17 and the
+  version-one composer remain readable. The history writer uses WAL for
+  persistent history and waits up to two seconds for the write lock,
+  restoring the 250 ms read timeout. The host lock, staged composer
+  publication, immediate transaction, FULL synchronization, zero busy
+  wait on the live editor and fail-closed recovery have different jobs.
+  Replacing older migration paths for less repetition would broaden the
+  set of historical profiles needing a recovery proof.
+- A crash after a Side chat or fork reservation followed by deletion of its
+  source can leave question text in `branches.sqlite3` (`launches.command`).
+  The source needed for Check is gone. The composer epoch does not cover
+  this journal. History rollback and an accepted but unbound launch are
+  counterexamples to clearing or replaying on absence. Keep this privacy
+  risk open pending durable deletion evidence and an approved policy for
+  existing payloads. This path was traced in source, without user data.
+- A page reserves one of two live slots before launch. Covering or dropping
+  the card stops reads and releases the host. Dedicated render helpers
+  retain their timeout and termination paths. Ordinary native views need
+  no resident JavaScript runtime. No new Cargo edge, wire variant, TS
+  dependency or always-on WebKit surface was added.
+
+### Verification through `b17b3294`
+
+The final driver at `b17b3294` includes one additional change since
+`14520386`, confined to receipt shortcut selection and its journal tests.
+Two unresolved commands can both have been submitted using modified Enter
+under different preferences. The journal check recovered both original IDs
+under either preference. A separate regression caught a new Queue on the
+original binding when only Steer was unresolved. The final rule offers a
+Queue there only to check an existing attempt. The three affected client
+checks passed. The final `lost-send-modifier` and `lost-send-steer` runs
+passed 69 steps with four expected scripted dispatches. The runnable driver
+is in `artifacts/gen-410/second-20261230/candidates/b17b3294`.
+
+### Integrated run at `14520386`
+
+The Mac diagnostic driver used scripted peers and isolated profiles.
+The three executable hashes match the 17 runs in
+`artifacts/gen-410/second-20261230/summary.json`. They covered 604 steps,
+19 expected provider dispatches and zero observed page starts, hosts or
+children. The saved candidate also exercised attachment recall, including
+cancellation on navigation. Read-only inspection of five disposable
+history databases found both indexes and no integrity or foreign key errors.
+Focused checks covered 18 engine, eight client and 23 native
+cases across the changes. The combined build took 69 s with cached
+dependencies. The selected native test build had to compile GPUI and
+took 277 s for two test binaries reporting under 0.01 s each. Retain
+separate tests for event-before-receipt, receipt-before-event and restart.
+The two stream journeys share one workload and vary the covering surface.
+The assertions use the delivered text and observed window paints.
+Replaying every screen would add little evidence about those orderings.
+
+| Probe | Before | After and cost |
+| --- | --- | --- |
+| Background tab, 64 text fragments in a focused window | 81 root renders | 21 renders including unrelated activity. Settings coverage measured one. Both recovered and copied all 16,406 bytes. |
+| Modified Enter with a document and an image | Refusal, no queued message | Both files belonged to one queue entry in SQLite. No Steer or extra provider start. Restored chips now need a delivery class. |
+| Change the conversation font from 14 to 15, then choose dark mode in the palette before delivery | The theme write restored 14 | The stored settings retained 15 and dark mode. One accepted edit per key can remain while the stream lags. |
+| Change shortcut preference with unresolved Queue and Steer | Both keys checked Steer | Each key checked its original action. The earlier Queue still waits for Stop to settle as specified in [queued messages](../specs/queued-messages-draft.md). |
+| Queue payload retained by the engine at 100 messages of 64 KiB | 13,189,180 bytes for two copies | 6,594,590 bytes for one. Isolated copy median fell from 376 to 166 microseconds. This excludes allocator overhead and other process memory. |
+| Delete 64 Turns and 256 Items among 10,000 unrelated request and attachment pairs | 164.59 ms | 2.42 ms with indexes on `requests(turn_id)` and `message_attachments(item_id,queued_message_id)`. The database grew by 920 KiB. A 1,000-pair insert went from 6.19 to 6.89 ms. |
+
+The SQL comparison used three runs per case with foreign keys, WAL and
+FULL synchronization on a reduced schema. It excludes engine processing
+and file removal. Index creation on 9,000 existing pairs took 5.44 ms.
+The Rust copy probe isolates ownership cost. Neither measurement establishes
+an application resource target. The following section records the first
+audit at its original revision. Platform and visual qualification remain open.
 
 ## Architecture across local workflows
 
