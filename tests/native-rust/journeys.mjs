@@ -852,7 +852,24 @@ export const journeys = {
       { op: 'input', target: 'panel_search', text: 'baker', submit: false },
       { op: 'input', target: 'panel_search', text: '', submit: true },
       panel('file'),
-      wait({ panel_tab_focused: true, turns: 1, draft_bytes: 0 }),
+      wait({ panel_tab_focused: true, file_open: 'baker.txt', turns: 1, draft_bytes: 0 }),
+      capture,
+      { op: 'resize', width: 1104, height: 740 },
+      wait({ width: 1104, height: 740 }),
+      { op: 'action', action: 'toggle_sidebar' },
+      wait({ sidebar: false, inspector: true, file_open: 'baker.txt' })
+    ],
+    // Relaunch without a resize or provider command. Window state applies to
+    // the new draft, while the open file belongs to the original Session.
+    reopen: [
+      wait({ online: true, sidebar: false, inspector: false, session: false, sessions: 1 }),
+      { op: 'action', action: 'toggle_sidebar' },
+      wait({ sidebar: true, activity: false }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      panel('file'),
+      wait({ inspector: true, file_open: 'baker.txt', turns: 1, draft_bytes: 0 }),
       capture
     ]
   },

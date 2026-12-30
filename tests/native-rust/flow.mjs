@@ -405,7 +405,7 @@ try {
       'unexpected web content in an ordinary flow'
     )
   }
-  if (journey.firstRun || video) {
+  if (journey.firstRun || video || journey.reopen) {
     if (journey.blockFinish) {
       const { DatabaseSync } = await import('node:sqlite')
       const db = new DatabaseSync(path('store/history.sqlite3'))
@@ -428,7 +428,7 @@ try {
       assert.match(installed, /^\d+\.\d+\.\d+/)
       await writeFile(version, '0.0.1\n')
     }
-    const reopen = [
+    const reopen = journey.reopen ?? [
       {
         op: 'wait',
         state: video
@@ -452,6 +452,12 @@ try {
       assert.equal(log.length, reopen.length)
       if (video) {
         assert.equal(await readFile(version, 'utf8'), installed)
+      }
+      if (journey.reopen) {
+        assert.equal(log.at(-1).state.session_id, events.at(-1).state.session_id)
+        assert.equal(log.at(-1).state.turn_id, events.at(-1).state.turn_id)
+      }
+      if (video || journey.reopen) {
         assert.deepEqual(
           log.at(-1).state.window_size,
           events.at(-1).state.window_size,
