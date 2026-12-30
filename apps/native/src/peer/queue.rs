@@ -12,20 +12,30 @@ pub(super) struct Edit {
 pub(super) struct SavedEdit {
     id: String,
     original: String,
-    text: String,
+    pub(super) text: SharedString,
+    pub(super) parked: Uuid,
 }
 
 impl Edit {
     pub(super) fn save(self, cx: &App) -> SavedEdit {
-        SavedEdit {
-            id: self.id,
-            original: self.original,
-            text: self.input.read(cx).value().to_string(),
-        }
+        SavedEdit::new(
+            self.id,
+            self.original,
+            self.input.read(cx).value().to_string(),
+        )
     }
 }
 
 impl SavedEdit {
+    pub(super) fn new(id: String, original: String, text: String) -> Self {
+        Self {
+            id,
+            original,
+            text: text.into(),
+            parked: Uuid::new_v4(),
+        }
+    }
+
     pub(super) fn mount(self, window: &mut Window, cx: &mut Context<PeerView>) -> Edit {
         Edit {
             id: self.id,
@@ -33,7 +43,7 @@ impl SavedEdit {
             input: cx.new(|cx| {
                 TextareaState::new(window, cx)
                     .auto_grow(1, 6)
-                    .default_value(self.text)
+                    .default_value(self.text.to_string())
             }),
         }
     }
@@ -209,12 +219,8 @@ impl PeerView {
                                 return;
                             }
                             this.edit = Some(
-                                SavedEdit {
-                                    id: id.clone(),
-                                    original: original.clone(),
-                                    text: original.clone(),
-                                }
-                                .mount(window, cx),
+                                SavedEdit::new(id.clone(), original.clone(), original.clone())
+                                    .mount(window, cx),
                             );
                             cx.notify();
                         })),

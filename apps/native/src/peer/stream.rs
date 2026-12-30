@@ -104,6 +104,10 @@ impl PeerView {
         }
         self.window_visible = visible;
         if !visible {
+            if self.local_work.checking() {
+                self.notice = Some("Review canceled. Local work was kept.".into());
+            }
+            self.local_work.close();
             self.receipt.hide();
             self.activity_clock = None;
             self.pause_idle_reader(cx);
@@ -607,6 +611,7 @@ impl PeerView {
                 this.reader_paused = false;
                 this.retry_count = 0;
                 this.sync_files(refreshed, cx);
+                this.refresh_local_work();
                 if this.pause_idle_reader(cx) {
                     return;
                 }

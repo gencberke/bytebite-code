@@ -4,6 +4,7 @@ use super::*;
 use crate::remote::Draft;
 
 struct Saved {
+    parked: Uuid,
     key: DraftKey,
     draft: Draft,
     files: Vec<attachments::Attachment>,
@@ -173,7 +174,68 @@ impl Parked {
     }
 }
 
+// Immutable while parked. Remounting and parking even identical data
+// creates a new identity, invalidating a review of the previous copy.
+pub(super) struct LocalItem<'a> {
+    pub id: Uuid,
+    pub key: &'a DraftKey,
+    pub work: LocalWork<'a>,
+}
+
+pub(super) enum LocalWork<'a> {
+    Files(&'a [attachments::Attachment]),
+    Queue(&'a SharedString),
+}
+
+impl Saved {
+    fn removable(&self) -> bool {
+        self.draft.pending.is_none() && !self.files.is_empty()
+    }
+}
+
 impl Retained {
+    pub(super) fn local_items(&self) -> impl Iterator<Item = LocalItem<'_>> {
+        self.drafts
+            .iter()
+            .filter(|s| s.removable())
+            .map(|s| LocalItem {
+                id: s.parked,
+                key: &s.key,
+                work: LocalWork::Files(&s.files),
+            })
+            .chain(self.edits.iter().map(|(key, edit)| LocalItem {
+                id: edit.parked,
+                key,
+                work: LocalWork::Queue(&edit.text),
+            }))
+    }
+
+    // Never touch persistent drafts, receipts, or the host queue. A failed
+    // save still owns its text and missing-file marker after releasing bytes.
+    pub(super) fn remove_local(&mut self, key: &DraftKey, id: Uuid) -> bool {
+        if let Some(i) = self
+            .drafts
+            .iter()
+            .position(|s| &s.key == key && s.parked == id && s.removable())
+        {
+            if self.drafts[i].unsaved.is_some() {
+                self.drafts[i].files.clear();
+            } else {
+                self.drafts.swap_remove(i);
+            }
+            return true;
+        }
+        if let Some(i) = self
+            .edits
+            .iter()
+            .position(|(k, edit)| k == key && edit.parked == id)
+        {
+            self.edits.swap_remove(i);
+            return true;
+        }
+        false
+    }
+
     // All drafts, questions and queue edits in one visit have the same owner.
     pub(super) fn key(&self) -> Option<&DraftKey> {
         self.drafts
@@ -308,6 +370,7 @@ impl PeerView {
             && (!c.attachments.is_empty() || c.unsaved.is_some())
         {
             self.retained.drafts.push(Saved {
+                parked: Uuid::new_v4(),
                 key: c.key,
                 draft: c.draft,
                 files: c.attachments,
@@ -344,10 +407,14 @@ impl PeerView {
 
 #[cfg(test)]
 pub(in crate::peer) mod tests {
-    use super::{Draft, DraftKey, Parked, Retained, Saved, Switch, attachments::Attachment};
+    use super::{
+        Draft, DraftKey, Parked, Retained, Saved, Switch, Uuid, attachments::Attachment,
+        queue::SavedEdit,
+    };
 
     fn parked(unsaved: Option<&'static str>) -> Saved {
         Saved {
+            parked: Uuid::new_v4(),
             key: DraftKey::test_key(),
             draft: Draft {
                 text: "local revision".into(),
@@ -570,6 +637,68 @@ pub(in crate::peer) mod tests {
         assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
         assert_eq!(retry, Some("locked"));
         assert_eq!(memory.usage(), (0, 0));
+    }
+
+    #[test]
+    fn removing_local_copies_preserves_failed_text_and_pending_batches() {
+        let mut memory = Retained::default();
+        let saved = parked(Some("disk full"));
+        let key = saved.key.clone();
+        let mut pending = parked(None);
+        pending.draft.pending = Some("unconfirmed".into());
+        let protected = pending.parked;
+        memory.drafts.extend([pending, saved]);
+        let id = memory.local_items().next().unwrap().id;
+        assert!(!memory.remove_local(&key, protected));
+        assert!(memory.remove_local(&key, id));
+        assert!(!memory.remove_local(&key, id));
+        assert_eq!(memory.usage(), (1, 3));
+        assert!(memory.has_held_files(&key, "unconfirmed"));
+        let (draft, files, error) = memory.recover(&key, Err("locked")).unwrap();
+        assert!(files.is_empty());
+        assert_eq!(draft.text, "local revision");
+        assert_eq!(draft.attachment_set.as_deref(), Some("batch"));
+        assert_eq!(error, Some("disk full"));
+    }
+
+    #[test]
+    fn a_review_cannot_release_another_owner_or_a_reparked_batch() {
+        let mut memory = Retained::default();
+        let saved = parked(None);
+        let key = saved.key.clone();
+        let id = saved.parked;
+        memory.drafts.push(saved);
+        let mut other = key.clone();
+        other.peer = connected_peer("other", "host", "grant", &["read", "operate"]);
+        assert!(!memory.remove_local(&other, id));
+        let (draft, files, _) = memory.recover(&key, Ok(parked(None).draft)).unwrap();
+        memory.drafts.push(Saved {
+            draft,
+            files,
+            ..parked(None)
+        });
+        assert!(!memory.remove_local(&key, id));
+        assert_eq!(memory.usage(), (1, 3));
+        let current = memory.local_items().next().unwrap().id;
+        assert!(memory.remove_local(&key, current));
+        assert!(memory.is_empty());
+    }
+
+    #[test]
+    fn discarding_one_queue_edit_preserves_replacements_and_message_files() {
+        let mut memory = Retained::default();
+        let draft = parked(None);
+        let key = draft.key.clone();
+        memory.drafts.push(draft);
+        let edit = |text: &str| SavedEdit::new("entry".into(), "original".into(), text.into());
+        let first = edit("private text");
+        let old = first.parked;
+        memory.edits.push((key.clone(), first));
+        assert!(memory.remove_local(&key, old));
+        memory.edits.push((key.clone(), edit("later text")));
+        assert!(!memory.remove_local(&key, old));
+        assert_eq!(&*memory.edits[0].1.text, "later text");
+        assert_eq!(memory.usage(), (1, 3));
     }
 
     #[test]

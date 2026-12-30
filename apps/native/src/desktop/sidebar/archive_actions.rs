@@ -197,6 +197,7 @@ impl Desktop {
         let computers = self.sidebar_state.computers.items.as_slice();
         let computer = match (owner, computers) {
             (None, [only]) => only,
+            (Some(label), [only]) if only.label == label => only,
             (Some(label), [a, b]) if a.label != b.label => {
                 computers.iter().find(|c| c.label == label)?
             }

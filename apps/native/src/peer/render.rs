@@ -544,14 +544,22 @@ impl Render for PeerView {
                     .small()
                     .ghost()
                     .label("Deliveries")
+                    .disabled(self.local_work.checking())
                     .selected(self.deliveries.is_some())
                     .on_click(cx.listener(|this, _, _, cx| {
+                        if this.local_work.checking() {
+                            return;
+                        }
                         if this.deliveries.take().is_none() {
+                            this.local_work.close();
                             this.load_deliveries();
                         }
                         cx.notify();
                     })),
             );
+        }
+        if let Some(button) = self.local_work_button(cx) {
+            header = header.child(button);
         }
         if let Some(button) = self.fork_button(None, cx) {
             header = header.child(button);
@@ -568,6 +576,9 @@ impl Render for PeerView {
         }
         if let Some(rows) = &self.deliveries {
             main = main.child(self.delivery_panel(rows, cx));
+        }
+        if let Some(panel) = self.local_work_panel(cx) {
+            main = main.child(panel);
         }
         if let Some(message) = self.stop_notice {
             main = main.child(self.note(message).px_4().py_2().text_color(p.warning));

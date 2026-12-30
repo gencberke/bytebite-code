@@ -14,6 +14,7 @@ mod history;
 mod import;
 mod launch;
 mod lifecycle;
+mod local_work;
 mod locate;
 mod models;
 use models::NextSelection;
@@ -104,6 +105,7 @@ pub struct PeerView {
     retained: retention::Retained,
     parked_files: (usize, usize),
     deliveries: Option<delivery::Deliveries>,
+    local_work: local_work::Review,
     management: Option<lifecycle::Menu>,
     fork_recovery: Option<forks::Recovery>,
     uncertain_change: Option<lifecycle::Request>,
@@ -175,6 +177,7 @@ impl PeerView {
             retained,
             parked_files: (0, 0),
             deliveries: None,
+            local_work: Default::default(),
             management: None,
             fork_recovery: None,
             uncertain_change: None,
@@ -364,6 +367,7 @@ impl PeerView {
         self.park_composer();
         // Stop owns its original target and may outlive a transient reader reset.
         self.deliveries = None;
+        self.local_work.close();
         self.management = None;
         self.fork_recovery = None;
         self.edit = None;

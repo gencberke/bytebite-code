@@ -160,6 +160,36 @@ impl Remote {
         Ok(epoch)
     }
 
+    /// A list omission may just be paging. Before releasing a parked edit,
+    /// check the exact registered host and store, then request only its row.
+    /// Absence from active Sessions includes archives and never proves deletion.
+    pub async fn inactive_session(&self, key: &super::DraftKey, label: &str) -> Option<u32> {
+        if !key.peer.manage() || self.visit_epoch(&key.peer, label).await.ok()? != key.epoch {
+            return None;
+        }
+        let Reply::SessionRows {
+            epoch,
+            sequence,
+            sessions,
+        } = self
+            .agent(
+                &key.peer,
+                Call::SessionRows {
+                    session_ids: vec![key.session.clone()],
+                },
+            )
+            .await
+            .ok()?
+        else {
+            return None;
+        };
+        if epoch != key.epoch || !sessions.is_empty() {
+            return None;
+        }
+        self.cursor(&key.peer).await.ok()?;
+        Some(sequence)
+    }
+
     pub async fn cursor(&self, peer: &Peer) -> Result<String, String> {
         self.reader_status()
             .await?

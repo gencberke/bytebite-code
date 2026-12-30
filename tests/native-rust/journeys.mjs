@@ -1204,14 +1204,34 @@ export const journeys = {
         draft_bytes: Buffer.byteLength(unsent)
       }),
       capture,
+      sidebar('activity'),
+      wait({ activity: true, peer_active: true, sessions: 0, archived_rows: 1 }),
+      sidebar('open_host_a'),
+      wait(peerDraft('', 0)),
+      { op: 'drop_peer_files', alternate: false },
+      wait(peerDraft('', 2)),
+      { op: 'files', gesture: 'remove_sources' },
+      capture,
+      sidebar('this_computer'),
+      wait({ ...archiveGroup(true, 0), peer_active: true }),
       pair('restored'),
       // The host archives again without a new connection, lease or grant.
       wait({ ...archiveGroup(true), draft_bytes: Buffer.byteLength(unsent) }),
       capture,
+      sidebar('read_peer_archive'),
+      wait({ peer_view: true, peer_archive_turns: 1 }),
+      sidebar('local_drafts'),
+      wait({ local_attachment_copies: 2 }),
+      capture,
+      sidebar('this_computer'),
+      wait({ ...archiveGroup(true), archive_heading_focused: true }),
       sidebar('restore_peer'),
-      wait(archiveGroup(true, 0)),
-      sidebar('activity'),
-      wait({ activity: true, peer_active: true, sessions: 0, archived_rows: 1 }),
+      wait({ ...archiveGroup(true, 0), peer_active: true }),
+      sidebar('open_host_a'),
+      wait(peerDraft('', 2)),
+      capture,
+      sidebar('this_computer'),
+      wait({ activity: true, peer_active: true, peer_view: false, sessions: 0, archived_rows: 1 }),
       sidebar('restore'),
       wait({ sessions: 1, archived_rows: 0, peer_active: true, draft_bytes: Buffer.byteLength(unsent) }),
       // Before starting either Undo clock, find both replies and narrow to
@@ -3588,7 +3608,10 @@ export function checkComputerArchive(hostEvents, readerEvents) {
     reading,
     manage,
     after,
+    staged,
     refreshed,
+    copies,
+    resumed,
     palette,
     hit,
     a,
@@ -3600,6 +3623,12 @@ export function checkComputerArchive(hostEvents, readerEvents) {
   ] = frames(readerEvents)
   assert.ok(original.session_id && local.session_id)
   assert.notEqual(local.session_id, original.session_id)
+  assert.equal(staged.peer_edit_session, original.session_id)
+  assert.equal(copies.peer_archive_open_id, original.session_id)
+  assert.equal(copies.local_attachment_copies, 2)
+  assert.equal(resumed.peer_edit_session, original.session_id)
+  assert.equal(staged.peer_samples.length, 2)
+  assert.deepEqual(resumed.peer_samples, staged.peer_samples)
   assert.equal(palette.only_session, local.session_id)
   assert.equal(palette.palette_messages, 2)
   assert.ok(palette.search_field && hit.peer_view && !hit.search)

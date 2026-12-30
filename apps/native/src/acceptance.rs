@@ -2134,6 +2134,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 super::sidebar::ArchiveTarget::Peer(row) => Some(&row.session),
                 _ => None
             }))),
+            ("local_attachment_copies".into(), json!(d.peer.as_ref().and_then(|p| p.read(cx).driver_local_files()))),
             ("peer_archive_turns".into(), json!(remote_page.map(|(_,turns)| turns))),
             ("peer_archive_open_id".into(), json!(remote_page.map(|(id,_)| id))),
             ("only_session".into(),json!(match d.model.snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
@@ -2498,6 +2499,7 @@ pub(super) enum SidebarControl {
     CopyArchiveSession,
     RestorePeer,
     ThisComputer,
+    LocalDrafts,
     Restore,
     Open,
 }
@@ -2649,6 +2651,14 @@ impl Control {
             _ => return None,
         };
         use SidebarControl::*;
+        if control == LocalDrafts {
+            return d
+                .peer
+                .as_ref()?
+                .read(cx)
+                .driver_archived_page()
+                .map(|_| "local-work".into());
+        }
         if control == ThisComputer {
             return (d.peer.as_ref()?.read(cx).can_close(cx) && !d.closing())
                 .then(|| "return-local".into());
