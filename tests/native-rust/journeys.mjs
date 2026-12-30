@@ -1448,7 +1448,8 @@ function coveredQueue(saving) {
       wait({ settings: true, status: 'completed', queued: 0, turns: 2 }),
       ...(saving ? [{ op: 'release_queue_receipt' }] : []),
       { ...wait({ editing_queue: false, settings: true }), timeout_ms: 1800 },
-      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
+      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText },
+      ...(saving ? [{ op: 'action', action: 'close_tab' }, wait({ settings: false, editor: true })] : [])
     ],
     reopen: [
       wait({ online: true, session: false, sessions: 1, sidebar: true }),
@@ -5715,6 +5716,11 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(count < journeys[name].stream.fragments / 2, count + ' covered redraws')
   }
   if (name === 'covered-queue' || name === 'covered-queue-save') {
+    if (name === 'covered-queue-save') {
+      const covered = events.find((e) => e.op === 'check_draft' && e.state.settings)
+      assert.equal(covered.state.notice, 'Edit saved. The message left the queue. Check history before resending.')
+      assert.equal(events.at(-1).state.notice, covered.state.notice, 'warning lost when closing Settings')
+    }
     assert.deepEqual(
       starts.map((start) => start.input.map((part) => part.text)),
       [[question], [name === 'covered-queue-save' ? savedQueueText : queueText]]

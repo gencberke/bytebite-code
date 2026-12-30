@@ -20,13 +20,20 @@ impl Tray {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum EditSave {
+    Editing,
+    Accepted,
+    Unconfirmed,
+}
+
 struct Edit {
     session: String,
     original: QueuedMessage,
     input: Entity<TextareaState>,
     attachments: Vec<String>,
     skills: Vec<SkillSelection>,
-    uncertain: bool,
+    save: EditSave,
 }
 
 impl Edit {
@@ -179,7 +186,7 @@ impl Desktop {
             } => {
                 session_id == &session.id
                     && tab.conversation.queue.edit.as_ref().is_some_and(|edit| {
-                        !edit.uncertain
+                        edit.save == EditSave::Editing
                             && edit.original.id == *message_id
                             && session.queue.entries.contains(&edit.original)
                             && !steering(session, &edit.original)
@@ -263,6 +270,10 @@ impl Desktop {
                         // the receipt arrives. Keep the user's work once, just
                         // as when the queue changes before they press Save.
                         if left_queue(self.model.session(session_id), session_id, message_id) {
+                            // Keep the acknowledgement with the edit if marked input delays the merge.
+                            if let Some(edit) = &mut tray.edit {
+                                edit.save = EditSave::Accepted;
+                            }
                             self.keep_queue_edit(key, true, window, cx);
                         } else if tray.edit.as_ref().is_some_and(|edit| {
                             // A final input event may have arrived before the
@@ -291,7 +302,7 @@ impl Desktop {
             }
             _ => {
                 if editing && let Some(edit) = tray.edit.as_mut() {
-                    edit.uncertain = true;
+                    edit.save = EditSave::Unconfirmed;
                 }
                 self.notice = Some(
                     "Queue change unconfirmed. Check the current queue before trying again.".into(),
@@ -311,6 +322,10 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
+        // A controls-only tab cannot preserve an edit when the message leaves.
+        if !tab.editor.loaded() {
+            return;
+        }
         // A lost send receipt pins the command to the existing draft prefix.
         // Merging a queue edit now would make Send replay only that prefix.
         if tab.uncertain {
@@ -363,7 +378,7 @@ impl Desktop {
             skills: original.skills.clone().unwrap_or_default(),
             original,
             input: input.clone(),
-            uncertain: false,
+            save: EditSave::Editing,
         });
         cx.subscribe_in(
             &input,
@@ -382,7 +397,7 @@ impl Desktop {
                         .tabs
                         .get(&key)
                         .and_then(|t| t.conversation.queue.edit.as_ref())
-                        .is_some_and(|edit| &edit.input == input && !edit.uncertain)
+                        .is_some_and(|edit| &edit.input == input && edit.save == EditSave::Editing)
                     && input.focus_handle(cx).is_focused(window)
                     && !input.read(cx).is_composing()
                 {
@@ -446,7 +461,7 @@ impl Desktop {
         cx.stop_propagation();
         // A failed acknowledgement leaves this as the only visible copy.
         // Require an explicit choice between Keep in draft and Cancel.
-        if !edit.uncertain {
+        if edit.save == EditSave::Editing {
             self.cancel_queue_edit(key, window, cx);
         }
         true
@@ -569,8 +584,10 @@ impl Desktop {
         });
         if self.persist(key) {
             self.notice = Some(
-                if edit.uncertain {
+                if edit.save == EditSave::Unconfirmed {
                     "Save unconfirmed. Your edit is in the draft. Check whether it already ran before sending."
+                } else if edit.save == EditSave::Accepted {
+                    "Edit saved. The message left the queue. Check history before resending."
                 } else if automatic {
                     "The message left the queue. Your edit is in the draft."
                 } else {
@@ -796,7 +813,7 @@ impl Desktop {
                             move |this, _, cx| this.queue_command(key, cmd.clone(), &observed, cx),
                         ));
                     }
-                    if waiting(entry) {
+                    if waiting(entry) && tab.editor.loaded() {
                         let message = entry.id.clone();
                         let edit = icon(
                             format!("edit-queue-{uid}"),
@@ -965,7 +982,7 @@ impl Desktop {
         if busy {
             return editor.child(caption("Saving changes…", p));
         }
-        if edit.uncertain {
+        if edit.save == EditSave::Unconfirmed {
             editor = editor.child(
                 caption(
                     "Save unconfirmed. Check the queue before using this text again.",
@@ -1000,7 +1017,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| this.keep_queue_edit(key, false, w, cx),
             ));
-        if current && !edit.uncertain {
+        if current && edit.save == EditSave::Editing {
             actions = actions.child(
                 button(
                     format!("save-edit-{key}"),
