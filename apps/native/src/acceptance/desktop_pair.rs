@@ -24,6 +24,7 @@ pub(super) enum Phase {
     HostB,
     BindA,
     BindB,
+    BindSibling,
     HostArchive,
     HostRestore,
     Offered,
@@ -193,7 +194,7 @@ async fn reader(remote: &Remote, phase: Phase) -> Result<()> {
     } else {
         HOST
     };
-    if matches!(phase, Phase::Read | Phase::BindA) {
+    if matches!(phase, Phase::Read | Phase::BindA | Phase::BindSibling) {
         enroll(remote, false, READER).await?;
     }
     let count = if dual { 2 } else { 1 };
@@ -216,7 +217,7 @@ async fn reader(remote: &Remote, phase: Phase) -> Result<()> {
             ensure!(
                 !device.signed_out && devices.iter().filter(|d| d.label == target).count() == 1
             );
-            if manage && !dual {
+            if matches!(phase, Phase::Manage) {
                 let Some(peer) = &device.peer else {
                     tokio::time::sleep(Duration::from_millis(200)).await;
                     continue;
@@ -303,7 +304,7 @@ pub(super) async fn run(phase: Phase, remote: Remote) -> Result<()> {
             receive::<String>().await? == "finish",
             "unexpected host event"
         ),
-        Phase::Read | Phase::Manage | Phase::BindA | Phase::BindB => {
+        Phase::Read | Phase::Manage | Phase::BindA | Phase::BindB | Phase::BindSibling => {
             return reader(&remote, phase).await;
         }
         Phase::Finish => {}

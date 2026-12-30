@@ -292,6 +292,18 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 
 impl Desktop {
     #[cfg(feature = "driver")]
+    pub(super) fn driver_sibling_row(&self, id: &str) -> Option<String> {
+        let owner = self.sidebar_state.computers.source(1)?;
+        let epoch = &owner.snapshot.epoch;
+        self.listed_peer(&owner.peer, epoch, id).then(|| {
+            format!(
+                "remote-session-{}",
+                json!([owner.peer.activity_id(), epoch, id])
+            )
+        })
+    }
+
+    #[cfg(feature = "driver")]
     pub(super) fn driver_project_heading(&self, label: &str) -> Option<(&str, bool)> {
         if self.activity {
             return None;

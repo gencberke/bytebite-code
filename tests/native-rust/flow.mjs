@@ -130,19 +130,24 @@ if (values['check-build']) {
 }
 
 if (
+  name === 'sibling-host' ||
+  name === 'sibling-reader' ||
   name === 'archive-host' ||
   name === 'archive-reader' ||
   name.startsWith('retain-host-') ||
   name === 'retain-reader'
 ) {
-  assert.ok(name === 'archive-reader' || name === 'retain-reader', 'launch desktop pairing via the reader')
+  assert.ok(
+    ['archive-reader', 'retain-reader', 'sibling-reader'].includes(name),
+    'launch desktop pairing via the reader'
+  )
   assert.ok(!values.background && !values.occluded, 'desktop pairing needs visible windows')
   const { desktopPair } = await import('./desktop-pair.mjs')
   await desktopPair({
     driverFiles,
     binary,
     gateway: resolve(values.bin, binary('directory')),
-    dual: name === 'retain-reader'
+    readerCase: name
   })
   process.exit(0)
 }

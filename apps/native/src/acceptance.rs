@@ -417,6 +417,7 @@ impl Plan {
                     pairing.as_slice(),
                     [Phase::HostA]
                         | [Phase::HostB]
+                        | [Phase::BindSibling, Phase::Finish]
                         | [Phase::BindA, Phase::BindB, Phase::Finish]
                         | [Phase::Host, Phase::HostArchive, Phase::HostRestore]
                         | [
@@ -1951,6 +1952,37 @@ fn snapshot(desktop: &WeakEntity<Desktop>, w: &mut Window, cx: &mut App) -> Resu
     Ok(state)
 }
 
+// Projects exposes both fixtures under one computer. Pick by stable ID so
+// read acknowledgements or reordering cannot change the requested sibling.
+fn sibling_rows(d: &Desktop) -> Option<[&str; 2]> {
+    use super::sidebar::Row;
+    if d.activity || !matches!(d.sidebar_rows.first(), Some(Row::Computer { source: 0 })) {
+        return None;
+    }
+    let mut rows = d.sidebar_rows.iter().filter_map(|row| match row {
+        Row::Session {
+            source: 1, session, ..
+        } => Some(session.as_str()),
+        _ => None,
+    });
+    let mut ids = [rows.next()?, rows.next()?];
+    ids.sort_unstable();
+    (rows.next().is_none() && ids[0] != ids[1]).then_some(ids)
+}
+
+fn sibling_editors<'a>(d: &'a Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
+    let (peer, selected) = d.readers.selected()?;
+    let epoch = selected.epoch.as_deref()?;
+    let mut panes = d.layout.panes.iter().map(|pane| {
+        let view = d.reader_for(pane.current)?.read(cx);
+        let editor = view.driver_composer(cx)?;
+        view.showing(peer, epoch, editor.session)
+            .then_some(editor.session)
+    });
+    let ids = [panes.next()??, panes.next()??];
+    (panes.next().is_none() && ids[0] != ids[1]).then_some(ids)
+}
+
 fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let tab = d.tabs.get(&d.active);
     let history = tab.and_then(|t| t.history.as_ref());
@@ -2336,6 +2368,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    if d.sidebar && sibling_rows(d).is_some() {
+        state["sibling_rows"] = json!(true);
+    }
     // Local editor bookkeeping omits remote tabs. Read the actual strip and
     // current pane keys, including parked tabs without a mounted reader.
     let remote_tabs = d.remote_tab_count();
@@ -2356,6 +2391,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 .filter(|&key| d.reader_for(key).is_some())
                 .count()
         );
+        if remote_tabs == 2
+            && let Some(ids) = sibling_editors(d, cx)
+        {
+            state["sibling_ready"] = json!(true);
+            state["sibling_sessions"] = json!(ids);
+        }
         state["pane_keys"] = json!(panes.map(|key| key.to_string()).collect::<Vec<_>>());
     }
     if let Some(t) = side {
@@ -2508,6 +2549,8 @@ pub(super) enum SidebarControl {
     CopyPeerSession,
     OpenHostA,
     OpenHostB,
+    OpenSiblingA,
+    OpenSiblingB,
     QuickPeerArchive,
     SessionMenu,
     Undo,
@@ -2670,6 +2713,22 @@ impl Control {
             _ => return None,
         };
         use SidebarControl::*;
+        if matches!(control, OpenSiblingA | OpenSiblingB) {
+            if !d.sidebar
+                || !d.online
+                || d.closing()
+                || d.popover.is_some()
+                || d.search.is_some()
+                || d.settings
+                || d.library
+                || d.external.is_some()
+                || d.switching_peer
+            {
+                return None;
+            }
+            let sessions = sibling_rows(d)?;
+            return d.driver_sibling_row(sessions[usize::from(control == OpenSiblingB)]);
+        }
         if control == LocalDrafts {
             let reader = d.focused_peer()?;
             return reader

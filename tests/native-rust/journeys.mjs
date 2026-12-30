@@ -992,7 +992,10 @@ export function windowCommandSteps(platform) {
   ]
 }
 
+const secondSibling = 'Review the second sibling.'
 const pairPrompts = {
+  'sibling-host': 'Review the first sibling.',
+  'sibling-reader': 'Review the local workspace.',
   'archive-host': 'Review the remote project.',
   'archive-reader': 'Review my local project.',
   'retain-host-a': 'Review the first project.',
@@ -1121,7 +1124,78 @@ const visitDraft = (host, edit) => [
   capture
 ]
 
+const siblingA = 'unsent notes for sibling a'
+const siblingB = 'unsent notes for sibling b'
+const editSibling = (text, alternate) => [
+  { op: 'focus_peer_composer' },
+  wait({ peer_edit_focused: true }),
+  { op: 'input', target: 'peer', text, submit: false },
+  wait(peerDraft(text, 0)),
+  { op: 'drop_peer_files', alternate },
+  wait(peerDraft(text, 2)),
+  { op: 'files', gesture: 'remove_sources' },
+  capture
+]
+
 export const journeys = {
+  'sibling-host': {
+    reply: 'Completed sibling review.',
+    steps: [
+      ...pairSession('sibling-host'),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, sessions: 1, editor: true }),
+      { op: 'text', text: secondSibling },
+      press('enter'),
+      wait({ sessions: 2, status: 'completed', turns: 1, history: true, draft_bytes: 0 }),
+      capture,
+      pair('host_a'),
+      wait({ sessions: 2, status: 'completed', turns: 1, draft_files: 0 }),
+      { op: 'check_draft', text: '' },
+      capture
+    ]
+  },
+  'sibling-reader': {
+    reply: 'Completed local review.',
+    steps: [
+      ...pairSession('sibling-reader'),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, editor: true, sessions: 1 }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', new_session: true, text: unsent },
+      pair('bind_sibling'),
+      { ...wait({ sibling_rows: true, sidebar: true, peer_view: false }), timeout_ms: 15000 },
+      sidebar('open_sibling_a'),
+      wait({ ...peerDraft('', 0), remote_tabs: 1 }),
+      ...editSibling(siblingA, false),
+      sidebar('open_sibling_b'),
+      wait({ ...peerDraft('', 0), remote_tabs: 2, panes: 1 }),
+      { op: 'action', action: 'split' },
+      wait({ ...peerDraft('', 0), sibling_ready: true }),
+      ...editSibling(siblingB, true),
+      { op: 'action', action: 'next_tab' },
+      wait({ ...peerDraft(siblingA, 2), sibling_ready: true }),
+      capture,
+      // Selecting the other visible row must focus its tab without making another.
+      sidebar('open_sibling_b'),
+      wait({ ...peerDraft(siblingB, 2), sibling_ready: true }),
+      capture,
+      { op: 'action', action: 'split' },
+      wait({ ...peerDraft(siblingB, 2), panes: 1, visible_readers: 1 }),
+      capture,
+      { op: 'action', action: 'next_tab' },
+      wait(peerDraft(siblingA, 2)),
+      capture,
+      { op: 'action', action: 'previous_tab' },
+      wait(peerDraft(siblingB, 2)),
+      capture,
+      sidebar('this_computer'),
+      wait({ peer_view: false, editor: true, session: false, sessions: 1, draft_files: 0, visible_readers: 0 }),
+      { op: 'check_draft', new_session: true, text: unsent },
+      { op: 'check_quit_prompt', expected: true },
+      capture,
+      pair('finish')
+    ]
+  },
   'retain-host-a': hostVisit('a'),
   'retain-host-b': hostVisit('b'),
   'retain-reader': {
@@ -3576,6 +3650,49 @@ function checkSingleTurn(name, trace, events, params, threadId) {
   return { frames, providerTurn: first.turnId }
 }
 
+export function checkSiblingReaders(host, reader) {
+  const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
+  const [first, second, last] = frames(host)
+  const [local, a, b, splitA, refocusedB, joined, resumedA, resumedB, home] = frames(reader)
+  assert.ok(first.turn_id && second.turn_id && first.turn_id !== second.turn_id)
+  assert.deepEqual([last.session_id, last.turn_id], [second.session_id, second.turn_id])
+  const ids = [first.session_id, second.session_id].sort()
+  assert.ok(ids.every(Boolean) && local.session_id && new Set([...ids, local.session_id]).size === 3)
+  assert.deepEqual([a.peer_edit_session, b.peer_edit_session], ids)
+  const keys = [home.focused_key, b.focused_key, a.focused_key]
+  assert.ok(keys.every(Boolean) && new Set(keys).size === 3)
+  for (const [original, note, visits, sample] of [
+    [a, siblingA, [a, splitA, resumedA], 'Local notes written before the file was dropped.'],
+    [b, siblingB, [b, refocusedB, joined, resumedB], 'Another computer, same file name.']
+  ]) {
+    assert.deepEqual(
+      original.peer_samples.map((file) => file.name),
+      ['Notes.txt', 'Chart.png']
+    )
+    assert.equal(original.peer_samples[0].sha256, createHash('sha256').update(sample).digest('hex'))
+    assert.match(original.peer_samples[1].sha256, /^[a-f0-9]{64}$/)
+    for (const frame of visits) {
+      assert.equal(frame.focused_key, original.focused_key)
+      assert.equal(frame.peer_edit_session, original.peer_edit_session)
+      assert.equal(frame.peer_edit_starting, false)
+      assert.equal(frame.peer_edit_sha256, peerDraft(note, 2).peer_edit_sha256)
+      assert.deepEqual(frame.peer_samples, original.peer_samples)
+    }
+  }
+  assert.notEqual(a.peer_samples[1].sha256, b.peer_samples[1].sha256)
+  for (const frame of [b, splitA, refocusedB]) {
+    assert.deepEqual(frame.pane_keys, [b.focused_key, a.focused_key])
+    assert.deepEqual(frame.sibling_sessions, [ids[1], ids[0]])
+  }
+  for (const frame of [b, splitA, refocusedB, joined, resumedA, resumedB, home]) {
+    assert.deepEqual(frame.strip_keys, keys)
+    assert.equal(frame.remote_tabs, 2)
+  }
+  for (const frame of [joined, resumedA, resumedB, home]) {
+    assert.deepEqual(frame.pane_keys, [frame.focused_key])
+  }
+}
+
 export function checkRetainedOwners(first, second, reader) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
   const shots = frames(reader)
@@ -3732,11 +3849,22 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
   if (Object.hasOwn(pairPrompts, name)) {
+    const prompts = name === 'sibling-host' ? [pairPrompts[name], secondSibling] : [pairPrompts[name]]
     assert.deepEqual(
       starts.map((p) => p.input[0].text),
-      [pairPrompts[name]]
+      prompts
     )
-    assert.equal(params('thread/start').length, 1)
+    assert.equal(params('thread/start').length, prompts.length)
+    if (name === 'sibling-host' || name === 'sibling-reader') {
+      assert.equal(params('thread/fork').length, 0)
+      assert.ok(ids.every(Boolean) && new Set(ids).size === prompts.length)
+      assert.ok(starts.every((p) => p.input.length === 1))
+      const completed = trace.filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+      assert.deepEqual(
+        completed.map(({ message: { params: p } }) => [p.threadId, p.turn.status]),
+        ids.map((id) => [id, 'completed'])
+      )
+    }
     assert.equal(params('thread/resume').length + params('thread/inject_items').length + params('turn/steer').length, 0)
     assert.deepEqual(interrupts, [])
     assert.ok(events.some((e) => e.capture && e.state.status === 'completed' && e.state.turns === 1))

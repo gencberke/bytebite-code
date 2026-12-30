@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { createPrivateRoot, privateDirectory } from '../remote/private-exchange.mjs'
-import { journeys, checkDelivery, checkComputerArchive, checkRetainedOwners } from './journeys.mjs'
+import { journeys, checkDelivery, checkComputerArchive, checkRetainedOwners, checkSiblingReaders } from './journeys.mjs'
 import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
 
 async function prepare(root, name, files, binary) {
@@ -191,7 +191,9 @@ async function shutdown({ child, done }) {
   await done
 }
 
-export async function desktopPair({ driverFiles, binary, gateway, dual = false }) {
+export async function desktopPair({ driverFiles, binary, gateway, readerCase }) {
+  const dual = readerCase === 'retain-reader'
+  const siblings = readerCase === 'sibling-reader'
   // Use the short scratch prefix from flow.mjs for the macOS launcher.
   const root = process.platform === 'darwin' ? await mkdtemp('/private/tmp/bb-') : createPrivateRoot()
   const children = []
@@ -225,9 +227,10 @@ export async function desktopPair({ driverFiles, binary, gateway, dual = false }
     const bin = join(root, 'bin')
     await mkdir(bin, { mode: 0o700 })
     const files = await driverFiles(bin)
-    const primary = await prepare(root, dual ? 'retain-host-a' : 'archive-host', files, binary)
+    const hostCase = dual ? 'retain-host-a' : siblings ? 'sibling-host' : 'archive-host'
+    const primary = await prepare(root, hostCase, files, binary)
     const other = dual ? await prepare(root, 'retain-host-b', files, binary) : null
-    const secondary = await prepare(root, dual ? 'retain-reader' : 'archive-reader', files, binary)
+    const secondary = await prepare(root, readerCase, files, binary)
     const port = await directory(root, gateway, launch)
     const account = {
       port,
@@ -243,7 +246,7 @@ export async function desktopPair({ driverFiles, binary, gateway, dual = false }
       await host.expect('online', Date.now() + 30000)
       return host
     }
-    const host = await startHost(primary, dual ? 'host_a' : 'host')
+    const host = await startHost(primary, dual || siblings ? 'host_a' : 'host')
     const second = other && (await startHost(other, 'host_b'))
     const reader = desktop(secondary, launch, deadline)
     async function connect(host, phase, enroll) {
@@ -269,6 +272,8 @@ export async function desktopPair({ driverFiles, binary, gateway, dual = false }
         a.clientId === b.clientId && a.hostId !== b.hostId && a.requestId !== b.requestId,
         'expected one reader and two independent hosts'
       )
+    } else if (siblings) {
+      await connect(host, 'bind_sibling', true)
     } else {
       await connect(host, 'read', true)
       await connect(host, 'manage', false)
@@ -288,6 +293,8 @@ export async function desktopPair({ driverFiles, binary, gateway, dual = false }
       second.send('finish')
       secondEvents = await second.events(sensitive)
       checkRetainedOwners(hostEvents, secondEvents, readerEvents)
+    } else if (siblings) {
+      checkSiblingReaders(hostEvents, readerEvents)
     } else {
       await checkComputerArchive(hostEvents, readerEvents)
     }
