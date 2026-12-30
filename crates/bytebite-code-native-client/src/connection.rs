@@ -487,7 +487,7 @@ pub(crate) async fn dispatch(
                     engine.local_branch_receipt(opening)?.receipt
                 }
                 (Operation::CheckBranch, Some(opening)) => {
-                    engine.local_branch_receipt(opening)?.receipt
+                    engine.resolve_local_branch(opening)?.receipt
                 }
                 (Operation::CheckBranch, None) | (_, Some(_)) => {
                     return Err("Invalid opening request.".into());

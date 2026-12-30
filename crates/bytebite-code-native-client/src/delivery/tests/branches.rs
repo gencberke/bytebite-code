@@ -39,7 +39,7 @@ async fn source(engine: &Engine, calls: &async_channel::Receiver<String>) -> (St
 
 #[test]
 #[cfg(feature = "driver")]
-fn checking_a_side_question_after_a_crash_before_admission_cannot_start_it() {
+fn checking_a_crashed_opening_releases_the_editor_and_excludes_late_admission() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();
     let (peer, calls) = peer();
@@ -64,13 +64,28 @@ fn checking_a_side_question_after_a_crash_before_admission_cannot_start_it() {
         let (engine, _, client, results) = open(path, &peer);
         let mut branches = Branches::open(path, engine.clone(), client.actions()).unwrap();
         branches.check(&token).unwrap();
-        let outcome = result(&results, &token).await;
-        assert!(outcome.is_err(), "checking a receipt reached new admission");
-        assert!(branches.received(&token, None).is_err());
-        assert_eq!(
-            branches.initial_question(&parent).unwrap(),
-            "Private question"
-        );
+        let outcome = result(&results, &token)
+            .await
+            .expect("the opening is still locked");
+        assert!(!outcome.receipt().accepted);
+        assert_eq!(outcome.receipt().session_id.as_ref(), Some(&parent));
+        // A second crash between recording the decision and handing the
+        // question back to the editor must resolve to the same refusal.
+        drop(branches);
+        let mut recovered = Branches::open(path, engine.clone(), client.actions()).unwrap();
+        let text = recovered.initial_question(&parent).unwrap();
+        assert_eq!(text, "Private question");
+        let delayed = Command::StartSideChat {
+            session_id: parent,
+            command_id: token.clone(),
+            text,
+        };
+        assert_eq!(&engine.dispatch(delayed), outcome.receipt());
+        recovered.check(&token).unwrap();
+        let checked = result(&results, &token).await.unwrap();
+        assert_eq!(checked.receipt(), outcome.receipt());
+        assert!(recovered.received(&token, Some(&checked)).is_err());
+        assert!(recovered.pending().is_empty());
         assert_eq!(engine.subscribe().snapshot.sessions.len(), 1);
         timeout(LIMIT, engine.shutdown()).await.unwrap();
     });
@@ -171,7 +186,12 @@ fn a_failed_engine_commit_is_not_a_confirmed_side_refusal() {
         let outcome = result(&results, &token).await;
         assert!(branches.received(&token, outcome.as_ref().ok()).is_err());
         drop(branches);
-        let branches = Branches::open(path, engine.clone(), client.actions()).unwrap();
+        let mut branches = Branches::open(path, engine.clone(), client.actions()).unwrap();
+        // An explicit check cannot convert a storage failure into a refusal.
+        branches.check(&token).unwrap();
+        let checked = result(&results, &token).await;
+        assert!(checked.is_err());
+        assert!(branches.received(&token, None).is_err());
         assert_eq!(branches.initial_question(&parent).unwrap(), "Keep me");
         assert_eq!(branches.pending()[0].token(), token);
         timeout(LIMIT, engine.shutdown()).await.unwrap();

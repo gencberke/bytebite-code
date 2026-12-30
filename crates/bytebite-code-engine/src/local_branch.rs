@@ -9,10 +9,30 @@ pub struct LocalBranchReceipt {
     pub available: bool,
 }
 
+enum MissingOpening {
+    KeepPending,
+    Close,
+}
+
 impl Engine {
     /// Resolve the original request and its destination under one engine lock.
     /// No folder checks, preparation or provider call can occur on this path.
     pub fn local_branch_receipt(&self, command: &Command) -> Result<LocalBranchReceipt, String> {
+        self.opening_result(command, MissingOpening::KeepPending)
+    }
+
+    /// An explicit user check may retire a reservation left by a crash before
+    /// admission. The same lock and receipt ID guard dispatch, so a delayed
+    /// original can only observe the recorded decision. Never retry the work.
+    pub fn resolve_local_branch(&self, command: &Command) -> Result<LocalBranchReceipt, String> {
+        self.opening_result(command, MissingOpening::Close)
+    }
+
+    fn opening_result(
+        &self,
+        command: &Command,
+        missing: MissingOpening,
+    ) -> Result<LocalBranchReceipt, String> {
         const UNKNOWN: &str =
             "Delivery is unconfirmed. Check the original request before starting new work.";
         let (source, turn) = match command {
@@ -24,14 +44,41 @@ impl Engine {
             Command::StartSideChat { session_id, .. } => (session_id, None),
             _ => return Err("Expected a Side chat or fork opening.".into()),
         };
-        let state = self.0.lock_state()?;
-        if !Self::history_readable(&state) {
+        let mut state = self.0.lock_state()?;
+        if !Self::history_readable(&state) || command.id().is_empty() || source.is_empty() {
             return Err(UNKNOWN.into());
         }
         let store = state.store.as_ref().ok_or(UNKNOWN)?;
-        let receipt = store
-            .opening_receipt(command.id(), source)?
-            .ok_or(UNKNOWN)?;
+        let receipt = match store.opening_receipt(command.id(), source)? {
+            Some(receipt) => receipt,
+            None => {
+                // A scoped miss can mean a different owner. Never write in a
+                // degraded store or after deleting the source and its receipts.
+                if matches!(missing, MissingOpening::KeepPending)
+                    || state.closing
+                    || Self::storage_failed(&state)
+                    || !state.sessions.contains_key(source)
+                    || store.receipt(command.id())?.is_some()
+                {
+                    return Err(UNKNOWN.into());
+                }
+                let mut refusal = Self::refused(
+                    command.id().to_owned(),
+                    "No opening was recorded. Review this session before trying again.",
+                );
+                refusal.session_id = Some(source.clone());
+                if !self.commit_transition(&mut state, vec![], Some(&refusal), true, None, None) {
+                    return Err(UNKNOWN.into());
+                }
+                state
+                    .store
+                    .as_ref()
+                    .ok_or(UNKNOWN)?
+                    .opening_receipt(command.id(), source)?
+                    .filter(|saved| *saved == refusal)
+                    .ok_or(UNKNOWN)?
+            }
+        };
         let destination = receipt
             .session_id
             .as_ref()
