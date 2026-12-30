@@ -18,6 +18,11 @@ pub(super) struct Target {
 }
 
 impl Target {
+    #[cfg(feature = "driver")]
+    pub(super) fn driver_owner(&self) -> &str {
+        &self.key.session
+    }
+
     pub fn command(
         &self,
         command_id: String,

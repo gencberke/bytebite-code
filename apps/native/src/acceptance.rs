@@ -2522,6 +2522,23 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 && wait.turn_id.as_deref() == turn.map(|t| t.id.as_str())
         }));
     }
+    if state["working_children"] == 2
+        && env::var("BYTEBITE_CODE_CODEX_SCENARIO").as_deref() == Ok("delegate-approvals")
+        && let Some(cards) = d.driver_child_approvals()
+    {
+        state["open_child_approvals"] = json!(cards.len());
+        state["child_approvals"] = Value::Array(
+            cards
+                .iter()
+                .map(|card| {
+                    json!({
+                        "session": card.owner, "origin": card.origin, "turn": card.request.turn_id,
+                        "request": card.request.id, "command": card.request.subject
+                    })
+                })
+                .collect(),
+        );
+    }
     state["approval"] = Value::Null;
     if let Some((_, request)) = d.driver_approval() {
         state["approval_id"] = json!(request.id);
@@ -2711,6 +2728,8 @@ pub(super) struct QuestionState {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum ApprovalControl {
+    ChildOnce,
+    ChildDeny,
     Details,
     Once,
     Deny,
@@ -2985,7 +3004,22 @@ impl Control {
         let control = match self {
             Self::Approval(action) => {
                 use bytebite_code_contracts::ApprovalOptionKind::{AllowOnce, Deny};
-                let (slot, request) = d.driver_approval()?;
+                let (slot, request) = match action {
+                    ApprovalControl::ChildOnce | ApprovalControl::ChildDeny => {
+                        let cards = d.driver_child_approvals()?;
+                        let expected = if action == ApprovalControl::ChildOnce {
+                            2
+                        } else {
+                            1
+                        };
+                        if cards.len() != expected {
+                            return None;
+                        }
+                        let card = cards.last()?;
+                        (card.slot, card.request)
+                    }
+                    _ => d.driver_approval()?,
+                };
                 let key = d.active;
                 if action == ApprovalControl::Details {
                     return Some(format!("approval-details-{key}-{slot}"));
@@ -2996,10 +3030,10 @@ impl Control {
                         .iter()
                         .enumerate()
                         .filter(|(_, option)| match action {
-                            ApprovalControl::Once => {
+                            ApprovalControl::Once | ApprovalControl::ChildOnce => {
                                 option.kind == Some(AllowOnce) && option.label == "Run once"
                             }
-                            ApprovalControl::Deny => {
+                            ApprovalControl::Deny | ApprovalControl::ChildDeny => {
                                 option.kind == Some(Deny) && option.label == "Decline"
                             }
                             ApprovalControl::Clock => {

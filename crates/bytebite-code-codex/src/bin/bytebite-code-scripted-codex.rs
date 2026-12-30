@@ -593,6 +593,7 @@ struct ScriptedThread {
     turn: String,
     prompt_count: u32,
     holding_check_b: bool,
+    approval_check: Option<&'static str>,
     thread_sandbox: Value,
     effective_settings: Value,
     workspace: PathBuf,
@@ -1186,7 +1187,7 @@ async fn serve() {
                             let reply = agent_endpoint::call(&server, "extensions", serde_json::from_str(&arguments).unwrap());
                             journal(&dir,"proposal-call",json!({"thread":thread,"reply":reply}));
                         }
-                        if scenario == "delegate-wait" {
+                        if matches!(scenario.as_str(), "delegate-wait" | "delegate-approvals") {
                             // Every thread uses this same peer. Only the original parent
                             // may delegate, once across all processes of the test profile.
                             if p["input"][0]["text"] == "Delegate two checks"
@@ -1198,7 +1199,7 @@ async fn serve() {
                                 for name in ["A","B"] {
                                     let args = json!({"brief":format!("Hold archive child {name}"),"title":format!("Check {name}")});
                                     let reply = agent_endpoint::call(&server, "delegate", args);
-                                    if name == "B" {
+                                    if scenario == "delegate-wait" && name == "B" {
                                         let b = &reply["body"]["result"]["structuredContent"];
                                         let target = json!({"parent":thread,"session":b["session_id"],"task":b["task_id"]});
                                         std::fs::write(dir.join("check-b.json"), target.to_string()).unwrap();
@@ -1208,6 +1209,12 @@ async fn serve() {
                                 notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"completed","error":null,"items":[]}})).await;
                                 thread_state.active=false;
                                 journal(&dir,"terminal",json!("completed"));
+                            } else if scenario == "delegate-approvals" {
+                                thread_state.approval_check = match p["input"][0]["text"].as_str() {
+                                    Some("Hold archive child A") => Some("check-a"),
+                                    Some("Hold archive child B") => Some("check-b"),
+                                    _ => panic!("unexpected child approval prompt"),
+                                };
                             } else if p["input"][0]["text"] == "Hold archive child B" {
                                 thread_state.holding_check_b = true;
                             } else if dir.join("release-b").is_file() {
@@ -1623,6 +1630,9 @@ async fn serve() {
                     None if message.get("result").is_some()=>{
                         let (thread, id) = requests.owners[&id.to_string()].clone();
                         let thread_state = threads.get_mut(&thread).expect("known request thread");
+                        if scenario == "delegate-approvals" {
+                            journal(&dir,"child-answer",json!({"thread":thread,"wire":message["id"],"result":message["result"]}));
+                        }
                         if scenario == "mcp-approval-stop" && id == "late-mcp" {
                             assert!(thread_state.correlated.insert("late-mcp".into(),message["result"].clone()).is_none(),"duplicate late approval response");
                             journal(&dir,"answer",json!({"id":id,"result":message["result"]}));
@@ -1663,12 +1673,31 @@ async fn serve() {
                     }
                     // A held `delegate` Turn only waits: it asks for nothing.
                     if scenario == "delegate" { continue; }
-                    if scenario == "delegate-wait" {
+                    if matches!(scenario.as_str(), "delegate-wait" | "delegate-approvals") {
                         if thread_state.interrupted {
                             thread_state.holding_check_b = false;
                             notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"interrupted","error":null,"items":[]}})).await;
                             thread_state.active = false;
                             journal(&dir,"terminal",json!("interrupted"));
+                        } else if let Some(command) = thread_state.approval_check {
+                            // Keep both child Turns alive after resolution so their results cannot
+                            // open an unrelated parent delivery Turn during this journey.
+                            if !thread_state.approval_sent && dir.join("ask-children").is_file() {
+                                let mut work = item("work","commandExecution",&thread_state.workspace,"inProgress");
+                                work["command"] = json!(command);
+                                notify("item/started",json!({"threadId":thread,"turnId":turn,"item":work})).await;
+                                requests.send(thread, thread_state.namespace_requests, json!({"id":approval_id,
+                                    "method":"item/commandExecution/requestApproval","params":{
+                                        "threadId":thread,"turnId":turn,"itemId":"work","startedAtMs":0,
+                                        "command":command,"cwd":thread_state.workspace,"kind":"command"
+                                    }})).await;
+                                thread_state.approval_sent = true;
+                            }
+                            if thread_state.answered.is_some() && !thread_state.request_closed {
+                                FixtureRequests::resolve(thread, thread_state.namespace_requests,
+                                    json!({"threadId":thread,"requestId":approval_id})).await;
+                                thread_state.request_closed = true;
+                            }
                         } else if thread_state.holding_check_b && dir.join("release-b").is_file() {
                             thread_state.holding_check_b = false;
                             notify("item/completed",json!({"threadId":thread,"turnId":turn,"item":{"id":"check-b","type":"agentMessage","text":"Check B finished."}})).await;

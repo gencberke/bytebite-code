@@ -105,6 +105,14 @@ impl Form {
     }
 }
 
+#[cfg(feature = "driver")]
+pub(in crate::desktop) struct ChildApproval<'a> {
+    pub slot: &'a str,
+    pub owner: &'a str,
+    pub origin: &'a str,
+    pub request: &'a ApprovalRequest,
+}
+
 impl Desktop {
     fn request_control(&self, key: TabId) -> Option<&SessionControl> {
         let tab = self.tabs.get(&key)?;
@@ -259,6 +267,52 @@ impl Desktop {
         let form = self.responses.forms.get(&target.key)?;
         (target.request == *request && form.target == *target)
             .then_some((form.instance.as_str(), request))
+    }
+
+    // Match the rendered cards in dock order, including their actual action targets.
+    // An incomplete read or pending submission is never an empty dock.
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_child_approvals(&self) -> Option<Vec<ChildApproval<'_>>> {
+        let root = self.request_control(self.active)?;
+        if !root.pending_requests.is_empty() {
+            return None;
+        }
+        let dock = self.responses.dock(root);
+        let expected = root
+            .summary
+            .child_requests
+            .iter()
+            .flatten()
+            .map(|child| child.requests as usize)
+            .sum::<usize>();
+        if dock.waiting
+            || !dock.missing.is_empty()
+            || !dock.failed.is_empty()
+            || dock.targets.len() != expected
+        {
+            return None;
+        }
+        dock.targets
+            .iter()
+            .map(|target| {
+                let form = self.responses.forms.get(&target.key)?;
+                let request = &form.target.request;
+                if form.target != *target
+                    || form.submitted.is_some()
+                    || !request.is_command
+                    || request.question.is_some()
+                    || !actionable(request)
+                {
+                    return None;
+                }
+                Some(ChildApproval {
+                    slot: &form.instance,
+                    owner: form.target.driver_owner(),
+                    origin: form.target.title.as_deref()?,
+                    request,
+                })
+            })
+            .collect()
     }
 
     fn response_card(

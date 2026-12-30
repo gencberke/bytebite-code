@@ -54,6 +54,7 @@ const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
 const delegateWait = name === 'delegate-wait'
+const delegateApprovals = name === 'delegate-approvals'
 if (journey.taskDetails || ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)) {
   assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
 }
@@ -75,7 +76,7 @@ const streamReply = name === 'stream-reply' || name === 'delta-reply' || name ==
 
 function peerScenario() {
   if (journey.approval) return 'approval-command'
-  if (delegateWait) return 'delegate-wait'
+  if (delegateWait || delegateApprovals) return name
   if (journey.taskDetails) return 'multiplexed-background'
   if (name === 'mac-focus-login') return 'setup'
   if (remote) return 'ordinary'
@@ -290,6 +291,80 @@ const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
 const parseLines = (bytes) => bytes.toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
 const lines = async (file) => parseLines(await readFile(path(file)))
 const deadline = Date.now() + 245000
+// Join the rendered origin and the real endpoint receipt to the native thread by its unique brief.
+// The two peers may use the same numeric request ID in different processes.
+function checkChildApprovals(trace, events, journal) {
+  const outgoing = trace.filter((e) => e.direction === 'out').map((e) => e.message)
+  const incoming = trace.filter((e) => e.direction === 'in').map((e) => e.message)
+  const starts = outgoing.filter((m) => m.method === 'turn/start').map((m) => m.params)
+  assert.equal(starts.length, 3)
+  const parent = starts[0].threadId
+  assert.ok(!outgoing.some((m) => m.method === 'turn/interrupt'))
+  assert.deepEqual(
+    incoming.filter((m) => m.method === 'turn/completed').map((m) => [m.params.threadId, m.params.turn.status]),
+    [[parent, 'completed']]
+  )
+  const calls = journal.filter((e) => e.stage === 'delegate-call')
+  assert.equal(calls.length, 2)
+  const children = calls.map(({ value }, index) => {
+    assert.equal(value.thread, parent)
+    assert.equal(value.reply.status, 200)
+    const task = value.reply.body.result.structuredContent
+    assert.ok(task.session_id && task.turn_id && task.task_id && task.replayed === false)
+    const letter = index ? 'B' : 'A'
+    const thread = starts.find((p) => p.input[0].text === 'Hold archive child ' + letter).threadId
+    return { task, thread, origin: 'Check ' + letter, command: 'check-' + letter.toLowerCase() }
+  })
+  assert.notEqual(children[0].task.session_id, children[1].task.session_id)
+  assert.notEqual(children[0].task.task_id, children[1].task.task_id)
+  const frames = events.filter((e) => e.capture).map((e) => e.state)
+  assert.deepEqual(
+    frames.map((s) => s.child_approvals.length),
+    [2, 1, 0]
+  )
+  const [both, remaining] = frames
+  assert.ok(both.session_id && both.turn_id)
+  for (const frame of frames) {
+    assert.equal(frame.session_id, both.session_id)
+    assert.equal(frame.turn_id, both.turn_id)
+    assert.deepEqual(frame.delegate_ids.toSorted(), children.map(({ task }) => [task.session_id, task.task_id]).sort())
+  }
+  assert.deepEqual(remaining.child_approvals, [both.child_approvals[0]])
+  const requests = incoming.filter((m) => m.method === 'item/commandExecution/requestApproval')
+  assert.equal(requests.length, 2)
+  const routed = both.child_approvals.toReversed().map((card, index) => {
+    const child = children.find(({ task }) => task.session_id === card.session)
+    assert.ok(child && card.request && card.session !== both.session_id)
+    assert.equal(card.origin, child.origin)
+    assert.equal(card.turn, child.task.turn_id)
+    assert.equal(card.command, child.command)
+    const request = requests.find((m) => m.params.threadId === child.thread)
+    assert.ok(request && request.params.command === card.command && request.params.turnId)
+    return { thread: child.thread, wire: request.id, result: { decision: index ? 'decline' : 'accept' } }
+  })
+  assert.notEqual(routed[0].thread, routed[1].thread)
+  assert.deepEqual(
+    journal.filter((e) => e.stage === 'child-answer').map((e) => e.value),
+    routed
+  )
+  const exchange = []
+  for (const { direction, message: m } of trace) {
+    if (direction === 'in' && m.method === 'item/commandExecution/requestApproval') exchange.push('ask')
+    if (direction === 'out' && (Object.hasOwn(m, 'result') || Object.hasOwn(m, 'error')))
+      exchange.push(['answer', m.id, m.result])
+    if (direction === 'in' && m.method === 'serverRequest/resolved')
+      exchange.push(['resolved', m.params.threadId, m.params.requestId])
+  }
+  assert.deepEqual(exchange, [
+    'ask',
+    'ask',
+    ...routed.flatMap(({ thread, wire, result }) => [
+      ['answer', wire, result],
+      ['resolved', thread, wire]
+    ])
+  ])
+}
+
 async function observed(file, marker, count = 1) {
   while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     const log = await readFile(file, 'utf8').catch((err) => {
@@ -314,6 +389,9 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (delegateApprovals && (await observed(eventsFile, '"name":"ask-children"'))) {
+    await writeFile(join(control, 'ask-children'), '', { flag: 'wx' })
+  }
   if (delegateWait && (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 3))) {
     await writeFile(join(control, 'children-started'), '', { flag: 'wx' })
     if (await observed(eventsFile, '"name":"release-b"')) {
@@ -624,14 +702,16 @@ try {
     if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)
     throw err
   })
-  if (delegateWait || journey.taskDetails) {
+  if (delegateWait || delegateApprovals || journey.taskDetails) {
     // Releasing the attachment on Quit can legitimately clean remaining terminals.
     const end = events.at(-1).state.wire_bytes_before_quit
     assert.ok(Number.isSafeInteger(end) && end > 0 && end <= wire.length, 'missing task check boundary')
     const stop = delegateWait ? events.find((e) => e.name === 'before-stop').state.wire_bytes_before_stop : end
     assert.ok(Number.isSafeInteger(stop) && stop > 0 && stop <= end)
     const during = parseLines(wire.subarray(0, stop))
-    if (delegateWait) {
+    if (delegateApprovals) {
+      checkChildApprovals(during, events, await lines('control/peer.jsonl'))
+    } else if (delegateWait) {
       // Only the newly reviewed A + B2 confirmation can interrupt these two Turns.
       const stopping = parseLines(wire.subarray(stop, end))
       const interrupted = stopping

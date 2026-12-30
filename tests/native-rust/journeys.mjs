@@ -1296,6 +1296,36 @@ const childReport = { ...childList, panel_kind: 'detail', child_report: true }
 
 export const journeys = {
   'inspector-tasks': taskDetails(),
+  'delegate-approvals': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      // Ask delegates read-only work, which must reject escalation. Use
+      // Auto inside this fresh scripted profile so children can ask.
+      { op: 'click_permissions' },
+      wait({ menu: 'permissions' }),
+      press('down'),
+      press('down'),
+      press('space'),
+      wait({ menu: null, permission: 'auto', editor: true, sessions: 0 }),
+      { op: 'text', text: delegatePrompt },
+      press('enter'),
+      wait({ ...heldChildren, open_child_approvals: 0, fault: false }),
+      { op: 'mark', name: 'ask-children' },
+      wait({ ...heldChildren, open_child_approvals: 2, fault: false }),
+      capture,
+      // The second card extends below the visible dock. Reach it first.
+      { op: 'scroll', x: 562, y: 367, delta: -550 },
+      { op: 'click_approval', control: 'child_once' },
+      wait({ ...heldChildren, open_child_approvals: 1, fault: false }),
+      capture,
+      { op: 'click_approval', control: 'child_deny' },
+      wait({ ...heldChildren, open_child_approvals: 0, fault: false }),
+      capture,
+      { op: 'mark', name: 'tasks-observed' }
+    ]
+  },
   'delegate-wait': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
@@ -4213,6 +4243,23 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (name === 'delegate-approvals') {
+    assert.equal(params('thread/start').length, 3)
+    assert.equal(starts.length, 3)
+    assert.ok(ids.every(Boolean) && new Set(ids).size === 3)
+    assert.equal(starts[0].input[0].text, delegatePrompt)
+    assert.deepEqual(
+      starts
+        .slice(1)
+        .map((p) => p.input[0].text)
+        .sort(),
+      ['Hold archive child A', 'Hold archive child B']
+    )
+    for (const method of ['thread/resume', 'thread/fork', 'thread/inject_items', 'turn/steer']) {
+      assert.equal(params(method).length, 0, method)
+    }
+    return starts.length
+  }
   if (name === 'delegate-wait') {
     assert.equal(params('thread/start').length, 3)
     assert.equal(starts.length, 5)
