@@ -331,7 +331,9 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn active_conversation(&self, key: TabId) -> bool {
-        (self.active == key && !self.side_replaces(key)) || self.side_of(self.active) == Some(key)
+        self.peer.is_none()
+            && ((self.active == key && !self.side_replaces(key))
+                || self.side_of(self.active) == Some(key))
     }
 
     pub(in crate::desktop) fn visible_conversation(&self, key: TabId) -> bool {

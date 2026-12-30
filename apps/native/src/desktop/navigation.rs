@@ -28,6 +28,8 @@ pub(super) struct Navigation {
     // Only defer an actual change. Re-selecting on every subscription
     // would mark a deliberately unread session as read.
     deferred_selection: bool,
+    // Keep the local editor parked without telling the engine it is being read.
+    local_suspended: bool,
     places: Vec<Option<String>>,
     index: usize,
     pending: Option<(String, Pending)>,
@@ -613,6 +615,28 @@ impl Desktop {
         }
     }
 
+    pub(super) fn sync_local_selection(&mut self, cx: &mut Cx) {
+        let away = self.peer.is_some();
+        if self.navigation.local_suspended == away || (!away && self.covered()) {
+            return;
+        }
+        self.navigation.revision += 1;
+        self.navigation.local_suspended = away;
+        // A peer round trip invalidates a pending Back or Close even if its
+        // origin is once again visible when the old receipt arrives. Replace
+        // its token and reconcile in FIFO order, including under backpressure.
+        if self.navigation.pending.is_some()
+            || self.navigation.deferred_selection
+            || self
+                .tabs
+                .get(&self.active)
+                .and_then(Tab::ordinary_session)
+                .is_some()
+        {
+            self.reselect_active(cx);
+        }
+    }
+
     pub(super) fn flush_selection(&mut self, cx: &mut Cx) {
         if self.online
             && !self.closing()
@@ -624,6 +648,10 @@ impl Desktop {
     }
 
     fn reselect_active(&mut self, cx: &mut Cx) {
+        if self.navigation.local_suspended {
+            self.request_selection(None, None, cx);
+            return;
+        }
         let Some(tab) = self.tabs.get(&self.active) else {
             return;
         };
@@ -631,6 +659,9 @@ impl Desktop {
     }
 
     fn record_active_place(&mut self) {
+        if self.navigation.local_suspended {
+            return;
+        }
         let Some(tab) = self
             .tabs
             .get(&self.active)
@@ -656,10 +687,17 @@ impl Desktop {
         destination: Option<usize>,
         cx: &mut Cx,
     ) {
+        if !self.covered() {
+            self.navigation.local_suspended = false;
+        }
         let token = id();
         let command = Command::SelectSession {
             command_id: token.clone(),
-            session_id,
+            session_id: if self.navigation.local_suspended {
+                None
+            } else {
+                session_id
+            },
         };
         // A tab switch already happened locally. Coalesce unsent selections
         // and retry only the current one when the ordinary lane has room.

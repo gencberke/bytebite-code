@@ -1060,6 +1060,7 @@ impl Desktop {
         {
             self.setup_pending = false;
         }
+        self.sync_local_selection(cx);
         let onboarding = self.onboarding();
         let covered = self.covered();
         if !covered {

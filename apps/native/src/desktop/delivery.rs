@@ -118,7 +118,7 @@ impl Desktop {
         let mut saved = true;
         for key in self.layout.keys() {
             // Try every modified tab even if another write failed.
-            if self.tabs[&key].saving.pending() {
+            if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) {
                 saved &= self.persist(key);
             }
         }
@@ -589,11 +589,13 @@ impl Desktop {
                 return Err("Save the draft before retrying delivery.".into());
             }
             let other = if first && receipt.accepted {
-                self.layout
-                    .keys()
-                    .iter()
-                    .copied()
-                    .find(|k| *k != key && self.tabs[k].session == receipt.session_id)
+                self.layout.keys().iter().copied().find(|k| {
+                    *k != key
+                        && self
+                            .tabs
+                            .get(k)
+                            .is_some_and(|tab| tab.session == receipt.session_id)
+                })
             } else {
                 None
             };
