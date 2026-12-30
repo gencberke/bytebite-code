@@ -181,3 +181,91 @@ fn submitted_text_marks_unvisited_steps_by_question_id(cx: &mut gpui::TestAppCon
         assert!(form.answered(2, cx));
     });
 }
+
+#[cfg(feature = "driver")]
+#[gpui::test]
+fn large_local_group_preserves_early_text_until_the_last_required_answer(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(gpui_component::init);
+    cx.add_empty_window().update(|window, cx| {
+        let mut session = control("one", None);
+        let questions = (0..129)
+            .map(|i| {
+                json!({
+                    "id":format!("q{i}"), "prompt":"Which branch?", "options":[],
+                    "multiSelect":false, "allowFreeText":true, "optional":i != 0 && i != 128
+                })
+            })
+            .collect::<Vec<_>>();
+        session.pending_requests[0].question =
+            Some(serde_json::from_value(json!({"questions":questions})).unwrap());
+        let mut responses = Responses::default();
+        let target = responses.dock(&session).targets.remove(0);
+        responses.prepare(target.clone(), &session, window, cx);
+        let form = responses.forms.get_mut(&target.key).unwrap();
+        let text = "é".repeat(32_768) + "!";
+        form.editors[0].as_ref().unwrap().update(cx, |editor, cx| {
+            editor.set_value(text.clone(), window, cx);
+        });
+        assert!(
+            target
+                .command("cmd".into(), None, form.answers(cx))
+                .is_none()
+        );
+        form.ensure_editor(128, window, cx);
+        form.editors[128]
+            .as_ref()
+            .unwrap()
+            .update(cx, |editor, cx| {
+                editor.set_value("last", window, cx);
+            });
+        let Some(Command::AnswerQuestion { answers, .. }) =
+            target.command("cmd".into(), None, form.answers(cx))
+        else {
+            panic!("complete local group rejected");
+        };
+        assert_eq!(answers.len(), 129);
+        assert_eq!(answers[0].text, text);
+        for (i, answer) in answers.iter().enumerate() {
+            assert_eq!(answer.question_id, format!("q{i}"));
+            if (1..128).contains(&i) {
+                assert!(answer.text.is_empty() && answer.option_ids.is_empty());
+            }
+        }
+        assert_eq!(answers[128].text, "last");
+    });
+}
+
+#[::core::prelude::v1::test]
+fn local_multi_select_keeps_the_selection_order_and_rejects_stale_or_duplicate_ids() {
+    use bytebite_code_contracts::QuestionAnswer;
+    let ids = (0..257).map(|n| format!("id-{n}")).collect::<Vec<_>>();
+    let options = ids
+        .iter()
+        .map(|id| json!({"id":id,"label":id}))
+        .collect::<Vec<_>>();
+    let mut session = control("one", None);
+    session.pending_requests[0].question = Some(
+        serde_json::from_value(json!({"questions":[{
+            "id":"q", "prompt":"Which?", "options":options,
+            "multiSelect":true, "allowFreeText":false, "optional":false
+        }]}))
+        .unwrap(),
+    );
+    let target = Responses::default().dock(&session).targets.remove(0);
+    let mut answer = QuestionAnswer {
+        question_id: "q".into(),
+        option_ids: ids.into_iter().rev().collect(),
+        text: String::new(),
+    };
+    let command = |a| target.command("cmd".into(), None, Some(vec![a]));
+    assert!(matches!(
+        command(answer.clone()),
+        Some(Command::AnswerQuestion { answers, .. }) if answers == [answer.clone()]
+    ));
+    answer.option_ids[0] = "id-0".into();
+    assert!(command(answer.clone()).is_none());
+    answer.option_ids[0] = "removed".into();
+    assert!(command(answer).is_none());
+}

@@ -262,6 +262,12 @@ impl Desktop {
         let i = form.question.as_ref()?.step;
         let editor = form.editors.get(i)?.as_ref();
         Some(acceptance::QuestionState {
+            focused_card: form
+                .question
+                .as_ref()?
+                .focus
+                .is_focused(w)
+                .then(|| form.instance.clone()),
             step: i + 1,
             count: form.editors.len(),
             locked: !actionable(&target.request),

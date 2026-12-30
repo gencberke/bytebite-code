@@ -1890,6 +1890,19 @@ async fn serve() {
                                 params["questions"][1]["question"] = json!(prompt);
                             }
                             match scenario.as_str() {
+                                "question-many" => {
+                                    let mut questions = vec![params["questions"][0].clone()];
+                                    for n in 2..=128 {
+                                        questions.push(json!({
+                                            "id":format!("q{n}"), "header":format!("Q{n}"),
+                                            "question":format!("Confirm step {n}?"),
+                                            "options":[{"label":format!("Step {n}"),"description":"Confirm."}],
+                                            "isOther":false, "isSecret":false
+                                        }));
+                                    }
+                                    questions.push(params["questions"][1].clone());
+                                    params["questions"] = Value::Array(questions);
+                                },
                                 "question-secret"=>{params["questions"][0]["isSecret"]=json!(true);params["questions"][0]["question"]=json!("SECRET_PROVIDER_PAYLOAD");},
                                 "question-unverifiable-secret"=>{params["questions"][0]["isSecret"]=Value::Null;},
                                 "question-nonblocking"=>{params["isBlocking"]=json!(false);params["autoResolutionMs"]=json!(10);},

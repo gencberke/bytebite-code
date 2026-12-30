@@ -2520,6 +2520,32 @@ export const journeys = {
   },
   screens,
   welcome,
+  'question-many': {
+    steps: [
+      ...completedSession().slice(0, 5),
+      promptState(1, 129),
+      hitQuestion('field'),
+      { op: 'input', target: 'answer', text: 'Violet', submit: true },
+      promptState(2, 129),
+      hitQuestion({ step: 0 }),
+      promptState(1, 129, 0, 6),
+      hitQuestion('field'),
+      { op: 'input', target: 'answer', text: '', submit: true },
+      ...[2, 34, 66, 98].map((first) => ({ op: 'answer_question_batch', first })),
+      promptState(129, 129),
+      hitQuestion('advance'),
+      promptState(129, 129),
+      wait({ fault: false, draft_bytes: 0 }),
+      capture,
+      hitQuestion({ choice: 1 }),
+      promptState(129, 129, 2),
+      hitQuestion('advance'),
+      promptState(1, 129, 0, 6, false, true),
+      { op: 'mark', name: 'reviewed-answer' },
+      wait({ status: 'completed', sessions: 1, turns: 1, question: null, draft_bytes: 0, fault: false }),
+      capture
+    ]
+  },
   'question-pair': { steps: answerPair() },
   'question-receipt': { steps: reviewReceipt() },
   'main-retry': retryMessage(true, unsent),
@@ -3841,6 +3867,7 @@ const singleTurnCaptures = new Map([
   ['archive-undo', 6],
   ['large-output', 6],
   ['question-receipt', 3],
+  ['question-many', 2],
   ['archive-session', 6],
   ['stream-reply', 5],
   ['delta-reply', 5],
@@ -4677,7 +4704,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(pages.hosts + pages.children + pages.failed + pages.reading, 0)
       }
     }
-    if (name === 'question-pair' || name === 'question-receipt') {
+    if (name === 'question-pair' || name === 'question-receipt' || name === 'question-many') {
       assert.equal(params('turn/steer').length, 0, 'an answer steered the turn')
       const exchange = []
       let turn
@@ -4688,6 +4715,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         } else if (direction === 'in' && method === 'item/tool/requestUserInput') {
           turn ??= p.turnId
           assert.ok(turn && p.turnId === turn && p.threadId === ids[0], 'question left the original turn')
+          if (name === 'question-many') {
+            assert.deepEqual(
+              p.questions.map((q) => q.id),
+              ['color', ...Array.from({ length: 127 }, (_, i) => 'q' + (i + 2)), 'shape']
+            )
+          }
           if (name === 'question-receipt' && id === 7) {
             assert.equal(p.questions[1].question, receiptPages.join(''))
           }
@@ -4705,16 +4738,27 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           exchange.push(['terminal', p.turn.status])
         }
       }
-      // The peer deliberately reuses the same digits with two different JSON types.
-      assert.deepEqual(exchange, [
-        ['question', 7],
-        ['answer', 7, { answers: { color: { answers: ['Violet'] }, shape: { answers: ['Square'] } } }],
-        ['resolved', 7],
-        ['question', '7'],
-        ['answer', '7', { answers: { color: { answers: ['Blue'] } } }],
-        ['resolved', '7'],
-        ['terminal', 'completed']
-      ])
+      if (name === 'question-many') {
+        const answers = { color: { answers: ['Violet'] }, shape: { answers: ['Square'] } }
+        for (let n = 2; n <= 128; n++) answers['q' + n] = { answers: ['Step ' + n] }
+        assert.deepEqual(exchange, [
+          ['question', 7],
+          ['answer', 7, { answers }],
+          ['resolved', 7],
+          ['terminal', 'completed']
+        ])
+      } else {
+        // The peer deliberately reuses the same digits with two different JSON types.
+        assert.deepEqual(exchange, [
+          ['question', 7],
+          ['answer', 7, { answers: { color: { answers: ['Violet'] }, shape: { answers: ['Square'] } } }],
+          ['resolved', 7],
+          ['question', '7'],
+          ['answer', '7', { answers: { color: { answers: ['Blue'] } } }],
+          ['resolved', '7'],
+          ['terminal', 'completed']
+        ])
+      }
     }
     if (name === 'attachments' || name === 'recall-message' || name === 'restore-stopped') {
       const [, note, chart, image, paste] = starts[0].input

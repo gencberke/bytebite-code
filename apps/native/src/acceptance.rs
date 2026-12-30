@@ -207,6 +207,9 @@ enum Step {
     ClickEditQueued,
     ClickQueueEditor,
     ClickRemoveQueued,
+    AnswerQuestionBatch {
+        first: usize,
+    },
     ClickQuestion {
         control: QuestionControl,
     },
@@ -526,6 +529,7 @@ impl Plan {
         let mut read_permits = None;
         let mut intake_permit = None;
         let mut pairing_feed = None;
+        let mut batch_card = None;
         let background =
             env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref());
         let start = Instant::now();
@@ -1471,6 +1475,39 @@ impl Plan {
                     }
                     Ok(())
                 })??,
+                Step::AnswerQuestionBatch { first } => {
+                    // Codex requires every answer. Cross at most 32 ordinary card
+                    // steps per batch. Leave both endpoints to explicit clicks.
+                    ensure!(matches!(*first, 2 | 34 | 66 | 98), "invalid question batch");
+                    for expected in *first..(*first + 32).min(129) {
+                        frame(cx, deadline, false).await?;
+                        cx.update(|w, cx| -> Result<()> {
+                            let q = desktop
+                                .read_with(cx, |d, cx| d.driver_question(w, cx))?
+                                .context("missing active question")?;
+                            let card = q.focused_card.context("question lost focus")?;
+                            ensure!(
+                                q.step == expected
+                                    && q.count == 129
+                                    && !q.locked
+                                    && q.choices.is_empty()
+                                    && q.bytes == 0
+                                    && batch_card.get_or_insert_with(|| card.clone()).as_str() == card,
+                                "question changed at step {expected}"
+                            );
+                            // Pick, then advance before the single-choice timer.
+                            for key in ["1", "enter"] {
+                                let keystroke = Keystroke::parse(key)?;
+                                w.dispatch_keystroke(keystroke.clone(), cx);
+                                w.dispatch_event(
+                                    PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }),
+                                    cx,
+                                );
+                            }
+                            Ok(())
+                        })??;
+                    }
+                }
                 Step::InsertLongMessage => {
                     use gpui::EntityInputHandler as _;
                     let text = long_message();
@@ -2583,6 +2620,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
 
 #[derive(Serialize)]
 pub(super) struct QuestionState {
+    #[serde(skip)]
+    pub focused_card: Option<String>,
     pub step: usize,
     pub count: usize,
     pub locked: bool,

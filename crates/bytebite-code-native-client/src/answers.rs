@@ -9,18 +9,32 @@ pub fn actionable(r: &ApprovalRequest) -> bool {
         && r.question.as_ref().is_none_or(|q| q.answers.is_none())
 }
 
+/// Remote Agent applies additional per-answer limits before dispatch.
 pub fn valid_answer(q: &Question, answer: &QuestionAnswer) -> bool {
+    answer.text.len() <= 65_536 && answer.option_ids.len() <= 256 && valid_local_answer(q, answer)
+}
+
+pub fn valid_local_answer(q: &Question, answer: &QuestionAnswer) -> bool {
     let text = !answer.text.trim().is_empty();
     let count = answer.option_ids.len() + usize::from(text);
     q.id == answer.question_id
         && (q.optional || count > 0)
         && (q.multi_select || count <= 1)
         && (!text || q.allow_free_text)
-        && answer.text.len() <= 65536
-        && answer.option_ids.len() <= 256
-        && answer.option_ids.iter().enumerate().all(|(index, id)| {
-            !answer.option_ids[..index].contains(id) && q.options.iter().any(|o| &o.id == id)
-        })
+        && match answer.option_ids.as_slice() {
+            [] => true,
+            [id] => q.options.iter().any(|o| &o.id == id),
+            ids => {
+                let mut remaining = ids.iter().collect::<std::collections::HashSet<_>>();
+                if remaining.len() != ids.len() {
+                    return false;
+                }
+                for option in &q.options {
+                    remaining.remove(&option.id);
+                }
+                remaining.is_empty()
+            }
+        }
 }
 
 #[cfg(test)]

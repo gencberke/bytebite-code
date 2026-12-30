@@ -54,7 +54,7 @@ impl Target {
                         .questions
                         .iter()
                         .zip(&answers)
-                        .all(|(q, a)| valid_answer(q, a)) =>
+                        .all(|(q, a)| valid_local_answer(q, a)) =>
             {
                 Some(Command::AnswerQuestion {
                     command_id,

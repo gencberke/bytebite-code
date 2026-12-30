@@ -108,15 +108,15 @@ impl Desktop {
         {
             heading = heading.child(caption(title.clone(), p));
         }
+        // Bound the chip controls, never the answers. Overlap the steps on
+        // both sides so review can always move backwards as well as forwards.
+        const CHIPS: usize = 128;
+        let start = i
+            .saturating_sub(CHIPS / 2)
+            .min(questions.len().saturating_sub(CHIPS));
+        let chips = &questions[start..(start + CHIPS).min(questions.len())];
         let steps = window.use_keyed_state(format!("step-focus-{id}"), cx, |_, cx| {
-            Navigation::new(
-                if questions.len() > 1 {
-                    questions.len()
-                } else {
-                    0
-                },
-                cx,
-            )
+            Navigation::new(if questions.len() > 1 { chips.len() } else { 0 }, cx)
         });
         let steps = steps.read(cx);
         let header_scroll = steps.scroll.clone();
@@ -133,7 +133,8 @@ impl Desktop {
             .child(heading);
         if questions.len() > 1 {
             steps.reveal_focus(window, 1); // The heading precedes the step buttons.
-            for (j, other) in questions.iter().enumerate() {
+            for (offset, other) in chips.iter().enumerate() {
+                let j = start + offset;
                 let label = other
                     .header
                     .clone()
@@ -151,7 +152,7 @@ impl Desktop {
                     },
                 )
                 .aria_selected(i == j)
-                .track_focus(&steps.handles[j].clone().tab_stop(active))
+                .track_focus(&steps.handles[offset].clone().tab_stop(active))
                 .h(px(23.))
                 .px(px(8.))
                 .max_w_full()
@@ -172,13 +173,10 @@ impl Desktop {
                 .child(caption(format!("{}/{}", i + 1, questions.len()), p));
         }
         let mut card = card.child(header.vertical_scrollbar(&header_scroll));
+        let selected_ids: HashSet<_> = form.selections[i].iter().collect();
         let navigation = window.use_keyed_state(format!("choice-focus-{id}"), cx, |_, cx| {
             let navigation = Navigation::new(q.options.len(), cx);
-            if let Some(n) = q
-                .options
-                .iter()
-                .position(|o| form.selections[i].contains(&o.id))
-            {
+            if let Some(n) = q.options.iter().position(|o| selected_ids.contains(&o.id)) {
                 navigation.scroll.scroll_to_item(n);
             }
             navigation
@@ -201,7 +199,7 @@ impl Desktop {
             .gap(px(4.))
             .px(px(8.));
         for (n, option) in q.options.iter().enumerate() {
-            let selected = form.selections[i].contains(&option.id);
+            let selected = selected_ids.contains(&option.id);
             let pressed = prompt.clone();
             let badge = row()
                 .justify_center()

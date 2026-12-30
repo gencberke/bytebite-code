@@ -5,7 +5,7 @@ mod questions;
 
 use super::*;
 use bytebite_code_contracts::{ApprovalRequest, RequestStatus, SessionControl};
-use bytebite_code_native::answers::{actionable, valid_answer};
+use bytebite_code_native::answers::{actionable, valid_local_answer};
 pub(super) use controls::Responses;
 use controls::Target;
 use gpui_component::input::{Input, InputState};
@@ -48,20 +48,19 @@ impl Form {
         if let Some(question) = &form.target.request.question {
             form.question = Some(questions::State::new(cx));
             let count = question.questions.len();
-            if count <= 128 {
-                form.selections.resize_with(count, Vec::new);
-                form.editors.resize_with(count, || None);
-                if let Some(answers) = &question.answers {
-                    form.recorded_text.resize(count, false);
-                    for (i, q) in question.questions.iter().enumerate() {
-                        if let Some(a) = answers.iter().find(|a| a.question_id == q.id) {
-                            form.selections[i].clone_from(&a.option_ids);
-                            form.recorded_text[i] = q.allow_free_text && !a.text.trim().is_empty();
-                        }
+            form.selections.resize_with(count, Vec::new);
+            form.editors.resize_with(count, || None);
+            if let Some(answers) = &question.answers {
+                let recorded: HashMap<_, _> = answers.iter().map(|a| (&a.question_id, a)).collect();
+                form.recorded_text.resize(count, false);
+                for (i, q) in question.questions.iter().enumerate() {
+                    if let Some(a) = recorded.get(&q.id) {
+                        form.selections[i].clone_from(&a.option_ids);
+                        form.recorded_text[i] = q.allow_free_text && !a.text.trim().is_empty();
                     }
                 }
-                form.ensure_editor(0, window, cx);
             }
+            form.ensure_editor(0, window, cx);
         }
         form
     }

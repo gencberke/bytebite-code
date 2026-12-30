@@ -63,7 +63,7 @@ if (
     name === 'remote-pairing-focus' ||
     journey.html ||
     activeList ||
-    ['question-pair', 'question-receipt', 'mac-quit', 'mac-focus-login'].includes(name))
+    ['question-pair', 'question-receipt', 'question-many', 'mac-quit', 'mac-focus-login'].includes(name))
 ) {
   throw new Error('This journey requires a visible window')
 }
@@ -81,6 +81,7 @@ function peerScenario() {
   if (journey.retry) return 'usage-limit-superseded'
   if (reply) return 'measure-reply'
   if (journey.stream) return 'measure-stream'
+  if (name === 'question-many') return name
   if (questionPair) return 'question-pair'
   if (largeOutput) return 'large-output'
   if (streamReply) return 'stream-reply'
@@ -439,14 +440,15 @@ try {
       await writeFile(join(control, marker), '', { flag: 'wx' })
     }
   }
-  if (questionPair) {
+  if (questionPair || name === 'question-many') {
     const journal = join(control, 'peer.jsonl')
     // A received answer, not a UI click or the peer's outgoing question, opens each gate.
-    for (const [index, flag] of ['resolution', 'second-resolution'].entries()) {
+    const gates = questionPair ? ['resolution', 'second-resolution'] : ['resolution']
+    for (const [index, flag] of gates.entries()) {
       if (!(await observed(journal, '"stage":"answer"', index + 1))) break
       if (index === 0 && !(await observed(eventsFile, '"name":"reviewed-answer"'))) break
       await writeFile(join(control, flag), '', { flag: 'wx' })
-      if (index === 1) await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+      if (index === gates.length - 1) await writeFile(join(control, 'continue'), '', { flag: 'wx' })
     }
   }
   // Release only the read fault. No new engine event should be necessary.
