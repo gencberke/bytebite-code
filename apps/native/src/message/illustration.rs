@@ -61,8 +61,14 @@ impl Drawing {
     }
 }
 
+pub(super) enum Preview<T> {
+    Pending,
+    Ready(T),
+    Unavailable,
+}
+
 struct State {
-    drawing: Option<Drawing>,
+    preview: Preview<Drawing>,
     code: bool,
     copied: bool,
     _render: Task<()>,
@@ -82,23 +88,22 @@ impl State {
             cx.background_executor()
                 .timer(Duration::from_millis(80))
                 .await;
-            if let Some(picture) = worker::draw(kind, source, dark)
+            let picture = worker::draw(kind, source, dark)
                 .await
-                .and_then(Drawing::new)
-            {
-                _ = this.update_in(cx, |state, _, cx| {
-                    state.drawing = Some(picture);
-                    cx.notify();
-                });
-            }
+                .and_then(Drawing::new);
+            _ = this.update_in(cx, |state, _, cx| {
+                state.preview = picture.map_or(Preview::Unavailable, Preview::Ready);
+                cx.notify();
+            });
         });
         let cleanup = cx.on_release(|state, cx| {
-            if let Some(picture) = state.drawing.take() {
+            if let Preview::Ready(picture) = std::mem::replace(&mut state.preview, Preview::Pending)
+            {
                 cx.drop_image(picture.pixels, None);
             }
         });
         Self {
-            drawing: None,
+            preview: Preview::Pending,
             code: false,
             copied: false,
             _render: render,
@@ -114,11 +119,11 @@ pub(super) fn render(
     p: Palette,
     window: &mut Window,
     cx: &mut App,
-) -> Option<AnyElement> {
+) -> Preview<AnyElement> {
     let kind = match language {
         super::fences::Kind::Diagram => Kind::Diagram,
         super::fences::Kind::Formula => Kind::Formula,
-        _ => return None,
+        _ => return Preview::Unavailable,
     };
     let mut hash = DefaultHasher::new();
     (kind, source, p.dark).hash(&mut hash);
@@ -127,7 +132,11 @@ pub(super) fn render(
         State::load(kind, source.into(), p.dark, w, cx)
     });
     let state = view.read(cx);
-    let image = state.drawing.as_ref()?;
+    let image = match &state.preview {
+        Preview::Pending => return Preview::Pending,
+        Preview::Unavailable => return Preview::Unavailable,
+        Preview::Ready(image) => image,
+    };
     let toggle = view.clone();
     let copy = view.clone();
     let source = SharedString::from(source.to_owned());
@@ -270,5 +279,5 @@ pub(super) fn render(
                 ),
             );
     }
-    Some(card.into_any_element())
+    Preview::Ready(card.into_any_element())
 }

@@ -1,8 +1,12 @@
 //! Keep visual replies in the original Markdown tree so nested blocks retain
 //! their list numbering, quote styling and surrounding source positions.
-use super::{Mode, illustration, markdown, markdown_extensions, visual};
+use super::{
+    Mode,
+    illustration::{self, Preview},
+    markdown, markdown_extensions, visual,
+};
 use crate::theme::Palette;
-use gpui::SharedString;
+use gpui::{Role, SharedString, div, prelude::*, px};
 use gpui_base::text::{MarkdownExtensions, MarkdownNode, markdown_ast::Node};
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use std::{ops::Range, sync::OnceLock};
@@ -70,33 +74,57 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
             let &(start, kind) = node.data::<(usize, Kind)>().expect("reply visual");
             let key = format!("{id}-visual-{start}");
             let source = node.as_text();
-            match kind {
-                Kind::Visual => visual::render(&key, source, palette, window, cx),
-                Kind::Diagram | Kind::Formula => {
-                    illustration::render(&key, kind, source, palette, window, cx)
+            let unavailable = match kind {
+                Kind::Visual => {
+                    if let Some(element) = visual::render(&key, source, palette, window, cx) {
+                        return element;
+                    }
+                    false
                 }
+                Kind::Diagram | Kind::Formula => {
+                    match illustration::render(&key, kind, source, palette, window, cx) {
+                        Preview::Ready(element) => return element,
+                        Preview::Pending => false,
+                        Preview::Unavailable => true,
+                    }
+                }
+            };
+            // Keep the status outside the literal so Copy always returns the source.
+            let language = node
+                .as_markdown()
+                .trim_start()
+                .lines()
+                .next()
+                .unwrap_or_default();
+            let language = language.trim_start_matches(['~', '`', ' ']).trim();
+            let literal = literal_code(language, source);
+            let code = markdown(
+                &key,
+                &literal,
+                Mode::Plain,
+                palette,
+                Default::default(),
+                window,
+                cx,
+            );
+            if !unavailable {
+                return code;
             }
-            .unwrap_or_else(|| {
-                // Keep Copy available while the worker runs or if parsing fails.
-                // Re-fence the de-indented body so it can never become prose.
-                let language = node
-                    .as_markdown()
-                    .trim_start()
-                    .lines()
-                    .next()
-                    .unwrap_or_default();
-                let language = language.trim_start_matches(['~', '`', ' ']).trim();
-                let literal = literal_code(language, source);
-                markdown(
-                    &key,
-                    &literal,
-                    Mode::Plain,
-                    palette,
-                    Default::default(),
-                    window,
-                    cx,
+            let notice = "Preview unavailable";
+            div()
+                .w_full()
+                .min_w_0()
+                .child(
+                    div()
+                        .id(format!("{key}-unavailable"))
+                        .role(Role::Status)
+                        .aria_label(notice)
+                        .text_size(px((palette.ui_size - 2.).max(10.)))
+                        .text_color(palette.muted)
+                        .child(notice),
                 )
-            })
+                .child(code)
+                .into_any_element()
         })
 }
 
