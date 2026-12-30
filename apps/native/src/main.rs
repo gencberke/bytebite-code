@@ -278,6 +278,8 @@ fn main() -> anyhow::Result<()> {
     });
     runtime.block_on(host.shutdown());
     drop(_guard);
+    #[cfg(target_os = "windows")]
+    preview::PageHost::finish_cleanup();
     runtime.shutdown_timeout(Duration::from_secs(1));
     Ok(())
 }

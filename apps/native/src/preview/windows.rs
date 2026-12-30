@@ -40,6 +40,15 @@ struct Child {
 }
 
 impl PageHost {
+    /// Called only after the Windows message loop has returned.
+    pub(crate) fn finish_cleanup() {
+        // Allow for file removal and scheduling beyond the 3s browser
+        // wait and 890ms of retry delays. All cards share one deadline.
+        if !profile::wait_for_cleanup(std::time::Duration::from_secs(5)) {
+            eprintln!("Could not finish a closing card profile before exit.");
+        }
+    }
+
     pub(crate) fn open(
         cx: &mut AsyncWindowContext,
         failure: Option<async_channel::Sender<()>>,

@@ -1262,6 +1262,10 @@ export const journeys = {
       capture,
       { op: 'action', action: 'settings' },
       wait({ settings: true, pages: empty }),
+      capture,
+      // End the run with a live child. Exit must drain this profile too.
+      press('escape'),
+      visibleCard,
       capture
     ]
   },

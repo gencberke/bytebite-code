@@ -1,6 +1,13 @@
 //! Exercise a real child view without starting the engine or opening a profile.
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 mod preview;
+// The Windows host is standalone. The probe has no workspace or engine
+// from which to read a page.
+#[cfg(windows)]
+mod preview {
+    mod windows;
+    pub(super) use windows::PageHost;
+}
 #[cfg(any(windows, target_os = "macos"))]
 #[path = "preview/probe.rs"]
 mod probe;
@@ -14,7 +21,14 @@ fn main() -> anyhow::Result<()> {
     let runtime = tokio::runtime::Builder::new_current_thread().build()?;
     #[cfg(windows)]
     let _guard = runtime.enter();
-    probe::run()
+    let result = probe::run();
+    #[cfg(windows)]
+    {
+        drop(_guard);
+        PageHost::finish_cleanup();
+        runtime.shutdown_timeout(std::time::Duration::from_secs(1));
+    }
+    result
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
