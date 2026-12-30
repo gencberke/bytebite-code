@@ -11,10 +11,10 @@ Status: active
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
-**Goal.** Preserve 100% of the screens and interactions in ByteBite Code
+**Goal.** Preserve 100% of the local desktop screens and interactions in ByteBite Code
 `0.4.1-beta.1`. Run the native Rust UI and engine in one desktop process.
 Provider processes remain independent. Ordinary use must never start a web
-context. Preserve browser and phone access. A new layout for an existing
+context. A new layout for an existing
 workflow should leave its commands, persistence and recovery unchanged.
 Use clearly fewer resources than the beta, against the
 [owner's targets](#6-meet-the-resource-targets).
@@ -24,15 +24,17 @@ and complete one workflow at a time. A closed workflow reopens only for a
 defect or an optimization. This is a restructuring of working code. Rewrite
 a part only when a recorded finding shows that moving it is not enough.
 
-**Phone and browser.** Remote runs in the visitor's own browser and adds no
-web process to the desktop. It shares most React source with the beta
-desktop. Keep that source for Remote after the desktop switches. Replacing
-it with a Rust/WASM client is a separate later decision.
+**Scope change, 30 December.** The owner moved Remote to a separate plan
+after GEN-410. Apply the seven steps and exit criteria to local workflows
+on each computer. Preserve existing Remote code and shared dependencies.
+Keep earlier measurements and inventory rows as historical evidence.
+Pairing, cross-computer features, browser and phone parity, and Remote
+qualification belong to the follow-up.
 
 **Decision.** The paired Mac results justify continuing privately. They
 do not establish final savings or parity. Keep the installed beta, live
 profiles and providers separate. Use disposable stores and scripted peers.
-Prioritize local work and user control. Keep deferred Remote cases open.
+Prioritize reliable, uninterrupted local work and user control.
 The 24-hour endurance run and its pass criterion remain a separate task.
 The 28 December scope covered private test packages and isolated Linux
 cards. Check the current assignment before running them or starting CI.
@@ -241,7 +243,7 @@ control. Finish one before starting the next.
 4. Approvals, questions and delegation
 5. Files, Changes, terminal, media and previews
 6. Onboarding, Settings, appearance, providers, accounts, Usage and Extensions
-7. Remote on the host side, notifications and updates
+7. Local notifications and updates
 
 For each workflow fix the ownership, complete its gap-list entries, reduce
 its tests to those that protect something, then close it. In the first one
@@ -295,7 +297,7 @@ The budgets are goals and have not been measured. Record actual times,
 separating compilation from execution, before changing the runners. Meet
 them by removing waste. Never skip a check that protects work or control.
 
-**Exit.** Every workflow is closed, with no gap-list entry left unexplained.
+**Exit.** Every local workflow is closed, with no local gap-list entry left unexplained.
 Link the independent findings and their disposition. Demonstrate that a
 delayed receipt preserves a newer edit, recovery never resends
 uncertain work, and both Archive surfaces use the same restore rules.
@@ -305,7 +307,7 @@ risks visible and block dependent changes until resolved.
 ## 5. Compare with beta.1 and qualify each target
 
 Use the [design checkpoint](../design/ui-implementation-checkpoint.md)
-and the real beta. Keep one row per surface, state and target with route,
+and the real beta. Keep one row per local surface, state and target with route,
 seed, viewport, scale, theme, interactions, both revisions and captures,
 result and owner decision. Include loading, empty, error, disabled, hover,
 focus, narrow, split, motion and recovery states. Flag design conflicts.
@@ -319,7 +321,6 @@ on existing checks. Real windows and storage still need direct evidence.
 | Client and host · `apps/desktop/src/app`, `real-source`, `apps/desktop/src-tauri`, `crates/` | Preserve engine ownership, ordered events, bounded history and command receipts. Reconnect startup, windows, background work, Quit, notifications, clipboard, links, sleep, logs, signed updates and relaunch. |
 | Native UI · successor to `apps/desktop/src/components`, `screens`, `styles` | Recreate tokens, fonts, icons, scenes, transparency, onboarding, shell, tabs, Projects, Activity, archive, search, inspector and panels. Check card variants, palettes, custom text sizes, shortcuts, drag, IME and accessibility. |
 | Conversation and tools · same UI paths | Cover launch, history, Side chat, queues, approvals, questions, delegation, forks, attachments, quotes, worktrees, diff comments, Files, terminal, diagrams, math, media and documents. Include Settings, providers, Extensions, Usage, updates and diagnostics. |
-| Remote · `apps/remote`, `apps/desktop/src/remote-source`, `services/remote` | Keep the browser client working throughout. Preserve shared dependencies until replaced. Test pairing, permissions, phone input, push, offline recovery, transfers and terminal disconnects against the [Remote contract](../remote-access.md). |
 
 ### Web content only while needed
 
