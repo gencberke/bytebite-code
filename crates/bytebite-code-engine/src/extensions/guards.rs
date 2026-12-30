@@ -85,9 +85,9 @@ impl Engine {
         if adding {
             for guard in &guards {
                 let config = list.files.get(&guard.0).ok_or(STALE)?;
-                check_project_permissions(config, &list, name)?;
+                check_project_permissions(config, &list.files, name)?;
                 let revision = protect(guard)?.unwrap_or_else(|| guard.1.clone());
-                protected.push((config, revision));
+                protected.push((guard.0.as_str(), revision));
             }
         }
         // A failed prerequisite never exposes the Skill. A retained deny is
@@ -96,14 +96,7 @@ impl Engine {
             self.write_extension(prerequisite)?;
         }
         self.check_extension_binding(&context, home)?;
-        for (config, revision) in protected {
-            let root = OpenWorkspace::open(&config.root).map_err(|_| STALE)?;
-            let text = config.read_text(&root, &mut { LIMIT }).map_err(|_| STALE)?;
-            if config.revision(&root, Some(&text)).map_err(|_| STALE)? != revision {
-                return Err(STALE.into());
-            }
-        }
-        self.write_extension(change.clone())?;
+        self.write_with_guards(change.clone(), &protected)?;
         if !adding {
             let mut retained = false;
             for guard in &guards {
@@ -214,12 +207,93 @@ impl Engine {
     }
 }
 
+impl Inventory {
+    // A reader already using the Skill needs no new permission. Its last
+    // route may have disappeared between showing the review and Confirm.
+    pub(super) fn check_link_readers(
+        &self,
+        home: &Source,
+        sources: &BTreeMap<String, Source>,
+        edit: &ExtensionEdit,
+        available: &[String],
+        protected: &[(&str, String)],
+    ) -> Result<(), String> {
+        let ExtensionEdit::LinkSkill {
+            directory,
+            name,
+            revision,
+        } = edit
+        else {
+            return Err(STALE.into());
+        };
+        if !home.owners.iter().any(|id| available.contains(id)) {
+            return Err(STALE.into());
+        }
+        for reader in home.readers.iter().filter(|id| !home.owners.contains(id)) {
+            let provider = self.providers.get(reader).ok_or(STALE)?;
+            if !provider.extension_sources().iter().any(|entry| {
+                matches!(
+                    entry.2,
+                    Format::Config(
+                        _,
+                        Some(ConfigWriter {
+                            skill_rules: Some(SkillRules::GuardedNames { .. }),
+                            ..
+                        })
+                    )
+                )
+            }) {
+                continue;
+            }
+            if !available.contains(reader) {
+                return Err("OpenCode can still read this folder. Add it back to review its access before linking.".into());
+            }
+            if let Some((config, expected)) = protected.iter().find_map(|(id, expected)| {
+                let file = sources.get(*id)?;
+                file.readers.contains(reader).then_some((file, expected))
+            }) {
+                if config.ambiguous || config.project.is_some() {
+                    return Err(STALE.into());
+                }
+                let root = OpenWorkspace::open(&config.root).map_err(|_| STALE)?;
+                let text = config.read_text(&root, &mut { LIMIT }).map_err(|_| STALE)?;
+                if config.revision(&root, Some(&text)).map_err(|_| STALE)? != *expected {
+                    return Err(STALE.into());
+                }
+                check_project_permissions(config, sources, name)?;
+                continue;
+            }
+            let skill = sources
+                .get(directory)
+                .ok_or(STALE)?
+                .reviewed_skill(name, revision)?;
+            let visible = sources.values().any(|s| {
+                s.project.is_none()
+                    && s.readers.contains(reader)
+                    && s.reviewed_skill(name, revision)
+                        .is_ok_and(|other| other.file.origin == skill.file.origin)
+            });
+            if !visible {
+                return Err(
+                    "OpenCode access changed. Refresh Extensions and review the Skill again."
+                        .into(),
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
 // Never assume a global deny overrides a conflicting Project permission.
 // The per-format validator checks overrides without publishing its proposed edit.
-fn check_project_permissions(config: &Source, list: &Sources, name: &str) -> Result<(), String> {
+fn check_project_permissions(
+    config: &Source,
+    sources: &BTreeMap<String, Source>,
+    name: &str,
+) -> Result<(), String> {
     const CONFLICT: &str = "Check OpenCode permissions in your Projects before linking this Skill.";
     let mut remaining = 4 * LIMIT;
-    for project in list.files.values().filter(|s| {
+    for project in sources.values().filter(|s| {
         s.project.is_some()
             && matches!(s.format, Format::Config(..))
             && s.readers.iter().any(|id| config.readers.contains(id))

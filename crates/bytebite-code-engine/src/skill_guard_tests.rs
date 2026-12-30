@@ -168,6 +168,19 @@ async fn unlink_after_reopen_only_removes_the_apps_unchanged_deny_for_that_skill
             }
             engine.0.lock_state().unwrap().providers.set_removed([]);
 
+            // An unguarded review is valid only while the other reader still
+            // has the same Skill under this name outside the shared home.
+            let other = profile.join("other/demo");
+            fs::create_dir_all(other.parent().unwrap()).unwrap();
+            folder_link::create(&other, &skill).unwrap();
+            let (already_visible, _) = plan(&engine, true);
+            engine.change_extension(already_visible.clone()).unwrap();
+            folder_link::remove(&link).unwrap();
+            folder_link::remove(&other).unwrap();
+            assert!(engine.change_extension(already_visible).is_err());
+            absent(&link);
+            assert_eq!(fs::read_to_string(&config).unwrap(), initial.to_string());
+
             let mut blocked = initial.clone();
             blocked["refuse"] = json!(true);
             fs::write(&config, blocked.to_string()).unwrap();

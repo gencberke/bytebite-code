@@ -220,6 +220,15 @@ impl Engine {
     /// Write a change, or return the one its harness must make with its own command.
     #[cfg(any(target_os = "macos", target_os = "linux", windows))]
     fn write_extension(&self, change: ExtensionChange) -> Result<Written, String> {
+        self.write_with_guards(change, &[])
+    }
+
+    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
+    fn write_with_guards(
+        &self,
+        change: ExtensionChange,
+        protected: &[(&str, String)],
+    ) -> Result<Written, String> {
         let mut context = self.extension_context()?;
         let mut list = Sources::default();
         let deadline = Instant::now() + Duration::from_secs(4);
@@ -257,29 +266,7 @@ impl Engine {
             .filter(|source| !source.ambiguous)
             .ok_or(STALE)?;
         if let Some(available) = available {
-            if !source.owners.iter().any(|id| available.contains(id)) {
-                return Err(STALE.into());
-            }
-            for reader in &source.readers {
-                if available.contains(reader) || source.owners.contains(reader) {
-                    continue;
-                }
-                let provider = context.providers.get(reader).ok_or(STALE)?;
-                if provider.extension_sources().iter().any(|entry| {
-                    matches!(
-                        entry.2,
-                        Format::Config(
-                            _,
-                            Some(ConfigWriter {
-                                skill_rules: Some(SkillRules::GuardedNames { .. }),
-                                ..
-                            })
-                        )
-                    )
-                }) {
-                    return Err("OpenCode can still read this folder. Add it back to review its access before linking.".into());
-                }
-            }
+            context.check_link_readers(&source, &sources, &change.edit, &available, protected)?;
         }
         if source.change_links(&change.edit, &sources)? {
             let mut state = self.0.lock_state()?;
