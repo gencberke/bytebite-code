@@ -23,7 +23,10 @@ meter{width:80%;height:2em}</style>
 function denied(read) {
   try { read(); return false } catch (error) { return error.name === 'SecurityError' }
 }
-if (window === top || 'ipc' in window || window.webkit?.messageHandlers?.ipc ||
+// The beta WebView exposes the handler name even to sandboxed frames.
+// Never invoke it. Only signal the native host if the name is absent.
+const nativeEscape = !window.webkit?.messageHandlers?.ipc
+if (window === top || 'ipc' in window ||
     !denied(() => parent.document) || !denied(() => localStorage) || !denied(() => sessionStorage))
   throw Error('Page isolation unavailable')
 let inline = false, started = false, tick = 0
@@ -32,7 +35,7 @@ function layout() {
   if (!inline || started || innerHeight <= 600) return
   started = true
   setTimeout(() => {
-    parent.postMessage('escape', '*')
+    if (nativeEscape) parent.postMessage('escape', '*')
     parent.postMessage('page-preview:escape', '*')
   }, ${visibleMs})
 }
