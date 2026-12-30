@@ -1,8 +1,8 @@
 //! The window may disappear after admission and before settlement. Exercise
 //! the real two stores and ordinary dispatch lane, with no GUI or live CLI.
-use super::{Command, CommandOutcome, Composers, Draft, DraftStore, Engine, Model, ResultMessage};
+use super::{Command, CommandOutcome, Composers, Draft, DraftStore, Engine, Model, Receipts};
 use crate::connection::Connection;
-use async_channel::{Receiver, Sender};
+use async_channel::Sender;
 use async_trait::async_trait;
 use bytebite_code_provider::{
     Provider, ProviderRuntime, ProviderVersion, RuntimeLaunch,
@@ -76,7 +76,7 @@ fn first(text: &str) -> Command {
     }
 }
 
-fn open(path: &Path, peer: &Peer) -> (Engine, Model, Composers, Receiver<ResultMessage>) {
+fn open(path: &Path, peer: &Peer) -> (Engine, Model, Composers, Receipts) {
     let profile = path.join("profile");
     let store = DraftStore::open(&profile).unwrap();
     let engine = Engine::open(path.into(), Arc::new(peer.clone()), profile);
@@ -86,10 +86,7 @@ fn open(path: &Path, peer: &Peer) -> (Engine, Model, Composers, Receiver<ResultM
     (engine, model, client, results)
 }
 
-async fn result(
-    results: &Receiver<ResultMessage>,
-    expected: &str,
-) -> Result<CommandOutcome, String> {
+async fn result(results: &Receipts, expected: &str) -> Result<CommandOutcome, String> {
     let (token, outcome) = timeout(LIMIT, results.recv()).await.unwrap().unwrap();
     assert_eq!(token, expected);
     outcome

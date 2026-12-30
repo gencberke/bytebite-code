@@ -3,7 +3,7 @@
 //! earlier send never enters admission, even when its receipt has expired.
 use crate::{
     connection::{CommandOutcome, Model},
-    dispatch::{DeliveryCheck, Dispatch, ResultMessage},
+    dispatch::{DeliveryCheck, Dispatch, Receipts},
     drafts::{self, DraftStore, LOCAL, Outgoing},
 };
 use bytebite_code_contracts::{Command, CommandReceipt, HistoryReadErrorCode};
@@ -19,7 +19,7 @@ const UNKNOWN: &str =
     "Could not verify the message receipt. Check the session before sending again.";
 const BUSY: &str = "The engine is busy or disconnected. Try again.";
 
-pub type LocalMessages = (Composers, async_channel::Receiver<ResultMessage>);
+pub type LocalMessages = (Composers, Receipts);
 
 pub struct Composers {
     pub(crate) store: DraftStore,
@@ -100,10 +100,7 @@ pub enum AttachmentStatus {
 }
 
 impl Composers {
-    pub(crate) fn new(
-        engine: Engine,
-        store: DraftStore,
-    ) -> (Self, async_channel::Receiver<ResultMessage>) {
+    pub(crate) fn new(engine: Engine, store: DraftStore) -> LocalMessages {
         let (dispatch, results) = Dispatch::start(engine.clone());
         (
             Self {

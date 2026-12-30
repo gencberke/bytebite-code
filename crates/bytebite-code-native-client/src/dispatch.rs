@@ -4,7 +4,8 @@ use crate::connection::{self, CommandOutcome};
 use async_channel::{Receiver, Sender, bounded};
 use bytebite_code_contracts::{Command, MessageScope};
 use bytebite_code_engine::{Engine, LocalTarget};
-use std::future::Future;
+use std::{future::Future, sync::Arc};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 // A generic command must never consume a new journal entry's idempotency key.
 // Older entries keep their exact ids and can only be looked up as saved.
@@ -26,6 +27,30 @@ pub enum StatusAction {
 
 pub type ResultMessage = (String, Result<CommandOutcome, String>);
 
+// Keep a single FIFO, but ordinary results cannot consume the space
+// reserved for one full control inbox. Return the slot at dequeue.
+const ORDINARY_RESULTS: usize = 64;
+const LANE_CAPACITY: usize = 32;
+type QueuedResult = (ResultMessage, Option<OwnedSemaphorePermit>);
+
+pub struct Receipts {
+    inbox: Receiver<QueuedResult>,
+    ordinary: Arc<Semaphore>,
+}
+
+impl Drop for Receipts {
+    fn drop(&mut self) {
+        // Buffered results can still own every slot when the window closes.
+        self.ordinary.close();
+    }
+}
+
+impl Receipts {
+    pub async fn recv(&self) -> Result<ResultMessage, async_channel::RecvError> {
+        self.inbox.recv().await.map(|(result, _slot)| result)
+    }
+}
+
 type CheckResult = Result<Option<CommandOutcome>, String>;
 
 pub struct DeliveryCheck(tokio::sync::oneshot::Receiver<CheckResult>);
@@ -46,7 +71,8 @@ impl DeliveryCheck {
 pub struct HeldFirstReceipt {
     token: String,
     outcome: CommandOutcome,
-    results: Sender<ResultMessage>,
+    results: Sender<QueuedResult>,
+    slot: Option<OwnedSemaphorePermit>,
 }
 
 #[cfg(feature = "driver")]
@@ -57,7 +83,7 @@ impl HeldFirstReceipt {
 
     pub fn release(self) -> bool {
         self.results
-            .try_send((self.token, Ok(self.outcome)))
+            .try_send(((self.token, Ok(self.outcome)), self.slot))
             .is_ok()
     }
 }
@@ -78,7 +104,7 @@ pub struct Dispatch {
 }
 
 impl Dispatch {
-    pub(crate) fn start(engine: Engine) -> (Self, Receiver<ResultMessage>) {
+    pub(crate) fn start(engine: Engine) -> (Self, Receipts) {
         let reader = engine.clone();
         Self::with(
             move |command, target| connection::dispatch(engine.clone(), command, target),
@@ -99,15 +125,15 @@ impl Dispatch {
         )
     }
 
-    fn with<F, T, R>(dispatch: F, read: R) -> (Self, Receiver<ResultMessage>)
+    fn with<F, T, R>(dispatch: F, read: R) -> (Self, Receipts)
     where
         F: Fn(Command, Option<LocalTarget>) -> T + Clone + Send + 'static,
         R: Fn(&Command) -> CheckResult + Clone + Send + 'static,
         T: Future<Output = Result<CommandOutcome, String>> + Send + 'static,
     {
-        let (receipts, results) = bounded(64);
-        let lane = || {
-            let (sender, inbox) = bounded::<Submission>(32);
+        let (receipts, results) = bounded(ORDINARY_RESULTS + LANE_CAPACITY);
+        let lane = |slots: Option<Arc<Semaphore>>| {
+            let (sender, inbox) = bounded::<Submission>(LANE_CAPACITY);
             let results = receipts.clone();
             let dispatch = dispatch.clone();
             let read = read.clone();
@@ -129,6 +155,14 @@ impl Dispatch {
                             #[cfg(feature = "driver")]
                             let first = matches!(&command, Command::StartSession { .. });
                             let result = dispatch(command, target).await;
+                            let slot = if let Some(slots) = &slots {
+                                let Ok(permit) = slots.clone().acquire_owned().await else {
+                                    break;
+                                };
+                                Some(permit)
+                            } else {
+                                None
+                            };
                             #[cfg(feature = "driver")]
                             let result = match result {
                                 Ok(outcome)
@@ -141,6 +175,7 @@ impl Dispatch {
                                             token,
                                             outcome,
                                             results: results.clone(),
+                                            slot,
                                         });
                                         continue;
                                     }
@@ -148,7 +183,7 @@ impl Dispatch {
                                 }
                                 other => other,
                             };
-                            if results.send((token, result)).await.is_err() {
+                            if results.send(((token, result), slot)).await.is_err() {
                                 break;
                             }
                         }
@@ -168,12 +203,16 @@ impl Dispatch {
             });
             sender
         };
+        let ordinary = Arc::new(Semaphore::new(ORDINARY_RESULTS));
         (
             Self {
-                ordinary: lane(),
-                control: lane(),
+                ordinary: lane(Some(ordinary.clone())),
+                control: lane(None),
             },
-            results,
+            Receipts {
+                inbox: results,
+                ordinary,
+            },
         )
     }
 
@@ -310,6 +349,94 @@ impl Dispatch {
 mod tests {
     use super::*;
     use std::time::Duration;
+    async fn stalled_consumer() -> (Dispatch, Receipts, Receiver<(String, Option<LocalTarget>)>) {
+        let (record, seen) = bounded(1);
+        let (dispatch, replies) = Dispatch::with(
+            move |command, target| {
+                let record = record.clone();
+                async move {
+                    record
+                        .send((command.id().to_owned(), target))
+                        .await
+                        .unwrap();
+                    Err("recorded".into())
+                }
+            },
+            |_| Ok(None),
+        );
+
+        // Start an ordinary operation beyond the original 64-result budget.
+        // Seeing its admission proves all previous receipts were published.
+        for n in 0..=64 {
+            let token = format!("ordinary-{n}");
+            assert!(dispatch.send(Command::SelectSession {
+                command_id: token.clone(),
+                session_id: None,
+            }));
+            let observed = tokio::time::timeout(Duration::from_secs(2), seen.recv())
+                .await
+                .expect("ordinary admission stopped before its result budget filled")
+                .unwrap();
+            assert_eq!(observed, (token, None));
+        }
+
+        (dispatch, replies, seen)
+    }
+
+    #[tokio::test]
+    async fn dropping_a_stalled_window_releases_both_workers() {
+        let (dispatch, replies, seen) = stalled_consumer().await;
+        drop(dispatch);
+        drop(replies);
+        // Dropping the last dispatch closure closes its recording channel.
+        assert!(
+            tokio::time::timeout(Duration::from_secs(2), seen.recv())
+                .await
+                .expect("the window left a result sender blocked")
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn two_stops_dispatch_before_ordinary_receipts_are_drained() {
+        let (dispatch, replies, seen) = stalled_consumer().await;
+        // Neither worker has a consumer yet. A first control can dispatch
+        // even on a full stream, but must publish before starting the next.
+        for session in ["a", "b"] {
+            let token = format!("stop-{session}");
+            assert!(dispatch.submit(
+                Command::Interrupt {
+                    command_id: token.clone(),
+                    session_id: session.into(),
+                    turn_id: format!("turn-{session}"),
+                },
+                Some(LocalTarget::stop("epoch")),
+            ));
+            let observed = tokio::time::timeout(Duration::from_secs(2), seen.recv())
+                .await
+                .expect("a previous receipt blocked control admission")
+                .unwrap();
+            assert_eq!(observed, (token, Some(LocalTarget::stop("epoch"))));
+        }
+
+        drop(dispatch);
+        let mut receipts = Vec::new();
+        while let Ok((token, result)) = replies.recv().await {
+            assert_eq!(result.err().as_deref(), Some("recorded"));
+            receipts.push(token);
+        }
+        let mut expected: Vec<_> = (0..64).map(|n| format!("ordinary-{n}")).collect();
+        expected.push("stop-a".into());
+        assert!(receipts.starts_with(&expected));
+        // Both remaining results must arrive. The two workers may publish
+        // them in either order once the consumer starts freeing capacity.
+        let rest = &mut receipts[expected.len()..];
+        rest.sort_unstable();
+        assert_eq!(rest.len(), 2);
+        assert_eq!(rest[0], "ordinary-64");
+        assert_eq!(rest[1], "stop-b");
+    }
+
     #[tokio::test]
     async fn a_blocked_folder_read_does_not_delay_another_sessions_stop() {
         let (gate, release) = bounded(1);
@@ -378,6 +505,7 @@ mod tests {
         assert_eq!(replies.recv().await.unwrap().0, "folder");
         assert!(check.wait(Duration::from_secs(2)).await.unwrap().is_none());
         assert_eq!(checked.try_recv().unwrap(), "earlier");
-        assert!(replies.is_empty());
+        drop(dispatch);
+        assert!(replies.recv().await.is_err());
     }
 }
