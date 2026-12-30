@@ -74,6 +74,7 @@ impl Operation {
                     )
                 });
                 let mut failures = Vec::new();
+                let mut destination_failed = false;
                 for (index, change) in changes.into_iter().enumerate() {
                     if let Some(proposal) = &proposal {
                         let check = engine.clone();
@@ -92,7 +93,9 @@ impl Operation {
                     }
                     if let Some(report) = report.as_deref_mut() {
                         let result = report.pending(&change.id)?;
-                        *result = Some(engine.apply_extension(change).await);
+                        let outcome = engine.apply_extension(change).await;
+                        destination_failed |= outcome.is_err();
+                        *result = Some(outcome);
                     } else if let Err(error) = engine.apply_extension(change).await {
                         let target = targets.get(index).map_or("Configuration", String::as_str);
                         failures.push(format!("{target} · {error}"));
@@ -104,7 +107,14 @@ impl Operation {
                 // Retrying one destination must not resolve the entire proposal
                 // while another destination still needs attention.
                 if report.is_some_and(|r| !r.complete()) {
-                    return Err("Check the results for each destination before retrying.".into());
+                    return if destination_failed {
+                        Err("Check the results for each destination before retrying.".into())
+                    } else {
+                        Ok(
+                            "Added to this destination. Review the remaining destinations below."
+                                .into(),
+                        )
+                    };
                 }
                 if !failures.is_empty() {
                     return Err(format!(
