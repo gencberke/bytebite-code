@@ -9,6 +9,11 @@ mod x11;
 #[path = "acceptance/files.rs"]
 mod files;
 
+#[path = "acceptance/render.rs"]
+pub(super) mod render;
+#[path = "acceptance/visible.rs"]
+pub(super) mod visible;
+
 #[path = "acceptance/remote.rs"]
 mod remote;
 
@@ -360,6 +365,8 @@ impl Plan {
             open: |cx| archive_target(cx, ArchiveControl::Open),
             restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
         });
+        render::install(window, cx);
+        visible::install(window, cx);
         cx.set_global(crate::clipboard::CopyDigest(None));
         let desktop = desktop.downgrade();
         window.spawn(cx, async move |cx| {
@@ -1021,6 +1028,9 @@ impl Plan {
                             }),
                             cx,
                         );
+                        if matches!(step, Step::ClickStop) {
+                            render::begin(render::Input::Stop, desktop, w, cx)?;
+                        }
                         w.dispatch_event(
                             PlatformInput::MouseUp(MouseUpEvent {
                                 position: point,
@@ -1143,6 +1153,9 @@ impl Plan {
                                 key_char: Some(ch.to_string()),
                                 modifiers: Default::default(),
                             };
+                            if text == "x" && matches!(step, Step::Text { .. }) {
+                                render::begin(render::Input::Key, desktop, window, cx)?;
+                            }
                             ensure!(
                                 window.dispatch_keystroke(stroke, cx),
                                 "text was not handled"
@@ -1381,6 +1394,9 @@ impl Plan {
                         }
                     };
                     let keystroke = Keystroke::parse(name)?;
+                    if matches!(key, Key::Enter) {
+                        render::begin(render::Input::Send, desktop, w, cx)?;
+                    }
                     w.dispatch_keystroke(keystroke.clone(), cx);
                     if matches!(key, Key::HoldPanelDelete) {
                         w.dispatch_event(
@@ -1440,6 +1456,9 @@ impl Plan {
                     "at":std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_millis() as u64,
                     "name":match step {Step::Mark{name}|Step::AwaitSignal{name}=>Some(name),_=>None}})
             )?;
+        }
+        if let Some(probe) = cx.update(|_, cx| render::take(cx))? {
+            writeln!(self.log, "{probe}")?;
         }
         Ok(())
     }
@@ -1836,6 +1855,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    visible::inspect(d, w, cx, &mut state);
     let shown = d.sidebar_state.grouping(&d.model);
     let saved = crate::activity::sidebar_grouping(&d.model.settings);
     state["activity_groups"] = json!([shown.attention, shown.last_activity]);

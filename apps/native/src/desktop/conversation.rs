@@ -863,6 +863,28 @@ impl Desktop {
             ItemKind::UserMessage => return Some(self.user_bubble(key, item, window, cx)),
             ItemKind::AssistantMessage => {
                 let text = &item.text.preview;
+                #[cfg(feature = "driver")]
+                if let Some(probe) =
+                    acceptance::visible::reply(key, &item.session_id, &item.turn_id, text, cx)
+                {
+                    body = body.relative().child(probe);
+                }
+                #[cfg(feature = "driver")]
+                if text.starts_with("Codex peer is working.")
+                    && tab.active_turn().is_some_and(|turn| {
+                        turn.id == item.turn_id
+                            && turn.session_id == item.session_id
+                            && turn.status == TurnStatus::Working
+                    })
+                {
+                    body = body.relative().children(acceptance::render::target(
+                        key,
+                        acceptance::render::Input::Send,
+                        &item.session_id,
+                        &item.turn_id,
+                        cx,
+                    ));
+                }
                 let rich = final_turn.is_some_and(|turn| can_enhance(&item.session_id, turn, item))
                     && tab.session.as_ref() == Some(&item.session_id)
                     && tab.opening.is_none()

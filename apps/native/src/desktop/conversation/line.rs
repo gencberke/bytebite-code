@@ -207,6 +207,14 @@ impl Desktop {
             _ => faint(p),
         };
         let content = div().min_w_0().truncate().child(text.clone());
+        #[cfg(feature = "driver")]
+        let content = content.relative().children(acceptance::visible::status(
+            key,
+            &turn.session_id,
+            &turn.id,
+            turn.status,
+            cx,
+        ));
         if live {
             return row()
                 .w_full()
@@ -234,10 +242,21 @@ impl Desktop {
         .group("turn-line")
         .map(|row| {
             #[cfg(feature = "driver")]
-            let row = row.relative().child(acceptance::control_target(
-                key,
-                acceptance::Control::Output(acceptance::OutputControl::Activity),
-            ));
+            let row = row
+                .relative()
+                .child(acceptance::control_target(
+                    key,
+                    acceptance::Control::Output(acceptance::OutputControl::Activity),
+                ))
+                .when(turn.status == TurnStatus::Interrupted, |row| {
+                    row.children(acceptance::render::target(
+                        key,
+                        acceptance::render::Input::Stop,
+                        &turn.session_id,
+                        &turn.id,
+                        cx,
+                    ))
+                });
             row
         })
         .when(turn.status == TurnStatus::Failed, |row| {

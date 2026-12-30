@@ -208,10 +208,13 @@ impl Desktop {
                 .min_h(px(40. + line))
                 .map(|body| {
                     #[cfg(feature = "driver")]
-                    let body = body.relative().child(acceptance::control_target(
-                        key,
-                        acceptance::Control::Archive(acceptance::ArchiveControl::Composer),
-                    ));
+                    let body = body
+                        .relative()
+                        .child(acceptance::control_target(
+                            key,
+                            acceptance::Control::Archive(acceptance::ArchiveControl::Composer),
+                        ))
+                        .children(acceptance::render::editor(key, self, cx));
                     body
                 })
                 .text_size(px(reading))

@@ -1367,6 +1367,7 @@ impl Render for Desktop {
         #[cfg(feature = "driver")]
         {
             self.render_count += 1;
+            acceptance::visible::start_frame(window, cx);
         }
         if self.close_phase == lifetime::Phase::Finishing {
             self.sidebar_clock = None;
