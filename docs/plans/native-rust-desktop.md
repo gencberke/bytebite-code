@@ -318,6 +318,23 @@ resources. Pin the integrated SHA and review the system afresh, including
 unchanged shared code and interactions that individual reviews could miss.
 Keep Remote out of scope.
 
+**Challenge the design.** Ask what structure we would choose today.
+Give past effort no weight. Compare keeping the current design, a local
+fix and a broader redesign against the same evidence of reliability,
+change cost, resource use and migration risk. Make substantial changes
+when the benefits warrant them. Avoid speculative abstractions and
+rewrites without a demonstrated need.
+
+**Consult before deciding.** For consequential or judgment-heavy choices,
+consult Claude Opus 5.6 at Medium effort as a read-only advisor before
+committing to an approach. Group related decisions. Share the constraints,
+evidence and viable alternatives. Ask for the strongest credible objection,
+a concrete failure case and what evidence would change the recommendation.
+Agreement is welcome when the evidence supports it. The lead agent checks
+the evidence, decides within scope and records the advice, any disagreement
+and the rationale on GEN-410. If that model or effort is unavailable,
+leave the affected decision open and continue independent work.
+
 1. Map ownership and dependency direction across the engine, contracts,
    client, SQLite stores, UI, platform adapters and test infrastructure.
    Update the [ownership map](../reference/native-rust-ownership.md) where
