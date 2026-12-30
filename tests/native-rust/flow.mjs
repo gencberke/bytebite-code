@@ -5,7 +5,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -33,6 +33,7 @@ assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' ne
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
 const remote = name === 'remote'
+const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
 if (name === 'idle-composer') {
   assert.ok(!values.background && !values.occluded, 'The idle composer requires a focused window')
 }
@@ -177,6 +178,7 @@ if (name === 'draft-branch') {
   execFileSync('git', ['-C', workspace, 'update-ref', '--stdin'], { input, env, cwd: root, windowsHide: true })
 }
 if (name === 'activity-idle') await writeFile(join(control, 'idle-filter'), '')
+if (offlineGrant) await writeFile(join(control, 'offline-grant'), '', { flag: 'wx' })
 if (journey.twoAccounts) await writeFile(join(control, 'primary-signed-out'), '')
 if (name === 'mac-focus-login') await writeFile(join(control, 'protocol-ready'), '')
 if (journey.holdSecond) await writeFile(join(control, 'hold-second'), '')
@@ -250,6 +252,27 @@ try {
   }
   // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'remote-offline-write-error' && (await observed(eventsFile, '"name":"block-access"'))) {
+    // Deny the atomic replacement of just this private sample. Keep the
+    // previous profile intact so a successful retry has to replace it.
+    const file = path('store/remote-host.json')
+    const backup = path('control/before-revoke.json')
+    assert.equal(await realpath(file), file)
+    const before = JSON.parse(await readFile(file, 'utf8'))
+    assert.equal(before.enabled, false)
+    assert.equal(before.grants.length, 1)
+    assert.ok(!before.grants[0].sessionControls)
+    await rename(file, backup)
+    await mkdir(file)
+    try {
+      await writeFile(join(control, 'access-blocked'), '', { flag: 'wx' })
+      assert.ok(await observed(eventsFile, '"name":"restore-access-file"'))
+    } finally {
+      await rmdir(file)
+      await rename(backup, file)
+    }
+    await writeFile(join(control, 'access-writable'), '', { flag: 'wx' })
+  }
   if (name === 'mac-focus-login' && (await observed(join(trace, 'codex.jsonl'), '"signedIn":false', 2))) {
     // The terminal login completes only after the first passive recheck failed.
     await writeFile(join(control, 'auth-ready'), '', { flag: 'wx' })
@@ -405,6 +428,11 @@ try {
   }
   if (name === 'draft-branch') {
     assert.equal(git('-C', workspace, 'branch', '--show-current').toString().trim(), 'main')
+  }
+  if (offlineGrant) {
+    const saved = JSON.parse(await readFile(path('store/remote-host.json'), 'utf8'))
+    const sample = JSON.parse(await readFile(resolve('apps/native/src/host/disabled-host.json'), 'utf8'))
+    assert.deepEqual(saved, { ...sample, grants: [], revocations: [sample.grants[0].clientId] })
   }
   const providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
   console.log(

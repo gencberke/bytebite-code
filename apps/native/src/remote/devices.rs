@@ -10,6 +10,7 @@ use std::collections::BTreeMap;
 #[derive(Clone)]
 pub struct Device {
     pub id: String,
+    pub saved_only: bool,
     pub label: String,
     pub endpoint_id: String,
     pub host_id: Option<String>,
@@ -172,6 +173,7 @@ impl Status {
                 && grant.is_some_and(|g| self.host.connected.contains(&g.client_id));
             result.push(Device {
                 id: id.to_owned(),
+                saved_only: false,
                 label: first.label.clone(),
                 endpoint_id: first.endpoint_id.clone(),
                 host_id: target.map(|host| host.endpoint_id.clone()),
@@ -186,6 +188,37 @@ impl Status {
         }
         result.sort_by_key(|device| (device.signed_out, !device.online));
         result
+    }
+
+    /// Settings must allow local withdrawal even when there is no device
+    /// inventory. A stored grant alone never supplies a route to a computer.
+    pub(crate) fn access_devices(&self) -> Vec<Device> {
+        let mut devices = self.devices();
+        for grant in &self.host.grants {
+            if devices.iter().any(|device| {
+                device
+                    .grant
+                    .as_ref()
+                    .is_some_and(|known| known.client_id == grant.client_id)
+            }) {
+                continue;
+            }
+            devices.push(Device {
+                id: format!("saved-{}", grant.client_id),
+                saved_only: true,
+                label: grant.label.clone(),
+                endpoint_id: grant.client_id.clone(),
+                host_id: None,
+                online: false,
+                signed_out: false,
+                accepting: false,
+                grant: Some(grant.clone()),
+                binding: None,
+                connected: false,
+                peer: None,
+            });
+        }
+        devices
     }
 }
 

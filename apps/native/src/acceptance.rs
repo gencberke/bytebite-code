@@ -102,6 +102,9 @@ enum Step {
     FocusPanelTabClose,
     FocusNewPanel,
     FocusPanelSearch,
+    FocusAccess {
+        control: AccessControl,
+    },
     FocusOpenFiles,
     FocusFileTree,
     AddRemoteProject,
@@ -302,7 +305,9 @@ impl Plan {
         );
         let steps: Vec<Step> = serde_json::from_reader(File::open(path)?.take(65537))?;
         ensure!((1..=128).contains(&steps.len()), "expected 1–128 steps");
-        if steps.iter().any(|step| matches!(step, Step::RemoteHost)) {
+        if steps.iter().any(|step| matches!(step, Step::RemoteHost))
+            || root.join("control/offline-grant").is_file()
+        {
             ensure!(
                 !root.join("store").try_exists()?,
                 "Remote needs a fresh store"
@@ -1095,6 +1100,7 @@ impl Plan {
                 | Step::FocusExtensionAsk
                 | Step::FocusNewPanel
                 | Step::FocusPanelSearch
+                | Step::FocusAccess { .. }
                 | Step::FocusOpenFiles
                 | Step::FocusFileTree
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
@@ -1104,6 +1110,14 @@ impl Plan {
                         Step::FocusExtensionAsk => "DriverExtensionAsk",
                         Step::FocusNewPanel => "DriverNewPanel",
                         Step::FocusPanelSearch => "DriverPanelSearch",
+                        Step::FocusAccess { control } => match control {
+                            AccessControl::Manage => "DriverAccessManage",
+                            AccessControl::Toggle => "DriverAccessToggle",
+                            AccessControl::Revoke => "DriverAccessRevoke",
+                            AccessControl::Confirm => "DriverAccessConfirm",
+                            AccessControl::Cancel => "DriverAccessCancel",
+                            AccessControl::Retry => "DriverAccessRetry",
+                        },
                         Step::FocusOpenFiles => "DriverOpenFiles",
                         Step::FocusFileTree => "DriverFileTree",
                         Step::FocusPanelTabClose => "PanelTabClose",
@@ -1421,6 +1435,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         values.extend([
             ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence()),
+            ("settings_access".into(), d.preferences.read(cx).access_evidence()),
             ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
             ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),
             ("rename_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverRename")))),
@@ -1699,6 +1714,17 @@ pub(super) enum OutputControl {
     DiffNext,
     DiffCopy,
     DiffLess,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum AccessControl {
+    Retry,
+    Manage,
+    Toggle,
+    Revoke,
+    Confirm,
+    Cancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

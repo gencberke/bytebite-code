@@ -16,6 +16,16 @@ fn valid_choices(selected: &[Scope]) -> bool {
     Scope::valid_set(selected) && selected.iter().all(|scope| OFFERED.contains(scope))
 }
 
+fn awaiting_decision(device: &Device, status: &Status) -> bool {
+    status.client.snapshot.as_ref().is_some_and(|snapshot| {
+        snapshot.pending.iter().any(|request| {
+            Some(&request.client_id) == status.client.client_id.as_ref()
+                && Some(&request.host_id) == device.host_id.as_ref()
+                && remaining(request) > 0
+        })
+    })
+}
+
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
     origin: Option<String>,
@@ -34,13 +44,7 @@ impl Target {
         let snapshot = client.snapshot.as_ref().filter(|_| client.available)?;
         let host_id = device.host_id.as_ref()?;
         let client_id = client.client_id.as_ref()?;
-        if device.signed_out
-            || !device.accepting
-            || snapshot
-                .pending
-                .iter()
-                .any(|r| &r.client_id == client_id && &r.host_id == host_id && remaining(r) > 0)
-        {
+        if device.signed_out || !device.accepting || awaiting_decision(device, status) {
             return None;
         }
         let mut grants = snapshot
@@ -129,18 +133,32 @@ fn displayed_status<'a>(this: &'a Preferences, edit: &Edit) -> Option<&'a Status
 }
 
 impl Preferences {
-    pub(super) fn request_card(&self, mut card: Div, device: &Device, cx: &Context<Self>) -> Div {
-        let target = self
-            .pairing_status()
-            .and_then(|status| Target::new(device, status));
+    pub(super) fn request_card(
+        &self,
+        mut card: Div,
+        device: &Device,
+        status: &Status,
+        cx: &Context<Self>,
+    ) -> Div {
+        let Some(target) = Target::new(device, status) else {
+            return if awaiting_decision(device, status) {
+                card.child(
+                    self.note("Waiting for the other computer to decide.")
+                        .px_4()
+                        .pb_2(),
+                )
+            } else {
+                card
+            };
+        };
         let active = self
             .account
             .pairing
             .outgoing
             .as_ref()
-            .filter(|edit| !self.requesting_access() && target.as_ref() == Some(&edit.target))
+            .filter(|edit| edit.target == target)
             .cloned();
-        let busy = self.account.busy();
+        let busy = self.pairing_status().is_none();
 
         if let Some(displayed) = active {
             let id = format!("request-choice-{}", device.id);
@@ -172,11 +190,11 @@ impl Preferences {
             let ask = {
                 let disabled = busy || !displayed.valid();
                 let displayed = displayed.clone();
-                button(
+                decision_button(
                     format!("request-ask-{}", device.id),
                     "Ask for access",
                     cx,
-                    move |this, _, cx| {
+                    move |this, cx| {
                         let Some(command) = displayed_status(this, &displayed)
                             .and_then(|status| displayed.command(status))
                         else {
@@ -190,11 +208,11 @@ impl Preferences {
                 .disabled(disabled)
             };
             let cancel = {
-                button(
+                decision_button(
                     format!("request-cancel-{}", device.id),
                     "Cancel",
                     cx,
-                    move |this, _, cx| {
+                    move |this, cx| {
                         if displayed_status(this, &displayed).is_none() {
                             return;
                         }
@@ -209,9 +227,7 @@ impl Preferences {
         }
 
         let open = {
-            let shown = target.clone();
-            let disabled = busy || shown.is_none() || self.requesting_access();
-            button(
+            decision_button(
                 format!("request-{}", device.id),
                 if device.binding.is_some() {
                     "Change access…"
@@ -219,10 +235,7 @@ impl Preferences {
                     "Choose access…"
                 },
                 cx,
-                move |this, _, cx| {
-                    let Some(target) = shown.as_ref() else {
-                        return;
-                    };
+                move |this, cx| {
                     let Some(status) = this.pairing_status() else {
                         return;
                     };
@@ -233,7 +246,7 @@ impl Preferences {
                     cx.notify();
                 },
             )
-            .disabled(disabled)
+            .disabled(busy)
         };
         card.child(actions().px_4().pb_2().child(open))
     }

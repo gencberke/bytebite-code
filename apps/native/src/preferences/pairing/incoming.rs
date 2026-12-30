@@ -166,7 +166,7 @@ impl Preferences {
         for (approve, label) in [(false, "Deny"), (true, "Numbers match, allow")] {
             let displayed = displayed.clone();
             buttons = buttons.child(
-                button(format!("{id}-{approve}"), label, cx, move |this, _, cx| {
+                decision_button(format!("{id}-{approve}"), label, cx, move |this, cx| {
                     if displayed.displayed(this)
                         && let Some(action) = displayed.decision(approve)
                     {

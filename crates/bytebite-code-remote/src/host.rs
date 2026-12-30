@@ -45,6 +45,7 @@ struct Owner {
 #[derive(Default)]
 struct State {
     profile: Option<Profile>,
+    pending_access_write: bool,
     live: Option<Arc<Live>>,
     message: Option<String>,
     generation: u64,
@@ -176,6 +177,7 @@ impl State {
                 return Err(error);
             }
         }
+        self.pending_access_write = false;
         Ok(live)
     }
 
@@ -202,9 +204,11 @@ impl State {
     ) -> Result<Arc<Live>, String> {
         if !approve {
             let profile = self.profile.as_mut().ok_or(CHANGED)?;
-            if profile.withdraw_approval(client, request) {
-                store.ok_or(UNAVAILABLE)?.save(profile)?;
-            }
+            // Keep local denial effective even on a disk error. A retry
+            // must still flush the change after the receipt is gone.
+            self.pending_access_write |= profile.withdraw_approval(client, request);
+            self.save_pending_access(store)?;
+            let profile = self.profile.as_ref().ok_or(CHANGED)?;
             if profile
                 .grants
                 .iter()
@@ -214,6 +218,56 @@ impl State {
             }
         }
         self.online()
+    }
+
+    // Failed writes never restore access in memory. Keep a retry independent
+    // of the original card, which disappears as soon as access is cut.
+    fn save_pending_access(&mut self, store: Option<&Store>) -> Result<(), String> {
+        if self.pending_access_write {
+            let profile = self.profile.as_ref().ok_or(CHANGED)?;
+            store
+                .ok_or(UNAVAILABLE)?
+                .save(profile)
+                .map_err(|_| "Access changed only for this run. Retry saving before restarting.")?;
+            self.pending_access_write = false;
+        }
+        Ok(())
+    }
+
+    fn revoke(&mut self, client: &str, store: Option<&Store>) -> Result<(), String> {
+        if let Some(live) = &self.live {
+            live.hub.revoke(client);
+            live.wake.notify_one();
+        }
+        let p = self.profile.as_mut().ok_or(CHANGED)?;
+        if p.grants
+            .iter()
+            .chain(&p.approvals)
+            .any(|g| g.client_id == client)
+        {
+            p.approvals.retain(|g| g.client_id != client);
+            p.grants.retain(|g| g.client_id != client);
+            if !p.revocations.iter().any(|v| v == client) {
+                p.revocations.push(client.to_owned());
+            }
+            self.pending_access_write = true;
+        }
+        self.save_pending_access(store)
+    }
+
+    fn updated_controls(
+        &self,
+        generation: u64,
+        client: &str,
+        request: &str,
+        allow: bool,
+    ) -> Result<Option<Profile>, String> {
+        if self.closed || self.generation != generation {
+            return Err(CHANGED.into());
+        }
+        let mut next = self.profile.clone().ok_or(CHANGED)?;
+        let changed = change_session_controls(&mut next, client, request, allow)?;
+        Ok(changed.then_some(next))
     }
 
     fn status(&self) -> Status {
@@ -334,7 +388,7 @@ impl RemoteHost {
             }
             Action::SignOut => self.sign_out().await,
             Action::Revoke { client_id } => {
-                self.revoke(&client_id)?;
+                self.state()?.revoke(&client_id, self.0.store.as_ref())?;
                 Ok(Outcome::Ok)
             }
             Action::StopActivity { id } => {
@@ -398,6 +452,7 @@ impl RemoteHost {
                         });
                         self.store()?.save(&p)?;
                         state.profile = Some(p);
+                        state.pending_access_write = false;
                     }
                 }
                 let accepted = live
@@ -428,30 +483,32 @@ impl RemoteHost {
                 request_id,
                 allow,
             } => {
-                let live = self.state()?.live.clone();
-                let _sync = match &live {
-                    Some(live) => Some(live.sync.lock().await),
-                    None => None,
+                let (live, generation) = {
+                    let state = self.state()?;
+                    (state.live.clone(), state.generation)
+                };
+                // Only wider access needs to wait for an in-flight refresh.
+                // A local withdrawal is serialized by the state lock alone.
+                let _sync = if let (true, Some(live)) = (allow, &live) {
+                    Some(live.sync.lock().await)
+                } else {
+                    None
                 };
                 let mut state = self.state()?;
-                let mut p = state.profile.clone().ok_or(CHANGED)?;
-                if !change_session_controls(&mut p, &client_id, &request_id, allow)? {
+                let Some(p) = state.updated_controls(generation, &client_id, &request_id, allow)?
+                else {
                     return Ok(Outcome::Ok);
-                }
+                };
                 self.store()?.save(&p)?;
-                state.profile = Some(p);
-                let current = live.as_ref().is_some_and(|live| state.current(live));
-                let profile = state.profile.clone();
-                drop(state);
-                if current
-                    && let Some(live) = live.as_ref()
-                    && let Some(profile) = profile
+                if let Some(live) = state.live.as_ref()
                     && let Some(snapshot) = live.snapshot()
                 {
                     // Capability changes close only the affected connection so the
                     // client renegotiates scopes and features; its drafts stay.
-                    live.hub.update_grants(&profile, &snapshot);
+                    live.hub.update_grants(&p, &snapshot);
                 }
+                state.profile = Some(p);
+                state.pending_access_write = false;
                 Ok(Outcome::Ok)
             }
         }
@@ -577,6 +634,7 @@ impl RemoteHost {
     }
     fn start(&self, state: &mut State, profile: Profile, live: Arc<Live>) {
         state.message = None;
+        state.pending_access_write = false;
         state.live = Some(live.clone());
         state.profile = Some(profile);
         let host = self.clone();
@@ -632,26 +690,13 @@ impl RemoteHost {
         Ok(Outcome::Ok)
     }
 
-    fn revoke(&self, client: &str) -> Result<(), String> {
-        let mut state = self.state()?;
-        if let Some(live) = &state.live {
-            live.hub.revoke(client);
-            live.wake.notify_one();
-        }
-        let p = state.profile.as_mut().ok_or(CHANGED)?;
-        if p.grants
-            .iter()
-            .chain(&p.approvals)
-            .any(|g| g.client_id == client)
-        {
-            p.approvals.retain(|g| g.client_id != client);
-            p.grants.retain(|g| g.client_id != client);
-            if !p.revocations.iter().any(|v| v == client) {
-                p.revocations.push(client.to_owned());
-            }
-            self.store()?.save(p)?;
-        }
-        Ok(())
+    pub fn has_unsaved_access(&self) -> Result<bool, String> {
+        Ok(self.state()?.pending_access_write)
+    }
+
+    /// Retry only the current profile. A stale UI action cannot replay an old grant.
+    pub fn retry_access_save(&self) -> Result<(), String> {
+        self.state()?.save_pending_access(self.0.store.as_ref())
     }
 }
 
@@ -782,6 +827,7 @@ impl RemoteHost {
         if !state.current(live) {
             return Err(CHANGED.into());
         }
+        let retry_access = state.pending_access_write;
         let profile = state.profile.as_mut().ok_or(CHANGED)?;
         let mut changed = profile.reconcile(&member.snapshot, |client| live.hub.revoke(client));
         if let Some(label) = label_of(&member.snapshot, &profile.host_id)
@@ -790,7 +836,7 @@ impl RemoteHost {
             profile.label = label.to_owned();
             changed = true;
         }
-        if changed {
+        if changed || retry_access {
             self.store()?.save(profile)?;
         }
         live.hub.sync(profile, &member.snapshot);
@@ -801,6 +847,7 @@ impl RemoteHost {
         if !profile.revocations.is_empty() {
             live.revocations.notify_one();
         }
+        state.pending_access_write = false;
         if live.bound.load(Ordering::Acquire) {
             state.message = None;
         }
@@ -844,7 +891,9 @@ impl RemoteHost {
             return Err(CHANGED.into());
         }
         let profile = state.profile.as_mut().ok_or(CHANGED)?;
-        acknowledge_revocation(self.store()?, profile, client_id)
+        acknowledge_revocation(self.store()?, profile, client_id)?;
+        state.pending_access_write = false;
+        Ok(())
     }
 
     fn can_notify(&self, live: &Arc<Live>, grant: &RemoteGrant) -> bool {
@@ -1109,6 +1158,89 @@ mod tests {
             approvals: vec![],
             revocations: vec![],
         }
+    }
+
+    #[test]
+    fn failed_offline_revocation_can_be_saved_after_the_device_card_disappears() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let unavailable = Store::new(&temp.path().join("missing"));
+        let mut profile = profile_with(grant());
+        profile.enabled = false;
+        profile.grants.push(RemoteGrant {
+            client_id: "other".into(),
+            ..grant()
+        });
+        store.save(&profile).unwrap();
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        assert!(state.revoke("phone", Some(&unavailable)).is_err());
+        assert!(state.pending_access_write);
+        assert_eq!(state.status().grants.len(), 1);
+        assert_eq!(store.load().unwrap().unwrap().grants.len(), 2);
+        state.save_pending_access(Some(&store)).unwrap();
+        assert!(!state.pending_access_write);
+        let saved = store.load().unwrap().unwrap();
+        assert_eq!(saved.revocations, ["phone"]);
+        assert_eq!(saved.grants.len(), 1);
+        assert_eq!(saved.grants[0].client_id, "other");
+    }
+
+    #[test]
+    fn retrying_a_failed_denial_persists_it_without_reenabling_the_receipt() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let unavailable = Store::new(&temp.path().join("missing"));
+        let mut profile = profile_with(grant());
+        profile.stage(RemoteGrant {
+            request_id: "new".into(),
+            ..grant()
+        });
+        store.save(&profile).unwrap();
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        assert!(
+            state
+                .begin_decision(Some(&unavailable), "phone", "new", false)
+                .is_err()
+        );
+        assert!(state.profile.as_ref().unwrap().approvals.is_empty());
+        assert_eq!(store.load().unwrap().unwrap().approvals.len(), 1);
+        let retry = state.begin_decision(Some(&store), "phone", "new", false);
+        assert_eq!(retry.err().as_deref(), Some(OFFLINE));
+        assert!(store.load().unwrap().unwrap().approvals.is_empty());
+    }
+
+    #[test]
+    fn disabling_connections_still_allows_withdrawal_but_blocks_late_expansion() {
+        let profile = profile_with(RemoteGrant {
+            scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+            session_controls: Some(true),
+            ..grant()
+        });
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        let temp = tempfile::tempdir().unwrap();
+        let before = state.generation;
+        state.disable(Some(&Store::new(temp.path()))).unwrap();
+        let withdrawn = state
+            .updated_controls(state.generation, "phone", "pairing", false)
+            .unwrap()
+            .unwrap();
+        assert_eq!(withdrawn.grants[0].session_controls, None);
+        state.profile = Some(withdrawn);
+        assert!(
+            state
+                .updated_controls(before, "phone", "pairing", true)
+                .is_err()
+        );
+        assert_eq!(state.profile.unwrap().grants[0].session_controls, None);
     }
 
     #[test]

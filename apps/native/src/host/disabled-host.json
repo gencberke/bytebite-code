@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "origin": "https://remote.invalid",
+  "accountId": "offline-sample",
+  "username": "traveler",
+  "label": "This computer",
+  "hostId": "a07aa6c96a47f783f74b06eafad1d5ae4add0aa17350d6bd1698c893007cb05e",
+  "enabled": false,
+  "grants": [
+    {
+      "clientId": "5d1de04e04dea863de5d48a8ee51cffe9385db721a1cb2970fe817290168332a",
+      "label": "Travel phone",
+      "requestId": "saved-request",
+      "scopes": ["read", "operate"],
+      "sessionControls": true
+    }
+  ],
+  "approvals": [],
+  "revocations": []
+}

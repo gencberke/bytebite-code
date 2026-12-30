@@ -45,6 +45,20 @@ impl Pairing {
     }
 }
 
+// These buttons replace their own card. Keep keyboard navigation on a
+// rendered Settings element when the focused button disappears.
+pub(super) fn decision_button(
+    key: impl Into<ElementId>,
+    label: impl Into<SharedString>,
+    cx: &Context<Preferences>,
+    action: impl Fn(&mut Preferences, &mut Context<Preferences>) + 'static,
+) -> Button {
+    button(key, label, cx, move |this, window, cx| {
+        window.focus(&this.focus, cx);
+        action(this, cx);
+    })
+}
+
 fn pending(status: &Status) -> Option<&RemotePairRequest> {
     if !matches!(status.host.mode, RemoteHostMode::Online) {
         return None;
@@ -100,7 +114,7 @@ impl Preferences {
         change: impl Fn(&mut Preferences, Scope, bool, &mut Context<Preferences>) + 'static,
     ) -> Div {
         let change = std::rc::Rc::new(change);
-        card = card.child(self.note(label(Scope::Read)));
+        card = card.child(self.note(label(Scope::Read)).px_4());
         for &scope in offered.iter().filter(|item| **item != Scope::Read) {
             let change = change.clone();
             let toggle = self
@@ -122,20 +136,24 @@ impl Preferences {
         if selected.contains(&Scope::Terminal) {
             card = card.child(
                 self.note("A terminal can run any command and reach files outside your projects.")
+                    .px_4()
                     .text_color(self.palette.warning),
             );
         } else if selected.contains(&Scope::FileWrite) {
             card = card.child(
                 self.note("Uploads can replace files in your projects.")
+                    .px_4()
                     .text_color(self.palette.warning),
             );
         }
         card
     }
 
-    fn device_card(&self, device: Device, cx: &Context<Self>) -> Div {
+    fn device_card(&self, device: Device, status: &Status, cx: &Context<Self>) -> Div {
         let busy = self.account.busy();
-        let presence = if device.signed_out {
+        let presence = if device.saved_only {
+            "Saved access · Status unknown"
+        } else if device.signed_out {
             "Signed out"
         } else if device.connected {
             "Connected"
@@ -145,7 +163,6 @@ impl Preferences {
             "Offline"
         };
         let mut controls = actions();
-        let can_request = device.accepting && device.host_id.is_some() && !self.requesting_access();
         if let Some(host_id) = device.host_id.clone()
             && device.accepting
         {
@@ -194,13 +211,13 @@ impl Preferences {
         let mut card = self.card();
         card = card.child(self.row(device.label.clone(), presence, controls));
         if let Some(grant) = &device.grant {
-            card = self.manage_card(card, &device, grant, cx);
+            card = self.manage_card(card, &device, grant, status, cx);
             for &scope in &grant.scopes {
                 card = card.child(self.note(label(scope)).px_4().pb_1());
             }
         }
-        if can_request {
-            card = self.request_card(card, &device, cx);
+        if device.accepting && status.client.client_id.is_some() && !self.requesting_access() {
+            card = self.request_card(card, &device, status, cx);
         }
         card
     }
@@ -228,7 +245,7 @@ impl Preferences {
                     .child(div().text_size(px(22.)).child(request.digits.clone()))
                     .child(self.note(format!("Expires in {}s", remaining(request))))
                     .child(self.note("Stopping here only hides this number. The other computer can still decide the request."))
-                    .child(actions().child(button("stop-waiting", "Stop waiting", cx, move |this, _, cx| {
+                    .child(actions().child(decision_button("stop-waiting", "Stop waiting", cx, move |this, cx| {
                         if this.pairing_status().is_some()
                             && this.account.outgoing.as_ref().is_some_and(|current| {
                                 current.request_id == id && current.client_id == client && current.host_id == host
@@ -254,7 +271,12 @@ impl Preferences {
             );
         }
         let mut list = div().flex().flex_col().gap_2();
-        let devices = status.devices();
+        if status.host.pending_revocations > 0 && !self.account.unsaved_access {
+            list = list.child(self.note(
+                "Access stopped on this computer. The server will receive the change when this computer reconnects.",
+            ));
+        }
+        let devices = status.access_devices();
         if devices.is_empty() {
             list = list.child(self.note(if status.client.available {
                 "No other devices."
@@ -263,7 +285,7 @@ impl Preferences {
             }));
         }
         for device in devices {
-            list = list.child(self.device_card(device, cx));
+            list = list.child(self.device_card(device, status, cx));
         }
         for activity in &status.host.activity {
             let activity_id = activity.id.clone();

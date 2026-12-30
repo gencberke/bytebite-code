@@ -64,6 +64,19 @@ impl Launch {
         #[cfg(feature = "driver")]
         if directory
             .with_file_name("control")
+            .join("offline-grant")
+            .is_file()
+        {
+            // A disabled saved host with public IDs only. No credential or
+            // directory service is needed to revoke a local grant.
+            use std::io::Write as _;
+            std::fs::File::create_new(directory.join("remote-host.json"))
+                .and_then(|mut file| file.write_all(include_bytes!("disabled-host.json")))
+                .map_err(|error| error.to_string())?;
+        }
+        #[cfg(feature = "driver")]
+        if directory
+            .with_file_name("control")
             .join("idle-filter")
             .is_file()
         {

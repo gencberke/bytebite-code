@@ -411,6 +411,59 @@ function openSettingsArchive() {
   ]
 }
 
+function offlineGrant(blockSave = false) {
+  const action = (control) => [{ op: 'focus_access', control }, press('space')]
+  const review = (managed, mode = null, removed = false, unsaved = false) =>
+    wait({
+      settings_page: 'Remote access',
+      settings_access: { off: true, grants: removed ? 0 : 1, managed, pending: removed ? 1 : 0, review: mode, unsaved }
+    })
+  return {
+    steps: [
+      wait({ online: true, editor: true, model_ready: true, sessions: 0 }),
+      { op: 'action', action: 'settings' },
+      wait({ settings_page: 'General' }),
+      click(380, 276),
+      review(1),
+      capture,
+      ...action('manage'),
+      review(1, 'on'),
+      ...action('toggle'),
+      review(1, 'off'),
+      capture,
+      ...action('confirm'),
+      review(0),
+      ...action('revoke'),
+      review(0, 'stop'),
+      capture,
+      ...action('cancel'),
+      review(0),
+      ...action('revoke'),
+      review(0, 'stop'),
+      ...(blockSave
+        ? [
+            { op: 'mark', name: 'block-access' },
+            { op: 'await_signal', name: 'access-blocked' }
+          ]
+        : []),
+      ...action('confirm'),
+      ...(blockSave
+        ? [
+            review(0, null, true, true),
+            capture,
+            { op: 'mark', name: 'restore-access-file' },
+            { op: 'await_signal', name: 'access-writable' },
+            ...action('retry')
+          ]
+        : []),
+      review(0, null, true),
+      capture,
+      press('escape'),
+      wait({ settings: false, sessions: 0, editor: true })
+    ]
+  }
+}
+
 function delayedAccount(steps) {
   return {
     twoAccounts: true,
@@ -772,6 +825,8 @@ export const journeys = {
       wait({ menu: null, session_editing: false, turns: 1, draft_bytes: 0 })
     ]
   },
+  'remote-offline-grant': offlineGrant(),
+  'remote-offline-write-error': offlineGrant(true),
   remote: {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, sessions: 0, editor: true, draft_bytes: 0 }),
@@ -2168,7 +2223,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
     return 0
   }
-  if (name === 'initial-provider-permissions' || name === 'palette-accents') {
+  if (
+    name === 'initial-provider-permissions' ||
+    name === 'palette-accents' ||
+    name === 'remote-offline-grant' ||
+    name === 'remote-offline-write-error'
+  ) {
     assert.equal(starts.length + interrupts.length, 0)
     assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
     return 0

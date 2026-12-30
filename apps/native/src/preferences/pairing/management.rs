@@ -7,6 +7,7 @@ use crate::preferences::account::computer_name;
 #[derive(Clone, PartialEq, Eq)]
 struct Target {
     device_id: String,
+    listed: bool,
     client_id: String,
     host_id: Option<String>,
     account_id: Option<String>,
@@ -24,6 +25,7 @@ impl Target {
     fn new(device: &Device, grant: &RemoteGrant, status: &Status) -> Self {
         Self {
             device_id: device.id.clone(),
+            listed: !device.saved_only && !device.signed_out,
             client_id: grant.client_id.clone(),
             host_id: status.host.host_id.clone(),
             account_id: status
@@ -43,7 +45,7 @@ impl Target {
     }
 
     fn current(&self, status: &Status) -> bool {
-        status.devices().iter().any(|device| {
+        status.access_devices().iter().any(|device| {
             self.device_id == device.id
                 && device
                     .grant
@@ -76,7 +78,8 @@ impl Edit {
     }
 
     fn can_grant(&self) -> bool {
-        self.target.host_id.is_some()
+        self.target.listed
+            && self.target.host_id.is_some()
             && Scope::valid_set(&self.target.scopes)
             && self.target.scopes.contains(&Scope::Operate)
     }
@@ -117,16 +120,38 @@ impl Edit {
 }
 
 impl Preferences {
+    #[cfg(feature = "driver")]
+    pub fn access_evidence(&self) -> Value {
+        let Some(status) = self.pairing_status() else {
+            return Value::Null;
+        };
+        let review = self.account.pairing.manage.as_ref().map(|edit| {
+            if edit.revoking {
+                "stop"
+            } else if edit.consent {
+                "on"
+            } else {
+                "off"
+            }
+        });
+        json!({
+            "off": matches!(status.host.mode, RemoteHostMode::Off),
+            "grants": status.host.grants.len(),
+            "managed": status.host.grants.iter().filter(|g| g.session_controls == Some(true)).count(),
+            "pending": status.host.pending_revocations,
+            "unsaved": self.account.unsaved_access,
+            "review": review,
+        })
+    }
+
     pub(super) fn manage_card(
         &self,
         card: Div,
         device: &Device,
         grant: &RemoteGrant,
+        status: &Status,
         cx: &Context<Self>,
     ) -> Div {
-        let Some(status) = self.pairing_status() else {
-            return card;
-        };
         let shown = Edit::open(device, grant, status);
         let Some(edit) = self
             .account
@@ -157,7 +182,7 @@ impl Preferences {
 
         let card = if edit.revoking {
             card.child(self.note(format!(
-                "{} disconnects now. You have to approve it again before it can use this computer.", device.label
+                "Stop access for {} on this computer? You will need to approve it again to reconnect.", device.label
             )).px_4().py_2())
         } else {
             let label = format!(
@@ -181,14 +206,17 @@ impl Preferences {
                         cx.notify();
                     }
                 }));
-            card.child(self.row(label, MANAGE_DESCRIPTION, switch))
+            let row = self.row(label, MANAGE_DESCRIPTION, switch);
+            #[cfg(feature = "driver")]
+            let row = row.key_context("DriverAccessToggle");
+            card.child(row)
         };
         let confirm = edit.clone();
-        let save = button(
+        let save = decision_button(
             format!("access-confirm-{}", device.id),
             if edit.revoking { "Stop access" } else { "Save" },
             cx,
-            move |this, _, cx| {
+            move |this, cx| {
                 if this.account.pairing.manage.as_ref() == Some(&confirm)
                     && let Some(status) = this.pairing_status()
                     && let Some(action) = confirm.decision(status)
@@ -198,17 +226,19 @@ impl Preferences {
             },
         )
         .disabled(!edit.saveable());
+        #[cfg(feature = "driver")]
+        let save = save.key_context("DriverAccessConfirm");
         let save = if edit.revoking {
             save.danger()
         } else {
             save.primary()
         };
         let cancel = edit.clone();
-        let cancel = button(
+        let cancel = decision_button(
             format!("access-cancel-{}", device.id),
             "Cancel",
             cx,
-            move |this, _, cx| {
+            move |this, cx| {
                 if cancel.displayed(this) {
                     this.account.pairing.manage = None;
                     cx.notify();
@@ -216,15 +246,23 @@ impl Preferences {
             },
         )
         .ghost();
+        #[cfg(feature = "driver")]
+        let cancel = cancel.key_context("DriverAccessCancel");
         card.child(actions().px_4().pb_3().child(save).child(cancel))
     }
 
     fn review_access(&self, edit: Edit, label: &'static str, cx: &Context<Self>) -> Button {
-        button(
+        #[cfg(feature = "driver")]
+        let context = if edit.revoking {
+            "DriverAccessRevoke"
+        } else {
+            "DriverAccessManage"
+        };
+        let button = decision_button(
             format!("review-access-{}-{}", edit.target.device_id, edit.revoking),
             label,
             cx,
-            move |this, _, cx| {
+            move |this, cx| {
                 if this
                     .pairing_status()
                     .is_some_and(|status| edit.current(status))
@@ -234,6 +272,10 @@ impl Preferences {
                 }
             },
         )
+        .disabled(self.pairing_status().is_none());
+        #[cfg(feature = "driver")]
+        let button = button.key_context(context);
+        button
     }
 }
 
@@ -313,7 +355,7 @@ mod tests {
     }
 
     fn open(current: &Status) -> (Device, RemoteGrant, Edit) {
-        let device = current.devices().into_iter().next().unwrap();
+        let device = current.access_devices().into_iter().next().unwrap();
         let grant = device.grant.clone().unwrap();
         let edit = Edit::open(&device, &grant, current);
         (device, grant, edit)
@@ -370,6 +412,35 @@ mod tests {
         let mut changed = original.clone();
         changed.client.snapshot.as_mut().unwrap().devices[1].label = "Other".into();
         assert!(!edit.current(&changed));
+    }
+
+    #[::core::prelude::v1::test]
+    fn an_unlisted_grant_only_allows_withdrawal_and_cannot_follow_a_replacement() {
+        let mut offline = status(vec![Scope::Read, Scope::Operate], Some(true));
+        assert_eq!(offline.access_devices().len(), 1);
+        let online = offline.clone();
+        offline.host.mode = RemoteHostMode::Off;
+        offline.client = Default::default();
+        assert!(offline.devices().is_empty());
+        let (saved, _, mut edit) = open(&offline);
+        assert!(saved.saved_only && !saved.accepting && saved.peer.is_none());
+        assert!(!edit.can_grant());
+        assert!(edit.toggle(false));
+        assert!(!edit.toggle(true));
+        assert!(matches!(
+            edit.decision(&offline),
+            Some(Host::SetSessionControls { allow: false, .. })
+        ));
+        assert!(edit.decision(&online).is_none());
+        let stop = Edit {
+            revoking: true,
+            ..edit
+        };
+        assert!(
+            matches!(stop.decision(&offline), Some(Host::Revoke { client_id }) if client_id == "phone")
+        );
+        offline.host.grants[0].request_id = "replacement".into();
+        assert!(stop.decision(&offline).is_none());
     }
 
     #[::core::prelude::v1::test]

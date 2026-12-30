@@ -116,6 +116,11 @@ HTML
     head=$(git -C "$root/workspace" rev-parse HEAD)
     printf "create refs/heads/topic%s $head\n" {00..31} | git -C "$root/workspace" update-ref --stdin
     ;;
+  remote-offline-grant|remote-offline-write-error)
+    touch "$root/control/offline-grant"
+    # Remote acceptance requires noninteractive streams for keyring isolation.
+    exec </dev/null
+    ;;
   import-session|import-read-only|export-session|launch-menus|whats-new|palette-accents|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
   *) scenario=$journey ;;
 esac
@@ -148,7 +153,7 @@ export BYTEBITE_CODE_CODEX_TRACE_DIR="$root/trace" BYTEBITE_CODE_CODEX_CONTROL_D
 export BYTEBITE_CODE_CODEX_SCENARIO="$scenario"
 export RUST_BACKTRACE=1
 cd "$root"
-if [[ $journey == initial-provider-* || $journey == main-stop || $journey == side-stop || $journey == offline-history || $scenario == large-output || $scenario == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
+if [[ $journey == initial-provider-* || $journey == main-stop || $journey == side-stop || $journey == offline-history || $journey == remote-offline-write-error || $scenario == large-output || $scenario == stream-reply || $scenario == question-pair || $scenario == usage-limit-superseded ]]; then
   (
     deadline=$((SECONDS + 245))
     await_marker() {
@@ -163,6 +168,17 @@ if [[ $journey == initial-provider-* || $journey == main-stop || $journey == sid
       exit 1
     }
     case "$journey" in
+      remote-offline-write-error)
+        await_marker evidence/events.jsonl '"name":"block-access"'
+        [[ -f store/remote-host.json && ! -L store/remote-host.json ]]
+        mv store/remote-host.json control/before-revoke.json
+        mkdir store/remote-host.json
+        touch control/access-blocked
+        await_marker evidence/events.jsonl '"name":"restore-access-file"'
+        rmdir store/remote-host.json
+        mv control/before-revoke.json store/remote-host.json
+        touch control/access-writable
+        ;;
       initial-provider-*)
         await_marker evidence/events.jsonl '"name":"release-check"'
         touch control/release-check
@@ -215,6 +231,10 @@ tail -20 "$root/driver.log"
 tail -1 "$root/evidence/events.jsonl" | grep -q '"result":"passed"'
 if [[ $journey == draft-branch ]]; then
   [[ $(git -C "$root/workspace" branch --show-current) == main ]]
+fi
+if [[ $journey == remote-offline-grant || $journey == remote-offline-write-error ]]; then
+  [[ -s trace/codex.jsonl ]]
+  [[ $(grep -Ec '"method":"(thread|turn)/' trace/codex.jsonl) == 0 ]]
 fi
 if [[ $journey == main-stop || $journey == side-stop ]]; then
   [[ -f control/provider-streaming ]]

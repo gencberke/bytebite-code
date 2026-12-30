@@ -136,6 +136,14 @@ impl Remote {
             .await
     }
 
+    pub(crate) async fn settings_status(&self) -> Result<(Status, bool), String> {
+        Ok((self.status().await?, self.host.has_unsaved_access()?))
+    }
+
+    pub(crate) fn retry_access_save(&self) -> Result<(), String> {
+        self.host.retry_access_save()
+    }
+
     pub fn grant_changes(&self) -> tokio::sync::watch::Receiver<Option<Directory>> {
         self.drafts.directory.subscribe()
     }

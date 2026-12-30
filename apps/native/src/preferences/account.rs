@@ -21,6 +21,7 @@ enum Busy {
     Enrollment,
     Enabling,
     Disabling,
+    Access,
     Other,
 }
 
@@ -78,6 +79,7 @@ pub(super) struct Account {
     username: Entity<InputState>,
     password: Option<Entity<InputState>>,
     status: Option<Status>,
+    pub(super) unsaved_access: bool,
     recovery: Option<String>,
     error: Option<String>,
     google: Option<String>,
@@ -94,6 +96,7 @@ pub(super) struct Account {
 
 pub(super) enum Request {
     Incoming(Host),
+    RetryAccessSave,
     Outgoing(Client),
     Setup {
         endpoint: String,
@@ -108,6 +111,7 @@ impl Request {
     async fn submit(self, remote: &Remote) -> Result<Reply, String> {
         match self {
             Self::Incoming(action) => remote.host(action).await.map(|_| Reply::Ok),
+            Self::RetryAccessSave => remote.retry_access_save().map(|_| Reply::Ok),
             Self::Outgoing(action) => remote.client(action).await,
             Self::Setup {
                 endpoint,
@@ -186,6 +190,7 @@ impl Account {
             username: cx.new(|cx| InputState::new(window, cx)),
             password: None,
             status: None,
+            unsaved_access: false,
             recovery: None,
             error: None,
             google: None,
@@ -373,6 +378,7 @@ impl Preferences {
     }
 
     pub fn set_account_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
+        let showing = visible && !self.account.window_visible && self.account_visible();
         let account = &mut self.account;
         account.window_visible = visible;
         if !visible {
@@ -381,6 +387,9 @@ impl Preferences {
         if account.poll.is_some()
             && needs_background_status(account.checking_reset, account.outgoing.as_ref())
         {
+            if showing {
+                cx.notify();
+            }
             return;
         }
         if !visible {
@@ -418,7 +427,8 @@ impl Preferences {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let result = crate::remote::owned_read(async move { remote.status().await }).await;
+            let result =
+                crate::remote::owned_read(async move { remote.settings_status().await }).await;
             let _ = this.update(cx, |this, cx| {
                 if !this.account_visible() || this.account.revision != revision {
                     return;
@@ -427,7 +437,8 @@ impl Preferences {
                 account.poll = None;
                 account.checking_reset = false;
                 match result {
-                    Ok(Ok(status)) => {
+                    Ok(Ok((status, unsaved))) => {
+                        account.unsaved_access = unsaved;
                         if let Some(target) = reset {
                             // Re-read before discarding even the in-memory drafts. A temporary
                             // status failure may already have recovered to a signed-in account.
@@ -439,6 +450,7 @@ impl Preferences {
                         }
                         if let Err(message) =
                             reconcile_pairing(&mut account.outgoing, &status.client)
+                            && account.error.is_none()
                         {
                             account.error = Some(message.into());
                         }
@@ -500,6 +512,10 @@ impl Preferences {
             Request::SignOut => Busy::SigningOut,
             Request::Incoming(Host::Allow | Host::Resume) => Busy::Enabling,
             Request::Incoming(Host::Disable) => Busy::Disabling,
+            Request::RetryAccessSave => Busy::Access,
+            Request::Incoming(
+                Host::Decide { .. } | Host::SetSessionControls { .. } | Host::Revoke { .. },
+            ) => Busy::Access,
             Request::Setup { .. } => Busy::Enrollment,
             Request::Outgoing(Client::Enable { .. } | Client::GoogleEnable { .. }) => {
                 Busy::Enrollment
@@ -518,17 +534,17 @@ impl Preferences {
         account.google_probe = None;
         account.signing_out = None;
         let refreshing = account.pairing.refreshing
-            || matches!(
-                request,
-                Request::Incoming(
-                    Host::Decide { .. } | Host::SetSessionControls { .. } | Host::Revoke { .. }
-                ) | Request::Outgoing(Client::Request { .. })
-            );
+            || busy == Busy::Access
+            || matches!(request, Request::Outgoing(Client::Request { .. }));
         // Retain the connection switch so Disable can preempt a slow decision.
         // Withhold only the device actions until a fresh reading arrives.
         account.pairing = super::pairing::Pairing::waiting(refreshing);
+        // Report uncertainty on the superseding action. A stale reply must
+        // never publish into a later account or overwrite a newer failure.
+        account.error = (busy == Busy::Disabling && account.busy == Some(Busy::Access)).then(||
+            "A device permission change was in progress. Check Your devices before allowing connections again.".into()
+        );
         account.busy = Some(busy);
-        account.error = None;
         account.revision = account.revision.wrapping_add(1);
         account.poll = None;
         account.checking_reset = false;
@@ -546,6 +562,7 @@ impl Preferences {
             account.status = None;
         }
         if matches!(request, Request::Outgoing(Client::Request { .. })) {
+            account.outgoing = None;
             account.requesting = Some(revision);
         }
         let setup = matches!(request, Request::Setup { .. });
@@ -932,7 +949,33 @@ impl Preferences {
     pub(super) fn remote_page(&self, cx: &Context<Self>) -> Div {
         let a = &self.account;
         let mut page = column().gap_3();
-        if let Some(message) = &a.error {
+        if a.unsaved_access && a.status.is_some() {
+            page =
+                page.child(
+                    actions()
+                        .child(self.error(
+                            "Access changed only for this run. Retry saving before restarting.",
+                        ))
+                        .child(
+                            super::pairing::decision_button(
+                                "retry-access-save",
+                                "Retry saving",
+                                cx,
+                                |this, cx| {
+                                    if this.account.unsaved_access && this.account_visible() {
+                                        this.run_remote(Request::RetryAccessSave, cx)
+                                    }
+                                },
+                            )
+                            .disabled(a.busy())
+                            .map(|button| {
+                                #[cfg(feature = "driver")]
+                                let button = button.key_context("DriverAccessRetry");
+                                button
+                            }),
+                        ),
+                );
+        } else if let Some(message) = &a.error {
             page = page.child(self.error(message.clone()));
         }
         if let Some(code) = &a.recovery {
