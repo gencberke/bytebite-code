@@ -358,6 +358,12 @@ impl Desktop {
                             cx,
                             move |this, w, cx| this.close_tab(key, w, cx),
                         )
+                        .map(|button| {
+                            #[cfg(feature = "driver")]
+                            let button = button
+                                .when(self.active == key, |b| b.key_context("DriverCurrentClose"));
+                            button
+                        })
                         .size(px(20.))
                         .opacity(if menu_open { 1. } else { 0. })
                         .group_hover("session-tab", |s| s.opacity(1.))
@@ -510,14 +516,23 @@ impl Desktop {
                 );
         }
         if split {
-            controls = controls.child(icon(
-                format!("close-pane-{slot}"),
-                "Close pane",
-                "x",
-                p,
-                cx,
-                move |s, w, cx| s.close_pane(current, w, cx),
-            ));
+            controls = controls.child(
+                icon(
+                    format!("close-pane-{slot}"),
+                    "Close pane",
+                    "x",
+                    p,
+                    cx,
+                    move |s, w, cx| s.close_pane(current, w, cx),
+                )
+                .map(|button| {
+                    #[cfg(feature = "driver")]
+                    let button = button.when(self.active == current, |b| {
+                        b.key_context("DriverCurrentPaneClose")
+                    });
+                    button
+                }),
+            );
         }
         controls
     }

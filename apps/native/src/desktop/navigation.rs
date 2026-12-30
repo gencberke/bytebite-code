@@ -1,5 +1,6 @@
 //! Session navigation keeps tab identity stable while the visible groups change.
 use super::*;
+mod close;
 mod layout;
 mod loading;
 pub(super) use loading::Loading;
@@ -29,8 +30,19 @@ pub(super) struct Navigation {
     deferred_selection: bool,
     places: Vec<Option<String>>,
     index: usize,
-    // SelectSession command id and, for Back/Forward only, the requested index.
-    pending: Option<(String, Option<Traversal>)>,
+    pending: Option<(String, Pending)>,
+}
+
+enum Pending {
+    Visible,
+    History(Traversal),
+    Close(close::Close),
+}
+
+enum Activation {
+    Request,
+    History(usize),
+    Accepted,
 }
 
 #[derive(Clone, Copy)]
@@ -53,7 +65,7 @@ impl Navigation {
         if active.is_some_and(&gone) {
             self.pending = None;
             self.deferred_selection = false;
-        } else if let Some((_, Some(traversal))) = &self.pending
+        } else if let Some((_, Pending::History(traversal))) = &self.pending
             && self
                 .places
                 .get(traversal.index)
@@ -460,18 +472,23 @@ impl Desktop {
         if self.active == key {
             self.navigation.revision += 1;
         }
-        self.activate_place(key, destination, window, cx);
+        self.activate_place(
+            key,
+            destination.map_or(Activation::Request, Activation::History),
+            window,
+            cx,
+        );
         self.focus_editor(window, cx);
     }
 
     pub(super) fn activate(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        self.activate_place(key, None, window, cx);
+        self.activate_place(key, Activation::Request, window, cx);
     }
 
     fn activate_place(
         &mut self,
         key: TabId,
-        destination: Option<usize>,
+        activation: Activation,
         window: &mut Window,
         cx: &mut Cx,
     ) {
@@ -508,14 +525,15 @@ impl Desktop {
                 // Explicit project buttons choose their target in this same turn.
                 self.restore_when_returning(key, window, cx);
             }
-            if let Some(index) = destination {
-                // History traversal already sent SelectSession.
-                self.navigation.index = index;
-            } else {
-                if !returning && self.navigation.places.is_empty() {
-                    self.record_active_place();
+            match activation {
+                Activation::History(index) => self.navigation.index = index,
+                Activation::Accepted => self.record_active_place(),
+                Activation::Request => {
+                    if !returning && self.navigation.places.is_empty() {
+                        self.record_active_place();
+                    }
+                    self.request_selection(self.selection_target(session_id), None, cx);
                 }
-                self.request_selection(self.selection_target(session_id), None, cx);
             }
         }
         self.dismiss(cx);
@@ -527,7 +545,7 @@ impl Desktop {
     pub(super) fn session_started(&mut self, cx: &mut Cx) {
         self.navigation.revision += 1;
         let nav = &mut self.navigation;
-        if let Some((_, Some(traversal))) = &nav.pending {
+        if let Some((_, Pending::History(traversal))) = &nav.pending {
             // The draft in this tab became a Session while Back was in flight.
             // Preserve the requested index and update the place we are leaving,
             // so Forward can return to the actual conversation.
@@ -556,7 +574,7 @@ impl Desktop {
     }
 
     pub(super) fn supersede_traversal(&mut self) {
-        if let Some((_, Some(traversal))) = &mut self.navigation.pending {
+        if let Some((_, Pending::History(traversal))) = &mut self.navigation.pending {
             traversal.superseded = true;
         }
     }
@@ -623,7 +641,8 @@ impl Desktop {
             index,
             superseded: false,
         });
-        self.navigation.pending = sent.then_some((token, traversal));
+        self.navigation.pending =
+            sent.then_some((token, traversal.map_or(Pending::Visible, Pending::History)));
         cx.notify();
     }
 
@@ -634,25 +653,29 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some((pending, destination)) = &self.navigation.pending else {
+        let Some((_, destination)) = self
+            .navigation
+            .pending
+            .take_if(|(pending, _)| pending == token)
+        else {
             return;
         };
-        if pending != token {
-            return;
-        }
-        let destination = *destination;
-        self.navigation.pending = None;
         let accepted = result
             .as_ref()
             .ok()
             .filter(|r| r.command_id == token && r.accepted);
-        // Only a traversal could have selected a place we cannot open
-        // behind Quit. A refused ordinary selection is already settled.
-        if self.closing() && destination.is_some() {
+        // A guarded selection cannot replace the visible editor behind Quit.
+        if self.closing() && !matches!(destination, Pending::Visible) {
             self.navigation.deferred_selection = true;
             return;
         }
-        if let Some(Traversal {
+        if let Pending::Close(close) = destination {
+            if let Some(receipt) = accepted
+                && (receipt.session_id != close.session || !self.finish_close(close, w, cx))
+            {
+                self.reselect_active(cx);
+            }
+        } else if let Pending::History(Traversal {
             origin,
             index,
             superseded,
@@ -764,7 +787,7 @@ impl Desktop {
         }
     }
 
-    fn can_remove_tab(&mut self, key: TabId, cx: &mut Cx) -> bool {
+    fn ready_to_remove(&mut self, key: TabId, cx: &mut Cx) -> bool {
         let Some(tab) = self.tabs.get(&key) else {
             return false;
         };
@@ -774,41 +797,11 @@ impl Desktop {
             cx.notify();
             return false;
         }
-        self.allow_queue_close(key, cx) && self.persist(key)
+        self.allow_queue_close(key, cx)
     }
 
-    pub(super) fn close_tab(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if self.layout.keys().len() == 1 && self.tabs.get(&key).is_some_and(|t| t.session.is_none())
-        {
-            return;
-        }
-        if !self.can_remove_tab(key, cx) {
-            cx.notify();
-            return;
-        }
-        self.forget_tab(key, None, window, cx);
-    }
-
-    pub(super) fn close_pane(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if !self.layout.split() || self.covered() || !self.dismiss(cx) {
-            return;
-        }
-        let Some(pane) = self.layout.pane(key) else {
-            return;
-        };
-        let keys = pane.tabs.clone();
-        // All drafts and queued edits must be safe before removing the first tab.
-        if !keys.iter().all(|id| self.can_remove_tab(*id, cx)) {
-            cx.notify();
-            return;
-        }
-        for id in keys {
-            self.layout.remove(id);
-            self.tabs.remove(&id);
-            self.pages.remove_tab(id);
-        }
-        self.activate(self.layout.panes[0].current, w, cx);
-        self.focus_editor(w, cx);
+    fn can_remove_tab(&mut self, key: TabId, cx: &mut Cx) -> bool {
+        self.ready_to_remove(key, cx) && self.persist(key)
     }
 
     pub(super) fn forget_tab(

@@ -1,0 +1,143 @@
+//! A user close that changes the visible editor must wait for the engine.
+//! Removing a vanished Session is a separate reconciliation path.
+use super::*;
+
+#[derive(PartialEq, Eq)]
+pub(super) struct Close {
+    origin: TabId,
+    revision: u64,
+    epoch: String,
+    pane: bool,
+    keys: Vec<TabId>,
+    next: Option<TabId>,
+    pub(super) session: Option<String>,
+}
+
+impl Desktop {
+    fn close_target(&self, pane: bool) -> Option<Close> {
+        let origin = self.active;
+        let keys = if pane {
+            if !self.layout.split() {
+                return None;
+            }
+            self.layout.pane(origin)?.tabs.clone()
+        } else {
+            vec![origin]
+        };
+        let mut remaining = self.layout.clone();
+        let mut next = None;
+        for &key in &keys {
+            next = remaining.remove(key);
+        }
+        let session = match next {
+            Some(key) => self.tabs.get(&key)?.ordinary_session().map(str::to_owned),
+            None => None,
+        };
+        Some(Close {
+            origin,
+            revision: self.navigation.revision,
+            epoch: self.model.snapshot.epoch.clone(),
+            pane,
+            keys,
+            next,
+            session,
+        })
+    }
+
+    fn request_close_selection(&mut self, pane: bool, cx: &mut Cx) {
+        let Some(close) = self.close_target(pane) else {
+            return;
+        };
+        if matches!(&self.navigation.pending, Some((_, Pending::Close(prior))) if *prior == close)
+            || !close.keys.iter().all(|&key| self.ready_to_remove(key, cx))
+        {
+            return;
+        }
+        let token = id();
+        let command = Command::SelectSession {
+            command_id: token.clone(),
+            session_id: close.session.clone(),
+        };
+        if self.send(command, cx) {
+            self.navigation.deferred_selection = false;
+            self.navigation.pending = Some((token, Pending::Close(close)));
+        }
+    }
+
+    pub(super) fn finish_close(&mut self, close: Close, w: &mut Window, cx: &mut Cx) -> bool {
+        // A later edit, reordered pane, replacement Session or changed
+        // epoch invalidates the entire operation, including any focus move.
+        if self.covered()
+            || self.popover.is_some()
+            || !self.can_select_tab(cx)
+            || self.close_target(close.pane).as_ref() != Some(&close)
+            || !close.keys.iter().all(|&key| self.can_remove_tab(key, cx))
+        {
+            return false;
+        }
+        let next = match close.next {
+            Some(key) => key,
+            None => {
+                // Keep the old tab until the replacement draft can be opened.
+                let Some(key) = self.make_tab(None, w, cx) else {
+                    return false;
+                };
+                self.layout.open(close.origin, key, false);
+                key
+            }
+        };
+        self.remove_tabs(&close.keys);
+        self.activate_place(next, Activation::Accepted, w, cx);
+        self.focus_editor(w, cx);
+        true
+    }
+
+    fn remove_tabs(&mut self, keys: &[TabId]) {
+        for &id in keys {
+            self.layout.remove(id);
+            self.tabs.remove(&id);
+            self.pages.remove_tab(id);
+        }
+    }
+
+    pub(in crate::desktop) fn close_tab(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        if self.layout.keys().len() == 1 && self.tabs.get(&key).is_some_and(|t| t.session.is_none())
+        {
+            return;
+        }
+        if self.active == key {
+            self.request_close_selection(false, cx);
+        } else {
+            self.retire_tab(key, w, cx);
+        }
+    }
+
+    pub(in crate::desktop) fn close_pane(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        if !self.layout.split() || self.covered() || !self.dismiss(cx) {
+            return;
+        }
+        let Some(pane) = self.layout.pane(key) else {
+            return;
+        };
+        if pane.tabs.contains(&self.active) {
+            self.request_close_selection(true, cx);
+            return;
+        }
+        let keys = pane.tabs.clone();
+        if !keys.iter().all(|&id| self.can_remove_tab(id, cx)) {
+            cx.notify();
+            return;
+        }
+        self.remove_tabs(&keys);
+        self.activate(self.active, w, cx);
+        self.focus_editor(w, cx);
+    }
+
+    pub(in crate::desktop) fn retire_tab(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        if self.can_remove_tab(key, cx) {
+            self.forget_tab(key, None, w, cx);
+        } else {
+            cx.notify();
+        }
+    }
+}

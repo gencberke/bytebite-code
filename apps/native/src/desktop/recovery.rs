@@ -215,7 +215,7 @@ impl Desktop {
                     tab.cancel_loading();
                     tab.loading.behind = false;
                 }
-                self.close_tab(key, window, cx);
+                self.retire_tab(key, window, cx);
             }
             for key in self.tabs.keys().copied().collect::<Vec<_>>() {
                 if let Some(tab) = self.tabs.get_mut(&key)

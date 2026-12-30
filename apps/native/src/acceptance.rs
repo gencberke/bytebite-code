@@ -121,6 +121,8 @@ enum Step {
     AddProject,
     FocusTabActions,
     FocusSidebarToggle,
+    FocusCurrentClose,
+    FocusCurrentPaneClose,
     FocusBeforeOtherSession,
     FocusExtensionAsk,
     FocusPanelTabClose,
@@ -1487,6 +1489,8 @@ impl Plan {
                 Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
                 Step::FocusTabActions
                 | Step::FocusSidebarToggle
+                | Step::FocusCurrentClose
+                | Step::FocusCurrentPaneClose
                 | Step::FocusBeforeOtherSession
                 | Step::FocusExtensionAsk
                 | Step::FocusNewPanel
@@ -1508,6 +1512,8 @@ impl Plan {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
                         Step::FocusSidebarToggle => "DriverSidebarToggle",
+                        Step::FocusCurrentClose => "DriverCurrentClose",
+                        Step::FocusCurrentPaneClose => "DriverCurrentPaneClose",
                         Step::FocusBeforeOtherSession => "DriverOtherSession",
                         Step::FocusExtensionAsk => "DriverExtensionAsk",
                         Step::FocusNewPanel => "DriverNewPanel",
@@ -1956,6 +1962,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("unattended".into(), d.preferences.read(cx).unattended_evidence()),
             ("settings_access".into(), d.preferences.read(cx).access_evidence()),
             ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
+            ("close_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverCurrentClose")))),
             ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),
             ("rename_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverRename")))),
             ("pin_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverPin")))),

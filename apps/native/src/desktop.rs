@@ -1003,7 +1003,7 @@ impl Desktop {
                 .collect();
             for k in gone {
                 let before = self.navigation.revision;
-                self.close_tab(k, window, cx);
+                self.retire_tab(k, window, cx);
                 self.sidebar_state
                     .undo
                     .follow_close(k, before, self.navigation.revision);
