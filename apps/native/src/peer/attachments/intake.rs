@@ -107,6 +107,8 @@ impl PeerView {
         };
         let count = c.attachments.len();
         let (parked, bytes) = self.retained.usage();
+        let parked = parked + self.parked_files.0;
+        let bytes = bytes + self.parked_files.1;
         let remaining = TOTAL - c.attachments.iter().map(|a| a.bytes.len()).sum::<usize>();
         self.notice = None;
         c.picking = Some(cx.spawn(async move |this, cx| {

@@ -1,37 +1,9 @@
 //! Focus ownership for transient views. Only a visible surface may subscribe to
 //! live usage, offer suggestions or continue a pending branch switch.
 use super::*;
-use crate::remote::archive::Archived;
 
-pub(super) enum Listed {
-    Active { epoch: String, session: String },
-    Archived(Archived),
-    Search(Box<crate::search::PeerChoice>),
-}
-
-impl Listed {
-    fn epoch(&self) -> &str {
-        match self {
-            Self::Active { epoch, .. } => epoch,
-            Self::Archived(row) => &row.epoch,
-            Self::Search(hit) => &hit.epoch,
-        }
-    }
-
-    fn current(&self, desktop: &Desktop, peer: &crate::remote::Peer, cx: &Cx) -> bool {
-        match self {
-            Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session),
-            Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
-            Self::Search(hit) => {
-                &hit.peer == peer
-                    && desktop
-                        .search
-                        .as_ref()
-                        .is_some_and(|s| s.read(cx).current_choice(hit, s.entity_id()))
-            }
-        }
-    }
-}
+mod computers;
+pub(super) use computers::Listed;
 
 pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsaved draft text and queue edits kept only in this window will be lost.";
 
@@ -45,7 +17,7 @@ impl Desktop {
                 return false;
             }
             let (drafts, reads) = peer.update(cx, |view, cx| (view.leave(cx), view.take_reads()));
-            self.remote_drafts = drafts;
+            self.remote_drafts.put(drafts);
             self.sidebar_state.return_reads(reads);
             self.peer = None;
             self.sidebar_state.visiting_archive = false;
@@ -170,144 +142,6 @@ impl Desktop {
         self.popover = Some(which);
         self.sync_usage_watch(cx);
         cx.notify();
-    }
-
-    pub(super) fn open_peer(
-        &mut self,
-        peer: crate::remote::Peer,
-        label: String,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        self.open_peer_at(peer, label, None, window, cx);
-    }
-
-    pub(super) fn open_peer_at(
-        &mut self,
-        peer: crate::remote::Peer,
-        label: String,
-        target: Option<Listed>,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        if self.closing()
-            || self.switching_peer
-            || self.peer.is_some()
-            || !self.dismiss(cx)
-            || !self.preferences.read(cx).can_close()
-        {
-            return;
-        }
-        if target
-            .as_ref()
-            .is_some_and(|row| !row.current(self, &peer, cx))
-        {
-            return;
-        }
-        let epoch = target.as_ref().map(Listed::epoch);
-        let Some(retained) = self.remote_drafts.take_for_epoch(&peer, epoch) else {
-            self.switching_peer = true;
-            let answer = window.prompt(
-                PromptLevel::Warning,
-                "Discard unsaved work from the previous remote connection?",
-                Some(REMOTE_LOSS),
-                &[
-                    PromptButton::cancel("Cancel"),
-                    PromptButton::new("Discard and switch"),
-                ],
-                cx,
-            );
-            cx.spawn_in(window, async move |this, cx| {
-                let discard = answer.await == Ok(1);
-                let _ = this.update_in(cx, |this, window, cx| {
-                    this.switching_peer = false;
-                    if discard
-                        && !this.closing()
-                        && this.preferences.read(cx).can_close()
-                        && target
-                            .as_ref()
-                            .is_none_or(|row| row.current(this, &peer, cx))
-                    {
-                        this.remote_drafts = Retained::default();
-                        this.enter_peer(peer, label, target, Retained::default(), window, cx);
-                    } else if discard && target.is_some() {
-                        this.notice = Some("The remote session changed. Your unsaved work is still in this window.".into());
-                        cx.notify();
-                    }
-                });
-            })
-            .detach();
-            return;
-        };
-        self.enter_peer(peer, label, target, retained, window, cx);
-    }
-
-    fn enter_peer(
-        &mut self,
-        peer: crate::remote::Peer,
-        label: String,
-        target: Option<Listed>,
-        retained: Retained,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        self.settings = false;
-        self.library = false;
-        self.search = None;
-        self.sidebar_state.visiting_archive = matches!(target, Some(Listed::Archived(_)));
-        self.sync_activity_computers(false, cx);
-        let view = cx.new(|cx| {
-            let mut view = PeerView::new(
-                self.remote.clone(),
-                peer.clone(),
-                label,
-                self.palette,
-                retained,
-                cx,
-            );
-            match target {
-                Some(Listed::Active { epoch, session }) => view.open_listed(epoch, session, false),
-                Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),
-                Some(Listed::Search(choice)) => {
-                    self.search_picks
-                        .remember_peer(&choice.grant, &choice.query, &choice.session);
-                    view.open_search(choice.epoch, choice.session, choice.hit);
-                }
-                None => {}
-            }
-            self.sidebar_state.transfer_to_reader(&peer, &mut view);
-            view.set_window_visible(self.usage_watch.visible, cx);
-            view
-        });
-        cx.subscribe_in(
-            &view,
-            window,
-            |this, source, event: &PeerEvent, window, cx| {
-                if this.peer.as_ref() != Some(source) {
-                    return;
-                }
-                let archive = this.sidebar_state.visiting_archive
-                    && this.sidebar
-                    && this.preferences.read(cx).tray().is_some();
-                match event {
-                    PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
-                    _ if !this.leave_peer(cx) => return,
-                    PeerEvent::Close => {
-                        this.sync_surface(window, cx);
-                        if archive {
-                            this.archive_heading.focus(window, cx);
-                        } else {
-                            this.focus_editor(window, cx);
-                        }
-                    }
-                    PeerEvent::Settings => this.show_settings(false, window, cx),
-                }
-            },
-        )
-        .detach();
-        self.peer = Some(view);
-        self.focus.focus(window, cx);
-        self.sync_surface(window, cx);
     }
 
     pub(super) fn show_extensions(

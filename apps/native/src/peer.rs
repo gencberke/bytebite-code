@@ -40,7 +40,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
 };
-pub use retention::Retained;
+pub use retention::{Parked, Retained, Switch};
 use std::time::Duration;
 use uuid::Uuid;
 
@@ -92,6 +92,7 @@ pub struct PeerView {
     import: Option<import::Import>,
     upload: Option<attachments::Upload>,
     retained: retention::Retained,
+    parked_files: (usize, usize),
     deliveries: Option<delivery::Deliveries>,
     management: Option<lifecycle::Menu>,
     fork_recovery: Option<forks::Recovery>,
@@ -161,6 +162,7 @@ impl PeerView {
             import: None,
             upload: None,
             retained,
+            parked_files: (0, 0),
             deliveries: None,
             management: None,
             fork_recovery: None,
@@ -229,7 +231,9 @@ impl PeerView {
     }
 
     pub fn can_close(&self, cx: &App) -> bool {
-        self.can_hide() && !self.upload_in_progress(cx)
+        self.can_hide()
+            && !self.upload_in_progress(cx)
+            && self.composer.as_ref().is_none_or(|c| c.picking.is_none())
     }
 
     pub fn can_hide(&self) -> bool {
@@ -284,7 +288,7 @@ impl PeerView {
         self.close_terminal(cx);
         self.close_files(cx);
         self.reading = None;
-        self.park_edit();
+        self.park_edit(cx);
         self.park_questions(cx);
         self.receipt = Default::default();
         self.session = None;

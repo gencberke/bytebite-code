@@ -17,8 +17,32 @@ pub struct PeerChoice {
     pub query: String,
     pub session: String,
     pub hit: Option<SearchHit>,
+    title: String,
+    floor: u32,
     view: gpui::EntityId,
     generation: u64,
+}
+
+impl PeerChoice {
+    // After a discard dialog the previous confirmation can no longer
+    // authorize switching. Read the precise title or Item again.
+    pub async fn confirm(&mut self, remote: &crate::remote::Remote) -> Result<(), String> {
+        if let Some(hit) = &mut self.hit {
+            *hit = SearchHit::new(hit.hit().clone());
+            hit.confirm(remote, &self.peer, &self.epoch).await?;
+            Ok(())
+        } else {
+            remote
+                .confirm_title(
+                    &self.peer,
+                    &self.epoch,
+                    self.floor,
+                    &self.session,
+                    &self.title,
+                )
+                .await
+        }
+    }
 }
 
 impl std::fmt::Debug for PeerChoice {
@@ -89,6 +113,8 @@ impl SearchView {
             query: page.query.clone(),
             session,
             hit: hit.map(SearchHit::new),
+            title,
+            floor,
             view: cx.entity_id(),
             generation: ticket,
         });
@@ -97,16 +123,7 @@ impl SearchView {
         cx.notify();
         self.open_task = Some(cx.spawn_in(window, async move |this, cx| {
             let checked = owned_read(async move {
-                if let Some(hit) = &mut choice.hit {
-                    hit.confirm(&remote, &choice.peer, &choice.epoch)
-                        .await
-                        .ok()?;
-                } else {
-                    remote
-                        .confirm_title(&choice.peer, &choice.epoch, floor, &choice.session, &title)
-                        .await
-                        .ok()?;
-                }
+                choice.confirm(&remote).await.ok()?;
                 Some(choice)
             })
             .await;

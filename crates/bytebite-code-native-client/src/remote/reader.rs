@@ -129,6 +129,37 @@ impl Remote {
         status.reader_route(peer)
     }
 
+    /// Validate a switch that could discard local work, even when the user
+    /// chose a computer without a Session. Fetch one page, never subscribe.
+    pub async fn visit_epoch(&self, peer: &Peer, label: &str) -> Result<String, String> {
+        if !self
+            .reader_status()
+            .await?
+            .devices()
+            .iter()
+            .any(|device| device.peer.as_ref() == Some(peer) && device.label == label)
+            || !self.readable(peer)
+        {
+            return Err(CHANGED.into());
+        }
+        let Reply::Overview { epoch, .. } = self
+            .agent(
+                peer,
+                Call::Overview {
+                    archived: false,
+                    offset: 0,
+                },
+            )
+            .await?
+        else {
+            return Err(INVALID.into());
+        };
+        if epoch.is_empty() {
+            return Err(INVALID.into());
+        }
+        Ok(epoch)
+    }
+
     pub async fn cursor(&self, peer: &Peer) -> Result<String, String> {
         self.reader_status()
             .await?

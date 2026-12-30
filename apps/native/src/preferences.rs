@@ -72,7 +72,7 @@ pub enum Page {
 }
 
 impl Page {
-    pub(crate) fn label(self) -> &'static str {
+    pub fn label(self) -> &'static str {
         match self {
             Self::General => "General",
             Self::Appearance => "Appearance",
@@ -157,9 +157,8 @@ fn id() -> String {
 }
 
 impl Preferences {
-    #[cfg(feature = "driver")]
-    pub fn active_page(&self) -> &'static str {
-        self.page.label()
+    pub fn active_page(&self) -> Page {
+        self.page
     }
     pub fn new(
         host: &crate::host::Host,

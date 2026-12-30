@@ -61,6 +61,12 @@ impl Peer {
             && self.scopes.iter().all(|scope| other.permits(*scope))
     }
 
+    /// Compare parked work for conflict review only. Never authorize a read or
+    /// restore from this comparison, which ignores negotiated capabilities.
+    pub fn same_draft_owner(&self, other: &Self) -> bool {
+        self.same_grant(other)
+    }
+
     pub fn configure_models(&self) -> bool {
         self.manage() && self.catalog
     }

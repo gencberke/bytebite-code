@@ -1,0 +1,346 @@
+//! Check remote destinations before changing the window's active computer.
+//! Remote drafts stay parked until the checked switch commits in this window.
+use super::*;
+use crate::remote::archive::Archived;
+
+#[derive(Clone)]
+pub(in crate::desktop) enum Listed {
+    Active { epoch: String, session: String },
+    Archived(Archived),
+    Search(Box<crate::search::PeerChoice>),
+}
+
+impl Listed {
+    fn epoch(&self) -> &str {
+        match self {
+            Self::Active { epoch, .. } => epoch,
+            Self::Archived(row) => &row.epoch,
+            Self::Search(hit) => &hit.epoch,
+        }
+    }
+
+    fn current(&self, desktop: &Desktop, peer: &crate::remote::Peer, cx: &Cx) -> bool {
+        match self {
+            Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session),
+            Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
+            Self::Search(hit) => {
+                &hit.peer == peer
+                    && desktop
+                        .search
+                        .as_ref()
+                        .is_some_and(|s| s.read(cx).current_choice(hit, s.entity_id()))
+            }
+        }
+    }
+}
+
+// A Settings or machine-picker click has no listed epoch. Pin the actual
+// store before presenting a destructive option, then verify it again on OK.
+async fn check_destination(
+    remote: Remote,
+    peer: crate::remote::Peer,
+    label: String,
+    target: Option<Listed>,
+) -> Option<String> {
+    crate::remote::owned_read(async move {
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let epoch = remote.visit_epoch(&peer, &label).await.ok()?;
+            if let Some(row) = target {
+                if row.epoch() != epoch {
+                    return None;
+                }
+                let session = match &row {
+                    Listed::Active { session, .. } => session,
+                    Listed::Archived(entry) => &entry.session,
+                    Listed::Search(hit) => &hit.session,
+                };
+                let view = remote.control(&peer, session, &epoch).await.ok()?;
+                match (row, view.control.summary.archive) {
+                    (Listed::Active { .. }, None) => {}
+                    (Listed::Search(mut hit), None) => hit.confirm(&remote).await.ok()?,
+                    (Listed::Archived(entry), Some(stamp)) if entry.matches(stamp) => {}
+                    _ => return None,
+                }
+            }
+            remote.cursor(&peer).await.ok()?;
+            Some(epoch)
+        })
+        .await
+        .ok()
+        .flatten()
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+impl Desktop {
+    pub(in crate::desktop) fn open_peer(
+        &mut self,
+        peer: crate::remote::Peer,
+        label: String,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        self.open_peer_at(peer, label, None, window, cx);
+    }
+
+    pub(in crate::desktop) fn open_peer_at(
+        &mut self,
+        peer: crate::remote::Peer,
+        label: String,
+        target: Option<Listed>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if self.closing()
+            || self.switching_peer
+            || self.peer.is_some()
+            || !self.dismiss(cx)
+            || !self.preferences.read(cx).can_close()
+        {
+            return;
+        }
+        if target
+            .as_ref()
+            .is_some_and(|row| !row.current(self, &peer, cx))
+        {
+            return;
+        }
+        use crate::peer::Switch;
+        if !self.remote_drafts.is_empty() {
+            // A directory change can be pending on the observer.
+            let grants = self.remote.grant_changes();
+            let directory = grants.borrow();
+            if let Some(directory) = directory.as_ref() {
+                self.remote_drafts.reconcile(directory);
+            }
+            if !directory.as_ref().is_some_and(|d| d.lists(&peer)) {
+                self.notice = Some("Check the connection before opening this computer.".into());
+                cx.notify();
+                return;
+            }
+        }
+        let epoch = target.as_ref().map(Listed::epoch);
+        let initial = match self.remote_drafts.take_for_epoch(&peer, epoch) {
+            Ok(retained) => return self.enter_peer(peer, label, target, retained, window, cx),
+            Err(reason) => reason,
+        };
+        let origin = |this: &Desktop, cx: &Cx| {
+            (
+                this.navigation.revision,
+                this.active,
+                this.settings,
+                this.preferences.read(cx).active_page(),
+                this.library,
+                this.search.as_ref().map(|s| s.entity_id()),
+            )
+        };
+        let start = origin(self, cx);
+        let remote = self.remote.clone();
+        self.switching_peer = true;
+        cx.spawn_in(window, async move |this, cx| {
+            let valid = |desktop: &Desktop, cx: &Cx| {
+                !desktop.closing()
+                    && desktop.peer.is_none()
+                    && desktop.preferences.read(cx).can_close()
+                    && origin(desktop, cx) == start
+                    && remote.readable(&peer)
+                    && target
+                        .as_ref()
+                        .is_none_or(|row| row.current(desktop, &peer, cx))
+            };
+            let probe = || check_destination(remote.clone(), peer.clone(), label.clone(), target.clone());
+            let result = async {
+                let epoch = probe().await.ok_or(())?;
+                let review = this
+                    .update_in(cx, |desktop, window, cx| {
+                        if !valid(desktop, cx)
+                            || desktop.modal_blocks_input(window, cx)
+                            || desktop.remote_drafts.pending(&peer).as_ref() != Some(&initial)
+                        {
+                            return Err(());
+                        }
+                        Ok(desktop.remote_drafts.review(&peer, &epoch))
+                    })
+                    .map_err(|_| ())??;
+                let choice = match review {
+                    // No Session was selected and the current store matches.
+                    None => return Ok(Some((epoch, None))),
+                    Some(Switch::Conflict(visit)) => visit,
+                    Some(Switch::Full(visits)) => {
+                        // A name alone cannot identify one of two identically named visits.
+                        let choices = visits
+                            .iter()
+                            .filter(|v| v.identifiable(&visits))
+                            .collect::<Vec<_>>();
+                        if choices.is_empty() {
+                            let _ = this.update_in(cx, |desktop, _, cx| {
+                                desktop.notice = Some("The saved computer names overlap. Reopen a computer to finish its unsaved work.".into());
+                                cx.notify();
+                            });
+                            return Ok(None);
+                        }
+                        let mut buttons = vec![PromptButton::cancel("Cancel")];
+                        buttons.extend(
+                            choices
+                                .iter()
+                                .map(|v| PromptButton::new(format!("Choose {}…", v.label))),
+                        );
+                        let picker = this
+                            .update_in(cx, |_, window, cx| {
+                                window.prompt(
+                                    PromptLevel::Warning,
+                                    "Four computers have unsaved work",
+                                    Some("Choose which computer’s unsaved work to discard. You’ll be asked to confirm."),
+                                    &buttons,
+                                    cx,
+                                )
+                            })
+                            .map_err(|_| ())?;
+                        let Some(i) = picker.await.ok().and_then(|i| i.checked_sub(1)) else {
+                            return Ok(None);
+                        };
+                        choices.into_iter().nth(i).cloned().ok_or(())?
+                    }
+                };
+                let title = format!(
+                    "Discard unsaved work from the previous visit to {}?",
+                    choice.label
+                );
+                let detail = format!(
+                    "Attachments, unsent answers, draft edits and queue edits from that visit will be lost. Other visits are unaffected. Continue to {label}?"
+                );
+                let answer = this
+                    .update_in(cx, |desktop, window, cx| {
+                        if !valid(desktop, cx)
+                            || desktop.modal_blocks_input(window, cx)
+                            || desktop.remote_drafts.review(&peer, &epoch).as_ref() != Some(&initial)
+                        {
+                            return None;
+                        }
+                        Some(window.prompt(
+                            PromptLevel::Warning,
+                            &title,
+                            Some(&detail),
+                            &[
+                                PromptButton::cancel("Cancel"),
+                                PromptButton::new("Discard and switch"),
+                            ],
+                            cx,
+                        ))
+                    })
+                    .map_err(|_| ())?
+                    .ok_or(())?;
+                if answer.await != Ok(1) {
+                    return Ok(None);
+                }
+                if probe().await.as_ref() != Some(&epoch) {
+                    return Err(());
+                }
+                Ok(Some((epoch, Some(choice))))
+            }.await;
+            let _ = this.update_in(cx, |desktop, window, cx| {
+                desktop.switching_peer = false;
+                if let Ok(None) = result {
+                    return;
+                }
+                if let Ok(Some((epoch, choice))) = result
+                    && valid(desktop, cx)
+                    && !desktop.modal_blocks_input(window, cx)
+                {
+                    let grants = remote.grant_changes();
+                    let directory = grants.borrow();
+                    if let Some(d) = directory.as_ref().filter(|d| d.lists(&peer)) {
+                        desktop.remote_drafts.reconcile(d);
+                        let retained = desktop.remote_drafts.resolve(&peer, &epoch, &initial, choice.as_ref());
+                        drop(directory);
+                        if let Some(retained) = retained {
+                            return desktop.enter_peer(
+                                peer.clone(),
+                                label.clone(),
+                                target.clone(),
+                                retained,
+                                window,
+                                cx,
+                            );
+                        }
+                    }
+                }
+                desktop.notice =
+                    Some("The connection or selection changed. Choose the computer again.".into());
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    fn enter_peer(
+        &mut self,
+        peer: crate::remote::Peer,
+        label: String,
+        target: Option<Listed>,
+        retained: Retained,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        self.settings = false;
+        self.library = false;
+        self.search = None;
+        self.sidebar_state.visiting_archive = matches!(target, Some(Listed::Archived(_)));
+        self.sync_activity_computers(false, cx);
+        let view = cx.new(|cx| {
+            let mut view = PeerView::new(
+                self.remote.clone(),
+                peer.clone(),
+                label,
+                self.palette,
+                retained,
+                cx,
+            );
+            match target {
+                Some(Listed::Active { epoch, session }) => view.open_listed(epoch, session, false),
+                Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),
+                Some(Listed::Search(choice)) => {
+                    self.search_picks
+                        .remember_peer(&choice.grant, &choice.query, &choice.session);
+                    view.open_search(choice.epoch, choice.session, choice.hit);
+                }
+                None => {}
+            }
+            self.remote_drafts.reserve_files(&mut view);
+            self.sidebar_state.transfer_to_reader(&peer, &mut view);
+            view.set_window_visible(self.usage_watch.visible, cx);
+            view
+        });
+        cx.subscribe_in(
+            &view,
+            window,
+            |this, source, event: &PeerEvent, window, cx| {
+                if this.peer.as_ref() != Some(source) {
+                    return;
+                }
+                let archive = this.sidebar_state.visiting_archive
+                    && this.sidebar
+                    && this.preferences.read(cx).tray().is_some();
+                match event {
+                    PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
+                    _ if !this.leave_peer(cx) => return,
+                    PeerEvent::Close => {
+                        this.sync_surface(window, cx);
+                        if archive {
+                            this.archive_heading.focus(window, cx);
+                        } else {
+                            this.focus_editor(window, cx);
+                        }
+                    }
+                    PeerEvent::Settings => this.show_settings(false, window, cx),
+                }
+            },
+        )
+        .detach();
+        self.peer = Some(view);
+        self.focus.focus(window, cx);
+        self.sync_surface(window, cx);
+    }
+}

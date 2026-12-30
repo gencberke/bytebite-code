@@ -9,6 +9,36 @@ pub(super) struct Edit {
     input: Entity<TextareaState>,
 }
 
+pub(super) struct SavedEdit {
+    id: String,
+    original: String,
+    text: String,
+}
+
+impl Edit {
+    pub(super) fn save(self, cx: &App) -> SavedEdit {
+        SavedEdit {
+            id: self.id,
+            original: self.original,
+            text: self.input.read(cx).value().to_string(),
+        }
+    }
+}
+
+impl SavedEdit {
+    pub(super) fn mount(self, window: &mut Window, cx: &mut Context<PeerView>) -> Edit {
+        Edit {
+            id: self.id,
+            original: self.original,
+            input: cx.new(|cx| {
+                TextareaState::new(window, cx)
+                    .auto_grow(1, 6)
+                    .default_value(self.text)
+            }),
+        }
+    }
+}
+
 use crate::remote::queue::{allowed, complete};
 
 impl PeerView {
@@ -178,15 +208,14 @@ impl PeerView {
                             if !this.can_act() {
                                 return;
                             }
-                            this.edit = Some(Edit {
-                                id: id.clone(),
-                                original: original.clone(),
-                                input: cx.new(|cx| {
-                                    TextareaState::new(window, cx)
-                                        .auto_grow(1, 6)
-                                        .default_value(original.clone())
-                                }),
-                            });
+                            this.edit = Some(
+                                SavedEdit {
+                                    id: id.clone(),
+                                    original: original.clone(),
+                                    text: original.clone(),
+                                }
+                                .mount(window, cx),
+                            );
                             cx.notify();
                         })),
                 )

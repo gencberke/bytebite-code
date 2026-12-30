@@ -214,7 +214,7 @@ pub struct Desktop {
     awake: Awake,
     remote: Remote,
     peer: Option<Entity<PeerView>>,
-    remote_drafts: Retained,
+    remote_drafts: crate::peer::Parked,
     switching_peer: bool,
     extensions: Entity<Extensions>,
     library: bool,
@@ -327,14 +327,15 @@ impl Desktop {
                         let directory = grants.borrow_and_update();
                         activity::preview::check_grant(this, directory.as_ref(), cx);
                         this.check_archive_grants(directory.as_ref(), cx);
-                        if let Some(peer) = &this.peer {
-                            peer.update(cx, |view, cx| {
-                                activity::preview::check_grant(view, directory.as_ref(), cx)
-                            });
-                        }
                         if let Some(directory) = directory.as_ref() {
                             this.remote_drafts.reconcile(directory);
                             this.check_activity_grants(directory, cx);
+                        }
+                        if let Some(peer) = &this.peer {
+                            peer.update(cx, |view, cx| {
+                                this.remote_drafts.reserve_files(view);
+                                activity::preview::check_grant(view, directory.as_ref(), cx)
+                            });
                         }
                     })
                     .is_err()
@@ -454,7 +455,7 @@ impl Desktop {
                 }
                 if matches!(event, PreferencesEvent::SigningOut) {
                     this.suspend_activity_for_sign_out(cx);
-                    this.remote_drafts = Retained::default();
+                    this.remote_drafts = Default::default();
                     return;
                 }
                 if let PreferencesEvent::OpenPeer(peer, label) = event {

@@ -13,13 +13,168 @@ struct Saved {
 #[derive(Default)]
 pub struct Retained {
     drafts: Vec<Saved>,
-    edits: Vec<(DraftKey, queue::Edit)>,
+    edits: Vec<(DraftKey, queue::SavedEdit)>,
     pub(super) questions: requests::Drafts,
 }
 
+/// Only data is parked. Each visit borrows one owner's entire working set.
+/// Admission reserves space for the visit before new edits become possible.
+#[derive(Default)]
+pub struct Parked(Vec<Visit>);
+
+struct Visit {
+    review: Review,
+    work: Retained,
+}
+
+// Re-parking even the same owner and epoch invalidates an outstanding choice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Review {
+    id: Uuid,
+    pub label: String,
+}
+
+impl Review {
+    // The prompt names a computer. A unique visit ID alone cannot tell
+    // the user which of two similarly named computers would lose work.
+    pub fn identifiable(&self, visits: &[Self]) -> bool {
+        let key = |label: &str| {
+            label
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase()
+        };
+        let name = key(&self.label);
+        !name.is_empty()
+            && !self.label.chars().any(char::is_control)
+            && visits
+                .iter()
+                .all(|other| other.id == self.id || key(&other.label) != name)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum Switch {
+    Conflict(Review),
+    Full(Vec<Review>),
+}
+
+impl Parked {
+    const LIMIT: usize = 4;
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn put(&mut self, (label, work): (String, Retained)) {
+        if !work.is_empty() {
+            debug_assert!(self.0.len() < Self::LIMIT);
+            self.0.push(Visit {
+                review: Review {
+                    id: Uuid::new_v4(),
+                    label,
+                },
+                work,
+            });
+        }
+    }
+
+    pub fn reconcile(&mut self, directory: &crate::remote::Directory) {
+        self.0.retain(|visit| {
+            visit
+                .work
+                .key()
+                .is_some_and(|key| directory.retains_read_grant(&key.peer))
+        });
+    }
+
+    fn plan(&self, peer: &Peer, epoch: Option<&str>) -> Result<Option<usize>, Switch> {
+        for (index, visit) in self.0.iter().enumerate() {
+            let Some(key) = visit.work.key() else {
+                continue;
+            };
+            if key.peer.same_draft_owner(peer) {
+                if &key.peer == peer && epoch == Some(key.epoch.as_str()) {
+                    return Ok(Some(index));
+                }
+                return Err(Switch::Conflict(visit.review.clone()));
+            }
+        }
+        if self.0.len() >= Self::LIMIT {
+            return Err(Switch::Full(
+                self.0.iter().map(|v| v.review.clone()).collect(),
+            ));
+        }
+        Ok(None)
+    }
+
+    pub fn pending(&self, peer: &Peer) -> Option<Switch> {
+        self.plan(peer, None).err()
+    }
+
+    pub fn review(&self, peer: &Peer, epoch: &str) -> Option<Switch> {
+        self.plan(peer, Some(epoch)).err()
+    }
+
+    pub fn take_for_epoch(&mut self, peer: &Peer, epoch: Option<&str>) -> Result<Retained, Switch> {
+        Ok(self
+            .plan(peer, epoch)?
+            .map(|i| self.0.swap_remove(i).work)
+            .unwrap_or_default())
+    }
+
+    /// Consume a decision once, after the live directory has been reconciled.
+    /// A changed set of visits invalidates a pending confirmation.
+    pub fn resolve(
+        &mut self,
+        peer: &Peer,
+        epoch: &str,
+        original: &Switch,
+        choice: Option<&Review>,
+    ) -> Option<Retained> {
+        if self.pending(peer).as_ref() != Some(original) {
+            return None;
+        }
+        match choice {
+            None => self.take_for_epoch(peer, Some(epoch)).ok(),
+            Some(visit) if self.discard(peer, epoch, visit) => Some(Retained::default()),
+            _ => None,
+        }
+    }
+
+    fn discard(&mut self, peer: &Peer, epoch: &str, chosen: &Review) -> bool {
+        let Some(reason) = self.review(peer, epoch) else {
+            return false;
+        };
+        let allowed = match reason {
+            Switch::Conflict(old) => &old == chosen,
+            Switch::Full(visits) => visits.contains(chosen) && chosen.identifiable(&visits),
+        };
+        if !allowed {
+            return false;
+        }
+        let Some(i) = self.0.iter().position(|v| &v.review == chosen) else {
+            return false;
+        };
+        self.0.swap_remove(i);
+        true
+    }
+
+    pub fn reserve_files(&self, view: &mut PeerView) {
+        view.parked_files = self.usage();
+    }
+
+    fn usage(&self) -> (usize, usize) {
+        self.0
+            .iter()
+            .map(|visit| visit.work.usage())
+            .fold((0, 0), |(n, bytes), (m, size)| (n + m, bytes + size))
+    }
+}
+
 impl Retained {
-    // The window moves this single pool between visits. Its owner is checked
-    // before reopening and its epoch before restoring any session state.
+    // All drafts, questions and queue edits in one visit have the same owner.
     pub(super) fn key(&self) -> Option<&DraftKey> {
         self.drafts
             .first()
@@ -53,23 +208,12 @@ impl Retained {
     }
 
     pub fn reconcile(&mut self, directory: &crate::remote::Directory) {
-        if self.key().is_some_and(|key| directory.revoked(&key.peer)) {
-            *self = Self::default();
-        }
-    }
-
-    pub fn take_for(&mut self, peer: &Peer) -> Option<Self> {
-        self.take_for_epoch(peer, None)
-    }
-
-    pub fn take_for_epoch(&mut self, peer: &Peer, epoch: Option<&str>) -> Option<Self> {
         if self
             .key()
-            .is_some_and(|key| &key.peer != peer || epoch.is_some_and(|e| key.epoch != e))
+            .is_some_and(|key| !directory.retains_read_grant(&key.peer))
         {
-            return None;
+            *self = Self::default();
         }
-        Some(std::mem::take(self))
     }
 
     pub(super) fn has_unsaved(&self, key: &DraftKey) -> bool {
@@ -150,13 +294,13 @@ impl PeerView {
                 .is_some_and(|c| !c.attachments.is_empty() || c.unsaved.is_some())
     }
 
-    pub fn leave(&mut self, cx: &mut Context<Self>) -> Retained {
+    pub fn leave(&mut self, cx: &mut Context<Self>) -> (String, Retained) {
         self.clear_reader(cx);
         // The notification may have arrived while this reader was active.
         if let Some(directory) = self.remote.grant_changes().borrow().as_ref() {
             self.retained.reconcile(directory);
         }
-        std::mem::take(&mut self.retained)
+        (self.label.clone(), std::mem::take(&mut self.retained))
     }
 
     pub(super) fn park_composer(&mut self) {
@@ -172,23 +316,27 @@ impl PeerView {
         }
     }
 
-    pub(super) fn park_edit(&mut self) {
+    pub(super) fn park_edit(&mut self, cx: &App) {
         if let Some(mut key) = self.draft_key()
             && let Some(edit) = self.edit.take()
         {
             key.starting = false;
-            self.retained.edits.push((key, edit));
+            self.retained.edits.push((key, edit.save(cx)));
         }
     }
 
-    pub(super) fn restore_edit(&mut self) {
-        if self.edit.is_some() || self.archived || !self.peer.manage() {
+    pub(super) fn restore_edit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.retained.edits.is_empty()
+            || self.edit.is_some()
+            || self.archived
+            || !self.peer.manage()
+        {
             return;
         }
         if let Some(mut key) = self.draft_key() {
             key.starting = false;
             if let Some(i) = self.retained.edits.iter().position(|(k, _)| k == &key) {
-                self.edit = Some(self.retained.edits.swap_remove(i).1);
+                self.edit = Some(self.retained.edits.swap_remove(i).1.mount(window, cx));
             }
         }
     }
@@ -196,7 +344,7 @@ impl PeerView {
 
 #[cfg(test)]
 pub(in crate::peer) mod tests {
-    use super::{Draft, DraftKey, Retained, Saved, attachments::Attachment};
+    use super::{Draft, DraftKey, Parked, Retained, Saved, Switch, attachments::Attachment};
 
     fn parked(unsaved: Option<&'static str>) -> Saved {
         Saved {
@@ -284,48 +432,115 @@ pub(in crate::peer) mod tests {
     }
 
     #[test]
-    fn a_cancelled_switch_preserves_the_only_pool_until_the_exact_connection_returns() {
-        let mut window = Retained::default();
-        let draft = parked(Some("disk full"));
-        let key = draft.key.clone();
-        window.drafts.push(draft);
-        let scopes = &["read", "operate"];
-        for other in [
-            connected_peer("other", "host", "grant", scopes),
-            connected_peer("account", "other", "grant", scopes),
-            connected_peer("account", "host", "other", scopes),
-            connected_peer("account", "host", "grant", &["read"]),
-        ] {
-            assert!(window.take_for(&other).is_none());
-            assert_eq!(window.usage(), (1, 3));
+    fn removing_one_grant_keeps_the_other_owners_work_even_while_offline() {
+        use crate::remote::Directory;
+        let mut window = Parked::default();
+        let mut current = status("account", "B", "B", &["read", "operate"]);
+        current.client.origin = Some("server".into());
+        for host in ["A", "B"] {
+            let mut owner = status("account", host, host, &["read", "operate"]);
+            owner.client.origin = Some("server".into());
+            let mut visit = saved_visit(host);
+            visit.drafts[0].key.peer = owner.devices().pop().unwrap().peer.unwrap();
+            window.put((host.into(), visit));
         }
-        let original = connected_peer("account", "host", "grant", scopes);
-        let mut visit = window.take_for(&original).unwrap();
+        let peer = current.devices().pop().unwrap().peer.unwrap();
+        current.client.snapshot.as_mut().unwrap().bindings[0].active = false;
+        window.reconcile(&Directory::read(&current.client, None).unwrap());
+        assert_eq!(window.usage(), (1, 3));
+        let visit = window.take_for_epoch(&peer, Some("old")).unwrap();
+        assert_eq!(visit.drafts[0].draft.text, "B");
+        window.put(("B".into(), visit));
+        current.client.snapshot.as_mut().unwrap().account_id = "other".into();
+        window.reconcile(&Directory::read(&current.client, None).unwrap());
         assert!(window.is_empty());
-        assert_eq!(visit.usage(), (1, 3));
-        let (draft, files, error) = visit.recover(&key, Err("disk full")).unwrap();
-        assert_eq!(draft.text, "local revision");
-        assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
-        assert_eq!(error, Some("disk full"));
-        assert!(visit.is_empty());
+    }
+
+    fn saved_visit(host: &str) -> Retained {
+        let mut visit = Retained::default();
+        let mut draft = parked(Some("disk full"));
+        draft.key.peer = connected_peer("account", host, host, &["read", "operate"]);
+        draft.draft.text = host.into();
+        visit.drafts.push(draft);
+        visit
     }
 
     #[test]
-    fn activity_cannot_take_parked_files_for_a_replacement_store() {
-        let mut window = Retained::default();
-        let saved = parked(Some("disk full"));
-        let key = saved.key.clone();
-        window.drafts.push(saved);
+    fn a_full_window_can_resume_each_owner_without_losing_unsaved_work() {
+        let mut window = Parked::default();
+        let peer = |id: &str| connected_peer("account", id, id, &["read", "operate"]);
+        for host in ["A", "B", "C", "D"] {
+            assert!(window.take_for_epoch(&peer(host), None).unwrap().is_empty());
+            window.put((host.into(), saved_visit(host)));
+        }
+        assert!(matches!(
+            window.take_for_epoch(&peer("E"), None),
+            Err(Switch::Full(_))
+        ));
+        assert_eq!(window.usage(), (4, 12));
+        for host in ["D", "A", "C", "B"] {
+            let mut visit = window.take_for_epoch(&peer(host), Some("old")).unwrap();
+            let key = DraftKey {
+                peer: peer(host),
+                ..DraftKey::test_key()
+            };
+            let (draft, files, error) = visit.recover(&key, Err("disk full")).unwrap();
+            assert_eq!(draft.text, host);
+            assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
+            assert_eq!(error, Some("disk full"));
+            window.put((host.into(), visit));
+        }
+        assert!(window.is_empty());
+    }
+
+    #[test]
+    fn changed_capabilities_or_store_need_consent_for_the_same_parked_work() {
+        let mut window = Parked::default();
+        window.put(("A".into(), saved_visit("A")));
+        let mut route = status("account", "A", "A", &["read", "operate"]);
+        let original = route.devices().pop().unwrap().peer.unwrap();
+        route.client.connections[0].features = Some(vec!["catalog".into()]);
+        let changed = route.devices().pop().unwrap().peer.unwrap();
+        let Some(Switch::Conflict(choice)) = window.review(&changed, "old") else {
+            panic!()
+        };
+        assert!(window.take_for_epoch(&original, None).is_err());
+        assert!(!window.discard(&original, "old", &choice));
+        let visit = window.take_for_epoch(&original, Some("old")).unwrap();
+        assert_eq!(visit.usage(), (1, 3));
+        window.put(("A".into(), visit));
+        assert!(!window.discard(&changed, "old", &choice));
+        let Some(Switch::Conflict(new)) = window.review(&original, "replacement") else {
+            panic!()
+        };
+        assert!(window.discard(&original, "replacement", &new));
+        assert!(window.is_empty());
+    }
+
+    #[test]
+    fn only_the_confirmed_visit_frees_a_slot_and_only_while_full() {
+        let mut window = Parked::default();
+        for host in ["A", "B", "C", "D"] {
+            window.put((host.into(), saved_visit(host)));
+        }
+        // Two different machines can have the same name in a dialog.
+        window.0[2].review.label = " a ".into();
+        let next = connected_peer("account", "E", "E", &["read", "operate"]);
+        let Some(Switch::Full(choices)) = window.review(&next, "new") else {
+            panic!()
+        };
+        assert!(!window.discard(&next, "new", &choices[0]));
+        let b = choices.iter().find(|v| v.label == "B").unwrap();
+        assert!(window.discard(&next, "new", b));
+        assert!(!window.discard(&next, "new", &choices[0]));
+        assert_eq!(window.usage(), (3, 9));
+        let removed = connected_peer("account", "B", "B", &["read", "operate"]);
         assert!(
             window
-                .take_for_epoch(&key.peer, Some("replacement"))
-                .is_none()
+                .take_for_epoch(&removed, Some("old"))
+                .unwrap()
+                .is_empty()
         );
-        assert_eq!(window.usage(), (1, 3));
-        let mut visit = window.take_for_epoch(&key.peer, Some(&key.epoch)).unwrap();
-        let (draft, files, _) = visit.recover(&key, Err("disk full")).unwrap();
-        assert_eq!(draft.text, "local revision");
-        assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
     }
 
     #[test]

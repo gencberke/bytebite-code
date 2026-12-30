@@ -1947,7 +1947,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "default_removed":d.model.snapshot.removed_providers.iter().any(|p|p.provider_instance=="default"),
         "setup_dark":d.model.setting(bytebite_code_contracts::APPEARANCE_SETTING_KEY).and_then(|v|v.get("mode")).and_then(Value::as_str)==Some("dark"),
         "cursor_editor":d.model.setting("editor").and_then(Value::as_str)==Some("cursor"),
-        "settings_page":d.settings.then(||d.preferences.read(cx).active_page()),
+        "settings_page":d.settings.then(||d.preferences.read(cx).active_page().label()),
         "menu":d.popover.as_ref().map(|menu|match menu{
             super::Popover::Model(_)=>"model",super::Popover::Permissions(_)=>"permissions",
             super::Popover::Workspace(_)=>"workspace",super::Popover::Session(_)=>"session",

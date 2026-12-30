@@ -541,11 +541,11 @@ impl Render for PeerView {
                 {
                     feed = feed.child(div().p_4().child(card));
                 }
-                if live
-                    && !self.starting
-                    && let Some(queue) = self.queue(cx)
-                {
-                    feed = feed.child(queue);
+                if live && !self.starting {
+                    self.restore_edit(window, cx);
+                    if let Some(queue) = self.queue(cx) {
+                        feed = feed.child(queue);
+                    }
                 }
                 main = main.child(feed);
                 if live {

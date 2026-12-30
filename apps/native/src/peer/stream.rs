@@ -286,7 +286,7 @@ impl PeerView {
                         this.archived = false;
                         this.notice = Some(
                             if change == crate::remote::AccessChange::Features && !this.retained.is_empty() {
-                                "Available tools changed. Unsaved work is kept in this window. Reconnect when the original permissions return.".into()
+                                "Available tools changed. Unsaved work is kept in this window. Return to This computer. Reopening this connection may require discarding that work.".into()
                             } else {
                                 "Access changed or ended. Review this computer in Settings.".into()
                             },
@@ -404,7 +404,7 @@ impl PeerView {
                 let mut detail = None;
                 let mut unavailable = false;
                 if let Some(id) = &selected
-                    && reconnect_epoch.as_deref().is_none_or(|e| e == epoch)
+                    && prior.as_deref().or(reconnect_epoch.as_deref()).is_none_or(|e| e == epoch)
                 {
                     let needed = match &overview {
                         Overview::Full(s, verified) => {
@@ -504,7 +504,7 @@ impl PeerView {
                     && this.has_volatile_work(cx)
                 {
                     this.offline(cx);
-                    this.notice = Some("The remote session store changed. Unsaved work is kept in this window. Return to This computer to choose a session.".into());
+                    this.notice = Some("The remote session store changed. Unsaved work is kept in this window. Return to This computer. Reopening this connection may require discarding that work.".into());
                     return;
                 }
                 let old_epoch = this
@@ -570,7 +570,6 @@ impl PeerView {
                     this.receipt.adopt();
                     this.session = Some(view);
                     this.reconcile_questions();
-                    this.restore_edit();
                     if page.is_some()
                         && this.items.is_none()
                         && this.chunk.is_none()

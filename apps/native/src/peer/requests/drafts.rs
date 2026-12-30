@@ -183,7 +183,7 @@ impl PeerView {
 mod tests {
     use super::{DraftKey, QuestionAnswer, Saved};
     use crate::peer::{
-        Retained,
+        Parked, Retained,
         retention::tests::{connected_peer, status},
     };
     use bytebite_code_contracts::RequestStatus;
@@ -232,7 +232,8 @@ mod tests {
         let request = saved.request.clone();
         let answers = saved.answers.clone();
         pool.questions.keep(saved);
-        assert!(!pool.is_empty());
+        let mut window = Parked::default();
+        window.put(("Remote".into(), pool));
         let scopes = &["read", "respond"];
         for peer in [
             connected_peer("account", "other", "grant", scopes),
@@ -240,9 +241,10 @@ mod tests {
             connected_peer("account", "host", "new", scopes),
             connected_peer("account", "host", "grant", &["read"]),
         ] {
-            assert!(pool.take_for(&peer).is_none());
+            // Unrelated grants can open independently, with no answers.
+            assert!(window.take_for_epoch(&peer, None).unwrap().is_empty());
         }
-        let mut visit = pool.take_for(&key.peer).unwrap();
+        let mut visit = window.take_for_epoch(&key.peer, Some(&key.epoch)).unwrap();
         let other = DraftKey {
             session: "other".into(),
             ..key.clone()
