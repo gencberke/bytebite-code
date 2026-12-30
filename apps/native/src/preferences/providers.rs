@@ -1,3 +1,4 @@
+mod manual;
 mod sign_in;
 
 use super::{
@@ -9,6 +10,11 @@ use bytebite_code_contracts::{
     ProviderUpdateState,
 };
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+
+pub(super) enum SetupAttempt {
+    Pending(String),
+    Refused(String),
+}
 
 pub(super) enum ProfileForm {
     Choose,
@@ -186,6 +192,47 @@ fn idle(check: &ProviderCheck) -> bool {
 }
 
 impl Preferences {
+    fn can_recheck(&self, check: &ProviderCheck) -> bool {
+        check.check_required
+            && idle(check)
+            && !matches!(
+                self.setup_attempts.get(&check.provider_instance),
+                Some(SetupAttempt::Pending(_))
+            )
+    }
+
+    pub(super) fn setup_receipt(
+        &mut self,
+        token: &str,
+        result: &Result<bytebite_code_contracts::CommandReceipt, String>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let Some((instance, attempt)) = self
+            .setup_attempts
+            .iter_mut()
+            .find(|(_, attempt)| matches!(attempt, SetupAttempt::Pending(id) if id == token))
+        else {
+            return false;
+        };
+        let instance = instance.clone();
+        let error = match result {
+            Ok(r) if r.command_id == token && r.accepted => None,
+            Ok(r) if r.command_id == token => Some(
+                r.error
+                    .clone()
+                    .unwrap_or_else(|| "The action was declined.".into()),
+            ),
+            _ => Some("Could not confirm the action. Check the agent before trying again.".into()),
+        };
+        if let Some(message) = error {
+            *attempt = SetupAttempt::Refused(message);
+        } else {
+            self.setup_attempts.remove(&instance);
+        }
+        cx.notify();
+        true
+    }
+
     pub(super) fn agent_ready(&self) -> bool {
         self.checks.iter().any(ready)
     }
@@ -721,6 +768,14 @@ impl Preferences {
             .min_w_0()
             .max_w_full()
             .child(status_line);
+        let attempt = self.setup_attempts.get(instance);
+        let pending = matches!(attempt, Some(SetupAttempt::Pending(_)));
+        let refusal = match attempt {
+            Some(SetupAttempt::Refused(message)) => Some(message.as_str()),
+            _ => None,
+        };
+        let retry = self.onboarding
+            && (refusal.is_some() || check.install.is_some() || check.sign_in.is_some());
         let setup = if check.install.as_ref().is_some_and(|i| i.running) {
             Some((
                 "Cancel",
@@ -742,11 +797,10 @@ impl Preferences {
             ))
         } else if !check.checking
             && matches!(check.failure, Some(Failure::Missing))
-            && profile.is_none_or(|p| p.executable_path.is_none())
-            && !cfg!(feature = "acceptance")
+            && manual::installable(profile)
         {
             Some((
-                "Install",
+                if retry { "Try again" } else { "Install" },
                 Command::InstallProvider {
                     command_id: id(),
                     provider_instance: instance.clone(),
@@ -761,7 +815,7 @@ impl Preferences {
             && !cfg!(feature = "acceptance")
         {
             Some((
-                "Sign in",
+                if retry { "Try again" } else { "Sign in" },
                 Command::SignInProvider {
                     command_id: id(),
                     provider_instance: instance.clone(),
@@ -772,19 +826,59 @@ impl Preferences {
             None
         };
         if let Some((label, command)) = setup {
+            let selected = instance.clone();
+            let shown = profile.cloned();
+            let failure = check.failure.clone();
+            let start = self.onboarding && idle(check);
             controls = controls.child(
                 button(
                     format!("setup-{instance}"),
                     label,
                     cx,
                     move |this, _, cx| {
-                        this.send(command.clone(), cx);
+                        if !start {
+                            this.send(command.clone(), cx);
+                            return;
+                        }
+                        if !this.visible
+                            || !this.onboarding
+                            || this.step != onboarding::Step::Agents
+                            || this.setup_read_only
+                            || this.profile_form.is_some()
+                            || matches!(
+                                this.setup_attempts.get(&selected),
+                                Some(SetupAttempt::Pending(_))
+                            )
+                            || !this.checks.iter().any(|c| {
+                                c.provider_instance == selected && idle(c) && c.failure == failure
+                            })
+                            || this
+                                .profiles
+                                .iter()
+                                .find(|p| p.provider_instance == selected)
+                                != shown.as_ref()
+                        {
+                            return;
+                        }
+                        let attempt = if this.dispatch.submit(command.clone(), None) {
+                            SetupAttempt::Pending(command.id().to_owned())
+                        } else {
+                            SetupAttempt::Refused(
+                                "The application is busy. Your request was not sent. Try again."
+                                    .into(),
+                            )
+                        };
+                        this.setup_attempts.insert(selected.clone(), attempt);
+                        cx.notify();
                     },
                 )
                 .xsmall()
+                .disabled(self.setup_read_only || pending)
                 .flex_shrink_0(),
             );
         }
+        let (guide, instructions) = self.manual_controls(check, profile, &name, cx);
+        controls = controls.children(guide);
         if idle(check) && !self.onboarding {
             controls = controls.child(self.agent_menu(check, name.clone(), profile.cloned(), cx));
         } else if idle(check) {
@@ -795,13 +889,17 @@ impl Preferences {
                 Button::new(format!("remove-{instance}"))
                     .xsmall()
                     .ghost()
-                    .disabled(self.setup_read_only)
+                    .disabled(self.setup_read_only || pending)
                     .icon(IconName::X)
                     .flex_shrink_0()
                     .accessibility_label(format!("Remove {name}"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         if !this.visible
                             || this.setup_read_only
+                            || matches!(
+                                this.setup_attempts.get(&selected),
+                                Some(SetupAttempt::Pending(_))
+                            )
                             || !this.onboarding
                             || this.step != onboarding::Step::Agents
                             || this.profile_form.is_some()
@@ -908,9 +1006,10 @@ impl Preferences {
                 | ProviderCompatibility::Broken { message } => Some(message.as_str()),
                 _ => None,
             });
-        if let Some(reason) = detail {
+        if let Some(reason) = refusal.or(detail) {
             row = row.child(self.note(reason.to_owned()).px_4().pb_2());
         }
+        row = row.children(instructions);
         if let Some(update) = self
             .updates
             .as_ref()
@@ -983,7 +1082,7 @@ impl Preferences {
             rows = rows.child(self.agent_row(check, cx));
         }
         let mut controls = actions();
-        let checkable = self.checks.iter().any(|p| idle(p) && p.check_required)
+        let checkable = self.checks.iter().any(|p| self.can_recheck(p))
             && !self.checks.iter().any(|c| c.checking);
         if !self.onboarding || checkable || !self.removed.is_empty() {
             controls = controls.child(
@@ -999,7 +1098,7 @@ impl Preferences {
                         let checkable = this
                             .checks
                             .iter()
-                            .filter(|p| p.check_required && idle(p))
+                            .filter(|p| this.can_recheck(p))
                             .map(|p| p.provider_instance.clone())
                             .collect::<Vec<_>>();
                         for provider_instance in checkable {

@@ -171,7 +171,9 @@ impl Preferences {
         if self.preference_receipt(command_id, result, cx) {
             return true;
         }
-        if self.profile_receipt(command_id, result, cx) {
+        if self.setup_receipt(command_id, result, cx)
+            || self.profile_receipt(command_id, result, cx)
+        {
             return true;
         }
         let Some(index) = self

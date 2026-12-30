@@ -149,6 +149,7 @@ pub struct Preferences {
     visible: bool,
     onboarding: bool,
     setup_read_only: bool,
+    setup_attempts: std::collections::HashMap<String, providers::SetupAttempt>,
     notice: Option<String>,
 }
 
@@ -216,6 +217,7 @@ impl Preferences {
             visible: false,
             onboarding: false,
             setup_read_only: false,
+            setup_attempts: Default::default(),
             notice: None,
         }
     }
@@ -244,6 +246,24 @@ impl Preferences {
         let read_only = onboarding && snapshot.storage.as_ref().is_some_and(|s| s.error.is_some());
         let mut redraw = opening || changed || dark_changed || self.setup_read_only != read_only;
         self.setup_read_only = read_only;
+        // Once a job starts, the engine takes over. Never attach an old
+        // refusal to a replaced profile or to a later provider check.
+        self.setup_attempts.retain(|instance, _| {
+            onboarding
+                && self
+                    .checks
+                    .iter()
+                    .find(|c| &c.provider_instance == instance)
+                    .is_some_and(|old| snapshot.provider_checks.iter().any(|c| c == old))
+                && self
+                    .profiles
+                    .iter()
+                    .find(|p| &p.provider_instance == instance)
+                    == snapshot
+                        .provider_profiles
+                        .iter()
+                        .find(|p| &p.provider_instance == instance)
+        });
         if self.checks != snapshot.provider_checks {
             self.checks.clone_from(&snapshot.provider_checks);
             redraw = true;
