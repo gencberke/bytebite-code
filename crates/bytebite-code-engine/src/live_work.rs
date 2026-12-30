@@ -24,13 +24,29 @@ impl State {
 }
 
 impl Engine {
+    /// Compare the saved choice under the same lock as closing admission.
+    /// An absent setting is distinct from either explicit channel.
+    pub fn reserve_idle_restart(&self, channel: Option<&str>) -> bool {
+        self.reserve_idle(
+            |state| match state.settings.get("bytebite.appUpdateChannel") {
+                Some(setting) => channel.is_some() && setting.value.as_str() == channel,
+                None => channel.is_none(),
+            },
+        )
+    }
+
     /// Atomically stop new admissions only when an unattended restart cannot
     /// interrupt work. A refused restart leaves the running engine untouched.
     pub fn reserve_idle_shutdown(&self) -> bool {
+        self.reserve_idle(|_| true)
+    }
+
+    fn reserve_idle(&self, current: impl FnOnce(&State) -> bool) -> bool {
         let Ok(mut state) = self.0.state.lock() else {
             return false;
         };
         if state.closing
+            || !current(&state)
             || Self::storage_failed(&state)
             || state.has_live_work()
             || !state.worktree_launches.is_empty()

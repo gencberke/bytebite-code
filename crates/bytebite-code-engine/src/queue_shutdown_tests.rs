@@ -295,7 +295,18 @@ async fn app_restart_reserves_idle_engine_only_after_installer_finishes() {
         .push(receiver);
     assert!(!engine.reserve_idle_shutdown());
     done.send(true).unwrap();
-    assert!(engine.reserve_idle_shutdown());
+    let saved = engine.dispatch(Command::SaveSetting {
+        command_id: "change-channel".into(),
+        setting: Setting {
+            key: "bytebite.appUpdateChannel".into(),
+            value: "stable".into(),
+        },
+    });
+    assert!(saved.accepted, "{saved:?}");
+    // The user changed channels while the package was being verified.
+    assert!(!engine.reserve_idle_restart(Some("beta")));
+    assert!(!engine.reserve_idle_restart(None));
+    assert!(engine.reserve_idle_restart(Some("stable")));
     assert!(!engine.reserve_idle_shutdown());
     engine.shutdown().await;
     assert!(engine.release_history_for_restart());
