@@ -666,10 +666,19 @@ impl Extensions {
             .child(title(review.title.clone()).text_lg())
             .child(review.note.clone());
         let mut action = "Confirm";
-        if let Operation::Edit(changes, _) = &review.operation {
+        if let Operation::Edit(changes, _) | Operation::SharedSkill { changes, .. } =
+            &review.operation
+        {
             for change in changes {
                 if let Some(file) = self.inventory.files.iter().find(|f| f.id == change.id) {
                     body = body.child(self.note(self.target(file)));
+                }
+            }
+            if let Operation::SharedSkill { guards, .. } = &review.operation {
+                for (id, _) in guards {
+                    if let Some(file) = self.inventory.files.iter().find(|f| f.id == *id) {
+                        body = body.child(self.note(self.target(file)));
+                    }
                 }
             }
             if !changes.is_empty() {

@@ -586,6 +586,10 @@ impl HistoryStore {
              CREATE TABLE IF NOT EXISTS fork_bindings (
                 session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, turn_id TEXT NOT NULL
              );
+             CREATE TABLE IF NOT EXISTS extension_skill_guards (
+                config TEXT NOT NULL, name TEXT NOT NULL, destination TEXT NOT NULL,
+                origin TEXT NOT NULL, revision TEXT NOT NULL, PRIMARY KEY(config, name)
+             );
              CREATE TABLE IF NOT EXISTS side_chat_usage (
                 session_id TEXT NOT NULL, conversation TEXT, settled_at REAL NOT NULL, header TEXT NOT NULL
              );

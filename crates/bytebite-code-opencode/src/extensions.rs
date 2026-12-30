@@ -16,7 +16,10 @@ const JSON: Format = Config(
     Some(ConfigWriter {
         edit: edit::<false>,
         kind: WriterKind::Servers,
-        skill_rules: Some(SkillRules::Names(skill_rules::<false>)),
+        skill_rules: Some(SkillRules::GuardedNames {
+            read: skill_rules::<false>,
+            guard: guard_skill::<false>,
+        }),
         identity: None,
     }),
 );
@@ -25,7 +28,10 @@ const JSONC: Format = Config(
     Some(ConfigWriter {
         edit: edit::<true>,
         kind: WriterKind::Servers,
-        skill_rules: Some(SkillRules::Names(skill_rules::<true>)),
+        skill_rules: Some(SkillRules::GuardedNames {
+            read: skill_rules::<true>,
+            guard: guard_skill::<true>,
+        }),
         identity: None,
     }),
 );
@@ -141,6 +147,89 @@ fn skill_rules<const COMMENTS: bool>(text: &str) -> Option<Vec<(String, bool)>> 
             })
             .collect(),
     )
+}
+
+/// The temporary guard must never replace an explicit Skill choice. Unlike a
+/// user-requested edit it also checks wildcard actions and the order of rules.
+fn guard_skill<const COMMENTS: bool>(
+    text: &str,
+    name: &str,
+    add: bool,
+) -> Result<Option<String>, &'static str> {
+    const CONFLICT: &str = "Check this Skill's permissions in OpenCode before changing its link.";
+    let pattern = |value: &str| {
+        !value.is_empty()
+            && value.trim() == value
+            && !value.chars().any(char::is_control)
+            && !value.contains(['\\', '[', ']', '{', '}'])
+    };
+    let config = json::read(text, COMMENTS).ok_or(INVALID)?;
+    let config = config.as_object().ok_or(INVALID)?;
+    if !pattern(name) || name.contains(['*', '?', '/']) || config.contains_key("permission") {
+        return Err(CONFLICT);
+    }
+    // A global rule cannot guarantee what an agent-specific override will do.
+    for agents in ["agent", "agents"]
+        .iter()
+        .filter_map(|key| config.get(*key))
+    {
+        for agent in agents.as_object().ok_or(INVALID)?.values() {
+            let agent = agent.as_object().ok_or(INVALID)?;
+            if agent.contains_key("permission") || agent.contains_key("permissions") {
+                return Err(CONFLICT);
+            }
+        }
+    }
+
+    let rules = match config.get("permissions") {
+        Some(value) => value.as_array().ok_or(INVALID)?.as_slice(),
+        None => &[],
+    };
+    let mut exact = None;
+    let mut effective = None;
+    for (index, rule) in rules.iter().enumerate() {
+        let action = rule["action"].as_str().ok_or(INVALID)?;
+        let resource = rule["resource"].as_str().ok_or(INVALID)?;
+        let effect = rule["effect"].as_str().ok_or(INVALID)?;
+        if !pattern(action)
+            || resource.is_empty()
+            || resource.chars().any(char::is_control)
+            || !matches!(effect, "ask" | "allow" | "deny")
+        {
+            return Err(INVALID);
+        }
+        if !wildcard_matches(action, "skill") {
+            continue;
+        }
+        if !pattern(resource) || rule.as_object().ok_or(INVALID)?.len() != 3 {
+            return Err(CONFLICT);
+        }
+        if !wildcard_matches(resource, name) {
+            continue;
+        }
+        if action == "skill" && resource == name {
+            if effect != "deny" || exact.is_some() {
+                return Err(CONFLICT);
+            }
+            exact = Some(index);
+        } else if !add {
+            // We would never have inserted a guard over an existing match.
+            return Err(CONFLICT);
+        }
+        effective = Some(effect);
+    }
+
+    if !add {
+        return json::remove_item(text, COMMENTS, "permissions", exact.ok_or(CONFLICT)?).map(Some);
+    }
+    match effective {
+        Some("deny") => Ok(None),
+        Some(_) => Err(CONFLICT),
+        None => {
+            let rule = json!({"action":"skill","resource":name,"effect":"deny"});
+            json::push(text, COMMENTS, "permissions", &rule).map(Some)
+        }
+    }
 }
 
 fn edit_skill<const COMMENTS: bool>(
@@ -443,6 +532,57 @@ fn edit<const COMMENTS: bool>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_temporary_guard_only_changes_an_unclaimed_skill() {
+        let Config(_, Some(writer)) = JSONC else {
+            panic!("expected writable JSONC")
+        };
+        let Some(SkillRules::GuardedNames { guard, read }) = writer.skill_rules else {
+            panic!("expected a guard")
+        };
+        let source = r#"{"permissions":[{"action":"skill","resource":"other","effect":"ask"} // keep
+], "theme": "dark",}"#;
+        let guarded = guard(source, "review", true).unwrap().unwrap();
+        assert_eq!(
+            read(&guarded).unwrap(),
+            [("other".to_owned(), true), ("review".to_owned(), false)]
+        );
+        assert_eq!(guard(&guarded, "review", true), Ok(None));
+        assert_eq!(
+            guard(&guarded, "review", false).unwrap().as_deref(),
+            Some(source)
+        );
+        assert!(guard(source, "review", false).is_err());
+
+        let fresh = guard_skill::<false>("", "review", true).unwrap().unwrap();
+        assert_eq!(
+            skill_rules::<false>(&fresh).unwrap(),
+            [("review".to_owned(), false)]
+        );
+        let denied = r#"{"permissions":[{"action":"*","resource":"*","effect":"allow"},{"action":"s*","resource":"rev?ew","effect":"deny"}]}"#;
+        assert_eq!(guard(denied, "review", true), Ok(None));
+        assert!(guard(denied, "review", false).is_err());
+    }
+
+    #[test]
+    fn a_temporary_guard_does_not_override_or_clean_up_user_choices() {
+        for text in [
+            r#"{"permission":"deny","permissions":[]}"#,
+            r#"{"permissions":[{"action":"*","resource":"*","effect":"allow"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"review","effect":"ask"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"review","effect":"allow"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"review","effect":"deny"},{"action":"skill","resource":"re*","effect":"allow"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"review","effect":"deny"},{"action":"skill","resource":"review","effect":"deny"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"review","effect":"deny","if":"custom"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"review"}]}"#,
+            r#"{"permissions":[{"action":"skill","resource":"re[av]*","effect":"deny"}]}"#,
+            r#"{"agents":{"build":{"permissions":[{"action":"skill","resource":"*","effect":"allow"}]}}}"#,
+        ] {
+            assert!(guard_skill::<false>(text, "review", true).is_err());
+            assert!(guard_skill::<false>(text, "review", false).is_err());
+        }
+    }
 
     #[test]
     fn a_skill_rule_wins_over_earlier_patterns_and_leaves_no_trace() {

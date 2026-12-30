@@ -12,6 +12,10 @@ pub(super) struct Review {
 #[derive(Clone)]
 pub(super) enum Operation {
     Edit(Vec<ExtensionChange>, Option<ExtensionProposal>),
+    SharedSkill {
+        changes: Vec<ExtensionChange>,
+        guards: Vec<(String, String)>,
+    },
     Decline(ExtensionProposal),
     Plugin(MarketplaceRequest),
     Folder(PathBuf),
@@ -42,6 +46,18 @@ impl Operation {
         mut report: Option<&mut setup::Report>,
     ) -> Result<String, String> {
         match self {
+            Self::SharedSkill { changes, guards } => {
+                let notice = tokio::task::spawn_blocking(move || {
+                    engine.change_skill_access(changes, guards)
+                })
+                .await
+                .map_err(
+                    |_| "The result is unknown. Check the Skill and its OpenCode permission.",
+                )??;
+                Ok(notice.unwrap_or_else(|| {
+                    "Skill access updated. Running Sessions may keep their current access.".into()
+                }))
+            }
             Self::Edit(changes, proposal) => {
                 let count = changes.len();
                 // Skill permissions and links form an ordered sequence. A failed

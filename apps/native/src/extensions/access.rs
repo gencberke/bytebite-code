@@ -72,6 +72,28 @@ pub(super) struct Access {
 }
 
 impl Access {
+    fn skill_edit(
+        &mut self,
+        action: &'static str,
+        name: &str,
+        note: &str,
+        changes: Vec<ExtensionChange>,
+        guards: Vec<(String, String)>,
+    ) {
+        if guards.is_empty() {
+            self.edit(action, name, note, changes);
+            return;
+        }
+        self.choices.push((
+            action,
+            Review {
+                title: format!("{action} · {name}"),
+                note: note.into(),
+                operation: Operation::SharedSkill { changes, guards },
+            },
+        ));
+    }
+
     fn edit(
         &mut self,
         action: &'static str,
@@ -399,9 +421,11 @@ impl Extensions {
             .flat_map(|h| &h.owners)
             .chain(entries.iter().flat_map(|(f, _)| &f.instances))
             .collect::<BTreeSet<_>>();
-        let rule_of = |id: &String| {
+        let rule_of = |id: &str| {
             self.inventory.files.iter().find(|f| {
-                f.project_id.is_none() && f.instances.contains(id) && f.skill_rules.is_some()
+                f.project_id.is_none()
+                    && f.instances.iter().any(|reader| reader == id)
+                    && f.skill_rules.is_some()
             })
         };
         let off =
@@ -437,6 +461,25 @@ impl Extensions {
                             && f.instances.iter().all(|p| p == id || off(p))
                     });
                 if removable {
+                    let mut own = own;
+                    let mut guards = Vec::new();
+                    let mut note = if self.scope.removed.iter().any(|id| id == "opencode") {
+                        "Remove the harness links. The original Skill and any OpenCode permissions stay in place."
+                    } else {
+                        "Remove the harness links. The original Skill folder stays in place."
+                    };
+                    if id != "opencode"
+                        && let Some(index) = own.iter().position(|(home, _)| {
+                            home.instances.iter().any(|reader| reader == "opencode")
+                        })
+                        && let Some(config) = rule_of("opencode").filter(|f| f.writer.is_some())
+                    {
+                        // Release the protective deny only after every link is gone.
+                        let shared = own.remove(index);
+                        own.push(shared);
+                        guards.push((config.id.clone(), config.revision.clone()));
+                        note = "Remove the harness links and only the temporary OpenCode permission ByteBite can verify. Other permissions and the original Skill folder stay in place.";
+                    }
                     let edits = own
                         .iter()
                         .filter_map(|(f, item)| {
@@ -449,12 +492,7 @@ impl Extensions {
                             ))
                         })
                         .collect();
-                    row.edit(
-                        "Turn off",
-                        &entry.name,
-                        "Remove the harness links. The original Skill folder stays in place.",
-                        edits,
-                    );
+                    row.skill_edit("Turn off", &entry.name, note, edits, guards);
                 } else if let Some(dest) = rule_of(id).filter(|f| f.writer.is_some()) {
                     row.edit(
                         "Turn off",
@@ -467,6 +505,7 @@ impl Extensions {
                 }
             } else {
                 let mut changes = vec![];
+                let mut guards = Vec::new();
                 let mut note = String::new();
                 if own.is_empty() {
                     let Some(home) = homes.iter().find(|home| home.owners.contains(id)) else {
@@ -477,10 +516,14 @@ impl Extensions {
                     for other in home
                         .instances
                         .iter()
-                        .filter(|p| *p != id && !uses(p) && !off(p))
+                        .filter(|p| *p != id && !uses(p) && (p.as_str() == "opencode" || !off(p)))
                     {
                         if let Some(dest) = rule_of(other).filter(|f| f.writer.is_some()) {
-                            changes.push(set(dest, Some(false)));
+                            if other == "opencode" {
+                                guards.push((dest.id.clone(), dest.revision.clone()));
+                            } else {
+                                changes.push(set(dest, Some(false)));
+                            }
                             note.push_str(&format!(
                                 "Keep {} off first. {} ",
                                 self.profile(other),
@@ -518,7 +561,7 @@ impl Extensions {
                     ));
                 }
                 if !changes.is_empty() {
-                    row.edit("Turn on", &entry.name, &note, changes);
+                    row.skill_edit("Turn on", &entry.name, &note, changes, guards);
                 }
             }
             rows.push(row);

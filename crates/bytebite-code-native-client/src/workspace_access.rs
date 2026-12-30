@@ -405,6 +405,14 @@ impl LocalWorkspace {
         self.engine.apply_extension(change).await
     }
 
+    pub fn change_skill_access(
+        &self,
+        changes: Vec<ExtensionChange>,
+        guards: Vec<(String, String)>,
+    ) -> Result<Option<String>, String> {
+        self.engine.change_skill_access(changes, guards)
+    }
+
     pub fn add_skill_folder(&self, folder: &Path) -> Result<String, String> {
         self.engine.add_skill_folder(folder)
     }

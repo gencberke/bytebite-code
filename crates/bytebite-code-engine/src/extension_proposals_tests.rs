@@ -57,6 +57,13 @@ pub(super) fn sources(second: bool) -> &'static [ExtensionSource] {
     }
 }
 
+// Extension mutations use a process-wide try_lock, even across private stores.
+static EDITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+#[path = "skill_guard_tests.rs"]
+mod skill_guard_tests;
+
 const URL: &str = "https://api.elevenlabs.io/v1/mcp";
 
 fn call(action: ExtensionsAction, name: &str) -> ExtensionsCall {
@@ -165,6 +172,7 @@ async fn a_proposal_changes_nothing_until_the_user_applies_it() {
         .iter()
         .find(|file| file.instances == ["second"])
         .unwrap();
+    let _editing = EDITING.lock().await;
     engine
         .apply_extension(ExtensionChange {
             id: target.id.clone(),

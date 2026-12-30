@@ -256,16 +256,18 @@ impl Source {
     pub(super) fn apply(
         &self,
         change: &ExtensionChange,
-        skill_path: Option<&Path>,
         storage: &Path,
         still_bound: impl Fn() -> Result<(), String>,
-    ) -> Result<(), String> {
+        rewrite: impl FnOnce(ConfigWriter, &str) -> Result<Option<String>, &'static str>,
+    ) -> Result<Option<String>, String> {
         let Format::Config(_, Some(edit)) = self.format else {
             return Err("This source is read-only.".into());
         };
         let root = OpenWorkspace::open(&self.root).map_err(|_| STALE)?;
         let old = self.current(&root, change)?;
-        let next = (edit.edit)(old.as_deref().unwrap_or_default(), &change.edit, skill_path)?;
+        let Some(next) = rewrite(edit, old.as_deref().unwrap_or_default())? else {
+            return Ok(None);
+        };
         if next.len() as u64 > LIMIT {
             return Err("The updated configuration would be too large.".into());
         }
@@ -274,7 +276,11 @@ impl Source {
         if self.read_text(&root, &mut remaining).map_err(|_| VERIFY)? != next {
             return Err(VERIFY.into());
         }
-        Ok(())
+        if matches!(edit.skill_rules, Some(SkillRules::GuardedNames { .. })) {
+            let revision = self.revision(&root, Some(&next)).map_err(|_| VERIFY)?;
+            return Ok(Some(revision));
+        }
+        Ok(None)
     }
 
     #[cfg(unix)]

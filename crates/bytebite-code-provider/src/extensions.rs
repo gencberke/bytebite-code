@@ -23,12 +23,19 @@ pub type CompareOffer = fn(&str, &str, &str) -> Option<(String, String, bool)>;
 pub type ReadConfig = fn(&str) -> Option<Vec<LocalExtension>>;
 pub type EditConfig =
     fn(&str, &ExtensionEdit, Option<&std::path::Path>) -> Result<String, &'static str>;
+/// Propose a temporary deny. An existing denial returns no edit and grants no
+/// ownership. Removal requires independent proof of the app's exact write.
+pub type GuardSkill = fn(&str, &str, bool) -> Result<Option<String>, &'static str>;
 type Rules<K> = Option<Vec<(K, bool)>>;
 /// How a harness's settings name the Skill they turn on or off.
 #[derive(Clone, Copy)]
 pub enum SkillRules {
     Paths(fn(&str) -> Rules<std::path::PathBuf>),
     Names(fn(&str) -> Rules<String>),
+    GuardedNames {
+        read: fn(&str) -> Rules<String>,
+        guard: GuardSkill,
+    },
 }
 #[derive(Clone, Copy)]
 pub struct ConfigWriter {

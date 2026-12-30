@@ -2,11 +2,15 @@
 //! process, network, shell or project code. All I/O runs off the engine lock.
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod edit;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod guards;
 mod marketplace;
 pub(crate) mod proposals;
 pub(crate) mod servers;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod skills;
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+mod visibility;
 
 /// One downloaded file, relative to its Skill folder.
 pub struct NewSkillFile {
@@ -223,7 +227,12 @@ impl Engine {
             change.edit,
             bytebite_code_contracts::ExtensionEdit::RemoveSkill { .. }
         );
-        if removing {
+        let linking = matches!(
+            change.edit,
+            bytebite_code_contracts::ExtensionEdit::LinkSkill { .. }
+        );
+        let available = linking.then(|| context.providers.instance_ids());
+        if removing || linking {
             // A harness removed from the app still runs on its own and reads its links.
             context.providers.set_removed([]);
         }
@@ -238,7 +247,7 @@ impl Engine {
                 | bytebite_code_contracts::ExtensionEdit::RemoveSkill { .. }
         ) {
             // assignment verifies the specific origin and its revision below.
-            if !context.collect(&mut list, deadline, Scope::Discovery) && removing {
+            if !context.collect(&mut list, deadline, Scope::Discovery) && (removing || linking) {
                 return Err(skills::UNCHECKED.into());
             }
         }
@@ -247,6 +256,31 @@ impl Engine {
             .remove(&change.id)
             .filter(|source| !source.ambiguous)
             .ok_or(STALE)?;
+        if let Some(available) = available {
+            if !source.owners.iter().any(|id| available.contains(id)) {
+                return Err(STALE.into());
+            }
+            for reader in &source.readers {
+                if available.contains(reader) || source.owners.contains(reader) {
+                    continue;
+                }
+                let provider = context.providers.get(reader).ok_or(STALE)?;
+                if provider.extension_sources().iter().any(|entry| {
+                    matches!(
+                        entry.2,
+                        Format::Config(
+                            _,
+                            Some(ConfigWriter {
+                                skill_rules: Some(SkillRules::GuardedNames { .. }),
+                                ..
+                            })
+                        )
+                    )
+                }) {
+                    return Err("OpenCode can still read this folder. Add it back to review its access before linking.".into());
+                }
+            }
+        }
         if source.change_links(&change.edit, &sources)? {
             let mut state = self.0.lock_state()?;
             for instance in source.readers {
@@ -304,43 +338,29 @@ impl Engine {
                 added,
             });
         }
-        let storage = self
-            .0
-            .lock_state()?
-            .store
-            .as_ref()
-            .and_then(|store| store.path.parent())
-            .map(Path::to_owned)
-            .ok_or(STALE)?;
-        // A saved project may still have its old spelling after a case-only
-        // rename. Keep staging and recovery copies out of its entire tree.
-        let resolved = path_spelling::canonical(&storage).map_err(|_| STALE)?;
-        if !storage.is_absolute() || resolved.ancestors().any(|dir| context.is_project_root(dir)) {
-            return Err("Choose an application data folder outside your projects before editing native settings.".into());
+        let storage = context.extension_storage()?;
+        let applied = source.apply(
+            &change,
+            storage,
+            || {
+                if source.assignment(&change.edit, &sources)? != skill_path {
+                    return Err(STALE.into());
+                }
+                if let bytebite_code_contracts::ExtensionEdit::SetEnabled {
+                    extension: ExtensionKind::McpServer,
+                    name,
+                    enabled: true,
+                } = &change.edit
+                {
+                    source.check_server_key(&sources, name, None)?;
+                }
+                self.check_extension_binding(&context, &source)
+            },
+            |writer, text| (writer.edit)(text, &change.edit, skill_path.as_deref()).map(Some),
+        )?;
+        if let Some(revision) = applied {
+            self.advance_skill_guards(&change, &revision, None)?;
         }
-        source.apply(&change, skill_path.as_deref(), &storage, || {
-            if source.assignment(&change.edit, &sources)? != skill_path {
-                return Err(STALE.into());
-            }
-            if let bytebite_code_contracts::ExtensionEdit::SetEnabled {
-                extension: ExtensionKind::McpServer,
-                name,
-                enabled: true,
-            } = &change.edit
-            {
-                source.check_server_key(&sources, name, None)?;
-            }
-            let state = self.0.lock_state()?;
-            if state.ordered_projects() != context.projects
-                || state.providers.instance_ids() != context.providers.instance_ids()
-                || source.readers.iter().any(|id| {
-                    state.providers.binding_revision(id) != context.providers.binding_revision(id)
-                })
-            {
-                return Err(STALE.into());
-            }
-            Ok(())
-        })?;
         let mut state = self.0.lock_state()?;
         for instance in source.readers {
             self.forget_command_catalogs(&mut state, &instance);
@@ -349,6 +369,20 @@ impl Engine {
             command: None,
             added,
         })
+    }
+
+    fn check_extension_binding(&self, context: &Inventory, source: &Source) -> Result<(), String> {
+        let state = self.0.lock_state()?;
+        if state.closing
+            || state.ordered_projects() != context.projects
+            || state.providers.instance_ids() != context.providers.instance_ids()
+            || source.readers.iter().any(|id| {
+                state.providers.binding_revision(id) != context.providers.binding_revision(id)
+            })
+        {
+            return Err(STALE.into());
+        }
+        Ok(())
     }
 
     #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -381,6 +415,17 @@ fn same_directory(left: &Path, right: &Path) -> bool {
 }
 
 impl Inventory {
+    fn extension_storage(&self) -> Result<&Path, String> {
+        let storage = self.data.as_deref().ok_or(STALE)?;
+        // Keep staging and recovery out of the entire project tree, even
+        // after a case-only rename of a saved project.
+        let resolved = path_spelling::canonical(storage).map_err(|_| STALE)?;
+        if !storage.is_absolute() || resolved.ancestors().any(|dir| self.is_project_root(dir)) {
+            return Err("Choose an application data folder outside your projects before editing native settings.".into());
+        }
+        Ok(storage)
+    }
+
     fn is_project_root(&self, home: &Path) -> bool {
         self.projects
             .iter()
@@ -618,12 +663,14 @@ impl Source {
                                 .map(|(path, on)| (skill_id(path), *on))
                                 .collect()
                         }),
-                        SkillRules::Names(read) => read(text).map(|rules| {
-                            rules
-                                .into_iter()
-                                .map(|(name, on)| (format!("name:{name}"), on))
-                                .collect()
-                        }),
+                        SkillRules::Names(read) | SkillRules::GuardedNames { read, .. } => {
+                            read(text).map(|rules| {
+                                rules
+                                    .into_iter()
+                                    .map(|(name, on)| (format!("name:{name}"), on))
+                                    .collect()
+                            })
+                        }
                     };
                     if rules.as_ref().is_some_and(|rules| rules.len() > MAX_ROWS) {
                         return Err(Error::Limit);
