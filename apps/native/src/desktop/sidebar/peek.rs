@@ -82,7 +82,6 @@ impl Desktop {
     pub(in crate::desktop) fn can_peek(&self, w: &mut Window, cx: &mut Cx) -> bool {
         !self.sidebar
             && !self.closing()
-            && !self.on_remote_tab()
             && self.external.is_none()
             && !self.onboarding()
             && self.search.is_none()

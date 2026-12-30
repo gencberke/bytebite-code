@@ -114,7 +114,10 @@ impl PeerView {
                 .disabled(self.local_work.checking())
                 .map(|button| {
                     #[cfg(feature = "driver")]
-                    let button = button.children((cx.global::<ArchiveProbe>().0)("local-work", cx));
+                    let button = button.children((cx.global::<ArchiveProbe>().0)(
+                        &format!("local-work-{}", cx.entity_id()),
+                        cx,
+                    ));
                     button
                 })
                 .selected(self.local_work.panel.is_some())

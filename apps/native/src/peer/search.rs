@@ -36,6 +36,34 @@ impl PeerView {
         }
     }
 
+    pub fn reveal_hit(
+        &mut self,
+        epoch: &str,
+        session: &str,
+        hit: crate::remote::SearchHit,
+        cx: &mut Context<Self>,
+    ) {
+        if self.selected.as_deref() != Some(session)
+            || hit.hit().session_id != session
+            || self.archived
+            || self.starting
+            || self.disconnected
+            || self
+                .snapshot
+                .as_ref()
+                .map(|s| &s.epoch)
+                .or(self.reconnect_epoch.as_ref())
+                .is_none_or(|e| e != epoch)
+        {
+            return;
+        }
+        if self.session.is_none() {
+            self.jump = Some(hit);
+        } else {
+            self.open_match(hit, cx);
+        }
+    }
+
     pub(super) fn toggle_search(
         &mut self,
         archived: bool,

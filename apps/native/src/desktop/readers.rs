@@ -37,6 +37,11 @@ impl ReaderTabs {
             .collect()
     }
 
+    pub(super) fn selected(&self) -> Option<(&Peer, &Destination)> {
+        let tab = self.entries.get(&self.focused?)?;
+        Some((&tab.peer, &tab.destination))
+    }
+
     pub(super) fn existing(&self, peer: &Peer, target: &Destination, cx: &App) -> Option<TabId> {
         self.entries.iter().find_map(|(&key, t)| {
             if &t.peer != peer {
@@ -102,12 +107,40 @@ impl Desktop {
 
     pub(super) fn reader_title(&self, key: TabId, cx: &App) -> Option<String> {
         let tab = self.readers.entries.get(&key)?;
-        let title = tab.view.as_ref().and_then(|v| v.read(cx).tab_title());
+        let title = tab
+            .view
+            .as_ref()
+            .and_then(|v| v.read(cx).tab_title())
+            .or_else(|| self.listed_reader_title(&tab.peer, &tab.destination));
         Some(match title {
             Some(title) => format!("{} · {title}", tab.label),
             None if tab.destination.starting => format!("{} · New session", tab.label),
             None => tab.label.clone(),
         })
+    }
+
+    pub(super) fn observe_reader(&mut self, key: TabId, view: &Entity<PeerView>, cx: &mut Cx) {
+        cx.observe(view, move |desktop, source, cx| {
+            let Some(tab) = desktop
+                .readers
+                .entries
+                .get_mut(&key)
+                .filter(|tab| tab.view.as_ref() == Some(&source))
+            else {
+                return;
+            };
+            let next = source.read(cx).destination();
+            if next == tab.destination {
+                return;
+            }
+            tab.destination = next;
+            if desktop.focused_tab() == key {
+                desktop.navigation.revision += 1;
+                desktop.rebuild_sidebar();
+            }
+            cx.notify();
+        })
+        .detach();
     }
 
     pub(super) fn park_reader(&mut self, key: TabId, cx: &mut Cx) -> bool {
@@ -253,6 +286,9 @@ impl Desktop {
         self.sidebar_state.visiting_archive = self
             .reader_for(key)
             .is_some_and(|v| v.read(cx).destination().archived);
+        self.rebuild_sidebar();
+        let rows = self.session_rows.entity_id();
+        cx.defer(move |cx| cx.notify(rows));
         self.focus.focus(w, cx);
         self.sync_surface(w, cx);
     }

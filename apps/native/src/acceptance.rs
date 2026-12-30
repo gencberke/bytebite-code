@@ -880,7 +880,7 @@ impl Plan {
                         if matches!(step,Step::CheckNoPeerRestore) {
                             control.action_id(d,cx)
                         } else {
-                            d.focused_peer().map(|_| "peer-composer".to_owned())
+                            d.focused_peer().map(|v| format!("peer-composer-{}", v.entity_id()))
                         }
                     }))??;
                     if matches!(step,Step::CheckNoPeerRestore) {
@@ -2671,15 +2671,16 @@ impl Control {
         };
         use SidebarControl::*;
         if control == LocalDrafts {
-            return d
-                .focused_peer()?
+            let reader = d.focused_peer()?;
+            return reader
                 .read(cx)
                 .driver_archived_page()
-                .map(|_| "local-work".into());
+                .map(|_| format!("local-work-{}", reader.entity_id()));
         }
         if control == ThisComputer {
-            return (d.focused_peer()?.read(cx).can_close(cx) && !d.closing())
-                .then(|| "return-local".into());
+            let reader = d.focused_peer()?;
+            return (reader.read(cx).can_close(cx) && !d.closing())
+                .then(|| format!("return-local-{}", reader.entity_id()));
         }
         if !d.sidebar || (d.covered() && !d.visible_find(cx)) || !d.online || d.closing() {
             return None;

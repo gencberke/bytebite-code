@@ -37,6 +37,14 @@ impl PeerView {
         }
     }
 
+    pub fn showing(&self, peer: &Peer, epoch: &str, session: &str) -> bool {
+        &self.peer == peer
+            && self.selected.as_deref() == Some(session)
+            && self.snapshot.as_ref().is_some_and(|s| s.epoch == epoch)
+            && !self.starting
+            && !self.archived
+    }
+
     pub fn tab_title(&self) -> Option<&str> {
         if self.starting {
             return Some("New session");

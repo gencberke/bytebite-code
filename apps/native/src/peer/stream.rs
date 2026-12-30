@@ -109,7 +109,6 @@ impl PeerView {
             }
             self.local_work.close();
             self.receipt.hide();
-            self.activity_clock = None;
             self.pause_idle_reader(cx);
         } else if self.reader_paused && self.lease.is_none() {
             // Check the exact grant and fetch a full overview before showing
@@ -141,13 +140,11 @@ impl PeerView {
         }
         self.lease = None;
         self.watch = None;
-        self.preview = None;
         self.reader_paused = true;
         true
     }
 
     pub(super) fn disconnect(&mut self, cx: &mut Context<Self>) {
-        self.preview = None;
         let paused = self.take_paused_files(cx);
         // Wait, the lease and the overview can all fail first. Carry only
         // presentation state across a retry, never the old control or page.
@@ -211,7 +208,6 @@ impl PeerView {
     }
 
     fn offline(&mut self, cx: &mut Context<Self>) {
-        self.activity_clock = None;
         self.incoming_reads = None;
         self.reads = Default::default();
         self.reader_paused = false;

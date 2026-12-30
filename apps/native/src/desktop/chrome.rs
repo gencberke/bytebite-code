@@ -821,13 +821,12 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        let sidebar =
-            if !self.on_remote_tab() && self.sidebar && (!single_panel || total >= 220. + min) {
-                self.sidebar_width.min(total - min).max(0.)
-            } else {
-                0.
-            };
-        let collapsed = sidebar == 0. && !self.on_remote_tab();
+        let sidebar = if self.sidebar && (!single_panel || total >= 220. + min) {
+            self.sidebar_width.min(total - min).max(0.)
+        } else {
+            0.
+        };
+        let collapsed = sidebar == 0.;
         let listing = sidebar > 0. || self.sidebar_peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);

@@ -293,7 +293,7 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(super) fn driver_project_heading(&self, label: &str) -> Option<(&str, bool)> {
-        if self.activity || self.on_remote_tab() {
+        if self.activity {
             return None;
         }
         let computers = &self.sidebar_state.computers;
@@ -325,6 +325,40 @@ impl Desktop {
         })
     }
 
+    pub(in crate::desktop) fn listed_reader_title(
+        &self,
+        peer: &crate::remote::Peer,
+        destination: &crate::peer::Destination,
+    ) -> Option<&str> {
+        if destination.starting || destination.archived {
+            return None;
+        }
+        let item = self.sidebar_state.computers.items.iter().find(|item| {
+            &item.peer == peer
+                && Some(&item.snapshot.epoch) == destination.epoch.as_ref()
+                && item.current(&self.remote)
+        })?;
+        let id = destination.session.as_ref()?;
+        item.snapshot
+            .sessions
+            .iter()
+            .find(|s| &s.id == id && !s.title.is_empty())
+            .map(|s| s.title.as_str())
+    }
+
+    fn selected_sidebar_entry(&self) -> Option<(usize, &str)> {
+        if let Some((peer, target)) = self.readers.selected() {
+            if target.starting || target.archived {
+                return None;
+            }
+            let index = self.sidebar_state.computers.items.iter().position(|c| {
+                &c.peer == peer && target.epoch.as_ref() == Some(&c.snapshot.epoch)
+            })?;
+            return Some((index + 1, target.session.as_deref()?));
+        }
+        Some((0, self.tabs.get(&self.active)?.ordinary_session()?))
+    }
+
     pub(super) fn rebuild_sidebar(&mut self) {
         self.activity = self
             .sidebar_state
@@ -347,17 +381,19 @@ impl Desktop {
             "compact"
         };
         let selected = self
-            .tabs
-            .get(&self.active)
-            .and_then(|t| t.session.as_deref());
-        let sections = self
-            .sidebar_state
-            .grouped(&self.model, self.activity, selected);
+            .selected_sidebar_entry()
+            .map(|(source, id)| (source, id.to_owned()));
+        let selected = selected.as_ref().map(|(source, id)| (*source, id.as_str()));
+        let sections = self.sidebar_state.grouped(
+            &self.model,
+            self.activity,
+            selected.filter(|s| s.0 == 0).map(|s| s.1),
+        );
         let mut rows = list_rows(
             sections,
             self.activity,
             layout,
-            selected.map(|id| (0, id)),
+            selected,
             &self.collapsed,
             &self.show_counts,
         );
@@ -439,11 +475,15 @@ impl Desktop {
     }
 
     fn adjacent_target(&self, direction: i8, local_only: bool) -> Option<(usize, String)> {
-        let selected = self.selection_target(
-            self.tabs
-                .get(&self.active)
-                .and_then(|tab| tab.session.clone()),
-        );
+        let selected = self.selected_sidebar_entry().map(|(source, id)| {
+            let session = if source == 0 {
+                self.selection_target(Some(id.to_owned()))
+                    .unwrap_or_else(|| id.to_owned())
+            } else {
+                id.to_owned()
+            };
+            (source, session)
+        });
         let now = chrono::Utc::now().timestamp_millis();
         let mut ids: Vec<(usize, String)> = if !self.activity && direction != 0 {
             self.sidebar_state
@@ -461,7 +501,8 @@ impl Desktop {
         } else if direction == 0 {
             let state = &self.sidebar_state;
             let opened = selected
-                .as_deref()
+                .as_ref()
+                .and_then(|(source, id)| (*source == 0).then_some(id.as_str()))
                 .filter(|id| self.activity && state.opened.as_deref() == Some(*id))
                 .map(|id| ("local", id));
             let all = activity::ActivityFilters::default();
@@ -494,7 +535,7 @@ impl Desktop {
         if local_only {
             ids.retain(|(source, _)| *source == 0);
         }
-        adjacent(&ids, selected.map(|id| (0, id)).as_ref(), direction)
+        adjacent(&ids, selected.as_ref(), direction)
     }
 
     pub(super) fn sidebar_setting(
@@ -865,9 +906,19 @@ impl Desktop {
     ) -> Div {
         let touch = window.last_input_was_touch();
         let p = sidebar_palette(self.palette);
-        let selected = owner.is_none()
-            && !self.library
-            && self.tabs.get(&self.active).and_then(|t| t.session.as_ref()) == Some(&s.id);
+        let selected = !self.library
+            && match owner {
+                Some(computer) => self.focused_peer().is_some_and(|v| {
+                    v.read(cx)
+                        .showing(&computer.peer, &computer.snapshot.epoch, &s.id)
+                }),
+                None => {
+                    self.tabs
+                        .get(&self.focused_tab())
+                        .and_then(|t| t.session.as_ref())
+                        == Some(&s.id)
+                }
+            };
         let now = chrono::Utc::now().timestamp_millis();
         let (age, next_age) = activity::age_with_deadline(s.last_activity_at_ms, now);
         let cards = self
@@ -1350,6 +1401,7 @@ impl Desktop {
     pub(super) fn sidebar_view(&self, window: &mut Window, cx: &mut Cx) -> Div {
         let p = sidebar_palette(self.palette);
         let new_session = !self.library
+            && !self.on_remote_tab()
             && self
                 .tabs
                 .get(&self.active)
@@ -1553,7 +1605,8 @@ impl tip::List for Desktop {
 
     fn row<'a>(&'a self, key: &tip::Key, w: &mut Window, cx: &mut Cx) -> Option<tip::Row<'a>> {
         if self.activity != key.activity
-            || self.covered()
+            || (self.covered() && !self.on_remote_tab())
+            || self.search.is_some()
             || self.closing()
             || self.popover.is_some()
             || self.sidebar_state.session_edit.is_some()
@@ -1623,10 +1676,7 @@ impl tip::List for Desktop {
 
 impl Desktop {
     pub(super) fn dismiss_session_preview(&mut self, cx: &mut Cx) -> bool {
-        let local = tip::dismiss(self, cx);
-        self.focused_peer()
-            .is_some_and(|peer| peer.update(cx, tip::dismiss))
-            || local
+        tip::dismiss(self, cx)
     }
 }
 

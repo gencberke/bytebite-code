@@ -763,7 +763,6 @@ impl PeerView {
     pub fn clear_read_marks(&mut self, directory: Option<&crate::remote::Directory>) {
         if directory.is_none_or(|d| !d.lists(&self.peer)) {
             self.receipt.pause();
-            self.activity_clock = None;
             if directory.is_none_or(|d| !d.retains_read_grant(&self.peer)) {
                 self.receipt = Default::default();
                 self.reads = Default::default();
@@ -785,7 +784,6 @@ impl PeerView {
     }
 
     pub fn take_reads(&mut self) -> Option<ReadTransfer> {
-        self.activity_clock = None;
         if !self.remote.readable(&self.peer) {
             return None;
         }

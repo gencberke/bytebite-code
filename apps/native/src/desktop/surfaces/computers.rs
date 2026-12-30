@@ -123,7 +123,6 @@ impl Desktop {
     ) {
         if self.closing()
             || self.switching_peer
-            || self.on_remote_tab()
             || !self.dismiss(cx)
             || !self.preferences.read(cx).can_close()
         {
@@ -137,19 +136,32 @@ impl Desktop {
         }
         use crate::peer::Switch;
         let destination = target.as_ref().map(Listed::destination).unwrap_or_default();
-        if !matches!(target, Some(Listed::Search(_)))
-            && let Some(key) = self.readers.existing(&peer, &destination, cx)
+        if let Some(key) = self.readers.existing(&peer, &destination, cx)
             && self.remote.readable(&peer)
-            && self
-                .remote_drafts
-                .review(
-                    &peer,
-                    destination.epoch.as_deref().unwrap_or_default(),
-                    &self.readers.live(),
-                )
-                .is_none()
+            && (self.reader_for(key).is_some()
+                || self.readers.live().iter().any(|(p, _)| p == &peer)
+                || self
+                    .remote_drafts
+                    .review(
+                        &peer,
+                        destination.epoch.as_deref().unwrap_or_default(),
+                        &self.readers.live(),
+                    )
+                    .is_none())
         {
             self.focus_reader(key, window, cx);
+            if self.focused_tab() == key
+                && let Some(Listed::Search(choice)) = target
+                && let Some(view) = self.reader_for(key).cloned()
+            {
+                self.search_picks
+                    .remember_peer(&choice.grant, &choice.query, &choice.session);
+                if let Some(hit) = choice.hit {
+                    view.update(cx, |v, cx| {
+                        v.reveal_hit(&choice.epoch, &choice.session, hit, cx)
+                    });
+                }
+            }
             return;
         }
         if !self.remote_drafts.is_empty() {
@@ -171,12 +183,39 @@ impl Desktop {
             .take_for_epoch(&peer, epoch, &self.readers.live())
         {
             Ok(retained) => return self.enter_peer(peer, label, target, retained, window, cx),
+            Err(Switch::Mounted) => {
+                // Switching the visible tab to another Session of the same
+                // computer may reuse its reservation, but never its editor.
+                let key = self.focused_tab();
+                if let Some(epoch) = epoch
+                    && self.reader_for(key).is_some_and(|r| {
+                        let view = r.read(cx);
+                        view.reservation().0 == peer
+                            && view.destination().epoch.as_deref() == Some(epoch)
+                    })
+                    && self.remote.readable(&peer)
+                    && self.park_reader(key, cx)
+                {
+                    if let Ok(retained) =
+                        self.remote_drafts
+                            .take_for_epoch(&peer, Some(epoch), &self.readers.live())
+                    {
+                        return self.enter_peer(peer, label, target, retained, window, cx);
+                    }
+                    self.focus_reader(key, window, cx);
+                }
+                self.notice = Some(
+                    "Finish the current operation or switch to the open computer tab first.".into(),
+                );
+                cx.notify();
+                return;
+            }
             Err(reason) => reason,
         };
         let origin = |this: &Desktop, cx: &Cx| {
             (
                 this.navigation.revision,
-                this.active,
+                this.focused_tab(),
                 this.settings,
                 this.preferences.read(cx).active_page(),
                 this.library,
@@ -189,7 +228,6 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let valid = |desktop: &Desktop, cx: &Cx| {
                 !desktop.closing()
-                    && !desktop.on_remote_tab()
                     && desktop.preferences.read(cx).can_close()
                     && origin(desktop, cx) == start
                     && remote.readable(&peer)
@@ -361,7 +399,6 @@ impl Desktop {
                 .remember_peer(&choice.grant, &choice.query, &choice.session);
         }
         self.sidebar_state.visiting_archive = destination.archived;
-        self.sync_activity_computers(false, cx);
         self.mount_reader(key, peer, label, retained, window, cx, |view| {
             if let Some(Listed::Search(choice)) = target {
                 view.open_search(choice.epoch, choice.session, choice.hit);
@@ -424,6 +461,7 @@ impl Desktop {
             },
         )
         .detach();
+        self.observe_reader(key, &view, cx);
         self.readers.register(key, peer, label, view, cx);
     }
 }

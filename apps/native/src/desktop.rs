@@ -334,11 +334,6 @@ impl Desktop {
                             this.remote_drafts.reconcile(directory);
                             this.check_activity_grants(directory, cx);
                         }
-                        for peer in this.mounted_readers() {
-                            peer.update(cx, |view, cx| {
-                                activity::preview::check_grant(view, directory.as_ref(), cx)
-                            });
-                        }
                     })
                     .is_err()
                 {
