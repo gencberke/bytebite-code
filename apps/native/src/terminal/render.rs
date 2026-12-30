@@ -442,7 +442,11 @@ impl Terminal {
         let previous = pane.desired;
         let origin = Rc::new(Cell::new(Point::default()));
         let measured = origin.clone();
-        let down = origin.clone();
+        let grid = move || mouse::Grid {
+            origin: origin.get(),
+            width,
+            height,
+        };
         let measure = canvas(
             |_, _, _| (),
             move |bounds, _, window, cx| {
@@ -482,72 +486,135 @@ impl Terminal {
             .track_focus(&self.focus)
             .aria_label(format!("Remote shell on {}", self.label))
             .cursor_text()
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, w, cx| {
+            .map(|mut screen| {
+                for button in [MouseButton::Left, MouseButton::Middle, MouseButton::Right] {
+                    let grid = grid.clone();
+                    let release = {
+                        let grid = grid.clone();
+                        move |this: &mut Terminal,
+                              event: &MouseUpEvent,
+                              _: &mut Window,
+                              cx: &mut Context<Terminal>| {
+                            if generation != this.generation {
+                                return;
+                            }
+                            this.pointer(
+                                grid(),
+                                event.position,
+                                event.modifiers,
+                                mouse::Action::Up(button),
+                                cx,
+                            );
+                            if button == MouseButton::Left
+                                && let Some(selection) =
+                                    this.pane.as_mut().and_then(|p| p.selection.as_mut())
+                            {
+                                selection.finish();
+                            }
+                        }
+                    };
+                    screen = screen
+                        .on_mouse_down(
+                            button,
+                            cx.listener(move |this, event: &MouseDownEvent, w, cx| {
+                                if generation != this.generation {
+                                    return;
+                                }
+                                let cell = grid();
+                                let tracked = this.pointer(
+                                    cell,
+                                    event.position,
+                                    event.modifiers,
+                                    mouse::Action::Down(button),
+                                    cx,
+                                );
+                                if !tracked {
+                                    if button != MouseButton::Left {
+                                        return;
+                                    }
+                                    let Some(p) = this
+                                        .pane
+                                        .as_mut()
+                                        .filter(|p| p.paste.is_none() && !p.confirm_close)
+                                    else {
+                                        return;
+                                    };
+                                    p.selection = Some(Selection::start(boundary(
+                                        event.position,
+                                        cell.origin,
+                                        width,
+                                        height,
+                                        p.parser.screen(),
+                                    )));
+                                }
+                                this.focus.focus(w, cx);
+                                cx.notify();
+                                cx.stop_propagation();
+                            }),
+                        )
+                        .on_mouse_up(button, cx.listener(release.clone()))
+                        .on_mouse_up_out(button, cx.listener(release));
+                }
+                screen
+            })
+            .on_mouse_move(cx.listener({
+                let grid = grid.clone();
+                move |this, event: &MouseMoveEvent, w, cx| {
                     if generation != this.generation {
                         return;
                     }
-                    let Some(p) = this
-                        .pane
-                        .as_mut()
-                        .filter(|p| p.paste.is_none() && !p.confirm_close)
-                    else {
+                    let cell = grid();
+                    if this.focused(w)
+                        && w.is_window_active()
+                        && this.pointer(
+                            cell,
+                            event.position,
+                            event.modifiers,
+                            mouse::Action::Move(event.pressed_button),
+                            cx,
+                        )
+                    {
                         return;
-                    };
-                    p.selection = Some(Selection::start(boundary(
-                        event.position,
-                        down.get(),
-                        width,
-                        height,
-                        p.parser.screen(),
-                    )));
-                    this.focus.focus(w, cx);
-                    cx.notify();
-                    cx.stop_propagation();
-                }),
-            )
-            .on_mouse_move(cx.listener(move |this, event: &MouseMoveEvent, _, cx| {
-                if event.pressed_button != Some(MouseButton::Left) || generation != this.generation
-                {
-                    return;
-                }
-                if let Some(p) = &mut this.pane
-                    && let Some(selection) = &mut p.selection
-                    && selection.extend(boundary(
-                        event.position,
-                        origin.get(),
-                        width,
-                        height,
-                        p.parser.screen(),
-                    ))
-                {
-                    cx.notify();
+                    }
+                    if event.pressed_button == Some(MouseButton::Left)
+                        && let Some(p) = &mut this.pane
+                        && let Some(selection) = &mut p.selection
+                        && selection.extend(boundary(
+                            event.position,
+                            cell.origin,
+                            width,
+                            height,
+                            p.parser.screen(),
+                        ))
+                    {
+                        cx.notify();
+                    }
                 }
             }))
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    if let Some(selection) = this.pane.as_mut().and_then(|p| p.selection.as_mut()) {
-                        selection.finish();
-                    }
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _, _, _| {
-                    if let Some(selection) = this.pane.as_mut().and_then(|p| p.selection.as_mut()) {
-                        selection.finish();
-                    }
-                }),
-            )
             .on_key_down(cx.listener(Self::key_down))
-            .on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
+            .on_scroll(cx.listener(move |this, event: &ScrollEvent, w, cx| {
+                if generation != this.generation {
+                    return;
+                }
                 if let Some(p) = &mut this.pane {
                     p.wheel += f32::from(event.delta.pixel_delta(px(height * 3.)).y);
                     let lines = (p.wheel / height).trunc() as i32;
                     p.wheel %= height;
-                    this.scroll(lines, cx);
+                    if !w.is_window_active() {
+                        p.wheel = 0.;
+                        return;
+                    }
+                    if !this.focused(w)
+                        || !this.pointer(
+                            grid(),
+                            event.position,
+                            event.modifiers,
+                            mouse::Action::Wheel(lines),
+                            cx,
+                        )
+                    {
+                        this.scroll(lines, cx);
+                    }
                     cx.stop_propagation();
                 }
             }))

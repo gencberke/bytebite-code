@@ -2,6 +2,7 @@
 //! Opening, reattaching, pasting and ending a process require user actions.
 mod connection;
 mod keyboard;
+mod mouse;
 mod render;
 mod selection;
 
@@ -61,6 +62,7 @@ struct Pane {
     resizing: bool,
     desired: (u16, u16),
     wheel: f32,
+    mouse: mouse::Tracking,
     control: bool,
     selection: Option<selection::Selection>,
     resize_timer: Option<Task<()>>,
@@ -115,6 +117,7 @@ impl Pane {
             resizing: false,
             desired: (80, 24),
             wheel: 0.,
+            mouse: mouse::Tracking::default(),
             control: false,
             selection: None,
             resize_timer: None,
@@ -137,6 +140,7 @@ impl Pane {
 
     fn discard_input(&mut self) {
         self.control = false;
+        self.mouse = mouse::Tracking::default();
         self.resize_timer = None;
         self.pending.make_contiguous().fill(0);
         self.pending.clear();
@@ -412,6 +416,7 @@ impl Terminal {
                             *limit.get_or_insert_with(|| output.offset.saturating_add(1024 * 1024));
                         if output.gap {
                             p.gap = true;
+                            p.mouse = mouse::Tracking::default();
                             p.osc = OscFilter::default();
                             let (rows, cols) = p.parser.screen().size();
                             p.parser = vt100::Parser::new(rows, cols, HISTORY);
@@ -423,7 +428,11 @@ impl Terminal {
                         if output.gap || !output.bytes.is_empty() {
                             p.selection = None;
                         }
+                        let old = p.parser.screen().mouse_protocol_mode();
                         p.parser.process(&output.bytes);
+                        if p.parser.screen().mouse_protocol_mode() != old {
+                            p.mouse = mouse::Tracking::default();
+                        }
                         offset = output.next;
                         if output.exited {
                             p.exited = true;
