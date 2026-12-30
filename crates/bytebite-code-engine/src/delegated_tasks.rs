@@ -1132,7 +1132,7 @@ impl Engine {
             .ok_or("History is unavailable")?
             .connection;
         let mut summary = session.summary.clone();
-        summary.queue = bytebite_code_queue::without_stale_pause(&summary.queue);
+        bytebite_code_queue::clear_stale_pause(&mut summary.queue);
         // An entry being pushed, or one a push may have delivered, takes no
         // other result: a result joining it would be lost or mislabelled.
         let pushing = summary
@@ -1410,8 +1410,10 @@ impl Engine {
                 summary.queue.entries.retain(|entry| {
                     entry.delegated_task_ids.is_none() && entry.child_request_id.is_none()
                 });
-                summary.queue =
-                    bytebite_code_queue::hold_waiting(&summary.queue, "Stopped by the user");
+                summary.queue = bytebite_code_queue::hold_waiting(
+                    &summary.queue,
+                    bytebite_code_queue::USER_STOP,
+                );
                 if summary != session.summary {
                     self.transition(
                         state,

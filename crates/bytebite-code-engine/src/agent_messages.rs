@@ -105,7 +105,7 @@ fn repeats_reciprocal_cycle(
     let queue = &destination.summary.queue;
     if destination.summary.latest_turn_status != TurnStatus::Completed
         || !queue.entries.is_empty()
-        || bytebite_code_queue::without_stale_pause(queue).paused
+        || bytebite_code_queue::holds_new_work(queue)
         || !source.summary.queue.entries.is_empty()
     {
         return false;
@@ -509,7 +509,7 @@ impl Engine {
         let steerable = accepts_guidance(state, target);
         let idle = latest.is_none_or(|turn| !turn.status.is_active());
         let queue = &session.summary.queue;
-        let held = bytebite_code_queue::without_stale_pause(queue).paused;
+        let held = bytebite_code_queue::holds_new_work(queue);
         let can_start = idle && queue.entries.is_empty() && !held;
         let disposition = match mode {
             AgentSendMode::Steer if steerable => Disposition::Steer,

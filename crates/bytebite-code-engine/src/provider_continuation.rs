@@ -17,7 +17,7 @@ pub(super) fn notice(task: &BackgroundTask) -> String {
 /// failure or an interruption the user did not ask for asks for a look (GEN-285).
 pub(super) fn hold_reason(stopped_by_user: bool) -> &'static str {
     if stopped_by_user {
-        "Stopped by the user"
+        bytebite_code_queue::USER_STOP
     } else {
         "The previous turn did not complete normally"
     }
@@ -47,7 +47,7 @@ pub(super) fn enqueue(
     }
     let latest = session.detail.turns.last()?;
     let mut summary = session.summary.clone();
-    summary.queue = bytebite_code_queue::without_stale_pause(&summary.queue);
+    bytebite_code_queue::clear_stale_pause(&mut summary.queue);
     // The latest Turn's settings (queued messages spec), in modes its
     // provider still offers, so the queue never holds the entry for a mode
     // no longer supported.

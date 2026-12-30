@@ -481,7 +481,7 @@ impl LocalTarget {
                 let held_by_stop = stamped
                     && !paused
                     && row.queue.paused
-                    && row.queue.pause_reason.as_deref() == Some("Stopped by the user");
+                    && row.queue.pause_reason.as_deref() == Some(bytebite_code_queue::USER_STOP);
                 (*observed == status || stamped)
                     && (*paused == row.queue.paused || held_by_stop)
                     && revision(row, turn_id, *paused).as_ref() == Some(expected)

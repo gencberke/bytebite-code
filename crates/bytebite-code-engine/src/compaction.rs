@@ -58,7 +58,7 @@ impl State {
             && summary.delegated_by.is_none()
             && summary.side_chat_parent_id.is_none() && summary.archive.is_none()
             && summary.queue.entries.is_empty()
-            && !bytebite_code_queue::without_stale_pause(&summary.queue).paused
+            && !bytebite_code_queue::holds_new_work(&summary.queue)
             && summary.pending_requests == 0
             && summary.child_requests.is_none()
             && summary.running_delegated_tasks.unwrap_or(0) == 0
@@ -422,7 +422,7 @@ impl Engine {
         waiting: Option<QueuedMessage>,
     ) -> (String, Effect) {
         let mut summary = session.summary.clone();
-        summary.queue = bytebite_code_queue::without_stale_pause(&summary.queue);
+        bytebite_code_queue::clear_stale_pause(&mut summary.queue);
         if let Some(entry) = waiting {
             summary.queue.entries.insert(0, entry);
         }

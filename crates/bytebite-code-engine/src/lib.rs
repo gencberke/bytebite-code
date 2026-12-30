@@ -3761,7 +3761,7 @@ impl Engine {
                                 });
                                 summary.queue = bytebite_code_queue::hold_waiting(
                                     &summary.queue,
-                                    "Stopped by the user",
+                                    bytebite_code_queue::USER_STOP,
                                 );
                                 summary.last_activity_at_ms = now();
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
@@ -3778,7 +3778,7 @@ impl Engine {
                                 let mut summary = session.summary.clone();
                                 summary.queue = bytebite_code_queue::hold_waiting(
                                     &summary.queue,
-                                    "Stopped by the user",
+                                    bytebite_code_queue::USER_STOP,
                                 );
                                 changes.push(EntityUpdate::SessionChanged { session: summary });
                             }

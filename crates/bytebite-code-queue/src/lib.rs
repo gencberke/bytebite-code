@@ -84,7 +84,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             {
                 return Err("Choose a supported model and reasoning effort");
             }
-            queue = without_stale_pause(&queue);
+            clear_stale_pause(&mut queue);
             queue.entries.push(QueuedMessage {
                 delivery_turn_id: None,
                 possible_repeat: None,
@@ -107,7 +107,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 && (input.latest_status == Some(TurnStatus::Stopping) || stopping_turn_id.is_some())
             {
                 queue.paused = true;
-                queue.pause_reason = Some("Stopped by the user".into());
+                queue.pause_reason = Some(USER_STOP.into());
             }
             last_activity_at_ms = Some(timestamp);
             Some(Effect::Kick)
@@ -187,12 +187,12 @@ pub enum Dispatch {
 
 /// Called only after the coordinator revalidates the same head and observes readiness.
 pub fn prepare_dispatch(queue: &MessageQueue, next_turn: u64, next_item: u64) -> Dispatch {
-    let mut queue = queue.clone();
     let (Ok(turn_position), Ok(item_position)) =
         (u32::try_from(next_turn), u32::try_from(next_item))
     else {
-        return Dispatch::Pause(paused(&queue, "History position limit reached".into()));
+        return Dispatch::Pause(paused(queue, "History position limit reached".into()));
     };
+    let mut queue = queue.clone();
     let message = queue.entries.remove(0);
     Dispatch::Start {
         queue,
@@ -217,6 +217,9 @@ pub const NO_LONGER_QUEUED: &str = "Queued message is no longer queued";
 /// pause that holds work the user has not yet queued.
 pub const USER_PAUSE: &str = "Paused by the user";
 
+/// Stop holds waiting entries, but does not pause future work on an empty queue.
+pub const USER_STOP: &str = "Stopped by the user";
+
 /// Hold the waiting entries after Stop, failure or recovery. With nothing
 /// waiting there is nothing to hold, so later work is not paused by it, and a
 /// pause already in place keeps its reason.
@@ -227,15 +230,15 @@ pub fn hold_waiting(queue: &MessageQueue, reason: &str) -> MessageQueue {
     paused(queue, reason.into())
 }
 
-/// An automatic pause left on an empty queue (saved before `hold_waiting`, or
-/// left after its entries were removed) holds nothing; new work clears it.
-/// An explicit pause stays.
-pub fn without_stale_pause(queue: &MessageQueue) -> MessageQueue {
-    let mut queue = queue.clone();
-    if queue.entries.is_empty() && queue.paused && queue.pause_reason.as_deref() != Some(USER_PAUSE)
-    {
+/// Only an explicit Pause survives removal of the last waiting entry.
+pub fn holds_new_work(queue: &MessageQueue) -> bool {
+    queue.paused && (!queue.entries.is_empty() || queue.pause_reason.as_deref() == Some(USER_PAUSE))
+}
+
+/// Clear an automatic pause before adding new work to an empty queue.
+pub fn clear_stale_pause(queue: &mut MessageQueue) {
+    if queue.paused && !holds_new_work(queue) {
         queue.paused = false;
         queue.pause_reason = None;
     }
-    queue
 }

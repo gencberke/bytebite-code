@@ -378,7 +378,7 @@ impl Engine {
         summary.latest_model_selection = selection.clone();
         summary.last_activity_at_ms = timestamp;
         // A direct send passes no waiting entry, so an automatic pause left here holds nothing.
-        summary.queue = bytebite_code_queue::without_stale_pause(&summary.queue);
+        bytebite_code_queue::clear_stale_pause(&mut summary.queue);
         changes.extend([
             EntityUpdate::TurnChanged {
                 session_id: session_id.clone(),
