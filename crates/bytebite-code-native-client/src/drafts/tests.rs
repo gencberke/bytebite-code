@@ -655,6 +655,16 @@ fn a_saved_steer_is_bound_to_its_own_turn_even_on_the_primary_shortcut() {
         } else {
             (Mode::Steer, Mode::Queue)
         };
+        // Switching preferences while the same Turn works must not turn
+        // a press on the unresolved Steer binding into a new paid Queue.
+        let switched = hints.shortcuts(&message, Some("t1"), other, normal);
+        assert_eq!(
+            switched.select(alternate).0,
+            Action {
+                mode: Mode::Steer,
+                checking: true
+            }
+        );
         let next = hints.shortcuts(&message, Some("t2"), normal, other);
         assert_eq!(
             next.select(alternate).0,

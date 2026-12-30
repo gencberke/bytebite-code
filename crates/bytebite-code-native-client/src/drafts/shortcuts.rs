@@ -134,16 +134,15 @@ impl ReceiptHints {
         } else {
             saved_primary.unwrap_or(primary)
         };
-        // Both checks can have been submitted with the modifier under
-        // different preferences. Skip a collision before looking for Queue.
-        let alternate = if saved_steer == Some(true) && chosen != Mode::Steer {
-            Some(Mode::Steer)
-        } else if alternate_queue && chosen != Mode::Queue {
-            Some(Mode::Queue)
-        } else {
-            // Overriding Enter with an earlier Send cannot create an
-            // alternate Queue for a turn that never offered a modifier.
-            (primary != modified).then_some(modified)
+        let alternate = match (saved_steer, alternate_queue) {
+            // A preference swap can put both attempts on the modifier.
+            // Expose the other receipt, never a new Queue over a lost Steer.
+            (Some(true), true) if chosen == Mode::Steer => Some(Mode::Queue),
+            (Some(true), _) => Some(Mode::Steer),
+            (_, true) if chosen != Mode::Queue => Some(Mode::Queue),
+            // A saved Send cannot invent an alternate for a Turn that
+            // never offered a modifier.
+            _ => (primary != modified).then_some(modified),
         };
         Shortcuts {
             primary: action(chosen),
