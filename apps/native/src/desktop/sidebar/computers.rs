@@ -115,7 +115,18 @@ impl Desktop {
         let active = following || archive;
         let opening = archive && self.sidebar_state.peer_archives.is_none();
         if !archive {
-            self.sidebar_state.peer_archives = None;
+            if self.sidebar_state.visiting_archive && prefs.tray().is_some() && !prefs.signing_out()
+            {
+                // Keep only the loaded prefix while the reader owns this connection.
+                // A grant change still purges these sections immediately.
+                if let Some(sections) = &mut self.sidebar_state.peer_archives {
+                    for section in sections.iter_mut().filter(|s| s.live().is_some()) {
+                        section.pause();
+                    }
+                }
+            } else {
+                self.sidebar_state.peer_archives = None;
+            }
         } else if opening {
             self.sidebar_state.peer_archives = Some(Vec::new());
         }

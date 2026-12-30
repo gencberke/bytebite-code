@@ -25,11 +25,58 @@ impl ArchiveTarget {
     }
 }
 
+#[derive(Clone, PartialEq, Eq)]
 struct Group {
+    owner: Option<crate::remote::ReadGrant>,
+    errors: usize,
     rows: usize,
     footer: Option<Footer>,
 }
 
+impl Group {
+    fn len(&self, grouped: bool) -> usize {
+        self.rows + usize::from(grouped) + usize::from(self.footer.is_some())
+    }
+}
+
+/// Cached measurements belong to a group position, not just the item
+/// count. When a header or page moves, keep the top computer in view.
+struct TrayList {
+    state: ListState,
+    groups: std::cell::RefCell<Vec<Group>>,
+}
+
+impl TrayList {
+    fn sync(&self, next: &[Group], count: usize) -> ListState {
+        let mut old = self.groups.borrow_mut();
+        if old.as_slice() != next {
+            let mut top = self.state.logical_scroll_top();
+            let mut first = 0;
+            for group in old.iter() {
+                let end = first + group.len(old.len() > 1);
+                if top.item_ix < end {
+                    if let Some(i) = next.iter().position(|g| g.owner == group.owner) {
+                        let start: usize = next[..i].iter().map(|g| g.len(next.len() > 1)).sum();
+                        top.item_ix = start
+                            + (top.item_ix - first)
+                                .min(next[i].len(next.len() > 1).saturating_sub(1));
+                    }
+                    break;
+                }
+                first = end;
+            }
+            self.state.splice(0..self.state.item_count(), count);
+            if top.item_ix < count {
+                self.state.scroll_to(top);
+            }
+            old.clear();
+            old.extend_from_slice(next);
+        }
+        self.state.clone()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
 enum Footer {
     Loading,
     Error(String),
@@ -93,6 +140,7 @@ struct Card<'a> {
     target: ArchiveTarget,
     computer: Option<&'a str>,
     selected: bool,
+    readable: bool,
     writable: bool,
     restoring: bool,
     error: Option<&'a str>,
@@ -105,6 +153,7 @@ impl Desktop {
             target,
             computer,
             selected,
+            readable,
             writable,
             restoring,
             error,
@@ -154,9 +203,15 @@ impl Desktop {
             cx,
             move |this, w, cx| match &open_target {
                 ArchiveTarget::Local(id, stamp) => this.read_from_tray(id, stamp, w, cx),
-                ArchiveTarget::Peer(row) => this.read_peer_archive(row, w, cx),
+                ArchiveTarget::Peer(row) if readable => this.read_peer_archive(row, w, cx),
+                _ => {
+                    this.notice = Some("Reconnect this computer to open archived sessions.".into());
+                    cx.notify();
+                }
             },
         )
+        .tab_stop(readable)
+        .when(!readable, |d| d.cursor_default().opacity(0.6))
         .w_full()
         .flex_col()
         .items_start()
@@ -216,7 +271,10 @@ impl Desktop {
                 MouseButton::Right,
                 cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
-                    if this.tray_details(&target, cx).is_some() {
+                    if !readable {
+                        this.notice = Some("Reconnect this computer to copy session IDs.".into());
+                        cx.notify();
+                    } else if this.tray_details(&target, cx).is_some() {
                         this.toggle(Popover::ArchiveIds(target.clone()), w, cx);
                     }
                 }),
@@ -316,12 +374,16 @@ impl Desktop {
             page.next.is_some(),
         );
         let mut groups = vec![Group {
+            owner: None,
+            errors: page.restore_error_count(),
             rows: page.rows.len(),
             footer: if grouped { footer.take() } else { None },
         }];
         for section in computers {
             let page = &section.page;
             groups.push(Group {
+                owner: Some(section.binding.clone()),
+                errors: section.restore_error_count(),
                 rows: page.rows().len(),
                 footer: section.live().and_then(|_| {
                     Footer::for_page(
@@ -333,10 +395,7 @@ impl Desktop {
                 }),
             });
         }
-        let count = groups
-            .iter()
-            .map(|group| group.rows + usize::from(grouped) + usize::from(group.footer.is_some()))
-            .sum::<usize>();
+        let count = groups.iter().map(|group| group.len(grouped)).sum::<usize>();
         let mut tray = tray;
         if count != 0 {
             let height = (window.viewport_size().height.as_f32() / 2.
@@ -344,16 +403,12 @@ impl Desktop {
                 - if footer.is_some() { 56. } else { 0. })
             .max(60.);
             let state = window
-                .use_keyed_state("archived-list", cx, |_, _| {
-                    ListState::new(count, ListAlignment::Top, px(160.))
+                .use_keyed_state("archived-list", cx, |_, _| TrayList {
+                    state: ListState::new(count, ListAlignment::Top, px(160.)),
+                    groups: std::cell::RefCell::new(groups.clone()),
                 })
                 .read(cx)
-                .clone();
-            let old = state.item_count();
-            if old != count {
-                let kept = old.min(count);
-                state.splice(kept..old, count - kept);
-            }
+                .sync(&groups, count);
             tray = tray.child(
                 list(
                     state,
@@ -452,6 +507,7 @@ impl Desktop {
                         entry,
                         computer: Some(name),
                         selected: false,
+                        readable: section.live().is_some() && self.remote.readable(peer),
                         writable: section.live().is_some_and(Peer::manage)
                             && self.remote.readable(peer),
                         restoring: self.restoring_peer(&target),
@@ -481,6 +537,7 @@ impl Desktop {
                         ),
                         computer: (groups.len() > 1).then_some(name),
                         selected,
+                        readable: true,
                         writable: self.online,
                         restoring: prefs.restoring(&row.details.session_id),
                         error: page.restore_error(row),

@@ -71,6 +71,7 @@ pub(super) struct State {
     choices: choices::Choices,
     computers: computers::Computers,
     peer_archives: Option<Vec<archive_computers::Section>>,
+    pub(super) visiting_archive: bool,
     peer_restores: Vec<crate::remote::archive::Archived>,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,

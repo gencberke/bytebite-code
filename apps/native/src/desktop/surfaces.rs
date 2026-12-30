@@ -39,6 +39,7 @@ impl Desktop {
             self.remote_drafts = drafts;
             self.sidebar_state.return_reads(reads);
             self.peer = None;
+            self.sidebar_state.visiting_archive = false;
         }
         true
     }
@@ -244,6 +245,7 @@ impl Desktop {
         self.settings = false;
         self.library = false;
         self.search = None;
+        self.sidebar_state.visiting_archive = matches!(target, Some(Listed::Archived(_)));
         self.sync_activity_computers(false, cx);
         let view = cx.new(|cx| {
             let mut view = PeerView::new(
@@ -267,13 +269,20 @@ impl Desktop {
             &view,
             window,
             |this, source, event: &PeerEvent, window, cx| {
+                let archive = this.sidebar_state.visiting_archive
+                    && this.sidebar
+                    && this.preferences.read(cx).tray().is_some();
                 if this.peer.as_ref() != Some(source) || !this.leave_peer(cx) {
                     return;
                 }
                 match event {
                     PeerEvent::Close => {
                         this.sync_surface(window, cx);
-                        this.focus_editor(window, cx);
+                        if archive {
+                            this.archive_heading.focus(window, cx);
+                        } else {
+                            this.focus_editor(window, cx);
+                        }
                     }
                     PeerEvent::Settings => this.show_settings(false, window, cx),
                 }

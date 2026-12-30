@@ -1008,7 +1008,7 @@ export const journeys = {
       { op: 'check_no_composer' },
       capture,
       sidebar('this_computer'),
-      wait({ ...archiveGroup(false), draft_bytes: Buffer.byteLength(unsent) }),
+      wait({ ...archiveGroup(false), archive_heading_focused: true, draft_bytes: Buffer.byteLength(unsent) }),
       pair('manage'),
       { ...wait(archiveGroup(true)), timeout_ms: 30000 },
       capture,

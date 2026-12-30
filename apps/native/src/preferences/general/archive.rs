@@ -71,6 +71,10 @@ impl Archive {
         }
     }
 
+    pub fn restore_error_count(&self) -> usize {
+        self.restore_errors.len()
+    }
+
     pub fn restore_error(&self, row: &LocalArchiveEntry) -> Option<&str> {
         self.restore_errors
             .get(&row.details.session_id)

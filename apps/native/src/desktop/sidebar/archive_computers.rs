@@ -11,7 +11,7 @@ use crate::remote::{
 use bytebite_code_native_client::remote::archive::Archive;
 
 pub(super) struct Section {
-    binding: ReadGrant,
+    pub(super) binding: ReadGrant,
     pub label: String,
     pub laptop: bool,
     pub page: Archive,
@@ -45,6 +45,10 @@ impl Section {
         self.peer.as_ref().filter(|_| self.online)
     }
 
+    pub(super) fn restore_error_count(&self) -> usize {
+        self.failures.len()
+    }
+
     pub(super) fn restore_error(&self, target: &Archived) -> Option<&'static str> {
         self.failures
             .iter()
@@ -52,7 +56,7 @@ impl Section {
             .map(|(_, message)| *message)
     }
 
-    fn pause(&mut self) {
+    pub(super) fn pause(&mut self) {
         self.read = None;
         self.watch = None;
         self.page.cancel();
@@ -385,41 +389,48 @@ impl Desktop {
             let _ = this.update(cx, |this, cx| {
                 this.sidebar_state.peer_restores.retain(|p| p != &row);
                 cx.notify();
-                let Some(section) = this
-                    .sidebar_state
-                    .peer_archives
-                    .as_mut()
-                    .and_then(|all| all.iter_mut().find(|s| s.live() == Some(&row.peer)))
-                else {
-                    return;
-                };
-                if !this.remote.readable(&row.peer) {
-                    return;
-                }
-                section.failures.retain(|(other, _)| other != &row);
-                let message = match result {
-                    ResultState::Changed => None,
-                    ResultState::Unknown => Some(
-                        "Restore could not be confirmed. Check this computer before trying again.",
-                    ),
-                    ResultState::Stale => {
-                        Some("This archived session changed. Check the list and try again.")
-                    }
-                    ResultState::Declined | ResultState::Blocked(_) => {
-                        Some("This computer declined Restore.")
-                    }
-                };
-                if let Some(message) = message
-                    && section.page.find(&row).is_some()
-                {
-                    section.failures.push((row.clone(), message));
-                }
-                if !matches!(result, ResultState::Declined | ResultState::Blocked(_)) {
-                    this.load_peer_archive(&row.peer, Load::Refresh, cx);
-                }
+                this.peer_restore_result(&row, result, cx);
             });
         })
         .detach();
         cx.notify();
+    }
+
+    fn peer_restore_result(&mut self, row: &Archived, result: ResultState, cx: &mut Cx) {
+        let message = match result {
+            ResultState::Changed => None,
+            ResultState::Unknown => Some(
+                "Restore could not be confirmed. Check the remote computer before trying again.",
+            ),
+            ResultState::Stale => {
+                Some("The archived session or its access changed. Check the remote archive again.")
+            }
+            ResultState::Declined | ResultState::Blocked(_) => {
+                Some("The remote computer declined Restore.")
+            }
+        };
+        let visible = self.remote.readable(&row.peer) && self.preferences.read(cx).tray().is_some();
+        let section = self.live_archive_mut(&row.peer).filter(|_| visible);
+        let mut inline = false;
+        if let Some(section) = section {
+            section.failures.retain(|(other, _)| other != row);
+            if let Some(message) = message
+                && section.page.find(row).is_some()
+            {
+                section.failures.push((row.clone(), message));
+                inline = true;
+            }
+        }
+        let refresh = !matches!(result, ResultState::Declined | ResultState::Blocked(_));
+        // An uncertain outcome or a stale row can disappear on refresh. Do
+        // not make feedback depend on the user keeping that page mounted.
+        if let Some(message) = message
+            && (!inline || refresh)
+        {
+            self.notice = Some(message.into());
+        }
+        if refresh && visible {
+            self.load_peer_archive(&row.peer, Load::Refresh, cx);
+        }
     }
 }
