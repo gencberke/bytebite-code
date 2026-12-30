@@ -225,7 +225,7 @@ fn failed_first_message_settlement_is_atomic_and_retry_moves_follow_up_once() {
 }
 
 #[test]
-fn later_context_follows_the_first_receipt_without_transferring_file_ownership() {
+fn later_context_without_new_files_follows_the_first_receipt() {
     let dir = tempdir().unwrap();
     let store = DraftStore::open(dir.path()).unwrap();
     let key = draft_key("new");
@@ -248,7 +248,6 @@ fn later_context_follows_the_first_receipt_without_transferring_file_ownership()
         }))
         .unwrap(),
     );
-    edited.attachment_ids.push("still-in-new".into());
     store.save(LOCAL, &key, &edited).unwrap();
     let mut prior = draft("keep");
     prior.skills = edited.skills.clone();
@@ -273,14 +272,7 @@ fn later_context_follows_the_first_receipt_without_transferring_file_ownership()
         assert_eq!(after.comments, edited.comments);
         assert!(after.attachment_ids.is_empty());
     }
-    let rest = store.load(LOCAL, &key).unwrap();
-    assert_eq!(
-        rest,
-        Draft {
-            attachment_ids: edited.attachment_ids,
-            ..Draft::default()
-        }
-    );
+    assert_eq!(store.load(LOCAL, &key).unwrap(), Draft::default());
 }
 
 #[test]
@@ -652,16 +644,13 @@ fn corrected_draft_never_replays_unconfirmed_text_and_consumed_files_stay_consum
 
 #[test]
 fn a_new_file_added_after_an_unconfirmed_send_stays_visible_with_later_words() {
-    let dir = tempdir().unwrap();
-    let key = draft_key("new");
-    let store = DraftStore::open(dir.path()).unwrap();
-    let mut draft_a = draft("Review");
-    draft_a.attachment_ids.push("first".into());
-    store.save(LOCAL, &key, &draft_a).unwrap();
-    let sent = store
-        .prepare(
-            LOCAL,
-            &key,
+    for (with_file, follow_up) in [(false, ""), (false, "Follow up"), (true, "Follow up")] {
+        let dir = tempdir().unwrap();
+        let key = draft_key("new");
+        let store = DraftStore::open(dir.path()).unwrap();
+        let mut draft_a = draft("Review");
+        let submission = if with_file {
+            draft_a.attachment_ids.push("first".into());
             Command::SubmitAttachedMessage {
                 command_id: "original".into(),
                 target: bytebite_code_contracts::AttachedMessageTarget::Draft {
@@ -670,24 +659,41 @@ fn a_new_file_added_after_an_unconfirmed_send_stays_visible_with_later_words() {
                 text: draft_a.text.clone(),
                 attachment_ids: draft_a.attachment_ids.clone(),
                 skills: None,
-            },
-        )
-        .unwrap();
-    draft_a.text.push_str("\nFollow up");
-    draft_a.attachment_ids.push("later".into());
-    store.save(LOCAL, &key, &draft_a).unwrap();
-    drop(store);
-    let store = DraftStore::open(dir.path()).unwrap();
-    assert!(store.retry_local(&key, false).unwrap().is_none());
-    let editor = store.settle(LOCAL, &key, &receipt(&sent, true)).unwrap();
-    assert!(editor.keep_editor && !editor.uncertain);
-    assert_eq!(editor.draft.text, "Follow up");
-    assert_eq!(editor.draft.attachment_ids, ["later"]);
-    assert_eq!(store.load(LOCAL, &key).unwrap(), editor.draft);
-    assert_eq!(
-        store.load(LOCAL, &session_key("one")).unwrap(),
-        Draft::default()
-    );
+            }
+        } else {
+            Command::StartSession {
+                command_id: "original".into(),
+                expected_draft_revision: None,
+                text: draft_a.text.clone(),
+            }
+        };
+        store.save(LOCAL, &key, &draft_a).unwrap();
+        let sent = store.prepare(LOCAL, &key, submission).unwrap();
+        draft_a.append_text(follow_up);
+        draft_a.attachment_ids.push("later".into());
+        draft_a.comments.push(ReviewComment::Reply {
+            quote: "line".into(),
+            comment: "explain".into(),
+        });
+        store.save(LOCAL, &key, &draft_a).unwrap();
+        drop(store);
+        let store = DraftStore::open(dir.path()).unwrap();
+        if with_file {
+            assert!(store.retry_local(&key, false).unwrap().is_none());
+        }
+        let editor = store.settle(LOCAL, &key, &receipt(&sent, true)).unwrap();
+        assert!(editor.keep_editor && !editor.uncertain);
+        assert_eq!(editor.draft.text, follow_up);
+        assert_eq!(editor.draft.attachment_ids, ["later"]);
+        assert_eq!(editor.draft.comments, draft_a.comments);
+        drop(store);
+        let store = DraftStore::open(dir.path()).unwrap();
+        assert_eq!(store.load(LOCAL, &key).unwrap(), editor.draft);
+        assert_eq!(
+            store.load(LOCAL, &session_key("one")).unwrap(),
+            Draft::default()
+        );
+    }
 }
 
 #[test]

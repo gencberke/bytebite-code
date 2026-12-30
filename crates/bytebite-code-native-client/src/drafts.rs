@@ -581,11 +581,7 @@ impl DraftStore {
             }
             if let Some(mut rest) = draft.after_acceptance(&resolved.sent) {
                 attempts.retain(|a| !draft.continues(&a.sent));
-                if kind == "draft"
-                    && scope == LOCAL
-                    && !resolved.sent.attachment_ids.is_empty()
-                    && !rest.attachment_ids.is_empty()
-                {
+                if kind == "draft" && scope == LOCAL && !rest.attachment_ids.is_empty() {
                     // A later file is owned by this draft. Keep its words with
                     // it, in the same visible editor, after the older receipt.
                     keep_editor = true;
