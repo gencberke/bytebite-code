@@ -44,6 +44,10 @@ pub(super) fn action(
             "session-rename" => Some("DriverRename"),
             "session-pin" => Some("DriverPin"),
             "session-delete" => Some("DriverDelete"),
+            "attachment-escape" => Some("DriverAttachmentClose"),
+            "attachment-+" => Some("DriverAttachmentZoomIn"),
+            "copy-attachment" => Some("DriverAttachmentCopy"),
+            "retry-attachment" => Some("DriverAttachmentRetry"),
             _ => None,
         }
     };

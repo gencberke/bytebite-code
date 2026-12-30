@@ -396,16 +396,7 @@ impl Desktop {
         };
         let mods = &event.keystroke.modifiers;
         let key = event.keystroke.key.as_str();
-        if key == "tab" {
-            if mods.shift {
-                w.focus_prev(cx);
-            } else {
-                w.focus_next(cx);
-            }
-            if !view.focus.contains_focused(w, cx) {
-                view.focus.focus(w, cx);
-            }
-        } else if !mods.platform && !mods.control && !mods.alt {
+        if !mods.platform && !mods.control && !mods.alt {
             if matches!(key, "enter" | "space")
                 && view.focus.contains_focused(w, cx)
                 && !view.focus.is_focused(w)

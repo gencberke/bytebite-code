@@ -2709,6 +2709,18 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ) && matches!(two.state, BackgroundTaskState::Running)
         );
     }
+    if d.attachment_open() {
+        let stack = w.context_stack();
+        let focused = [
+            ("DriverAttachmentClose", "close"),
+            ("DriverAttachmentZoomIn", "zoom_in"),
+            ("DriverAttachmentCopy", "copy"),
+            ("DriverAttachmentRetry", "retry"),
+        ]
+        .into_iter()
+        .find_map(|(context, name)| stack.iter().any(|c| c.contains(context)).then_some(name));
+        state["attachment_focus"] = json!(focused);
+    }
     if let Some(id) = d.driver_focused_task(w) {
         state["task_focused"] = json!(true);
         state["focused_task_id"] = json!(id);

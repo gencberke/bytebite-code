@@ -1,4 +1,5 @@
 use super::*;
+use gpui_base::FocusTrapElement;
 
 pub(super) struct Picture {
     scale: f32,
@@ -317,7 +318,6 @@ impl Desktop {
                 .id("sent-attachment-dialog")
                 .role(Role::Dialog)
                 .aria_label(file.name.clone())
-                .track_focus(&view.focus)
                 .tab_group()
                 .absolute()
                 .inset_0()
@@ -332,6 +332,7 @@ impl Desktop {
                     this.attachment_command("escape", w, cx);
                 }))
                 .child(body)
+                .focus_trap("sent-attachment-dialog", &view.focus)
                 .into_any_element(),
         )
     }
