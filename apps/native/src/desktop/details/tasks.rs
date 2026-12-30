@@ -55,12 +55,11 @@ impl TaskStops {
         }
     }
 
-    pub(in crate::desktop) fn observed(&mut self, sequence: u32) {
-        if self.0.is_empty() {
-            return;
-        }
+    pub(in crate::desktop) fn observed(&mut self, sequence: u32) -> bool {
+        let before = self.0.len();
         self.0
             .retain(|_, stop| stop.through.is_none_or(|end| end > sequence));
+        self.0.len() != before
     }
 }
 

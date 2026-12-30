@@ -871,15 +871,21 @@ impl Desktop {
     }
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
-        // Settings replaces the entire conversation. Keep reducing every
-        // event, including replay floors and controls, but don't invalidate
-        // the root for text that has no visible reader on this surface.
-        let covered_text = self.settings
-            && self.popover.is_none()
-            && !self.configuration.changing_draft()
-            && events
-                .iter()
-                .all(|e| matches!(e.update, EngineUpdate::ContentAppended { .. }));
+        // A text-only batch still advances every projection and replay floor.
+        // The inspector owns its child updates. The sidebar reads summaries,
+        // which change in separate events. Split and Side chat panes both read
+        // live history, even when they do not own keyboard focus.
+        let hidden_text = self.popover.is_none()
+            && !self.configuration.awaiting_projection()
+            && events.iter().all(|event| matches!(event.update, EngineUpdate::ContentAppended { .. }))
+            && (self.settings || !self.visible_tabs().any(|key| {
+                let reads = |id: TabId| self.tabs[&id].session.as_ref().is_some_and(|session| {
+                    events.iter().any(|event| matches!(
+                        &event.update, EngineUpdate::ContentAppended { session_id, .. } if session == session_id
+                    ))
+                });
+                reads(key) || self.side_of(key).is_some_and(reads)
+            }));
         self.update_detail_agents(&events, cx);
         self.inspector
             .update(cx, |view, cx| view.child_updates(&events, window, cx));
@@ -1152,7 +1158,7 @@ impl Desktop {
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
         self.pages.retain_current(&self.tabs, &self.model);
-        let redraw = !covered_text || sidebar || !retry.is_empty() || !controls.is_empty();
+        let redraw = !hidden_text || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.load(key, None, window, cx);
         }
@@ -1186,7 +1192,7 @@ impl Desktop {
             }
             self.settle_archive_undo(window, cx);
         }
-        self.task_stops.observed(self.model.snapshot.sequence);
+        let stop_changed = self.task_stops.observed(self.model.snapshot.sequence);
         self.observe_status_requests(false, cx);
         if refresh_checkouts {
             self.refresh_activity_checkouts(cx);
@@ -1207,7 +1213,7 @@ impl Desktop {
                 .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
         }
         self.sync_import(window, cx);
-        if redraw || sync || !self.settings {
+        if redraw || sync || stop_changed {
             cx.notify();
         }
     }

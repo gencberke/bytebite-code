@@ -98,6 +98,12 @@ impl Configuration {
         })
     }
 
+    pub(in crate::desktop) fn awaiting_projection(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| matches!(change.state, State::Applied(_)))
+    }
+
     pub(in crate::desktop) fn changing_draft(&self) -> bool {
         self.changes
             .iter()
