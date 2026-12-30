@@ -101,6 +101,17 @@ original checkouts. In a fresh comparison worktree, start from the Mac
 **Exit.** All 54 changes are accounted for. The combined flows pass on a
 clean integrated SHA. Record that SHA and target gaps before restructuring.
 
+### Windows recovery point, 2026-12-29
+
+The Windows [recovery checkpoint](../reference/native-rust-windows-recovery.md)
+records the original tests of the 1,029 restored build inputs from
+`8677ebe3`. Their source archive SHA-256 was
+`5e1f8ae614851135876b26d5bf6a5fbbf724d72ccec7a0549d6dee1b8300a110`.
+The private Windows branch kept beta.1 outside that manifest. Its earlier
+driver ran from a Visual Studio developer shell with the Git Bash tools on
+PATH. Use the matching [driver instructions](../../tests/native-rust/README.md)
+when reproducing those checks on the integrated source.
+
 ### Switching development machines
 
 One machine owns the next change. Before switching, checkpoint finished
