@@ -1331,6 +1331,42 @@ export const journeys = {
       wait({ search: false, editor: true, draft_bytes: 0 })
     ]
   },
+  'palette-selection': {
+    reply: 'Skylark and snowfall.',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'new_tab' },
+      wait({ tabs: 2, session: false, editor: true, can_go_back: true }),
+      { op: 'text', text: unsent },
+      { op: 'hold_ordinary' },
+      { op: 'fill_ordinary' },
+      wait({ ordinary_full: true }),
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: 'skyl', submit: false },
+      wait({ search_field: true, palette_messages: 1 }),
+      { op: 'input', target: 'search', text: '', submit: true },
+      // A full command lane must not move focus, the active editor or the query.
+      wait({ search_field: true, palette_retry: true, session: false, draft_bytes: unsent.length }),
+      { op: 'release_dispatch' },
+      wait({ ordinary_full: false, search_field: true, palette_retry: true }),
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ search_field: true, palette_messages: 1 }),
+      { op: 'hold_ordinary' },
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ search_field: true, selecting: true, session: false }),
+      // An accepted selection belongs to the old query only.
+      { op: 'input', target: 'search', text: 'ark', submit: false },
+      { op: 'release_dispatch' },
+      wait({ search_field: true, selecting: false, palette_messages: 1, session: false }),
+      { op: 'check_draft', text: unsent, new_session: true },
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ session: true, search_field: true, find_position: [1, 1], turns: 1 }),
+      capture,
+      press('escape'),
+      wait({ search: false, editor: true })
+    ]
+  },
   'window-commands': {
     reply: 'Completed',
     steps: windowCommandSteps(process.platform)
@@ -3296,6 +3332,7 @@ const singleTurnCaptures = new Map([
   ['stop-before-receipt-locked', 3],
   ['sidebar-peek', 4],
   ['find-occurrence', 3],
+  ['palette-selection', 2],
   ['session-menu-keys', 4],
   ['activity-archive', 3],
   ['archive-tray', 4],

@@ -2,6 +2,20 @@
 use super::*;
 use crate::search::{PaletteAction, SearchContext};
 
+/// The palette can outlive a request, change query, or be replaced entirely.
+/// Keep only the identity and the checked hit until selection is confirmed.
+pub(super) struct Selection {
+    view: gpui::EntityId,
+    generation: u64,
+    origin: TabId,
+    revision: u64,
+    epoch: String,
+    pub(super) session: String,
+    position: Option<u32>,
+    hit: Option<Box<bytebite_code_contracts::SessionFindResults>>,
+    pub(super) displaced: bool,
+}
+
 impl Desktop {
     /// Find shares the workspace with editable fields. A click outside the
     /// bar has already chosen where the next keystroke should go.
@@ -25,11 +39,10 @@ impl Desktop {
         if self.settings || self.onboarding() || self.peer.is_some() || !self.dismiss(cx) {
             return;
         }
-        let mut active = self.tabs.get(&self.active).and_then(|t| t.session.clone());
+        let active = self.tabs.get(&self.active).and_then(|t| t.session.clone());
         if current && active.is_none() {
             return;
         }
-        let mut finding = current;
         let epoch = self.model.snapshot.epoch.clone();
         let turn = self
             .tabs
@@ -67,10 +80,14 @@ impl Desktop {
                 if this.search.as_ref() != Some(source) {
                     return;
                 }
-                let selected = this.tabs.get(&this.active).and_then(|t| t.session.clone());
+                let selected = this
+                    .tabs
+                    .get(&this.active)
+                    .and_then(|t| t.session.as_deref());
+                let finding = source.read(cx).find_session();
                 if matches!(event, SearchEvent::Close)
                     || epoch != this.model.snapshot.epoch
-                    || selected != active
+                    || selected != finding.or(active.as_deref())
                 {
                     this.close_search(window, cx);
                     return;
@@ -79,7 +96,9 @@ impl Desktop {
                     SearchEvent::Close => return,
                     SearchEvent::ClearReveal => return cx.notify(),
                     SearchEvent::OpenPeer(choice) => {
-                        if finding || !source.read(cx).current_choice(choice, source.entity_id()) {
+                        if finding.is_some()
+                            || !source.read(cx).current_choice(choice, source.entity_id())
+                        {
                             source.update(cx, |view, cx| view.unavailable(window, cx));
                             return;
                         }
@@ -97,33 +116,48 @@ impl Desktop {
                         hit,
                     } => {
                         if !SearchContext::available(&this.model.snapshot, session_id)
-                            || (finding && active.as_ref() != Some(session_id))
+                            || finding.is_some_and(|id| id != session_id)
                         {
                             source.update(cx, |view, cx| view.unavailable(window, cx));
                             return;
                         }
-                        if !finding {
-                            this.open(Some(session_id.clone()), false, window, cx);
-                            if this.tabs.get(&this.active).and_then(|t| t.session.as_ref())
-                                != Some(session_id)
-                            {
-                                source.update(cx, |view, cx| view.unavailable(window, cx));
-                                return;
+                        if finding.is_some() {
+                            // Find shares focus with the active editor.
+                            if let Some(position) = turn_position {
+                                this.load(this.active, Some(*position), window, cx);
                             }
-                            this.search_picks
-                                .remember(source.read(cx).query(), session_id);
-                            active = Some(session_id.clone());
+                            return;
                         }
-                        if let Some(position) = turn_position {
-                            finding = true;
-                            this.search = Some(source.clone());
-                            // An ordinary Find result can arrive after the user
-                            // moved to another editor. Only the transition
-                            // from the modal palette owns keyboard focus.
-                            if let Some(hit) = hit {
-                                source.update(cx, |view, cx| view.reveal_hit(hit, window, cx));
+                        let selection = Selection {
+                            view: source.entity_id(),
+                            generation: source.read(cx).generation(),
+                            origin: this.active,
+                            revision: this.navigation.revision,
+                            epoch: epoch.clone(),
+                            session: session_id.clone(),
+                            position: *turn_position,
+                            hit: hit.clone(),
+                            displaced: this.navigation.pending.is_some()
+                                || this.navigation.deferred_selection,
+                        };
+                        if selected == Some(session_id.as_str()) && !selection.displaced {
+                            this.finish_search(selection, true, window, cx);
+                        } else {
+                            let token = id();
+                            source.update(cx, |view, cx| view.wait_for_selection(cx));
+                            if this.send(
+                                Command::SelectSession {
+                                    command_id: token.clone(),
+                                    session_id: Some(session_id.clone()),
+                                },
+                                cx,
+                            ) {
+                                this.navigation.deferred_selection = false;
+                                this.navigation.pending =
+                                    Some((token, Pending::Search(Box::new(selection))));
+                            } else {
+                                source.update(cx, |view, cx| view.selection_refused(cx));
                             }
-                            this.load(this.active, Some(*position), window, cx);
                         }
                     }
                     SearchEvent::Run(action) => {
@@ -139,6 +173,54 @@ impl Desktop {
         self.search = Some(search);
         self.pages.clear();
         self.sync_surface(window, cx);
+    }
+
+    pub(super) fn finish_search(
+        &mut self,
+        choice: Selection,
+        accepted: bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let Some(source) = self.search.clone().filter(|s| {
+            s.entity_id() == choice.view && s.read(cx).generation() == choice.generation
+        }) else {
+            return false;
+        };
+        if self.active != choice.origin
+            || self.navigation.revision != choice.revision
+            || choice.epoch != self.model.snapshot.epoch
+            || !SearchContext::available(&self.model.snapshot, &choice.session)
+        {
+            source.update(cx, |view, cx| view.unavailable(window, cx));
+            return false;
+        }
+        if accepted {
+            self.select(
+                Some(choice.session.clone()),
+                self.active,
+                false,
+                Activation::Accepted,
+                window,
+                cx,
+            );
+        }
+        if !accepted
+            || self.tabs.get(&self.active).and_then(Tab::ordinary_session)
+                != Some(choice.session.as_str())
+        {
+            source.update(cx, |view, cx| view.selection_refused(cx));
+            return false;
+        }
+        self.search_picks
+            .remember(source.read(cx).query(), &choice.session);
+        if let (Some(position), Some(hit)) = (choice.position, choice.hit) {
+            self.search = Some(source.clone());
+            source.update(cx, |view, cx| view.reveal_hit(&hit, window, cx));
+            self.load(self.active, Some(position), window, cx);
+        }
+        self.sync_surface(window, cx);
+        true
     }
 
     fn run_search_action(&mut self, action: &PaletteAction, window: &mut Window, cx: &mut Cx) {

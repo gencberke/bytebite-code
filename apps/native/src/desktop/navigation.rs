@@ -37,6 +37,7 @@ enum Pending {
     Visible,
     History(Traversal),
     Close(close::Close),
+    Search(Box<search_host::Selection>),
 }
 
 enum Activation {
@@ -59,6 +60,11 @@ impl Tab {
 }
 
 impl Navigation {
+    #[cfg(feature = "driver")]
+    pub(super) fn selecting(&self) -> bool {
+        self.pending.is_some() || self.deferred_selection
+    }
+
     pub(super) fn cancel_unavailable(&mut self, active: Option<&str>, gone: impl Fn(&str) -> bool) {
         // Ordinary selection follows the visible editor, even when it is
         // waiting for dispatch capacity. A guarded close may leave it open.
@@ -384,7 +390,14 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        self.select(session, self.active, new_tab, None, window, cx);
+        self.select(
+            session,
+            self.active,
+            new_tab,
+            Activation::Request,
+            window,
+            cx,
+        );
     }
 
     fn select(
@@ -392,7 +405,7 @@ impl Desktop {
         session: Option<String>,
         anchor: TabId,
         new_tab: bool,
-        destination: Option<usize>,
+        activation: Activation,
         window: &mut Window,
         cx: &mut Cx,
     ) {
@@ -414,7 +427,7 @@ impl Desktop {
                     Some(parent.clone()),
                     anchor,
                     new_tab,
-                    destination,
+                    activation,
                     window,
                     cx,
                 );
@@ -472,12 +485,7 @@ impl Desktop {
         if self.active == key {
             self.navigation.revision += 1;
         }
-        self.activate_place(
-            key,
-            destination.map_or(Activation::Request, Activation::History),
-            window,
-            cx,
-        );
+        self.activate_place(key, activation, window, cx);
         self.focus_editor(window, cx);
     }
 
@@ -666,10 +674,23 @@ impl Desktop {
             .filter(|r| r.command_id == token && r.accepted);
         // A guarded selection cannot replace the visible editor behind Quit.
         if self.closing() && !matches!(destination, Pending::Visible) {
+            if let Pending::Search(selection) = destination {
+                // Quit may be cancelled. Keep the same query usable on return.
+                self.finish_search(*selection, false, w, cx);
+            }
             self.navigation.deferred_selection = true;
             return;
         }
-        if let Pending::Close(close) = destination {
+        if let Pending::Search(selection) = destination {
+            let applied = accepted
+                .is_some_and(|receipt| receipt.session_id.as_ref() == Some(&selection.session));
+            let displaced = selection.displaced;
+            if !self.finish_search(*selection, applied, w, cx)
+                && (accepted.is_some() || result.is_err() || displaced)
+            {
+                self.reselect_active(cx);
+            }
+        } else if let Pending::Close(close) = destination {
             if let Some(receipt) = accepted
                 && (receipt.session_id != close.session || !self.finish_close(close, w, cx))
             {
@@ -695,7 +716,7 @@ impl Desktop {
                     receipt.session_id.clone(),
                     self.active,
                     false,
-                    Some(index),
+                    Activation::History(index),
                     w,
                     cx,
                 );
@@ -783,7 +804,7 @@ impl Desktop {
 
     pub(super) fn draft_beside(&mut self, anchor: TabId, w: &mut Window, cx: &mut Cx) {
         if self.visible_tabs().any(|id| id == anchor) {
-            self.select(None, anchor, true, None, w, cx);
+            self.select(None, anchor, true, Activation::Request, w, cx);
         }
     }
 

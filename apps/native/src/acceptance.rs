@@ -2042,6 +2042,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
             ("peer_active".into(),json!(active_peer.is_some())),
             ("peer_view".into(), json!(d.peer.is_some())),
+            ("selecting".into(), json!(d.navigation.selecting())),
+            ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
             ("peer_hit_session".into(), json!(peer_hit.map(|(session, _)| session))),
             ("peer_hit_sha256".into(), json!(peer_hit.map(|(_, text)| {

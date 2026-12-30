@@ -129,6 +129,7 @@ pub struct SearchView {
 enum PaletteState {
     Searching,
     Error,
+    Refused,
     Ready(SessionSearchResults),
 }
 
@@ -551,8 +552,6 @@ impl SearchView {
                         turn_position,
                         hit,
                     }) => {
-                        view.inventory = None;
-                        view.computers.clear();
                         cx.emit(SearchEvent::Open {
                             session_id,
                             turn_position: Some(turn_position),
@@ -603,6 +602,9 @@ impl SearchView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.opening = false;
+        self.inventory = None;
+        self.computers.clear();
         self.request_reveal(hit);
         self.session = Some(hit.session_id.clone());
         self.find_selected = hit.target.as_ref().map(|t| t.position.clone());
@@ -616,6 +618,11 @@ impl SearchView {
             input.focus(window, cx);
         });
         cx.notify();
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_palette_retry(&self) -> bool {
+        !self.opening && self.selected_slot() == Some(Slot::Retry)
     }
 
     /// A message-only result list with a keyboard selection, after all
@@ -645,6 +652,7 @@ impl SearchView {
     }
 
     pub fn unavailable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.opening = false;
         if self.session.is_some() {
             self.find_status = FindStatus::Missing;
             cx.notify();
@@ -659,6 +667,35 @@ impl SearchView {
             _ => &self.query,
         }
     }
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn find_session(&self) -> Option<&str> {
+        self.session.as_deref()
+    }
+
+    pub fn wait_for_selection(&mut self, cx: &mut Context<Self>) {
+        self.opening = true;
+        self.preview = None;
+        self.search_task = None;
+        self.partial = false;
+        cx.notify();
+    }
+
+    pub fn selection_refused(&mut self, cx: &mut Context<Self>) {
+        self.opening = false;
+        self.inventory = None;
+        self.computers.clear();
+        self.inventory_failed = false;
+        self.discovering = false;
+        self.palette_state = PaletteState::Refused;
+        self.selected = None;
+        self.slot_groups.clear();
+        self.pending_slot = None;
+        cx.notify();
+    }
+
     pub fn is_find(&self) -> bool {
         self.session.is_some()
     }
@@ -1076,6 +1113,9 @@ impl SearchView {
         };
         match &self.palette_state {
             PaletteState::Ready(results) => append(None, results),
+            PaletteState::Refused => failed.push(BuiltRow::Status {
+                text: "Could not open the session.".into(),
+            }),
             PaletteState::Error => failed.push(BuiltRow::Status {
                 text: "Could not search sessions.".into(),
             }),
@@ -1104,8 +1144,10 @@ impl SearchView {
                 titles,
             ));
         }
-        if !matches!(self.palette_state, PaletteState::Searching)
-            && let Some(actions) = action_group(&self.context.actions, &self.query)
+        if !matches!(
+            self.palette_state,
+            PaletteState::Searching | PaletteState::Refused
+        ) && let Some(actions) = action_group(&self.context.actions, &self.query)
         {
             groups.push(actions);
         }
