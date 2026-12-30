@@ -490,6 +490,7 @@ pub(crate) async fn dispatch(
             let synchronize = matches!(
                 &other,
                 Command::Configure { .. }
+                    | Command::StopBackgroundTask { .. }
                     | Command::SignInProvider { .. }
                     | Command::AddProviderProfile { .. }
                     | Command::RestoreProvider { .. }
@@ -581,4 +582,113 @@ async fn notification_receipt_covers_the_saved_category_before_the_next_edit() {
     }
     assert_eq!(model.setting("notifications"), Some(&value));
     engine.shutdown().await;
+}
+
+#[cfg(test)]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn task_stop_receipt_covers_the_transition_before_another_surface_can_retry() {
+    use bytebite_code_provider::{
+        Provider, ProviderRuntime, RuntimeLaunch,
+        background_task::{BackgroundEvent, DescribedTask},
+        protocol::ProviderEvent,
+    };
+    use bytebite_code_provider_test_support::execution::scripted_runtime;
+    use std::sync::Arc;
+    use tokio::sync::mpsc::UnboundedSender;
+
+    struct Worker;
+
+    #[async_trait::async_trait]
+    impl Provider for Worker {
+        fn for_turn(&self) -> Arc<dyn Provider> {
+            Arc::new(Self)
+        }
+
+        async fn open_runtime(
+            &self,
+            launch: RuntimeLaunch,
+            _: &UnboundedSender<ProviderEvent>,
+        ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
+            Ok(scripted_runtime(
+                launch,
+                |_, mut controls, events| async move {
+                    events
+                        .send(ProviderEvent::BackgroundTask {
+                            event: BackgroundEvent::Observed(DescribedTask {
+                                id: "worker".into(),
+                                item_reference: None,
+                                kind: BackgroundTaskKind::Command,
+                                label: "worker".into(),
+                                output_while_running: false,
+                            }),
+                        })
+                        .unwrap();
+                    // Keep this generation alive until engine shutdown.
+                    let _ = controls.recv().await;
+                    Ok(())
+                },
+            ))
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let engine = Engine::new(root.path().into(), Arc::new(Worker));
+    let (_, mut events) = subscribe(&engine).unwrap();
+    let start = engine.dispatch(Command::StartSession {
+        command_id: "start".into(),
+        text: "run a background task".into(),
+        expected_draft_revision: None,
+    });
+    assert!(start.accepted, "{start:?}");
+    let session = start.session_id.unwrap();
+    let task_id = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if let EngineUpdate::BackgroundTaskChanged { session_id, task } =
+                events.recv().await.unwrap().update
+                && session_id == session
+                && task.state == BackgroundTaskState::Running
+            {
+                break task.id.clone();
+            }
+        }
+    })
+    .await
+    .unwrap();
+    let stop = |token: &str| {
+        dispatch(
+            engine.clone(),
+            Command::StopBackgroundTask {
+                command_id: token.into(),
+                session_id: session.clone(),
+                task_id: task_id.clone(),
+            },
+            Operation::Admit(None),
+        )
+    };
+
+    // Delay consumption of the stream until the command receipt arrives.
+    let accepted = stop("stop").await.unwrap();
+    assert!(accepted.receipt().accepted, "{:?}", accepted.receipt());
+    let mut observed = false;
+    while let Ok(event) = events.try_recv() {
+        if event.sequence > accepted.through() {
+            break;
+        }
+        if let EngineUpdate::BackgroundTaskChanged { session_id, task } = event.update
+            && session_id == session
+            && task.id == task_id
+            && matches!(task.state, BackgroundTaskState::Stopping { .. })
+        {
+            observed = true;
+            break;
+        }
+    }
+    let refused = stop("stale-stop").await.unwrap();
+    engine.shutdown().await;
+    assert!(
+        observed,
+        "the receipt released Stop before the task changed"
+    );
+    assert!(!refused.receipt().accepted);
+    assert_eq!(refused.through(), 0);
 }
