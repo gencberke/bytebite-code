@@ -1126,6 +1126,22 @@ const visitDraft = (host, edit) => [
 
 const siblingA = 'unsent notes for sibling a'
 const siblingB = 'unsent notes for sibling b'
+const siblingVisit = (text) =>
+  wait({ ...peerDraft(text, 2), visible_readers: 1, can_go_back: true, can_go_forward: true, selecting: false })
+const siblingHome = [
+  wait({
+    peer_view: false,
+    editor: true,
+    session: false,
+    sessions: 1,
+    draft_files: 0,
+    visible_readers: 0,
+    can_go_back: true,
+    can_go_forward: false,
+    selecting: false
+  }),
+  { op: 'check_draft', new_session: true, text: unsent }
+]
 const editSibling = (text, alternate) => [
   { op: 'focus_peer_composer' },
   wait({ peer_edit_focused: true }),
@@ -1189,9 +1205,35 @@ export const journeys = {
       wait(peerDraft(siblingB, 2)),
       capture,
       sidebar('this_computer'),
-      wait({ peer_view: false, editor: true, session: false, sessions: 1, draft_files: 0, visible_readers: 0 }),
-      { op: 'check_draft', new_session: true, text: unsent },
+      ...siblingHome,
       { op: 'check_quit_prompt', expected: true },
+      capture,
+      // Back and Forward must revisit the same parked tabs in visit order.
+      click(228, 18),
+      siblingVisit(siblingB),
+      capture,
+      click(228, 18),
+      siblingVisit(siblingA),
+      capture,
+      click(258, 18),
+      siblingVisit(siblingB),
+      capture,
+      // A local selection can settle after a fresh edit on this computer.
+      // It must leave both the edit and the next Forward destination intact.
+      { op: 'hold_ordinary' },
+      click(258, 18),
+      wait({ selecting: true, peer_view: true }),
+      { op: 'focus_peer_composer' },
+      wait({ peer_edit_focused: true }),
+      press('end'),
+      { op: 'input', target: 'peer', text: 'x', submit: false },
+      wait({ ...peerDraft(siblingB + 'x', 2), selecting: true }),
+      { op: 'release_dispatch' },
+      siblingVisit(siblingB + 'x'),
+      press('backspace'),
+      siblingVisit(siblingB),
+      click(258, 18),
+      ...siblingHome,
       capture,
       { op: 'action', action: 'next_tab' },
       wait({ ...peerDraft(siblingB, 2), panes: 1 }),
@@ -1200,6 +1242,14 @@ export const journeys = {
       capture,
       pair('revoke_sibling'),
       wait({ local_only: true, peer_view: false, editor: true, session: false, sessions: 1, draft_files: 0 }),
+      { op: 'check_draft', new_session: true, text: unsent },
+      capture,
+      // Removed registrations must leave no unreachable history stop.
+      click(228, 18),
+      wait({ peer_view: false, session: true, history: true, can_go_forward: true, selecting: false }),
+      capture,
+      click(258, 18),
+      wait({ peer_view: false, editor: true, session: false, can_go_forward: false, selecting: false }),
       { op: 'check_draft', new_session: true, text: unsent },
       capture,
       pair('finish')
@@ -3662,7 +3712,11 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 export function checkSiblingReaders(host, reader) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
   const [first, second, last] = frames(host)
-  const [local, a, b, splitA, refocusedB, joined, resumedA, resumedB, home, reopened, revoked] = frames(reader)
+  const [local, a, b, splitA, refocusedB, joined, resumedA, resumedB, home, ...tail] = frames(reader)
+  const history = tail.slice(0, 4)
+  const [reopened, revoked, departed, restored] = tail.slice(4)
+  const [backB, backA, forwardB, forwardHome] = history
+  assert.equal(forwardHome.focused_key, home.focused_key)
   assert.ok(first.turn_id && second.turn_id && first.turn_id !== second.turn_id)
   assert.deepEqual([last.session_id, last.turn_id], [second.session_id, second.turn_id])
   const ids = [first.session_id, second.session_id].sort()
@@ -3671,8 +3725,8 @@ export function checkSiblingReaders(host, reader) {
   const keys = [home.focused_key, b.focused_key, a.focused_key]
   assert.ok(keys.every(Boolean) && new Set(keys).size === 3)
   for (const [original, note, visits, sample] of [
-    [a, siblingA, [a, splitA, resumedA], 'Local notes written before the file was dropped.'],
-    [b, siblingB, [b, refocusedB, joined, resumedB, reopened], 'Another computer, same file name.']
+    [a, siblingA, [a, splitA, resumedA, backA], 'Local notes written before the file was dropped.'],
+    [b, siblingB, [b, refocusedB, joined, resumedB, backB, forwardB, reopened], 'Another computer, same file name.']
   ]) {
     assert.deepEqual(
       original.peer_samples.map((file) => file.name),
@@ -3693,13 +3747,16 @@ export function checkSiblingReaders(host, reader) {
     assert.deepEqual(frame.pane_keys, [b.focused_key, a.focused_key])
     assert.deepEqual(frame.sibling_sessions, [ids[1], ids[0]])
   }
-  for (const frame of [b, splitA, refocusedB, joined, resumedA, resumedB, home, reopened]) {
+  for (const frame of [b, splitA, refocusedB, joined, resumedA, resumedB, home, reopened, ...history]) {
     assert.deepEqual(frame.strip_keys, keys)
     assert.equal(frame.remote_tabs, 2)
   }
   assert.equal(revoked.local_only, true)
+  assert.equal(departed.session_id, local.session_id)
+  assert.equal(departed.turn_id, local.turn_id)
+  assert.equal(restored.can_go_forward, false)
   assert.equal(revoked.focused_key, home.focused_key)
-  for (const frame of [joined, resumedA, resumedB, home]) {
+  for (const frame of [joined, resumedA, resumedB, home, ...history]) {
     assert.deepEqual(frame.pane_keys, [frame.focused_key])
   }
 }
