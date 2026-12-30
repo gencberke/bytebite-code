@@ -1190,14 +1190,7 @@ impl Desktop {
                 return;
             }
         }
-        if target == self.active
-            && self
-                .tabs
-                .get(&target)
-                .is_some_and(|t| t.input.focus_handle(cx).is_focused(window))
-            && self.suggestions.update(cx, |v, cx| v.key(key, window, cx))
-        {
-            cx.stop_propagation();
+        if self.suggestion_key(target, key, window, cx) {
             return;
         }
         if key != "escape" {

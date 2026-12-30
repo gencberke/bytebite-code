@@ -215,6 +215,15 @@ impl Commands {
         }
     }
 
+    #[cfg(feature = "driver")]
+    pub fn driver_selected_suggestion(&self) -> Option<&str> {
+        match self.choices.items.get(self.choices.active?)? {
+            Choice::Entry(entry) => Some(&entry.name),
+            Choice::File { path, .. } => Some(path),
+            Choice::Retry => None,
+        }
+    }
+
     pub fn is_open(&self) -> bool {
         self.token.as_ref().is_some_and(|token| {
             token.files

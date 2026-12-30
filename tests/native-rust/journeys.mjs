@@ -65,11 +65,19 @@ function sendWithFiles() {
   ]
 }
 
-function completedSession() {
+const chooseSkill = (key) => [
+  { op: 'text', text: '/fixture-review' },
+  wait({ suggestions: true, selected_suggestion: 'fixture-review' }),
+  press(key),
+  wait({ suggestions: false, draft_skills: 1, draft_bytes: 0, editor: true })
+]
+
+function completedSession(withSkill = false) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
     { op: 'resize', width: 1280, height: 850 },
     wait({ width: 1280, height: 850 }),
+    ...(withSkill ? chooseSkill('enter') : []),
     { op: 'text', text: question },
     press('enter'),
     wait({ sessions: 1, status: 'completed', turns: 1, history: true, draft_bytes: 0 }),
@@ -1600,12 +1608,21 @@ export const journeys = {
   'recall-text': {
     reply: 'Completed',
     steps: [
-      ...completedSession(),
+      ...completedSession(true),
       wait({ editor: true }),
       press('up'),
       wait({ draft_bytes: question.length, draft_files: 0, recalling: false }),
       { op: 'check_draft', text: question },
-      capture
+      capture,
+      { op: 'text', text: ' @note' },
+      wait({ suggestions: true, selected_suggestion: 'note-a.txt' }),
+      press('down'),
+      wait({ selected_suggestion: 'note-b.txt' }),
+      press('up'),
+      wait({ selected_suggestion: 'note-a.txt' }),
+      press('enter'),
+      wait({ suggestions: false, editor: true }),
+      { op: 'check_draft', text: question + ' [note-a.txt](note-a.txt) ' }
     ]
   },
   'restore-stopped': {
@@ -1624,6 +1641,11 @@ export const journeys = {
       { op: 'release_message_copy' },
       { op: 'check_draft', text: 'x' },
       press('backspace'),
+      { op: 'check_draft', text: '' },
+      ...chooseSkill('tab'),
+      { op: 'add_recall_quote' },
+      press('up'),
+      wait({ recalling: false, draft_bytes: 0, draft_files: 0 }),
       { op: 'check_draft', text: '' },
       { op: 'click_edit_stopped' },
       wait({ recalling: false, draft_bytes: question.length, draft_files: 2, editor: true }),
@@ -2711,7 +2733,7 @@ export const journeys = {
       capture,
       { op: 'mark', name: 'stopped' },
       { op: 'await_signal', name: 'writable' },
-      click(1217, 700),
+      { op: 'click_reopen_side_draft' },
       wait({ side_draft_loaded: true }),
       click(920, 747),
       wait({ side_editor: true }),
@@ -3022,6 +3044,14 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     if (name === 'recall-long') {
       const body = ('0123456789abcdef'.repeat(8).slice(0, -1) + '\n').repeat(16384).slice(0, -1) + '🦈é'
       assert.ok(starts[0].input[0].text === body, 'provider received a different message')
+    } else if (name === 'recall-text') {
+      const inputs = starts[0].input
+      assert.deepEqual(
+        inputs.map((item) => item.type),
+        ['skill', 'text']
+      )
+      assert.equal(inputs[0].name, 'fixture-review')
+      assert.equal(inputs[1].text, question)
     } else {
       assert.equal(starts[0].input[0].text, question)
     }

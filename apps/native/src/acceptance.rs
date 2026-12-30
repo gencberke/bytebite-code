@@ -59,6 +59,7 @@ enum Step {
         text: String,
     },
     InsertLongMessage,
+    AddRecallQuote,
     BranchSearch {
         text: String,
     },
@@ -172,6 +173,7 @@ enum Step {
     ReleaseReconnect,
     ClickStop,
     ClickCheckDelivery,
+    ClickReopenSideDraft,
     ClickEditStopped,
     ClickEditQueued,
     ClickQueueEditor,
@@ -421,6 +423,7 @@ impl Plan {
         let mut first_wait = None;
         let mut first_receipt = None;
         let mut copy_permit = None;
+        let mut recall_context: Option<super::Draft> = None;
         let mut read_permits = None;
         let mut intake_permit = None;
         let mut pairing_feed = None;
@@ -899,6 +902,24 @@ impl Plan {
                         .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
                         .await?;
                 }
+                Step::AddRecallQuote => cx.update(|w, cx| -> Result<()> {
+                    require_editor(desktop, w, cx)?;
+                    desktop.update(cx, |d, cx| -> Result<()> {
+                        let key = d.active;
+                        d.save_quote(key, "A local passage", "Keep this comment", cx)
+                            .map_err(anyhow::Error::msg)?;
+                        let draft = &d.tabs[&key].draft;
+                        ensure!(draft.text.is_empty() && draft.attachment_ids.is_empty()
+                            && matches!(draft.skills.as_slice(), [s] if s.name == "fixture-review")
+                            && matches!(draft.comments.as_slice(), [super::edits::ReviewComment::Reply {quote, comment}]
+                                if quote == "A local passage" && comment == "Keep this comment"),
+                            "missing local recall context");
+                        recall_context = Some(draft.clone());
+                        cx.notify();
+                        Ok(())
+                    })??;
+                    Ok(())
+                })??,
                 Step::CheckDraft {
                     text,
                     long_prefix,
@@ -924,7 +945,7 @@ impl Plan {
                             }
                             let mut expected = super::Draft {
                                 text: if *long_prefix { long_message() + text } else { text.clone() },
-                                ..Default::default()
+                                ..recall_context.clone().unwrap_or_default()
                             };
                             if *recalled_files {
                                 expected
@@ -972,6 +993,7 @@ impl Plan {
                 },
                 Step::ClickStop
                 | Step::ClickCheckDelivery
+                | Step::ClickReopenSideDraft
                 | Step::ClickEditStopped
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
@@ -999,6 +1021,7 @@ impl Plan {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
                             Step::ClickCheckDelivery => Control::CheckDelivery,
+                            Step::ClickReopenSideDraft => Control::ReopenSideDraft,
                             Step::ClickEditStopped => Control::EditStopped,
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
@@ -1733,6 +1756,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("session_pinned".into(), json!(session.map(|s| s.pinned))),
             ("session_editing".into(), json!(d.editing_session())),
             (
+                "selected_suggestion".into(),
+                json!(d.suggestions.read(cx).driver_selected_suggestion()),
+            ),
+            (
                 "suggestions".into(),
                 json!(d.suggestions.read(cx).is_open()),
             ),
@@ -1979,6 +2006,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.visible_tabs().count(),
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
+        "draft_skills":tab.map(|t| t.draft.skills.len()),
         "history":history.is_some(),"turns":history.map(|h| h.turns.len()),
         "turn_id":turn.map(|t| &t.id),
         "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
@@ -2194,6 +2222,7 @@ pub(super) enum Control {
     Sidebar(SidebarControl),
     Stop,
     CheckDelivery,
+    ReopenSideDraft,
     EditStopped,
     EditQueued,
     QueueEditor,
@@ -2212,6 +2241,7 @@ impl Control {
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
             Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
+            Self::ReopenSideDraft => return Some(format!("reopen-draft-{}", d.side_of(d.active)?)),
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
@@ -2353,6 +2383,13 @@ impl Control {
             }
             Self::CheckDelivery => {
                 !d.covered() && d.popover.is_none() && tab.uncertain && tab.sending.is_none()
+            }
+            Self::ReopenSideDraft => {
+                !d.covered()
+                    && d.popover.is_none()
+                    && d.side_of(d.active)
+                        .and_then(|k| d.tabs.get(&k))
+                        .is_some_and(|t| !t.editor.loaded())
             }
             Self::EditStopped => {
                 !d.covered()

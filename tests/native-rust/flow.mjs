@@ -182,8 +182,10 @@ if (video) {
     constants.COPYFILE_EXCL
   )
 }
-if (name === 'panel-workspace-keys') {
-  for (const file of ['alpha.txt', 'baker.txt', 'bravo.txt', 'romeo.txt']) {
+if (name === 'panel-workspace-keys' || name === 'recall-text') {
+  const files =
+    name === 'recall-text' ? ['note-a.txt', 'note-b.txt'] : ['alpha.txt', 'baker.txt', 'bravo.txt', 'romeo.txt']
+  for (const file of files) {
     await writeFile(join(workspace, file), file + '\n', { flag: 'wx' })
   }
 }

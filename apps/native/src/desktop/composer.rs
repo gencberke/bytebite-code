@@ -2,9 +2,33 @@
 use super::delivery::Mode;
 use super::*;
 use bytebite_code_contracts::{InteractionMode, WorkspaceChoice};
-use gpui_component::Sizable as _;
+use gpui_component::{
+    Sizable as _,
+    input::{Enter, IndentInline, MoveDown, MoveUp},
+};
 
 impl Desktop {
+    pub(super) fn suggestion_key(
+        &self,
+        target: TabId,
+        key: &str,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        if target == self.active
+            && self.suggestions.read(cx).is_open()
+            && !self.covered()
+            && self.tabs.get(&target).is_some_and(|t| {
+                t.input.focus_handle(cx).is_focused(window) && !t.input.read(cx).is_composing()
+            })
+            && self.suggestions.update(cx, |v, cx| v.key(key, window, cx))
+        {
+            cx.stop_propagation();
+            return true;
+        }
+        false
+    }
+
     pub(super) fn model_name(&self, key: TabId, narrow: bool) -> String {
         let provider = self.check(key);
         self.selection(key)
@@ -233,22 +257,27 @@ impl Desktop {
                     body
                 })
                 .text_size(px(reading))
-                // GPUI routes Up as a movement action before raw key listeners.
-                .capture_action(cx.listener(
-                    move |this, _: &gpui_component::input::MoveUp, w, cx| {
-                        if this.suggestions.read(cx).is_open() {
-                            if key == this.active
-                                && this.suggestions.update(cx, |v, cx| v.key("up", w, cx))
-                            {
-                                cx.stop_propagation();
-                            }
-                        } else if this.recall_message(key, w, cx) {
-                            cx.stop_propagation();
-                        }
-                    },
-                ))
+                // Bound input actions run before the raw keyboard listener.
+                .capture_action(cx.listener(move |this, _: &MoveUp, w, cx| {
+                    if this.suggestions.read(cx).is_open() {
+                        this.suggestion_key(key, "up", w, cx);
+                    } else if this.recall_message(key, w, cx) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_action(cx.listener(move |this, _: &MoveDown, w, cx| {
+                    this.suggestion_key(key, "down", w, cx);
+                }))
+                .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| {
+                    this.suggestion_key(key, "tab", w, cx);
+                }))
+                .capture_action(cx.listener(move |this, action: &Enter, w, cx| {
+                    if !action.shift && !action.secondary {
+                        this.suggestion_key(key, "enter", w, cx);
+                    }
+                }))
                 // The input already emitted PressEnter. Don't insert a second newline.
-                .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
+                .on_action(|_: &Enter, _, cx| cx.stop_propagation())
                 .child(
                     Textarea::new(&tab.input)
                         .readonly(read_only)
