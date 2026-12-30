@@ -1060,7 +1060,23 @@ impl Desktop {
             && owner.is_none_or(|o| o.peer.manage() && o.current(&self.remote));
         let show_actions = menu_open || touch;
         let action_width = if quick_archive { 48. } else { 24. };
+        let trailing = self.activity && cards["harness"] == "end";
+        let harness = || {
+            let icon = provider_mark(&s.provider, self.sidebar_state.provider_colors, p);
+            if self.activity {
+                row()
+                    .w(px(16.))
+                    .flex_shrink_0()
+                    .justify_center()
+                    .child(icon)
+            } else {
+                icon
+            }
+        };
         let mut end = row().flex_shrink_0().justify_end().gap(px(6.));
+        if self.activity && compact && s.project_id.is_some() {
+            end = end.child(mark("folder", 14., secondary));
+        }
         if details_first || (self.activity && compact && status.is_none()) {
             end = end.child(age);
         } else if !compact {
@@ -1068,6 +1084,9 @@ impl Desktop {
         }
         if let Some(indicator) = status {
             end = end.child(indicator.render());
+        }
+        if compact && trailing {
+            end = end.child(harness());
         }
         let end = if action_width > 0. {
             end.id(match owner {
@@ -1149,20 +1168,12 @@ impl Desktop {
         if !self.activity && !s.pinned && s.project_id.is_some() {
             control = control.pl(px(32.));
         }
-        let harness = provider_mark(&s.provider, self.sidebar_state.provider_colors, p);
-        let harness = if self.activity {
-            row()
-                .w(px(16.))
-                .flex_shrink_0()
-                .justify_center()
-                .child(harness)
+        control = if trailing && compact {
+            control.child(lines)
+        } else if trailing {
+            control.child(lines).child(harness().self_end().mb_1())
         } else {
-            harness
-        };
-        control = if self.activity && cards["harness"] == "end" && !compact {
-            control.child(lines).child(harness.self_end().mb_1())
-        } else {
-            control.child(harness).child(lines)
+            control.child(harness()).child(lines)
         };
         #[cfg(feature = "driver")]
         let control = control.when(owner.is_none() && !selected, |d| {
