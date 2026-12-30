@@ -367,8 +367,7 @@ impl Scope {
         {
             expanded.update(cx, |view, _| *view = MessageView::Pages);
         }
-        let auto = *expanded.read(cx) == MessageView::Preview
-            && !History::needs_message_pages(value)
+        let highlighted = !History::needs_message_pages(value)
             && desktop.search.as_ref().is_some_and(|s| {
                 s.read(cx).reveal().is_some_and(|hit| {
                     self.key == desktop.active
@@ -376,11 +375,11 @@ impl Scope {
                         && hit.references(&self.turn, item, field)
                 })
             });
-        let view = if auto {
-            MessageView::Expand
-        } else {
-            *expanded.read(cx)
-        };
+        if highlighted && *expanded.read(cx) == MessageView::Preview {
+            // Manual scrolling releases the highlight, not the reader.
+            expanded.update(cx, |state, _| *state = MessageView::Expand);
+        }
+        let view = *expanded.read(cx);
         let open = view != MessageView::Preview;
         let key = self.key;
         let toggle = button(
@@ -389,7 +388,7 @@ impl Scope {
             desktop.palette,
             cx,
             move |desktop, _, cx| {
-                if auto {
+                if highlighted {
                     desktop.yield_find(key, cx);
                 }
                 expanded.update(cx, |state, _| {

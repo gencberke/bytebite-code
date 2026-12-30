@@ -338,9 +338,7 @@ impl SearchView {
     }
 
     fn apply_query(&mut self, query: String, window: &mut Window, cx: &mut Context<Self>) {
-        if self.reveal.take().is_some() {
-            cx.emit(SearchEvent::ClearReveal);
-        }
+        self.clear_reveal(cx);
         self.query = query;
         self.selected = None;
         self.missing = false;
@@ -580,6 +578,12 @@ impl SearchView {
         self.reveal.as_ref()
     }
 
+    fn clear_reveal(&mut self, cx: &mut Context<Self>) {
+        if self.reveal.take().is_some() {
+            cx.emit(SearchEvent::ClearReveal);
+        }
+    }
+
     pub fn yield_reveal(&mut self, cx: &mut Context<Self>) {
         self.yielded = true;
         if self.reveal.take().is_some() {
@@ -654,6 +658,8 @@ impl SearchView {
     pub fn unavailable(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.opening = false;
         if self.session.is_some() {
+            self.clear_reveal(cx);
+            self.find_selected = None;
             self.find_status = FindStatus::Missing;
             cx.notify();
         } else {
@@ -764,6 +770,7 @@ impl SearchView {
                             || found.epoch != view.context.epoch
                             || (found.target.is_some() && position.is_none())
                         {
+                            view.clear_reveal(cx);
                             view.find_selected = None;
                             view.find_status = FindStatus::Error;
                         } else if let Some(target) = &found.target {
@@ -783,7 +790,7 @@ impl SearchView {
                                 hit: None,
                             });
                         } else {
-                            view.reveal = None;
+                            view.clear_reveal(cx);
                             view.find_selected = None;
                             view.find_status = FindStatus::Ready {
                                 current: 0,
@@ -792,7 +799,7 @@ impl SearchView {
                         }
                     }
                     Err(error) => {
-                        view.reveal = None;
+                        view.clear_reveal(cx);
                         view.find_selected = None;
                         view.find_status = if is_missing_error(&error) {
                             FindStatus::Missing

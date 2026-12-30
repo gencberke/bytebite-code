@@ -36,7 +36,10 @@ pub(super) struct Navigation {
 enum Pending {
     Visible,
     History(Traversal),
-    Close(close::Close),
+    Close {
+        close: close::Close,
+        displaced: bool,
+    },
     Search(Box<search_host::Selection>),
 }
 
@@ -71,15 +74,23 @@ impl Navigation {
         if active.is_some_and(&gone) {
             self.pending = None;
             self.deferred_selection = false;
-        } else if let Some((_, Pending::History(traversal))) = &self.pending
-            && self
-                .places
-                .get(traversal.index)
-                .and_then(Option::as_deref)
-                .is_some_and(gone)
-        {
-            // Back/Forward can point to a closed tab. Ignore its late receipt
-            // even if the Session is restored, then reconcile the visible tab.
+            return;
+        }
+        // A removed destination stays invalid even if the same Session
+        // reappears before the receipt. Never apply it to a new visit.
+        let target = match self.pending.as_mut().map(|(_, p)| p) {
+            Some(Pending::History(traversal)) => {
+                self.places.get(traversal.index).and_then(Option::as_deref)
+            }
+            Some(Pending::Close { close, .. }) => close.session.as_deref(),
+            Some(Pending::Search(selection)) => {
+                // The palette needs the receipt to release its waiting state.
+                selection.expired |= gone(&selection.session);
+                return;
+            }
+            _ => None,
+        };
+        if target.is_some_and(gone) {
             self.pending = None;
             self.deferred_selection = true;
         }
@@ -690,10 +701,16 @@ impl Desktop {
             {
                 self.reselect_active(cx);
             }
-        } else if let Pending::Close(close) = destination {
-            if let Some(receipt) = accepted
-                && (receipt.session_id != close.session || !self.finish_close(close, w, cx))
-            {
+        } else if let Pending::Close { close, displaced } = destination {
+            // A refused Close may have overtaken an unconfirmed Back or
+            // a deferred ordinary switch. Only then reassert the editor.
+            let reconcile = match accepted {
+                Some(receipt) => {
+                    receipt.session_id != close.session || !self.finish_close(close, w, cx)
+                }
+                None => displaced || result.is_err(),
+            };
+            if reconcile {
                 self.reselect_active(cx);
             }
         } else if let Pending::History(Traversal {

@@ -7,7 +7,7 @@ pub(super) struct Close {
     origin: TabId,
     revision: u64,
     epoch: String,
-    find: Option<(gpui::EntityId, String)>,
+    find: Option<(gpui::EntityId, u64)>,
     pane: bool,
     keys: Vec<TabId>,
     next: Option<TabId>,
@@ -46,7 +46,7 @@ impl Desktop {
             find: self
                 .search
                 .as_ref()
-                .map(|s| (s.entity_id(), s.read(cx).query().to_owned())),
+                .map(|s| (s.entity_id(), s.read(cx).generation())),
             pane,
             keys,
             next,
@@ -55,10 +55,13 @@ impl Desktop {
     }
 
     fn request_close_selection(&mut self, pane: bool, cx: &mut Cx) {
+        if self.popover.is_some() || !self.can_select_tab(cx) {
+            return;
+        }
         let Some(close) = self.close_target(pane, cx) else {
             return;
         };
-        if matches!(&self.navigation.pending, Some((_, Pending::Close(prior))) if *prior == close)
+        if matches!(&self.navigation.pending, Some((_, Pending::Close { close: prior, .. })) if *prior == close)
             || !close.keys.iter().all(|&key| self.ready_to_remove(key, cx))
         {
             return;
@@ -69,8 +72,10 @@ impl Desktop {
             session_id: close.session.clone(),
         };
         if self.send(command, cx) {
-            self.navigation.deferred_selection = false;
-            self.navigation.pending = Some((token, Pending::Close(close)));
+            let nav = &mut self.navigation;
+            let displaced = nav.deferred_selection || nav.pending.is_some();
+            nav.deferred_selection = false;
+            nav.pending = Some((token, Pending::Close { close, displaced }));
         }
     }
 

@@ -14,6 +14,7 @@ pub(super) struct Selection {
     position: Option<u32>,
     hit: Option<Box<bytebite_code_contracts::SessionFindResults>>,
     pub(super) displaced: bool,
+    pub(super) expired: bool,
 }
 
 impl Desktop {
@@ -137,6 +138,7 @@ impl Desktop {
                             session: session_id.clone(),
                             position: *turn_position,
                             hit: hit.clone(),
+                            expired: false,
                             displaced: this.navigation.pending.is_some()
                                 || this.navigation.deferred_selection,
                         };
@@ -187,7 +189,8 @@ impl Desktop {
         }) else {
             return false;
         };
-        if self.active != choice.origin
+        if choice.expired
+            || self.active != choice.origin
             || self.navigation.revision != choice.revision
             || choice.epoch != self.model.snapshot.epoch
             || !SearchContext::available(&self.model.snapshot, &choice.session)
