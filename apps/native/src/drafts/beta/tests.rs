@@ -545,3 +545,109 @@ fn process_exit_before_profile_commit_recovers_the_same_transfer_and_pending_ids
     fs::remove_dir_all(&destination).unwrap();
     unchanged();
 }
+
+#[cfg(feature = "acceptance")]
+#[test]
+fn rehearsal_publishes_native_choices_once_and_rechecks_each_pairing() {
+    use bytebite_code_contracts::{Setting, SettingsSnapshot};
+    use std::fs;
+    let root = tempdir().unwrap();
+    let scope = json!(["account", "host", "device", "grant"]).to_string();
+    let grants = [scope.as_str()];
+    let mut input = profile(&scope);
+    let values = &mut input["localStorage"];
+    values["bytebite.draftProject"] = json!("edited");
+    values["bytebite.foldedGroups"] = json!(json!(["p", null]).to_string());
+    values["sphyrna.windowLayout.v1.workspace"] = json!("643");
+    values["sphyrna.windowLayout.v1.collapsed"] = json!("true");
+    let bytes = input.to_string();
+    let path = crate::host::Host::rehearse_beta_profile(&root, &bytes, &grants).unwrap();
+    let db = rusqlite::Connection::open(path.join("projects.sqlite3")).unwrap();
+    let read = |sql| db.query_row(sql, [], |r| r.get::<_, String>(0)).unwrap();
+    assert_eq!(read("SELECT project FROM recent WHERE slot=0"), "p");
+    assert_eq!(read("SELECT project FROM recent WHERE slot=1"), "edited");
+    assert_eq!(
+        read("SELECT instance||':'||model FROM defaults WHERE project='p'"),
+        "demo:test"
+    );
+    let filters = fs::read_to_string(path.join("activity-filters.json")).unwrap();
+    assert_eq!(
+        crate::activity::ActivityFilters::from_storage_json(&filters).date,
+        ["today"]
+    );
+    let layout = path.join("window-layout.json");
+    let saved: serde_json::Value = serde_json::from_slice(&fs::read(&layout).unwrap()).unwrap();
+    assert_eq!(
+        saved,
+        json!({"sidebar":false,"sidebar_width":320.0,"panel_width":643.0,
+        "collapsed":["projects:p","projects:recents"]})
+    );
+    let store = DraftStore::open(&path).unwrap();
+    let empty = SettingsSnapshot {
+        sequence: 3,
+        settings: vec![],
+    };
+    let active = store.beta_settings(LOCAL, &[], &empty).unwrap();
+    assert_eq!(active.settings[0].key, "bytebite.appUpdateChannel");
+    assert_eq!(active.settings[0].value, "beta");
+    let newer = SettingsSnapshot {
+        sequence: 4,
+        settings: vec![Setting {
+            key: "bytebite.appUpdateChannel".into(),
+            value: json!("stable"),
+        }],
+    };
+    assert_eq!(store.beta_settings(LOCAL, &[], &newer).unwrap(), newer);
+    let remote = store.beta_settings(&scope, &grants, &empty).unwrap();
+    assert_eq!(remote.settings[0].key, crate::activity::SIDEBAR_SETTING_KEY);
+    assert_eq!(remote.settings[0].value["view"], "activity");
+    assert!(store.beta_settings(&scope, &[], &empty).is_err());
+    store.revoke_beta_grant(&scope).unwrap();
+    db.execute("DELETE FROM defaults", []).unwrap();
+    fs::write(&layout, r#"{"sidebar":true}"#).unwrap();
+    assert!(crate::host::Host::rehearse_beta_profile(&root, &bytes, &[]).is_err());
+    assert_eq!(
+        crate::host::Host::rehearse_beta_profile(&root, &bytes, &grants).unwrap(),
+        path
+    );
+    assert_eq!(store.beta_settings(&scope, &grants, &empty).unwrap(), empty);
+    assert_eq!(read("SELECT CAST(count(*) AS TEXT) FROM defaults"), "0");
+    assert_eq!(fs::read_to_string(layout).unwrap(), r#"{"sidebar":true}"#);
+    input["transferId"] = json!("another");
+    assert!(crate::host::Host::rehearse_beta_profile(&root, &input.to_string(), &grants).is_err());
+    drop(store);
+    drop(db);
+    root.close().unwrap();
+    assert!(!path.exists());
+}
+
+#[cfg(feature = "acceptance")]
+#[test]
+fn unpublished_rehearsal_failure_leaves_no_partial_candidate_or_source_edits() {
+    use std::fs;
+    let root = tempdir().unwrap();
+    let scope = json!(["account", "host", "device", "grant"]).to_string();
+    let grants = [scope.as_str()];
+    let mut input = profile(&scope);
+    // Valid archive, too large for the native filter reader. Fail after the
+    // composer transaction commits and before publishing the directory.
+    input["localStorage"]["bytebite.activityFilters"] =
+        json!(json!({"filters":{"project":["x".repeat(1024 * 1024)]}}).to_string());
+    let invalid = input.to_string();
+    let source = root.path().join("export.json");
+    fs::write(&source, &invalid).unwrap();
+    let failure = crate::host::Host::rehearse_beta_profile(&root, &invalid, &grants).unwrap_err();
+    assert!(failure.contains("native reader"), "{failure}");
+    assert!(!root.path().join("candidate").exists());
+    let bytes = profile(&scope).to_string();
+    let path = crate::host::Host::rehearse_beta_profile(&root, &bytes, &grants).unwrap();
+    assert_eq!(
+        DraftStore::open(&path)
+            .unwrap()
+            .load(LOCAL, &session_key("s"))
+            .unwrap()
+            .text,
+        "local"
+    );
+    assert_eq!(fs::read_to_string(source).unwrap(), invalid);
+}

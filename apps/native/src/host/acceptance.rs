@@ -10,6 +10,48 @@ use std::{
     sync::Arc,
 };
 
+impl super::Host {
+    /// Stage a complete, private acceptance store under a caller-owned
+    /// temporary root. Dropping the root rolls back the rehearsal.
+    pub fn rehearse_beta_profile(
+        root: &tempfile::TempDir,
+        json: &str,
+        grants: &[&str],
+    ) -> Result<PathBuf, String> {
+        use crate::drafts::DraftStore;
+        use std::fs;
+        let candidate = root.path().join("candidate");
+        let destination = candidate.join("store");
+        match fs::symlink_metadata(&candidate) {
+            Ok(meta)
+                if meta.is_dir()
+                    && destination
+                        .join(".bytebite-native-acceptance.lock")
+                        .symlink_metadata()
+                        .is_ok_and(|m| m.is_file()) =>
+            {
+                // Recheck ownership and grants before acknowledging an
+                // interrupted import. Never seed preferences a second time.
+                let (directory, _owner) = store::acquire(&destination)?;
+                DraftStore::verify_beta_candidate(&directory, json, grants)?;
+                return Ok(destination);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            _ => return Err("Cannot publish over an existing candidate.".into()),
+        }
+        let stage = tempfile::tempdir_in(root.path()).map_err(|e| e.to_string())?;
+        {
+            let (directory, _owner) = store::acquire(&stage.path().join("store"))?;
+            let drafts = DraftStore::open(&directory)?;
+            drafts.import_beta_profile(json, grants)?;
+            drafts.seed_local_preferences(&directory)?;
+        }
+        fs::rename(stage.path(), &candidate).map_err(|e| e.to_string())?;
+        let _ = stage.keep();
+        Ok(destination)
+    }
+}
+
 pub(super) struct Launch {
     pub(super) store: PathBuf,
     peer: PathBuf,
@@ -124,6 +166,18 @@ impl Launch {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn rehearsal_uses_the_real_acceptance_lock_and_refuses_concurrent_activation() {
+        let root = tempfile::tempdir().unwrap();
+        let input = r#"{"version":1,"transferId":"acceptance","localStorage":{}}"#;
+        let publish = || super::super::Host::rehearse_beta_profile(&root, input, &[]);
+        let path = publish().unwrap();
+        let (_, active) = store::acquire(&path).unwrap();
+        assert!(publish().is_err());
+        drop(active);
+        assert_eq!(publish().unwrap(), path);
+    }
 
     #[test]
     fn missing_configuration_or_an_installed_executable_never_selects_a_provider() {

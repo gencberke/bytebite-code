@@ -11,6 +11,8 @@ use std::collections::{BTreeMap, BTreeSet};
 mod fork;
 mod preferences;
 mod profile;
+#[cfg(feature = "acceptance")]
+mod rehearsal;
 mod storage;
 #[cfg(test)]
 mod tests;
