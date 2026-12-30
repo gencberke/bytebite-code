@@ -262,3 +262,76 @@ the unsent draft and passed SQLite integrity checks. Windows built `fc6f12cd` in
 534.72 s. Its command run took 0.44 s, with 27 local checks passing and
 three computer-specific matches excluded. Debian suspended the same
 build when it switched to battery. These are intermediate builds. The five-target comparison and owner acceptance remain open.
+
+## Local approvals, questions and delegation
+
+`2719f667..8e5b87a3` covers workflow four. The local evidence root is
+`artifacts/gen-410/night-20261230/`. The Mac diagnostic build, launcher
+and two scripted providers are in `candidates/8e5b87a3` with checksums.
+Earlier checks below exercised their own revisions within this range.
+
+### Decisions and delivery
+
+- The engine owns the pending request and records its outcome in Session
+  history. The client keys a form by Session and request, checks the engine
+  epoch and current prompt, and shares it across replacement tabs. Only
+  the active pane edits it. The command contains the original identity and
+  ordered answers. An admission receipt alone cannot confirm provider delivery.
+- `requests-approval`, `requests-allow` and `requests-deny` cover the
+  locked choice and a second click while waiting. Only the allowed operation
+  wrote its file. For `conversation-receipt-details` and `requests-receipt`,
+  `approval-receipt` read both pages of the declined command after restart,
+  including a Unicode character at the page boundary (22 + 12 steps).
+  `child-approve-second` decided two overlapping requests in reverse order
+  and checked the provider routing for `requests-child` and `requests-multiple`.
+- `question-nav-a` covered required steps, keyboard navigation, free text,
+  changing a choice and reading prior answers with a new one pending
+  (141 steps in 17.8 s). `multi-focused` checked the exact multi-select
+  array in one scripted Claude run. These cover `requests-invalid`,
+  `requests-single`, `requests-text` and `requests-multi`. The focused
+  form tests include prompt replacement across a stream gap
+  (`requests-stale`), 129 prompts and selection and text size boundaries.
+- For `extra-request-lifetime` and `requests-unconfirmed`, the real
+  `question-pair` journey now changes panes and replaces the tab, then
+  interrupts delivery before engine admission. The retry card and a stale
+  global warning used to coexist through the next question
+  (`answer-lost-red`, step 82). Only the form owns that warning now.
+  Explicit retry preserved the full command, including its token. Each
+  distinct request received its answer once (`answer-lost-green`, 84 steps
+  in 5.96 s). An uncertain provider outcome after submission remains visible
+  in history and cannot trigger automatic retry.
+
+### Tasks, delegation and Archive
+
+- `inspector-tasks` now exposes the conversation jump, elapsed time,
+  direct Stop and pending or uncertain outcomes. A jump racing initial
+  history lost its position in `task-tab-red`. The corrected journey
+  preserved typing and reached the intended item in 46 steps (4.46 s).
+  `task-ends-visible-a` checked the final output across 17 pages.
+- For `inspector-children` and `inspector-child-history`, the engine
+  supplies the current task for each child. The panel follows a continuation
+  even after being parked. The timeline keeps the earlier result. Private
+  reasoning cannot become a public summary. `child-park-red` exposed a
+  stale task ID even though the text was correct. `agent-summary-a`
+  passed both the parked and live paths (23 + 82 steps). The engine tests
+  exercise the 500-row limit. A full multi-page panel was not timed.
+- `sidebar-archive-blocked`, `sidebar-archive-wait` and
+  `extra-archive-delegation` share the engine's set of running task IDs.
+  The owner can cancel the specific wait and see why an archive did not
+  occur. An old click could cancel a replacement wait (`rearm-green-a`
+  protects the fix). At step 56 of `archive-review-red`, a continuation
+  with the same count could be interrupted without review. The engine
+  compares the exact reviewed set under the same lock before acting.
+  `archive-focus` refused the old decision, dismissed it with Escape and
+  stopped only the newly reviewed tasks (82 steps, five scripted dispatches, 6.35 s).
+
+The independent reviews are under `review/`. The task jump, wait identity,
+parked selection, summary pagination and redundant progress reads from
+`local-task-neon.md`, `local-waits-neon.md` and `local-child-flow-neon.md`
+are addressed. The legacy wait flag and suppression of duplicate successful
+delegation rows follow beta.1. The original work remains in history.
+`local-requests-opus.md` and `local-archive-review-opus.md` found no
+additional reproducible failure in the supplied code. The existing journeys
+now exercise the new transitions without separate launches for each
+control. Windows passed 31 local checks at `14cb8d6e`. Platform UI and
+visual qualification remain separate.
