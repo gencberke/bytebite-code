@@ -262,6 +262,7 @@ mod tests {
         let args = parameters(
             &Notification {
                 session_id: "s".into(),
+                source: "s".into(),
                 kind: super::super::Kind::Completion,
                 title: "Session completed",
                 body: "<b>x</b> & y".into(),

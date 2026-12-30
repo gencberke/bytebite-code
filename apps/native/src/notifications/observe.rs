@@ -170,14 +170,43 @@ impl Observer {
         Self(
             sessions
                 .iter()
+                .filter(|s| s.archive.is_none())
                 .map(|s| (s.id.clone(), Session::new(s, true)))
                 .collect(),
         )
     }
 
+    pub(super) fn resume(&mut self, mut previous: Self) {
+        // A gap can replay an unanswered request. Keep its attention key,
+        // but trust the new snapshot for settlement baselines and parents.
+        for (id, session) in &mut self.0 {
+            if let Some(old) = previous.0.remove(id) {
+                session.requests = old.requests;
+            }
+        }
+    }
+
+    pub(super) fn target<'a>(&'a self, id: &'a str, request: bool) -> Option<&'a str> {
+        let session = self.0.get(id)?;
+        if let Some(parent) = &session.side_chat_parent {
+            return self.0.contains_key(parent).then_some(parent);
+        }
+        if request
+            && let Some(parent) = &session.parent
+            && self.0.contains_key(parent)
+        {
+            return Some(parent);
+        }
+        Some(id)
+    }
+
     pub(super) fn event(&mut self, update: &EngineUpdate) -> Option<Notification> {
         use EngineUpdate::*;
         let (id, request) = match update {
+            SessionChanged { session } if session.archive.is_some() => {
+                self.0.remove(&session.id);
+                return None;
+            }
             SessionChanged { session } => {
                 self.0
                     .entry(session.id.clone())
@@ -212,23 +241,18 @@ impl Observer {
             .as_ref()
             .filter(|p| self.0.contains_key(*p))
             .cloned();
-        let side = session.side_chat_parent.clone();
-        let target = match &side {
-            Some(p) if !self.0.contains_key(p) => return None,
-            Some(p) => p,
-            None if request.is_some() => parent.as_ref().unwrap_or(id),
-            None => id,
-        };
         let session = self.0.get_mut(id)?;
         let kind = match request {
             Some(r) => session.request(r)?,
             None => session.settle(parent.as_deref())?,
         };
+        let body = session.title.clone();
         Some(Notification {
-            session_id: target.clone(),
+            session_id: self.target(id, request.is_some())?.to_owned(),
+            source: id.clone(),
             kind,
             title: kind.title(),
-            body: session.title.clone(),
+            body,
         })
     }
 }

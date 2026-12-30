@@ -1,6 +1,6 @@
 //! Exercise the committed event boundary without a notification service.
 use super::*;
-use bytebite_code_contracts::{SessionSummary, Setting};
+use bytebite_code_contracts::Setting;
 use serde_json::json;
 
 fn summary(id: &str, status: &str) -> SessionSummary {
@@ -121,11 +121,7 @@ fn foreground_and_disabled_categories_consume_events_and_refocus_revokes_deliver
     let mut state = Rc::try_unwrap(host.0).ok().unwrap();
     state.worker = worker;
     let host = Notifications(Rc::new(state));
-    host.0
-        .observer
-        .replace(Some(observe::Observer::snapshot(&[summary(
-            "s", "working",
-        )])));
+    host.snapshot("one", &[summary("s", "working")], &enabled());
     let send = |id: &str, value: Value| {
         host.event(
             &EngineEvent {
@@ -159,6 +155,102 @@ fn foreground_and_disabled_categories_consume_events_and_refocus_revokes_deliver
     assert!(matches!(jobs.try_recv(), Ok(Work::Clear)));
     host.foreground(true);
     assert!(jobs.is_empty());
+}
+
+fn enabled() -> SettingsSnapshot {
+    SettingsSnapshot {
+        sequence: 1,
+        settings: vec![Setting {
+            key: KEY.into(),
+            value: json!({"enabled":true}),
+        }],
+    }
+}
+
+fn send(host: &Notifications, sequence: u32, update: EngineUpdate) {
+    host.event(&EngineEvent { sequence, update }, &enabled());
+}
+
+// A permission read follows all preceding deliveries on the same worker.
+async fn counts(host: &Notifications) -> (usize, usize) {
+    host.permission(false).await;
+    let record = host.0.recording.record.lock().unwrap();
+    assert_eq!(record.shown.len(), record.badge);
+    (record.deliveries, record.badge)
+}
+
+#[tokio::test]
+async fn reconnect_keeps_child_alert_and_click_once_then_drops_the_missing_source() {
+    let (host, clicks) = Notifications::new(false);
+    let mut child = summary("s", "working");
+    child.delegated_by = Some(bytebite_code_contracts::DelegatedBy {
+        parent_session_id: "parent".into(),
+        task_id: "task".into(),
+    });
+    let sessions = [child, summary("parent", "working")];
+    host.snapshot("one", &sessions, &enabled());
+    assert_eq!(host.permission(true).await, Permission::Authorized);
+    send(&host, 2, request("pending"));
+    assert_eq!(counts(&host).await, (1, 1));
+    host.disconnected();
+    send(&host, 3, request("ignored"));
+    assert_eq!(counts(&host).await, (1, 1));
+    host.snapshot("one", &sessions, &enabled());
+    send(&host, 4, request("pending"));
+    assert_eq!(counts(&host).await, (1, 1));
+    assert!(host.0.recording.click("parent"));
+    assert_eq!(clicks.try_recv().unwrap(), "parent");
+
+    // The parent now has its own request, but the OS refuses to show
+    // the replacement. The visible alert still belongs to the child.
+    let mut replacement = request("parent-request");
+    if let EngineUpdate::RequestChanged { session_id, .. } = &mut replacement {
+        *session_id = "parent".into();
+    }
+    host.0.recording.record.lock().unwrap().permission = Permission::Denied;
+    send(&host, 5, replacement);
+    assert_eq!(counts(&host).await, (1, 1));
+    host.snapshot("one", &sessions[1..], &enabled());
+    assert_eq!(counts(&host).await, (1, 0));
+    assert!(!host.0.recording.click("parent"));
+}
+
+#[tokio::test]
+async fn snapshots_prune_archived_and_disabled_alerts_without_replaying_denied_input() {
+    let (host, _) = Notifications::new(false);
+    let sessions = [summary("s", "working")];
+    host.snapshot("one", &sessions, &enabled());
+    host.0.recording.record.lock().unwrap().permission = Permission::Denied;
+    send(&host, 2, request("denied"));
+    assert_eq!(counts(&host).await, (0, 0));
+    host.0.recording.record.lock().unwrap().permission = Permission::Authorized;
+    host.snapshot("one", &sessions, &enabled());
+    send(&host, 3, request("denied"));
+    assert_eq!(counts(&host).await, (0, 0));
+
+    let mut archived = sessions.clone();
+    archived[0].archive = Some(bytebite_code_contracts::SessionArchive {
+        archived_at_ms: 11.,
+        reason: bytebite_code_contracts::ArchiveReason::Manual,
+    });
+    let mut disabled = enabled();
+    disabled.settings[0].value = json!({"enabled":true,"inputNeeded":false});
+    let mut off = enabled();
+    off.settings.clear();
+    for (index, (rows, settings)) in [
+        (&archived, enabled()),
+        (&sessions, disabled),
+        (&sessions, off),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        host.snapshot("one", &sessions, &enabled());
+        send(&host, 4 + index as u32, request(&format!("new-{index}")));
+        assert_eq!(counts(&host).await, (index + 1, 1));
+        host.snapshot("one", rows, &settings);
+        assert_eq!(counts(&host).await, (index + 1, 0));
+    }
 }
 
 #[test]

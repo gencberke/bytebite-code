@@ -6,19 +6,24 @@ mod linux;
 #[cfg(all(target_os = "macos", not(any(test, feature = "acceptance"))))]
 mod macos;
 mod observe;
+#[cfg(any(test, feature = "acceptance"))]
+mod recording;
 #[cfg(all(target_os = "windows", not(any(test, feature = "acceptance"))))]
 mod windows;
 
 use crate::connection::Model;
 use async_channel::{Receiver, Sender};
-use bytebite_code_contracts::{EngineEvent, EngineUpdate, SettingsSnapshot};
+use bytebite_code_contracts::{EngineEvent, EngineUpdate, SessionSummary, SettingsSnapshot};
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
     rc::Rc,
-    sync::{Arc, Weak},
+    sync::{
+        Arc, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 #[cfg(all(
@@ -94,15 +99,14 @@ impl Kind {
     }
 }
 
-#[cfg_attr(any(test, feature = "acceptance"), allow(dead_code))]
 struct Notification {
     session_id: String,
+    source: String,
     kind: Kind,
     title: &'static str,
     body: String,
 }
 
-#[cfg(any(all(target_os = "linux", test), not(any(test, feature = "acceptance"))))]
 trait NotificationSink: Send + Sync {
     fn permission(&self) -> Permission;
     fn request_permission(&self) -> Permission;
@@ -112,23 +116,20 @@ trait NotificationSink: Send + Sync {
     fn set_badge(&self, count: usize);
 }
 
-#[cfg_attr(any(test, feature = "acceptance"), allow(dead_code))]
 enum Work {
     Permission {
         enable: bool,
         reply: Sender<Permission>,
     },
-    Show(Notification, Weak<()>),
+    Show(Notification, Weak<AtomicBool>),
     Clear,
     Stop(Sender<()>),
     Remove(String),
 }
 
-#[cfg(any(all(target_os = "linux", test), not(any(test, feature = "acceptance"))))]
 #[derive(Default)]
-struct Shown(std::collections::HashSet<String>);
+struct Shown(HashMap<String, Weak<AtomicBool>>);
 
-#[cfg(any(all(target_os = "linux", test), not(any(test, feature = "acceptance"))))]
 impl Shown {
     fn process(&mut self, sink: &dyn NotificationSink, work: Work) {
         match work {
@@ -151,11 +152,12 @@ impl Shown {
                 if sink.show(&notification).is_err() {
                     return;
                 }
-                if valid.strong_count() == 0 {
+                if let Some(delivered) = valid.upgrade() {
+                    delivered.store(true, Ordering::Release);
+                    self.0.insert(notification.session_id, valid);
+                } else {
                     sink.remove(std::slice::from_ref(&notification.session_id));
                     self.0.remove(&notification.session_id);
-                } else {
-                    self.0.insert(notification.session_id);
                 }
             }
             Work::Stop(done) => {
@@ -171,6 +173,11 @@ impl Shown {
                 self.0.clear();
             }
             Work::Remove(id) => {
+                // A replacement may have failed. Only remove an alert
+                // whose own source or target has actually gone away.
+                if self.0.get(&id).is_none_or(|key| key.strong_count() != 0) {
+                    return;
+                }
                 sink.remove(std::slice::from_ref(&id));
                 self.0.remove(&id);
             }
@@ -179,14 +186,26 @@ impl Shown {
     }
 }
 
+// OS replacement and clicks use the target. A child can disappear while
+// its parent still exists, so retain the actual source as well.
+struct Live {
+    source: String,
+    kind: Kind,
+    valid: Arc<AtomicBool>,
+}
+
 struct State {
     observer: RefCell<Option<observe::Observer>>,
+    epoch: RefCell<Option<String>>,
+    connected: Cell<bool>,
     foreground: Cell<bool>,
     disabling: Cell<bool>,
     previous_run: Cell<bool>,
     #[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
     linux_start: RefCell<Option<(Sender<String>, Receiver<Work>)>>,
-    live: RefCell<HashMap<String, Arc<()>>>,
+    live: RefCell<HashMap<String, Vec<Live>>>,
+    #[cfg(test)]
+    recording: recording::Center,
     worker: Sender<Work>,
     #[cfg(all(windows, not(any(test, feature = "acceptance"))))]
     badges: Receiver<usize>,
@@ -216,10 +235,11 @@ impl Notifications {
         };
         #[cfg(all(windows, not(any(test, feature = "acceptance"))))]
         let sink = Some(windows::Center::start(click, badge));
-        #[cfg(all(
-            any(target_os = "macos", windows),
-            not(any(test, feature = "acceptance"))
-        ))]
+        #[cfg(any(test, feature = "acceptance"))]
+        let recording = recording::Center::new(click);
+        #[cfg(any(test, feature = "acceptance"))]
+        let sink = Some(recording.clone());
+        #[cfg(any(test, feature = "acceptance", target_os = "macos", windows))]
         if let Some(center) = sink {
             let _ = std::thread::Builder::new()
                 .name("Notifications".into())
@@ -230,10 +250,12 @@ impl Notifications {
                     }
                 });
         }
-        #[cfg(any(test, feature = "acceptance"))]
-        drop((click, jobs));
         let this = Self(Rc::new(State {
             observer: RefCell::default(),
+            epoch: RefCell::default(),
+            connected: Cell::new(false),
+            #[cfg(test)]
+            recording,
             disabling: Cell::new(false),
             previous_run: Cell::new(!cfg!(target_os = "linux")),
             #[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
@@ -262,17 +284,47 @@ impl Notifications {
     }
 
     pub fn connected(&self, model: &Model) {
-        if self.0.observer.borrow().is_some() {
-            self.clear();
+        self.snapshot(
+            &model.snapshot.epoch,
+            &model.snapshot.sessions,
+            &model.settings,
+        );
+    }
+
+    fn snapshot(&self, epoch: &str, sessions: &[SessionSummary], settings: &SettingsSnapshot) {
+        let mut observer = observe::Observer::snapshot(sessions);
+        let previous = self.0.epoch.replace(Some(epoch.to_owned()));
+        if previous.as_deref() == Some(epoch)
+            && let Some(old) = self.0.observer.take()
+        {
+            observer.resume(old);
         }
-        self.0
-            .observer
-            .replace(Some(observe::Observer::snapshot(&model.snapshot.sessions)));
+        let options = Options::read(settings);
+        if previous.is_some_and(|old| old != epoch) || !options.enabled {
+            self.clear();
+        } else {
+            self.retain(|target, live| {
+                let request = matches!(live.kind, Kind::Approval | Kind::Question);
+                options.allows(live.kind) && observer.target(&live.source, request) == Some(target)
+            });
+        }
+        self.0.observer.replace(Some(observer));
+        self.0.connected.set(true);
     }
 
     pub fn disconnected(&self) {
-        self.0.observer.take();
-        self.clear();
+        self.0.connected.set(false);
+    }
+
+    fn retain(&self, keep: impl Fn(&str, &Live) -> bool) {
+        self.0.live.borrow_mut().retain(|target, entries| {
+            let before = entries.len();
+            entries.retain(|live| Arc::weak_count(&live.valid) != 0 && keep(target, live));
+            if before != entries.len() {
+                self.send(Work::Remove(target.clone()));
+            }
+            !entries.is_empty()
+        });
     }
 
     pub fn foreground(&self, active: bool) {
@@ -317,12 +369,16 @@ impl Notifications {
     }
 
     pub fn event(&self, event: &EngineEvent, settings: &SettingsSnapshot) {
+        if !self.0.connected.get() {
+            return;
+        }
         match &event.update {
             EngineUpdate::SessionRemoved { session_id }
             | EngineUpdate::SessionArchived { session_id } => {
-                if self.0.live.borrow_mut().remove(session_id).is_some() {
-                    self.send(Work::Remove(session_id.clone()));
-                }
+                self.retain(|target, live| target != session_id && &live.source != session_id);
+            }
+            EngineUpdate::SessionChanged { session } if session.archive.is_some() => {
+                self.retain(|target, live| target != session.id && live.source != session.id);
             }
             EngineUpdate::SettingRemoved { key }
                 if key == KEY && event.sequence > settings.sequence =>
@@ -330,11 +386,14 @@ impl Notifications {
                 self.clear()
             }
             EngineUpdate::SettingChanged { setting }
-                if setting.key == KEY
-                    && event.sequence > settings.sequence
-                    && !Options::from_value(&setting.value).enabled =>
+                if setting.key == KEY && event.sequence > settings.sequence =>
             {
-                self.clear()
+                let options = Options::from_value(&setting.value);
+                if options.enabled {
+                    self.retain(|_, live| options.allows(live.kind));
+                } else {
+                    self.clear();
+                }
             }
             _ => {}
         }
@@ -354,12 +413,19 @@ impl Notifications {
         {
             return;
         }
-        let token = Arc::new(());
-        self.0
-            .live
-            .borrow_mut()
-            .insert(note.session_id.clone(), token.clone());
-        self.send(Work::Show(note, Arc::downgrade(&token)));
+        let live = Live {
+            source: note.source.clone(),
+            kind: note.kind,
+            valid: Arc::new(AtomicBool::new(false)),
+        };
+        let token = Arc::downgrade(&live.valid);
+        // Keep the last successful delivery while its replacement waits
+        // for permission. Superseded queued work loses its ticket at once.
+        let mut active = self.0.live.borrow_mut();
+        let entries = active.entry(note.session_id.clone()).or_default();
+        entries.retain(|old| old.valid.load(Ordering::Acquire) && Arc::weak_count(&old.valid) != 0);
+        entries.push(live);
+        self.send(Work::Show(note, token));
     }
 
     #[cfg(windows)]
