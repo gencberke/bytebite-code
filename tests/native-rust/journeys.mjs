@@ -1167,7 +1167,39 @@ const editSibling = (text, alternate) => [
   capture
 ]
 
+const taskPrompt = 'Leave two commands running'
+function taskDetails() {
+  const both = { menu: 'detail', details_ready: true, both_running: true }
+  return {
+    taskDetails: true,
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: taskPrompt },
+      press('enter'),
+      wait({ status: 'working', history: true, turns: 1, sessions: 1 }),
+      click(1228, 18),
+      wait({ ...both, status: 'working' }),
+      capture,
+      press('escape'),
+      wait({ menu: null, status: 'working' }),
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', stop_pending: false }),
+      click(1228, 18),
+      wait({ ...both, status: 'interrupted' }),
+      { op: 'task_row', control: 'hover' },
+      capture,
+      { op: 'task_row', control: 'stop' },
+      wait({ menu: 'detail', only_second_running: true }),
+      capture,
+      { op: 'mark', name: 'tasks-observed' }
+    ]
+  }
+}
+
 export const journeys = {
+  'inspector-tasks': taskDetails(),
   'sibling-host': {
     reply: 'Completed sibling review.',
     steps: [
@@ -3961,6 +3993,57 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (journeys[name]?.taskDetails) {
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [taskPrompt]
+    )
+    assert.equal(params('thread/start').length, 1)
+    for (const method of ['thread/resume', 'thread/fork', 'thread/inject_items', 'turn/steer']) {
+      assert.equal(params(method).length, 0, method)
+    }
+    const completed = trace.filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+    assert.equal(completed.length, 1)
+    const { threadId, turn } = completed[0].message.params
+    assert.ok(threadId && threadId === ids[0] && turn.id && turn.status === 'interrupted')
+    assert.deepEqual(
+      params('turn/interrupt').map((p) => [p.threadId, p.turnId]),
+      [[threadId, turn.id]]
+    )
+    const terminate = 'thread/backgroundTerminals/terminate'
+    assert.deepEqual(
+      params(terminate).map((p) => [p.threadId, p.processId]),
+      [[threadId, 'job-1']]
+    )
+    const stop = trace.find((e) => e.direction === 'out' && e.message.method === terminate)
+    assert.ok(trace.indexOf(stop) > trace.indexOf(completed[0]))
+    const replied = trace
+      .slice(trace.indexOf(stop) + 1)
+      .find(
+        (e) =>
+          e.direction === 'in' && e.pid === stop.pid && (e.wireId ?? e.message.id) === (stop.wireId ?? stop.message.id)
+      )
+    assert.equal(replied?.message.result?.terminated, true)
+
+    const frames = events.filter((e) => e.capture).map((e) => e.state)
+    const [working, interrupted, stopped] = frames
+    assert.ok(working.session_id && working.turn_id && working.both_running && interrupted.both_running)
+    assert.ok(stopped.only_second_running && stopped.menu === 'detail')
+    for (const frame of frames) {
+      assert.equal(frame.session_id, working.session_id)
+      assert.equal(frame.turn_id, working.turn_id)
+      assert.equal(frame.status, frame === working ? 'working' : 'interrupted')
+    }
+    for (const field of ['task_ids', 'task_items']) {
+      assert.ok(working[field].every(Boolean) && new Set(working[field]).size === 2)
+      assert.deepEqual(interrupted[field], working[field])
+      assert.deepEqual(stopped[field], working[field])
+    }
+    for (const frame of [working, interrupted, stopped]) {
+      assert.deepEqual(frame.task_turns, [working.turn_id, working.turn_id])
+    }
+    return starts.length
+  }
   if (Object.hasOwn(pairPrompts, name)) {
     const prompts = name === 'sibling-host' ? [pairPrompts[name], secondSibling] : [pairPrompts[name]]
     assert.deepEqual(

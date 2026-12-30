@@ -146,6 +146,7 @@ impl Desktop {
         if self.model.snapshot.epoch != model.snapshot.epoch {
             self.cancel_pending_copies(cx);
             self.stops.clear();
+            self.task_stops = Default::default();
             self.close_search(window, cx);
         }
         self.recovery.backoff.subscribed = Some(Instant::now());
@@ -188,6 +189,7 @@ impl Desktop {
         }
         let new_epoch = self.model.snapshot.epoch != model.snapshot.epoch;
         self.model = model;
+        self.task_stops.observed(self.model.snapshot.sequence);
         let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
         self.refresh_activity_checkouts(cx);
         self.awake.sync(&self.model.settings, &self.model.snapshot);

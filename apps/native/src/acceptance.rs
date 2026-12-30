@@ -191,6 +191,9 @@ enum Step {
     HoldReconnect,
     ReleaseReconnect,
     ClickStop,
+    TaskRow {
+        control: TaskControl,
+    },
     ClickCheckDelivery,
     ClickCheckSide,
     ClickReopenSideDraft,
@@ -1160,6 +1163,7 @@ impl Plan {
                     pause(cx).await;
                 },
                 Step::ClickStop
+                | Step::TaskRow { .. }
                 | Step::ClickCheckDelivery
                 | Step::ClickCheckSide
                 | Step::ClickReopenSideDraft
@@ -1196,6 +1200,7 @@ impl Plan {
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
+                            Step::TaskRow { control } => Control::TaskRow(*control),
                             Step::ClickCheckDelivery => Control::CheckDelivery,
                             Step::ClickCheckSide => Control::CheckSide,
                             Step::ClickReopenSideDraft => Control::ReopenSideDraft,
@@ -1241,7 +1246,8 @@ impl Plan {
                                 control,
                                 Control::Output(
                                     OutputControl::Receipt | OutputControl::MessageRetry
-                                ) | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
+                                ) | Control::TaskRow(_)
+                                    | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
                                     | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
                                 )
@@ -1309,6 +1315,7 @@ impl Plan {
                         );
                         let button = match step {
                             Step::Pointer { action: Pointer::Move | Pointer::Drag, .. }
+                            | Step::TaskRow { control: TaskControl::Hover }
                             | Step::HoverWorkspaceNotice => return Ok(()),
                             Step::Sidebar {
                                 control: SidebarControl::Hover | SidebarControl::Status
@@ -1867,6 +1874,11 @@ impl Plan {
             if let Some(offset) = retry_offset {
                 state["wire_bytes_before_retry"] = json!(offset);
             }
+            if matches!(step, Step::Mark { name } if name == "tasks-observed") {
+                let root = self.directory.parent().context("missing driver root")?;
+                state["wire_bytes_before_quit"] =
+                    json!(fs::metadata(root.join("trace/codex.jsonl"))?.len());
+            }
             if matches!(step, Step::Mark { name } if name == "before-send") {
                 let root = self.directory.parent().context("missing driver root")?;
                 state["wire_bytes_before_send"] =
@@ -2383,6 +2395,25 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    if let Some([one, two]) = task_pair(d) {
+        use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskState};
+        state["task_ids"] = json!([one.id, two.id]);
+        state["task_items"] = json!([one.item_id, two.item_id]);
+        state["task_turns"] = json!([one.turn_id, two.turn_id]);
+        state["both_running"] = json!(
+            matches!(one.state, BackgroundTaskState::Running)
+                && matches!(two.state, BackgroundTaskState::Running)
+        );
+        state["only_second_running"] = json!(
+            matches!(
+                one.state,
+                BackgroundTaskState::Ended {
+                    reason: BackgroundTaskEnd::Stopped,
+                    ..
+                }
+            ) && matches!(two.state, BackgroundTaskState::Running)
+        );
+    }
     if d.sidebar && sibling_rows(d).is_some() {
         state["sibling_rows"] = json!(true);
     }
@@ -2699,11 +2730,35 @@ pub(super) fn next_output_target(cx: &App, id: &str) -> Option<(TabId, Control)>
     Some((target.key, target.control))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum TaskControl {
+    Hover,
+    Stop,
+}
+
+// The scripted peer names its jobs. The task IDs and their display order
+// are assigned at runtime. Reject missing or ambiguous origins.
+fn task_pair(d: &Desktop) -> Option<[&bytebite_code_contracts::BackgroundTask; 2]> {
+    let tasks = d.driver_detail_tasks()?;
+    if tasks.len() != 2 {
+        return None;
+    }
+    let job = |label: &str| tasks.iter().find(|t| t.label == label);
+    let one = job("fixture background command job-1")?;
+    let two = job("fixture background command job-2")?;
+    (one.id != two.id
+        && one.turn_id.as_ref()? == two.turn_id.as_ref()?
+        && one.item_id.as_ref()? != two.item_id.as_ref()?)
+    .then_some([one, two])
+}
+
 // Measure only the requested control in the active tab during this frame.
 // This absolute canvas has no hitbox, layout contribution or visible content.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Control {
     Question(QuestionControl),
+    TaskRow(TaskControl),
     Output(OutputControl),
     Archive(ArchiveControl),
     Sidebar(SidebarControl),
@@ -2734,6 +2789,21 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::TaskRow(action) => {
+                let [job, _] = task_pair(d)?;
+                if !matches!(
+                    job.state,
+                    bytebite_code_contracts::BackgroundTaskState::Running
+                ) {
+                    return None;
+                }
+                let prefix = if action == TaskControl::Stop {
+                    "details-stop"
+                } else {
+                    "details-task"
+                };
+                return Some(format!("{prefix}-{}", job.id));
+            }
             Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
             Self::CheckSide => return Some(format!("check-side-{}", d.active)),
             Self::ReopenSideDraft => return Some(format!("reopen-draft-{}", d.side_of(d.active)?)),
@@ -2907,7 +2977,7 @@ impl Control {
             return false;
         };
         match self {
-            Self::Sidebar(_) => self.action_id(d, cx).is_some(),
+            Self::Sidebar(_) | Self::TaskRow(_) => self.action_id(d, cx).is_some(),
             Self::Fork => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     && !d.covered()

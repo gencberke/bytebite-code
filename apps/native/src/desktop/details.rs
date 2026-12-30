@@ -1,11 +1,13 @@
 //! Read the overview only while its popover is open. The view owns its
 //! pending reads, so closing it also retires the callbacks for that session.
 mod export;
+mod tasks;
 use super::*;
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTasksSnapshot, MessageAttachment, MessageAttachmentKind,
     SessionAttachmentPage, TurnContextUsage,
 };
+pub(super) use tasks::TaskStops;
 
 pub(super) fn margin(width: f32) -> f32 {
     // Match the panel container query. The native title bar owns the platform
@@ -95,6 +97,7 @@ pub(super) struct State {
     workspace: String,
     changes: Option<String>,
     agents: String,
+    agent_items: Option<HashSet<String>>,
     agents_idle: bool,
     export: export::Feedback,
     tasks: Tasks,
@@ -251,6 +254,7 @@ impl Desktop {
             epoch: self.model.snapshot.epoch.clone(),
             changes,
             agents: String::new(),
+            agent_items: None,
             agents_idle: false,
             export: Default::default(),
             agent_read: None,
@@ -291,9 +295,7 @@ impl Desktop {
         let panel = state.panel;
         let engine = self.host.workspace.clone();
         state.agent_read = Some(cx.spawn(async move |this, cx| {
-            let (label, active) = Inspector::agent_summary(engine, id)
-                .await
-                .unwrap_or_else(|_| ("Subagents unavailable".into(), true));
+            let agents = Inspector::agent_summary(engine, id).await;
             let _ = this.update(cx, |this, cx| {
                 if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
                     state.agent_read = None;
@@ -301,8 +303,15 @@ impl Desktop {
                         this.read_detail_agents(cx);
                         return;
                     }
-                    state.agents = label;
-                    state.agents_idle = !active;
+                    if let Ok(agents) = agents {
+                        state.agents = agents.label;
+                        state.agents_idle = !agents.active;
+                        state.agent_items = Some(agents.items);
+                    } else {
+                        state.agents = "Subagents unavailable".into();
+                        state.agents_idle = false;
+                        state.agent_items = None;
+                    }
                     cx.notify();
                 }
             });
@@ -432,52 +441,14 @@ impl Desktop {
         Some(section)
     }
 
-    fn detail_activity(&self, state: &State, p: Palette, cx: &Cx) -> Option<Div> {
-        let tasks = &state.tasks;
-        if tasks.headers.is_empty() && !tasks.failed {
-            return None;
-        }
-        let mut section = column()
-            .flex_shrink_0()
-            .child(heading("Background tasks", p));
-        let mut ended = 0;
-        for task in &tasks.headers {
-            if !task.state.is_live() {
-                ended += 1;
-                continue;
-            }
-            let id = task.id.clone();
-            let label = task.short_label.as_ref().unwrap_or(&task.label).clone();
-            section = section.child(
-                action(
-                    format!("details-task-{id}"),
-                    format!("View background task {label}"),
-                    p,
-                    cx,
-                    move |s, w, cx| s.detail_target(Destination::Task(id.clone()), w, cx),
-                )
-                .px(px(8.))
-                .gap(px(8.))
-                .child(mark("pulse", 16., p.muted))
-                .child(fill().truncate().child(label))
-                .child(mark("chevron-right", 14., p.muted)),
-            );
-        }
-        if ended > 0 {
-            section = section.child(
-                line()
-                    .pl(px(32.))
-                    .text_color(p.muted)
-                    .child(format!("{ended} ended")),
-            );
-        }
-        if tasks.failed {
-            section = section.child(line().text_color(p.muted).child("Tasks unavailable"));
-        }
-        Some(section)
-    }
-
-    pub(super) fn detail_menu(&self, p: Palette, width: f32, height: f32, cx: &Cx) -> Div {
+    pub(super) fn detail_menu(
+        &self,
+        p: Palette,
+        width: f32,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
         let menu = panel(p)
             .w(px((width - 16.).clamp(96., 288.)))
             .gap_0()
@@ -612,7 +583,7 @@ impl Desktop {
             )
             .child(context_row(usage, p));
         menu.child(
-            list.children(self.detail_activity(state, p, cx))
+            list.children(self.detail_activity(state, p, window, cx))
                 .child(model.child(self.branch_actions(key, p, cx)))
                 .children(self.detail_export(state, p, cx)),
         )

@@ -206,6 +206,7 @@ pub struct Desktop {
     composers: Composers,
     branches: branches::State,
     stops: delivery::stop::Stops,
+    task_stops: details::TaskStops,
     restarts: conversation::restart::Restarts,
     notifications: bytebite_code_native::notifications::Notifications,
     model: Model,
@@ -508,6 +509,7 @@ impl Desktop {
             environment: Default::default(),
             branches,
             stops: Default::default(),
+            task_stops: Default::default(),
             restarts: Default::default(),
             notifications,
             usage_watch: usage_watch::State::new(
@@ -1012,6 +1014,7 @@ impl Desktop {
             }
             self.settle_archive_undo(window, cx);
         }
+        self.task_stops.observed(self.model.snapshot.sequence);
         if refresh_checkouts {
             self.refresh_activity_checkouts(cx);
         }
@@ -1172,8 +1175,18 @@ impl Desktop {
         cx: &mut Cx,
     ) -> bool {
         let token = command.id().to_owned();
+        if let Command::StopBackgroundTask {
+            session_id,
+            task_id,
+            ..
+        } = &command
+            && !self.task_stops.begin(&token, session_id, task_id)
+        {
+            return false;
+        }
         let result = self.try_submit(command, target);
         if let Err(message) = result {
+            self.task_stops.refused(&token);
             self.configuration.rejected(&token);
             self.notice = Some(message.into());
         }

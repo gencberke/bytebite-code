@@ -9,6 +9,7 @@ mod attachments;
 pub(super) use attachments::size_label;
 mod history_page;
 mod line;
+pub(super) use line::{duration, live_clock};
 mod message_copy;
 pub(super) mod navigator;
 mod outcome;

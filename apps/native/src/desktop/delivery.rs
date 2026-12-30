@@ -467,6 +467,8 @@ impl Desktop {
             .as_ref()
             .map(|r| r.receipt().clone())
             .map_err(Clone::clone);
+        self.task_stops
+            .receipt(token, &result, through, self.model.snapshot.sequence);
         if self.initial_provider.declined_initial(token, &result) {
             self.configuration.cancel_initial(token);
             self.sync_configuration(cx);

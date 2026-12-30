@@ -44,7 +44,7 @@ pub(super) fn day_label(history: &History, index: usize) -> Option<String> {
     })
 }
 
-pub(super) fn duration(seconds: u64) -> String {
+pub(in crate::desktop) fn duration(seconds: u64) -> String {
     match seconds {
         0..60 => format!("{seconds}s"),
         60..3600 => format!("{}m {}s", seconds / 60, seconds % 60),
@@ -98,6 +98,10 @@ fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
 struct Clock {
     timer: Option<Task<()>>,
     _visibility: gpui::Subscription,
+}
+
+pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut Cx) {
+    window.use_keyed_state(name, cx, Clock::new);
 }
 
 impl Clock {
@@ -164,7 +168,7 @@ impl Desktop {
             .active_turn()
             .is_some_and(|t| t.id == turn.id);
         if live && current && turn.settled_at_ms.is_none() {
-            window.use_keyed_state(format!("clock-{key}-{}", turn.id), cx, Clock::new);
+            live_clock(format!("clock-{key}-{}", turn.id), window, cx);
         }
         if turn.settled_at_ms.is_some() || current {
             let end = turn

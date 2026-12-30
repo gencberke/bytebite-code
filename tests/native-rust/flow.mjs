@@ -73,6 +73,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (journey.taskDetails) return 'multiplexed-background'
   if (name === 'mac-focus-login') return 'setup'
   if (remote) return 'ordinary'
   if (journey.retry) return 'usage-limit-superseded'
@@ -604,6 +605,15 @@ try {
     if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)
     throw err
   })
+  if (journey.taskDetails) {
+    // Releasing the attachment on Quit can legitimately clean remaining terminals.
+    const end = events.at(-1).state.wire_bytes_before_quit
+    assert.ok(Number.isSafeInteger(end) && end > 0 && end <= wire.length, 'missing task check boundary')
+    const during = parseLines(wire.subarray(0, end))
+    for (const method of ['thread/backgroundTerminals/clean', 'thread/unsubscribe']) {
+      assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === method), method)
+    }
+  }
   let beforeRetry
   if (journey.twoAccounts && name !== 'initial-provider-permissions') {
     const offset = events.find((e) => e.name === 'before-send')?.state.wire_bytes_before_send

@@ -245,7 +245,7 @@ impl Desktop {
             Popover::Shortcuts => return Some(shortcuts::overview(p, window, cx)),
             Popover::Detail => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
-                self.detail_menu(p, width, height, cx)
+                self.detail_menu(p, width, height, window, cx)
             }
             Popover::Model(key) | Popover::Permissions(key) | Popover::Workspace(key) => {
                 self.tabs.get(key)?;

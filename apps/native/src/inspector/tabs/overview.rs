@@ -8,7 +8,16 @@ pub(super) struct Overview {
     pub deletions: u64,
 }
 
-async fn agents(engine: LocalWorkspace, id: String, all: bool) -> Result<(String, bool), String> {
+/// The task and subagent sections share a single bounded read. One provider
+/// task can be the carrier of a child and must not be offered as a second job.
+#[derive(Default)]
+pub struct AgentSummary {
+    pub label: String,
+    pub active: bool,
+    pub items: std::collections::HashSet<String>,
+}
+
+async fn agents(engine: LocalWorkspace, id: String, all: bool) -> Result<AgentSummary, String> {
     // Own pagination in the panel task. Closing it can leave at most the
     // current page on the blocking pool, never a scan of the remaining pages.
     let page = |window| {
@@ -22,14 +31,14 @@ async fn agents(engine: LocalWorkspace, id: String, all: bool) -> Result<(String
     };
     let mut items = page(HistoryWindow::Latest).await?;
     let mut seen = std::collections::HashSet::new();
+    let mut summary = AgentSummary::default();
     let (mut active, mut done) = (0, 0);
     loop {
-        for child in items
-            .entries
-            .into_iter()
-            .rev()
-            .filter_map(|item| item.subagent)
-        {
+        for item in items.entries.into_iter().rev() {
+            let Some(child) = item.subagent else { continue };
+            if all {
+                summary.items.insert(item.id);
+            }
             if child.origin == Some(SubagentOrigin::Delegated)
                 && let Some(session) = child.child_session_id
                 && !seen.insert(session)
@@ -51,26 +60,25 @@ async fn agents(engine: LocalWorkspace, id: String, all: bool) -> Result<(String
         items = page(HistoryWindow::Before { cursor }).await?;
     }
     let counts = match (active, done) {
-        (0, 0) => return Ok((String::new(), false)),
+        (0, 0) => return Ok(summary),
         (0, done) => format!("{done} done"),
         (active, 0) => format!("{active} active"),
         _ => format!("{active} active · {done} done"),
     };
-    Ok((
-        if items.has_older {
-            format!("Recent: {counts}")
-        } else {
-            counts
-        },
-        active > 0,
-    ))
+    summary.label = if items.has_older {
+        format!("Recent: {counts}")
+    } else {
+        counts
+    };
+    summary.active = active > 0;
+    Ok(summary)
 }
 
 impl Inspector {
     pub async fn agent_summary(
         engine: LocalWorkspace,
         session: String,
-    ) -> Result<(String, bool), String> {
+    ) -> Result<AgentSummary, String> {
         agents(engine, session, true).await
     }
 
@@ -140,7 +148,7 @@ impl Inspector {
                 );
                 let files = files::root(engine.clone(), id.clone(), Default::default());
                 let (counts, files, children) = tokio::join!(counts, files, async move {
-                    agents(engine, id, false).await.map(|(label, _)| label)
+                    agents(engine, id, false).await.map(|summary| summary.label)
                 });
                 Ok((counts, files, children))
             },
