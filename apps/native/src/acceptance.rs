@@ -516,6 +516,7 @@ impl Plan {
     pub(crate) fn start(mut self, desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App) {
         cx.set_global(crate::peer::ArchiveProbe(action_target));
         cx.set_global(crate::inspector::ChildProbe(action_target));
+        cx.set_global(crate::message::TableProbe(action_target));
         cx.set_global(crate::preferences::ArchiveProbe {
             open: |cx| archive_target(cx, ArchiveControl::Open),
             restore: |cx| archive_target(cx, ArchiveControl::SettingsRestore),
@@ -2966,6 +2967,12 @@ pub(super) enum OutputControl {
     PageRetry,
     MessageLess,
     ReplyCopy,
+    TableExpand,
+    TableSort,
+    TableReset,
+    TableCsv,
+    TableMarkdown,
+    InlineMarkdown,
     Activity,
     Diff,
     DiffNext,
@@ -3210,6 +3217,12 @@ impl Control {
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
             Self::Output(OutputControl::PageRetry) => return d.pages.missing_reply_retry(d.active),
+            Self::Output(OutputControl::TableExpand) => return Some("expand-table".into()),
+            Self::Output(OutputControl::TableSort) => return Some("sort-table-first".into()),
+            Self::Output(OutputControl::TableReset) => return Some("reset-table".into()),
+            Self::Output(OutputControl::TableCsv) => return Some("table-csv".into()),
+            Self::Output(OutputControl::TableMarkdown) => return Some("table-markdown".into()),
+            Self::Output(OutputControl::InlineMarkdown) => return Some("inline-markdown".into()),
             Self::Approval(action) => {
                 use bytebite_code_contracts::ApprovalOptionKind::{AllowOnce, Deny};
                 let (slot, request) = match action {
@@ -3626,6 +3639,12 @@ impl Control {
                 | OutputControl::DiffNext
                 | OutputControl::DiffLess
                 | OutputControl::ReplyCopy
+                | OutputControl::TableExpand
+                | OutputControl::TableSort
+                | OutputControl::TableReset
+                | OutputControl::TableCsv
+                | OutputControl::TableMarkdown
+                | OutputControl::InlineMarkdown
                 | OutputControl::DiffCopy,
             ) => {
                 d.popover.is_none()

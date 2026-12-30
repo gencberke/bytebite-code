@@ -19,6 +19,16 @@ mod syntax;
 mod table;
 mod visual;
 
+#[cfg(feature = "driver")]
+pub struct TableProbe(pub fn(&str, &App) -> Option<AnyElement>);
+#[cfg(feature = "driver")]
+impl gpui::Global for TableProbe {}
+
+#[cfg(feature = "driver")]
+fn table_target(id: &str, cx: &App) -> Option<AnyElement> {
+    (cx.try_global::<TableProbe>()?.0)(id, cx)
+}
+
 pub(crate) fn render_illustration() -> bool {
     illustration::serve()
 }
@@ -489,8 +499,14 @@ fn copy_button(
     let focus = palette.accent;
     let value_for_click = value;
 
-    div()
-        .id(("sphyrna.assistant.copy-button", key))
+    let button = div().id(("sphyrna.assistant.copy-button", key));
+    #[cfg(feature = "driver")]
+    let button = match (message_id, kind) {
+        ("expanded", "table-markdown" | "table-csv") => button.children(table_target(kind, cx)),
+        (_, "table-markdown") => button.children(table_target("inline-markdown", cx)),
+        _ => button,
+    };
+    button
         .flex()
         .flex_row()
         .items_center()

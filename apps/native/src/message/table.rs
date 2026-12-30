@@ -48,9 +48,12 @@ pub(super) fn actions(
         snapshot.update(cx, |data, _| *data = capture());
     }
     let source = snapshot.read(cx).1.clone();
+    let expand = Button::new("expand-table");
+    #[cfg(feature = "driver")]
+    let expand = expand.children(super::table_target("expand-table", cx));
     copy_actions(&id, &source, palette, window, cx)
         .child(
-            Button::new("expand-table")
+            expand
                 .ghost()
                 .xsmall()
                 .label("Expand")
@@ -128,16 +131,15 @@ impl Render for Expanded {
         let table = sorted.as_ref().map_or(source.as_ref(), |(_, data)| data);
         let mut toolbar = copy_actions("expanded", table, *palette, window, cx);
         if sorted.is_some() {
-            toolbar = toolbar.child(
-                Button::new("reset-table")
-                    .ghost()
-                    .xsmall()
-                    .label("Reset order")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.sorted = None;
-                        cx.notify();
-                    })),
-            );
+            let reset = Button::new("reset-table");
+            #[cfg(feature = "driver")]
+            let reset = reset.children(super::table_target("reset-table", cx));
+            toolbar = toolbar.child(reset.ghost().xsmall().label("Reset order").on_click(
+                cx.listener(|view, _, _, cx| {
+                    view.sorted = None;
+                    cx.notify();
+                }),
+            ));
         }
         let mut content = div()
             .flex()
@@ -179,9 +181,15 @@ impl Render for Expanded {
                 } else {
                     "ascending"
                 };
+                let sort = Button::new(("sort-table", column));
+                #[cfg(feature = "driver")]
+                let sort = if column == 0 {
+                    sort.children(super::table_target("sort-table-first", cx))
+                } else {
+                    sort
+                };
                 columns = columns.child(
-                    Button::new(("sort-table", column))
-                        .ghost()
+                    sort.ghost()
                         .small()
                         .label(format!("{name} {arrow}"))
                         .accessibility_label(format!("Sort {name} {direction}"))

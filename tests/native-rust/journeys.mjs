@@ -103,6 +103,65 @@ function completedSession(withSkill = false) {
   ]
 }
 
+function replyTable() {
+  // Each row must move as a whole. Keep both 10s stable, even when descending.
+  const headers = ['Score', 'Report', 'Note', 'Branch', 'Build identifier', 'Environment', 'Owner', 'Artifact']
+  const rows = [
+    ['10', 'Alpha', 'ready, verified', 'feature/navigation-updates', '103', 'east', 'Core', 'a.zip'],
+    ['2', 'Beta', '=1+2', 'main', '20261230-000000000104', 'west', 'Tools', 'b.zip'],
+    ['10', 'Gamma', 'review', 'main', '105', 'integration-europe-central', 'UI', 'c.zip'],
+    ['-3.5', 'Delta', 'retry', 'main', '106', 'test', 'Media', 'workspace-renderer-release.tar.gz']
+  ]
+  const source = [0, 1, 2, 3]
+  const ascending = [3, 1, 0, 2]
+  const descending = [0, 2, 1, 3]
+  const markdown = (order) =>
+    [
+      headers,
+      ['--:', ':--', ':--', ':--', ':--', ':--', ':--', ':--'],
+      ...order.map((i) => {
+        const [score, label, ...rest] = rows[i]
+        return [score, '[' + label + '](reports/' + label + '.md)', ...rest]
+      })
+    ]
+      .map((cells) => '| ' + cells.join(' | ') + ' |')
+      .join('\n')
+  // CSV has the displayed labels, quoted fields, a protected formula and CRLF.
+  const csv = (order) =>
+    [headers, ...order.map((i) => rows[i])]
+      .map((cells) => cells.map((text) => '"' + (text === '=1+2' ? "'=1+2" : text) + '"').join(','))
+      .join('\r\n')
+  const copy = (control, text) => [
+    hitOutput(control),
+    wait({ dialog: control !== 'inline_markdown', copy_sha256: createHash('sha256').update(text).digest('hex') })
+  ]
+  return {
+    // Use compact input so copying the raw reply cannot pass the Markdown check.
+    reply: markdown(source).replaceAll(' |', '|').replaceAll('| ', '|'),
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ dialog: false, copy_sha256: null }),
+      capture,
+      hitOutput('table_expand'),
+      wait({ dialog: true }),
+      hitOutput('table_sort'),
+      ...copy('table_csv', csv(ascending)),
+      ...copy('table_markdown', markdown(ascending)),
+      capture,
+      hitOutput('table_reset'),
+      ...copy('table_csv', csv(source)),
+      hitOutput('table_sort'),
+      hitOutput('table_sort'),
+      ...copy('table_csv', csv(descending)),
+      capture,
+      press('escape'),
+      wait({ dialog: false }),
+      ...copy('inline_markdown', markdown(source)),
+      capture
+    ]
+  }
+}
+
 function twoListedSessions() {
   return [
     ...completedSession().slice(0, -1),
@@ -1372,6 +1431,7 @@ const editedReview = { ...savedReview, comment: 'Keep the original range' }
 const discardedComment = 'Discard this'
 
 export const journeys = {
+  'reply-table': replyTable(),
   'details-changes': {
     reply: 'Note ready.',
     steps: [
@@ -4565,6 +4625,7 @@ export const journeys = {
 // The UI and the provider have separate identifiers. Hold each pair stable
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
+  ['reply-table', 4],
   ['panel-deleted', 3],
   ['stop-before-receipt', 3],
   ['intake-queue-race', 3],
@@ -5330,7 +5391,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(after.turn_id, original.turn_id)
       }
     }
-    if (name === 'activity-archive' || name === 'archive-undo') {
+    if (name === 'activity-archive' || name === 'archive-undo' || name === 'reply-table') {
       assert.equal(starts[0].input.length, 1)
       const replies = trace
         .filter((e) => e.direction === 'in' && e.message.method === 'item/completed')
