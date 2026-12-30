@@ -1,7 +1,11 @@
 //! In-process desktop state and native presentation shared by the application
 //! and the isolated acceptance driver. The engine remains authoritative.
+use reqwest::Url;
+
 pub mod activity;
 pub mod app_updates;
+#[path = "../../desktop/src-tauri/src/external_link.rs"]
+mod browser;
 pub mod connection;
 pub mod drafts;
 pub mod history;

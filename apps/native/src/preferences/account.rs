@@ -349,6 +349,11 @@ fn reconcile_pairing(
     Ok(())
 }
 
+async fn open_google(url: &str, open: impl AsyncFnOnce(&str) -> Result<(), String>) -> bool {
+    // The opener's error may contain the authorization URL. Only expose success.
+    url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?") && open(url).await.is_ok()
+}
+
 fn valid_login(username: &str, password: &str) -> Result<(), &'static str> {
     if !(3..=32).contains(&username.len())
         || !username
@@ -621,6 +626,24 @@ impl Preferences {
         let task = request.submit(remote);
         cx.spawn(async move |this, cx| {
             let result = task.await;
+            // Keep the form busy and cancellable until the system accepts the launch.
+            let google_opened = if google_begin
+                && let Ok(Ok(Reply::GoogleAuthorization { url, .. })) = &result
+                && this
+                    .update(cx, |this, cx| {
+                        let account = &this.account;
+                        account.revision == revision
+                            && this.account_visible()
+                            && account.window_visible
+                            && account.google.is_some()
+                            && account.google == account.server_origin(cx)
+                    })
+                    .unwrap_or(false)
+            {
+                open_google(url, crate::browser::open).await
+            } else {
+                false
+            };
             let _ =
                 this.update(cx, |this, cx| {
                     let visible = this.account_visible();
@@ -679,21 +702,16 @@ impl Preferences {
                             account.register = false;
                             account.error = Some(message);
                         }
-                        Ok(Ok(Reply::GoogleAuthorization { url, .. })) => {
-                            if url.starts_with("https://accounts.google.com/o/oauth2/v2/auth?")
-                                && visible
-                                && google_begin
-                                && account.google.is_some()
-                                && account.google == account.server_origin(cx)
-                            {
-                                cx.open_url(&url);
-                            } else {
-                                if visible && account.google.is_some() {
-                                    account.error = Some("Could not open Google sign-in.".into());
-                                }
-                                account.google = None;
-                                account.password = None;
+                        Ok(Ok(Reply::GoogleAuthorization { .. }))
+                            if !google_opened
+                                || !visible
+                                || account.google != account.server_origin(cx) =>
+                        {
+                            if visible && account.google.is_some() {
+                                account.error = Some("Could not open Google sign-in.".into());
                             }
+                            account.google = None;
+                            account.password = None;
                         }
                         Ok(Ok(Reply::Ok)) if setup => {
                             account.stage = Some(Stage::Add);
@@ -1157,6 +1175,25 @@ impl Preferences {
 mod tests {
     use super::*;
     use bytebite_code_contracts::RemoteScope;
+
+    #[tokio::test]
+    async fn google_browser_failure_requires_an_explicit_retry() {
+        let url = "https://accounts.google.com/o/oauth2/v2/auth?state=test";
+        let mut attempts = 0;
+        let mut open = async |_: &str| {
+            attempts += 1;
+            if attempts == 1 {
+                Err("system launch failed".to_owned())
+            } else {
+                Ok(())
+            }
+        };
+        assert!(!open_google("https://example.invalid/", &mut open).await);
+        assert!(!open_google(url, &mut open).await);
+        assert!(open_google(url, &mut open).await);
+        assert_eq!(attempts, 2);
+    }
+
     fn signed_out() -> Status {
         Status {
             client: Default::default(),

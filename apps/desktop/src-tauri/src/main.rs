@@ -33,7 +33,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
-use tauri::{Manager, State, ipc::Channel};
+use tauri::{Manager, State, Url, ipc::Channel};
 use tokio::sync::Mutex;
 
 /// Quit stops owned work within this limit. The longest owned cleanup is a
@@ -76,6 +76,11 @@ mod window_close;
 #[cfg(windows)]
 mod window_snap;
 mod workspace_audio;
+
+#[tauri::command]
+async fn open_external_link(url: String) -> Result<(), String> {
+    external_link::open(&url).await
+}
 
 #[derive(Default)]
 struct RendererConnection(Mutex<Option<tauri::async_runtime::JoinHandle<()>>>);
@@ -1005,7 +1010,7 @@ fn main() {
             window_appearance::wayland_blur::window_blurs_backdrop,
             #[cfg(windows)]
             window_snap::set_maximize_target,
-            external_link::open_external_link,
+            open_external_link,
             launch_at_login::read_launch_at_login,
             launch_at_login::set_launch_at_login,
             keep_awake::read_keep_awake,
