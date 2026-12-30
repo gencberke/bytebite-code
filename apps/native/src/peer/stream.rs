@@ -137,11 +137,13 @@ impl PeerView {
         }
         self.lease = None;
         self.watch = None;
+        self.preview = None;
         self.reader_paused = true;
         true
     }
 
     pub(super) fn disconnect(&mut self, cx: &mut Context<Self>) {
+        self.preview = None;
         let paused = self.take_paused_files(cx);
         // Wait, the lease and the overview can all fail first. Carry only
         // presentation state across a retry, never the old control or page.

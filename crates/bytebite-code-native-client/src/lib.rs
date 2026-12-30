@@ -17,5 +17,6 @@ pub mod platform;
 pub mod remote;
 pub mod remote_access;
 pub mod retention;
+pub mod session_preview;
 pub mod workspace;
 pub mod workspace_access;

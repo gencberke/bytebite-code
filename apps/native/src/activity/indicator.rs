@@ -1,16 +1,19 @@
 //! Tabs and session rows share the beta ActivityMark glyphs and accessible labels.
-use super::*;
+use super::state::{ReadTimes, SessionState, session_state};
+use crate::theme::Palette;
+use bytebite_code_contracts::SessionSummary;
+use gpui::{prelude::*, *};
 
 #[derive(Clone, Copy)]
-pub(in crate::desktop) struct Indicator {
+pub struct Indicator {
     glyph: &'static str,
     color: Hsla,
-    pub(in crate::desktop) expires: Option<i64>,
-    pub(in crate::desktop) label: &'static str,
+    pub expires: Option<i64>,
+    pub label: &'static str,
 }
 
 impl Indicator {
-    pub(in crate::desktop) fn for_session(
+    pub fn for_session(
         session: &SessionSummary,
         background: bool,
         now: i64,
@@ -23,6 +26,11 @@ impl Indicator {
         if expires.is_some_and(|at| at <= now) {
             state = if background { Background } else { Idle };
         }
+        Self::for_state(state, expires.filter(|&at| at > now), p)
+    }
+
+    pub(super) fn for_state(state: SessionState, expires: Option<i64>, p: Palette) -> Option<Self> {
+        use SessionState::*;
         // --agent-working and --agent-question are independent of the accent and
         // warning colors. These are the sRGB values of main.css's Tailwind tokens.
         let working = rgb(if p.dark { 0xf0b100 } else { 0xc07700 }).into();
@@ -40,14 +48,18 @@ impl Indicator {
             Idle => return None,
         };
         Some(Self {
-            expires: expires.filter(|&at| at > now),
+            expires,
             glyph,
             color,
             label,
         })
     }
 
-    pub(in crate::desktop) fn render(self) -> Svg {
-        mark(self.glyph, 16., self.color)
+    pub fn render(self) -> Svg {
+        svg()
+            .path(format!("icons/{}.svg", self.glyph))
+            .size(px(16.))
+            .flex_shrink_0()
+            .text_color(self.color)
     }
 }

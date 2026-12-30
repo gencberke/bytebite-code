@@ -102,6 +102,25 @@ function completedSession(withSkill = false) {
   ]
 }
 
+function twoListedSessions() {
+  return [
+    ...completedSession().slice(0, -1),
+    { op: 'action', action: 'new_session' },
+    wait({ session: false, sessions: 1, editor: true }),
+    { op: 'text', text: 'Second task' },
+    press('enter'),
+    wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
+    // Distinguish the newer Session by its history, independent of generated titles.
+    { op: 'text', text: 'Follow up' },
+    press('enter'),
+    wait({ sessions: 2, status: 'completed', turns: 2, draft_bytes: 0, editor: true }),
+    press('session_down'),
+    wait({ turns: 1, editor: true, draft_bytes: 0 })
+  ]
+}
+
+const previewOf = (prompt) => createHash('sha256').update(prompt).update('\0Completed').digest('hex')
+
 const afterSend = 'keep this note'
 
 function lostFork(bind) {
@@ -1263,7 +1282,19 @@ export const journeys = {
       wait({ draft_bytes: 10 }),
       pointer('move', 4, 320),
       wait({ sidebar: false, sidebar_peek: true, editor: true }),
+      // Escape cancels a pending hover without shielding the sidebar.
+      pointer('move', 112, 232),
+      wait({ session_preview: 'pending' }),
+      press('escape'),
+      wait({ sidebar_peek: false, session_preview: null, editor: true }),
+      pointer('move', 600, 320),
+      pointer('move', 4, 320),
+      wait({ sidebar_peek: true }),
+      pointer('move', 112, 232),
+      wait({ session_preview: previewOf(question), sidebar_peek: true }),
       capture,
+      press('escape'),
+      wait({ sidebar_peek: true, session_preview: null, editor: true, draft_bytes: 10 }),
       press('escape'),
       wait({ sidebar: false, sidebar_peek: false, stop_armed: false, editor: true, draft_bytes: 10 }),
       { op: 'check_draft', text: 'unfinished' },
@@ -2257,21 +2288,40 @@ export const journeys = {
       capture
     ]
   },
+  'session-preview': {
+    reply: 'Completed',
+    steps: [
+      ...twoListedSessions(),
+      { op: 'text', text: 'Keep editing' },
+      { op: 'check_draft', text: 'Keep editing' },
+      wait({ visible: true, active_window: true, sidebar: true, activity: false, session_preview: null }),
+      capture,
+      sidebar('hover_other'),
+      wait({ session_preview: previewOf('Follow up'), editor: true }),
+      capture,
+      sidebar('hover_current'),
+      wait({ session_preview: previewOf(question), editor: true }),
+      capture,
+      sidebar('hover_activity'),
+      wait({ session_preview: null, activity: false, editor: true }),
+      capture,
+      sidebar('activity'),
+      wait({ activity: true, menu: null, session_preview: null }),
+      { op: 'focus_before_other_session' },
+      wait({ other_session_focused: false, session_preview: null }),
+      press('tab'),
+      wait({ other_session_focused: true, session_preview: previewOf('Follow up') }),
+      capture,
+      press('escape'),
+      wait({ other_session_focused: true, session_preview: null, sidebar: true, menu: null }),
+      { op: 'check_draft', text: 'Keep editing' },
+      capture
+    ]
+  },
   'session-keys': {
     reply: 'Completed',
     steps: [
-      ...completedSession().slice(0, -1),
-      { op: 'action', action: 'new_session' },
-      wait({ session: false, sessions: 1, editor: true }),
-      { op: 'text', text: 'Second task' },
-      press('enter'),
-      wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
-      // Distinguish the newer Session by its history, independent of generated titles.
-      { op: 'text', text: 'Follow up' },
-      press('enter'),
-      wait({ sessions: 2, status: 'completed', turns: 2, draft_bytes: 0, editor: true }),
-      press('session_down'),
-      wait({ turns: 1, editor: true, draft_bytes: 0 }),
+      ...twoListedSessions(),
       press('session_up'),
       wait({ turns: 2, editor: true, draft_bytes: 0 }),
       { op: 'text', text: 'Keep editing' },
@@ -3262,7 +3312,21 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.notEqual(settled.turn_id, before.turn_id)
     return starts.length
   }
-  if (name === 'session-keys') {
+  if (name === 'session-keys' || name === 'session-preview') {
+    if (name === 'session-preview') {
+      const baseline = events.findIndex((event) => event.capture)
+      assert.ok(baseline >= 0)
+      const { session_id, turn_id, tabs } = events[baseline].state
+      assert.ok(session_id && turn_id && tabs)
+      for (const { state } of events.slice(baseline)) {
+        assert.deepEqual([state.session_id, state.turn_id, state.tabs], [session_id, turn_id, tabs])
+        assert.deepEqual(
+          [state.sessions, state.turns, state.queued, state.draft_bytes, state.sending],
+          [2, 1, 0, 12, false]
+        )
+      }
+      assert.equal(params('thread/inject_items').length, 0)
+    }
     assert.deepEqual(
       starts.map((p) => p.input[0].text),
       [question, 'Second task', 'Follow up']

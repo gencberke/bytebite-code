@@ -946,6 +946,9 @@ impl Desktop {
         // deadlines before arming one wakeup for rows, tabs and grouping.
         cx.defer_in(window, move |this, window, cx| {
             this.sync_activity_computers(observe && !this.closing(), cx);
+            if !listing {
+                activity::preview::dismiss(this, cx);
+            }
             let deadline = refresh.get().min(this.sidebar_state.row_refresh.get());
             let visible = this.usage_watch.visible && window.is_visible();
             activity::sync_clock(this, |view| &mut view.sidebar_clock, visible, deadline, cx);
@@ -1014,6 +1017,9 @@ impl Desktop {
         }
         if collapsed && !self.sidebar {
             area = self.sidebar_edge(area, window, cx);
+        }
+        if listing {
+            area = area.children(activity::preview::overlay(self, window, cx));
         }
         if let Some(search) = &self.search {
             if search.read(cx).is_find() {
@@ -1151,6 +1157,14 @@ impl Desktop {
         // An expanded preview owns Escape. A hidden Find bar, queue edit
         // or Stop shortcut must not act on the same key.
         if key == "escape" && self.expanded_preview(cx) {
+            return;
+        }
+        if key == "escape"
+            && !event.keystroke.modifiers.modified()
+            && self.dismiss_session_preview(cx)
+        {
+            window.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if key == "escape" && self.sidebar_peeking() && self.popover.is_none() {

@@ -119,6 +119,7 @@ enum Step {
     AddProject,
     FocusTabActions,
     FocusSidebarToggle,
+    FocusBeforeOtherSession,
     FocusExtensionAsk,
     FocusPanelTabClose,
     FocusNewPanel,
@@ -1221,7 +1222,9 @@ impl Plan {
                             Step::Pointer { action: Pointer::Move | Pointer::Drag, .. }
                             | Step::HoverWorkspaceNotice => return Ok(()),
                             Step::Sidebar {
-                                control: SidebarControl::Hover | SidebarControl::Status,
+                                control: SidebarControl::Hover | SidebarControl::Status
+                                    | SidebarControl::HoverCurrent | SidebarControl::HoverOther
+                                    | SidebarControl::HoverActivity,
                             } => return Ok(()),
                             Step::Sidebar {
                                 control: SidebarControl::Settings,
@@ -1427,6 +1430,7 @@ impl Plan {
                 Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
                 Step::FocusTabActions
                 | Step::FocusSidebarToggle
+                | Step::FocusBeforeOtherSession
                 | Step::FocusExtensionAsk
                 | Step::FocusNewPanel
                 | Step::FocusPanelSearch
@@ -1447,6 +1451,7 @@ impl Plan {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
                         Step::FocusSidebarToggle => "DriverSidebarToggle",
+                        Step::FocusBeforeOtherSession => "DriverOtherSession",
                         Step::FocusExtensionAsk => "DriverExtensionAsk",
                         Step::FocusNewPanel => "DriverNewPanel",
                         Step::FocusPanelSearch => "DriverPanelSearch",
@@ -1476,6 +1481,10 @@ impl Plan {
                     for _ in 0..128 {
                         window.focus_next(cx);
                         if window.context_stack().iter().any(|c| c.contains(context)) {
+                            if matches!(step, Step::FocusBeforeOtherSession) {
+                                // Park one stop earlier. The journey sends an actual Tab.
+                                window.focus_prev(cx);
+                            }
                             return Ok(());
                         }
                     }
@@ -2155,6 +2164,28 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         state["fork_source"] = json!([fork.source_id, fork.turn_id]);
         state["fork_bound"] = json!(h.control.summary.provider_conversation_reference.is_some());
     }
+    state["other_session_focused"] = json!(
+        w.context_stack()
+            .iter()
+            .any(|c| c.contains("DriverOtherSession"))
+    );
+    state["session_preview"] = match d.sidebar_state.driver_preview() {
+        None => Value::Null,
+        Some(card) => match card.painted_excerpt() {
+            None => json!("pending"),
+            Some((prompt, reply)) => {
+                use sha2::{Digest, Sha256};
+                json!(format!(
+                    "{:x}",
+                    Sha256::new()
+                        .chain_update(prompt)
+                        .chain_update([0u8])
+                        .chain_update(reply)
+                        .finalize()
+                ))
+            }
+        },
+    };
     state["delivery_uncertain"] = json!(tab.is_some_and(|t| t.uncertain));
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
@@ -2250,6 +2281,9 @@ pub(super) enum SidebarControl {
     LastActivity,
     Status,
     Hover,
+    HoverCurrent,
+    HoverOther,
+    HoverActivity,
     QuickArchive,
     SessionMenu,
     Undo,
@@ -2412,7 +2446,17 @@ impl Control {
         let tab = d.tabs.get(&d.active)?;
         let rows = &d.model.snapshot.sessions;
         match control {
-            Activity if !d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
+            Activity | HoverActivity if !d.activity && d.popover.is_none() => {
+                Some("sidebar-Activity".into())
+            }
+            HoverCurrent | HoverOther if d.popover.is_none() => {
+                let current = tab.session.as_ref()?;
+                let mut matching = rows
+                    .iter()
+                    .filter(|row| (&row.id == current) == (control == HoverCurrent));
+                let id = &matching.next()?.id;
+                matching.next().is_none().then(|| format!("session-{id}"))
+            }
             Settings if d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
             Attention | LastActivity
                 if d.popover == Some(super::Popover::Activity)

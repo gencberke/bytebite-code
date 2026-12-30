@@ -244,7 +244,16 @@ dismisses the temporary list without arming Stop. It drags a Session from
 that list to the tab strip over a different active tab. The list must
 withdraw before release. The original tab, draft and single provider Turn
 must survive the drop. The test waits for the reveal to reach its target
-before using the card and checks menu dismissal separately.
+before using the card. Escape cancels a pending hover and closes the list,
+while an open Session preview consumes Escape ahead of the list.
+
+Run `session-preview` in a visible, active window too. Hold a draft on
+one Session, then hover two different Projects rows and Tab to the other
+Session in Activity. The driver checks the prompt and final reply of the
+painted card, the selected Session and Turn, the draft and the three
+scripted starts used to populate both histories. The hover itself must
+never send a message. Use `journey-input.mjs` to move this case between
+hosts and validate its collected evidence.
 
 ## Connected browser with the native host
 

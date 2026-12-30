@@ -4,8 +4,9 @@ mod checkouts;
 mod choices;
 mod computers;
 mod filters;
-mod indicator;
-pub(super) use indicator::Indicator;
+pub(super) use activity::Indicator;
+use activity::preview as tip;
+use bytebite_code_native_client::session_preview::Request as PreviewRequest;
 mod peek;
 pub(super) use peek::StatusPosition;
 mod projects;
@@ -48,9 +49,8 @@ impl Render for SessionRows {
             return div().into_any_element();
         };
         list(state, move |index, window, cx| {
-            let touch = window.last_input_was_touch();
             desktop
-                .update(cx, |view, cx| view.sidebar_row(index, touch, cx))
+                .update(cx, |view, cx| view.sidebar_row(index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         })
         .size_full()
@@ -62,6 +62,7 @@ impl Render for SessionRows {
 pub(super) struct State {
     pub(super) undo: archive_undo::Undo,
     peek: peek::Peek,
+    preview: Option<tip::Preview>,
     #[cfg(feature = "driver")]
     pub(super) peek_visible: std::cell::Cell<bool>,
     checkouts: checkouts::Checkouts,
@@ -87,14 +88,20 @@ impl State {
         }
     }
 
+    #[cfg(feature = "driver")]
+    pub(super) fn driver_preview(&self) -> Option<&tip::Preview> {
+        self.preview.as_ref()
+    }
+
     pub(super) fn dismiss(&mut self) {
+        self.preview = None;
         self.edit = None;
         self.session_edit = None;
         self.filter = None;
     }
 }
 
-use activity::state::{ReadTimes, SessionState, session_state};
+use activity::state::{SessionState, session_state};
 use bytebite_code_contracts::{KeepAwakeState, ProviderUpdateState};
 use serde_json::{Value, json};
 
@@ -421,7 +428,8 @@ impl Desktop {
         }
     }
 
-    fn sidebar_row(&self, index: usize, touch: bool, cx: &Cx) -> AnyElement {
+    fn sidebar_row(&self, index: usize, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        let slot = index;
         let p = sidebar_palette(self.palette);
         match self.sidebar_rows.get(index) {
             Some(Row::Heading {
@@ -604,7 +612,7 @@ impl Desktop {
                 column()
                     .w_full()
                     .pb(px(2.))
-                    .child(self.sidebar_session(s, owner, *background, layout, touch, cx))
+                    .child(self.sidebar_session(s, owner, (*background, layout), slot, window, cx))
                     .into_any_element()
             }
             Some(Row::Page {
@@ -663,11 +671,12 @@ impl Desktop {
         &self,
         s: &SessionSummary,
         owner: Option<&crate::peer::ActivityComputer>,
-        background: bool,
-        layout: &str,
-        touch: bool,
-        cx: &Cx,
+        (background, layout): (bool, &str),
+        slot: usize,
+        window: &mut Window,
+        cx: &mut Cx,
     ) -> Div {
+        let touch = window.last_input_was_touch();
         let p = sidebar_palette(self.palette);
         let selected = owner.is_none()
             && !self.library
@@ -828,6 +837,10 @@ impl Desktop {
                 )
             },
         );
+        let identity = format!(
+            "preview-{slot}-{}-{layout}-{}-{control_id}",
+            self.activity, snapshot.epoch
+        );
         let mut control = action(control_id, label, p, cx, move |this, w, cx| {
             if let Some((peer, epoch)) = &remote {
                 this.open_listed_peer(peer, epoch, &target, w, cx);
@@ -861,6 +874,23 @@ impl Desktop {
         } else {
             control.child(harness).child(lines)
         };
+        #[cfg(feature = "driver")]
+        let control = control.when(owner.is_none() && !selected, |d| {
+            d.key_context("DriverOtherSession")
+        });
+        let control = tip::trigger(
+            control,
+            identity,
+            || tip::Key {
+                slot,
+                session: s.id.clone(),
+                epoch: snapshot.epoch.clone(),
+                peer: owner.map(|o| o.peer.clone()),
+                activity: self.activity,
+            },
+            window,
+            cx,
+        );
         if owner.is_some() {
             return row()
                 .w_full()
@@ -1247,6 +1277,86 @@ impl Desktop {
             )
             .child(archive)
             .child(footer)
+    }
+}
+
+impl tip::List for Desktop {
+    fn preview(&mut self) -> &mut Option<tip::Preview> {
+        &mut self.sidebar_state.preview
+    }
+
+    fn row<'a>(&'a self, key: &tip::Key, w: &mut Window, cx: &mut Cx) -> Option<tip::Row<'a>> {
+        if self.activity != key.activity
+            || self.covered()
+            || self.closing()
+            || self.popover.is_some()
+            || self.sidebar_state.session_edit.is_some()
+            || self.attachment_open()
+            || self.expanded_preview(cx)
+            || (!self.sidebar && self.sidebar_state.peek != peek::Peek::Open)
+            || self.modal_blocks_input(w, cx)
+            || self.visible_tabs().any(|id| {
+                self.tabs
+                    .get(&id)
+                    .is_some_and(|t| t.media.read(cx).gallery_open())
+            })
+        {
+            return None;
+        }
+        let Row::Session {
+            source,
+            session,
+            index,
+            background,
+            ..
+        } = self.sidebar_rows.get(key.slot)?
+        else {
+            return None;
+        };
+        if session != &key.session {
+            return None;
+        }
+        let snapshot = match (*source, &key.peer) {
+            (0, None) if self.online => &self.model.snapshot,
+            (number, Some(peer)) if self.activity => {
+                let owner = self.sidebar_state.computers.source(number)?;
+                if &owner.peer != peer || !owner.current(&self.remote) {
+                    return None;
+                }
+                &owner.snapshot
+            }
+            _ => return None,
+        };
+        let row = snapshot.sessions.get(*index)?;
+        (key.epoch == snapshot.epoch && row.id == key.session && row.archive.is_none()).then_some(
+            tip::Row {
+                session: row,
+                background: *background,
+                sequence: snapshot.sequence,
+                palette: self.palette,
+            },
+        )
+    }
+
+    fn request(&self, key: &tip::Key, row: &tip::Row<'_>) -> PreviewRequest {
+        match &key.peer {
+            Some(peer) => {
+                PreviewRequest::peer(&self.remote, peer, &key.epoch, row.sequence, row.session)
+            }
+            None => {
+                PreviewRequest::local(&self.host.workspace, &key.epoch, row.sequence, row.session)
+            }
+        }
+    }
+}
+
+impl Desktop {
+    pub(super) fn dismiss_session_preview(&mut self, cx: &mut Cx) -> bool {
+        let local = tip::dismiss(self, cx);
+        self.peer
+            .as_ref()
+            .is_some_and(|peer| peer.update(cx, tip::dismiss))
+            || local
     }
 }
 

@@ -1,6 +1,6 @@
 use super::*;
 use crate::activity::{
-    self as sidebar,
+    self as sidebar, preview as tip,
     state::{SessionState, session_state},
 };
 
@@ -12,7 +12,8 @@ impl PeerView {
             .child(text.into())
     }
 
-    fn sidebar(&mut self, visible: bool, cx: &mut Context<Self>) -> Div {
+    fn sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let visible = window.is_visible();
         if self.reader_paused || self.snapshot.is_none() || self.search.is_some() {
             self.activity_clock = None;
         }
@@ -185,9 +186,31 @@ impl PeerView {
                 if self.can_close(cx) {
                     let id = id.clone();
                     entry = entry
+                        .tab_index(0)
+                        .role(Role::Button)
+                        .aria_label(row.title.clone())
+                        .focus_visible(move |d| d.border_1().border_color(p.accent))
                         .cursor_pointer()
                         .hover(move |d| d.bg(p.hover))
                         .on_click(cx.listener(move |this, _, _, cx| this.select(id.clone(), cx)));
+
+                    let identity = format!(
+                        "peer-preview-{}-{}-{}-{}-{}",
+                        self.visit, self.activity, snapshot.epoch, group.id, row.id
+                    );
+                    entry = tip::trigger(
+                        entry,
+                        identity,
+                        || tip::Key {
+                            slot: 0,
+                            session: row.id.clone(),
+                            epoch: snapshot.epoch.clone(),
+                            peer: Some(self.peer.clone()),
+                            activity: self.activity,
+                        },
+                        window,
+                        cx,
+                    );
                 }
                 list = list.child(entry);
             }
@@ -198,6 +221,63 @@ impl PeerView {
             && self.remote.readable(&self.peer);
         sidebar::sync_clock(self, |view| &mut view.activity_clock, visible, deadline, cx);
         sidebar.child(list)
+    }
+}
+
+impl tip::List for PeerView {
+    fn preview(&mut self) -> &mut Option<tip::Preview> {
+        &mut self.preview
+    }
+
+    fn row<'a>(
+        &'a self,
+        key: &tip::Key,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<tip::Row<'a>> {
+        if self.activity != key.activity
+            || key.peer.as_ref() != Some(&self.peer)
+            || self.disconnected
+            || self.reader_paused
+            || !self.window_visible
+            || !self.can_close(cx)
+            || self.management.is_some()
+            || self.import.is_some()
+            || self.search.is_some()
+            || !self.remote.readable(&self.peer)
+        {
+            return None;
+        }
+        let snapshot = self.snapshot.as_ref().filter(|s| s.epoch == key.epoch)?;
+        let session = snapshot
+            .sessions
+            .iter()
+            .find(|s| s.id == key.session && s.archive.is_none())?;
+        let background = snapshot
+            .background_task_sessions
+            .iter()
+            .flatten()
+            .any(|id| id == &session.id);
+        Some(tip::Row {
+            session,
+            background,
+            sequence: snapshot.sequence,
+            palette: self.palette,
+        })
+    }
+
+    fn request(
+        &self,
+        key: &tip::Key,
+        row: &tip::Row<'_>,
+    ) -> bytebite_code_native_client::session_preview::Request {
+        bytebite_code_native_client::session_preview::Request::peer(
+            &self.remote,
+            &self.peer,
+            &key.epoch,
+            row.sequence,
+            row.session,
+        )
     }
 }
 
@@ -219,7 +299,7 @@ impl Render for PeerView {
                 .flex()
                 .bg(p.background)
                 .text_color(p.foreground)
-                .child(self.sidebar(window.is_visible(), cx))
+                .child(self.sidebar(window, cx))
                 .child(
                     main.items_center()
                         .justify_center()
@@ -489,8 +569,9 @@ impl Render for PeerView {
             .text_color(p.foreground)
             .relative()
             .capture_key_down(cx.listener(Self::import_key))
-            .child(self.sidebar(window.is_visible(), cx))
+            .child(self.sidebar(window, cx))
             .child(main)
+            .children(tip::overlay(self, window, cx))
             .children(self.import_overlay(window, cx))
     }
 }

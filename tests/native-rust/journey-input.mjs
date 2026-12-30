@@ -14,7 +14,9 @@ const [name, platform] = positionals
 assert.equal(positionals.length, 2, 'expected CASE PLATFORM [--out FILE | --check RUN_DIRECTORY]')
 assert.ok(['linux', 'darwin', 'win32'].includes(platform), 'expected linux, darwin or win32')
 assert.ok(
-  ['session-keys', 'window-commands', 'settings-retry', 'local-log', 'screens', 'welcome'].includes(name),
+  ['session-keys', 'session-preview', 'window-commands', 'settings-retry', 'local-log', 'screens', 'welcome'].includes(
+    name
+  ),
   'unsupported case'
 )
 const steps = name === 'window-commands' ? windowCommandSteps(platform) : journeys[name].steps

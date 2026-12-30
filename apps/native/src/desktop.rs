@@ -324,7 +324,14 @@ impl Desktop {
             while grants.changed().await.is_ok() {
                 if this
                     .update(cx, |this, cx| {
-                        if let Some(directory) = grants.borrow_and_update().as_ref() {
+                        let directory = grants.borrow_and_update();
+                        activity::preview::check_grant(this, directory.as_ref(), cx);
+                        if let Some(peer) = &this.peer {
+                            peer.update(cx, |view, cx| {
+                                activity::preview::check_grant(view, directory.as_ref(), cx)
+                            });
+                        }
+                        if let Some(directory) = directory.as_ref() {
                             this.remote_drafts.reconcile(directory);
                             this.check_activity_grants(directory, cx);
                         }
@@ -591,6 +598,7 @@ impl Desktop {
             this.sync_attachments(window, cx);
             let visible = visibility == WindowVisibility::Visible;
             if !visible {
+                this.dismiss_session_preview(cx);
                 this.close_sidebar_peek(window, cx);
             }
             this.sync_window_reads(visible, cx);
@@ -604,6 +612,7 @@ impl Desktop {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
+                this.dismiss_session_preview(cx);
                 this.close_sidebar_peek(window, cx);
                 this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
