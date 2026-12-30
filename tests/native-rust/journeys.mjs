@@ -1125,7 +1125,7 @@ export const journeys = {
   'retain-host-a': hostVisit('a'),
   'retain-host-b': hostVisit('b'),
   'retain-reader': {
-    reply: 'Completed local review.',
+    reply: 'Completed local review. Bluejay.',
     steps: [
       ...pairSession('retain-reader'),
       { op: 'action', action: 'new_session' },
@@ -1157,6 +1157,28 @@ export const journeys = {
       ...visitDraft('b', true),
       ...visitDraft('a', false),
       ...visitDraft('b', false),
+      // The newest follow-up is next to the local draft. The older Project
+      // tab can be shown alongside it without changing either draft.
+      wait({ remote_tabs: 3, panes: 1, editor: true }),
+      { op: 'action', action: 'next_tab' },
+      wait(peerDraft(remoteNotes.b, 2)),
+      { op: 'action', action: 'split' },
+      wait({ panes: 2, visible_readers: 2, peer_view: true, peer_edit_files: 2 }),
+      { op: 'focus_peer_composer' },
+      wait({ peer_edit_focused: true }),
+      capture,
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: 'bluejay', submit: false },
+      wait({ search_field: true, palette_messages: 1 }),
+      press('escape'),
+      wait({ search: false, peer_view: true, peer_edit_focused: true, panes: 2 }),
+      capture,
+      { op: 'action', action: 'previous_tab' },
+      wait({ editor: true, peer_view: false, visible_readers: 1, panes: 2 }),
+      { op: 'action', action: 'split' },
+      wait({ editor: true, peer_view: false, visible_readers: 0, panes: 1, sessions: 1 }),
+      capture,
       pair('finish')
     ]
   },
@@ -3557,7 +3579,9 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 export function checkRetainedOwners(first, second, reader) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
   const shots = frames(reader)
-  const [local, projects, a, homeA, b, homeB, againA, backA, againB, backB] = shots.filter((s) => !s.peer_edit_starting)
+  const [local, projects, a, homeA, b, homeB, againA, backA, againB, backB, split, returned, joined] = shots.filter(
+    (s) => !s.peer_edit_starting
+  )
   const starts = shots.filter((s) => s.peer_edit_starting)
   assert.equal(reader.filter((e) => e.state?.sidebar_action === 'new_in_host_a').length, 3)
   assert.deepEqual(
@@ -3566,6 +3590,7 @@ export function checkRetainedOwners(first, second, reader) {
   )
   assert.match(starts[0].peer_template_sha256, /^[a-f0-9]{64}$/)
   for (const review of starts) {
+    assert.equal(review.focused_key, starts[0].focused_key)
     assert.equal(review.peer_edit_session, frames(first)[0].session_id)
     assert.equal(review.peer_edit_files, 0)
     assert.equal(review.peer_edit_sha256, peerDraft(projectNote, 0, true).peer_edit_sha256)
@@ -3585,6 +3610,7 @@ export function checkRetainedOwners(first, second, reader) {
     assert.ok(before.session_id && before.turn_id)
     assert.equal(after.session_id, before.session_id)
     assert.equal(after.turn_id, before.turn_id)
+    assert.equal(resumed.focused_key, edit.focused_key)
     for (const visit of [edit, resumed]) {
       assert.equal(visit.peer_edit_starting, false)
       assert.equal(visit.peer_edit_session, before.session_id)
@@ -3599,7 +3625,23 @@ export function checkRetainedOwners(first, second, reader) {
   }
   assert.equal(new Set([local.session_id, a.peer_edit_session, b.peer_edit_session]).size, 3)
   for (const i of [0, 1]) assert.notEqual(a.peer_samples[i].sha256, b.peer_samples[i].sha256)
-  for (const back of [homeA, homeB, backA, backB]) {
+  const draft = homeA.focused_key
+  const keys = [draft, starts[0].focused_key, a.focused_key, b.focused_key]
+  assert.ok(keys.every(Boolean) && new Set(keys).size === 4)
+  for (const frame of [homeB, againA, backA, againB, backB, split, returned, joined]) {
+    assert.equal(frame.remote_tabs, 3)
+    assert.deepEqual([...frame.strip_keys].sort(), [...keys].sort())
+  }
+  for (const pane of [split, returned]) {
+    assert.equal(pane.focused_key, b.focused_key)
+    assert.deepEqual(pane.pane_keys, [b.focused_key, starts[0].focused_key])
+    assert.equal(pane.peer_edit_session, b.peer_edit_session)
+    assert.equal(pane.peer_edit_sha256, b.peer_edit_sha256)
+    assert.deepEqual(pane.peer_samples, b.peer_samples)
+  }
+  for (const back of [homeA, homeB, backA, backB, joined]) {
+    assert.deepEqual(back.pane_keys, [draft])
+    assert.equal(back.focused_key, draft)
     assert.equal(back.peer_view, false)
     assert.equal(back.peer_edit_session, null)
     assert.equal(back.draft_files, 0)

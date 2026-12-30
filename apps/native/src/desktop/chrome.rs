@@ -224,7 +224,7 @@ impl Desktop {
         let p = self.palette;
         let slot = pane.slot;
         let current = pane.current;
-        let focused = current == self.active;
+        let focused = current == self.focused_tab();
         let session_tools = !self.library && !self.settings && self.summary(current).is_some();
         let settings_tab = focused && self.settings_tab;
         let slots = (pane.tabs.len() + usize::from(settings_tab)).max(1) as f32;
@@ -247,8 +247,9 @@ impl Desktop {
         for &key in &pane.tabs {
             let selected = key == current && !self.library && !self.settings;
             let session = self.summary(key);
-            let title = session
-                .map(|s| s.title.clone())
+            let title = self
+                .reader_title(key, cx)
+                .or_else(|| session.map(|s| s.title.clone()))
                 .or_else(|| {
                     self.tabs
                         .get(&key)?
@@ -339,6 +340,7 @@ impl Desktop {
                 );
             }
             if pane.tabs.len() > 1
+                || self.readers.contains(key)
                 || session.is_some()
                 || self.tabs.get(&key).is_some_and(|t| t.archive.is_some())
             {
@@ -360,8 +362,9 @@ impl Desktop {
                         )
                         .map(|button| {
                             #[cfg(feature = "driver")]
-                            let button = button
-                                .when(self.active == key, |b| b.key_context("DriverCurrentClose"));
+                            let button = button.when(self.focused_tab() == key, |b| {
+                                b.key_context("DriverCurrentClose")
+                            });
                             button
                         })
                         .size(px(20.))
@@ -472,14 +475,14 @@ impl Desktop {
                         p,
                         cx,
                         move |s, w, cx| {
-                            if s.active != current {
+                            if s.focused_tab() != current {
                                 s.activate(current, w, cx);
                             }
                             s.toggle(Popover::Detail, w, cx);
                         },
                     )
                     .when(
-                        self.active == current && self.popover == Some(Popover::Detail),
+                        self.focused_tab() == current && self.popover == Some(Popover::Detail),
                         |el| el.bg(p.hover),
                     ),
                 )
@@ -499,7 +502,7 @@ impl Desktop {
                         p,
                         cx,
                         move |s, w, cx| {
-                            if s.active != current {
+                            if s.focused_tab() != current {
                                 s.activate(current, w, cx);
                             }
                             if !s.side_shown(current) && s.side_needs_answer(current) {
@@ -527,7 +530,7 @@ impl Desktop {
                 )
                 .map(|button| {
                     #[cfg(feature = "driver")]
-                    let button = button.when(self.active == current, |b| {
+                    let button = button.when(self.focused_tab() == current, |b| {
                         b.key_context("DriverCurrentPaneClose")
                     });
                     button
@@ -617,24 +620,26 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .when(key != self.active, |el| {
+            .when(key != self.focused_tab(), |el| {
                 el.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, w, cx| {
-                        if !this.covered() && this.dismiss(cx) {
+                        if this.can_select_tab(cx) && this.dismiss(cx) {
                             this.activate(key, w, cx);
                         }
                     }),
                 )
             });
         if !replaces {
-            let session = self.tabs[&key].session.is_some();
+            let session = self.tabs.get(&key).is_some_and(|t| t.session.is_some());
             let inset = if session && key == self.active && self.popover == Some(Popover::Detail) {
                 details::margin(width - right - rail)
             } else {
                 0.
             };
-            let view = if session {
+            let view = if let Some(reader) = self.reader_for(key) {
+                fill().min_h_0().size_full().child(reader.clone())
+            } else if session {
                 self.sync_composer_hint(key, window, cx);
                 self.conversation(key, width - right - rail - inset, window, cx)
             } else {
@@ -669,7 +674,7 @@ impl Desktop {
                         slot,
                         drop,
                         matches!(drag, TabDrag::Sidebar(_)),
-                        this.active,
+                        this.focused_tab(),
                     ) else {
                         return;
                     };
@@ -788,11 +793,12 @@ impl Desktop {
         }
         let total = window.viewport_size().width.as_f32();
         let p = self.palette;
-        let sessions = self.peer.is_none() && !self.library && !self.settings;
+        let sessions = !self.library && !self.settings;
         let split = sessions && self.layout.split();
         let stacked = split && self.layout.vertical;
         let single_panel = !split
             && sessions
+            && self.focused_peer().is_none()
             && (self.panel_for(self.active).is_some() || self.side_shown(self.active));
         let min = if !sessions {
             400.
@@ -801,13 +807,15 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        let sidebar =
-            if self.peer.is_none() && self.sidebar && (!single_panel || total >= 220. + min) {
-                self.sidebar_width.min(total - min).max(0.)
-            } else {
-                0.
-            };
-        let collapsed = sidebar == 0. && self.peer.is_none();
+        let sidebar = if self.focused_peer().is_none()
+            && self.sidebar
+            && (!single_panel || total >= 220. + min)
+        {
+            self.sidebar_width.min(total - min).max(0.)
+        } else {
+            0.
+        };
+        let collapsed = sidebar == 0. && self.focused_peer().is_none();
         let listing = sidebar > 0. || self.sidebar_peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);
@@ -848,7 +856,7 @@ impl Desktop {
         }
         let frame_width = total - sidebar;
         let header = |this: &Self, pane: Option<&Pane>, first: bool, width: f32, cx: &Cx| {
-            let inset = first && sidebar == 0. && this.peer.is_none();
+            let inset = first && sidebar == 0.;
             let room = if !inset {
                 0.
             } else if cfg!(target_os = "macos") {
@@ -868,7 +876,7 @@ impl Desktop {
             bar
         };
         if !sessions || self.layout.panes.is_empty() {
-            let pane = if self.peer.is_some() || self.library {
+            let pane = if self.library {
                 None
             } else {
                 self.layout.pane(self.active)
@@ -881,9 +889,7 @@ impl Desktop {
                 cx,
             ));
             let position = collapsed.then(|| StatusPosition::collapsed(frame_width));
-            let page = if let Some(peer) = &self.peer {
-                fill().min_h_0().child(peer.clone())
-            } else if self.settings {
+            let page = if self.settings {
                 fill().min_h_0().child(self.preferences.clone())
             } else if self.library {
                 self.extensions.update(cx, |view, cx| {
@@ -1283,7 +1289,7 @@ impl Desktop {
             && !self.attachment_open()
             && (self.search.is_none() || self.visible_find(cx))
             && !self.expanded_preview(cx)
-            && self.peer.is_none()
+            && !self.switching_peer
             && (!self.settings || self.preferences.read(cx).can_close())
     }
 
@@ -1310,7 +1316,7 @@ impl Desktop {
     }
 
     fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
-        if self.library {
+        if self.library || self.focused_peer().is_some() {
             self.can_select_tab(cx) && self.search.is_none() && self.dismiss(cx)
         } else {
             self.ready_for_navigation(cx)
@@ -1334,8 +1340,7 @@ impl Desktop {
 
     fn close_surface(&mut self, window: &mut Window, cx: &mut Cx) {
         if self
-            .peer
-            .as_ref()
+            .focused_peer()
             .is_some_and(|peer| peer.update(cx, |view, cx| view.dismiss_import(window, cx)))
         {
             return;
@@ -1371,10 +1376,9 @@ impl Desktop {
         } else if self.settings {
             self.close_settings(window, cx);
             return;
-        } else if self.peer.is_some() {
-            if !self.leave_peer(cx) {
-                return;
-            }
+        } else if self.focused_peer().is_some() {
+            self.close_tab(self.focused_tab(), window, cx);
+            return;
         } else if self.side_focused(window, cx) {
             self.hide_side(self.active, window, cx);
             return;
@@ -1519,22 +1523,22 @@ impl Render for Desktop {
                 }
             }))
             .on_action(frame_action(cx, |s, _: &Split, w, cx| {
-                if s.ready_for_navigation(cx) {
+                if s.ready_for_window_navigation(cx) {
                     s.toggle_split(w, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &NextTab, w, cx| {
-                if s.ready_for_navigation(cx) {
+                if s.ready_for_window_navigation(cx) {
                     s.cycle(false, w, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &PreviousTab, w, cx| {
-                if s.ready_for_navigation(cx) {
+                if s.ready_for_window_navigation(cx) {
                     s.cycle(true, w, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &Search, w, cx| {
-                if !composing(w, cx) && s.ready_for_navigation(cx) {
+                if !composing(w, cx) && s.ready_for_window_navigation(cx) {
                     s.show_search(false, w, cx);
                 }
             }))

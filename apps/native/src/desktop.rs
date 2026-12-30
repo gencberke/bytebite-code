@@ -19,6 +19,7 @@ mod menus;
 mod navigation;
 mod pages;
 mod primitives;
+mod readers;
 mod recovery;
 mod requests;
 mod sidebar;
@@ -214,7 +215,7 @@ pub struct Desktop {
     dispatch: bytebite_code_native::dispatch::Dispatch,
     awake: Awake,
     remote: Remote,
-    peer: Option<Entity<PeerView>>,
+    readers: readers::ReaderTabs,
     remote_drafts: crate::peer::Parked,
     attachment_budget: crate::peer::WindowBudget,
     switching_peer: bool,
@@ -333,7 +334,7 @@ impl Desktop {
                             this.remote_drafts.reconcile(directory);
                             this.check_activity_grants(directory, cx);
                         }
-                        if let Some(peer) = &this.peer {
+                        for peer in this.mounted_readers() {
                             peer.update(cx, |view, cx| {
                                 activity::preview::check_grant(view, directory.as_ref(), cx)
                             });
@@ -378,7 +379,7 @@ impl Desktop {
                         if this.settings && !this.preferences.read(cx).can_close() {
                             return;
                         }
-                        if !this.leave_peer(cx) {
+                        if !this.leave_peer(window, cx) {
                             return;
                         }
                         if this.model.session(&session).is_some() {
@@ -524,7 +525,7 @@ impl Desktop {
             dispatch,
             awake,
             remote,
-            peer: None,
+            readers: Default::default(),
             remote_drafts: Default::default(),
             attachment_budget: Default::default(),
             switching_peer: false,
@@ -677,7 +678,7 @@ impl Desktop {
                     InspectorEvent::PanelChanged { .. } => return,
                     InspectorEvent::StopTask(command) => {
                         let allowed = this.show_inspector
-                            && this.peer.is_none()
+                            && this.focused_peer().is_none()
                             && !this.settings
                             && !this.library
                             && command.session_id().is_some_and(|id| {

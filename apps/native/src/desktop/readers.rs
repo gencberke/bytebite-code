@@ -1,0 +1,275 @@
+//! Pane keys belong to the window. A local editor keeps its engine cursor
+//! while a remote tab is focused. Only visible remote tabs own a reader.
+use super::*;
+use crate::{peer::Destination, remote::Peer};
+
+#[derive(Default)]
+pub(super) struct ReaderTabs {
+    pub(super) focused: Option<TabId>,
+    entries: HashMap<TabId, ReaderTab>,
+}
+
+struct ReaderTab {
+    peer: Peer,
+    label: String,
+    destination: Destination,
+    view: Option<Entity<PeerView>>,
+}
+
+impl ReaderTabs {
+    pub(super) fn contains(&self, key: TabId) -> bool {
+        self.entries.contains_key(&key)
+    }
+
+    pub(super) fn remove(&mut self, key: TabId) {
+        let old = self.entries.remove(&key);
+        debug_assert!(old.is_none_or(|t| t.view.is_none()));
+        if self.focused == Some(key) {
+            self.focused = None;
+        }
+    }
+
+    pub(super) fn live(&self) -> Vec<(Peer, String)> {
+        self.entries
+            .values()
+            .filter(|t| t.view.is_some())
+            .map(|t| (t.peer.clone(), t.label.clone()))
+            .collect()
+    }
+
+    pub(super) fn existing(&self, peer: &Peer, target: &Destination, cx: &App) -> Option<TabId> {
+        self.entries.iter().find_map(|(&key, t)| {
+            if &t.peer != peer {
+                return None;
+            }
+            let current = t.view.as_ref().map(|v| v.read(cx).destination());
+            let current = current.as_ref().unwrap_or(&t.destination);
+            (current == target
+                || (current.session.is_none()
+                    && target.session.is_none()
+                    && target.epoch.is_none()))
+            .then_some(key)
+        })
+    }
+
+    pub(super) fn register(
+        &mut self,
+        key: TabId,
+        peer: Peer,
+        label: String,
+        view: Entity<PeerView>,
+        cx: &App,
+    ) {
+        let tab = ReaderTab {
+            peer,
+            label,
+            destination: view.read(cx).destination(),
+            view: Some(view),
+        };
+        let old = self.entries.insert(key, tab);
+        debug_assert!(old.is_none_or(|t| t.view.is_none()));
+    }
+}
+
+impl Desktop {
+    pub(super) fn focused_tab(&self) -> TabId {
+        self.readers.focused.unwrap_or(self.active)
+    }
+
+    pub(super) fn focused_peer(&self) -> Option<&Entity<PeerView>> {
+        self.reader_for(self.readers.focused?)
+    }
+
+    #[cfg(feature = "driver")]
+    pub(super) fn remote_tab_count(&self) -> usize {
+        self.readers.entries.len()
+    }
+
+    pub(super) fn reader_for(&self, key: TabId) -> Option<&Entity<PeerView>> {
+        self.readers.entries.get(&key)?.view.as_ref()
+    }
+
+    pub(super) fn mounted_readers(&self) -> impl Iterator<Item = &Entity<PeerView>> {
+        self.readers
+            .entries
+            .values()
+            .filter_map(|t| t.view.as_ref())
+    }
+
+    pub(super) fn reader_title(&self, key: TabId, cx: &App) -> Option<String> {
+        let tab = self.readers.entries.get(&key)?;
+        let title = tab.view.as_ref().and_then(|v| v.read(cx).tab_title());
+        Some(match title {
+            Some(title) => format!("{} · {title}", tab.label),
+            None if tab.destination.starting => format!("{} · New session", tab.label),
+            None => tab.label.clone(),
+        })
+    }
+
+    pub(super) fn park_reader(&mut self, key: TabId, cx: &mut Cx) -> bool {
+        let Some(tab) = self.readers.entries.get(&key) else {
+            return true;
+        };
+        let Some(view) = tab.view.clone() else {
+            return true;
+        };
+        let sibling = self.readers.entries.iter().find_map(|(&id, other)| {
+            (id != key && tab.peer.same_draft_owner(&other.peer))
+                .then_some(other.view.as_ref())
+                .flatten()
+        });
+        let target = view.read(cx).destination();
+        if !view.update(cx, |reader, cx| {
+            reader.park_into(&mut self.remote_drafts, sibling, cx)
+        }) {
+            self.notice = Some("Finish the pending operation before hiding this tab.".into());
+            cx.notify();
+            return false;
+        }
+        if let Some(tab) = self.readers.entries.get_mut(&key) {
+            tab.destination = target;
+            tab.view = None;
+        }
+        self.sidebar_state
+            .return_reads(view.update(cx, |v, _| v.take_reads()));
+        true
+    }
+
+    // Validate both sides before changing the layout. A busy transfer or
+    // replaced grant must leave the original pane and focus intact.
+    pub(super) fn prepare_readers(
+        &mut self,
+        next: &navigation::Layout,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> bool {
+        let shown = |key| next.panes.iter().any(|p| p.current == key);
+        let mut leaving = Vec::new();
+        for (&key, tab) in &self.readers.entries {
+            if !shown(key)
+                && let Some(view) = &tab.view
+            {
+                if !view.read(cx).can_close(cx) {
+                    self.notice =
+                        Some("Finish the pending operation before hiding this tab.".into());
+                    cx.notify();
+                    return false;
+                }
+                leaving.push(key);
+            }
+        }
+        // A selection or drop introduces at most one previously hidden reader.
+        let mut incoming = next.panes.iter().filter_map(|pane| {
+            let tab = self.readers.entries.get(&pane.current)?;
+            tab.view.is_none().then_some((pane.current, tab))
+        });
+        let mount = if let Some((key, tab)) = incoming.next() {
+            if incoming.next().is_some() || !self.remote.readable(&tab.peer) {
+                self.notice = Some("Check the connection before opening this computer.".into());
+                cx.notify();
+                return false;
+            }
+            let other: Vec<_> = self
+                .readers
+                .entries
+                .iter()
+                .filter(|(id, t)| t.view.is_some() && !leaving.contains(id))
+                .map(|(_, t)| (t.peer.clone(), t.label.clone()))
+                .collect();
+            let compatible = leaving.iter().all(|id| {
+                let old = &self.readers.entries[id];
+                if !old.peer.same_draft_owner(&tab.peer) {
+                    return true;
+                }
+                old.peer == tab.peer
+                    && old
+                        .view
+                        .as_ref()
+                        .is_some_and(|v| v.read(cx).destination().epoch == tab.destination.epoch)
+            });
+            if !compatible
+                || self
+                    .remote_drafts
+                    .review(
+                        &tab.peer,
+                        tab.destination.epoch.as_deref().unwrap_or_default(),
+                        &other,
+                    )
+                    .is_some()
+            {
+                self.notice =
+                    Some("Reopen this computer from the sidebar to review unsaved work.".into());
+                cx.notify();
+                return false;
+            }
+            Some((
+                key,
+                tab.peer.clone(),
+                tab.label.clone(),
+                tab.destination.clone(),
+            ))
+        } else {
+            None
+        };
+        for key in leaving {
+            if !self.park_reader(key, cx) {
+                return false;
+            }
+        }
+        if let Some((key, peer, label, destination)) = mount {
+            let Ok(work) = self.remote_drafts.take_for_epoch(
+                &peer,
+                destination.epoch.as_deref(),
+                &self.readers.live(),
+            ) else {
+                self.notice = Some("Review unsaved work before opening this computer.".into());
+                cx.notify();
+                return false;
+            };
+            self.mount_reader(key, peer, label, work, w, cx, |view| {
+                view.resume(destination)
+            });
+        }
+        true
+    }
+
+    pub(super) fn focus_reader(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        let mut next = self.layout.clone();
+        if next.select(key).is_none() || !self.dismiss(cx) || !self.prepare_readers(&next, w, cx) {
+            return;
+        }
+        self.layout = next;
+        self.reader_focused(key, w, cx);
+    }
+
+    pub(super) fn reader_focused(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        self.navigation.revision += 1;
+        self.supersede_traversal();
+        self.branches.navigated();
+        self.settings = false;
+        self.library = false;
+        self.search = None;
+        self.pages.collapse();
+        self.escape = None;
+        self.readers.focused = Some(key);
+        self.sidebar_state.visiting_archive = self
+            .reader_for(key)
+            .is_some_and(|v| v.read(cx).destination().archived);
+        self.focus.focus(w, cx);
+        self.sync_surface(w, cx);
+    }
+
+    pub(super) fn leave_peer(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
+        if self.closing() || self.switching_peer {
+            return false;
+        }
+        if self.readers.focused.is_some() {
+            if self.layout.pane(self.active).is_some() {
+                self.activate(self.active, window, cx);
+            } else {
+                self.open(None, true, window, cx);
+            }
+        }
+        self.readers.focused.is_none()
+    }
+}

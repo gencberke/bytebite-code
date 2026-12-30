@@ -283,7 +283,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.peer.is_some() || !self.online || self.closing() {
+        if self.focused_peer().is_some() || !self.online || self.closing() {
             return;
         }
         let valid = self.visible_tabs().any(|key| {

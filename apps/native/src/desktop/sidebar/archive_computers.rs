@@ -369,7 +369,7 @@ impl Desktop {
     pub(in crate::desktop) fn listed_archive(&self, row: &Archived, cx: &Cx) -> bool {
         !self.closing()
             && (self.sidebar || self.sidebar_peeking())
-            && self.peer.is_none()
+            && self.focused_peer().is_none()
             && self.preferences.read(cx).tray().is_some()
             && self.remote.readable(&row.peer)
             && self

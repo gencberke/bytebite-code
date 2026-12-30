@@ -76,7 +76,7 @@ impl Layout {
             .filter(|p| p.slot == slot && p.current == current)
     }
 
-    pub(super) fn select(&mut self, key: TabId) -> Option<usize> {
+    pub(in crate::desktop) fn select(&mut self, key: TabId) -> Option<usize> {
         let pane = self.panes.iter_mut().find(|p| p.tabs.contains(&key))?;
         if pane.current != key {
             self.preview = None;
@@ -93,7 +93,7 @@ impl Layout {
     /// Only a fresh tab can replace the exact visible anchor. Callers must
     /// keep the old editor until insertion has succeeded.
     #[must_use]
-    pub(super) fn open(&mut self, anchor: TabId, key: TabId, replace: bool) -> bool {
+    pub(in crate::desktop) fn open(&mut self, anchor: TabId, key: TabId, replace: bool) -> bool {
         if key == 0 || self.pane(key).is_some() {
             return false;
         }
@@ -122,7 +122,7 @@ impl Layout {
 
     /// The right neighbor slides into the closed tab's place, falling back to
     /// the one on the left. An empty pane disappears before picking a neighbor.
-    pub(super) fn remove(&mut self, key: TabId) -> Option<TabId> {
+    pub(in crate::desktop) fn remove(&mut self, key: TabId) -> Option<TabId> {
         let pane = self.panes.iter_mut().find(|p| p.tabs.contains(&key))?;
         let index = pane.tabs.iter().position(|id| *id == key)?;
         self.preview = None;

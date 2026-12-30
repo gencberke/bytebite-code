@@ -8,29 +8,12 @@ pub(super) use computers::Listed;
 pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsaved draft text and queue edits kept only in this window will be lost.";
 
 impl Desktop {
-    pub(super) fn leave_peer(&mut self, cx: &mut Cx) -> bool {
-        if self.closing() || self.switching_peer {
-            return false;
-        }
-        if let Some(peer) = &self.peer {
-            if !peer.read(cx).can_close(cx) {
-                return false;
-            }
-            let (drafts, reads) = peer.update(cx, |view, cx| (view.leave(cx), view.take_reads()));
-            self.remote_drafts.put(drafts);
-            self.sidebar_state.return_reads(reads);
-            self.peer = None;
-            self.sidebar_state.visiting_archive = false;
-        }
-        true
-    }
-
     fn conversation_replaced(&self) -> bool {
         self.external.is_some()
             || self.settings
             || self.onboarding()
             || self.library
-            || self.peer.is_some()
+            || self.focused_peer().is_some()
     }
 
     pub(super) fn visible_find(&self, cx: &App) -> bool {
@@ -153,7 +136,7 @@ impl Desktop {
         if !self.dismiss(cx)
             || self.onboarding()
             || self.settings && !self.preferences.read(cx).can_close()
-            || !self.leave_peer(cx)
+            || !self.leave_peer(window, cx)
         {
             return;
         }
@@ -374,7 +357,7 @@ impl Desktop {
                         }
                         if prepared.is_some_and(|(id, draft, revision)| {
                             id == key
-                                && this.active == key
+                                && this.focused_tab() == key
                                 && this
                                     .tabs
                                     .get(&key)

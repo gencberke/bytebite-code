@@ -9,6 +9,8 @@ pub use activity::{
 mod attachments;
 pub use attachments::WindowBudget;
 mod delivery;
+mod destination;
+pub use destination::Destination;
 mod files;
 mod forks;
 mod history;

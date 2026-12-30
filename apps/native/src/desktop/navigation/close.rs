@@ -36,6 +36,7 @@ impl Desktop {
             next = remaining.remove(key);
         }
         let session = match next {
+            Some(key) if self.readers.contains(key) => None,
             Some(key) => self.tabs.get(&key)?.ordinary_session().map(str::to_owned),
             None => None,
         };
@@ -102,6 +103,13 @@ impl Desktop {
                 key
             }
         };
+        let mut next_layout = self.layout.clone();
+        for &key in &close.keys {
+            next_layout.remove(key);
+        }
+        if !self.prepare_readers(&next_layout, w, cx) {
+            return false;
+        }
         self.remove_tabs(&close.keys);
         self.activate_place(next, Activation::Accepted, w, cx);
         self.focus_editor(w, cx);
@@ -111,12 +119,29 @@ impl Desktop {
     fn remove_tabs(&mut self, keys: &[TabId]) {
         for &id in keys {
             self.layout.remove(id);
+            self.readers.remove(id);
             self.tabs.remove(&id);
+            if id == self.active {
+                self.active = 0;
+            }
             self.pages.remove_tab(id);
         }
     }
 
     pub(in crate::desktop) fn close_tab(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        if self.readers.contains(key) {
+            if !self.can_select_tab(cx) || !self.dismiss(cx) {
+                return;
+            }
+            if self.layout.keys().len() == 1 {
+                self.open(None, true, w, cx);
+                if self.focused_tab() == key {
+                    return;
+                }
+            }
+            self.close_reader_tabs(&[key], w, cx);
+            return;
+        }
         if self.layout.keys().len() == 1 && self.tabs.get(&key).is_some_and(|t| t.session.is_none())
         {
             return;
@@ -128,13 +153,47 @@ impl Desktop {
         }
     }
 
+    fn close_reader_tabs(&mut self, keys: &[TabId], w: &mut Window, cx: &mut Cx) {
+        if !keys
+            .iter()
+            .all(|&key| self.readers.contains(key) || self.can_remove_tab(key, cx))
+        {
+            return;
+        }
+        let mut layout = self.layout.clone();
+        let mut focus = Some(self.focused_tab());
+        for &key in keys {
+            let next = layout.remove(key);
+            if focus == Some(key) {
+                focus = next;
+            }
+        }
+        let Some(focus) = focus else {
+            return;
+        };
+        if !self.prepare_readers(&layout, w, cx) {
+            return;
+        }
+        let changed = self.focused_tab() != focus;
+        self.remove_tabs(keys);
+        if changed {
+            self.activate(focus, w, cx);
+            self.focus_editor(w, cx);
+        } else {
+            self.sync_surface(w, cx);
+        }
+    }
+
     pub(in crate::desktop) fn close_pane(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if !self.layout.split() || self.covered() || !self.dismiss(cx) {
+        if !self.layout.split() || !self.can_select_tab(cx) || !self.dismiss(cx) {
             return;
         }
         let Some(pane) = self.layout.pane(key) else {
             return;
         };
+        if self.focused_peer().is_some() || self.readers.contains(key) {
+            return self.close_reader_tabs(&pane.tabs.clone(), w, cx);
+        }
         if pane.tabs.contains(&self.active) {
             self.request_close_selection(true, cx);
             return;

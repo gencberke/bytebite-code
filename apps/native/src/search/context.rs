@@ -136,6 +136,9 @@ impl SearchContext {
             picks,
         }
     }
+    pub fn restrict_to_window(&mut self) {
+        self.actions.retain(|spec| spec.action.window_command());
+    }
     pub(super) fn retain_listed(&self, rows: &mut SessionSearchResults) {
         rows.sessions
             .retain(|s| self.rows.contains_key(&s.session_id));

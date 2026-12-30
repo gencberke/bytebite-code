@@ -117,12 +117,22 @@ impl Desktop {
     }
 
     fn drop_destination(&self, w: &mut Window, cx: &mut Cx) -> Option<Destination> {
-        if let Some(peer) = &self.peer {
+        if let Some(peer) = self.focused_peer() {
             if self.closing() || self.switching_peer || self.modal_blocks_input(w, cx) {
                 return None;
             }
             let (editor, revision) = peer.read(cx).file_destination()?;
             return Some(Destination::Peer { editor, revision });
+        }
+        if self.layout.split()
+            && !self
+                .layout
+                .pane(self.active)?
+                .body
+                .bounds()
+                .contains(&w.mouse_position())
+        {
+            return None;
         }
         self.intake_target(self.active, w, cx)
             .map(Destination::Local)
@@ -215,7 +225,7 @@ impl Desktop {
                                     cx,
                                 ),
                                 Destination::Peer { .. } => {
-                                    if let Some(view) = &s.peer {
+                                    if let Some(view) = s.focused_peer() {
                                         view.update(cx, |v, cx| {
                                             v.drop_files(e.position, drag.paths, cx)
                                         });

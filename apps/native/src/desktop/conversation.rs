@@ -569,7 +569,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, w, cx| {
-                        if this.peer.is_some()
+                        if this.focused_peer().is_some()
                             || this.tabs.get(&key).and_then(|t| t.session.as_ref())
                                 != Some(&session_id)
                         {

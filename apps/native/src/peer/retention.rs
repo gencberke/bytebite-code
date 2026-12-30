@@ -18,8 +18,8 @@ pub struct Retained {
     pub(super) questions: requests::Drafts,
 }
 
-/// Only data is parked. Each visit borrows one owner's entire working set.
-/// Admission reserves space for the visit before new edits become possible.
+/// One record per fully parked owner. Desktop supplies all live reservations
+/// (even empty readers) at admission and again after every prompt.
 #[derive(Default)]
 pub struct Parked(Vec<Visit>);
 
@@ -38,25 +38,28 @@ pub struct Review {
 impl Review {
     // The prompt names a computer. A unique visit ID alone cannot tell
     // the user which of two similarly named computers would lose work.
+    fn name(label: &str) -> String {
+        label
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    }
+
     pub fn identifiable(&self, visits: &[Self]) -> bool {
-        let key = |label: &str| {
-            label
-                .split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .to_lowercase()
-        };
-        let name = key(&self.label);
+        let name = Self::name(&self.label);
         !name.is_empty()
             && !self.label.chars().any(char::is_control)
             && visits
                 .iter()
-                .all(|other| other.id == self.id || key(&other.label) != name)
+                .all(|other| other.id == self.id || Self::name(&other.label) != name)
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Switch {
+    // Transfer through the live reader, never offer its data for discard.
+    Mounted,
     Conflict(Review),
     Full(Vec<Review>),
 }
@@ -68,17 +71,31 @@ impl Parked {
         self.0.is_empty()
     }
 
-    pub fn put(&mut self, (label, work): (String, Retained)) {
-        if !work.is_empty() {
-            debug_assert!(self.0.len() < Self::LIMIT);
-            self.0.push(Visit {
-                review: Review {
-                    id: Uuid::new_v4(),
-                    label,
-                },
-                work,
-            });
+    /// Only the last reader parks. If the outgoing work conflicts, keep
+    /// it with the caller until the owner can be reconciled.
+    #[must_use]
+    pub fn put(&mut self, label: String, work: &mut Retained) -> bool {
+        let Some(key) = work.key() else {
+            return true;
+        };
+        if self.0.len() >= Self::LIMIT
+            || self.0.iter().any(|visit| {
+                visit
+                    .work
+                    .key()
+                    .is_some_and(|k| k.peer.same_draft_owner(&key.peer))
+            })
+        {
+            return false;
         }
+        self.0.push(Visit {
+            review: Review {
+                id: Uuid::new_v4(),
+                label,
+            },
+            work: std::mem::take(work),
+        });
+        true
     }
 
     pub fn reconcile(&mut self, directory: &crate::remote::Directory) {
@@ -90,7 +107,15 @@ impl Parked {
         });
     }
 
-    fn plan(&self, peer: &Peer, epoch: Option<&str>) -> Result<Option<usize>, Switch> {
+    fn plan(
+        &self,
+        peer: &Peer,
+        epoch: Option<&str>,
+        live: &[(Peer, String)],
+    ) -> Result<Option<usize>, Switch> {
+        if live.iter().any(|(p, _)| p.same_draft_owner(peer)) {
+            return Err(Switch::Mounted);
+        }
         for (index, visit) in self.0.iter().enumerate() {
             let Some(key) = visit.work.key() else {
                 continue;
@@ -102,25 +127,51 @@ impl Parked {
                 return Err(Switch::Conflict(visit.review.clone()));
             }
         }
-        if self.0.len() >= Self::LIMIT {
-            return Err(Switch::Full(
-                self.0.iter().map(|v| v.review.clone()).collect(),
-            ));
+        let mut owners: Vec<&Peer> = self
+            .0
+            .iter()
+            .filter_map(|v| v.work.key().map(|key| &key.peer))
+            .collect();
+        for (reader, _) in live {
+            if !owners.iter().any(|p| p.same_draft_owner(reader)) {
+                owners.push(reader);
+            }
+        }
+        if owners.len() >= Self::LIMIT {
+            let choices = self
+                .0
+                .iter()
+                .filter(|v| {
+                    v.work.key().is_some_and(|key| {
+                        live.iter().all(|(p, name)| {
+                            !p.same_draft_owner(&key.peer)
+                                && Review::name(name) != Review::name(&v.review.label)
+                        })
+                    })
+                })
+                .map(|v| v.review.clone())
+                .collect();
+            return Err(Switch::Full(choices));
         }
         Ok(None)
     }
 
-    pub fn pending(&self, peer: &Peer) -> Option<Switch> {
-        self.plan(peer, None).err()
+    pub fn pending(&self, peer: &Peer, live: &[(Peer, String)]) -> Option<Switch> {
+        self.plan(peer, None, live).err()
     }
 
-    pub fn review(&self, peer: &Peer, epoch: &str) -> Option<Switch> {
-        self.plan(peer, Some(epoch)).err()
+    pub fn review(&self, peer: &Peer, epoch: &str, live: &[(Peer, String)]) -> Option<Switch> {
+        self.plan(peer, Some(epoch), live).err()
     }
 
-    pub fn take_for_epoch(&mut self, peer: &Peer, epoch: Option<&str>) -> Result<Retained, Switch> {
+    pub fn take_for_epoch(
+        &mut self,
+        peer: &Peer,
+        epoch: Option<&str>,
+        live: &[(Peer, String)],
+    ) -> Result<Retained, Switch> {
         Ok(self
-            .plan(peer, epoch)?
+            .plan(peer, epoch, live)?
             .map(|i| self.0.swap_remove(i).work)
             .unwrap_or_default())
     }
@@ -133,22 +184,30 @@ impl Parked {
         epoch: &str,
         original: &Switch,
         choice: Option<&Review>,
+        live: &[(Peer, String)],
     ) -> Option<Retained> {
-        if self.pending(peer).as_ref() != Some(original) {
+        if self.pending(peer, live).as_ref() != Some(original) {
             return None;
         }
         match choice {
-            None => self.take_for_epoch(peer, Some(epoch)).ok(),
-            Some(visit) if self.discard(peer, epoch, visit) => Some(Retained::default()),
+            None => self.take_for_epoch(peer, Some(epoch), live).ok(),
+            Some(visit) if self.discard(peer, epoch, visit, live) => Some(Retained::default()),
             _ => None,
         }
     }
 
-    fn discard(&mut self, peer: &Peer, epoch: &str, chosen: &Review) -> bool {
-        let Some(reason) = self.review(peer, epoch) else {
+    fn discard(
+        &mut self,
+        peer: &Peer,
+        epoch: &str,
+        chosen: &Review,
+        live: &[(Peer, String)],
+    ) -> bool {
+        let Some(reason) = self.review(peer, epoch, live) else {
             return false;
         };
         let allowed = match reason {
+            Switch::Mounted => false,
             Switch::Conflict(old) => &old == chosen,
             Switch::Full(visits) => visits.contains(chosen) && chosen.identifiable(&visits),
         };
@@ -242,6 +301,55 @@ impl Retained {
             .or_else(|| self.questions.key())
     }
 
+    fn keys(&self) -> impl Iterator<Item = &DraftKey> {
+        self.questions
+            .keys()
+            .chain(self.edits.iter().map(|(key, _)| key))
+            .chain(self.drafts.iter().map(|saved| &saved.key))
+    }
+
+    // Session ownership includes the project-start draft and every held
+    // intent. Never split by draft kind or move just the visible editor.
+    pub(super) fn take_session(&mut self, peer: &Peer, epoch: &str, session: &str) -> Option<Self> {
+        if session.is_empty()
+            || epoch.is_empty()
+            || self
+                .keys()
+                .any(|key| &key.peer != peer || key.epoch != epoch)
+        {
+            return None;
+        }
+        Some(Self {
+            drafts: self
+                .drafts
+                .extract_if(.., |d| d.key.session == session)
+                .collect(),
+            edits: self
+                .edits
+                .extract_if(.., |(key, _)| key.session == session)
+                .collect(),
+            questions: self.questions.take_session(session),
+        })
+    }
+
+    pub(super) fn merge(&mut self, peer: &Peer, epoch: &str, incoming: &mut Self) -> bool {
+        if epoch.is_empty()
+            || incoming
+                .keys()
+                .chain(self.keys())
+                .any(|key| &key.peer != peer || key.epoch != epoch)
+            || incoming
+                .keys()
+                .any(|key| self.keys().any(|k| k.session == key.session))
+        {
+            return false;
+        }
+        self.drafts.append(&mut incoming.drafts);
+        self.edits.append(&mut incoming.edits);
+        self.questions.append(&mut incoming.questions);
+        true
+    }
+
     pub(super) fn protected_sessions(
         &self,
         peer: &Peer,
@@ -251,10 +359,7 @@ impl Retained {
         selected
             .into_iter()
             .chain(
-                self.questions
-                    .keys()
-                    .chain(self.edits.iter().map(|(key, _)| key))
-                    .chain(self.drafts.iter().map(|saved| &saved.key))
+                self.keys()
                     .filter(|key| &key.peer == peer && key.epoch == epoch)
                     .map(|key| key.session.as_str()),
             )
@@ -344,6 +449,87 @@ impl Retained {
 }
 
 impl PeerView {
+    pub fn reservation(&self) -> (Peer, String) {
+        (self.peer.clone(), self.label.clone())
+    }
+
+    fn owns_editor(&self, session: &str) -> bool {
+        self.selected.as_deref() == Some(session)
+            || self
+                .session
+                .as_ref()
+                .is_some_and(|s| s.control.session_id == session)
+            || self
+                .composer
+                .as_ref()
+                .is_some_and(|c| c.key.session == session)
+    }
+
+    // Desktop checks all mounted siblings before this synchronous handoff.
+    pub fn take_session_work(
+        &mut self,
+        peer: &Peer,
+        epoch: &str,
+        session: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<Retained> {
+        if &self.peer != peer
+            || self.disconnected
+            || !self.remote.readable(peer)
+            || self.snapshot.as_ref().is_none_or(|s| s.epoch != epoch)
+            || self.owns_editor(session)
+            || self.sending
+            || self.local_work.checking()
+        {
+            return None;
+        }
+        let work = self.retained.take_session(peer, epoch, session)?;
+        if !work.is_empty() {
+            self.changed_work(cx);
+        }
+        Some(work)
+    }
+
+    fn work_epoch(&self) -> Option<&str> {
+        self.snapshot
+            .as_ref()
+            .map(|s| s.epoch.as_str())
+            .or(self.reconnect_epoch.as_deref())
+    }
+
+    /// Does not expose an editor or authorize a host action. Offline return
+    /// is safe only to a sibling still bound to the original store.
+    #[must_use]
+    pub fn accept_work(&mut self, work: &mut Retained, cx: &mut Context<Self>) -> bool {
+        if work.is_empty() {
+            return true;
+        }
+        let Some(epoch) = self
+            .snapshot
+            .as_ref()
+            .map(|s| s.epoch.as_str())
+            .or(self.reconnect_epoch.as_deref())
+        else {
+            return false;
+        };
+        if self.sending
+            || self.local_work.checking()
+            || work.keys().any(|key| self.owns_editor(&key.session))
+            || !self.retained.merge(&self.peer, epoch, work)
+        {
+            return false;
+        }
+        self.changed_work(cx);
+        true
+    }
+
+    fn changed_work(&mut self, cx: &mut Context<Self>) {
+        self.local_work.close();
+        self.deliveries = None;
+        self.refresh_local_work();
+        cx.notify();
+    }
+
     pub fn has_volatile_work(&self, cx: &App) -> bool {
         !self.retained.is_empty()
             || self.edit.is_some()
@@ -354,7 +540,51 @@ impl PeerView {
                 .is_some_and(|c| !c.attachments.is_empty() || c.unsaved.is_some())
     }
 
-    pub fn leave(&mut self, cx: &mut Context<Self>) -> (String, Retained) {
+    /// The caller must keep this reader mounted on failure. Preserve its
+    /// detached work even if the destination changed during tab reordering.
+    #[must_use]
+    pub fn park_into(
+        &mut self,
+        parked: &mut Parked,
+        sibling: Option<&Entity<Self>>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.can_close(cx)
+            || self.local_work.checking()
+            || sibling.is_some_and(|other| other.entity_id() == cx.entity_id())
+        {
+            return false;
+        }
+        if let Some(other) = sibling
+            && self.has_volatile_work(cx)
+        {
+            let reader = other.read(cx);
+            if reader.peer != self.peer
+                || reader.sending
+                || reader.local_work.checking()
+                || self.work_epoch() != reader.work_epoch()
+                || self
+                    .selected
+                    .as_deref()
+                    .is_some_and(|id| reader.owns_editor(id))
+            {
+                return false;
+            }
+        }
+        let (label, mut work) = self.leave(cx);
+        let moved = match sibling {
+            Some(other) => other.update(cx, |reader, cx| reader.accept_work(&mut work, cx)),
+            None => parked.put(label, &mut work),
+        };
+        if !moved {
+            self.retained = work;
+            self.changed_work(cx);
+            self.reload(None, cx);
+        }
+        moved
+    }
+
+    fn leave(&mut self, cx: &mut Context<Self>) -> (String, Retained) {
         self.clear_reader(cx);
         // The notification may have arrived while this reader was active.
         if let Some(directory) = self.remote.grant_changes().borrow().as_ref() {
@@ -511,15 +741,15 @@ pub(in crate::peer) mod tests {
             owner.client.origin = Some("server".into());
             let mut visit = saved_visit(host);
             visit.drafts[0].key.peer = owner.devices().pop().unwrap().peer.unwrap();
-            window.put((host.into(), visit));
+            assert!(window.put(host.into(), &mut visit));
         }
         let peer = current.devices().pop().unwrap().peer.unwrap();
         current.client.snapshot.as_mut().unwrap().bindings[0].active = false;
         window.reconcile(&Directory::read(&current.client, None).unwrap());
         assert_eq!(window.usage(), (1, 3));
-        let visit = window.take_for_epoch(&peer, Some("old")).unwrap();
+        let mut visit = window.take_for_epoch(&peer, Some("old"), &[]).unwrap();
         assert_eq!(visit.drafts[0].draft.text, "B");
-        window.put(("B".into(), visit));
+        assert!(window.put("B".into(), &mut visit));
         current.client.snapshot.as_mut().unwrap().account_id = "other".into();
         window.reconcile(&Directory::read(&current.client, None).unwrap());
         assert!(window.is_empty());
@@ -539,16 +769,23 @@ pub(in crate::peer) mod tests {
         let mut window = Parked::default();
         let peer = |id: &str| connected_peer("account", id, id, &["read", "operate"]);
         for host in ["A", "B", "C", "D"] {
-            assert!(window.take_for_epoch(&peer(host), None).unwrap().is_empty());
-            window.put((host.into(), saved_visit(host)));
+            assert!(
+                window
+                    .take_for_epoch(&peer(host), None, &[])
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(window.put(host.into(), &mut saved_visit(host)));
         }
         assert!(matches!(
-            window.take_for_epoch(&peer("E"), None),
+            window.take_for_epoch(&peer("E"), None, &[]),
             Err(Switch::Full(_))
         ));
         assert_eq!(window.usage(), (4, 12));
         for host in ["D", "A", "C", "B"] {
-            let mut visit = window.take_for_epoch(&peer(host), Some("old")).unwrap();
+            let mut visit = window
+                .take_for_epoch(&peer(host), Some("old"), &[])
+                .unwrap();
             let key = DraftKey {
                 peer: peer(host),
                 ..DraftKey::test_key()
@@ -557,32 +794,119 @@ pub(in crate::peer) mod tests {
             assert_eq!(draft.text, host);
             assert_eq!(files.unwrap()[0].bytes.as_slice(), &[1, 2, 3]);
             assert_eq!(error, Some("disk full"));
-            window.put((host.into(), visit));
+            assert!(window.put(host.into(), &mut visit));
         }
         assert!(window.is_empty());
     }
 
     #[test]
+    fn live_reservations_count_distinct_owners_and_never_become_discard_choices() {
+        let peer = |id: &str| connected_peer("account", id, id, &["read", "operate"]);
+        let mut window = Parked::default();
+        assert!(window.put("C".into(), &mut saved_visit("C")));
+        let mut live = vec![
+            (peer("A"), "A".into()),
+            (peer("A"), "A".into()),
+            (peer("B"), "B".into()),
+        ];
+        assert!(
+            window
+                .take_for_epoch(&peer("D"), Some("old"), &live)
+                .is_ok()
+        );
+        live.push((peer("D"), "D".into()));
+        let initial = window.pending(&peer("E"), &live).unwrap();
+        let Switch::Full(choices) = &initial else {
+            panic!()
+        };
+        assert_eq!(choices.len(), 1);
+        assert_eq!(choices[0].label, "C");
+        assert_eq!(
+            window.review(&peer("A"), "replacement", &live),
+            Some(Switch::Mounted)
+        );
+        live.pop();
+        assert!(
+            window
+                .resolve(&peer("E"), "old", &initial, choices.first(), &live)
+                .is_none()
+        );
+        assert_eq!(window.usage(), (1, 3));
+        let active_only = ["A", "B", "C", "D"].map(|id| (peer(id), id.to_owned()));
+        assert_eq!(
+            Parked::default().pending(&peer("E"), &active_only),
+            Some(Switch::Full(vec![]))
+        );
+    }
+
+    #[test]
+    fn sibling_transfer_is_whole_session_and_rejects_overlap_or_store_change() {
+        let mut home = saved_visit("A");
+        let original = home.key().unwrap().clone();
+        let mut other = saved_visit("A");
+        other.drafts[0].key.session = "other".into();
+        let key = other.key().unwrap().clone();
+        let mut start = parked(None);
+        start.key = DraftKey {
+            starting: true,
+            ..key.clone()
+        };
+        start.draft.pending = Some("held".into());
+        other.drafts.push(start);
+        other.edits.push((
+            key.clone(),
+            SavedEdit::new("entry".into(), "old".into(), "private edit".into()),
+        ));
+        assert!(home.merge(&key.peer, "old", &mut other));
+        assert!(other.is_empty());
+        assert!(
+            home.take_session(&key.peer, "replacement", "other")
+                .is_none()
+        );
+        let mut borrowed = home.take_session(&key.peer, "old", "other").unwrap();
+        assert_eq!(home.usage(), (1, 3));
+        assert_eq!(borrowed.usage(), (2, 6));
+        assert!(borrowed.has_start(&key));
+        assert_eq!(&*borrowed.edits[0].1.text, "private edit");
+        assert!(
+            home.take_session(&key.peer, "old", "other")
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!home.merge(&key.peer, "replacement", &mut borrowed));
+        let stranger = connected_peer("other", "A", "A", &["read", "operate"]);
+        assert!(!home.merge(&stranger, "old", &mut borrowed));
+        let mut collision = saved_visit("A");
+        collision.drafts[0].key = key.clone();
+        assert!(!collision.merge(&key.peer, "old", &mut borrowed));
+        assert_eq!(borrowed.usage(), (2, 6));
+        assert!(home.merge(&key.peer, "old", &mut borrowed));
+        assert!(borrowed.is_empty());
+        assert_eq!(home.usage(), (3, 9));
+        assert!(home.has_unsaved(&original));
+    }
+
+    #[test]
     fn changed_capabilities_or_store_need_consent_for_the_same_parked_work() {
         let mut window = Parked::default();
-        window.put(("A".into(), saved_visit("A")));
+        assert!(window.put("A".into(), &mut saved_visit("A")));
         let mut route = status("account", "A", "A", &["read", "operate"]);
         let original = route.devices().pop().unwrap().peer.unwrap();
         route.client.connections[0].features = Some(vec!["catalog".into()]);
         let changed = route.devices().pop().unwrap().peer.unwrap();
-        let Some(Switch::Conflict(choice)) = window.review(&changed, "old") else {
+        let Some(Switch::Conflict(choice)) = window.review(&changed, "old", &[]) else {
             panic!()
         };
-        assert!(window.take_for_epoch(&original, None).is_err());
-        assert!(!window.discard(&original, "old", &choice));
-        let visit = window.take_for_epoch(&original, Some("old")).unwrap();
+        assert!(window.take_for_epoch(&original, None, &[]).is_err());
+        assert!(!window.discard(&original, "old", &choice, &[]));
+        let mut visit = window.take_for_epoch(&original, Some("old"), &[]).unwrap();
         assert_eq!(visit.usage(), (1, 3));
-        window.put(("A".into(), visit));
-        assert!(!window.discard(&changed, "old", &choice));
-        let Some(Switch::Conflict(new)) = window.review(&original, "replacement") else {
+        assert!(window.put("A".into(), &mut visit));
+        assert!(!window.discard(&changed, "old", &choice, &[]));
+        let Some(Switch::Conflict(new)) = window.review(&original, "replacement", &[]) else {
             panic!()
         };
-        assert!(window.discard(&original, "replacement", &new));
+        assert!(window.discard(&original, "replacement", &new, &[]));
         assert!(window.is_empty());
     }
 
@@ -590,23 +914,23 @@ pub(in crate::peer) mod tests {
     fn only_the_confirmed_visit_frees_a_slot_and_only_while_full() {
         let mut window = Parked::default();
         for host in ["A", "B", "C", "D"] {
-            window.put((host.into(), saved_visit(host)));
+            assert!(window.put(host.into(), &mut saved_visit(host)));
         }
         // Two different machines can have the same name in a dialog.
         window.0[2].review.label = " a ".into();
         let next = connected_peer("account", "E", "E", &["read", "operate"]);
-        let Some(Switch::Full(choices)) = window.review(&next, "new") else {
+        let Some(Switch::Full(choices)) = window.review(&next, "new", &[]) else {
             panic!()
         };
-        assert!(!window.discard(&next, "new", &choices[0]));
+        assert!(!window.discard(&next, "new", &choices[0], &[]));
         let b = choices.iter().find(|v| v.label == "B").unwrap();
-        assert!(window.discard(&next, "new", b));
-        assert!(!window.discard(&next, "new", &choices[0]));
+        assert!(window.discard(&next, "new", b, &[]));
+        assert!(!window.discard(&next, "new", &choices[0], &[]));
         assert_eq!(window.usage(), (3, 9));
         let removed = connected_peer("account", "B", "B", &["read", "operate"]);
         assert!(
             window
-                .take_for_epoch(&removed, Some("old"))
+                .take_for_epoch(&removed, Some("old"), &[])
                 .unwrap()
                 .is_empty()
         );
@@ -742,17 +1066,17 @@ pub(in crate::peer) mod tests {
             if host == "A" {
                 saved.draft.pending = Some("one".into());
             }
-            window.put((host.into(), visit));
+            assert!(window.put(host.into(), &mut visit));
         }
         let mut other = budget.empty();
         let peer = |host| connected_peer("account", host, host, &["read", "operate"]);
-        let mut a = window.take_for_epoch(&peer("A"), Some("old")).unwrap();
+        let mut a = window.take_for_epoch(&peer("A"), Some("old"), &[]).unwrap();
         let key = a.key().unwrap().clone();
         a.accepted(&key, "wrong");
         assert!(other.adopt(vec![file.clone()]).is_err());
         a.accepted(&key, "one");
         other.adopt(vec![file.clone(); 100]).unwrap();
-        let mut b = window.take_for_epoch(&peer("B"), Some("old")).unwrap();
+        let mut b = window.take_for_epoch(&peer("B"), Some("old"), &[]).unwrap();
         let key = b.key().unwrap().clone();
         let (_, mounted, _) = b.recover(&key, Ok(parked(None).draft)).unwrap();
         let mut third = budget.empty();

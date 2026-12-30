@@ -174,7 +174,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn suspend_activity_for_sign_out(&mut self, cx: &mut Cx) {
-        if let Some(view) = &self.peer {
+        for view in self.mounted_readers() {
             view.update(cx, |v, _| v.clear_read_marks(None));
         }
         let computers = &mut self.sidebar_state.computers;
@@ -330,7 +330,7 @@ impl Desktop {
         directory: &crate::remote::Directory,
         cx: &mut Cx,
     ) {
-        if let Some(view) = &self.peer {
+        for view in self.mounted_readers() {
             view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
         }
         self.sidebar_state.project_starts.reconcile(directory);
@@ -367,7 +367,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn listed_peer(&self, peer: &Peer, epoch: &str, session: &str) -> bool {
         let computers = &self.sidebar_state.computers;
-        if !computers.active || self.peer.is_some() {
+        if !computers.active || self.focused_peer().is_some() {
             return false;
         }
         let Some((i, item)) = computers
@@ -396,7 +396,7 @@ impl Desktop {
         let computers = &self.sidebar_state.computers;
         if self.activity
             || !computers.active
-            || self.peer.is_some()
+            || self.focused_peer().is_some()
             || !peer.permits(bytebite_code_contracts::RemoteScope::Operate)
         {
             return None;

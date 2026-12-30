@@ -12,6 +12,25 @@ pub(in crate::desktop) enum Listed {
 }
 
 impl Listed {
+    fn destination(&self) -> crate::peer::Destination {
+        let session = match self {
+            Self::Active { session, .. } => session,
+            Self::Project(start) => &start.session,
+            Self::Archived(row) => &row.session,
+            Self::Search(hit) => &hit.session,
+        };
+        crate::peer::Destination {
+            epoch: Some(self.epoch().to_owned()),
+            session: Some(session.clone()),
+            archived: matches!(self, Self::Archived(_)),
+            starting: matches!(self, Self::Project(_)),
+            project: match self {
+                Self::Project(start) => Some(start.clone()),
+                _ => None,
+            },
+        }
+    }
+
     fn epoch(&self) -> &str {
         match self {
             Self::Active { epoch, .. } => epoch,
@@ -104,7 +123,7 @@ impl Desktop {
     ) {
         if self.closing()
             || self.switching_peer
-            || self.peer.is_some()
+            || self.focused_peer().is_some()
             || !self.dismiss(cx)
             || !self.preferences.read(cx).can_close()
         {
@@ -117,6 +136,22 @@ impl Desktop {
             return;
         }
         use crate::peer::Switch;
+        let destination = target.as_ref().map(Listed::destination).unwrap_or_default();
+        if !matches!(target, Some(Listed::Search(_)))
+            && let Some(key) = self.readers.existing(&peer, &destination, cx)
+            && self.remote.readable(&peer)
+            && self
+                .remote_drafts
+                .review(
+                    &peer,
+                    destination.epoch.as_deref().unwrap_or_default(),
+                    &self.readers.live(),
+                )
+                .is_none()
+        {
+            self.focus_reader(key, window, cx);
+            return;
+        }
         if !self.remote_drafts.is_empty() {
             // A directory change can be pending on the observer.
             let grants = self.remote.grant_changes();
@@ -131,7 +166,10 @@ impl Desktop {
             }
         }
         let epoch = target.as_ref().map(Listed::epoch);
-        let initial = match self.remote_drafts.take_for_epoch(&peer, epoch) {
+        let initial = match self
+            .remote_drafts
+            .take_for_epoch(&peer, epoch, &self.readers.live())
+        {
             Ok(retained) => return self.enter_peer(peer, label, target, retained, window, cx),
             Err(reason) => reason,
         };
@@ -151,7 +189,7 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             let valid = |desktop: &Desktop, cx: &Cx| {
                 !desktop.closing()
-                    && desktop.peer.is_none()
+                    && desktop.focused_peer().is_none()
                     && desktop.preferences.read(cx).can_close()
                     && origin(desktop, cx) == start
                     && remote.readable(&peer)
@@ -166,17 +204,18 @@ impl Desktop {
                     .update_in(cx, |desktop, window, cx| {
                         if !valid(desktop, cx)
                             || desktop.modal_blocks_input(window, cx)
-                            || desktop.remote_drafts.pending(&peer).as_ref() != Some(&initial)
+                            || desktop.remote_drafts.pending(&peer, &desktop.readers.live()).as_ref() != Some(&initial)
                         {
                             return Err(());
                         }
-                        Ok(desktop.remote_drafts.review(&peer, &epoch))
+                        Ok(desktop.remote_drafts.review(&peer, &epoch, &desktop.readers.live()))
                     })
                     .map_err(|_| ())??;
                 let choice = match review {
                     // No Session was selected and the current store matches.
                     None => return Ok(Some((epoch, None))),
                     Some(Switch::Conflict(visit)) => visit,
+                    Some(Switch::Mounted) => return Err(()),
                     Some(Switch::Full(visits)) => {
                         // A name alone cannot identify one of two identically named visits.
                         let choices = visits
@@ -224,7 +263,7 @@ impl Desktop {
                     .update_in(cx, |desktop, window, cx| {
                         if !valid(desktop, cx)
                             || desktop.modal_blocks_input(window, cx)
-                            || desktop.remote_drafts.review(&peer, &epoch).as_ref() != Some(&initial)
+                            || desktop.remote_drafts.review(&peer, &epoch, &desktop.readers.live()).as_ref() != Some(&initial)
                         {
                             return None;
                         }
@@ -262,7 +301,7 @@ impl Desktop {
                     let directory = grants.borrow();
                     if let Some(d) = directory.as_ref().filter(|d| d.lists(&peer)) {
                         desktop.remote_drafts.reconcile(d);
-                        let retained = desktop.remote_drafts.resolve(&peer, &epoch, &initial, choice.as_ref());
+                        let retained = desktop.remote_drafts.resolve(&peer, &epoch, &initial, choice.as_ref(), &desktop.readers.live());
                         drop(directory);
                         if let Some(retained) = retained {
                             return desktop.enter_peer(
@@ -293,37 +332,67 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        self.settings = false;
-        self.library = false;
-        self.search = None;
-        self.sidebar_state.visiting_archive = matches!(target, Some(Listed::Archived(_)));
+        let destination = target.as_ref().map(Listed::destination).unwrap_or_default();
+        let existing = self.readers.existing(&peer, &destination, cx);
+        let key = existing.unwrap_or(self.next_tab);
+        let mut next = self.layout.clone();
+        let placed = if existing.is_some() {
+            next.select(key).is_some()
+        } else {
+            next.open(self.focused_tab(), key, false)
+        };
+        if !placed || (existing.is_none() && !self.prepare_readers(&next, window, cx)) {
+            let mut retained = retained;
+            let returned = self.remote_drafts.put(label, &mut retained);
+            debug_assert!(returned);
+            return;
+        }
+        self.layout = next;
+        if existing.is_none() {
+            self.next_tab += 1;
+        }
+        if let Some(Listed::Project(start)) = &target {
+            self.sidebar_state
+                .project_starts
+                .remember(&peer, start.clone());
+        }
+        if let Some(Listed::Search(choice)) = &target {
+            self.search_picks
+                .remember_peer(&choice.grant, &choice.query, &choice.session);
+        }
+        self.sidebar_state.visiting_archive = destination.archived;
         self.sync_activity_computers(false, cx);
+        self.mount_reader(key, peer, label, retained, window, cx, |view| {
+            if let Some(Listed::Search(choice)) = target {
+                view.open_search(choice.epoch, choice.session, choice.hit);
+            } else {
+                view.resume(destination);
+            }
+        });
+        self.reader_focused(key, window, cx);
+    }
+
+    pub(in crate::desktop) fn mount_reader(
+        &mut self,
+        key: TabId,
+        peer: crate::remote::Peer,
+        label: String,
+        retained: Retained,
+        window: &mut Window,
+        cx: &mut Cx,
+        seed: impl FnOnce(&mut PeerView),
+    ) {
         let view = cx.new(|cx| {
             let mut view = PeerView::new(
                 self.remote.clone(),
                 peer.clone(),
-                label,
+                label.clone(),
                 self.palette,
                 retained,
                 self.attachment_budget.clone(),
                 cx,
             );
-            match target {
-                Some(Listed::Active { epoch, session }) => view.open_listed(epoch, session, false),
-                Some(Listed::Project(start)) => {
-                    self.sidebar_state
-                        .project_starts
-                        .remember(&peer, start.clone());
-                    view.open_project(start);
-                }
-                Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),
-                Some(Listed::Search(choice)) => {
-                    self.search_picks
-                        .remember_peer(&choice.grant, &choice.query, &choice.session);
-                    view.open_search(choice.epoch, choice.session, choice.hit);
-                }
-                None => {}
-            }
+            seed(&mut view);
             self.sidebar_state.transfer_to_reader(&peer, &mut view);
             view.set_window_visible(self.usage_watch.visible, cx);
             view
@@ -331,8 +400,8 @@ impl Desktop {
         cx.subscribe_in(
             &view,
             window,
-            |this, source, event: &PeerEvent, window, cx| {
-                if this.peer.as_ref() != Some(source) {
+            move |this, source, event: &PeerEvent, window, cx| {
+                if this.reader_for(key) != Some(source) {
                     return;
                 }
                 let archive = this.sidebar_state.visiting_archive
@@ -340,7 +409,8 @@ impl Desktop {
                     && this.preferences.read(cx).tray().is_some();
                 match event {
                     PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
-                    _ if !this.leave_peer(cx) => return,
+                    _ if this.focused_tab() != key => return,
+                    _ if !this.leave_peer(window, cx) => return,
                     PeerEvent::Close => {
                         this.sync_surface(window, cx);
                         if archive {
@@ -354,8 +424,6 @@ impl Desktop {
             },
         )
         .detach();
-        self.peer = Some(view);
-        self.focus.focus(window, cx);
-        self.sync_surface(window, cx);
+        self.readers.register(key, peer, label, view, cx);
     }
 }

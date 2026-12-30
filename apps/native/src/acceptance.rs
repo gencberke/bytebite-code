@@ -860,7 +860,7 @@ impl Plan {
                 }
                 Step::FocusPeerComposer => cx.update(|w, cx| -> Result<()> {
                     let focus = desktop.read_with(cx, |d, cx| {
-                        d.peer.as_ref()?.read(cx).driver_composer(cx).map(|c| c.focus)
+                        d.focused_peer()?.read(cx).driver_composer(cx).map(|c| c.focus)
                     })?.context("remote composer unavailable")?;
                     focus.focus(w, cx);
                     Ok(())
@@ -880,7 +880,7 @@ impl Plan {
                         if matches!(step,Step::CheckNoPeerRestore) {
                             control.action_id(d,cx)
                         } else {
-                            d.peer.as_ref().map(|_| "peer-composer".to_owned())
+                            d.focused_peer().map(|_| "peer-composer".to_owned())
                         }
                     }))??;
                     if matches!(step,Step::CheckNoPeerRestore) {
@@ -904,7 +904,7 @@ impl Plan {
                         for gesture in [enter, files::Gesture::Drop] {
                             cx.update(|w, cx| -> Result<()> {
                                 ensure!(desktop.read_with(cx, |d, cx| {
-                                    d.peer.as_ref().is_some_and(|v| v.read(cx).driver_composer(cx).is_some_and(|c| c.project_template.is_none()))
+                                    d.focused_peer().is_some_and(|v| v.read(cx).driver_composer(cx).is_some_and(|c| c.project_template.is_none()))
                                 })?, "remote composer unavailable");
                                 files.perform_at(&gesture, &self.directory, point, w, cx)
                             })??;
@@ -1387,7 +1387,7 @@ impl Plan {
                     );
                     let peer_focus = if matches!(target, InputTarget::Peer) {
                         desktop.read_with(cx, |d, cx| {
-                            d.peer.as_ref()?.read(cx).driver_composer(cx).map(|c| c.focus)
+                            d.focused_peer()?.read(cx).driver_composer(cx).map(|c| c.focus)
                         })?
                     } else {
                         None
@@ -1396,7 +1396,7 @@ impl Plan {
                         desktop
                             .read_with(cx, |d, cx| match target {
                                 InputTarget::Peer => !*submit
-                                    && d.peer.is_some()
+                                    && d.focused_peer().is_some()
                                     && peer_focus.as_ref().is_some_and(|f| f.is_focused(w)),
                                 InputTarget::Answer => {
                                     d.driver_question(w, cx).is_some_and(|q| q.editing)
@@ -1808,7 +1808,7 @@ impl Plan {
                 let samples = cx.update(|_, cx| {
                     desktop.read_with(cx, |d, cx| {
                         use sha2::{Digest, Sha256};
-                        let c = d.peer.as_ref()?.read(cx).driver_composer(cx)?;
+                        let c = d.focused_peer()?.read(cx).driver_composer(cx)?;
                         Some(
                             c.files
                                 .iter()
@@ -1975,16 +1975,13 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let viewport = w.viewport_size();
     let peer_group = d.driver_archive_group();
     let peer_edit = d
-        .peer
-        .as_ref()
+        .focused_peer()
         .and_then(|peer| peer.read(cx).driver_composer(cx));
     let peer_hit = d
-        .peer
-        .as_ref()
+        .focused_peer()
         .and_then(|peer| peer.read(cx).driver_search_hit());
     let remote_page = d
-        .peer
-        .as_ref()
+        .focused_peer()
         .and_then(|peer| peer.read(cx).driver_archived_page());
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
@@ -2106,7 +2103,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
                 .iter().all(|label| d.driver_activity_archive(Some(label)).is_some()))),
             ("peer_active".into(),json!(active_peer.is_some())),
-            ("peer_view".into(), json!(d.peer.is_some())),
+            ("peer_view".into(), json!(d.focused_peer().is_some())),
             ("selecting".into(), json!(d.navigation.selecting())),
             ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
@@ -2134,7 +2131,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 super::sidebar::ArchiveTarget::Peer(row) => Some(&row.session),
                 _ => None
             }))),
-            ("local_attachment_copies".into(), json!(d.peer.as_ref().and_then(|p| p.read(cx).driver_local_files()))),
+            ("local_attachment_copies".into(), json!(d.focused_peer().and_then(|p| p.read(cx).driver_local_files()))),
             ("peer_archive_turns".into(), json!(remote_page.map(|(_,turns)| turns))),
             ("peer_archive_open_id".into(), json!(remote_page.map(|(id,_)| id))),
             ("only_session".into(),json!(match d.model.snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
@@ -2325,7 +2322,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
         "extension_page":d.library.then(|| d.extensions.read(cx).driver_page()),
         "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
-        "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.visible_tabs().count(),
+        "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.layout.panes.len(),
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
         "draft_skills":tab.map(|t| t.draft.skills.len()),
@@ -2338,6 +2335,28 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
+    }
+    // Local editor bookkeeping omits remote tabs. Read the actual strip and
+    // current pane keys, including parked tabs without a mounted reader.
+    let remote_tabs = d.remote_tab_count();
+    if remote_tabs > 0 {
+        let panes = d.layout.panes.iter().map(|pane| pane.current);
+        state["remote_tabs"] = json!(remote_tabs);
+        state["focused_key"] = json!(d.focused_tab().to_string());
+        state["strip_keys"] = json!(
+            d.layout
+                .keys()
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        );
+        state["visible_readers"] = json!(
+            panes
+                .clone()
+                .filter(|&key| d.reader_for(key).is_some())
+                .count()
+        );
+        state["pane_keys"] = json!(panes.map(|key| key.to_string()).collect::<Vec<_>>());
     }
     if let Some(t) = side {
         state["side_session_id"] = json!(&t.session);
@@ -2653,14 +2672,13 @@ impl Control {
         use SidebarControl::*;
         if control == LocalDrafts {
             return d
-                .peer
-                .as_ref()?
+                .focused_peer()?
                 .read(cx)
                 .driver_archived_page()
                 .map(|_| "local-work".into());
         }
         if control == ThisComputer {
-            return (d.peer.as_ref()?.read(cx).can_close(cx) && !d.closing())
+            return (d.focused_peer()?.read(cx).can_close(cx) && !d.closing())
                 .then(|| "return-local".into());
         }
         if !d.sidebar || (d.covered() && !d.visible_find(cx)) || !d.online || d.closing() {

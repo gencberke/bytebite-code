@@ -180,7 +180,7 @@ impl Desktop {
         if let Some(index) = offers.iter().position(|p| p.token == token) {
             let offer = offers.remove(index);
             if offer.focus.is_focused(window)
-                && self.peer.is_none()
+                && self.focused_peer().is_none()
                 && (self.sidebar || self.sidebar_peeking())
             {
                 self.archive_heading.focus(window, cx);

@@ -93,7 +93,7 @@ impl Desktop {
         if !self.online
             || self.closing()
             || self.storage_unavailable()
-            || self.peer.is_some()
+            || self.focused_peer().is_some()
             || self.settings
             || self.library
             || self.search.is_some()

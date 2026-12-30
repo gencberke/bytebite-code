@@ -22,6 +22,18 @@ impl Drafts {
         self.0.iter().map(|saved| &saved.key)
     }
 
+    pub(in crate::peer) fn take_session(&mut self, session: &str) -> Self {
+        Self(
+            self.0
+                .extract_if(.., |s| s.key.session == session)
+                .collect(),
+        )
+    }
+
+    pub(in crate::peer) fn append(&mut self, other: &mut Self) {
+        self.0.append(&mut other.0);
+    }
+
     pub(in crate::peer) fn forget_session(&mut self, id: &str) {
         self.0.retain(|saved| saved.key.session != id);
     }
@@ -233,7 +245,7 @@ mod tests {
         let answers = saved.answers.clone();
         pool.questions.keep(saved);
         let mut window = Parked::default();
-        window.put(("Remote".into(), pool));
+        assert!(window.put("Remote".into(), &mut pool));
         let scopes = &["read", "respond"];
         for peer in [
             connected_peer("account", "other", "grant", scopes),
@@ -242,13 +254,22 @@ mod tests {
             connected_peer("account", "host", "grant", &["read"]),
         ] {
             // Unrelated grants can open independently, with no answers.
-            assert!(window.take_for_epoch(&peer, None).unwrap().is_empty());
+            assert!(window.take_for_epoch(&peer, None, &[]).unwrap().is_empty());
         }
-        let mut visit = window.take_for_epoch(&key.peer, Some(&key.epoch)).unwrap();
+        let mut visit = window
+            .take_for_epoch(&key.peer, Some(&key.epoch), &[])
+            .unwrap();
         let other = DraftKey {
             session: "other".into(),
             ..key.clone()
         };
+        let mut sibling = visit
+            .take_session(&key.peer, &key.epoch, &key.session)
+            .unwrap();
+        assert!(visit.is_empty());
+        assert!(visit.questions.take(&key, &request).is_empty());
+        assert!(visit.merge(&key.peer, &key.epoch, &mut sibling));
+        assert!(sibling.is_empty());
         let pending = std::slice::from_ref(&request);
         assert_eq!(
             visit.questions.reconcile(&other, Some("turn"), pending),

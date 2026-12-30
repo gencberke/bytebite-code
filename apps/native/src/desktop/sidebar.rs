@@ -293,7 +293,7 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(super) fn driver_project_heading(&self, label: &str) -> Option<(&str, bool)> {
-        if self.activity || self.peer.is_some() {
+        if self.activity || self.focused_peer().is_some() {
             return None;
         }
         let computers = &self.sidebar_state.computers;
@@ -1624,8 +1624,7 @@ impl tip::List for Desktop {
 impl Desktop {
     pub(super) fn dismiss_session_preview(&mut self, cx: &mut Cx) -> bool {
         let local = tip::dismiss(self, cx);
-        self.peer
-            .as_ref()
+        self.focused_peer()
             .is_some_and(|peer| peer.update(cx, tip::dismiss))
             || local
     }

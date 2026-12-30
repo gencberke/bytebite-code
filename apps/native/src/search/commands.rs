@@ -29,6 +29,20 @@ pub enum PaletteAction {
     Shortcuts,
 }
 
+impl PaletteAction {
+    /// A peer reader has no authority to act on the parked local editor.
+    pub fn window_command(&self) -> bool {
+        matches!(
+            self,
+            Self::Settings(_)
+                | Self::Theme(_)
+                | Self::ToggleSidebar
+                | Self::Sidebar(_)
+                | Self::Shortcuts
+        )
+    }
+}
+
 #[derive(Clone, Debug)]
 pub(super) struct Spec {
     pub action: PaletteAction,

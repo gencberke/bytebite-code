@@ -68,7 +68,7 @@ pub struct ActivityComputer {
 
 /// A Project does not supply launch settings. The chosen Session must still
 /// belong to that Project when its host-supplied template arrives.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProjectStart {
     pub epoch: String,
     pub project: String,

@@ -37,29 +37,35 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.settings || self.onboarding() || self.peer.is_some() || !self.dismiss(cx) {
+        let from_peer = self.focused_peer().is_some();
+        if self.settings || self.onboarding() || (current && from_peer) || !self.dismiss(cx) {
             return;
         }
-        let active = self.tabs.get(&self.active).and_then(|t| t.session.clone());
+        // While reading a peer, active is only the parked local cursor.
+        let origin = self.focused_tab();
+        let revision = self.navigation.revision;
+        let local = self.tabs.get(&origin).filter(|_| !from_peer);
+        let active = local.and_then(|t| t.session.clone());
         if current && active.is_none() {
             return;
         }
         let epoch = self.model.snapshot.epoch.clone();
-        let turn = self
-            .tabs
-            .get(&self.active)
+        let turn = local
             .and_then(Tab::active_turn)
             .filter(|turn| turn.status == TurnStatus::Working)
             .map(|turn| turn.id.clone());
-        let context = SearchContext::new(
+        let mut context = SearchContext::new(
             &self.model,
             active.clone(),
-            self.adjacent_session(0),
+            local.and_then(|_| self.adjacent_session(0)),
             turn,
-            self.fork_point(self.active, None),
+            local.and_then(|_| self.fork_point(origin, None)),
             sidebar::provider_mark,
             self.search_picks.clone(),
         );
+        if from_peer {
+            context.restrict_to_window();
+        }
         let session = if current { active.clone() } else { None };
         let search = cx.new(|cx| {
             SearchView::new(
@@ -81,12 +87,22 @@ impl Desktop {
                 if this.search.as_ref() != Some(source) {
                     return;
                 }
+                let focused = this.focused_tab();
+                let peer = this.focused_peer().is_some();
                 let selected = this
                     .tabs
-                    .get(&this.active)
+                    .get(&focused)
+                    .filter(|_| !peer)
                     .and_then(|t| t.session.as_deref());
                 let finding = source.read(cx).find_session();
+                // Opening a message converts this same palette into Find on
+                // the accepted local destination, which now owns its events.
+                let stale = finding.is_none()
+                    && (origin != focused
+                        || revision != this.navigation.revision
+                        || from_peer != peer);
                 if matches!(event, SearchEvent::Close)
+                    || stale
                     || epoch != this.model.snapshot.epoch
                     || selected != finding.or(active.as_deref())
                 {
@@ -125,15 +141,15 @@ impl Desktop {
                         if finding.is_some() {
                             // Find shares focus with the active editor.
                             if let Some(position) = turn_position {
-                                this.load(this.active, Some(*position), window, cx);
+                                this.load(focused, Some(*position), window, cx);
                             }
                             return;
                         }
                         let selection = Selection {
                             view: source.entity_id(),
                             generation: source.read(cx).generation(),
-                            origin: this.active,
-                            revision: this.navigation.revision,
+                            origin,
+                            revision,
                             epoch: epoch.clone(),
                             session: session_id.clone(),
                             position: *turn_position,
@@ -163,6 +179,9 @@ impl Desktop {
                         }
                     }
                     SearchEvent::Run(action) => {
+                        if finding.is_some() || (peer && !action.window_command()) {
+                            return;
+                        }
                         this.search = None;
                         this.focus_editor(window, cx);
                         this.run_search_action(action, window, cx);
@@ -190,7 +209,7 @@ impl Desktop {
             return false;
         };
         if choice.expired
-            || self.active != choice.origin
+            || self.focused_tab() != choice.origin
             || self.navigation.revision != choice.revision
             || choice.epoch != self.model.snapshot.epoch
             || !SearchContext::available(&self.model.snapshot, &choice.session)
@@ -201,15 +220,17 @@ impl Desktop {
         if accepted {
             self.select(
                 Some(choice.session.clone()),
-                self.active,
-                false,
+                choice.origin,
+                self.focused_peer().is_some(),
                 Activation::Accepted,
                 window,
                 cx,
             );
         }
+        let focused = self.focused_tab();
         if !accepted
-            || self.tabs.get(&self.active).and_then(Tab::ordinary_session)
+            || self.focused_peer().is_some()
+            || self.tabs.get(&focused).and_then(Tab::ordinary_session)
                 != Some(choice.session.as_str())
         {
             source.update(cx, |view, cx| view.selection_refused(cx));
@@ -220,7 +241,7 @@ impl Desktop {
         if let (Some(position), Some(hit)) = (choice.position, choice.hit) {
             self.search = Some(source.clone());
             source.update(cx, |view, cx| view.reveal_hit(&hit, window, cx));
-            self.load(self.active, Some(position), window, cx);
+            self.load(focused, Some(position), window, cx);
         }
         self.sync_surface(window, cx);
         true
@@ -258,7 +279,9 @@ impl Desktop {
             AddProject => self.choose_folder(true, window, cx),
             Settings(page) => {
                 self.show_settings(false, window, cx);
-                if let Some(page) = page {
+                if self.settings
+                    && let Some(page) = page
+                {
                     self.preferences
                         .update(cx, |view, cx| view.select(*page, cx));
                 }

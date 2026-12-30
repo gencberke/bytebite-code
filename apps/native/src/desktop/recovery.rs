@@ -168,7 +168,10 @@ impl Desktop {
         // A new Session can still be waiting for its first listing. Only
         // retire ordinary tabs and selections that were previously listed.
         let gone = |id: &str| self.model.session(id).is_some() && model.session(id).is_none();
-        let active = self.tabs.get(&self.active).and_then(Tab::ordinary_session);
+        let active = self
+            .tabs
+            .get(&self.focused_tab())
+            .and_then(Tab::ordinary_session);
         self.navigation.cancel_unavailable(active, gone);
         let missing: HashSet<_> = self
             .tabs

@@ -102,9 +102,8 @@ impl Desktop {
                 .read(cx)
                 .access_quit_risk(self.host.remote_access_at_risk()),
             upload: self
-                .peer
-                .as_ref()
-                .is_some_and(|peer| peer.read(cx).upload_at_risk(cx)),
+                .mounted_readers()
+                .any(|peer| peer.read(cx).upload_at_risk(cx)),
             failed,
             side: self.unsaved_side_drafts(),
             comments: std::iter::once(&self.inspector)

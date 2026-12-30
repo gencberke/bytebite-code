@@ -32,7 +32,7 @@ impl Desktop {
         self.preferences.update(cx, |prefs, cx| {
             prefs.set_account_window_visible(visible, cx)
         });
-        if let Some(peer) = &self.peer {
+        for peer in self.mounted_readers() {
             peer.update(cx, |view, cx| view.set_window_visible(visible, cx));
         }
         if visible {
@@ -99,9 +99,9 @@ impl Desktop {
                 .layout
                 .keys()
                 .into_iter()
-                .all(|key| self.allow_queue_close(key, cx))
+                .all(|key| self.readers.contains(key) || self.allow_queue_close(key, cx))
             // Hiding keeps the transfer alive. Quit asks before abandoning it.
-            && self.peer.as_ref().is_none_or(|v| v.read(cx).can_hide())
+            && self.mounted_readers().all(|v| v.read(cx).can_hide())
             && self
                 .checkout
                 .as_ref()
@@ -160,9 +160,8 @@ impl Desktop {
     fn has_remote_work(&self, cx: &Cx) -> bool {
         !self.remote_drafts.is_empty()
             || self
-                .peer
-                .as_ref()
-                .is_some_and(|p| p.read(cx).has_volatile_work(cx))
+                .mounted_readers()
+                .any(|p| p.read(cx).has_volatile_work(cx))
     }
 
     pub(crate) fn request_close(&mut self, quit: bool, window: &mut Window, cx: &mut Cx) {
