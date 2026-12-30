@@ -797,7 +797,10 @@ impl Render for Inspector {
                     ),
                 );
             }
-            if page.image.is_some() || self.screen.document_view.is_some() {
+            if self.document_index().is_some() {
+                tools = self.document_zoom_controls(tools, cx);
+                root = root.on_key_down(cx.listener(Self::document_key));
+            } else if page.image.is_some() {
                 for (id, label, zoom) in [
                     ("fit-picture", "Fit", 0),
                     ("actual-picture", "100%", 1),
@@ -807,9 +810,6 @@ impl Render for Inspector {
                         cx.listener(move |this, _, _, cx| {
                             if this.generation == generation {
                                 this.screen.page.zoom = zoom;
-                                if let Some((reader, _)) = &this.screen.document_view {
-                                    reader.update(cx, |v, cx| v.zoom(zoom, cx));
-                                }
                                 cx.notify();
                             }
                         }),
@@ -853,20 +853,6 @@ impl Render for Inspector {
                 #[cfg(feature = "driver")]
                 let expand = expand.key_context("DriverExpandFile");
                 tools = tools.child(expand);
-            }
-            if self.office_index().is_some() {
-                let zoom = if page.zoom == 2 { 1 } else { 2 };
-                tools = tools.child(
-                    Button::new("office-zoom")
-                        .small()
-                        .ghost()
-                        .label(if zoom == 1 { "100%" } else { "200%" })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.generation == generation {
-                                this.zoom_office(zoom, cx);
-                            }
-                        })),
-                );
             }
             if page.markdown.is_some() {
                 tools = tools.child(

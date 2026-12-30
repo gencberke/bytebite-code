@@ -6,7 +6,9 @@ mod pdf;
 mod selection;
 mod stream;
 pub(super) mod view;
+mod zoom;
 pub(super) use stream::Frame;
+pub(super) use zoom::Zoom;
 
 pub(super) fn serve() -> bool {
     stream::serve().is_some()

@@ -339,6 +339,9 @@ enum Key {
     End,
     PageUp,
     PageDown,
+    Equals,
+    Minus,
+    CopyDocument,
     Left,
     Right,
     Tab,
@@ -2006,6 +2009,12 @@ impl Plan {
                         Key::Home => "home",
                         Key::PageUp => "pageup",
                         Key::PageDown => "pagedown",
+                        Key::Equals => "=",
+                        Key::Minus => "-",
+                        Key::CopyDocument => {
+                            ensure!(desktop.read_with(cx, |d,cx| d.inspector.read(cx).driver_pdf_focused(w, cx))?, "PDF selection is not focused");
+                            if cfg!(target_os = "macos") { "cmd-c" } else { "ctrl-c" }
+                        }
                         Key::End => "end",
                         Key::Left => "left",
                         Key::Right => "right",
@@ -2615,6 +2624,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("tree_name".into(), panel["tree_name"].clone()),
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
+            ("document_percent".into(), panel["document_percent"].clone()),
             (
                 "document_edit".into(),
                 json!(d.inspector.read(cx).driver_document_edit(w, cx)),

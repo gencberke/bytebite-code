@@ -237,6 +237,7 @@ struct Screen {
     file_status: files::Status,
     document_view: Option<(Entity<document::view::View>, gpui::ListState)>,
     document_anchor: Option<document::view::Anchor>,
+    document_zoom: document::Zoom,
     office: Option<document::office::Anchor>,
     page: Page,
     scroll: UniformListScrollHandle,
@@ -281,6 +282,7 @@ impl Screen {
             file_status: files::Status::Unknown,
             document_view: None,
             document_anchor: None,
+            document_zoom: Default::default(),
             office: None,
             page: Page::default(),
             scroll: UniformListScrollHandle::new(),
@@ -440,7 +442,7 @@ impl Inspector {
                 row.cells.as_deref().map(|cells| cells.iter().take(2).map(|s|s.chars().take(64).collect::<String>()).collect::<Vec<_>>())).collect::<Vec<_>>()),
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
-            "zoom":page.zoom,
+            "zoom":page.zoom, "document_percent":self.document_index().map(|_|self.screen.document_zoom.percent()),
             "file_match":self.driver_file_match(), "file_wrap": self.screen.wrap,
             "file_open":match &self.screen.location { Location::File { path, .. } => Some(path), _ => None },
             "file_first_line":if kind == "file" && !self.loading && self.error.is_none() {
@@ -1025,7 +1027,7 @@ impl Inspector {
                 files::Status::Unknown
             };
         }
-        if page.image.is_some() || page.document.is_some() {
+        if page.image.is_some() {
             page.zoom = self.screen.page.zoom;
         }
         if page.markdown.is_some() {

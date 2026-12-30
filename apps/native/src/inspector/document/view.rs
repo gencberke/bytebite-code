@@ -1,7 +1,7 @@
 //! Virtual pages belong to the currently visible tab. Keep only nearby
 //! rasters. A parked tab keeps a revision-bound page and offset, not a worker.
 mod text_layer;
-use super::{Frame, LocalWorkspace, Position, navigation, selection::Selection};
+use super::{Frame, LocalWorkspace, Position, Zoom, navigation, selection::Selection};
 use crate::inspector::{Inspector, Screen};
 use gpui::{
     AnyElement, Context, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage, StyledImage,
@@ -35,7 +35,7 @@ pub(in crate::inspector) struct View {
     selection: Option<Selection>,
     loading: Option<(usize, Task<()>)>,
     failed: HashSet<usize>,
-    zoom: u8,
+    zoom: Zoom,
     restore: Option<(usize, f32)>,
     viewport_width: f32,
     viewport_height: f32,
@@ -67,6 +67,14 @@ impl Screen {
 }
 
 impl Inspector {
+    #[cfg(feature = "driver")]
+    pub fn driver_pdf_focused(&self, w: &Window, cx: &gpui::App) -> bool {
+        self.screen
+            .document_view
+            .as_ref()
+            .is_some_and(|(view, _)| view.read(cx).text_focus.is_focused(w))
+    }
+
     // A page number can change before the worker returns or the row enters the viewport.
     #[cfg(feature = "driver")]
     pub fn driver_document(&self, cx: &gpui::App) -> Option<(usize, usize)> {
@@ -126,7 +134,7 @@ impl Inspector {
         });
         let engine = self.engine.clone();
         let owner = cx.weak_entity();
-        let zoom = page.zoom;
+        let zoom = self.screen.document_zoom;
         let reader = cx.new(|cx: &mut Context<View>| {
             let weak = cx.weak_entity();
             state.set_scroll_handler(move |_, _, cx| {
@@ -212,7 +220,7 @@ impl View {
         self.keep(navigation::nearby(&self.list), cx);
     }
 
-    pub(in crate::inspector) fn zoom(&mut self, next: u8, cx: &mut Context<Self>) {
+    pub(in crate::inspector) fn zoom(&mut self, next: Zoom, cx: &mut Context<Self>) {
         self.zoom = next;
         self.list.remeasure();
         cx.notify();
@@ -271,7 +279,7 @@ impl View {
                 div()
                     .id("page-width")
                     .flex()
-                    .when(self.zoom == 0, |el| el.justify_center())
+                    .when(w <= width - 16., |el| el.justify_center())
                     .w_full()
                     .overflow_x_scroll()
                     .child(
@@ -320,15 +328,13 @@ impl View {
     }
 }
 
-fn dimensions(frame: &Frame, zoom: u8, available: f32, height: f32) -> (f32, f32) {
-    let w = if zoom == 0 {
-        (available - 16.)
-            .min((height - 8.) * frame.width as f32 / frame.height as f32)
-            .max(1.)
-    } else {
-        frame.width as f32 * 0.5 * f32::from(zoom)
-    };
-    (w, (w * frame.height as f32 / frame.width as f32).max(96.))
+fn dimensions(frame: &Frame, zoom: Zoom, available: f32, height: f32) -> (f32, f32) {
+    let aspect = frame.height as f32 / frame.width as f32;
+    let fit = (available - 16.)
+        .min((height - 8.) / aspect)
+        .clamp(1., 1920.);
+    let width = (fit * zoom.scale()).floor().max(1.);
+    (width, (width * aspect).max(1.))
 }
 
 impl Render for View {

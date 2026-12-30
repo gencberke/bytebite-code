@@ -89,9 +89,8 @@ impl Inspector {
         Some(navigation::current(&anchor.list))
     }
 
-    pub(in crate::inspector) fn zoom_office(&mut self, zoom: u8, cx: &mut Context<Self>) {
+    pub(in crate::inspector) fn zoom_office(&mut self, cx: &mut Context<Self>) {
         if let Some(anchor) = &self.screen.office {
-            self.screen.page.zoom = zoom;
             anchor.list.remeasure();
             cx.notify();
         }
@@ -216,7 +215,7 @@ impl Inspector {
             return div().into_any_element();
         };
         let slide = doc.source.format == Format::Pptx;
-        let zoom = if page.zoom == 2 { 2. } else { 1. };
+        let zoom = self.screen.document_zoom.scale();
         let mut paper = div()
             .id(("office-paper", index))
             .flex()

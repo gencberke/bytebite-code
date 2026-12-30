@@ -162,6 +162,7 @@ impl Inspector {
         let deck = &self.tabs.deck;
         let mut strip = div()
             .id("panel-tabs")
+            .key_context("PanelTabs")
             .role(Role::TabList)
             .aria_label("Panel tabs")
             .flex()
