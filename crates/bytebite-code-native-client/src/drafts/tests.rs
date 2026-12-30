@@ -906,3 +906,70 @@ fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
         assert_eq!(store.load(LOCAL, &key).unwrap(), corrected);
     }
 }
+
+#[test]
+fn correcting_an_unconfirmed_message_preserves_both_receipts_after_restart() {
+    let dir = tempdir().unwrap();
+    let key = session_key("one");
+    let store = DraftStore::open(dir.path()).unwrap();
+    store.save(LOCAL, &key, &draft("first")).unwrap();
+    let first = store.prepare(LOCAL, &key, send("old", "first")).unwrap();
+    store.save(LOCAL, &key, &draft("corrected")).unwrap();
+    let corrected = store
+        .prepare(LOCAL, &key, send("new", "corrected"))
+        .unwrap();
+    drop(store);
+    let store = DraftStore::open(dir.path()).unwrap();
+    assert_eq!(
+        store.pending(LOCAL, &key).unwrap(),
+        [first.clone(), corrected.clone()]
+    );
+    let late = store.settle(LOCAL, &key, &receipt(&first, true)).unwrap();
+    assert!(late.matched_attempt && late.uncertain);
+    assert_eq!(late.draft, draft("corrected"));
+    assert_eq!(store.pending(LOCAL, &key).unwrap(), [corrected.clone()]);
+    let settled = store
+        .settle(LOCAL, &key, &receipt(&corrected, true))
+        .unwrap();
+    assert!(settled.matched_attempt && !settled.uncertain);
+    assert_eq!(settled.draft, Draft::default());
+}
+
+#[test]
+fn a_late_alternate_receipt_cannot_consume_the_same_text_typed_again() {
+    let dir = tempdir().unwrap();
+    let key = session_key("one");
+    let store = DraftStore::open(dir.path()).unwrap();
+    let edited = draft("review");
+    store.save(LOCAL, &key, &edited).unwrap();
+    let queue = serde_json::from_value(json!({
+        "kind":"queueMessage","commandId":"queue","sessionId":"one","text":"review",
+        "modelSelection":{"provider":"example","model":"test"}
+    }))
+    .unwrap();
+    let queue = store.prepare_action(LOCAL, &key, queue, true).unwrap();
+    let steer = serde_json::from_value(json!({
+        "kind":"steerTurn","commandId":"steer","sessionId":"one","expectedTurnId":"turn",
+        "expectedProviderInstance":"provider","text":"review"
+    }))
+    .unwrap();
+    let steer = store.prepare_action(LOCAL, &key, steer, false).unwrap();
+    let resolved = store.settle(LOCAL, &key, &receipt(&steer, true)).unwrap();
+    assert_eq!(resolved.draft, Draft::default());
+    store.save(LOCAL, &key, &edited).unwrap();
+    drop(store);
+    let store = DraftStore::open(dir.path()).unwrap();
+    assert_eq!(store.pending(LOCAL, &key).unwrap(), [queue.clone()]);
+    assert!(store.retry(LOCAL, &key, true).unwrap().is_none());
+    let late = store.settle(LOCAL, &key, &receipt(&queue, true)).unwrap();
+    assert!(late.matched_attempt && !late.uncertain);
+    assert_eq!(late.draft, edited);
+    drop(store);
+    assert_eq!(
+        DraftStore::open(dir.path())
+            .unwrap()
+            .load(LOCAL, &key)
+            .unwrap(),
+        edited
+    );
+}

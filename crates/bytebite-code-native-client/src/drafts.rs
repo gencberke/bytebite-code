@@ -57,6 +57,10 @@ pub struct Settlement {
     pub keep_editor: bool,
 }
 
+// A receipt scan shares the ordinary lane with user actions. Limit the
+// number of read-only lookups one editor can require in a single pass.
+const MAX_PENDING_DELIVERIES: usize = 16;
+
 pub struct DraftStore {
     db: Connection,
 }
@@ -68,6 +72,10 @@ struct Attempt {
     observed: Option<LocalTarget>,
     sent: Draft,
     alternate: bool,
+    // Another accepted action already consumed this edit. Its siblings
+    // can still be checked, but cannot own the next version of the draft.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    check_only: bool,
 }
 
 /// An explicit retry carries the original observation even after a restart.
@@ -83,7 +91,6 @@ pub struct Outgoing {
 /// before dispatch. A retry may already have reached the provider.
 #[derive(Debug)]
 pub struct Admission {
-    displaced: Vec<(usize, Attempt)>,
     side: bool,
 }
 
@@ -208,10 +215,9 @@ impl DraftStore {
         alternate: bool,
     ) -> Result<Option<Attempt>, String> {
         let Entry { draft, attempts } = self.entry(scope, key)?;
-        Ok(attempts
-            .into_iter()
-            .rev()
-            .find(|attempt| attempt.alternate == alternate && draft.continues(&attempt.sent)))
+        Ok(attempts.into_iter().rev().find(|attempt| {
+            !attempt.check_only && attempt.alternate == alternate && draft.continues(&attempt.sent)
+        }))
     }
 
     pub fn retry_local(&self, key: &str, alternate: bool) -> Result<Option<Outgoing>, String> {
@@ -349,7 +355,9 @@ impl DraftStore {
                 previous.mode == proposed.mode
                     || (!alternate && !attempt.alternate && proposed.mode != "steer")
             };
-            if (same_action || (!alternate && !attempt.alternate)) && draft.continues(&attempt.sent)
+            if !attempt.check_only
+                && (same_action || (!alternate && !attempt.alternate))
+                && draft.continues(&attempt.sent)
             {
                 return Ok(attempts.remove(index).outgoing(observed.is_some()));
             }
@@ -375,17 +383,17 @@ impl DraftStore {
         {
             return Err("The draft is empty.".into());
         }
-        let mut displaced = Vec::new();
-        for index in (0..attempts.len()).rev() {
-            if Submission::inspect(key, &attempts[index].command)?.mode == proposed.mode {
-                displaced.push((index, attempts.remove(index)));
-            }
+        // Keep receipt checks bounded. Never make room by forgetting an
+        // outcome the engine may already have committed.
+        if attempts.len() >= MAX_PENDING_DELIVERIES {
+            return Err("Check earlier deliveries before sending another message.".into());
         }
         attempts.push(Attempt {
             command,
             observed,
             sent: draft,
             alternate,
+            check_only: false,
         });
         self.save_attempts(scope, key, &attempts)?;
         tx.commit().map_err(error)?;
@@ -394,13 +402,12 @@ impl DraftStore {
             command: saved.command,
             observed: saved.observed,
             admission: Some(Admission {
-                displaced,
                 side: matches!(edit, Some(Edit::Side(_))),
             }),
         })
     }
 
-    /// Restore the earlier unresolved action if the ordinary lane was full.
+    /// Retire only the newly appended action if the ordinary lane was full.
     /// This does not run after admission, even when no reply ever arrives.
     pub fn not_dispatched(
         &self,
@@ -417,12 +424,6 @@ impl DraftStore {
             return Err("The pending delivery changed. Check it before sending.".into());
         }
         attempts.pop();
-        for (index, previous) in admission.displaced.into_iter().rev() {
-            if index > attempts.len() {
-                return Err("The previous delivery changed. Check it before sending.".into());
-            }
-            attempts.insert(index, previous);
-        }
         if admission.side && attempts.is_empty() {
             self.discard_session(LOCAL, &target(key)?[1])?;
         } else {
@@ -579,8 +580,14 @@ impl DraftStore {
             if kind == "session" && receipt.session_id.as_ref().is_some_and(|s| *s != id) {
                 return Err("The receipt belongs to a different Session.".into());
             }
-            if let Some(mut rest) = draft.after_acceptance(&resolved.sent) {
-                attempts.retain(|a| !draft.continues(&a.sent));
+            if !resolved.check_only
+                && let Some(mut rest) = draft.after_acceptance(&resolved.sent)
+            {
+                // A second receipt must not consume a retyped prefix or move
+                // a new edit to an earlier first message's Session.
+                for other in &mut attempts {
+                    other.check_only = true;
+                }
                 if kind == "draft" && scope == LOCAL && !rest.attachment_ids.is_empty() {
                     // A later file is owned by this draft. Keep its words with
                     // it, in the same visible editor, after the older receipt.
