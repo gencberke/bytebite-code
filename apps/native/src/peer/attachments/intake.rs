@@ -6,25 +6,25 @@ enum Local {
     Image(String, Vec<u8>),
 }
 
-fn load(
-    files: Vec<Local>,
-    count: usize,
-    mut remaining: usize,
-) -> Result<Vec<Attachment>, &'static str> {
-    if files.len() + count > 100 {
-        return Err(TOO_LARGE);
-    }
+fn load(files: Vec<Local>, room: Room) -> Result<Vec<Attachment>, &'static str> {
+    // Every admitted file must be nonempty.
+    room.check(files.len(), files.len())?;
+    let mut added = 0;
+    let limit = (TOTAL - room.message.bytes).min(2 * TOTAL - room.window.bytes);
     let mut staged = Vec::with_capacity(files.len());
     for file in files {
         let (name, bytes) = match file {
-            Local::Path(path) => files::message_bytes(path, remaining.min(PER_FILE) as u64)
-                .map_err(
-                    |_| "Choose a regular file within the message limits. Links are not supported.",
-                )?,
+            Local::Path(path) => {
+                let remaining = (limit - added).min(PER_FILE);
+                files::message_bytes(path, remaining as u64).map_err(|_| {
+                    "Choose a regular file within the remaining attachment limits. Links are not supported."
+                })?
+            }
             Local::Image(name, bytes) => (name, bytes),
         };
         validate(&name, bytes.len())?;
-        remaining = remaining.checked_sub(bytes.len()).ok_or(TOO_LARGE)?;
+        added += bytes.len();
+        room.check(staged.len() + 1, added)?;
         staged.push(Attachment {
             name,
             bytes: Arc::new(bytes),
@@ -105,31 +105,35 @@ impl PeerView {
         let Some(c) = self.composer.as_mut() else {
             return;
         };
-        let count = c.attachments.len();
-        let (parked, bytes) = self.retained.usage();
-        let parked = parked + self.parked_files.0;
-        let bytes = bytes + self.parked_files.1;
-        let remaining = TOTAL - c.attachments.iter().map(|a| a.bytes.len()).sum::<usize>();
+        if let Err(error) = c.attachments.room().check(1, 1) {
+            self.notice = Some(error.into());
+            cx.notify();
+            return;
+        }
         self.notice = None;
         let pick = Uuid::new_v4();
         let task = cx.spawn(async move |this, cx| {
             let result = match select.await {
-                Ok(batch) => tokio::task::spawn_blocking(move || {
-                    let files = load(batch, count, remaining)?;
-                    let added = files.iter().map(|file| file.bytes.len()).sum::<usize>();
-                    if parked + count + files.len() > 200
-                        || bytes + (TOTAL - remaining) + added > 2 * TOTAL
-                    {
-                        return Err("Draft attachment storage is full. Send or remove files in another draft first.");
-                    }
-                    Ok(files)
-                })
-                    .await
-                    .unwrap_or(Err("Could not read the files.")),
+                Ok(batch) => {
+                    // A second reader may have adopted files while the picker was open.
+                    let Ok(Some(room)) = this.update(cx, |this, _| {
+                        let c = this.composer.as_ref()?;
+                        (c.picking.as_ref()?.0 == pick).then(|| c.attachments.room())
+                    }) else {
+                        return;
+                    };
+                    tokio::task::spawn_blocking(move || load(batch, room))
+                        .await
+                        .unwrap_or(Err("Could not read the files."))
+                }
                 Err(e) => Err(e),
             };
             let _ = this.update(cx, |this, cx| {
-                let Some(c) = this.composer.as_mut().filter(|c| c.picking.as_ref().is_some_and(|(id, _)| *id == pick)) else {
+                let Some(c) = this
+                    .composer
+                    .as_mut()
+                    .filter(|c| c.picking.as_ref().is_some_and(|(id, _)| *id == pick))
+                else {
                     return;
                 };
                 c.picking = None;
@@ -140,10 +144,13 @@ impl PeerView {
                 }
                 match result {
                     Ok(batch) if !batch.is_empty() => {
-                        if let Some(c) = &mut this.composer {
-                            c.attachments.extend(batch);
+                        let Some(c) = &mut this.composer else {
+                            return;
+                        };
+                        match c.attachments.adopt(batch) {
+                            Ok(()) => this.store_attachments(cx),
+                            Err(error) => this.notice = Some(error.into()),
                         }
-                        this.store_attachments(cx);
                     }
                     Ok(_) => {}
                     Err(e) => this.notice = Some(e.into()),
@@ -207,18 +214,48 @@ impl PeerView {
             let weak = cx.weak_entity();
             let (target, rev) = (key.clone(), revision.clone());
             input = input.on_paste(move |item, _, cx| {
+                if !item.entries().iter().any(|entry| {
+                    matches!(
+                        entry,
+                        ClipboardEntry::Image(_) | ClipboardEntry::ExternalPaths(_)
+                    )
+                }) {
+                    return false;
+                }
+                let Ok(Some(room)) = weak.update(cx, |this, _| {
+                    this.composer
+                        .as_ref()
+                        .filter(|c| c.key == target)
+                        .map(|c| c.attachments.room())
+                }) else {
+                    return true;
+                };
                 let mut batch = Vec::new();
                 let mut total = 0usize;
                 for entry in item.entries() {
                     match entry {
                         ClipboardEntry::ExternalPaths(paths) => {
+                            if let Err(error) = room.check(batch.len() + paths.paths().len(), total)
+                            {
+                                let _ = weak.update(cx, |this, cx| {
+                                    this.notice = Some(error.into());
+                                    cx.notify();
+                                });
+                                return true;
+                            }
                             batch.extend(paths.paths().iter().cloned().map(Local::Path))
                         }
                         ClipboardEntry::Image(image) => {
                             total = total.saturating_add(image.bytes.len());
-                            if total > TOTAL || image.bytes.len() > PER_FILE {
+                            // Do not duplicate a large clipboard image that cannot fit.
+                            let space = if image.bytes.len() > PER_FILE {
+                                Err(TOO_LARGE)
+                            } else {
+                                room.check(batch.len() + 1, total)
+                            };
+                            if let Err(error) = space {
                                 let _ = weak.update(cx, |this, cx| {
-                                    this.notice = Some(TOO_LARGE.into());
+                                    this.notice = Some(error.into());
                                     cx.notify();
                                 });
                                 return true;
@@ -329,6 +366,13 @@ impl PeerView {
                                 if !this.intake_allowed(&key, &revision) {
                                     return;
                                 }
+                                if let Some(c) = &this.composer
+                                    && let Err(error) = c.attachments.room().check(1, 1)
+                                {
+                                    this.notice = Some(error.into());
+                                    cx.notify();
+                                    return;
+                                }
                                 let pick = cx.prompt_for_paths(PathPromptOptions {
                                     files: true,
                                     directories: false,
@@ -396,6 +440,7 @@ mod tests {
                         "Remote".into(),
                         Palette::new(false, false),
                         Retained::default(),
+                        WindowBudget::default(),
                         cx,
                     );
                     view.lease = None;
@@ -407,10 +452,14 @@ mod tests {
                 cx.update(|_, cx| {
                     row.update(cx, |row, cx| {
                         row.0.update(cx, |view, cx| {
-                            view.composer.as_mut().unwrap().attachments = vec![Attachment {
-                                name: name.into(),
-                                bytes: Arc::new(vec![1]),
-                            }];
+                            let files = &mut view.composer.as_mut().unwrap().attachments;
+                            files.clear();
+                            files
+                                .adopt(vec![Attachment {
+                                    name: name.into(),
+                                    bytes: Arc::new(vec![1]),
+                                }])
+                                .unwrap();
                             view.store_attachments(cx);
                         });
                         cx.notify();
@@ -440,13 +489,76 @@ mod tests {
     }
 
     #[test]
+    fn another_reader_filling_the_window_rejects_the_whole_staged_batch() {
+        let budget = WindowBudget::default();
+        let mut first = budget.empty();
+        let mut second = budget.empty();
+        let mut parked = budget.empty();
+        let file = Attachment {
+            name: "part.txt".into(),
+            bytes: Arc::new(vec![1]),
+        };
+        parked.adopt(vec![file.clone(); 100]).unwrap();
+        first.adopt(vec![file.clone(); 98]).unwrap();
+        let pair = || {
+            vec![
+                Local::Image("a.png".into(), vec![2]),
+                Local::Image("b.png".into(), vec![3]),
+            ]
+        };
+        let selected = load(pair(), second.room()).unwrap();
+        first.adopt(vec![file.clone()]).unwrap();
+        assert_eq!(second.adopt(selected), Err(FULL));
+        assert!(second.is_empty());
+        assert!(load(pair(), second.room()).is_err());
+        first.remove(0);
+        second.adopt(load(pair(), second.room()).unwrap()).unwrap();
+        assert_eq!(second.len(), 2);
+        assert_eq!(second.adopt(vec![file.clone()]), Err(FULL));
+        let mut independent = WindowBudget::default().empty();
+        independent.adopt(vec![file]).unwrap();
+    }
+
+    #[test]
+    fn byte_limit_counts_draft_owners_and_releases_space_while_upload_holds_bytes() {
+        // Reuse a single allocation to exercise both exact byte boundaries.
+        let part = Attachment {
+            name: "part.txt".into(),
+            bytes: Arc::new(vec![1; TOTAL / 80]),
+        };
+        let budget = WindowBudget::default();
+        let mut left = budget.empty();
+        let mut right = budget.empty();
+        let mut parked = budget.empty();
+        left.adopt(vec![part.clone(); 80]).unwrap();
+        let upload = left.to_vec();
+        assert_eq!(left.adopt(vec![part.clone()]), Err(TOO_LARGE));
+        parked.adopt(vec![part.clone(); 79]).unwrap();
+        assert_eq!(right.adopt(vec![part.clone(); 2]), Err(FULL));
+        right.adopt(vec![part.clone()]).unwrap();
+        drop(left);
+        right.adopt(vec![part.clone(); 79]).unwrap();
+        parked.clear();
+        let mut next = budget.empty();
+        next.adopt(vec![part; 80]).unwrap();
+        assert_eq!(upload[0].bytes[0], 1);
+    }
+
+    #[test]
     fn local_intake_captures_only_selected_bytes_and_enforces_remaining_budget() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("file.txt");
         std::fs::write(&path, b"old").unwrap();
-        assert!(load(vec![Local::Path(path.clone())], 0, 2).is_err());
-        assert!(load(vec![Local::Path(path.clone())], 100, 3).is_err());
-        let files = load(vec![Local::Path(path.clone())], 99, 3).unwrap();
+        let room = |count: usize, remaining: usize| Room {
+            message: Usage {
+                count,
+                bytes: TOTAL - remaining,
+            },
+            window: Usage::default(),
+        };
+        assert!(load(vec![Local::Path(path.clone())], room(0, 2)).is_err());
+        assert!(load(vec![Local::Path(path.clone())], room(100, 3)).is_err());
+        let files = load(vec![Local::Path(path.clone())], room(99, 3)).unwrap();
         std::fs::write(path, b"new").unwrap();
         assert_eq!(files[0].name, "file.txt");
         assert_eq!(files[0].bytes.as_slice(), b"old");

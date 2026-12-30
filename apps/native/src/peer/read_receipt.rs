@@ -272,7 +272,7 @@ mod tests {
                 let peer = retention::tests::connected_peer("account", "host", "grant", &["read"]);
                 let view = cx.new(|cx| {
                     let mut view = PeerView::new(
-                        remote, peer, "Remote".into(), Palette::new(false, false), Retained::default(), cx,
+                        remote, peer, "Remote".into(), Palette::new(false, false), Retained::default(), Default::default(), cx,
                     );
                     // Cancel the initial dial before the executor gets a turn.
                     view.lease = None;
@@ -322,7 +322,7 @@ mod tests {
                 remote.test_reader_directory(&status.client);
                 let peer = status.devices().pop().unwrap().peer.unwrap();
                 let view = cx.new(|cx| PeerView::new(
-                    remote, peer, "Remote".into(), Palette::new(false, false), Retained::default(), cx,
+                    remote, peer, "Remote".into(), Palette::new(false, false), Retained::default(), Default::default(), cx,
                 ));
                 view.update(cx, |view, cx| {
                     // Keep all transport work queued until the test drops the tasks.

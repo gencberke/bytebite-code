@@ -305,6 +305,7 @@ impl Desktop {
                 label,
                 self.palette,
                 retained,
+                self.attachment_budget.clone(),
                 cx,
             );
             match target {
@@ -323,7 +324,6 @@ impl Desktop {
                 }
                 None => {}
             }
-            self.remote_drafts.reserve_files(&mut view);
             self.sidebar_state.transfer_to_reader(&peer, &mut view);
             view.set_window_visible(self.usage_watch.visible, cx);
             view

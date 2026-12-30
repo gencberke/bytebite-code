@@ -216,6 +216,7 @@ pub struct Desktop {
     remote: Remote,
     peer: Option<Entity<PeerView>>,
     remote_drafts: crate::peer::Parked,
+    attachment_budget: crate::peer::WindowBudget,
     switching_peer: bool,
     extensions: Entity<Extensions>,
     library: bool,
@@ -334,7 +335,6 @@ impl Desktop {
                         }
                         if let Some(peer) = &this.peer {
                             peer.update(cx, |view, cx| {
-                                this.remote_drafts.reserve_files(view);
                                 activity::preview::check_grant(view, directory.as_ref(), cx)
                             });
                         }
@@ -526,6 +526,7 @@ impl Desktop {
             remote,
             peer: None,
             remote_drafts: Default::default(),
+            attachment_budget: Default::default(),
             switching_peer: false,
             extensions,
             library: false,

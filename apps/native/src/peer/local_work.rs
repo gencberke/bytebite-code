@@ -357,7 +357,7 @@ mod tests {
             };
             let cx = cx.add_empty_window();
             let view = cx.update(|window, cx| cx.new(|cx| {
-                let mut view = PeerView::new(remote, peer, "Remote".into(), Palette::new(false, false), Retained::default(), cx);
+                let mut view = PeerView::new(remote, peer, "Remote".into(), Palette::new(false, false), Retained::default(), Default::default(), cx);
                 view.lease = None;
                 view.snapshot = Some(serde_json::from_value(serde_json::json!({
                     "epoch":"store", "sequence":42, "providerUpdates":{"checksEnabled":false,"entries":[]},
@@ -366,7 +366,7 @@ mod tests {
                 view.ensure_composer(&key, window, cx).unwrap();
                 let composer = view.composer.as_mut().unwrap();
                 composer.draft.attachment_set = Some("batch".into());
-                composer.attachments.push(Attachment {name: "only.txt".into(), bytes: vec![7,8,9].into()});
+                composer.attachments.adopt(vec![Attachment {name: "only.txt".into(), bytes: vec![7,8,9].into()}]).unwrap();
                 view.park_composer();
                 view.refresh_local_work();
                 view

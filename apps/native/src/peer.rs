@@ -7,6 +7,7 @@ pub use activity::{
     ArchiveUpdate, ProjectStart, ProjectStarts, ReadTransfer,
 };
 mod attachments;
+pub use attachments::WindowBudget;
 mod delivery;
 mod files;
 mod forks;
@@ -103,7 +104,7 @@ pub struct PeerView {
     import: Option<import::Import>,
     upload: Option<attachments::Upload>,
     retained: retention::Retained,
-    parked_files: (usize, usize),
+    attachment_budget: WindowBudget,
     deliveries: Option<delivery::Deliveries>,
     local_work: local_work::Review,
     management: Option<lifecycle::Menu>,
@@ -139,6 +140,7 @@ impl PeerView {
         label: String,
         p: Palette,
         retained: Retained,
+        attachment_budget: WindowBudget,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut view = Self {
@@ -175,7 +177,7 @@ impl PeerView {
             import: None,
             upload: None,
             retained,
-            parked_files: (0, 0),
+            attachment_budget,
             deliveries: None,
             local_work: Default::default(),
             management: None,

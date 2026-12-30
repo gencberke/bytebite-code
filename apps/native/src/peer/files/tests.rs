@@ -19,6 +19,7 @@ fn navigating_away_cannot_drop_a_remote_write(cx: &mut gpui::TestAppContext) {
                     "Remote".into(),
                     palette,
                     Retained::default(),
+                    Default::default(),
                     cx,
                 );
                 // Keep the operation queued on the UI thread without dialing a host.
@@ -105,7 +106,7 @@ fn hidden_paused_transfers_wait_for_the_original_session_and_user(cx: &mut gpui:
             };
             for writing in [false, true] {
                 let view = cx.new(|cx| PeerView::new(
-                    remote.clone(), peer.clone(), "Remote".into(), palette, Retained::default(), cx,
+                    remote.clone(), peer.clone(), "Remote".into(), palette, Retained::default(), Default::default(), cx,
                 ));
                 view.update(cx, |view, cx| {
                     let restore_session = |view: &mut PeerView| {

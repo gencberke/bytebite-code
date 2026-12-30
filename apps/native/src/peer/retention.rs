@@ -7,7 +7,7 @@ struct Saved {
     parked: Uuid,
     key: DraftKey,
     draft: Draft,
-    files: Vec<attachments::Attachment>,
+    files: attachments::DraftFiles,
     unsaved: Option<&'static str>,
 }
 
@@ -162,10 +162,7 @@ impl Parked {
         true
     }
 
-    pub fn reserve_files(&self, view: &mut PeerView) {
-        view.parked_files = self.usage();
-    }
-
+    #[cfg(test)]
     fn usage(&self) -> (usize, usize) {
         self.0
             .iter()
@@ -291,10 +288,11 @@ impl Retained {
         };
         self.drafts.iter().any(|d| d.key == start)
     }
+    #[cfg(test)]
     pub(super) fn usage(&self) -> (usize, usize) {
         self.drafts
             .iter()
-            .flat_map(|d| &d.files)
+            .flat_map(|d| d.files.iter())
             .fold((0, 0), |(n, total), file| (n + 1, total + file.bytes.len()))
     }
 
@@ -302,7 +300,7 @@ impl Retained {
         &mut self,
         key: &DraftKey,
         stored: Result<Draft, &'static str>,
-    ) -> Result<(Draft, Vec<attachments::Attachment>, Option<&'static str>), &'static str> {
+    ) -> Result<(Draft, Option<attachments::DraftFiles>, Option<&'static str>), &'static str> {
         let index = self.drafts.iter().position(|s| {
             s.key == *key
                 && (s.unsaved.is_some()
@@ -313,11 +311,11 @@ impl Retained {
         if let Some(index) = index {
             let saved = self.drafts.swap_remove(index);
             if saved.unsaved.is_some() {
-                return Ok((saved.draft, saved.files, saved.unsaved));
+                return Ok((saved.draft, Some(saved.files), saved.unsaved));
             }
-            return Ok((stored?, saved.files, None));
+            return Ok((stored?, Some(saved.files), None));
         }
-        Ok((stored?, vec![], None))
+        Ok((stored?, None, None))
     }
 
     pub(super) fn has_held_files(&self, key: &DraftKey, intent: &str) -> bool {
@@ -413,6 +411,13 @@ pub(in crate::peer) mod tests {
     };
 
     fn parked(unsaved: Option<&'static str>) -> Saved {
+        let mut files = super::attachments::WindowBudget::default().empty();
+        files
+            .adopt(vec![Attachment {
+                name: "pasted.png".into(),
+                bytes: vec![1, 2, 3].into(),
+            }])
+            .unwrap();
         Saved {
             parked: Uuid::new_v4(),
             key: DraftKey::test_key(),
@@ -421,10 +426,7 @@ pub(in crate::peer) mod tests {
                 attachment_set: Some("batch".into()),
                 ..Default::default()
             },
-            files: vec![Attachment {
-                name: "pasted.png".into(),
-                bytes: vec![1, 2, 3].into(),
-            }],
+            files,
             unsaved,
         }
     }
@@ -553,7 +555,7 @@ pub(in crate::peer) mod tests {
             };
             let (draft, files, error) = visit.recover(&key, Err("disk full")).unwrap();
             assert_eq!(draft.text, host);
-            assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
+            assert_eq!(files.unwrap()[0].bytes.as_slice(), &[1, 2, 3]);
             assert_eq!(error, Some("disk full"));
             window.put((host.into(), visit));
         }
@@ -634,7 +636,7 @@ pub(in crate::peer) mod tests {
         assert_eq!(memory.usage(), (1, 3));
         let (draft, files, retry) = memory.recover(&key, Err("locked")).unwrap();
         assert_eq!(draft.text, "local revision");
-        assert_eq!(files[0].bytes.as_slice(), &[1, 2, 3]);
+        assert_eq!(files.unwrap()[0].bytes.as_slice(), &[1, 2, 3]);
         assert_eq!(retry, Some("locked"));
         assert_eq!(memory.usage(), (0, 0));
     }
@@ -655,7 +657,7 @@ pub(in crate::peer) mod tests {
         assert_eq!(memory.usage(), (1, 3));
         assert!(memory.has_held_files(&key, "unconfirmed"));
         let (draft, files, error) = memory.recover(&key, Err("locked")).unwrap();
-        assert!(files.is_empty());
+        assert!(files.unwrap().is_empty());
         assert_eq!(draft.text, "local revision");
         assert_eq!(draft.attachment_set.as_deref(), Some("batch"));
         assert_eq!(error, Some("disk full"));
@@ -674,7 +676,7 @@ pub(in crate::peer) mod tests {
         let (draft, files, _) = memory.recover(&key, Ok(parked(None).draft)).unwrap();
         memory.drafts.push(Saved {
             draft,
-            files,
+            files: files.unwrap(),
             ..parked(None)
         });
         assert!(!memory.remove_local(&key, id));
@@ -724,6 +726,49 @@ pub(in crate::peer) mod tests {
     }
 
     #[test]
+    fn parked_visits_keep_their_charge_until_the_exact_copies_are_released() {
+        let budget = super::attachments::WindowBudget::default();
+        let file = Attachment {
+            name: "part.txt".into(),
+            bytes: vec![1].into(),
+        };
+        let mut window = Parked::default();
+        for host in ["A", "B"] {
+            let mut visit = saved_visit(host);
+            let saved = &mut visit.drafts[0];
+            saved.files = budget.empty();
+            saved.files.adopt(vec![file.clone(); 100]).unwrap();
+            saved.unsaved = None;
+            if host == "A" {
+                saved.draft.pending = Some("one".into());
+            }
+            window.put((host.into(), visit));
+        }
+        let mut other = budget.empty();
+        let peer = |host| connected_peer("account", host, host, &["read", "operate"]);
+        let mut a = window.take_for_epoch(&peer("A"), Some("old")).unwrap();
+        let key = a.key().unwrap().clone();
+        a.accepted(&key, "wrong");
+        assert!(other.adopt(vec![file.clone()]).is_err());
+        a.accepted(&key, "one");
+        other.adopt(vec![file.clone(); 100]).unwrap();
+        let mut b = window.take_for_epoch(&peer("B"), Some("old")).unwrap();
+        let key = b.key().unwrap().clone();
+        let (_, mounted, _) = b.recover(&key, Ok(parked(None).draft)).unwrap();
+        let mut third = budget.empty();
+        assert!(third.adopt(vec![file.clone()]).is_err());
+        let saved = Saved {
+            key: key.clone(),
+            files: mounted.unwrap(),
+            ..parked(None)
+        };
+        let id = saved.parked;
+        b.drafts.push(saved);
+        assert!(b.remove_local(&key, id));
+        third.adopt(vec![file; 100]).unwrap();
+    }
+
+    #[test]
     fn set_aside_files_follow_only_the_original_batch_and_receipt() {
         let mut memory = Retained::default();
         let mut original = parked(None);
@@ -732,10 +777,10 @@ pub(in crate::peer) mod tests {
         let draft = original.draft.clone();
         memory.drafts.push(original);
         let (_, files, _) = memory.recover(&key, Ok(Draft::default())).unwrap();
-        assert!(files.is_empty());
+        assert!(files.is_none());
         memory.accepted(&key, "new");
         assert_eq!(memory.usage(), (1, 3));
         let (_, files, _) = memory.recover(&key, Ok(draft)).unwrap();
-        assert_eq!(files.len(), 1);
+        assert_eq!(files.unwrap().len(), 1);
     }
 }
