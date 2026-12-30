@@ -147,6 +147,8 @@ enum Step {
         #[serde(default)]
         recalled_files: bool,
         #[serde(default)]
+        dropped_files: bool,
+        #[serde(default)]
         pending_first: bool,
     },
     HoldPageReads,
@@ -926,6 +928,7 @@ impl Plan {
                     queued_text,
                     new_session,
                     recalled_files,
+                    dropped_files,
                     pending_first,
                 } => loop {
                     let saved = cx.update(|_, cx| -> Result<bool> {
@@ -947,7 +950,7 @@ impl Plan {
                                 text: if *long_prefix { long_message() + text } else { text.clone() },
                                 ..recall_context.clone().unwrap_or_default()
                             };
-                            if *recalled_files {
+                            if *recalled_files || *dropped_files {
                                 expected
                                     .attachment_ids
                                     .clone_from(&tab.draft.attachment_ids);
@@ -981,6 +984,9 @@ impl Plan {
                             }
                             if *recalled_files {
                                 files::check_recall(d, tab)?;
+                            }
+                            if *dropped_files {
+                                files::check_drop(d, tab)?;
                             }
                             Ok(true)
                         })?
@@ -1892,6 +1898,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             (
                 "draft_files".into(),
                 json!(tab.map(|t| t.draft.attachment_ids.len())),
+            ),
+            (
+                "waiting_for_files".into(),
+                json!(tab.is_some_and(|t| t.intake.waiting())),
             ),
             (
                 "preparing_files".into(),

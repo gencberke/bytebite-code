@@ -50,7 +50,7 @@ const followUp = 'One more'
 const queueText = 'Remove this follow up'
 const savedQueueText = queueText + ' saved'
 
-function sendWithFiles() {
+function sendWithFiles(deferred = false) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
     { op: 'resize', width: 1280, height: 850 },
@@ -58,10 +58,22 @@ function sendWithFiles() {
     { op: 'text', text: question },
     { op: 'files', gesture: 'enter' },
     wait({ file_drag: true }),
+    ...(deferred ? [{ op: 'hold_intake' }] : []),
     { op: 'files', gesture: 'drop' },
-    wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
-    { op: 'files', gesture: 'remove_sources' },
-    press('enter')
+    ...(deferred
+      ? [
+          wait({ preparing_files: true, editor: true }),
+          press('enter'),
+          wait({ waiting_for_files: true }),
+          { op: 'release_intake' },
+          wait({ preparing_files: false, draft_files: 0, sessions: 1 }),
+          { op: 'files', gesture: 'remove_sources' }
+        ]
+      : [
+          wait({ draft_files: 2, preparing_files: false, file_drag: false, editor: true }),
+          { op: 'files', gesture: 'remove_sources' },
+          press('enter')
+        ])
   ]
 }
 
@@ -224,7 +236,7 @@ function lateFirstReceipt(interrupted) {
 
 // Follow the published row while New still owns the pending first message.
 // Never infer its identity from the title or from the number of rows.
-function stopBeforeReceipt(locked) {
+function stopBeforeReceipt(locked, intake = false) {
   const suffix = unsent.slice(question.length)
   return {
     stopBeforeReceipt: true,
@@ -247,6 +259,28 @@ function stopBeforeReceipt(locked) {
         : []),
       sidebar('open'),
       wait({ session: true, sessions: 1, tabs: 2, status: 'working', stop_pending: false, read_only: locked }),
+      ...(intake
+        ? [
+            wait({ editor: true, history: true, queued: 0 }),
+            { op: 'text', text: queueText },
+            press('enter'),
+            wait({ queued: 1, queue_waiting: true, sending: false, draft_bytes: 0, editor: true }),
+            { op: 'text', text: followUp },
+            { op: 'hold_intake' },
+            { op: 'files', gesture: 'enter' },
+            wait({ file_drag: true }),
+            { op: 'files', gesture: 'drop' },
+            wait({ preparing_files: true, editor: true, draft_files: 0 }),
+            press('enter'),
+            wait({ waiting_for_files: true, queue_waiting: true, status: 'working', queued: 1 }),
+            { op: 'click_remove_queued' },
+            wait({ waiting_for_files: true, status: 'working', queued: 0 }),
+            { op: 'release_intake' },
+            wait({ preparing_files: false, status: 'working', queued: 0, sending: false, draft_files: 2 }),
+            { op: 'files', gesture: 'remove_sources' },
+            { op: 'check_draft', text: followUp, dropped_files: true }
+          ]
+        : []),
       capture,
       { op: 'click_stop' },
       wait({ status: 'interrupted', stop_pending: false }),
@@ -268,7 +302,9 @@ function stopBeforeReceipt(locked) {
         sending: false,
         read_only: false
       }),
-      { op: 'check_draft', text: suffix.trimStart() },
+      intake
+        ? { op: 'check_draft', text: followUp + '\n\n' + suffix.trimStart(), dropped_files: true }
+        : { op: 'check_draft', text: suffix.trimStart() },
       capture
     ]
   }
@@ -1456,6 +1492,7 @@ export const journeys = {
     ]
   },
   'stop-before-receipt': stopBeforeReceipt(false),
+  'intake-queue-race': stopBeforeReceipt(false, true),
   'stop-before-receipt-locked': stopBeforeReceipt(true),
   'late-first-receipt': lateFirstReceipt(false),
   'lost-first-receipt': lateFirstReceipt(true),
@@ -1658,7 +1695,7 @@ export const journeys = {
   'recall-message': {
     reply: 'Completed',
     steps: [
-      ...sendWithFiles(),
+      ...sendWithFiles(true),
       wait({ sessions: 1, turns: 1, status: 'completed', runtime_present: false, editor: true, draft_files: 0 }),
       { op: 'check_draft', text: '' },
       capture,
@@ -2774,6 +2811,7 @@ export const journeys = {
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
   ['stop-before-receipt', 3],
+  ['intake-queue-race', 3],
   ['stop-before-receipt-locked', 3],
   ['session-menu-keys', 4],
   ['activity-archive', 3],

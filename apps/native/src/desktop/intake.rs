@@ -3,7 +3,7 @@
 mod files;
 mod paste;
 use super::*;
-use bytebite_code_native_client::workspace_access::PreparedFiles;
+use bytebite_code_native_client::workspace_access::{LocalTarget, PreparedFiles};
 use std::path::PathBuf;
 
 pub(super) const QUIT_NOTICE: &str = "Wait for attachments to finish before quitting.";
@@ -41,6 +41,7 @@ pub(super) struct Intent {
     alternate: bool,
     action: edits::Action,
     turn: Option<(String, TurnStatus)>,
+    queue: Option<LocalTarget>,
     last_started: Option<f64>,
     generation: u64,
     workspace: Option<String>,
@@ -312,6 +313,13 @@ impl Desktop {
                 .control()
                 .and_then(|c| c.latest_turn.as_ref())
                 .map(|t| (t.id.clone(), t.status.clone())),
+            // Even within the same Turn a removal, edit or pause invalidates
+            // the queue seen on Enter. Reuse the model's cached observation.
+            queue: tab
+                .session
+                .as_deref()
+                .and_then(|id| self.model.queue_target(id))
+                .cloned(),
             last_started: self.summary(key).and_then(|s| s.latest_turn_started_at_ms),
             generation: tab.generation,
             workspace: self.summary(key).map(|s| s.workspace.clone()).or_else(|| {

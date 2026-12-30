@@ -62,6 +62,29 @@ impl Samples {
     }
 }
 
+/// Both handles must still belong to this editor after removing the sources.
+pub(super) fn check_drop(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
+    let ids = &tab.draft.attachment_ids;
+    ensure!(
+        ids.len() == 2 && ids[0] != ids[1],
+        "expected both dropped files"
+    );
+    for (id, name) in ids.iter().zip(["Notes.txt", "Chart.png"]) {
+        let file = d
+            .host
+            .workspace
+            .read_draft_attachment(tab.session.as_deref(), id)
+            .map_err(anyhow::Error::msg)?;
+        ensure!(
+            file.attachment.id == *id
+                && file.attachment.name == name
+                && !file.data_base64.is_empty(),
+            "missing dropped file {name}"
+        );
+    }
+    Ok(())
+}
+
 /// Compare the two small samples after their source directory was removed.
 /// The original message must still own its files and the draft must own copies.
 pub(super) fn check_recall(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
