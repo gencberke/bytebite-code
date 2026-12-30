@@ -1242,11 +1242,14 @@ impl Desktop {
     }
 
     fn step_session(&mut self, direction: i8, w: &mut Window, cx: &mut Cx) {
+        // A focused empty composer still owns plain Up (recall), but the
+        // modified arrows navigate. Never move a caret or abandon IME text.
         if direction != 0
-            && self
-                .tabs
-                .values()
-                .any(|tab| tab.input.focus_handle(cx).is_focused(w))
+            && let Some(field) = w.focused_input(cx)
+            && !matches!(field, gpui_component::input::AnyInputState::Textarea(ref input)
+                if self.tabs.values().any(|tab| tab.input == *input)
+                    && input.read(cx).text().len() == 0
+                    && !input.read(cx).is_composing())
         {
             cx.propagate();
             return;

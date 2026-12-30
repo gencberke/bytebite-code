@@ -25,12 +25,15 @@ use gpui::{
 };
 use gpui_component::Root;
 use host::Host;
-use std::{cell::Cell, rc::Rc, sync::Arc, time::Duration};
+use std::{cell::RefCell, rc::Rc, sync::Arc, time::Duration};
 
 actions!(
     bytebite,
     [
         Quit,
+        HideApplication,
+        HideOthers,
+        ShowAll,
         NewSession,
         ToggleSidebar,
         Search,
@@ -76,6 +79,12 @@ fn keybindings(cx: &mut App) {
         KeyBinding::new(shortcut!("2"), ActivityView, None),
         KeyBinding::new(shortcut!("up"), PreviousSession, None),
         KeyBinding::new(shortcut!("down"), NextSession, None),
+        // Override GPUI's macOS move-to-start/end at the same input depth.
+        // The handler propagates back to the editor whenever it owns the key.
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-up", PreviousSession, Some("Input")),
+        #[cfg(target_os = "macos")]
+        KeyBinding::new("cmd-down", NextSession, Some("Input")),
         KeyBinding::new(shortcut!("b"), ToggleSidebar, None),
         KeyBinding::new(shortcut!("k"), Search, None),
         KeyBinding::new(shortcut!("f"), Find, None),
@@ -89,21 +98,54 @@ fn keybindings(cx: &mut App) {
         KeyBinding::new("tab", gpui::NoAction, Some("SessionActions")),
         KeyBinding::new("shift-tab", gpui::NoAction, Some("SessionActions")),
     ]);
-    cx.set_menus([
-        Menu::new("ByteBite Code Native").items([
-            MenuItem::action("Settings…", Settings),
+    let mut application = vec![
+        MenuItem::action("Settings…", Settings),
+        MenuItem::separator(),
+    ];
+    let mut edit = Vec::new();
+    if cfg!(target_os = "macos") {
+        use gpui::{OsAction, SystemMenuType};
+        use gpui_base::input;
+        cx.bind_keys([
+            KeyBinding::new("cmd-h", HideApplication, None),
+            KeyBinding::new("cmd-alt-h", HideOthers, None),
+        ]);
+        cx.on_action(|_: &HideApplication, cx| cx.hide());
+        cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
+        cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
+        application.extend([
+            MenuItem::os_submenu("Services", SystemMenuType::Services),
             MenuItem::separator(),
-            MenuItem::action("Quit ByteBite Code Native", Quit),
-        ]),
+            MenuItem::action("Hide ByteBite Code Native", HideApplication),
+            MenuItem::action("Hide Others", HideOthers),
+            MenuItem::action("Show All", ShowAll),
+            MenuItem::separator(),
+        ]);
+        // Let the first responder decide which actions are available.
+        edit.extend([
+            MenuItem::os_action("Undo", input::Undo, OsAction::Undo),
+            MenuItem::os_action("Redo", input::Redo, OsAction::Redo),
+            MenuItem::separator(),
+            MenuItem::os_action("Cut", input::Cut, OsAction::Cut),
+            MenuItem::os_action("Copy", input::Copy, OsAction::Copy),
+            MenuItem::os_action("Paste", input::Paste, OsAction::Paste),
+            MenuItem::os_action("Select All", input::SelectAll, OsAction::SelectAll),
+            MenuItem::separator(),
+        ]);
+    }
+    application.push(MenuItem::action("Quit ByteBite Code Native", Quit));
+    edit.extend([
+        MenuItem::action("Search sessions", Search),
+        MenuItem::action("Find in session", Find),
+    ]);
+    cx.set_menus([
+        Menu::new("ByteBite Code Native").items(application),
         Menu::new("File").items([
             MenuItem::action("New session", NewSession),
             MenuItem::action("New tab", NewTab),
             MenuItem::action("Close tab", CloseTab),
         ]),
-        Menu::new("Edit").items([
-            MenuItem::action("Search sessions", Search),
-            MenuItem::action("Find in session", Find),
-        ]),
+        Menu::new("Edit").items(edit),
         Menu::new("View").items([
             MenuItem::action("Toggle sidebar", ToggleSidebar),
             MenuItem::action("Toggle side panel", TogglePanel),
@@ -156,7 +198,9 @@ fn main() -> anyhow::Result<()> {
     let _guard = runtime.enter();
     let opening = runtime
         .block_on(tokio::task::spawn_blocking(|| {
-            let (host, store) = Host::open()?;
+            let Some((host, store)) = Host::open_or_activate()? else {
+                return Ok(None);
+            };
             let stream = match Connection::start(host.engine.clone()) {
                 Ok(stream) => stream,
                 Err(error) => {
@@ -166,12 +210,13 @@ fn main() -> anyhow::Result<()> {
             };
             let remote = remote::Remote::new(&host);
             let layout = desktop::WindowLayout::load(&host.directory);
-            Ok::<_, String>((Arc::new(host), store, remote, stream, layout))
+            Ok::<_, String>(Some((Arc::new(host), store, remote, stream, layout)))
         }))
         .map_err(anyhow::Error::from)
         .and_then(|result| result.map_err(anyhow::Error::msg));
     let (host, store, remote, stream, layout) = match opening {
-        Ok(ready) => ready,
+        Ok(Some(ready)) => ready,
+        Ok(None) => return Ok(()),
         Err(error) => {
             #[cfg(not(feature = "driver"))]
             {
@@ -189,10 +234,16 @@ fn main() -> anyhow::Result<()> {
     let app = gpui_platform::application().with_assets(icons::DesktopIcons);
     bytebite_code_native::notifications::prepare_activation();
     let app_host = host.clone();
-    app.on_reopen(|cx| {
-        cx.activate(true);
-        if let Some(window) = cx.windows().first() {
-            let _ = window.update(cx, |_, window, _| window.activate_window());
+    let desktop_slot = Rc::new(RefCell::new(
+        None::<(gpui::WeakEntity<Desktop>, gpui::AnyWindowHandle)>,
+    ));
+    let current = desktop_slot.clone();
+    app.on_reopen(move |cx| {
+        let target = current.borrow().clone();
+        if let Some((desktop, handle)) = target {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = desktop.update(cx, |this, cx| this.reopen(window, cx));
+            });
         }
     });
     app.run(move |cx: &mut App| {
@@ -208,9 +259,6 @@ fn main() -> anyhow::Result<()> {
         // Shutdown can arrive before a window opens.
         // Flush the live editor first, in the same synchronous callback:
         // GPUI gives the returned futures only 200 ms for cleanup.
-        let desktop_slot = Rc::new(Cell::new(
-            None::<(gpui::WeakEntity<Desktop>, gpui::AnyWindowHandle)>,
-        ));
         let quit_desktop = desktop_slot.clone();
         let quit_host = app_host.clone();
         cx.on_app_quit(move |cx| {
@@ -253,7 +301,7 @@ fn main() -> anyhow::Result<()> {
         let opening = cx.open_window(window_options, move |window, cx| {
             let desktop =
                 cx.new(|cx| Desktop::new(app_host, store, remote, stream, layout, window, cx));
-            desktop_slot.set(Some((desktop.downgrade(), window.window_handle())));
+            desktop_slot.replace(Some((desktop.downgrade(), window.window_handle())));
             #[cfg(target_os = "macos")]
             mac_quit::watch(&desktop, window, cx);
             #[cfg(feature = "driver")]

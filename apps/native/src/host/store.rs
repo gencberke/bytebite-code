@@ -9,9 +9,9 @@ use std::{
 };
 
 #[cfg(not(feature = "acceptance"))]
-const NAME: &str = "dev.bytebite.code.native";
+pub(super) const NAME: &str = "dev.bytebite.code.native";
 #[cfg(feature = "acceptance")]
-const NAME: &str = "store";
+pub(super) const NAME: &str = "store";
 
 #[cfg(not(feature = "acceptance"))]
 pub(super) fn application() -> Result<PathBuf, String> {
@@ -27,7 +27,15 @@ pub(super) struct Ownership {
     _directory: File,
 }
 
+#[cfg(any(test, feature = "acceptance"))]
 pub(super) fn acquire(path: &Path) -> Result<(PathBuf, Ownership), String> {
+    let (directory, owner) = claim(path)?;
+    Ok((directory, owner.ok_or("The store is already in use.")?))
+}
+
+// Only contention on a validated store is an invitation to activate its
+// owner. A bad path, a missing marker or an access error must stay an error.
+pub(super) fn claim(path: &Path) -> Result<(PathBuf, Option<Ownership>), String> {
     if !path.is_absolute() || path.file_name() != Some(NAME.as_ref()) {
         return Err(format!(
             "Expected an absolute path to a dedicated {NAME} directory."
@@ -43,14 +51,14 @@ pub(super) fn acquire(path: &Path) -> Result<(PathBuf, Ownership), String> {
         .map_err(|error| format!("Cannot open {} exclusively. {error}", directory.display()))?;
     Ok((
         directory,
-        Ownership {
-            _lock: lock,
+        lock.map(|file| Ownership {
+            _lock: file,
             _directory: pin,
-        },
+        }),
     ))
 }
 
-fn lock(directory: &Path) -> std::io::Result<File> {
+fn lock(directory: &Path) -> std::io::Result<Option<File>> {
     #[cfg(feature = "acceptance")]
     let file = directory.join(".bytebite-native-acceptance.lock");
     #[cfg(not(feature = "acceptance"))]
@@ -73,9 +81,23 @@ fn lock(directory: &Path) -> std::io::Result<File> {
             .mode(0o600)
             .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
     }
-    let lock = options.open(file)?;
-    lock.try_lock()?;
-    Ok(lock)
+    let lock = match options.open(&file) {
+        // Another first launch may have created the marker since read_dir.
+        // Join that exact lock, but never create a replacement on a retry.
+        Err(error)
+            if empty
+                && error.kind() == std::io::ErrorKind::AlreadyExists
+                && file.symlink_metadata().is_ok_and(|meta| meta.is_file()) =>
+        {
+            options.create_new(false).open(file)?
+        }
+        other => other?,
+    };
+    match lock.try_lock() {
+        Ok(()) => Ok(Some(lock)),
+        Err(std::fs::TryLockError::WouldBlock) => Ok(None),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
 }
 
 #[cfg(windows)]

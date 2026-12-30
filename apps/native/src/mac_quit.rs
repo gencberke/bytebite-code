@@ -80,8 +80,7 @@ pub(super) fn watch(desktop: &Entity<Desktop>, window: &mut Window, cx: &mut App
                     let desktop = desktop.upgrade()?;
                     desktop.update(cx, |this, cx| {
                         if !window.is_visible() {
-                            cx.activate(true);
-                            window.activate_window();
+                            this.reopen(window, cx);
                         }
                         if !window.has_active_prompt() {
                             this.request_close(true, window, cx);

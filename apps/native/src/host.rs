@@ -1,6 +1,11 @@
 //! One process owns the store, engine and both external admission paths.
 #[cfg(feature = "acceptance")]
 mod acceptance;
+#[cfg(all(
+    any(windows, target_os = "linux"),
+    any(test, not(feature = "acceptance"))
+))]
+mod activation;
 mod agent_endpoint;
 #[cfg(not(feature = "acceptance"))]
 mod providers;
@@ -20,6 +25,7 @@ pub struct Host {
     pub upgraded: bool,
     pub(crate) imported_channel: Option<crate::app_updates::Channel>,
     pub errors: Option<ErrorLog>,
+    pub reopen: Option<async_channel::Receiver<()>>,
     endpoint: Option<Arc<AgentEndpoint>>,
     started: std::sync::Once,
     stopped: OnceCell<()>,
@@ -30,7 +36,8 @@ pub struct Host {
 impl Host {
     /// Call on a worker with the application's Tokio runtime entered. Storage
     /// and runtime recovery must be owned before provider discovery begins.
-    pub fn open() -> Result<(Self, DraftStore), String> {
+    /// None means another instance owns this profile and took the launch.
+    pub fn open_or_activate() -> Result<Option<(Self, DraftStore)>, String> {
         #[cfg(feature = "acceptance")]
         let launch = acceptance::Launch::read()?;
         #[cfg(feature = "acceptance")]
@@ -38,7 +45,24 @@ impl Host {
         #[cfg(not(feature = "acceptance"))]
         let path = store::application()?;
 
+        #[cfg(feature = "acceptance")]
         let (directory, ownership) = store::acquire(&path)?;
+        #[cfg(not(feature = "acceptance"))]
+        let (directory, ownership) = {
+            let (directory, owner) = store::claim(&path)?;
+            let Some(owner) = owner else {
+                #[cfg(any(windows, target_os = "linux"))]
+                if activation::request(&directory) {
+                    return Ok(None);
+                }
+                return Err("The store is already in use.".into());
+            };
+            (directory, owner)
+        };
+        #[cfg(all(any(windows, target_os = "linux"), not(feature = "acceptance")))]
+        let reopen = activation::listen(&directory);
+        #[cfg(any(feature = "acceptance", not(any(windows, target_os = "linux"))))]
+        let reopen = None;
         #[cfg(feature = "acceptance")]
         let (providers, workspace) = launch.providers(&directory)?;
         #[cfg(not(feature = "acceptance"))]
@@ -91,6 +115,7 @@ impl Host {
             .unwrap_or(false)
         });
         let host = Self {
+            reopen,
             upgraded,
             imported_channel,
             engine,
@@ -102,7 +127,7 @@ impl Host {
             stopped: OnceCell::new(),
             _ownership: ownership,
         };
-        Ok((host, store))
+        Ok(Some((host, store)))
     }
 
     /// Startup checks arm the engine's automatic resume timers. The first
@@ -125,6 +150,9 @@ impl Host {
     }
 
     fn close_access(&self) {
+        if let Some(reopen) = &self.reopen {
+            reopen.close();
+        }
         self.remote.shutdown();
         if let Some(endpoint) = &self.endpoint {
             endpoint.close();

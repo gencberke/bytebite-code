@@ -214,6 +214,8 @@ enum Key {
     Backspace,
     Up,
     Down,
+    SessionUp,
+    SessionDown,
     Home,
     End,
     PageUp,
@@ -309,7 +311,7 @@ impl Plan {
                     .canonicalize()?
                     == root
             {
-                // Host::open creates a new private store and pins its inode.
+                // The host creates a new private store and pins its inode.
                 continue;
             }
             ensure!(
@@ -1312,6 +1314,10 @@ impl Plan {
                         Key::Backspace => "backspace",
                         Key::Up => "up",
                         Key::Down => "down",
+                        Key::SessionUp if cfg!(target_os = "macos") => "cmd-up",
+                        Key::SessionDown if cfg!(target_os = "macos") => "cmd-down",
+                        Key::SessionUp => "ctrl-up",
+                        Key::SessionDown => "ctrl-down",
                         Key::Home => "home",
                         Key::PageUp => "pageup",
                         Key::PageDown => "pagedown",

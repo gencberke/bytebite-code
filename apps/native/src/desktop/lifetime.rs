@@ -12,6 +12,17 @@ pub(super) enum Phase {
 }
 
 impl Desktop {
+    // A confirmation can still be cancelled. Once cleanup starts neither
+    // a launch, a Dock click nor a late notification may revive the window.
+    pub(crate) fn reopen(&self, window: &mut Window, cx: &mut Cx) {
+        if self.close_phase == Phase::Finishing {
+            return;
+        }
+        self.notifications.clear();
+        cx.activate(true);
+        window.activate_window();
+    }
+
     pub(super) fn sync_window_reads(&mut self, visible: bool, cx: &mut Cx) {
         if self.usage_watch.visible == visible {
             return;

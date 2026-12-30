@@ -342,6 +342,19 @@ impl Desktop {
         })
         .detach();
         let cleanup = notifications.clone();
+        if let Some(requests) = host.reopen.clone() {
+            cx.spawn_in(window, async move |this, cx| {
+                while requests.recv().await.is_ok() {
+                    if this
+                        .update_in(cx, |this, window, cx| this.reopen(window, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         gpui::App::on_app_quit(cx, move |_| {
             let cleanup = cleanup.clone();
             async move {
@@ -353,9 +366,7 @@ impl Desktop {
             while let Ok(session) = clicks.recv().await {
                 if this
                     .update_in(cx, |this, window, cx| {
-                        this.notifications.clear();
-                        cx.activate(true);
-                        window.activate_window();
+                        this.reopen(window, cx);
                         if this.closing() || this.onboarding() {
                             return;
                         }
