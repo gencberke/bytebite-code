@@ -1355,6 +1355,22 @@ const childList = { ...heldChildren, menu: null, inspector: true, panel_kind: 's
 const childReport = { ...childList, panel_kind: 'detail', child_report: true }
 
 export const journeys = {
+  'details-changes': {
+    reply: 'Note ready.',
+    steps: [
+      ...completedSession().slice(0, -2),
+      { op: 'await_signal', name: 'reply-visible' },
+      wait({ turns: 1, history: true }),
+      click(1228, 18),
+      wait({ menu: 'detail', details_ready: true, detail_changes: 'No changes', inspector: false }),
+      capture,
+      { op: 'mark', name: 'details-open' },
+      wait({ status: 'completed', turns: 1 }),
+      capture,
+      { ...wait({ menu: 'detail', detail_changes: '1 file   +1   −0', inspector: false }), timeout_ms: 3500 },
+      capture
+    ]
+  },
   'generated-files': {
     reply: 'Reports ready.',
     steps: [

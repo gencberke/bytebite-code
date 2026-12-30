@@ -306,7 +306,7 @@ if (journey.unavailableMainHistory || journey.restoreTranscript)
 if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')
 if (reply) {
   await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
-  if (!generatedFiles) await writeFile(join(control, 'continue'), '')
+  if (!generatedFiles && name !== 'details-changes') await writeFile(join(control, 'continue'), '')
 }
 const child = spawn(host, ['--acceptance-steps', steps], {
   cwd: root,
@@ -421,6 +421,13 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'details-changes' && (await observed(join(control, 'peer.jsonl'), '"stage":"measure-stream-emitted"'))) {
+    await writeFile(join(control, 'reply-visible'), '')
+    if (await observed(eventsFile, '"name":"details-open"')) {
+      await writeFile(join(workspace, 'note.txt'), 'New note.\n', { flag: 'wx' })
+      await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+    }
+  }
   if (generatedFiles && (await observed(join(control, 'peer.jsonl'), '"stage":"measure-stream-emitted"'))) {
     // Inside the real Turn checkpoint interval, before scripted Turn completion.
     await mkdir(join(workspace, 'a'))

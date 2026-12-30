@@ -627,6 +627,7 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
+                this.refresh_detail_changes(true, cx);
                 this.check_accounts_on_focus();
                 this.refresh_activity_checkouts(cx);
             }
@@ -787,6 +788,7 @@ impl Desktop {
                 .update(cx, |view, cx| view.child_updates(&events, window, cx));
         }
         let mut refresh_checkouts = false;
+        let mut changed_workspaces = HashSet::new();
         let mut sidebar = false;
         let mut refresh = false;
         let mut archive_changed = false;
@@ -798,7 +800,12 @@ impl Desktop {
             self.sidebar_state.undo.observe(&event);
             use EngineUpdate::*;
             match &event.update {
-                CheckoutSwitched { .. } => {
+                CheckoutSwitched { session_ids } => {
+                    for id in session_ids {
+                        if let Some(session) = self.model.session(id) {
+                            changed_workspaces.insert(session.workspace.clone());
+                        }
+                    }
                     refresh_checkouts = true;
                     self.before_checkout(cx);
                 }
@@ -858,6 +865,13 @@ impl Desktop {
                 && session.archive.is_none()
             {
                 let previous = self.model.session(&session.id);
+                // Refresh once on settlement. Later checkpoint and usage
+                // updates can repeat the final Turn status.
+                if previous.is_some_and(|old| old.latest_turn_status.is_active())
+                    && !session.latest_turn_status.is_active()
+                {
+                    changed_workspaces.insert(session.workspace.clone());
+                }
                 if previous
                     .is_none_or(|old| old.workspace != session.workspace || old.archive.is_some())
                 {
@@ -1007,6 +1021,21 @@ impl Desktop {
                 self.reset_panels(cx);
             }
         }
+        if !changed_workspaces.is_empty() {
+            self.refresh_workspace_views(
+                |workspace| {
+                    let path = std::path::Path::new(workspace);
+                    !workspace.is_empty()
+                        && changed_workspaces.iter().any(|other| {
+                            !other.is_empty()
+                                && (path.starts_with(other)
+                                    || std::path::Path::new(other).starts_with(path))
+                        })
+                },
+                window,
+                cx,
+            );
+        }
         sidebar |= self.observe_sidebar_choices(false, cx);
         if archive_changed {
             self.preferences
@@ -1058,6 +1087,24 @@ impl Desktop {
         }
         self.sync_import(window, cx);
         cx.notify();
+    }
+
+    fn refresh_workspace_views(
+        &mut self,
+        affected: impl Fn(&str) -> bool,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        for reader in
+            std::iter::once(&self.inspector).chain(self.other_panel.as_ref().map(|p| &p.view))
+        {
+            reader.update(cx, |view, cx| {
+                view.refresh_changes_if(&affected, window, cx)
+            });
+        }
+        if self.detail_workspace().is_some_and(affected) {
+            self.refresh_detail_changes(false, cx);
+        }
     }
 
     fn onboarding(&self) -> bool {

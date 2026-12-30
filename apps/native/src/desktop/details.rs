@@ -85,7 +85,9 @@ pub(super) struct State {
     export: export::Feedback,
     tasks: TaskRoster,
     files: Files,
-    _counts: Option<Task<()>>,
+    counts: Option<Task<()>>,
+    counts_changed: bool,
+    counts_read: Option<Instant>,
     _status: Option<Task<()>>,
     agent_read: Option<Task<()>>,
     agents_changed: bool,
@@ -166,10 +168,21 @@ enum Destination {
 
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(super) fn details_ready(&self) -> bool {
+    pub(super) fn details_ready(&self, cx: &App) -> bool {
         self.valid_details().is_some_and(|s| {
-            s.changes.is_some() && s.tasks.ready() && s.agent_read.is_none() && !s.files.busy
+            self.detail_changes(cx).is_some()
+                && s.tasks.ready()
+                && s.agent_read.is_none()
+                && !s.files.busy
         })
+    }
+
+    pub(super) fn detail_changes<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
+        let state = self.valid_details()?;
+        self.inspector
+            .read(cx)
+            .changes_summary(self.summary(state.key)?)
+            .or(state.changes.as_deref())
     }
 
     #[cfg(feature = "driver")]
@@ -226,36 +239,13 @@ impl Desktop {
                     });
             }))
         };
-        let changes = self
-            .inspector
-            .read(cx)
-            .changes_summary(summary)
-            .map(str::to_owned);
-        let counts = if changes.is_some() {
-            None
-        } else {
-            let read = Inspector::workspace_summary(
-                self.host.workspace.clone(),
-                session.clone(),
-                workspace.clone(),
-            );
-            Some(cx.spawn(async move |this, cx| {
-                let value = read.await.unwrap_or_else(|_| "Changes unavailable".into());
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
-                        state.changes = Some(value);
-                        cx.notify();
-                    }
-                });
-            }))
-        };
         self.details = Some(State {
             panel,
             key,
             session,
             workspace,
             epoch: self.model.snapshot.epoch.clone(),
-            changes,
+            changes: None,
             agents: String::new(),
             agent_items: None,
             agent_changes: Default::default(),
@@ -265,12 +255,69 @@ impl Desktop {
             agents_changed: false,
             tasks,
             files: Files::default(),
-            _counts: counts,
+            counts: None,
+            counts_changed: false,
+            counts_read: None,
             _status: status,
             _attachments: None,
         });
+        self.refresh_detail_changes(false, cx);
         self.read_detail_agents(cx);
         self.read_detail_files(cx);
+    }
+
+    pub(super) fn refresh_detail_changes(&mut self, focus: bool, cx: &mut Cx) {
+        let Some(state) = self.valid_details() else {
+            return;
+        };
+        if self
+            .summary(state.key)
+            .is_some_and(|s| self.inspector.read(cx).changes_summary(s).is_some())
+        {
+            // The visible inspector already owns this read.
+            return;
+        }
+        let Some(state) = &mut self.details else {
+            return;
+        };
+        if state.counts.is_some() {
+            state.counts_changed |= !focus;
+            return;
+        }
+        if focus
+            && state
+                .counts_read
+                .is_some_and(|at| at.elapsed() < Inspector::CHANGES_FRESH_FOR)
+        {
+            return;
+        }
+        state.counts_changed = false;
+        let panel = state.panel;
+        let read = Inspector::workspace_summary(
+            self.host.workspace.clone(),
+            state.session.clone(),
+            state.workspace.clone(),
+        );
+        state.counts = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) else {
+                    return;
+                };
+                state.counts = None;
+                if state.counts_changed {
+                    this.refresh_detail_changes(false, cx);
+                    return;
+                }
+                state.counts_read = result.is_ok().then(Instant::now);
+                state.changes = Some(result.unwrap_or_else(|_| "Changes unavailable".into()));
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn detail_workspace(&self) -> Option<&str> {
+        self.valid_details().map(|s| s.workspace.as_str())
     }
 
     pub(super) fn update_detail_agents(&mut self, events: &[EngineEvent], cx: &mut Cx) {
@@ -495,12 +542,7 @@ impl Desktop {
         };
         let control = self.tabs[&key].control();
         let checkout = control.and_then(|c| c.checkout.as_ref());
-        let change = self
-            .inspector
-            .read(cx)
-            .changes_summary(session)
-            .or(state.changes.as_deref())
-            .unwrap_or("Reading changes…");
+        let change = self.detail_changes(cx).unwrap_or("Reading changes…");
         let git = change != "No Git";
         let mut location = line()
             .min_h(px(32.))

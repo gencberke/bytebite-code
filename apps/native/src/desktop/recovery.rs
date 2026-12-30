@@ -251,6 +251,10 @@ impl Desktop {
         }
         self.sync_branches(window, cx);
         self.sync_surface(window, cx);
+        if reload_history {
+            // A subscription gap can conceal the final workspace update.
+            self.refresh_workspace_views(|_| true, window, cx);
+        }
         self.sync_import(window, cx);
     }
 }

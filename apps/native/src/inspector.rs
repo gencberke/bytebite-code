@@ -448,7 +448,7 @@ impl Inspector {
                     if view.error.is_some()
                         || list
                             .and_then(|s| s.page.changes_read_at)
-                            .is_none_or(|at| at.elapsed().as_secs() >= 10)
+                            .is_none_or(|at| at.elapsed() >= Self::CHANGES_FRESH_FOR)
                     {
                         view.reload(window, cx);
                     }
@@ -566,9 +566,7 @@ impl Inspector {
             && !self.side_selected()
             && matches!(
                 self.screen.location,
-                Location::Root(Tab::New | Tab::Changes | Tab::Session | Tab::Files)
-                    | Location::File { .. }
-                    | Location::Diff(_)
+                Location::Root(Tab::Session) | Location::File { .. }
             )
         {
             self.refresh_visible(window, cx);
@@ -863,6 +861,31 @@ impl Inspector {
             } else {
                 cx.notify()
             }
+        }
+    }
+
+    pub const CHANGES_FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+    /// Git summaries and tree marks follow overlapping workspaces. A sibling
+    /// Session must not restart the user's document or media preview.
+    pub fn refresh_changes_if(
+        &mut self,
+        affected: impl FnOnce(&str) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.visible
+            && !self.side_selected()
+            && matches!(
+                self.screen.location,
+                Location::Root(Tab::New | Tab::Changes | Tab::Files) | Location::Diff(_)
+            )
+            && self
+                .session
+                .as_ref()
+                .is_some_and(|s| affected(&s.workspace))
+        {
+            self.refresh_visible(window, cx);
         }
     }
 
