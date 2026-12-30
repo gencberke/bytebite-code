@@ -1719,16 +1719,16 @@ async fn restart_retries_only_the_removed_draft_copy_after_an_interrupted_unlink
         if restart == 1 {
             assert!(!path.try_exists().unwrap(), "removed draft copy leaked");
             // A completed deletion must not run again against a reused name.
-            fs::write(&path, b"replacement").unwrap();
+            fs::write(&path, b"replaced").unwrap();
         } else {
-            assert_eq!(fs::read(&path).unwrap(), b"replacement");
+            assert_eq!(fs::read(&path).unwrap(), b"replaced");
         }
         reopened.shutdown().await;
     }
 }
 
 #[tokio::test]
-async fn draft_removal_does_not_follow_a_redirected_store_or_delete_a_replacement() {
+async fn draft_removal_does_not_follow_a_redirected_store_or_delete_a_size_mismatch() {
     let folder = TempDir::new().unwrap();
     let peer = Arc::new(Peer::default());
     let engine = open(folder.path(), peer.clone());

@@ -8,7 +8,7 @@ use std::{
 };
 
 #[cfg(unix)]
-fn root(path: &Path) -> io::Result<File> {
+pub(super) fn root(path: &Path) -> io::Result<File> {
     use rustix::fs::{Mode, OFlags, open};
     let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::DIRECTORY | OFlags::CLOEXEC;
     Ok(open(path, flags, Mode::empty())?.into())

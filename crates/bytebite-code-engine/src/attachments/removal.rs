@@ -89,12 +89,37 @@ fn retry_batch(db: &Connection, directory: &Path) -> rusqlite::Result<usize> {
             .collect::<rusqlite::Result<Vec<_>>>()?
     };
     let count = rows.len();
+    if count == 0 {
+        return Ok(0);
+    }
+    #[cfg(unix)]
+    let Ok(ref directory) = super::publication::root(directory) else {
+        return Ok(0);
+    };
+    let mut outcomes = Vec::with_capacity(count);
     for (row, candidate) in rows {
-        let retry = candidate.is_some_and(|(name, size)| {
-            remove(directory, &name, size)
-                .is_err_and(|error| error.kind() != io::ErrorKind::NotFound)
-        });
-        if retry {
+        let outcome = match candidate {
+            None => Ok(false),
+            Some((name, size)) => match remove(directory, &name, size) {
+                // A previous launch may have unlinked but failed to sync.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(true),
+                result => result,
+            },
+        };
+        outcomes.push((row, outcome));
+    }
+    // Persist all unlinks under the same held directory before forgetting
+    // any intent. No SQLite write lock is held during the filesystem work.
+    #[cfg(unix)]
+    if outcomes
+        .iter()
+        .any(|(_, result)| matches!(result, Ok(true)))
+        && directory.sync_all().is_err()
+    {
+        return Ok(0);
+    }
+    for (row, outcome) in outcomes {
+        if outcome.is_err() {
             // Rotate a blocked entry behind untried work instead of starving the queue.
             tx.execute(
                 "UPDATE attachment_removals SET attempts=attempts+1 WHERE rowid=?1",
@@ -109,33 +134,26 @@ fn retry_batch(db: &Connection, directory: &Path) -> rusqlite::Result<usize> {
 }
 
 #[cfg(unix)]
-fn remove(directory: &Path, name: &str, size: u64) -> io::Result<()> {
-    use rustix::fs::{AtFlags, Mode, OFlags, open, openat, unlinkat};
+fn remove(root: &File, name: &str, size: u64) -> io::Result<bool> {
+    use rustix::fs::{AtFlags, Mode, OFlags, openat, unlinkat};
     use std::os::unix::fs::MetadataExt;
     let flags = OFlags::RDONLY | OFlags::CLOEXEC | OFlags::NOFOLLOW;
-    // Only an absent leaf under an open root completes a removal.
-    let root =
-        open(directory, flags | OFlags::DIRECTORY, Mode::empty()).map_err(io::Error::other)?;
-    let file = File::from(openat(
-        &root,
-        name,
-        flags | OFlags::NONBLOCK,
-        Mode::empty(),
-    )?);
+    let file = File::from(openat(root, name, flags | OFlags::NONBLOCK, Mode::empty())?);
     let metadata = file.metadata()?;
     if !metadata.is_file() {
         return Err(io::ErrorKind::InvalidData.into());
     }
-    // A replacement is not ours. Retire the intent rather than waiting for
-    // an unrelated file to reach the original size.
-    if metadata.nlink() == 1 && metadata.len() == size {
-        unlinkat(&root, name, AtFlags::empty())?;
+    // The private UUID name identifies the copy. Refuse a changed size
+    // or another hard link, even when the name still matches.
+    if metadata.nlink() != 1 || metadata.len() != size {
+        return Ok(false);
     }
-    Ok(())
+    unlinkat(root, name, AtFlags::empty())?;
+    Ok(true)
 }
 
 #[cfg(windows)]
-fn remove(directory: &Path, name: &str, size: u64) -> io::Result<()> {
+fn remove(directory: &Path, name: &str, size: u64) -> io::Result<bool> {
     use std::os::windows::{fs::OpenOptionsExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::{
         BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
@@ -158,7 +176,7 @@ fn remove(directory: &Path, name: &str, size: u64) -> io::Result<()> {
         return Err(io::ErrorKind::InvalidData.into());
     }
     if info.nNumberOfLinks != 1 || metadata.len() != size {
-        return Ok(());
+        return Ok(false);
     }
     let disposition = FILE_DISPOSITION_INFO { DeleteFile: true };
     // Mark the checked handle, never reopen a name that might have changed.
@@ -173,5 +191,5 @@ fn remove(directory: &Path, name: &str, size: u64) -> io::Result<()> {
     {
         return Err(io::Error::last_os_error());
     }
-    Ok(())
+    Ok(true)
 }
