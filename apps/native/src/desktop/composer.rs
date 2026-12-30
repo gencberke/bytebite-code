@@ -38,6 +38,20 @@ impl Desktop {
         (!confirming).then_some(reason)
     }
 
+    pub(super) fn draft_recovery(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
+        row()
+            .gap(px(8.))
+            .px(px(8.))
+            .child(caption("Could not open the saved draft. Editing is paused.", p).flex_1())
+            .child(button(
+                format!("reopen-draft-{key}"),
+                "Retry",
+                p,
+                cx,
+                move |this, w, cx| this.reopen_draft(key, w, cx),
+            ))
+    }
+
     pub(super) fn composer_read_only(&self, key: TabId) -> bool {
         self.storage_unavailable()
             || self.tabs.get(&key).is_none_or(|tab| !tab.editor.loaded())
@@ -517,21 +531,7 @@ impl Desktop {
             outer = outer.child(caption(status, p).px(px(8.)));
         }
         if !tab.editor.loaded() {
-            outer = outer.child(
-                row()
-                    .gap(px(8.))
-                    .px(px(8.))
-                    .child(
-                        caption("Could not open the saved draft. Editing is paused.", p).flex_1(),
-                    )
-                    .child(button(
-                        format!("reopen-draft-{key}"),
-                        "Retry",
-                        p,
-                        cx,
-                        move |this, w, cx| this.reopen_draft(key, w, cx),
-                    )),
-            );
+            outer = outer.child(self.draft_recovery(key, p, cx));
         }
         if let Some(fault) = &tab.fault {
             outer = outer.child(

@@ -2562,6 +2562,32 @@ export const journeys = {
       capture
     ]
   },
+  'side-stop-locked': {
+    steps: [
+      ...openSide(true),
+      { op: 'mark', name: 'begin-lock' },
+      { op: 'await_signal', name: 'locked' },
+      side('Check side only', true),
+      { op: 'await_signal', name: 'provider-streaming' },
+      wait({ side_status: 'working', status: 'working', side_loaded: true, side_draft_loaded: false }),
+      capture,
+      click(1232, 813),
+      wait({ side_status: 'interrupted', status: 'working', side_draft_loaded: false }),
+      capture,
+      { op: 'mark', name: 'stopped' },
+      { op: 'await_signal', name: 'writable' },
+      click(1217, 700),
+      wait({ side_draft_loaded: true }),
+      click(920, 747),
+      wait({ side_editor: true }),
+      side('private note'),
+      wait({ side_draft_bytes: 12, side_input_bytes: 12 }),
+      capture,
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', side_status: 'interrupted', side_draft_bytes: 12 }),
+      capture
+    ]
+  },
   'side-stop': {
     unavailableSideHistory: true,
     steps: [
@@ -2839,7 +2865,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     return 0
   }
   if (name === 'main' || Object.hasOwn(journeys, name)) {
-    const hasSide = name === 'side-stop' || name === 'side-undo'
+    const hasSide = ['side-stop', 'side-stop-locked', 'side-undo'].includes(name)
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
     assert.equal(starts[0].input[0].text, question)
@@ -3127,7 +3153,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     if (hasSide) {
       const request = starts[1].input.at(-1).text
-      const expected = name === 'side-stop' ? 'Check side only' : 'Temporary question after undo'
+      const expected = name === 'side-undo' ? 'Temporary question after undo' : 'Check side only'
       assert.ok(request.endsWith('\nSide request:\n' + expected), 'side draft was lost or duplicated')
       assert.equal(starts[1].cwd, starts[0].cwd)
       for (const field of ['approvalPolicy', 'sandboxPolicy', 'model', 'effort']) {
@@ -3287,7 +3313,16 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.deepEqual(
       interrupts,
       offlineStop ||
-        ['side-stop', 'main-stop', 'mac-quit', 'escape-stop', 'queue-remove', 'main', 'screens'].includes(name)
+        [
+          'side-stop',
+          'side-stop-locked',
+          'main-stop',
+          'mac-quit',
+          'escape-stop',
+          'queue-remove',
+          'main',
+          'screens'
+        ].includes(name)
         ? [...ids].reverse()
         : [],
       'wrong interrupt target or duplicate'

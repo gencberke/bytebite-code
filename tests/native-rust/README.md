@@ -168,6 +168,11 @@ The native `draft-write-retry` journey holds an actual writer lock on the
 private composer database. These are distinct failures. Compare the edit,
 admission, dispatch count and reopened draft separately.
 
+Use `side-stop-locked` to hold the store unreadable while opening a Side
+chat. Stop only the Side chat, release the lock and use Retry to load the
+editor. The next edit must reach its draft and the active main Session
+must remain independently interruptible.
+
 ## Keyboard checks
 
 Use a visible Mac or Windows window for the two follow-up shortcuts. Each

@@ -1926,6 +1926,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     }
     let details = json!({
         "side_editor":d.driver_side_editor(w,cx),
+        "side_draft_loaded": side.is_some_and(|t| t.editor.loaded()),
+        "side_draft_bytes": side.map(|t| t.draft.text.len()),
+        "side_input_bytes": side.map(|t| t.input.read(cx).value().len()),
         "side_history":side.is_some_and(|t|t.history.is_some()),
         "side_status":side.and_then(|t|t.control()?.latest_turn.as_ref().map(|turn|turn.status)),
         "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),

@@ -224,7 +224,8 @@ impl Desktop {
         edit: impl FnOnce(&mut Draft) -> Result<bool, &'static str>,
     ) -> Result<(), String> {
         let tab = &self.tabs[&key];
-        if tab.archive.is_some()
+        if !tab.editor.loaded()
+            || tab.archive.is_some()
             || self.editing_queue(key)
             || tab.sending.is_some()
             || tab.uncertain

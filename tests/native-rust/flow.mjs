@@ -294,7 +294,8 @@ try {
   if (journey.stopBeforeReceipt && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"'))) {
     await writeFile(join(control, 'provider-streaming'), '', { flag: 'wx' })
   }
-  const blockRead = name === 'stop-before-receipt-locked'
+  const sideLock = name === 'side-stop-locked'
+  const blockRead = sideLock || name === 'stop-before-receipt-locked'
   if ((blockRead || name === 'draft-write-retry') && (await observed(eventsFile, '"name":"begin-lock"'))) {
     // Only the disposable composer is locked. IMMEDIATE permits draft reads.
     // EXCLUSIVE in rollback-journal mode must also block opening another editor.
@@ -307,11 +308,19 @@ try {
       db.exec(blockRead ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE')
       const read = db.prepare('SELECT target, draft, attempts FROM composer ORDER BY scope, target')
       const before = read.all()
-      assert.equal(before.length, 1)
-      const attempts = JSON.parse(before[0].attempts)
-      if (blockRead) assert.ok(Array.isArray(attempts) && attempts.length === 1, 'expected one pending send')
-      else assert.deepEqual(attempts, [])
+      if (sideLock) {
+        assert.ok(before.length > 0)
+        for (const row of before) assert.deepEqual(JSON.parse(row.attempts), [])
+      } else {
+        assert.equal(before.length, 1)
+        const attempts = JSON.parse(before[0].attempts)
+        if (blockRead) assert.ok(Array.isArray(attempts) && attempts.length === 1, 'expected one pending send')
+        else assert.deepEqual(attempts, [])
+      }
       await writeFile(join(control, 'locked'), '', { flag: 'wx' })
+      if (sideLock && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"', 2))) {
+        await writeFile(join(control, 'provider-streaming'), '', { flag: 'wx' })
+      }
       if (blockRead) {
         // On driver failure let the normal exit diagnostics show the last observed state.
         const stopped = await observed(eventsFile, '"name":"stopped"')

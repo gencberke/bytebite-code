@@ -181,6 +181,9 @@ impl Desktop {
         if let Some(error) = &tab.fault {
             body = body.child(caption(error.clone(), p).text_color(p.danger));
         }
+        if !tab.editor.loaded() {
+            body = body.child(self.draft_recovery(key, p, cx));
+        }
         for (index, comment) in tab.draft.comments.iter().enumerate() {
             let expected = comment.clone();
             let label = match comment {
@@ -216,7 +219,13 @@ impl Desktop {
                 .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
                 .child(
                     Textarea::new(&tab.input)
-                        .disabled(closing || pending || tab.uncertain || tab.sending.is_some())
+                        .disabled(
+                            !tab.editor.loaded()
+                                || closing
+                                || pending
+                                || tab.uncertain
+                                || tab.sending.is_some(),
+                        )
                         .aria_label("Side chat message")
                         .appearance(false)
                         .bordered(false),
@@ -279,7 +288,8 @@ impl Desktop {
                     }
                 },
             ));
-        } else if !pending
+        } else if tab.editor.loaded()
+            && !pending
             && block.is_none()
             && tab.sending.is_none()
             && !tab.uncertain
