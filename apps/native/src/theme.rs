@@ -14,7 +14,7 @@ use bytebite_code_contracts::{
     APPEARANCE_SETTING_KEY, AppearanceMode, AppearancePreferences, CodeFont, ColorTheme,
     ConversationFont, InterfaceFont, MotionPreference, SettingsSnapshot, ThemeColors,
 };
-use gpui::{Hsla, Rgba};
+use gpui::{BoxShadow, Hsla, Rgba, black, px};
 
 /// Default interface size in pixels (`--ui-font-size`).
 pub const DEFAULT_UI_FONT_SIZE: f32 = 14.0;
@@ -78,6 +78,31 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// The three layers of --elevation-floating, from the hairline to the cast shadow.
+    pub fn floating_shadow(self) -> Vec<BoxShadow> {
+        let layers = if self.dark {
+            [
+                (0., 0., 1., 0.4),
+                (4., 10., -2., 0.35),
+                (12., 32., -12., 0.45),
+            ]
+        } else {
+            [
+                (0., 0., 1., 0.02),
+                (2., 6., -1., 0.06),
+                (14., 36., -6., 0.16),
+            ]
+        };
+        layers
+            .into_iter()
+            .map(|(y, blur, spread, opacity)| {
+                BoxShadow::new(px(0.), px(y), black().opacity(opacity))
+                    .blur_radius(px(blur))
+                    .spread_radius(px(spread))
+            })
+            .collect()
+    }
+
     pub fn chat_faint(self) -> Hsla {
         if self.dark {
             self.background.blend(self.muted.opacity(0.83))

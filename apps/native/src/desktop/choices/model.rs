@@ -357,6 +357,7 @@ impl Desktop {
                     Input::new(&picker.search)
                         .aria_label("Search models")
                         .appearance(false)
+                        .px_0()
                         .bordered(false)
                         .focus_bordered(false)
                         .w_full()

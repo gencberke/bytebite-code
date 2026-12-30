@@ -242,7 +242,7 @@ impl Checkout {
                 .border_color(p.border)
                 .rounded(px(12.))
                 .p(px(4.))
-                .shadow_lg()
+                .shadow(p.floating_shadow())
                 .text_color(p.foreground)
                 .text_size(px(p.ui_size))
         };

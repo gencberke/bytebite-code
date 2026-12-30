@@ -1687,7 +1687,7 @@ fn panel_shell(
         .max_w(px(MAX_PANEL_WIDTH))
         .bg(palette.popover)
         .font_weight(FontWeight::NORMAL)
-        .shadow_lg()
+        .shadow(palette.floating_shadow())
         .text_color(palette.foreground)
         .border_1()
         .border_color(palette.border)

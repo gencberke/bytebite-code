@@ -217,7 +217,7 @@ pub(super) fn panel(p: Palette) -> Div {
         .rounded(px(12.))
         .border_1()
         .border_color(p.border)
-        .shadow_lg()
+        .shadow(p.floating_shadow())
         .gap(px(2.))
         .text_color(p.foreground)
         .text_size(px(p.ui_size))
