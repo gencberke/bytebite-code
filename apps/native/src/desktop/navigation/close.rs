@@ -96,7 +96,9 @@ impl Desktop {
                 let Some(key) = self.make_tab(None, w, cx) else {
                     return false;
                 };
-                self.layout.open(close.origin, key, false);
+                if !self.insert_editor(close.origin, key, false) {
+                    return false;
+                }
                 key
             }
         };

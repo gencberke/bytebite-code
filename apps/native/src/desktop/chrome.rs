@@ -426,7 +426,7 @@ impl Desktop {
                     let Some(id) = this.drag_key(event.drag(cx)) else {
                         return;
                     };
-                    let Some(pane) = this.layout.pane(current) else {
+                    let Some(pane) = this.layout.shown(slot, current) else {
                         return;
                     };
                     let strip = &pane.strip;
@@ -450,7 +450,7 @@ impl Desktop {
                 let Some(id) = this.drag_key(drag) else {
                     return;
                 };
-                let Some(pane) = this.layout.pane(current) else {
+                let Some(pane) = this.layout.shown(slot, current) else {
                     return;
                 };
                 let drop = Placement::Strip(insertion(pane, id, w.mouse_position().x));
@@ -654,7 +654,9 @@ impl Desktop {
                     el.child(self.scene.clone())
                 })
                 .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<TabDrag>, _, cx| {
-                    if !e.bounds.contains(&e.event.position) {
+                    if this.layout.shown(slot, key).is_none()
+                        || !e.bounds.contains(&e.event.position)
+                    {
                         return;
                     }
                     let drag = e.drag(cx);
@@ -686,7 +688,15 @@ impl Desktop {
                     cx.notify();
                 }))
                 .on_drop(cx.listener(move |this, drag: &TabDrag, w, cx| {
-                    this.place_tab(drag, slot, edge(bounds.bounds(), w.mouse_position()), w, cx);
+                    if this.layout.shown(slot, key).is_some() {
+                        this.place_tab(
+                            drag,
+                            slot,
+                            edge(bounds.bounds(), w.mouse_position()),
+                            w,
+                            cx,
+                        );
+                    }
                 }))
                 .child(view);
             // Panel tabs share the title bar. Only the conversation column

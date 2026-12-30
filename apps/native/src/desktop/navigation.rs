@@ -342,6 +342,20 @@ impl Desktop {
         }
     }
 
+    // A fresh editor is not part of the strip until the insertion succeeds.
+    // A stale destination must leave every pre-existing tab and page alone.
+    fn insert_editor(&mut self, anchor: TabId, key: TabId, replace: bool) -> bool {
+        if !self.layout.open(anchor, key, replace) {
+            self.tabs.remove(&key);
+            return false;
+        }
+        if replace {
+            self.tabs.remove(&anchor);
+            self.pages.remove_tab(anchor);
+        }
+        true
+    }
+
     pub(super) fn open_archived(
         &mut self,
         entry: bytebite_code_native_client::workspace_access::LocalArchiveEntry,
@@ -379,7 +393,10 @@ impl Desktop {
                 self.sync_surface(w, cx);
                 return;
             };
-            self.layout.open(self.active, key, false);
+            if !self.insert_editor(self.active, key, false) {
+                self.sync_surface(w, cx);
+                return;
+            }
             key
         };
         let tab = self.tabs.get_mut(&key).unwrap();
@@ -478,10 +495,8 @@ impl Desktop {
                 return;
             };
             let replace = !new_tab && self.can_remove_tab(anchor, cx);
-            self.layout.open(anchor, key, replace);
-            if replace {
-                self.tabs.remove(&anchor);
-                self.pages.remove_tab(anchor);
+            if !self.insert_editor(anchor, key, replace) {
+                return;
             }
             if session.is_some() {
                 self.load(key, None, window, cx);
@@ -879,7 +894,9 @@ impl Desktop {
 
     pub(super) fn toggle_split(&mut self, window: &mut Window, cx: &mut Cx) {
         if self.layout.split() {
-            self.layout.join(self.active);
+            if !self.layout.join(self.active) {
+                return;
+            }
         } else if let Some(other) = self
             .layout
             .keys()

@@ -69,9 +69,19 @@ impl Layout {
         self.panes.iter().find(|p| p.tabs.contains(&key))
     }
 
+    /// Slots are reused after a pane closes. A drag handler must still refer
+    /// to the same visible tab in the same slot it was painted for.
+    pub(in crate::desktop) fn shown(&self, slot: usize, current: TabId) -> Option<&Pane> {
+        self.pane(current)
+            .filter(|p| p.slot == slot && p.current == current)
+    }
+
     pub(super) fn select(&mut self, key: TabId) -> Option<usize> {
         let pane = self.panes.iter_mut().find(|p| p.tabs.contains(&key))?;
-        pane.current = key;
+        if pane.current != key {
+            self.preview = None;
+            pane.current = key;
+        }
         for group in &self.panes {
             if let Some(index) = group.tabs.iter().position(|k| *k == group.current) {
                 group.strip.scroll_to_item(index);
@@ -80,19 +90,34 @@ impl Layout {
         self.pane(key).map(|pane| pane.slot)
     }
 
-    pub(super) fn open(&mut self, anchor: TabId, key: TabId, replace: bool) {
-        if let Some(pane) = self.panes.iter_mut().find(|p| p.current == anchor) {
-            let index = pane.tabs.iter().position(|id| *id == anchor).unwrap();
+    /// Only a fresh tab can replace the exact visible anchor. Callers must
+    /// keep the old editor until insertion has succeeded.
+    #[must_use]
+    pub(super) fn open(&mut self, anchor: TabId, key: TabId, replace: bool) -> bool {
+        if key == 0 || self.pane(key).is_some() {
+            return false;
+        }
+        if self.panes.is_empty() {
+            if anchor != 0 || replace {
+                return false;
+            }
+            self.panes.push(Pane::new(0, key));
+        } else {
+            let Some(pane) = self.panes.iter_mut().find(|p| p.current == anchor) else {
+                return false;
+            };
+            let Some(index) = pane.tabs.iter().position(|id| *id == anchor) else {
+                return false;
+            };
             if replace {
                 pane.tabs[index] = key;
             } else {
                 pane.tabs.insert(index + 1, key);
             }
             pane.current = key;
-        } else {
-            debug_assert!(self.panes.is_empty());
-            self.panes.push(Pane::new(0, key));
         }
+        self.preview = None;
+        true
     }
 
     /// The right neighbor slides into the closed tab's place, falling back to
@@ -100,6 +125,7 @@ impl Layout {
     pub(super) fn remove(&mut self, key: TabId) -> Option<TabId> {
         let pane = self.panes.iter_mut().find(|p| p.tabs.contains(&key))?;
         let index = pane.tabs.iter().position(|id| *id == key)?;
+        self.preview = None;
         pane.tabs.remove(index);
         if pane.tabs.is_empty() {
             self.panes.retain(|p| !p.tabs.is_empty());
@@ -114,13 +140,24 @@ impl Layout {
 
     /// A keyboard toggle rejoins strips, preserving all tabs. Explicitly
     /// closing a pane is a different, guarded operation.
-    pub(super) fn join(&mut self, active: TabId) {
-        if self.split() {
-            let tabs = self.keys();
-            self.panes.retain(|p| p.current == active);
-            self.panes[0].tabs = tabs;
-            self.vertical = false;
+    #[must_use]
+    pub(super) fn join(&mut self, focused: TabId) -> bool {
+        if !self.split() {
+            return false;
         }
+        let tabs = self.keys();
+        let Some(pane) = self
+            .panes
+            .iter_mut()
+            .find(|p| p.current == focused && p.tabs.contains(&focused))
+        else {
+            return false;
+        };
+        pane.tabs = tabs;
+        self.panes.retain(|p| p.current == focused);
+        self.vertical = false;
+        self.preview = None;
+        true
     }
 
     /// Compute the whole move before changing visible editors or selection.
@@ -131,8 +168,11 @@ impl Layout {
         target: usize,
         drop: Placement,
         sidebar: bool,
-        active: TabId,
+        focused: TabId,
     ) -> Option<(Self, TabId)> {
+        if key == 0 || self.pane(focused)?.current != focused {
+            return None;
+        }
         let pane = self.panes.iter().find(|p| p.slot == target)?;
         let source = self.pane(key);
         if source.is_none() && !sidebar {
@@ -140,6 +180,7 @@ impl Layout {
         }
         let same = source.is_some_and(|p| p.slot == target);
         let mut next = self.clone();
+        next.preview = None;
         let before = match drop {
             Placement::Strip(before) => {
                 if before.is_some_and(|id| id == key || !pane.tabs.contains(&id)) {
@@ -152,32 +193,43 @@ impl Layout {
                     if !sidebar || pane.current == key {
                         return None;
                     }
-                    next.select(key)?;
+                    // A preview shares scroll handles with the live layout.
+                    // Only the committed activation may scroll a strip.
+                    next.panes.iter_mut().find(|p| p.slot == target)?.current = key;
                     return Some((next, key));
                 }
                 if !self.split() || source.is_some_and(|p| p.tabs.len() == 1) {
-                    if source.is_some() {
-                        next.remove(key);
-                    }
                     next.vertical = matches!(drop, Placement::Top | Placement::Bottom);
                     let index = usize::from(matches!(drop, Placement::Right | Placement::Bottom));
-                    next.panes.insert(index, Pane::new(1 - target, key));
+                    if self.split() {
+                        // Rotating a whole pane keeps its scroll handles and panel width.
+                        if next.panes[index].slot == target {
+                            next.panes.swap(0, 1);
+                        }
+                    } else {
+                        if source.is_some() {
+                            next.remove(key)?;
+                        }
+                        next.panes
+                            .insert(index, Pane::new(1usize.checked_sub(target)?, key));
+                    }
                     return Some((next, key));
                 }
                 None
             }
         };
         if source.is_some() && !same {
-            next.remove(key);
+            next.remove(key)?;
         }
         let dest = next.panes.iter_mut().find(|p| p.slot == target)?;
         dest.tabs.retain(|id| *id != key);
-        let index = before
-            .and_then(|id| dest.tabs.iter().position(|k| *k == id))
-            .unwrap_or(dest.tabs.len());
+        let index = match before {
+            Some(id) => dest.tabs.iter().position(|k| *k == id)?,
+            None => dest.tabs.len(),
+        };
         dest.tabs.insert(index, key);
         if same && !sidebar {
-            return Some((next, active));
+            return Some((next, focused));
         }
         dest.current = key;
         Some((next, key))
@@ -190,9 +242,9 @@ mod tests {
 
     fn tabs() -> Layout {
         let mut layout = Layout::default();
-        layout.open(0, 1, false);
-        layout.open(1, 2, false);
-        layout.open(2, 3, false);
+        assert!(layout.open(0, 1, false));
+        assert!(layout.open(1, 2, false));
+        assert!(layout.open(2, 3, false));
         layout
     }
 
@@ -238,10 +290,57 @@ mod tests {
     fn new_tab_opens_beside_current_and_close_prefers_right() {
         let mut layout = tabs();
         layout.select(1);
-        layout.open(1, 4, false);
+        assert!(layout.open(1, 4, false));
         assert_eq!(layout.keys(), [1, 4, 2, 3]);
         assert_eq!(layout.remove(4), Some(2));
-        layout.open(2, 5, true);
+        assert!(layout.open(2, 5, true));
         assert_eq!(layout.keys(), [1, 5, 3]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn hiding_the_anchor_cannot_create_a_third_pane_or_replace_an_editor() {
+        let (mut layout, _) = tabs().placed(3, 0, Right, false, 3).unwrap();
+        // Local tab 1 still exists, but tab 2 is showing in its slot.
+        assert!(!layout.open(1, 4, false));
+        assert!(!layout.open(1, 4, true));
+        assert!(!layout.open(99, 4, false));
+        assert!(!layout.open(2, 3, true));
+        assert!(!layout.open(3, 1, false));
+        assert!(!layout.join(1));
+        assert!(!layout.join(99));
+        assert_eq!(layout.keys(), [1, 2, 3]);
+        assert!(layout.shown(0, 2).is_some());
+        assert!(layout.shown(1, 3).is_some());
+        assert!(layout.join(3));
+        assert_eq!(layout.keys(), [1, 2, 3]);
+        assert_eq!(layout.shown(1, 3).unwrap().tabs, [1, 2, 3]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn closing_a_pane_cancels_its_drop_preview() {
+        let (mut layout, _) = tabs().placed(3, 0, Top, false, 3).unwrap();
+        layout.preview = Some((1, Left));
+        assert_eq!(layout.remove(3), Some(2));
+        assert!(layout.preview.is_none());
+        assert!(layout.placed(1, 1, Strip(None), false, 2).is_none());
+        let (layout, focus) = layout.placed(4, 0, Right, true, 2).unwrap();
+        assert_eq!(focus, 4);
+        assert!(layout.shown(1, 3).is_none());
+        assert!(layout.shown(1, 4).is_some());
+        assert!(layout.placed(3, 0, Strip(None), false, 4).is_none());
+        assert!(layout.placed(4, 0, Strip(Some(3)), false, 4).is_none());
+        assert!(layout.placed(1, 0, Strip(None), false, 1).is_none());
+        assert_eq!(layout.keys(), [1, 2, 4]);
+    }
+
+    #[::core::prelude::v1::test]
+    fn rotating_a_single_tab_pane_preserves_its_panel_and_the_other_selection() {
+        let (mut layout, _) = tabs().placed(3, 0, Right, false, 3).unwrap();
+        layout.panes[1].panel_width = Some(425.);
+        let (layout, focus) = layout.placed(3, 0, Top, false, 2).unwrap();
+        assert_eq!(focus, 3);
+        assert_eq!(layout.keys(), [3, 1, 2]);
+        assert_eq!(layout.shown(1, 3).unwrap().panel_width, Some(425.));
+        assert!(layout.shown(0, 2).is_some());
     }
 }
