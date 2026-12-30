@@ -198,6 +198,8 @@ enum Step {
     LoseFollowup,
     LoseAnswer,
     HoldFirstReceipt,
+    HoldQueueReceipt,
+    ReleaseQueueReceipt,
     WaitFirstReceipt {
         #[serde(default)]
         working: bool,
@@ -575,6 +577,7 @@ impl Plan {
         let mut held = None;
         let mut delivery_probe = None;
         let mut delivery_events: Vec<Value> = Vec::new();
+        let mut queue_wait = None;
         let mut first_wait = None;
         let mut first_receipt = None;
         let mut copy_permit = None;
@@ -873,13 +876,25 @@ impl Plan {
                     })??;
                     ensure!(delivery_probe.is_some(), "could not arm delivery probe");
                 }
+                Step::HoldQueueReceipt => {
+                    ensure!(queue_wait.is_none() && first_wait.is_none(), "receipt already armed");
+                    queue_wait = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| d.dispatch.hold_receipt(|cmd| matches!(cmd, super::Command::EditQueuedMessage { .. })))
+                    })??;
+                    ensure!(queue_wait.is_some(), "could not hold queued edit");
+                }
+                Step::ReleaseQueueReceipt => {
+                    let mut wait = queue_wait.take().context("queue receipt not armed")?;
+                    let held = wait.try_recv().context("accepted edit must precede dispatch")?;
+                    ensure!(held.release(), "could not return the queued edit receipt");
+                }
                 Step::HoldFirstReceipt => {
                     ensure!(
-                        first_wait.is_none() && first_receipt.is_none(),
+                        queue_wait.is_none() && first_wait.is_none() && first_receipt.is_none(),
                         "first receipt already armed"
                     );
                     first_wait = cx.update(|_, cx| {
-                        desktop.read_with(cx, |d, _| d.dispatch.hold_first_receipt())
+                        desktop.read_with(cx, |d, _| d.dispatch.hold_receipt(|cmd| matches!(cmd, super::Command::StartSession { .. })))
                     })??;
                     ensure!(first_wait.is_some(), "could not arm first receipt");
                 }

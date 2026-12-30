@@ -1418,6 +1418,47 @@ const editSibling = (text, alternate) => [
 const taskPrefix = '[Output truncated: 17874 bytes dropped]\n'
 const taskFirstPage = taskPrefix + 'é'.repeat(Math.floor((16384 - taskPrefix.length) / 2))
 const taskPrompt = 'Leave two commands running'
+function coveredQueue(saving) {
+  return {
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true }),
+      { op: 'text', text: queueText },
+      press('enter'),
+      wait({ queued: 1, queue_waiting: true, draft_bytes: 0, sending: false }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent, queued_text: queueText },
+      { op: 'click_edit_queued' },
+      wait({ queue_editor: true }),
+      press('end'),
+      { op: 'input', target: 'queue', text: ' saved' },
+      ...(saving
+        ? [
+            { op: 'hold_queue_receipt' },
+            { op: 'input', target: 'queue', text: '', submit: true },
+            wait({ queued_bytes: savedQueueText.length, editing_queue: true })
+          ]
+        : []),
+      { op: 'action', action: 'settings' },
+      wait({ settings: true, editing_queue: true }),
+      { op: 'mark', name: 'run-queued' },
+      wait({ settings: true, status: 'completed', queued: 0, turns: 2 }),
+      ...(saving ? [{ op: 'release_queue_receipt' }] : []),
+      { ...wait({ editing_queue: false, settings: true }), timeout_ms: 1800 },
+      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
+    ],
+    reopen: [
+      wait({ online: true, session: false, sessions: 1, sidebar: true }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      wait({ turns: 2, status: 'completed', editor: true }),
+      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
+    ]
+  }
+}
+
 function taskDetails(mode = 'normal') {
   const gap = mode === 'gap'
   const retry = mode === 'retry'
@@ -4214,36 +4255,8 @@ export const journeys = {
       capture
     ]
   },
-  'covered-queue': {
-    steps: [
-      ...typedQuestion(),
-      press('enter'),
-      wait({ status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true }),
-      { op: 'text', text: queueText },
-      press('enter'),
-      wait({ queued: 1, queue_waiting: true, draft_bytes: 0, sending: false }),
-      { op: 'text', text: unsent },
-      { op: 'check_draft', text: unsent, queued_text: queueText },
-      { op: 'click_edit_queued' },
-      wait({ queue_editor: true }),
-      press('end'),
-      { op: 'input', target: 'queue', text: ' saved' },
-      { op: 'action', action: 'settings' },
-      wait({ settings: true, editing_queue: true }),
-      { op: 'mark', name: 'run-queued' },
-      wait({ settings: true, status: 'completed', queued: 0, turns: 2 }),
-      { ...wait({ editing_queue: false, settings: true }), timeout_ms: 1800 },
-      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
-    ],
-    reopen: [
-      wait({ online: true, session: false, sessions: 1, sidebar: true }),
-      sidebar('activity'),
-      wait({ activity: true }),
-      sidebar('open'),
-      wait({ turns: 2, status: 'completed', editor: true }),
-      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
-    ]
-  },
+  'covered-queue': coveredQueue(false),
+  'covered-queue-save': coveredQueue(true),
   'queue-remove': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -5673,12 +5686,14 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(final.side_turn_id, retried.side_turn_id)
     return starts.length
   }
-  if (name === 'covered-queue') {
+  if (name === 'covered-queue' || name === 'covered-queue-save') {
     assert.deepEqual(
       starts.map((start) => start.input.map((part) => part.text)),
-      [[question], [queueText]]
+      [[question], [name === 'covered-queue-save' ? savedQueueText : queueText]]
     )
-    assert.equal(new Set(ids).size, 1)
+    assert.ok(ids.every(Boolean) && new Set(ids).size === 1)
+    assert.equal(interrupts.length, 0)
+    assert.equal(params('thread/start').length, 1)
     assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
     return starts.length
   }

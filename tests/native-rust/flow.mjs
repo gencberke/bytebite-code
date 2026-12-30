@@ -438,7 +438,7 @@ try {
     await rm(hold)
     await writeFile(join(control, 'retry-stop'), '', { flag: 'wx' })
   }
-  if (name === 'covered-queue' && (await observed(eventsFile, '"name":"run-queued"'))) {
+  if (['covered-queue', 'covered-queue-save'].includes(name) && (await observed(eventsFile, '"name":"run-queued"'))) {
     await writeFile(join(control, 'continue'), '', { flag: 'wx' })
   }
   if (name === 'saved-images' && (await observed(eventsFile, '"name":"hold-chart"'))) {

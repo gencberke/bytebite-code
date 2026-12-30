@@ -95,7 +95,7 @@ impl DeliveryCheck {
 // A driver can own exactly one real accepted result. The worker stays free
 // to process later messages. Dropping this value simulates lost delivery.
 #[cfg(feature = "driver")]
-pub struct HeldFirstReceipt {
+pub struct HeldReceipt {
     token: String,
     outcome: CommandOutcome,
     results: Sender<QueuedResult>,
@@ -103,7 +103,7 @@ pub struct HeldFirstReceipt {
 }
 
 #[cfg(feature = "driver")]
-impl HeldFirstReceipt {
+impl HeldReceipt {
     pub fn receipt(&self) -> &bytebite_code_contracts::CommandReceipt {
         &self.outcome.receipt
     }
@@ -121,7 +121,10 @@ enum Submission {
     #[cfg(feature = "driver")]
     LoseAnswer(Sender<serde_json::Value>),
     #[cfg(feature = "driver")]
-    HoldFirstReceipt(tokio::sync::oneshot::Sender<HeldFirstReceipt>),
+    HoldReceipt(
+        fn(&Command) -> bool,
+        tokio::sync::oneshot::Sender<HeldReceipt>,
+    ),
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
     Deliver(Command, Operation),
@@ -173,7 +176,7 @@ impl Dispatch {
             let read = read.clone();
             tokio::spawn(async move {
                 #[cfg(feature = "driver")]
-                let mut first_receipt = None;
+                let mut hold = None;
                 #[cfg(feature = "driver")]
                 let mut followup: Option<(Sender<serde_json::Value>, bool)> = None;
                 #[cfg(feature = "driver")]
@@ -188,7 +191,7 @@ impl Dispatch {
                         #[cfg(feature = "driver")]
                         Submission::LoseAnswer(events) => answer = Some((events, None)),
                         #[cfg(feature = "driver")]
-                        Submission::HoldFirstReceipt(reply) => first_receipt = Some(reply),
+                        Submission::HoldReceipt(matches, reply) => hold = Some((matches, reply)),
                         #[cfg(feature = "driver")]
                         Submission::Hold(release) => {
                             let _ =
@@ -198,7 +201,7 @@ impl Dispatch {
                         Submission::Deliver(command, target) => {
                             let token = command.id().to_owned();
                             #[cfg(feature = "driver")]
-                            let first = matches!(&command, Command::StartSession { .. });
+                            let held = hold.as_ref().is_some_and(|(matches, _)| matches(&command));
                             #[cfg(feature = "driver")]
                             let request = followup.as_ref().and_then(|_| {
                                 let kind = match &command {
@@ -288,12 +291,12 @@ impl Dispatch {
                             #[cfg(feature = "driver")]
                             let result = match result {
                                 Ok(outcome)
-                                    if first
+                                    if held
                                         && outcome.receipt.accepted
                                         && outcome.receipt.command_id == token =>
                                 {
-                                    if let Some(reply) = first_receipt.take() {
-                                        let _ = reply.send(HeldFirstReceipt {
+                                    if let Some((_, reply)) = hold.take() {
+                                        let _ = reply.send(HeldReceipt {
                                             token,
                                             outcome,
                                             results: results.clone(),
@@ -353,10 +356,13 @@ impl Dispatch {
     }
 
     #[cfg(feature = "driver")]
-    pub fn hold_first_receipt(&self) -> Option<tokio::sync::oneshot::Receiver<HeldFirstReceipt>> {
+    pub fn hold_receipt(
+        &self,
+        matches: fn(&Command) -> bool,
+    ) -> Option<tokio::sync::oneshot::Receiver<HeldReceipt>> {
         let (reply, wait) = tokio::sync::oneshot::channel();
         self.ordinary
-            .try_send(Submission::HoldFirstReceipt(reply))
+            .try_send(Submission::HoldReceipt(matches, reply))
             .ok()?;
         Some(wait)
     }

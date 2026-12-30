@@ -252,14 +252,23 @@ impl Desktop {
                         .is_none_or(|id| tab.session.as_ref() == Some(id)) =>
             {
                 if receipt.accepted {
-                    if let Some(Command::EditQueuedMessage { text, .. }) = &command {
-                        // A final input event may have arrived before the editor
-                        // became read-only. Only consume what the engine accepted.
-                        if tray
-                            .edit
-                            .as_ref()
-                            .is_some_and(|e| e.input.read(cx).value().as_ref() != text.as_str())
-                        {
+                    if let Some(Command::EditQueuedMessage {
+                        session_id,
+                        message_id,
+                        text,
+                        ..
+                    }) = &command
+                    {
+                        // An accepted edit can already be running by the time
+                        // the receipt arrives. Keep the user's work once, just
+                        // as when the queue changes before they press Save.
+                        if left_queue(self.model.session(session_id), session_id, message_id) {
+                            self.keep_queue_edit(key, true, window, cx);
+                        } else if tray.edit.as_ref().is_some_and(|edit| {
+                            // A final input event may have arrived before the
+                            // editor became read-only.
+                            edit.input.read(cx).value().as_ref() != text.as_str()
+                        }) {
                             self.keep_queue_edit(key, false, window, cx);
                         } else if let Some(edit) = tray.edit.take()
                             && edit.input.focus_handle(cx).is_focused(window)
