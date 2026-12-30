@@ -178,6 +178,7 @@ pub(in crate::inspector) enum TaskAction {
 pub(in crate::inspector) struct Watch {
     timer: Option<Task<()>>,
     dirty: bool,
+    pub(in crate::inspector) obsolete: bool,
     confirm: Option<Target>,
     failure: Option<(Target, String)>,
     checking: Option<Task<()>>,
@@ -188,6 +189,7 @@ impl Watch {
     pub(in crate::inspector) fn cancel_read(&mut self) {
         self.timer = None;
         self.dirty = false;
+        self.obsolete = false;
     }
     pub(in crate::inspector) fn leave(&mut self) {
         self.cancel_read();
@@ -411,11 +413,8 @@ impl Inspector {
         };
         self.tasks.failure = failure.map(|message| (target, message));
         self.tasks.confirm = None;
-        if self.loading {
-            self.tasks.dirty = true;
-        } else {
-            self.reload(window, cx);
-        }
+        self.tasks.dirty = true;
+        self.resume_task_page(window, cx);
     }
 
     pub fn task_changed(
@@ -429,9 +428,6 @@ impl Inspector {
             || self.session.as_ref().is_none_or(|s| s.id != session_id)
             || task.kind == BackgroundTaskKind::Agent
         {
-            return;
-        }
-        if window.visibility() != WindowVisibility::Visible {
             return;
         }
         if let Some(id) = self.task_id() {
@@ -462,9 +458,38 @@ impl Inspector {
         } else {
             return;
         }
-        if self.loading {
+        self.tasks.dirty = true;
+        self.resume_task_page(window, cx);
+    }
+
+    fn shows_tasks(&self) -> bool {
+        self.visible
+            && !self.side_selected()
+            && matches!(
+                self.screen.location,
+                Location::Root(Tab::Session)
+                    | Location::Detail(Detail::Task(_) | Detail::Tool { .. })
+            )
+    }
+
+    pub fn invalidate_task_page(&mut self) {
+        if self.shows_tasks() {
+            self.tasks.timer = None;
+            self.tasks.checking = None;
+            self.tasks.confirm = None;
+            self.tasks.obsolete = self.loading;
             self.tasks.dirty = true;
-        } else {
+        }
+    }
+
+    // A read already in flight owns its slot until completion. Any number
+    // of missed changes then requests one fresh read of this same page.
+    pub fn resume_task_page(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.tasks.dirty
+            && !self.loading
+            && self.shows_tasks()
+            && window.visibility() == WindowVisibility::Visible
+        {
             self.reload(window, cx);
         }
     }
@@ -475,20 +500,9 @@ impl Inspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.visible
-            || (self.task_id().is_none()
-                && !matches!(self.screen.location, Location::Root(Tab::Session)))
-        {
-            return;
-        }
+        self.invalidate_task_page();
         if visibility == WindowVisibility::Visible {
-            if !self.loading {
-                self.reload(window, cx);
-            }
-        } else {
-            self.tasks.timer = None;
-            self.tasks.checking = None;
-            self.tasks.confirm = None;
+            self.resume_task_page(window, cx);
         }
     }
 

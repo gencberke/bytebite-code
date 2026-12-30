@@ -28,6 +28,10 @@ impl From<&SessionState> for LocalSession {
 struct Index {
     rows: BTreeMap<String, LocalSession>,
     readable: bool,
+    epoch: String,
+    // The native draft store commits separately. Keep only unacknowledged
+    // deletions, including those hidden by a local subscription gap.
+    removed: BTreeMap<String, u32>,
 }
 
 #[derive(Clone)]
@@ -55,6 +59,8 @@ impl Engine {
                 .iter()
                 .map(|(id, row)| (id.clone(), row.into()))
                 .collect(),
+            epoch: state.epoch.clone(),
+            removed: BTreeMap::new(),
             readable: state.store.is_some() && Self::history_readable(&state),
         }));
         state.local_sessions = Some(local.clone());
@@ -79,6 +85,28 @@ impl LocalSessions {
             return Err(FAILED.into());
         }
         Ok(index.rows.get(id).copied())
+    }
+
+    /// Never replay a later deletion into an earlier subscription.
+    pub fn removals_through(&self, epoch: &str, sequence: u32) -> Vec<String> {
+        let Ok(index) = self.index.read() else {
+            return Vec::new();
+        };
+        if !index.readable || index.epoch != epoch {
+            return Vec::new();
+        }
+        index
+            .removed
+            .iter()
+            .filter(|(_, at)| **at <= sequence)
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    pub fn acknowledge_removal(&self, id: &str) {
+        if let Ok(mut index) = self.index.write() {
+            index.removed.remove(id);
+        }
     }
 
     pub(super) fn invalidate(&self) {
@@ -109,6 +137,9 @@ impl LocalSessions {
             }
         } else {
             index.rows.remove(id);
+            if matches!(update, EngineUpdate::SessionRemoved { .. }) {
+                index.removed.insert(id.clone(), state.sequence);
+            }
         }
     }
 }

@@ -153,53 +153,18 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn connect_panels(&mut self, cx: &mut Cx) {
-        self.panel_store.connect(&self.model);
-        self.reset_panels(cx);
-        self.save_panels(cx);
-        let candidates = self.panel_store.unknown(&self.model);
-        if candidates.is_empty() {
-            return;
-        }
-        let connection = self.panel_store.connection;
-        let workspace = self.host.workspace.clone();
-        let job = tokio::task::spawn_blocking(move || {
-            let mut ids = HashSet::new();
-            let mut cursor = None;
-            for _ in 0..50 {
-                let page = workspace
-                    .read_archived_sessions(bytebite_code_contracts::ArchivedSessionQuery {
-                        cursor,
-                        limit: Some(200),
-                    })
-                    .ok()?;
-                ids.extend(page.sessions.into_iter().map(|s| s.session_id));
-                cursor = page.next_cursor;
-                if cursor.is_none() {
-                    return Some(ids);
+    pub(in crate::desktop) fn reconcile_panels(&mut self, check_owners: bool, cx: &mut Cx) {
+        // Panel settings can outlive a launch. Check only their owners, never
+        // infer deletion from an incomplete page of archived Sessions.
+        if check_owners {
+            for id in self.panel_store.unknown(&self.model) {
+                if self.composers.confirmed_missing(&id) == Ok(true) {
+                    self.panel_store.remove(&id);
                 }
             }
-            None
-        });
-        cx.spawn(async move |this, cx| {
-            let Ok(Some(archived)) = job.await else {
-                return;
-            };
-            let _ = this.update(cx, |this, cx| {
-                if this.panel_store.connection != connection || this.closing() || !this.online {
-                    return;
-                }
-                this.panel_store.archived.extend(archived);
-                for id in candidates {
-                    if this.model.session(&id).is_none() && !this.panel_store.archived.contains(&id)
-                    {
-                        this.panel_store.remove(&id);
-                    }
-                }
-                this.save_panels(cx);
-            });
-        })
-        .detach();
+        }
+        self.reset_panels(cx);
+        self.save_panels(cx);
     }
 
     pub(in crate::desktop) fn closed_side_panel(&mut self, parent: &str) {

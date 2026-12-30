@@ -140,6 +140,21 @@ impl Desktop {
         .detach();
     }
 
+    fn reconcile_removals(&mut self, next: &Model, window: &mut Window, cx: &mut Cx) {
+        // The old model still owns Side chat links. Close the focused tab
+        // last so its replacement is a survivor, even after a bulk removal.
+        let mut removed = self.composers.removals_through(next);
+        if let Some(id) = self.tabs.get(&self.active).and_then(|t| t.session.as_ref())
+            && let Some(i) = removed.iter().position(|item| item == id)
+        {
+            let focused = removed.swap_remove(i);
+            removed.push(focused);
+        }
+        for id in removed {
+            self.remove_if_confirmed(&id, window, cx);
+        }
+    }
+
     fn replace_snapshot(&mut self, mut model: Model, window: &mut Window, cx: &mut Cx) {
         // A subscription gap does not cancel an interrupt in the local
         // engine. Hold duplicate clicks until its normal deadline or rejection.
@@ -166,6 +181,10 @@ impl Desktop {
             &model.snapshot,
             chrono::Utc::now().timestamp_millis(),
         );
+        // Removal can save a panel layout. Merge against the latest settings
+        // before retiring any old tabs, including those in a split pane.
+        self.panel_store.connect(&model);
+        self.reconcile_removals(&model, window, cx);
         // A new Session can still be waiting for its first listing. Only
         // retire ordinary tabs and selections that were previously listed.
         let gone = |id: &str| self.model.session(id).is_some() && model.session(id).is_none();
@@ -177,7 +196,11 @@ impl Desktop {
         let missing: HashSet<_> = self
             .tabs
             .iter()
-            .filter_map(|(&key, tab)| tab.ordinary_session().is_some_and(gone).then_some(key))
+            .filter_map(|(&key, tab)| {
+                tab.ordinary_session()
+                    .is_some_and(|id| gone(id) && self.composers.confirmed_archived(id))
+                    .then_some(key)
+            })
             .collect();
         let reload_history = !missing.is_empty()
             || self.model.snapshot.epoch != model.snapshot.epoch
@@ -199,7 +222,7 @@ impl Desktop {
         let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
         self.refresh_activity_checkouts(cx);
         self.awake.sync(&self.model.settings, &self.model.snapshot);
-        self.connect_panels(cx);
+        self.reconcile_panels(!new_epoch, cx);
         self.online = true;
         self.sync_configuration(cx);
         // A fresh subscription can carry later settings even when the
@@ -210,6 +233,12 @@ impl Desktop {
         }
         if reload_history {
             self.pages.clear();
+            self.invalidate_detail_tasks();
+            for reader in
+                std::iter::once(&self.inspector).chain(self.other_panel.as_ref().map(|p| &p.view))
+            {
+                reader.update(cx, |view, _| view.invalidate_task_page());
+            }
             // A gap may have hidden a restore and an archive with no net
             // change in the active session count.
             self.preferences
@@ -248,6 +277,11 @@ impl Desktop {
                         &self.model.snapshot.epoch,
                         self.model.snapshot.sequence,
                     );
+                    if let Some(history) = &mut tab.history {
+                        // Never offer Stop from an old roster during recovery,
+                        // including if the replacement transcript fails.
+                        history.tasks.accept(None);
+                    }
                     tab.list.reset(0);
                     self.load(key, None, window, cx);
                 }
@@ -258,6 +292,12 @@ impl Desktop {
         self.sync_branches(window, cx);
         self.sync_surface(window, cx);
         if reload_history {
+            // A panel reopened by sync_surface already started a fresh read.
+            for reader in
+                std::iter::once(&self.inspector).chain(self.other_panel.as_ref().map(|p| &p.view))
+            {
+                reader.update(cx, |view, cx| view.resume_task_page(window, cx));
+            }
             // A subscription gap can conceal the final workspace update.
             self.refresh_workspace_views(|_| true, window, cx);
         }

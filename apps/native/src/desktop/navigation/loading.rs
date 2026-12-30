@@ -260,6 +260,7 @@ impl Desktop {
             );
             let _ = this.update_in(cx, |this, window, cx| {
                 this.finish_history(key, intent, result, window, cx);
+                this.resume_detail_tasks(key, cx);
             });
         })
         .detach();

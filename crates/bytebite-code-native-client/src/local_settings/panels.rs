@@ -278,14 +278,10 @@ pub struct PanelStore {
     sequence: u32,
     pending: Option<String>,
     changed: bool,
-    pub connection: u64,
-    pub archived: HashSet<String>,
 }
 
 impl PanelStore {
     pub fn connect(&mut self, model: &Model) {
-        self.connection += 1;
-        self.archived.clear();
         self.sequence = model.settings.sequence;
         if self.pending.is_none() && !self.changed {
             self.load(model);
@@ -329,7 +325,7 @@ impl PanelStore {
     pub fn unknown(&self, model: &Model) -> Vec<String> {
         self.panels
             .keys()
-            .filter(|id| model.session(id).is_none() && !self.archived.contains(*id))
+            .filter(|id| model.session(id).is_none())
             .cloned()
             .collect()
     }

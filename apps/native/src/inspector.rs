@@ -1113,6 +1113,12 @@ impl Inspector {
                     return;
                 }
                 view.loading = false;
+                if view.tasks.obsolete {
+                    // The read predates a visibility or subscription gap.
+                    // Discard its rows and any error before publishing either.
+                    view.resume_task_page(window, cx);
+                    return;
+                }
                 if view.refreshing_diff
                     && result.is_err()
                     && let Some(parent) = view.back.last_mut()

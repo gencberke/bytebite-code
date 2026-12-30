@@ -208,7 +208,10 @@ enum Step {
     HoldControl,
     ReleaseDispatch,
     RearchiveSession,
+    DeleteDuringGap,
+    CheckRemovedSession,
     SubscriptionGaps,
+    WaitOfflineTaskStop,
     HoldReconnect,
     ReleaseReconnect,
     ClickStop,
@@ -576,6 +579,7 @@ impl Plan {
         let mut first_receipt = None;
         let mut copy_permit = None;
         let mut recall_context: Option<super::Draft> = None;
+        let mut removed_session = None;
         let mut history_hold = None;
         let mut read_permits = None;
         let mut intake_permit = None;
@@ -680,6 +684,36 @@ impl Plan {
                             Ok(())
                         })?
                     })??;
+                }
+                Step::WaitOfflineTaskStop => {
+                    // Observe the durable end without advancing the disconnected
+                    // window. Its next subscription must repair the open menu.
+                    let (workspace, session, job) = cx.update(|_, cx| -> Result<_> {
+                        desktop.read_with(cx, |d, _| -> Result<_> {
+                            ensure!(!d.online, "expected a disconnected window");
+                            let [first, _] = task_pair(d).context("expected two tasks")?;
+                            let id = d.summary(d.active).context("missing session")?.id.clone();
+                            Ok((d.host.workspace.clone(), id, first.id.clone()))
+                        })?
+                    })??;
+                    tokio::task::spawn_blocking(move || -> Result<()> {
+                        loop {
+                            let tasks = workspace
+                                .read_background_tasks_for_task(&session, &job)
+                                .map_err(|e| anyhow::anyhow!(e.message))?;
+                            if tasks.tasks.iter().any(|task| {
+                                task.id == job && matches!(
+                                    task.state,
+                                    bytebite_code_contracts::BackgroundTaskState::Ended { .. }
+                                )
+                            }) {
+                                return Ok(());
+                            }
+                            ensure!(Instant::now() < deadline, "offline task did not end");
+                            std::thread::sleep(Duration::from_millis(25));
+                        }
+                    })
+                    .await??;
                 }
                 Step::SubscriptionGaps => {
                     let injected = cx.update(|_, cx| {
@@ -906,6 +940,49 @@ impl Plan {
                         })
                     })??;
                     ensure!(held.is_some(), "could not hold dispatch");
+                }
+                Step::DeleteDuringGap => {
+                    let (workspace, id) = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| -> Result<_> {
+                            ensure!(!d.online && !d.recovery.connecting(), "expected an offline window");
+                            let [row] = d.model.snapshot.sessions.as_slice() else {
+                                anyhow::bail!("expected one local session")
+                            };
+                            ensure!(
+                                row.side_chat_parent_id.is_none() && !row.latest_turn_status.is_active(),
+                                "expected a settled local session"
+                            );
+                            Ok((d.host.workspace.clone(), row.id.clone()))
+                        })
+                    })???;
+                    workspace.delete_during_gap(id.clone()).await.map_err(anyhow::Error::msg)?;
+                    removed_session = Some(id);
+                }
+                Step::CheckRemovedSession => {
+                    let id = removed_session.as_deref().context("missing deletion")?;
+                    loop {
+                        let settled = cx.update(|_, cx| {
+                            desktop.read_with(cx, |d, _| -> Result<bool> {
+                                ensure!(d.online && d.model.session(id).is_none(), "stale subscription");
+                                ensure!(
+                                    d.tabs.values().all(|tab| tab.session.as_deref() != Some(id)),
+                                    "deleted session still open"
+                                );
+                                ensure!(
+                                    d.composers.removed_composer_empty(id).map_err(anyhow::Error::msg)?,
+                                    "deleted session retained its saved draft or pending delivery"
+                                );
+                                Ok(!d.panel_store.unsaved() && d.panel_store.get(id).is_none()
+                                    && d.model.setting(crate::inspector::PANEL_SETTING)
+                                        .is_none_or(|panels| panels.get(id).is_none()))
+                            })
+                        })???;
+                        if settled {
+                            break;
+                        }
+                        ensure!(Instant::now() < deadline, "deleted session retained its panel");
+                        pause(cx).await;
+                    }
                 }
                 Step::RearchiveSession => {
                     ensure!(held.is_some(), "hold Restore before the competing writes");
@@ -2713,6 +2790,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "composing":composing,
         "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),
         "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).focused(w,cx)),
+        "panel_saved": !d.panel_store.unsaved() && tab.and_then(|t| t.session.as_deref())
+            .is_some_and(|id| d.model.setting(crate::inspector::PANEL_SETTING)
+                .is_some_and(|panels| panels.get(id).is_some())),
         "inspector":d.show_inspector,"side_chat":d.side_shown(d.active),
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
         "extension_page":d.library.then(|| d.extensions.read(cx).driver_page()),

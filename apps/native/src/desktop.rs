@@ -614,7 +614,8 @@ impl Desktop {
             focus,
         };
         this.rebuild_sidebar();
-        this.connect_panels(cx);
+        this.panel_store.connect(&this.model);
+        this.reconcile_panels(true, cx);
         this.open(None, true, window, cx);
         this.restore_project(true, cx);
         this.sync_initial_provider(cx);
@@ -813,6 +814,45 @@ impl Desktop {
         inspector
     }
 
+    // A missing active row can also mean Archive. Only a committed engine
+    // removal can retire an editor without flushing it to a dead Session.
+    fn remove_if_confirmed(&mut self, session_id: &str, window: &mut Window, cx: &mut Cx) {
+        match self.composers.confirmed_missing(session_id) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                self.notice = Some(error);
+                return;
+            }
+        }
+        self.cancel_selection_for(session_id);
+        self.stops.remove(session_id);
+        self.panel_store.remove(session_id);
+        self.save_panels(cx);
+        self.inspector
+            .update(cx, |v, cx| v.forget_session(session_id, cx));
+        if let Some(other) = &self.other_panel {
+            other
+                .view
+                .update(cx, |v, cx| v.forget_session(session_id, cx));
+        }
+        self.configuration.remove(session_id);
+        self.forget_inherited_source(session_id);
+        self.forget_side(session_id);
+        if let Some(key) = self
+            .tabs
+            .iter()
+            .find_map(|(k, t)| (t.session.as_deref() == Some(session_id)).then_some(*k))
+        {
+            self.forget_tab(key, None, window, cx);
+        }
+        // A busy draft writer must not resurrect this tab. A failed write
+        // leaves the removal pending for the next subscription.
+        if let Err(error) = self.composers.session_removed(session_id) {
+            self.notice = Some(error);
+        }
+    }
+
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
         self.update_detail_agents(&events, cx);
         self.inspector
@@ -872,7 +912,7 @@ impl Desktop {
                     );
                     self.stops.observe(session_id, turn);
                 }
-                SessionRemoved { session_id } | SessionArchived { session_id } => {
+                SessionArchived { session_id } => {
                     self.cancel_selection_for(session_id);
                     self.stops.remove(session_id)
                 }
@@ -949,32 +989,8 @@ impl Desktop {
                 self.save_panels(cx);
                 refresh = true;
             }
-            if let SessionArchived { session_id } = &event.update {
-                self.panel_store.archived.insert(session_id.clone());
-            }
             if let SessionRemoved { session_id } = &event.update {
-                self.panel_store.remove(session_id);
-                self.save_panels(cx);
-                self.inspector
-                    .update(cx, |v, cx| v.forget_session(session_id, cx));
-                if let Some(other) = &self.other_panel {
-                    other
-                        .view
-                        .update(cx, |v, cx| v.forget_session(session_id, cx));
-                }
-                self.configuration.remove(session_id);
-                self.forget_inherited_source(session_id);
-                self.forget_side(session_id);
-                if let Some(key) = self
-                    .tabs
-                    .iter()
-                    .find_map(|(k, t)| (t.session.as_ref() == Some(session_id)).then_some(*k))
-                {
-                    self.forget_tab(key, None, window, cx);
-                }
-                if let Err(error) = self.composers.session_removed(session_id) {
-                    self.notice = Some(error);
-                }
+                self.remove_if_confirmed(session_id, window, cx);
             }
             let relevant = match &event.update {
                 SessionChanged { session } => Some(&session.id),
@@ -1106,6 +1122,7 @@ impl Desktop {
                             t.archive.is_none()
                                 && self.model.session(s).is_none()
                                 && (t.history.is_some() || archived_while_loading.contains(&k))
+                                && self.composers.confirmed_archived(s)
                         })
                         .map(|_| k)
                 })

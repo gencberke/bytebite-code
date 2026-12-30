@@ -88,7 +88,7 @@ pub(super) struct State {
     counts: Option<Task<()>>,
     counts_changed: bool,
     counts_read: Option<Instant>,
-    _status: Option<Task<()>>,
+    status: Option<Task<()>>,
     agent_read: Option<Task<()>>,
     agents_changed: bool,
     _attachments: Option<Task<()>>,
@@ -96,7 +96,9 @@ pub(super) struct State {
 
 impl State {
     pub(super) fn task_changed(&mut self, session: &str, task: &BackgroundTask, sequence: u32) {
-        if self.session == session {
+        // While awaiting a replacement transcript, that read already owns
+        // event replay. A hidden menu must not collect a second backlog.
+        if self.session == session && (self.tasks.ready() || self.status.is_some()) {
             self.tasks.change(task, sequence);
         }
     }
@@ -204,41 +206,6 @@ impl Desktop {
         let session = summary.id.clone();
         let workspace = summary.workspace.clone();
         let panel = Uuid::new_v4();
-        // Reuse the current transcript's event-fenced headers. During an
-        // initial load or a gap, the popover can still read independently.
-        let tasks = self
-            .tabs
-            .get(&key)
-            .filter(|tab| !tab.loading.behind)
-            .and_then(|tab| tab.history.as_ref())
-            .filter(|h| {
-                h.control.session_id == session
-                    && h.control.epoch == self.model.snapshot.epoch
-                    && h.tasks.ready()
-                    && !h.tasks.failed()
-            })
-            .map(|h| h.tasks.clone())
-            .unwrap_or_default();
-        let status = if tasks.ready() {
-            None
-        } else {
-            let engine = self.host.workspace.clone();
-            let id = session.clone();
-
-            let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
-            Some(cx.spawn(async move |this, cx| {
-                let tasks = job.await.unwrap_or_default();
-                let _ =
-                    this.update(cx, |this, cx| {
-                        if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
-                            state.tasks.accept(tasks.filter(|s| {
-                                s.epoch == state.epoch && s.session_id == state.session
-                            }));
-                            cx.notify();
-                        }
-                    });
-            }))
-        };
         self.details = Some(State {
             panel,
             key,
@@ -253,17 +220,85 @@ impl Desktop {
             export: Default::default(),
             agent_read: None,
             agents_changed: false,
-            tasks,
+            tasks: TaskRoster::default(),
             files: Files::default(),
             counts: None,
             counts_changed: false,
             counts_read: None,
-            _status: status,
+            status: None,
             _attachments: None,
         });
+        self.load_detail_tasks(key, cx);
         self.refresh_detail_changes(false, cx);
         self.read_detail_agents(cx);
         self.read_detail_files(cx);
+    }
+
+    // A changed subscription can omit the last task event. Retire a pre-gap
+    // read, but keep this popover's files, export and focus intact.
+    pub(super) fn invalidate_detail_tasks(&mut self) {
+        if self.popover != Some(Popover::Detail) || self.valid_details().is_none() {
+            return;
+        }
+        if let Some(state) = &mut self.details {
+            state.status = None;
+            state.tasks = TaskRoster::default();
+            state.agent_read = None;
+            state.agent_items = None;
+            state.agents.clear();
+            state.agents_idle = false;
+        }
+    }
+
+    pub(super) fn resume_detail_tasks(&mut self, key: TabId, cx: &mut Cx) {
+        if self.usage_watch.visible
+            && self.popover == Some(Popover::Detail)
+            && self.valid_details().is_some_and(|state| {
+                state.key == key && state.status.is_none() && !state.tasks.ready()
+            })
+            && self.tabs.get(&key).is_some_and(|tab| tab.opening.is_none())
+        {
+            self.load_detail_tasks(key, cx);
+            self.read_detail_agents(cx);
+        }
+    }
+
+    // On recovery, reuse the replacement transcript's event-fenced headers.
+    // The initial open and a failed transcript can still read independently.
+    fn load_detail_tasks(&mut self, key: TabId, cx: &mut Cx) {
+        let Some(state) = self.details.as_mut() else {
+            return;
+        };
+        if let Some(history) = self
+            .tabs
+            .get(&key)
+            .filter(|tab| !tab.loading.behind)
+            .and_then(|tab| tab.history.as_ref())
+            .filter(|h| {
+                h.control.session_id == state.session
+                    && h.control.epoch == state.epoch
+                    && h.tasks.ready()
+                    && !h.tasks.failed()
+            })
+        {
+            state.tasks.clone_from(&history.tasks);
+            return;
+        }
+        let engine = self.host.workspace.clone();
+        let id = state.session.clone();
+        let panel = state.panel;
+        let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
+        state.status = Some(cx.spawn(async move |this, cx| {
+            let tasks = job.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
+                    state.tasks.accept(
+                        tasks.filter(|s| s.epoch == state.epoch && s.session_id == state.session),
+                    );
+                    cx.notify();
+                }
+            });
+        }));
     }
 
     pub(super) fn refresh_detail_changes(&mut self, focus: bool, cx: &mut Cx) {

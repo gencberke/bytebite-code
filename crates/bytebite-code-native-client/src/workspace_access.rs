@@ -505,6 +505,18 @@ impl LocalWorkspace {
         Ok(current.sequence)
     }
 
+    /// A second local writer in the driver's isolated profile. Keep the worktree.
+    pub async fn delete_during_gap(&self, session: String) -> Result<(), String> {
+        let receipt = self
+            .engine
+            .dispatch_delete(uuid::Uuid::new_v4().to_string(), session.clone(), false)
+            .await;
+        if !receipt.accepted || receipt.session_id.as_ref() != Some(&session) {
+            return Err(format!("competing deletion failed: {:?}", receipt.error));
+        }
+        Ok(())
+    }
+
     /// A competing writer in this launch's disposable profile. Both changes
     /// still pass normal admission. This cannot submit a message.
     pub fn rearchive_only_session(&self) -> Result<(), String> {

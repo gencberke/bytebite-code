@@ -908,6 +908,39 @@ const archiveToOffer = [
   wait(undoOffered)
 ]
 
+function removedOffline(closeTab) {
+  return {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent },
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      wait({ panel_saved: true }),
+      ...(closeTab
+        ? [
+            { op: 'action', action: 'new_tab' },
+            wait({ tabs: 2, session: false, editor: true }),
+            { op: 'action', action: 'previous_tab' },
+            wait({ session: true, editor: true, draft_bytes: unsent.length }),
+            { op: 'action', action: 'close_tab' },
+            wait({ tabs: 1, session: false, sessions: 1, editor: true })
+          ]
+        : []),
+      { op: 'subscription_gaps' },
+      wait({ online: false, sessions: 1, session: !closeTab }),
+      { op: 'hold_reconnect' },
+      { op: 'delete_during_gap' },
+      { op: 'release_reconnect' },
+      wait({ online: true, sessions: 0 }),
+      { op: 'check_removed_session' },
+      wait({ tabs: 1, session: false, editor: true, draft_bytes: 0, fault: false }),
+      capture
+    ]
+  }
+}
+
 function openSettingsArchive() {
   return [
     ...completedSession(),
@@ -1366,7 +1399,7 @@ const editSibling = (text, alternate) => [
 const taskPrefix = '[Output truncated: 17874 bytes dropped]\n'
 const taskFirstPage = taskPrefix + 'é'.repeat(Math.floor((16384 - taskPrefix.length) / 2))
 const taskPrompt = 'Leave two commands running'
-function taskDetails() {
+function taskDetails(gap = false) {
   const both = { menu: 'detail', details_ready: true, both_running: true }
   return {
     taskDetails: true,
@@ -1403,8 +1436,20 @@ function taskDetails() {
       wait({ ...both, status: 'interrupted' }),
       { op: 'task_row', control: 'hover' },
       capture,
+      ...(gap ? [{ op: 'hold_control' }] : []),
       { op: 'task_row', control: 'stop' },
-      wait({ menu: 'detail', only_second_running: true }),
+      ...(gap
+        ? [
+            { op: 'subscription_gaps' },
+            wait({ online: false, menu: 'detail' }),
+            { op: 'hold_reconnect' },
+            wait({ ...both, online: false }),
+            { op: 'release_dispatch' },
+            { op: 'wait_offline_task_stop' },
+            { op: 'release_reconnect' }
+          ]
+        : []),
+      wait({ online: true, menu: 'detail', details_ready: true, only_second_running: true }),
       capture,
       { op: 'task_row', control: 'show' },
       wait({ menu: null, inspector: false, task_focused: true, active_window: true }),
@@ -1634,6 +1679,7 @@ export const journeys = {
     ]
   },
   'inspector-tasks': taskDetails(),
+  'inspector-tasks-gap': taskDetails(true),
   'delegate-approvals': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
@@ -2820,6 +2866,8 @@ export const journeys = {
       capture
     ]
   },
+  'removed-offline': removedOffline(false),
+  'removed-closed-offline': removedOffline(true),
   'archive-offline': {
     reply: 'Completed',
     steps: [
@@ -5581,6 +5629,13 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(params('thread/start').length, 1)
       assert.equal(params('thread/resume').length, 0)
       assert.equal(params('thread/inject_items').length + params('turn/steer').length, 0)
+    }
+    if (name === 'removed-offline' || name === 'removed-closed-offline') {
+      assert.equal(params('thread/start').length, 1)
+      assert.equal(
+        params('thread/resume').length + params('thread/inject_items').length + params('turn/steer').length,
+        0
+      )
     }
     if (['archive-offline', 'archive-refresh', 'archive-restore-offline', 'archive-restore-race'].includes(name)) {
       assert.equal(params('thread/start').length, 1)

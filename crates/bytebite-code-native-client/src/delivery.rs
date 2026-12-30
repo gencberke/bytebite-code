@@ -228,11 +228,25 @@ impl Composers {
         self.store.save(LOCAL, editor.key(), draft)
     }
 
-    /// Accept removal only after the engine confirms the Session is gone.
-    /// Archive and unavailable storage do not mean deletion.
+    /// Only the local engine can distinguish a missing Session from an archive
+    /// or a transiently unreadable history. A snapshot omits all three.
+    pub fn confirmed_missing(&self, id: &str) -> Result<bool, String> {
+        self.sessions.confirmed(id).map(|row| row.is_none())
+    }
+
+    pub fn confirmed_archived(&self, id: &str) -> bool {
+        matches!(self.sessions.confirmed(id), Ok(Some(row)) if row.archived)
+    }
+
+    pub fn removals_through(&self, model: &Model) -> Vec<String> {
+        self.sessions
+            .removals_through(&model.snapshot.epoch, model.snapshot.sequence)
+    }
+
     pub fn session_removed(&self, id: &str) -> Result<(), String> {
-        if self.sessions.confirmed(id)?.is_none() {
+        if self.confirmed_missing(id)? {
             self.store.discard_session(LOCAL, id)?;
+            self.sessions.acknowledge_removal(id);
         }
         Ok(())
     }
@@ -462,6 +476,12 @@ impl Composers {
     pub fn pending_messages(&self, editor: &Editor) -> Result<Vec<Command>, String> {
         self.verify(editor)?;
         self.store.pending(LOCAL, editor.key())
+    }
+
+    /// A removed Session can no longer issue an editor. Inspect only its local journal.
+    #[cfg(feature = "driver")]
+    pub fn removed_composer_empty(&self, session: &str) -> Result<bool, String> {
+        Ok(self.store.composer(LOCAL, &drafts::session_key(session))? == (Draft::default(), false))
     }
 
     #[cfg(feature = "driver")]
