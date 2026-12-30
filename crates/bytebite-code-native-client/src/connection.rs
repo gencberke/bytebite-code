@@ -493,6 +493,10 @@ pub(crate) async fn dispatch(
                     | Command::SignInProvider { .. }
                     | Command::AddProviderProfile { .. }
                     | Command::RestoreProvider { .. }
+                    | Command::UpdateProviders { .. }
+                    | Command::DismissProviderUpdate { .. }
+                    | Command::RefreshProviderUpdates { .. }
+                    | Command::RefreshUsageLimits { .. }
                     | Command::RecheckProvider { .. }
                     | Command::AddProject { .. }
                     | Command::SelectProvider { .. }

@@ -14,7 +14,7 @@ mod providers;
 mod switch;
 mod work;
 
-use crate::dispatch::Dispatch;
+use crate::dispatch::{Dispatch, StatusRequests};
 use crate::{
     connection::Model,
     remote::Remote,
@@ -125,6 +125,7 @@ pub struct Preferences {
     panel_width: f32,
     look: appearance::Look,
     dispatch: Dispatch,
+    status_requests: Entity<StatusRequests>,
     scene: Entity<Scene>,
     focus: FocusHandle,
     step_focus: [FocusHandle; 4],
@@ -166,10 +167,17 @@ impl Preferences {
         host: &crate::host::Host,
         remote: Remote,
         dispatch: Dispatch,
+        status_requests: Entity<StatusRequests>,
         scene: Entity<Scene>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        cx.observe(&status_requests, |this, _, cx| {
+            if this.visible && this.page == Page::Providers {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
                 this.refresh_login(cx);
@@ -194,6 +202,7 @@ impl Preferences {
             login: Default::default(),
             notification_state: Default::default(),
             dispatch,
+            status_requests,
             scene,
             focus: cx.focus_handle(),
             step_focus: std::array::from_fn(|_| cx.focus_handle()),

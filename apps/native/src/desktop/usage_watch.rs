@@ -10,6 +10,8 @@ pub(super) struct State {
     pub(super) closest: Option<(String, bool)>,
     settings_limits: bool,
     clock: Option<(i64, Task<()>)>,
+    pub(super) updated: usage::UpdatedNotice,
+    updated_timer: Option<(Instant, Task<()>)>,
 }
 
 impl State {
@@ -22,6 +24,8 @@ impl State {
             closest: None,
             settings_limits: false,
             clock: None,
+            updated: Default::default(),
+            updated_timer: None,
         }
     }
 }
@@ -57,7 +61,83 @@ impl Desktop {
         tip.into()
     }
 
+    pub(super) fn observe_status_requests(&self, reset: bool, cx: &mut Cx) {
+        if reset || self.status_requests.read(cx).has_pending() {
+            self.status_requests.update(cx, |requests, cx| {
+                if requests.observed(self.model.snapshot.sequence, reset) {
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    pub(super) fn pause_updated_notice(&mut self) {
+        self.usage_watch.updated.pause(Instant::now());
+        self.usage_watch.updated_timer = None;
+    }
+
+    fn update_visible(&self, window: &Window) -> bool {
+        self.online
+            && !self.closing()
+            && !self.onboarding()
+            && !self.pages.is_expanded()
+            && self.popover != Some(Popover::Updates)
+            && window.is_visible()
+            && window.is_window_active()
+    }
+
+    pub(super) fn sync_updated_notice(&mut self, window: &Window, cx: &mut Cx) {
+        let visible = self.update_visible(window);
+        let now = Instant::now();
+        let state = &mut self.usage_watch;
+        let deadline = state.updated.observe(&self.model.snapshot, visible, now);
+        if state.updated_timer.as_ref().map(|(at, _)| *at) == deadline {
+            return;
+        }
+        state.updated_timer = deadline.map(|at| {
+            let task = cx.spawn_in(window, async move |desktop, cx| {
+                let left = at.saturating_duration_since(Instant::now());
+                cx.background_executor().timer(left).await;
+                let _ = desktop.update_in(cx, |this, window, cx| {
+                    // A new result, focus loss or menu opening can race the timer.
+                    // Re-read the current projection before dismissing anything.
+                    this.usage_watch.updated_timer = None;
+                    let now = Instant::now();
+                    let visible = this.update_visible(window);
+                    let snapshot = &this.model.snapshot;
+                    let notice = &mut this.usage_watch.updated;
+                    notice.observe(snapshot, visible, now);
+                    for id in notice.take_due(now) {
+                        let queued = this.status_requests.update(cx, |requests, cx| {
+                            let queued = requests.dismiss_success(
+                                &snapshot.epoch,
+                                &snapshot.provider_updates,
+                                &id,
+                            );
+                            if queued {
+                                cx.notify();
+                            }
+                            queued
+                        });
+                        if !queued {
+                            notice.retry();
+                        }
+                    }
+                    this.sync_updated_notice(window, cx);
+                });
+            });
+            (at, task)
+        });
+    }
+
     pub(super) fn sync_usage_watch(&mut self, cx: &mut Cx) {
+        if !self.usage_watch.visible
+            || !self.online
+            || self.closing()
+            || self.popover == Some(Popover::Updates)
+        {
+            self.pause_updated_notice();
+        }
         let resources =
             self.popover == Some(Popover::Resources) || self.usage_watch.resource_tip.is_some();
         let view = match (self.popover == Some(Popover::Usage), resources) {

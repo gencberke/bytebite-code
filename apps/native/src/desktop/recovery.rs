@@ -189,6 +189,11 @@ impl Desktop {
         }
         let new_epoch = self.model.snapshot.epoch != model.snapshot.epoch;
         self.model = model;
+        if new_epoch {
+            self.pause_updated_notice();
+            self.usage_watch.updated = Default::default();
+        }
+        self.observe_status_requests(new_epoch, cx);
         self.task_stops.observed(self.model.snapshot.sequence);
         let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
         self.refresh_activity_checkouts(cx);

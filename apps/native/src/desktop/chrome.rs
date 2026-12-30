@@ -1709,6 +1709,7 @@ impl Render for Desktop {
         } else {
             self.expanded_page(cx)
         };
+        self.sync_updated_notice(window, cx);
         if let Some(view) = standalone {
             // No hidden input or command target participates in focus traversal.
             self.sidebar_clock = None;

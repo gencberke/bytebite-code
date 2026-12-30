@@ -1,6 +1,7 @@
 mod manual;
 mod setup;
 mod sign_in;
+mod updates;
 
 use super::{
     controls::{actions, button, column},
@@ -1134,50 +1135,10 @@ impl Preferences {
             row = row.child(self.note(reason.to_owned()).px_4().pb_2());
         }
         row = row.children(instructions);
-        if let Some(update) = self
-            .updates
-            .as_ref()
-            .and_then(|u| u.entries.iter().find(|u| &u.provider_instance == instance))
-            && !self.onboarding
+        if !self.onboarding
+            && let Some(updates) = &self.updates
         {
-            let message = match update.state {
-                ProviderUpdateState::Available => "Update available",
-                ProviderUpdateState::Updating => "Updating…",
-                ProviderUpdateState::Updated => "Updated",
-                ProviderUpdateState::Failed => "Update failed",
-                ProviderUpdateState::Outdated => "Outdated",
-            };
-            let mut line = actions()
-                .px_4()
-                .pb_2()
-                .child(self.note(format!("{message} · {}", update.latest_version)));
-            if let Some(command) = &update.manual_command {
-                line = line.child(self.note(command.clone()));
-            } else if matches!(
-                update.state,
-                ProviderUpdateState::Available | ProviderUpdateState::Failed
-            ) && !cfg!(feature = "acceptance")
-            {
-                let selected = instance.clone();
-                line = line.child(
-                    button(
-                        format!("update-{instance}"),
-                        "Update",
-                        cx,
-                        move |this, _, cx| {
-                            this.send(
-                                Command::UpdateProviders {
-                                    command_id: id(),
-                                    provider_instance: Some(selected.clone()),
-                                },
-                                cx,
-                            )
-                        },
-                    )
-                    .xsmall(),
-                );
-            }
-            row = row.child(line);
+            row = row.children(self.provider_update_line(check, updates, cx));
         }
         row
     }
@@ -1331,14 +1292,15 @@ impl Preferences {
                         );
                     }
                 }));
-            page = page.child(self.section(
-                "Provider updates",
-                self.card().child(self.row(
+            let card = self
+                .card()
+                .child(self.row(
                     "Check for provider updates",
                     "Checks automatically. You choose when to install.",
                     switch,
-                )),
-            ));
+                ))
+                .child(self.provider_update_actions(updates, cx));
+            page = page.child(self.section("Provider updates", card));
         }
         page
     }

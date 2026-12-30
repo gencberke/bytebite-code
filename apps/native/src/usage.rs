@@ -15,10 +15,12 @@ pub(crate) mod limits;
 pub use limits::UsageView;
 mod resources;
 mod ui;
+pub(crate) use ui::installer_output;
 mod updates;
+pub use updates::UpdatedNotice;
 
-use crate::dispatch::Dispatch;
-use gpui::{AnyElement, Div, Stateful};
+use crate::dispatch::{StatusAction, StatusRequests};
+use gpui::{AnyElement, App, Div, Entity, Stateful};
 
 use crate::connection::Model;
 use crate::theme::Palette;
@@ -30,17 +32,27 @@ pub enum Panel {
     Resources,
 }
 
+/// Both surfaces share admission, including before the next redraw.
+pub fn submit(requests: &Entity<StatusRequests>, action: StatusAction, cx: &mut App) -> bool {
+    requests.update(cx, |requests, cx| {
+        let sent = requests.submit(action);
+        cx.notify();
+        sent
+    })
+}
+
 /// The inner content of one status bar popover.
 pub fn panel(
     which: Panel,
     model: &Model,
     p: Palette,
-    dispatch: &Dispatch,
+    requests: &Entity<StatusRequests>,
+    cx: &App,
     session_button: impl Fn(&str, &str) -> Stateful<Div>,
 ) -> AnyElement {
     match which {
-        Panel::Usage => ui::usage_panel(model, p, dispatch),
-        Panel::Updates => ui::updates_panel(model, p, dispatch),
+        Panel::Usage => ui::usage_panel(model, p, requests, cx),
+        Panel::Updates => ui::updates_panel(model, p, requests, cx),
         Panel::Resources => ui::resources_panel(model, p, session_button),
     }
 }

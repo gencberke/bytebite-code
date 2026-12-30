@@ -214,6 +214,7 @@ pub struct Desktop {
     _connection: Connection,
     _receive: Task<()>,
     dispatch: bytebite_code_native::dispatch::Dispatch,
+    status_requests: Entity<bytebite_code_native::dispatch::StatusRequests>,
     awake: Awake,
     remote: Remote,
     readers: readers::ReaderTabs,
@@ -443,11 +444,20 @@ impl Desktop {
         )
         .detach();
         cx.observe(&suggestions, |_, _, cx| cx.notify()).detach();
+        let status_requests =
+            cx.new(|_| bytebite_code_native::dispatch::StatusRequests::new(dispatch.clone()));
+        cx.observe(&status_requests, |this, _, cx| {
+            if matches!(this.popover, Some(Popover::Usage | Popover::Updates)) {
+                cx.notify();
+            }
+        })
+        .detach();
         let preferences = cx.new(|cx| {
             Preferences::new(
                 &host,
                 remote.clone(),
                 dispatch.clone(),
+                status_requests.clone(),
                 scene.clone(),
                 window,
                 cx,
@@ -538,6 +548,7 @@ impl Desktop {
             _connection: connection,
             _receive: receive,
             dispatch,
+            status_requests,
             awake,
             remote,
             readers: Default::default(),
@@ -634,6 +645,7 @@ impl Desktop {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
+                this.pause_updated_notice();
                 this.dismiss_session_preview(cx);
                 this.close_sidebar_peek(window, cx);
                 this.cancel_pending_copies(cx);
@@ -1043,7 +1055,15 @@ impl Desktop {
                 SettingRemoved { key } => key == crate::inspector::PANEL_SETTING,
                 _ => false,
             };
+            let updates_changed = matches!(&event.update, ProviderUpdatesChanged { .. });
             self.model.apply(event);
+            if updates_changed {
+                // Updating and Updated for the same version can arrive in a
+                // single batch. Retire the old deadline before the next paint.
+                self.usage_watch
+                    .updated
+                    .observe(&self.model.snapshot, false, Instant::now());
+            }
             if panels && self.panel_store.setting(&self.model) {
                 self.reset_panels(cx);
             }
@@ -1103,6 +1123,7 @@ impl Desktop {
             self.settle_archive_undo(window, cx);
         }
         self.task_stops.observed(self.model.snapshot.sequence);
+        self.observe_status_requests(false, cx);
         if refresh_checkouts {
             self.refresh_activity_checkouts(cx);
         }

@@ -1372,6 +1372,12 @@ impl Desktop {
                     });
             let popup = popover.clone();
             let mut ink = p;
+            let glyph = if which == usage::Panel::Updates && self.usage_watch.updated.showing() {
+                ink.muted = p.success;
+                "check-circle"
+            } else {
+                glyph
+            };
             let mut label = usage::label(which, &self.model);
             if which == usage::Panel::Usage
                 && let Some((hint, critical)) = &self.usage_watch.closest

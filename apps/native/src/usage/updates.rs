@@ -2,6 +2,8 @@
 //! (`screens/provider-mapping.ts`, `components/status-bar/provider-update-indicator.tsx`,
 //! `provider-update-wording.ts`).
 
+use std::time::{Duration, Instant};
+
 use bytebite_code_contracts::{ProviderUpdateCheckState, ProviderUpdateState, Snapshot};
 
 use crate::usage::instances::{display_name, instances};
@@ -88,6 +90,92 @@ pub(crate) fn indicator_state(view: &UpdatesView) -> Option<ProviderUpdateState>
     PRECEDENCE
         .into_iter()
         .find(|state| view.entries.iter().any(|entry| entry.state == *state))
+}
+
+/// The same success can move between the sidebar, rail and bottom bar.
+/// Keep one window-owned deadline, independent of the popover's lifetime.
+#[derive(Default)]
+pub struct UpdatedNotice {
+    targets: Vec<(String, String)>,
+    remaining: Option<Duration>,
+    deadline: Option<Instant>,
+    showing: bool,
+    retries: usize,
+}
+
+impl UpdatedNotice {
+    pub fn showing(&self) -> bool {
+        self.showing
+    }
+
+    pub fn pause(&mut self, now: Instant) {
+        if let Some(deadline) = self.deadline.take() {
+            self.remaining = Some(deadline.saturating_duration_since(now));
+        }
+    }
+
+    pub fn observe(&mut self, snapshot: &Snapshot, visible: bool, now: Instant) -> Option<Instant> {
+        // Most frames have no success at all. Don't build a second view on those frames.
+        if !snapshot
+            .provider_updates
+            .entries
+            .iter()
+            .any(|e| e.state == ProviderUpdateState::Updated)
+        {
+            *self = Self::default();
+            return None;
+        }
+        self.sync(&view(snapshot), visible, now)
+    }
+
+    fn sync(&mut self, view: &UpdatesView, visible: bool, now: Instant) -> Option<Instant> {
+        let targets: Vec<_> = view
+            .entries
+            .iter()
+            .filter(|e| e.state == ProviderUpdateState::Updated)
+            .map(|e| (e.instance_id.clone(), e.latest_version.clone()))
+            .collect();
+        if self.targets != targets {
+            // A multi-instance dismissal may arrive one snapshot at a time.
+            // An already consumed subset must not start a second timer.
+            if !targets.iter().all(|key| self.targets.contains(key)) {
+                self.retries = 0;
+                self.remaining = Some(Duration::from_secs(3));
+                self.deadline = None;
+            }
+            self.targets = targets;
+        }
+        self.showing = indicator_state(view) == Some(ProviderUpdateState::Updated);
+        if !self.showing || !visible {
+            self.pause(now);
+        } else if self.deadline.is_none() {
+            self.deadline = self.remaining.map(|left| now + left);
+        }
+        self.deadline
+    }
+
+    /// Rearm only a consumed deadline. Multiple failures from the same
+    /// batch share a wakeup. A permanent refusal leaves manual dismissal.
+    pub fn retry(&mut self) {
+        if self.remaining.is_none()
+            && !self.targets.is_empty()
+            && let Some(&seconds) = [1, 3, 9].get(self.retries)
+        {
+            self.retries += 1;
+            self.remaining = Some(Duration::from_secs(seconds));
+        }
+    }
+
+    /// Consume a live deadline only once. The engine may publish the removal
+    /// later, and an unrelated repaint must not enqueue a second dismissal.
+    pub fn take_due(&mut self, now: Instant) -> Vec<String> {
+        if self.deadline.is_none_or(|deadline| now < deadline) {
+            return Vec::new();
+        }
+        self.deadline = None;
+        self.remaining = None;
+        self.targets.iter().map(|(id, _)| id.clone()).collect()
+    }
 }
 
 /// Only a completed release lookup can establish that no updates were found.
@@ -300,4 +388,105 @@ pub(crate) fn checking(view: &UpdatesView) -> bool {
 /// An update or check is actually running or waiting for its result.
 pub(crate) fn busy(view: &UpdatesView) -> bool {
     checking(view) || !updating(view).is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn entry(id: &str, state: ProviderUpdateState) -> UpdateEntry {
+        UpdateEntry {
+            instance_id: id.into(),
+            provider_name: id.into(),
+            provider_kind: id.into(),
+            state,
+            current_version: Some("2".into()),
+            latest_version: "2".into(),
+            output: None,
+            manual_command: None,
+            fallback_command: None,
+        }
+    }
+
+    #[test]
+    fn success_counts_only_visible_time_and_dismisses_only_updated_instances_once() {
+        use ProviderUpdateState::*;
+        let mut view = UpdatesView {
+            entries: vec![
+                entry("a", Updated),
+                entry("b", Available),
+                entry("c", Updated),
+            ],
+            check_state: None,
+            checks_enabled: false,
+        };
+        let mut notice = UpdatedNotice::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert_eq!(notice.sync(&view, true, start), Some(at(3000)));
+        // Lose focus, then open the menu partway through the remaining time.
+        notice.pause(at(1000));
+        assert!(notice.take_due(at(5000)).is_empty());
+        assert_eq!(notice.sync(&view, true, at(6000)), Some(at(8000)));
+        assert_eq!(notice.sync(&view, false, at(6500)), None);
+        assert_eq!(notice.sync(&view, true, at(9000)), Some(at(10500)));
+        assert!(notice.take_due(at(10499)).is_empty());
+        assert_eq!(notice.take_due(at(10500)), ["a", "c"]);
+        assert_eq!(notice.sync(&view, true, at(11000)), None);
+        assert!(notice.take_due(at(14000)).is_empty());
+        view.entries.remove(0);
+        assert_eq!(notice.sync(&view, true, at(15000)), None);
+    }
+
+    #[test]
+    fn a_busy_lane_retries_only_remaining_successes_and_stops_after_repeated_failures() {
+        let mut view = UpdatesView {
+            entries: vec![
+                entry("a", ProviderUpdateState::Updated),
+                entry("b", ProviderUpdateState::Updated),
+            ],
+            check_state: None,
+            checks_enabled: true,
+        };
+        let mut notice = UpdatedNotice::default();
+        let start = Instant::now();
+        let at = |secs| start + Duration::from_secs(secs);
+        notice.sync(&view, true, start);
+        assert_eq!(notice.take_due(at(3)), ["a", "b"]);
+        notice.retry();
+        view.entries.remove(0);
+        for (now, due) in [(3, 4), (4, 7), (7, 16)] {
+            notice.retry();
+            assert_eq!(notice.sync(&view, true, at(now)), Some(at(due)));
+            assert_eq!(notice.take_due(at(due)), ["b"]);
+        }
+        notice.retry();
+        assert_eq!(notice.sync(&view, true, at(16)), None);
+    }
+
+    #[test]
+    fn an_old_deadline_cannot_dismiss_a_failure_or_a_new_success() {
+        use ProviderUpdateState::*;
+        let mut view = UpdatesView {
+            entries: vec![entry("a", Updated)],
+            check_state: None,
+            checks_enabled: true,
+        };
+        let mut notice = UpdatedNotice::default();
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        notice.sync(&view, true, start);
+        view.entries.push(entry("b", Failed));
+        assert_eq!(notice.sync(&view, true, at(1500)), None);
+        assert!(!notice.showing());
+        assert!(notice.take_due(at(3000)).is_empty());
+        view.entries.pop();
+        view.entries[0].latest_version = "3".into();
+        assert_eq!(notice.sync(&view, true, at(4000)), Some(at(7000)));
+        assert!(notice.take_due(at(5500)).is_empty());
+        view.entries[0].state = Updating;
+        assert_eq!(notice.sync(&view, true, at(6000)), None);
+        view.entries[0].state = Updated;
+        assert_eq!(notice.sync(&view, true, at(7000)), Some(at(10000)));
+    }
 }

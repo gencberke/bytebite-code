@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::dispatch::{Dispatch, StatusAction};
+use super::submit;
+use crate::dispatch::{StatusAction, StatusRequests};
 use bytebite_code_contracts::ProviderUpdateState;
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, Hsla, InteractiveElement, IntoElement,
@@ -57,15 +58,6 @@ fn now_ms() -> f64 {
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_millis() as f64)
         .unwrap_or(0.0)
-}
-
-fn status_action(cx: &mut App, dispatch: &Dispatch, action: StatusAction) {
-    let dispatch = dispatch.clone();
-    cx.background_executor()
-        .spawn(async move {
-            dispatch.status_action(action).await;
-        })
-        .detach();
 }
 
 fn xs_size(p: Palette) -> Pixels {
@@ -220,7 +212,12 @@ fn provider_heading(
     row
 }
 
-pub(crate) fn usage_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> AnyElement {
+pub(crate) fn usage_panel(
+    model: &Model,
+    p: Palette,
+    requests: &gpui::Entity<StatusRequests>,
+    cx: &App,
+) -> AnyElement {
     let usage = limits::view(&model.snapshot, now_ms());
     let mut header = div()
         .flex()
@@ -241,16 +238,16 @@ pub(crate) fn usage_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> Any
     if let Some(updated) = &usage.updated_label {
         header = header.child(div().ml_auto().text_color(p.muted).child(updated.clone()));
     }
-    let dispatch_refresh = dispatch.clone();
+    let refresh_requests = requests.clone();
     let refresh = icon_button(
         ("usage-refresh", 0usize),
         IconName::RotateCw,
         "Refresh usage limits",
         p.muted,
-        false,
+        requests.read(cx).blocked(&StatusAction::RefreshUsage),
         p,
         move |_, _, cx| {
-            status_action(cx, &dispatch_refresh, StatusAction::RefreshUsage);
+            submit(&refresh_requests, StatusAction::RefreshUsage, cx);
         },
     );
     let refresh = if usage.updated_label.is_some() {
@@ -287,6 +284,12 @@ pub(crate) fn usage_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> Any
         .text_size(xs_size(p))
         .text_color(p.foreground)
         .child(header)
+        .children(requests.read(cx).usage_error().map(|error| {
+            div()
+                .px(px(12.))
+                .text_color(p.danger)
+                .child(error.to_owned())
+        }))
         .child(body)
         .into_any_element()
 }
@@ -506,17 +509,24 @@ fn provider_balance(index: usize, entry: &ProviderUsage, p: Palette, colors: boo
     section.into_any_element()
 }
 
-pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> AnyElement {
+pub(crate) fn updates_panel(
+    model: &Model,
+    p: Palette,
+    requests: &gpui::Entity<StatusRequests>,
+    cx: &App,
+) -> AnyElement {
     let view = updates::view(&model.snapshot);
     let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
     let checking = updates::checking(&view);
-    let busy = updates::busy(&view);
+    let busy = updates::busy(&view) || requests.read(cx).updating();
+    let updates = &model.snapshot.provider_updates;
+    let epoch = &model.snapshot.epoch;
     let message = updates::check_message(&view);
     let runnable = updates::runnable(&view);
     let retry_instances = updates::retry_instances(&view);
     let dismiss_instances = updates::dismiss_instances(&view);
 
-    let dispatch_refresh = dispatch.clone();
+    let refresh_requests = requests.clone();
     let refresh = icon_button(
         ("updates-refresh", 0usize),
         if checking {
@@ -529,7 +539,7 @@ pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> A
         busy,
         p,
         move |_, _, cx| {
-            status_action(cx, &dispatch_refresh, StatusAction::RefreshUpdates);
+            submit(&refresh_requests, StatusAction::RefreshUpdates, cx);
         },
     );
     let header = div()
@@ -561,6 +571,14 @@ pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> A
         .text_size(xs_size(p))
         .text_color(p.foreground);
     root = root.child(header);
+    if let Some(error) = requests.read(cx).update_error() {
+        root = root.child(
+            div()
+                .px(px(12.))
+                .text_color(p.danger)
+                .child(error.to_owned()),
+        );
+    }
     if !message.is_empty() {
         root = root.child(div().px(px(12.)).text_color(p.muted).child(message));
     }
@@ -601,27 +619,34 @@ pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> A
             } else {
                 ButtonKind::Outline
             };
-            let dispatch_retry = dispatch.clone();
-            let ids = retry_instances;
+            let retry = requests.clone();
+            let retries: Vec<_> = retry_instances
+                .iter()
+                .filter_map(|instance| {
+                    let entry = view.entries.iter().find(|e| &e.instance_id == instance)?;
+                    StatusAction::update(epoch, updates, instance, &entry.provider_kind)
+                })
+                .collect();
             actions = actions.child(text_button(
                 ("updates-retry", 0usize),
                 "Try again",
                 kind,
-                busy,
+                busy || cfg!(feature = "acceptance"),
                 p,
                 move |_, _, cx| {
-                    for instance in &ids {
-                        status_action(
-                            cx,
-                            &dispatch_retry,
-                            StatusAction::Update(Some(instance.clone())),
-                        );
+                    for action in &retries {
+                        if !retry.read(cx).blocked(action) && !submit(&retry, action.clone(), cx) {
+                            break;
+                        }
                     }
                 },
             ));
         }
-        let dispatch_dismiss = dispatch.clone();
-        let ids = dismiss_instances;
+        let dismiss = requests.clone();
+        let dismissals: Vec<_> = dismiss_instances
+            .iter()
+            .filter_map(|id| StatusAction::dismiss(epoch, updates, id))
+            .collect();
         actions = actions.child(text_button(
             ("updates-dismiss", 0usize),
             "Dismiss",
@@ -629,12 +654,10 @@ pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> A
             busy,
             p,
             move |_, _, cx| {
-                for instance in &ids {
-                    status_action(
-                        cx,
-                        &dispatch_dismiss,
-                        StatusAction::Dismiss(instance.clone()),
-                    );
+                for action in &dismissals {
+                    if !dismiss.read(cx).blocked(action) && !submit(&dismiss, action.clone(), cx) {
+                        break;
+                    }
                 }
             },
         ));
@@ -684,15 +707,18 @@ pub(crate) fn updates_panel(model: &Model, p: Palette, dispatch: &Dispatch) -> A
         has_footer = true;
     }
     if !runnable.is_empty() {
-        let dispatch_update = dispatch.clone();
+        let update = requests.clone();
+        let all = StatusAction::all(epoch, updates);
         let button = text_button(
             ("updates-all", 0usize),
             "Update all",
             ButtonKind::Default,
-            busy,
+            busy || cfg!(feature = "acceptance"),
             p,
             move |_, _, cx| {
-                status_action(cx, &dispatch_update, StatusAction::Update(None));
+                if let Some(action) = all.clone() {
+                    submit(&update, action, cx);
+                }
             },
         )
         .w_full();
@@ -899,7 +925,7 @@ fn entry_status(entry: &UpdateEntry, p: Palette) -> Div {
     row
 }
 
-fn installer_output(output: &str, p: Palette) -> Div {
+pub(crate) fn installer_output(output: &str, p: Palette) -> Div {
     let lines: Vec<&str> = output.split('\n').collect();
     let start = lines.len().saturating_sub(2);
     let mut pre = div()

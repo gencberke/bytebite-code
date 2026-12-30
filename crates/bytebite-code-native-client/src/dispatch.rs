@@ -15,14 +15,8 @@ pub(crate) fn delivery_id() -> String {
     format!("{DELIVERY_PREFIX}{}", uuid::Uuid::new_v4())
 }
 
-/// Actions in the Usage and Updates popovers can wait for
-/// ordinary queue capacity. Only the composer may admit a message.
-pub enum StatusAction {
-    RefreshUsage,
-    RefreshUpdates,
-    Update(Option<String>),
-    Dismiss(String),
-}
+mod status;
+pub use status::{StatusAction, StatusReceipt, StatusRequests};
 
 pub type ResultMessage = (String, Result<CommandOutcome, String>);
 
@@ -475,29 +469,6 @@ impl Dispatch {
             .map_err(|_| "The engine is busy. Check delivery again.".to_owned())?;
         Ok(DeliveryCheck(receive))
     }
-
-    pub async fn status_action(&self, action: StatusAction) {
-        let command_id = uuid::Uuid::new_v4().to_string();
-        let command = match action {
-            StatusAction::RefreshUsage => Command::RefreshUsageLimits {
-                command_id,
-                provider_instance: None,
-            },
-            StatusAction::RefreshUpdates => Command::RefreshProviderUpdates { command_id },
-            StatusAction::Update(provider_instance) => Command::UpdateProviders {
-                command_id,
-                provider_instance,
-            },
-            StatusAction::Dismiss(provider_instance) => Command::DismissProviderUpdate {
-                command_id,
-                provider_instance,
-            },
-        };
-        let _ = self
-            .lane(&command)
-            .send(Submission::Deliver(command, Operation::Admit(None)))
-            .await;
-    }
 }
 
 #[cfg(test)]
@@ -517,6 +488,91 @@ mod tests {
         };
         assert!(!dispatch.submit(delete(), Some(LocalTarget::stop("epoch"))));
         assert!(dispatch.send(delete()));
+    }
+
+    #[tokio::test]
+    async fn two_account_buttons_share_one_installer_request_until_its_receipt() {
+        let (record, seen) = bounded(4);
+        let (dispatch, replies) = Dispatch::with(
+            move |command, _| {
+                if let Command::UpdateProviders {
+                    provider_instance, ..
+                } = command
+                {
+                    record.try_send(provider_instance).unwrap();
+                }
+                async { Err("installer declined".into()) }
+            },
+            |_| Ok(None),
+        );
+        let mut requests = StatusRequests::new(dispatch.clone());
+        let updates = serde_json::from_value(serde_json::json!({
+            "checksEnabled":true, "entries":[
+                {"providerInstance":"work","state":"failed","latestVersion":"2"},
+                {"providerInstance":"personal","state":"failed","latestVersion":"2"}
+            ]
+        }))
+        .unwrap();
+        let click = |instance| StatusAction::update("epoch", &updates, instance, "Codex").unwrap();
+        assert!(requests.submit(click("work")));
+        requests.submit(click("personal"));
+        requests.submit(StatusAction::RefreshUpdates);
+        // A FIFO barrier proves how many requests reached the engine.
+        assert!(dispatch.send(Command::RefreshProviderUpdates {
+            command_id: "end".into()
+        }));
+        let (first, result) = replies.recv().await.unwrap();
+        assert_eq!(replies.recv().await.unwrap().0, "end");
+        assert_eq!(seen.try_recv(), Ok(Some("work".into())));
+        assert!(
+            seen.try_recv().is_err(),
+            "two installer requests from one provider kind"
+        );
+        assert_eq!(
+            requests.receipt(&first, &result.map(|r| r.receipt().clone()), None),
+            StatusReceipt::Handled
+        );
+        assert!(requests.submit(click("personal")));
+        assert_eq!(seen.recv().await.unwrap(), Some("personal".into()));
+    }
+
+    #[tokio::test]
+    async fn clearing_a_success_does_not_replace_a_user_error_and_can_retry() {
+        let (dispatch, replies) = Dispatch::with(
+            |command, _| async move {
+                Err(
+                    if matches!(command, Command::RefreshProviderUpdates { .. }) {
+                        "refresh declined".into()
+                    } else {
+                        "stale success".into()
+                    },
+                )
+            },
+            |_| Ok(None),
+        );
+        let mut requests = StatusRequests::new(dispatch);
+        let updates = serde_json::from_value(serde_json::json!({
+            "checksEnabled":true, "entries":[
+                {"providerInstance":"work","state":"updated","latestVersion":"2"}
+            ]
+        }))
+        .unwrap();
+        assert!(requests.submit(StatusAction::RefreshUpdates));
+        let (first, result) = replies.recv().await.unwrap();
+        requests.receipt(&first, &result.map(|r| r.receipt().clone()), None);
+        let before = requests.update_error().unwrap().to_owned();
+        let dismiss =
+            |requests: &mut StatusRequests| requests.dismiss_success("epoch", &updates, "work");
+        assert!(dismiss(&mut requests));
+        assert!(!dismiss(&mut requests));
+        assert_eq!(requests.update_error(), Some(before.as_str()));
+        let (second, result) = replies.recv().await.unwrap();
+        assert_eq!(
+            requests.receipt(&second, &result.map(|r| r.receipt().clone()), None),
+            StatusReceipt::RetryNotice
+        );
+        assert_eq!(requests.update_error(), Some(before.as_str()));
+        assert!(dismiss(&mut requests));
     }
 
     async fn stalled_consumer() -> (Dispatch, Receipts, Receiver<(String, Operation)>) {
