@@ -9,8 +9,10 @@ import { jsonLines, until } from '../native/codex-app.mjs'
 import { MeasuredApp } from '../native/measurement-app.mjs'
 import { composerReady } from '../native/measurement-page.mjs'
 import { focusAtLaunch, watchFocus } from '../native/measurement-window-phases.mjs'
+import { hiddenDwell, nativeHidden, withHiddenSlot } from './measurement-hidden.mjs'
 import { monitor } from './measurement-counters.mjs'
 import { drivePaneGates, paneMarks, paneSteps, runBrowserPanes, verifyPanePeer } from './measurement-panes.mjs'
+import { previewMarks, previewSteps, readFrame, runBrowserPreview, verifyPreviewPeer } from './measurement-preview.mjs'
 import { historyMarks, historySteps, scrollHistory } from './measurement-history.mjs'
 import { armRenderRound } from './measurement-paint.mjs'
 import { markScreens } from './measurement-results.mjs'
@@ -99,7 +101,7 @@ export async function tauri({ binary, scratch, root, service, counter, record })
     binary,
     root: scratch,
     id: 'trial',
-    scenario: 'measure-stream',
+    scenario: record.route.scenario ?? 'measure-stream',
     // Keep the legacy response-cloning IPC wrapper out of the paired run.
     pageProbe: false,
     workspace: join(root, 'workspace')
@@ -147,6 +149,7 @@ export async function tauri({ binary, scratch, root, service, counter, record })
       }
       assert.equal(pinned, host)
       const checkpoint = async (name, extra) => {
+        if (record.route.name === 'preview') extra = { frame: await browser.execute(readFrame) }
         const at = Date.now()
         record.marks.push({ name, at, state: { ...(await pageState(browser)), ...extra } })
       }
@@ -163,6 +166,12 @@ export async function tauri({ binary, scratch, root, service, counter, record })
       await sleep(5000)
       await checkpoint('idle')
       await sleep(5000)
+      if (record.route.name === 'preview') {
+        await runBrowserPreview(app, checkpoint)
+        await stop()
+        if (record.measureHidden) await hiddenDwell(record, counter, host)
+        return
+      }
       if (record.route.name === 'panes') {
         await runBrowserPanes(app, checkpoint)
         await stop()
@@ -235,6 +244,7 @@ export async function tauri({ binary, scratch, root, service, counter, record })
 }
 
 function annotate(route, marks) {
+  if (route.name === 'preview') return previewMarks(marks)
   if (route.name === 'history') return historyMarks(marks)
   if (route.name === 'panes') return paneMarks(marks)
   return markScreens(marks, route.warmupRounds)
@@ -243,7 +253,16 @@ function annotate(route, marks) {
 export async function gpui({ binary, root, counter, record }) {
   const history = record.route.name === 'history'
   const panes = record.route.name === 'panes'
-  const steps = history ? historySteps : panes ? paneSteps : baselineSteps
+  const preview = record.route.name === 'preview'
+  const steps = record.measureHidden
+    ? withHiddenSlot(previewSteps)
+    : preview
+      ? previewSteps
+      : history
+        ? historySteps
+        : panes
+          ? paneSteps
+          : baselineSteps
   const program = join(root, 'steps.json')
   const control = join(root, 'control')
   assert.ok(steps.length <= 128, 'GPUI acceptance step budget exceeded')
@@ -251,16 +270,18 @@ export async function gpui({ binary, root, counter, record }) {
   const env = {
     ...process.env,
     ...(record.diagnostic ? { BYTEBITE_CODE_NATIVE_OCCLUDED: '1' } : {}),
-    ...(history
-      ? { BYTEBITE_CODE_NATIVE_MEASURE_HISTORY: '1' }
-      : panes
-        ? { BYTEBITE_CODE_NATIVE_MEASURE_PANES: '1' }
-        : { BYTEBITE_CODE_NATIVE_MEASURE_RENDER: '1' }),
+    ...(preview
+      ? {}
+      : history
+        ? { BYTEBITE_CODE_NATIVE_MEASURE_HISTORY: '1' }
+        : panes
+          ? { BYTEBITE_CODE_NATIVE_MEASURE_PANES: '1' }
+          : { BYTEBITE_CODE_NATIVE_MEASURE_RENDER: '1' }),
     BYTEBITE_CODE_DATA_DIR: join(root, 'store'),
     BYTEBITE_CODE_WORKSPACE: join(root, 'workspace'),
     BYTEBITE_CODE_CODEX_CONTROL_DIR: control,
     BYTEBITE_CODE_CODEX_EXECUTABLE: join(dirname(binary), 'bytebite-code-scripted-codex'),
-    BYTEBITE_CODE_CODEX_SCENARIO: 'measure-stream',
+    BYTEBITE_CODE_CODEX_SCENARIO: record.route.scenario ?? 'measure-stream',
     CODEX_HOME: join(root, 'store', 'codex-home')
   }
   await mkdir(env.CODEX_HOME, { mode: 0o700 })
@@ -275,6 +296,12 @@ export async function gpui({ binary, root, counter, record }) {
   const timeout = setTimeout(() => child.kill('SIGTERM'), 245000)
   const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
   try {
+    const hidden =
+      record.measureHidden &&
+      nativeHidden({ child, record, root, counter, stop, steps }).catch((error) => {
+        if (child.exitCode === null && !child.signalCode) child.kill('SIGTERM')
+        return error
+      })
     const gates =
       panes &&
       drivePaneGates(root).catch((error) => {
@@ -283,9 +310,11 @@ export async function gpui({ binary, root, counter, record }) {
       })
     const [code, signal] = await exit
     record.exit = { code, signal }
+    const hiddenError = await hidden
     record.events = await jsonLines(join(root, 'evidence', 'events.jsonl'))
     const marks = record.events.filter((e) => e.op === 'mark')
     record.marks = annotate(record.route, marks)
+    if (hiddenError) throw hiddenError
     const gateError = await gates
     if (gateError) throw gateError
     assert.equal(code, 0, stderr)
@@ -295,7 +324,7 @@ export async function gpui({ binary, root, counter, record }) {
       assert.equal(record.events.filter((e) => e.op === 'scroll').length, record.route.stepsPerLeg * 2)
       return
     }
-    if (panes) return
+    if (panes || preview) return
     const probes = record.events.filter((event) => event.op === 'render_probe')
     record.renderRows = probes.length === 1 && Array.isArray(probes[0].rows) ? probes[0].rows : []
     let toggles = 0
@@ -322,7 +351,12 @@ export async function verifyPeer(root, record) {
     assert.ok(!events.some((e) => e.stage === 'received' && e.value.method === 'turn/start'), 'unexpected send')
     return
   }
-  record.turns = record.route.name === 'panes' ? verifyPanePeer(events) : verifyRounds(events)
+  record.turns =
+    record.route.name === 'preview'
+      ? verifyPreviewPeer(events)
+      : record.route.name === 'panes'
+        ? verifyPanePeer(events)
+        : verifyRounds(events)
   record.fragments = record.turns.reduce((n, turn) => n + turn.fragments, 0)
 }
 

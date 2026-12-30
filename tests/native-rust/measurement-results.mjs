@@ -1,6 +1,7 @@
 // Report matched resource phases only. Different event drivers make absolute
 // launch and acknowledgement observations useful diagnostics, not A/B scores.
 import { checkPaneEvidence, paneMarks } from './measurement-panes.mjs'
+import { checkPreviewEvidence, previewMarks } from './measurement-preview.mjs'
 import { historyEvidence, historyMarks } from './measurement-history.mjs'
 import { renderObservations } from './measurement-paint.mjs'
 
@@ -74,7 +75,9 @@ export function analyze(record) {
   // Replaying earlier raw records uses the same screen boundaries.
   const history = record.route?.name === 'history'
   const panes = record.route?.name === 'panes'
-  if (history) record.marks = historyMarks(record.marks)
+  const preview = record.route?.name === 'preview'
+  if (preview) record.marks = previewMarks(record.marks)
+  else if (history) record.marks = historyMarks(record.marks)
   else if (panes) record.marks = paneMarks(record.marks)
   else if (record.marks.some((m) => m.active === undefined))
     record.marks = markScreens(record.marks, record.route?.warmupRounds)
@@ -82,7 +85,7 @@ export function analyze(record) {
   const usable = first('usable')
   const idle = first('idle')
   const recovery = record.marks.findLast(
-    (m) => m.name === (history ? 'scrolledDown' : panes ? 'settled' : 'interrupted')
+    (m) => m.name === (preview ? 'hidden' : history ? 'scrolledDown' : panes ? 'settled' : 'interrupted')
   )
   const after30 = first('after30')
   const after60 = first('after60')
@@ -110,7 +113,11 @@ export function analyze(record) {
     activeIntervals.push({ name, round, screen, rows })
   }
   record.conditions = { dark, reduce_motion, scale, power: samples[0]?.power, route, workload: record.route }
-  if (history) {
+  let previewPhases
+  if (preview) {
+    previewPhases = checkPreviewEvidence(record, require)
+    require(reduce_motion === false, 'Full Motion required')
+  } else if (history) {
     record.historyEvidence = historyEvidence(record, require)
     record.conditions.sessionId = record.historySeed.sessionId
     require(reduce_motion === false, 'Full Motion required')
@@ -139,11 +146,12 @@ export function analyze(record) {
   require(rounds.length > 0 &&
     rounds.every((round) => {
       const names = active.filter((a) => a.round === round).map((a) => a.name)
+      if (preview) return names.includes('expanded')
       if (panes) return names.includes('together')
       if (history) return names.includes('scrollUp') && names.includes('scrollDown')
       return names.includes('toggle') && names.includes('stream')
     }), 'incomplete active round')
-  if (record.route && !history && !panes) {
+  if (record.route && !history && !panes && !preview) {
     require(rounds.length === record.route.prompts.length - record.route.warmupRounds, 'missing measured round')
   }
   require(Number.isFinite(scale) &&
@@ -178,10 +186,10 @@ export function analyze(record) {
         s.rows.some((r) => web(r) && r.pid === record.renderer.webContent) &&
         ['com.apple.WebKit.Networking', 'com.apple.WebKit.GPU'].every((role) => s.rows.some((r) => r.role === role))
     ), 'renderer, GPU or network helper missing')
-  } else {
+  } else if (!preview) {
     require(!record.samples.some((s) => s.rows.some(web)), 'unexpected WebKit process in candidate coalition')
   }
-  const peers = panes ? [] : record.peer.filter((e) => e.stage === 'turn-started')
+  const peers = panes || preview ? [] : record.peer.filter((e) => e.stage === 'turn-started')
   const streams = activeIntervals.filter((a) => a.name === 'stream')
   require(peers.length === streams.length &&
     streams.every(({ rows }, i) =>
@@ -206,8 +214,9 @@ export function analyze(record) {
   }
   const metrics = {}
   const missing = []
-  const start = first(history ? 'scrollUp' : panes ? 'setup' : 'toggle')
+  const start = first(history ? 'scrollUp' : panes || preview ? 'setup' : 'toggle')
   const phases = {
+    ...previewPhases,
     idle: [samples.filter((s) => s.at < start.at)],
     recovery: [samples.filter((s) => s.at >= recovery.at)]
   }
@@ -219,7 +228,7 @@ export function analyze(record) {
     ['after30MiB', recovery.at + 30000],
     ['after60MiB', recovery.at + 60000]
   ]
-  if (record.route && !history && !panes) {
+  if (record.route && !history && !panes && !preview) {
     for (const mark of record.marks.filter((m) => m.name === 'interrupted' && m.round > 0)) {
       const next = record.marks.find((m) => m.name === 'toggle' && m.at > mark.at)
       require(!next || next.at >= mark.at + record.route.settleMs, 'short recovery before next round')
@@ -325,5 +334,85 @@ export function summarize(pairs) {
     counts: { attempted: pairs.length, matched: matched.length },
     excluded,
     metrics
+  }
+}
+
+// Keep app-hidden intervals outside all foreground route and recovery scores.
+export function analyzeHidden(record) {
+  const phase = record.hidden
+  const { samples, dwellMs, cadence, pid, startUs, coalition, power, transitions, restoredAt } = phase
+  const reasons = new Set()
+  const check = (ok, why) => {
+    if (!ok) reasons.add(why)
+  }
+  const metrics = {}
+  const missing = ['process GPU time unavailable']
+  const elapsed = samples.at(-1).at - samples[0].at
+  check(samples.length === dwellMs / cadence + 1 && Math.abs(elapsed - dwellMs) <= cadence, 'short hidden dwell')
+  check(
+    samples.every((s, i) => !i || (s.at > samples[i - 1].at && s.at - samples[i - 1].at <= 1000)),
+    'hidden sampling gap'
+  )
+  check(
+    samples.every((s) => s.hidden && !s.active && s.unlocked),
+    'hidden visibility lost'
+  )
+  check(
+    power === record.conditions.power &&
+      power !== 'unknown' &&
+      samples.every((s) => s.power === power && s.thermal < 2),
+    'hidden power or thermal change'
+  )
+  check(
+    coalition &&
+      samples.every(
+        (s) =>
+          s.complete &&
+          s.coalition === coalition &&
+          s.rows.filter((r) => r.role === 'host').length === 1 &&
+          s.rows.some((r) => r.role === 'host' && r.pid === pid && r.startUs === startUs) &&
+          s.rows.every(
+            (r) => !r.missing && !r.incomplete && r.pid > 0 && r.startUs > 0 && Number.isFinite(r.footprintBytes)
+          )
+      ),
+    'hidden attribution incomplete'
+  )
+  if (record.client === 'gpui') {
+    const end = record.events.find((e) => e.op === 'sleep' && e.at > phase.slotAt)
+    check(
+      phase.slotAt < samples[0].at &&
+        restoredAt < end?.at &&
+        end?.state.visible &&
+        end.state.active_window &&
+        !end.state.session &&
+        !end.state.fault &&
+        end.state.pages?.children === 0 &&
+        end.state.pages?.hosts === 0,
+      'hidden interval outside driver sleep'
+    )
+    check(![...transitions, ...samples].some((s) => s.rows.some(web)), 'native WebKit after teardown')
+  } else {
+    check(
+      samples.every(
+        (s) =>
+          s.rows.some((r) => web(r) && r.pid === record.renderer.webContent) &&
+          ['com.apple.WebKit.Networking', 'com.apple.WebKit.GPU'].every((role) => s.rows.some((r) => r.role === role))
+      ),
+      'beta renderer or helper missing during hidden dwell'
+    )
+  }
+  for (const [name, accept] of Object.entries(groups)) {
+    const footprints = samples.map((s) => footprint(s, accept))
+    metrics[name + '.hidden.medianMiB'] = distribution(footprints).median
+    metrics[name + '.hidden.peakMiB'] = Math.max(...footprints)
+    phaseCounters(metrics, missing, name + '.hidden', [samples], accept)
+  }
+  phase.report = {
+    status: reasons.size ? 'excluded' : 'measured',
+    reasons: [...reasons],
+    missing,
+    metrics,
+    elapsed,
+    conditions: { ...record.conditions, dwellMs, cadence }
   }
 }

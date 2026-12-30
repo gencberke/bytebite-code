@@ -2,6 +2,7 @@
 // profile discovery, live providers or input sent to other applications.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
+import { constants } from 'node:fs'
 import { chmod, cp, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { arch, cpus, loadavg, release, totalmem } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
@@ -12,7 +13,9 @@ import { sourceIdentity } from '../../scripts/source-identity.mjs'
 import { STORES } from '../native/measurement-workloads.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../native/webdriver-ports.mjs'
 import { compileCounters } from './measurement-counters.mjs'
-import { analyze, summarize } from './measurement-results.mjs'
+import { hiddenSummary } from './measurement-hidden.mjs'
+import { analyze, analyzeHidden, summarize } from './measurement-results.mjs'
+import { previewRoute, preparePreview } from './measurement-preview.mjs'
 import { paneRoute, preparePanes } from './measurement-panes.mjs'
 import { historyRoute, historySeed } from './measurement-history.mjs'
 import { gpui, protocol, route as baseline, stream, tauri, verifyPeer } from './measurement-workload.mjs'
@@ -21,7 +24,10 @@ const text = { type: 'string' }
 const { values } = parseArgs({
   options: {
     stage: text,
+    first: { ...text, default: 'tauri' },
     history: { type: 'boolean', default: false },
+    preview: { type: 'boolean', default: false },
+    hidden: { type: 'boolean', default: false },
     panes: { type: 'boolean', default: false },
     candidate: text,
     generator: text,
@@ -30,12 +36,19 @@ const { values } = parseArgs({
     'background-diagnostic': { type: 'boolean', default: false }
   }
 })
-assert.ok(!values.panes || !values.history, 'choose only one optional route')
+assert.ok([values.panes, values.history, values.preview].filter(Boolean).length <= 1, 'choose only one optional route')
+assert.ok(['tauri', 'gpui'].includes(values.first), 'expected --first tauri or --first gpui')
 assert.equal(process.platform, 'darwin', 'physical counters require macOS')
 assert.match(values.pairs, /^(?:[1-9]|10)$/, 'expected 1 to 10 pairs')
 assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned beta source SHA')
 const targetPairs = Number(values.pairs)
 const diagnostic = values['background-diagnostic']
+assert.ok(!values.hidden || (values.preview && !diagnostic), '--hidden requires foreground --preview')
+const report = (pairs) => {
+  const result = summarize(pairs)
+  if (values.hidden) result.hidden = hiddenSummary(pairs, summarize)
+  return result
+}
 const stage = await realpath(values.stage)
 const candidate = await realpath(values.candidate)
 const generator = await realpath(values.generator)
@@ -70,20 +83,22 @@ const pristine = join(scratch, 'seed')
 const output = resolve('artifacts/native-rust', new Date().toISOString().replaceAll(':', '-'))
 const save = (path, data) => writeFile(join(output, path), JSON.stringify(data, null, 2) + '\n')
 const command = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', timeout: 60000 }).trim()
-const route = values.history ? historyRoute : values.panes ? paneRoute : baseline
+const route = values.history ? historyRoute : values.panes ? paneRoute : values.preview ? previewRoute : baseline
 const spec = values.history ? STORES.stream2000 : STORES.sessions10x
 
 async function prepare(client, digest) {
   await mkdir(join(workspace, '.codex'), { recursive: true })
   await writeFile(join(workspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   await mkdir(control)
-  if (!values.history) {
+  if (values.preview) await preparePreview(control, workspace)
+  else if (!values.history) {
     if (values.panes) await preparePanes(control)
     else await writeFile(join(control, 'measure-stream.json'), JSON.stringify(stream))
     await writeFile(join(control, 'interrupt-terminal'), 'ready\n')
   }
   const store = join(root, 'store')
-  await cp(pristine, store, { recursive: true })
+  // Fresh inodes, shared data blocks until the first write on APFS.
+  await cp(pristine, store, { recursive: true, mode: constants.COPYFILE_FICLONE })
   await chmod(store, 0o700)
   assert.equal(await fileSha256(join(store, 'history.sqlite3')), digest)
   if (client === 'gpui') {
@@ -146,9 +161,11 @@ async function run() {
     createdAt: new Date().toISOString(),
     machine,
     targetPairs,
+    first: values.first,
     runnerSource,
     identity,
     diagnostic,
+    measureHidden: values.hidden,
     stagedBinaries: local.binaries,
     protocol,
     route,
@@ -159,7 +176,8 @@ async function run() {
   })
   const pairs = []
   for (let number = 1; number <= targetPairs; number++) {
-    const order = number % 2 ? ['tauri', 'gpui'] : ['gpui', 'tauri']
+    const betaFirst = (number % 2 === 1) === (values.first === 'tauri')
+    const order = betaFirst ? ['tauri', 'gpui'] : ['gpui', 'tauri']
     const pair = { number, order }
     pairs.push(pair)
     for (const client of order) {
@@ -172,6 +190,7 @@ async function run() {
         historySeed: seed,
         binary,
         diagnostic,
+        measureHidden: values.hidden,
         loadAverage: loadavg(),
         startedAt: new Date().toISOString(),
         samples: [],
@@ -186,19 +205,25 @@ async function run() {
         await workload({ binary, root, scratch, service, counter, record })
         await verifyPeer(root, record)
         analyze(record)
+        if (values.hidden) analyzeHidden(record)
       } catch (error) {
+        record.status = 'failed'
         record.error = error.stack ?? String(error)
         console.error(record.error)
       } finally {
         await save(number + '-' + client + '.json', record)
-        await save('summary.json', summarize(pairs))
+        await save('summary.json', report(pairs))
       }
       if (record.status === 'failed') throw new Error('Failed run; stopping before another launch')
       console.log(record.status, record.reasons)
       await rm(root, { recursive: true })
     }
   }
-  const summary = summarize(pairs)
+  const summary = report(pairs)
+  if (values.hidden) {
+    console.log('Matched app-hidden pairs', summary.hidden.counts.matched, 'of', targetPairs)
+    if (summary.hidden.counts.matched !== targetPairs) process.exitCode = 2
+  }
   await save('summary.json', summary)
   console.log('Matched pairs', summary.counts.matched, 'of', targetPairs)
   if (diagnostic) {

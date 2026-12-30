@@ -42,12 +42,41 @@ static void collect(NSMutableDictionary *rows, pid_t pid, NSString *role) {
     }
 }
 
+// Optional actions are only for the runner's own freshly staged acceptance host.
+// Bind the AppKit handle before validating its executable and process birth.
+static NSRunningApplication *pinnedHost(pid_t pid, const char *path, const char *birth) {
+    NSRunningApplication *app = [NSRunningApplication runningApplicationWithProcessIdentifier:pid];
+    if (!app || app.terminated || ![app.executableURL.path isEqualToString:@(path)]) return nil;
+    struct proc_bsdinfo info = {0};
+    char *end = NULL;
+    unsigned long long start = strtoull(birth, &end, 10);
+    if (!start || !end || *end ||
+        proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != sizeof(info) ||
+        info.pbi_start_tvsec * 1000000ULL + info.pbi_start_tvusec != start) return nil;
+    return app;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
-        if (argc != 3) return 2;
+        if (argc != 3 && argc != 5) return 2;
         pid_t pid = atoi(argv[1]);
         char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
         if (pid < 2 || !proc_pidpath(pid, path, sizeof(path)) || strcmp(path, argv[2])) return 3;
+        NSRunningApplication *target = nil;
+        BOOL unlocked = NO;
+        if (argc == 5) {
+            NSDictionary *session = CFBridgingRelease(CGSessionCopyCurrentDictionary());
+            unlocked = session != nil && ![session[@"CGSSessionScreenIsLocked"] boolValue];
+            target = pinnedHost(pid, path, argv[3]);
+            if (!target) return 4;
+            if (!strcmp(argv[4], "hide")) {
+                if (!unlocked || !target.active || target.hidden) return 5;
+                [target hide];
+            } else if (!strcmp(argv[4], "restore")) {
+                if (target.hidden) [target unhide];
+                if (unlocked && !target.active) [target activateWithOptions:NSApplicationActivateAllWindows];
+            } else if (strcmp(argv[4], "sample") && strcmp(argv[4], "observe")) return 6;
+        }
         NSMutableDictionary *rows = [NSMutableDictionary dictionary];
         uint64_t owner = resourceCoalition(pid);
         pid_t pids[8192];
@@ -83,6 +112,13 @@ int main(int argc, char **argv) {
             @"thermal": @(NSProcessInfo.processInfo.thermalState),
             @"coalition": @(owner), @"complete": @(complete), @"rows": rows.allValues
         };
+        if (target) {
+            if (target.terminated || !pinnedHost(pid, path, argv[3])) return 7;
+            NSMutableDictionary *state = [result mutableCopy];
+            state[@"hidden"] = @(target.hidden);
+            state[@"unlocked"] = @(unlocked);
+            result = state;
+        }
         NSData *json = [NSJSONSerialization dataWithJSONObject:result options:0 error:nil];
         if (info) CFRelease(info);
         if (!json) return 1;
@@ -117,7 +153,17 @@ export async function compileCounters(root) {
     ],
     { timeout: 60000 }
   )
-  return async (pid, host) => JSON.parse((await run(binary, [String(pid), host], { timeout: 4000 })).stdout)
+  const counter = async (pid, host) => JSON.parse((await run(binary, [String(pid), host], { timeout: 4000 })).stdout)
+  counter.visibility = async (pid, host, startUs, mode) =>
+    JSON.parse(
+      (
+        await run(binary, [String(pid), host, String(startUs), mode], {
+          timeout: 1500,
+          killSignal: 'SIGKILL'
+        })
+      ).stdout
+    )
+  return counter
 }
 
 export function monitor(record, counter, pid, host) {

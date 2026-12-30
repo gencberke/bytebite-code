@@ -5,7 +5,7 @@ desktop with stable power, a display large enough for a 1280 × 850 client area,
 Xcode command line tools and the repository's native test dependencies. Keep
 the measured window in front through both runs. Follow the repository's
 approval and serialized build rules. Each pair opens two real windows in
-sequence and takes about three minutes. No installed account is needed.
+sequence. Budget about four minutes for a baseline pair. No installed account is needed.
 
 ## Prepare the inputs
 
@@ -56,16 +56,26 @@ helper when necessary. A failure stops the series before another launch.
 
 ## Workload and evidence
 
-The first pair runs Tauri then GPUI. Subsequent pairs alternate order.
-One pair is exploratory. Use repeated balanced pairs to estimate spread.
-Each launch starts a fresh process. OS and filesystem caches remain warm
-when the OS chooses. The seed contains 200 Sessions with 10 Turns of 10 Items
-each. The test leaves the initial sidebar grouping intact, observes idle,
-hides and shows the sidebar six times, submits one new Session and waits for
-a working response with 64 timed fragments following the first partial text.
-It clicks Stop before provider completion. The peer journal must show one
-send and an interrupt for the same Turn, followed by an interrupted terminal.
-Recovery runs for another 60 seconds. Keep the display awake and unobstructed.
+Keep the display awake and unobstructed. Pairs alternate order, starting
+with Tauri then GPUI. Use `--first gpui` to reverse the order or replace an
+excluded pair. Record the exclusion and the new seed digest. Keep the same
+workspace inputs, script and build identities. One pair is exploratory.
+Use balanced pairs to report ranges. OS caches may remain warm. Each run
+receives a private database copy, using copy-on-write when available.
+
+| Route | Exercise | Evidence |
+| --- | --- | --- |
+| Default | Seed 200 Sessions with 10 Turns and 10 items each. Repeat in one process for one warm-up and two measured rounds. | Each round toggles the sidebar six times each way, sends into a new Session, types `x` during 64 scripted fragments, then interrupts the same Turn. Verify the retained draft and one provider send per round. |
+| `--history` | Open one generated Session of 200 Turns and 2,000 items. Scroll up and return to the tail. | Compare visible Turn IDs with the database, require older history and an observed return. This samples a prepend without reading every row. |
+| `--panes` | Open two Sessions and stream into both before stopping one. | Correlate both visible panes with the provider journal. Verify which Turn was interrupted and which completed. |
+| `--preview` | Send once, open a workspace HTML report, expand it, let the script collapse it and leave the tab. Repeat from the same link. | Verify three cycles, check child attachment and sampled WebKit presence, and inspect the five-second intervals with the preview hidden. A detached child can still occupy memory. |
+| `--preview --hidden` | After foreground recovery, hide only the staged host for a separate 30-second idle sample and restore it. | Match the executable, PID and start time. Require confirmed hidden and inactive state, then foreground restoration. The native driver waits on a timer without requesting frames. Inspect `hidden` separately. |
+
+Use the active samples for each screen and round. Exclude warm-up,
+setup, idle and recovery waits from active medians. The full run also
+reports idle, sampled peak and 30/60-second recovery after the final
+interaction. Compare like routes only. Keep the raw provider counts,
+missing metrics and excluded pairs alongside differences and ranges.
 
 Read the timestamped folder under artifacts/native-rust/. The run manifest
 records the beta stage, machine, staged hashes, generator output and runner
@@ -84,23 +94,25 @@ one or more comparisons were excluded. Other failures stop the run.
   scripted provider and launcher subtree. Web is a subset of app. Total adds
   provider costs. MiB uses physical footprint, not RSS. Peaks are sampled
   maxima from idle through recovery. The 30/60 s points use the nearest
-  sample within 750 ms of the observed interruption plus the interval.
+  sample within 750 ms of each recovery checkpoint.
 - CPU is the change in cumulative user and system time divided by elapsed
-  time. One fully occupied core is 100%. Changes of process identity omit
-  that group's CPU metric for that phase. Check missing metrics before
+  time. One fully occupied core is 100%. Report idle and interrupt wakeups per second and
+  process energy in joules when available. Process churn invalidates a
+  group’s cumulative deltas for that phase. Check missing metrics before
   interpreting a comparison. Sampling can miss short-lived helpers.
 - Focus loss, occlusion at checkpoints, unstable power, serious thermal
   pressure, incomplete counters, unexpected GPUI WebKit processes, unavailable
   Tauri helper attribution and mismatched viewport, scale, theme or motion
   exclude affected comparisons. Check raw observations for startup gaps.
-- Launch to usable is an upper bound. Tauri waits for WebDriver, the page,
-  sidebar and composer. GPUI observes the model and focused editor after a
-  frame. Tauri uses WebDriver clicks and keys. GPUI uses local action dispatch,
-  keystrokes and a click on the measured Stop control. Stop to observed
-  interruption includes driver and state observation latency. These raw times
-  are diagnostic and excluded from paired resource scores. No frame latency,
-  hidden idle, large history, multi-pane, page lifecycle or visual parity
-  claim follows from this workload.
+- Launch to usable is an upper bound that includes driver setup. For the
+  default route, check `renderProbe` separately. In-app clocks start on
+  Enter, the typed key or Stop mouse-up. They end at the callback after
+  the visible partial text, edited draft or acknowledgement. WebKit uses
+  consecutive animation callbacks and a visible DOM range. GPUI checks
+  visible paint and the next callback. Compare valid observations for the
+  same round and Turn. Preserve rejected observations and their reasons.
+  Neither observer verifies physical display timing. Per-process GPU
+  duration, actual presentation cadence and missed frames remain unmeasured.
 
 ## Keyboard checks
 
