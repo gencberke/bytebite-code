@@ -44,6 +44,31 @@ fn waiting(message: &QueuedMessage) -> bool {
         && message.child_request_id.is_none()
 }
 
+// Native subscriptions carry the complete queue in each SessionSummary.
+// A missing summary is unknown. An empty queue has no LocalTarget and is
+// still sufficient evidence that the last message left.
+fn left_queue(summary: Option<&SessionSummary>, session: &str, message: &str) -> bool {
+    summary.is_some_and(|row| {
+        row.id == session
+            && row.archive.is_none()
+            && !row
+                .queue
+                .entries
+                .iter()
+                .any(|entry| entry.id == message && entry.delivery_turn_id.is_none())
+    })
+}
+
+fn merge_edit(draft: &mut Draft, visible: String, text: &str, skills: Vec<SkillSelection>) {
+    draft.text = navigation::edited_text(&draft.text, visible);
+    draft.append_text(text);
+    for skill in skills {
+        if !draft.skills.contains(&skill) {
+            draft.skills.push(skill);
+        }
+    }
+}
+
 fn steering(session: &SessionSummary, message: &QueuedMessage) -> bool {
     session.latest_steer.as_deref().is_some_and(|s| {
         s.status == SteerStatus::Submitting
@@ -264,11 +289,37 @@ impl Desktop {
                 );
             }
         }
+        // A queue update may have arrived while reconciliation was waiting
+        // for this receipt, including when the editing tab is now hidden.
+        if editing {
+            self.reconcile_queue(key, window, cx);
+        }
         cx.notify();
         true
     }
 
     fn start_queue_edit(&mut self, key: TabId, message: &str, window: &mut Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        // A lost send receipt pins the command to the existing draft prefix.
+        // Merging a queue edit now would make Send replay only that prefix.
+        if tab.uncertain {
+            self.notice = Some("Resolve the unconfirmed send before editing the queue.".into());
+            cx.notify();
+            return;
+        }
+        if tab.intake.busy()
+            || tab.sending.is_some()
+            || tab.recalling()
+            || tab.retry_preparing()
+            || tab.input.read(cx).is_composing()
+            || self.editing_passage(key)
+        {
+            self.notice = Some("Finish the current draft action before editing the queue.".into());
+            cx.notify();
+            return;
+        }
         let Some(session) = self.summary(key).filter(|s| s.archive.is_none()) else {
             return;
         };
@@ -428,13 +479,11 @@ impl Desktop {
         let tray = &self.tabs[&key].conversation.queue;
         if let Some(edit) = &tray.edit
             && tray.pending.is_none()
-            && !edit.uncertain
-            && let Some(session) = self.summary(key).filter(|s| s.id == edit.session)
-            && !session
-                .queue
-                .entries
-                .iter()
-                .any(|m| m.id == edit.original.id && m.delivery_turn_id.is_none())
+            && self.online
+            && !self.storage_unavailable()
+            && self.model.snapshot.runtime_recovery_error.is_none()
+            && !edit.input.read(cx).is_composing()
+            && left_queue(self.summary(key), &edit.session, &edit.original.id)
         {
             self.keep_queue_edit(key, true, window, cx);
         }
@@ -447,7 +496,13 @@ impl Desktop {
             return;
         };
         let tray = &mut tab.conversation.queue;
-        if tray.pending.is_some() {
+        if tab.archive.is_some()
+            || tray.pending.is_some()
+            || tray.edit.as_ref().is_none_or(|edit| {
+                tab.session.as_deref() != Some(edit.session.as_str())
+                    || edit.input.read(cx).is_composing()
+            })
+        {
             return;
         }
         let Some(edit) = tray.edit.take() else { return };
@@ -461,21 +516,16 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let mut next = tab.draft.clone();
-        next.text = navigation::edited_text(&next.text, tab.input.read(cx).value().to_string());
-        next.append_text(&text);
-        for skill in edit.skills {
-            if !next.skills.contains(&skill) {
-                next.skills.push(skill);
-            }
-        }
-        tab.draft = next;
+        let visible = tab.input.read(cx).value().to_string();
+        merge_edit(&mut tab.draft, visible, &text, edit.skills);
         tab.input.update(cx, |input, cx| {
             input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
         });
         if self.persist(key) {
             self.notice = Some(
-                if automatic {
+                if edit.uncertain {
+                    "Save unconfirmed. Your edit is in the draft. Check whether it already ran before sending."
+                } else if automatic {
                     "The message left the queue. Your edit is in the draft."
                 } else {
                     "Kept the text and Skills in the draft. Attachments stay with the queued message."
@@ -917,5 +967,58 @@ impl Desktop {
             );
         }
         editor.child(actions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Draft, SessionSummary, left_queue, merge_edit};
+    use serde_json::json;
+
+    #[test]
+    fn queue_edit_recovery_requires_the_same_known_queue() {
+        let mut row: SessionSummary = serde_json::from_value(json!({
+            "id":"s", "title":"Work", "workspace":"/workspace", "provider":"local",
+            "providerInstance":"local", "createdAtMs":1, "lastActivityAtMs":10,
+            "latestTurnStatus":"working", "pendingRequests":0,
+            "latestModelSelection":{"provider":"local","model":"model"},
+            "queue":{"paused":false, "entries":[{
+                "id":"m", "text":"original", "runtimeMode":"default",
+                "modelSelection":{"provider":"local","model":"model"}
+            }]}
+        }))
+        .unwrap();
+        assert!(!left_queue(None, "s", "m"));
+        assert!(!left_queue(Some(&row), "s", "m"));
+        row.queue.entries[0].delivery_turn_id = Some("turn".into());
+        assert!(left_queue(Some(&row), "s", "m"));
+        row.queue.entries.clear();
+        assert!(!left_queue(Some(&row), "other", "m"));
+        assert!(left_queue(Some(&row), "s", "m"));
+        row.archive = Some(
+            serde_json::from_value(json!({
+                "archivedAtMs":20, "reason":"manual"
+            }))
+            .unwrap(),
+        );
+        assert!(!left_queue(Some(&row), "s", "m"));
+    }
+
+    #[test]
+    fn queue_edit_recovery_keeps_live_draft_files_and_references() {
+        let reference = r#"[[read_session session_id="context"]]"#;
+        let mut draft = Draft {
+            text: format!("old\n\n{reference}"),
+            attachment_ids: vec!["draft-file".into()],
+            ..Draft::default()
+        };
+        merge_edit(
+            &mut draft,
+            "unsaved".into(),
+            &format!("edited\n\n{reference}"),
+            vec![],
+        );
+        assert_eq!(draft.text, format!("unsaved\n\nedited\n\n{reference}"));
+        assert_eq!(draft.attachment_ids, ["draft-file"]);
     }
 }

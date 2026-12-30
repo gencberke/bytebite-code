@@ -42,6 +42,7 @@ impl Desktop {
         self.storage_unavailable()
             || self.continuation_block(key).is_some()
             || self.editing_saved_comment(key)
+            || self.editing_queue(key)
     }
 
     pub(super) fn offline_stop_hint(&self, tab: &Tab, p: Palette) -> Option<Div> {
@@ -369,6 +370,15 @@ impl Desktop {
             ..p
         };
         let disabled_ink = self.composer_surface().blend(p.accent_text.opacity(0.5));
+        // Keep Stop mounted, but leave the Session draft and all its controls
+        // out of the edit. The queue field owns Enter until the edit ends.
+        let editing_queue = self.editing_queue(key);
+        if editing_queue {
+            tools = row()
+                .w_full()
+                .gap(px(6.))
+                .child(caption("Finish editing to add files or send your draft.", p).flex_1());
+        }
         if let Some(turn) = tab.active_turn() {
             let stopping = self.composer_stopping(turn);
             let turn_id = turn.id.clone();
@@ -391,7 +401,7 @@ impl Desktop {
                 move |this, w, cx| {
                     if !stopping {
                         this.interrupt(key, &turn_id, cx);
-                        if this.active == key {
+                        if this.active == key && !this.editing_queue(key) {
                             this.focus_editor(w, cx);
                         }
                     }
@@ -413,7 +423,7 @@ impl Desktop {
             });
             #[cfg(feature = "driver")]
             let stop = stop.relative().child(super::acceptance::stop_target(key));
-            let stop = stop.when(!stopping && has_message, |el| {
+            let stop = stop.when(!stopping && has_message && !read_only, |el| {
                 let hint = if let Some(reason) = blocked {
                     reason.to_string()
                 } else {
@@ -435,7 +445,7 @@ impl Desktop {
                 })
             });
             tools = tools.child(stop);
-        } else {
+        } else if !editing_queue {
             let ready = self.online
                 && !read_only
                 && !self.closing()
@@ -564,6 +574,9 @@ impl Desktop {
             outer = outer.child(caption("Restoring message…", p).px(px(8.)));
         } else if tab.retry_preparing() {
             outer = outer.child(caption("Preparing message…", p).px(px(8.)));
+        }
+        if editing_queue {
+            return outer.child(tools);
         }
         if self.file_drag_over(key) {
             body = body.border_color(p.accent).child(
