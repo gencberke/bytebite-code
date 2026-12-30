@@ -595,6 +595,11 @@ impl HistoryStore {
                 session_id TEXT NOT NULL, conversation TEXT, settled_at REAL NOT NULL, header TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS side_chat_usage_time ON side_chat_usage(settled_at);
+             -- Session deletion checks these child keys for every Item and Turn.
+             -- The same attachment index locates unclaimed drafts.
+             CREATE INDEX IF NOT EXISTS message_attachments_item_queue
+               ON message_attachments(item_id,queued_message_id);
+             CREATE INDEX IF NOT EXISTS requests_turn ON requests(turn_id);
              CREATE INDEX IF NOT EXISTS paging_turn_changes_pending ON paging_turns(id)
              WHERE json_valid(header) AND json_extract(header,'$.changes.status')='pending';
              CREATE INDEX IF NOT EXISTS paging_turns_local_usage
