@@ -20,8 +20,9 @@ Use clearly fewer resources than the beta, against the
 [owner's targets](#6-meet-the-resource-targets).
 
 **Order.** Reconcile, list the gaps, set the package boundaries, then move
-and complete one workflow at a time. A closed workflow reopens only for a
-defect or an optimization. This is a restructuring of working code. Rewrite
+and complete one workflow at a time. Audit the integrated architecture
+after step 4 and pause before step 5. Reopen affected workflows for a
+defect, an optimization or a substantiated cross-workflow finding. Rewrite
 a part only when a recorded finding shows that moving it is not enough.
 
 **Scope change, 30 December.** The owner moved Remote to a separate plan
@@ -51,16 +52,20 @@ predate reconciliation. Follow [tracking](../workflows/tracking.md#working-an-is
 to take ownership. If work already exists, inspect it before replaying a
 patch or rerunning a check.
 
-The seven items on GEN-410 correspond to the sections below. Within the
-assigned scope, continue to the next ready action without waiting for a new
-kickoff. Update **Now** and leave a signed comment at each transition,
+GEN-410 tracks seven numbered steps and a separate
+[architecture audit](#architecture-audit-before-step-5). Finish all seven
+local workflows in step 4, then proceed directly to the audit and its fixes.
+**Stop after the audit. Step 5 and later work require the owner's explicit
+go-ahead.** This limit also applies on resume and to delegated work.
+Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
 
 Progress is autonomous, and the owner must be able to follow it afterwards.
 Close each step, and each workflow in step 4, with a runnable build, one
 contiguous commit range and a half-page note on GEN-410 in Turkish. Say what
-changed, how to try it and what remains open, in product terms. Stop and ask
-only for a risk to user data, a new visual direction, missing authority or a
+changed, how to try it and what remains open, in product terms. Before the
+scheduled pause, ask only for a risk to user data, a new visual direction,
+missing authority or a
 resource target that cannot be met without a visible tradeoff.
 
 | Record on GEN-410 | Include |
@@ -71,8 +76,9 @@ resource target that cannot be met without a visible tradeoff.
 
 Check off a step only with its exit evidence. If a host, permission or
 review is missing, leave the affected item open and proceed with independent
-work. Preserve the input revision for deferred checks. Reopen affected
-claims if later changes invalidate their evidence. Never treat a plan,
+work within the current assignment. Preserve the input revision for deferred
+checks. Reopen affected claims if later changes invalidate their evidence.
+Never treat a plan,
 past run or phase transition as permission to run restricted checks,
 spend live quota, move live data, push or publish.
 
@@ -303,6 +309,46 @@ delayed receipt preserves a newer edit, recovery never resends
 uncertain work, and both Archive surfaces use the same restore rules.
 Verify fixes in the assembled app. Keep unresolved work, control or cost
 risks visible and block dependent changes until resolved.
+
+## Architecture audit before step 5
+
+Step 4 proves each local workflow works. Now assess how the whole desktop
+will behave and evolve when those workflows share state, storage and
+resources. Pin the integrated SHA and review the system afresh, including
+unchanged shared code and interactions that individual reviews could miss.
+Keep Remote out of scope.
+
+1. Map ownership and dependency direction across the engine, contracts,
+   client, SQLite stores, UI, platform adapters and test infrastructure.
+   Update the [ownership map](../reference/native-rust-ownership.md) where
+   it changed. Trace a change shared by multiple screens and a failure that
+   crosses stores or survives restart. Identify who can mutate state,
+   which work is bounded and how it ends.
+2. Use the analysis methods in `improve-codebase-architecture` and
+   `codebase-design`, with `rust-best-practices` for Rust decisions.
+   Use the project glossary and decisions. Select improvements autonomously
+   within scope. Get an independent assessment of the integrated system.
+   Inspect `Desktop` and its methods for unrelated responsibilities, shared
+   mutable state, duplicated rules and excessive redraws. Check blocking
+   writes, recovery ordering, queues, timers, retained data and helper
+   lifetime. Judge coupling by the impact of a change, never by line counts.
+3. Review the tests together. Identify duplicated coverage, brittle internal
+   assertions and gaps at shared interfaces. Compare compilation and execution
+   costs. Preserve protection against lost work, duplicate sends and lost
+   control. Avoid repeating every workflow to establish the same fact.
+4. Rank findings by risk, frequency and cost of future changes. For each,
+   record concrete evidence, affected owners and the decision to fix,
+   retain or defer with reasons. Implement justified in-scope improvements
+   in small commits. Verify the changed paths together, including affected
+   real app journeys. Revisit invalidated evidence and have the combined
+   fixes independently reviewed. Escalate unresolved owner decisions.
+
+**Exit and mandatory pause.** Record the before/after ownership and costs,
+review findings and dispositions, focused checks, runnable build, commit
+range and remaining risks in a concise Turkish handoff on GEN-410. Leave
+unresolved work or control risks open. Mark the audit complete only with
+evidence. Stop all work at this checkpoint and wait for the owner to
+authorize step 5. Do not start platform qualification in parallel.
 
 ## 5. Compare with beta.1 and qualify each target
 
