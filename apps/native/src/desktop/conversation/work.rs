@@ -169,8 +169,10 @@ impl Desktop {
         let p = transcript(self.palette);
         let color = faint(p);
         let id = format!("run-{key}-{}", items[0].id);
-        let expanded =
-            (pref.tool_calls == ToolDetail::Open) != self.tabs[&key].expanded.contains(&id);
+        let fold = self.tabs[&key]
+            .conversation
+            .detail(&id, pref.tool_calls == ToolDetail::Open);
+        let expanded = fold.open;
         let active = self.tabs[&key]
             .history
             .as_ref()
@@ -196,7 +198,7 @@ impl Desktop {
         };
         let summary = summarize(items, active);
         let heading = action(id.clone(), summary.clone(), p, cx, move |this, _, cx| {
-            this.fold(key, &id, cx)
+            this.toggle_detail(key, &id, fold, cx)
         })
         .group("tool-run")
         .max_w_full()
@@ -596,9 +598,10 @@ impl Desktop {
         let deleted = work.output_deleted_at_ms.is_some();
         let content = input.is_some() || output.is_some() || deleted || work.change_count > 0;
         let id = format!("item-{key}-{}", item.id);
-        let open = content
-            && ((pref.command_output == ToolDetail::Open)
-                != self.tabs[&key].expanded.contains(&id));
+        let fold = self.tabs[&key]
+            .conversation
+            .detail(&id, pref.command_output == ToolDetail::Open);
+        let open = content && fold.open;
         let status = status(item, active);
         let kind = family(item);
         let action = work.action.as_ref();
@@ -643,7 +646,7 @@ impl Desktop {
             .child(mark(glyph, 14., color))
             .child(div().min_w_0().truncate().child(title.clone()));
         if content {
-            let call = action_button(key, id, title, label, open, p, cx);
+            let call = action_button(key, id, title, label, fold, p, cx);
             #[cfg(feature = "driver")]
             let call = call.relative().child(acceptance::control_target(
                 key,
@@ -817,12 +820,13 @@ fn action_button(
     id: String,
     title: String,
     label: Div,
-    open: bool,
+    fold: DetailFold,
     p: Palette,
     cx: &Cx,
 ) -> Stateful<Div> {
+    let open = fold.open;
     action(id.clone(), title, p, cx, move |s, _, cx| {
-        s.fold(key, &id, cx)
+        s.toggle_detail(key, &id, fold, cx)
     })
     .flex_1()
     .flex_shrink(1.)
@@ -1117,7 +1121,8 @@ impl Desktop {
     ) -> Div {
         let p = transcript(self.palette);
         let id = format!("patch-{key}-{}-{}", item.id, file.id);
-        let expanded = self.tabs[&key].expanded.contains(&id);
+        let fold = self.tabs[&key].conversation.detail(&id, false);
+        let expanded = fold.open;
         let path = &file.path.preview;
         let kind = file.change.preview.as_str();
         let (verb, glyph) = match kind {
@@ -1204,7 +1209,7 @@ impl Desktop {
         if summary.removed > 0 {
             title = title.child(caption(format!("−{}", summary.removed), p).text_color(p.danger));
         }
-        let toggle = action_button(key, id.clone(), label, title, expanded, p, cx);
+        let toggle = action_button(key, id.clone(), label, title, fold, p, cx);
         #[cfg(feature = "driver")]
         let toggle = toggle.when(!file.diff.complete, |button| {
             let control = if expanded {

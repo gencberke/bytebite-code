@@ -30,6 +30,7 @@ use line::{faint, timestamp};
 
 #[derive(Default)]
 pub(super) struct ConversationState {
+    details: HashMap<String, bool>,
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
     gallery: GalleryOrder,
@@ -40,6 +41,31 @@ pub(super) struct ConversationState {
     recall: Option<recall::Copying>,
     copying: Option<message_copy::Pending>,
     copied: Option<(String, Instant, Result<(), String>)>,
+}
+
+// A manual choice is absolute. If the default catches up with it, the row
+// already shows the new default. Only a click changes remembered state.
+#[derive(Clone, Copy)]
+struct DetailFold {
+    default_open: bool,
+    open: bool,
+}
+
+impl ConversationState {
+    fn detail(&self, id: &str, default_open: bool) -> DetailFold {
+        DetailFold {
+            default_open,
+            open: self.details.get(id).copied().unwrap_or(default_open),
+        }
+    }
+
+    fn toggle_detail(&mut self, id: &str, fold: DetailFold) {
+        if fold.open == fold.default_open {
+            self.details.insert(id.to_owned(), !fold.open);
+        } else {
+            self.details.remove(id);
+        }
+    }
 }
 
 // GPUI visits a virtual list in layout order. Image navigation instead follows
@@ -1222,7 +1248,8 @@ impl Desktop {
                             || !item.completed
                     }
                 };
-                let open = visible != tab.expanded.contains(&id);
+                let fold = tab.conversation.detail(&id, visible);
+                let open = fold.open;
                 let (glyph, label) = match item.kind {
                     ItemKind::Reasoning => ("brain", "Thinking"),
                     ItemKind::Tool | ItemKind::McpToolCall => ("wrench", "Tool call"),
@@ -1249,7 +1276,7 @@ impl Desktop {
                 };
                 body = body.child(
                     action(id.clone(), title.to_owned(), p, cx, move |this, _, cx| {
-                        this.fold(key, &id, cx)
+                        this.toggle_detail(key, &id, fold, cx)
                     })
                     .gap(px(7.))
                     .w_full()
@@ -1301,6 +1328,14 @@ impl Desktop {
             }
         }
         Some(body.into_any_element())
+    }
+
+    fn toggle_detail(&mut self, key: TabId, id: &str, fold: DetailFold, cx: &mut Cx) {
+        self.yield_find(key, cx);
+        if let Some(tab) = self.tabs.get_mut(&key) {
+            tab.conversation.toggle_detail(id, fold);
+            cx.notify();
+        }
     }
 
     fn fold(&mut self, key: TabId, id: &str, cx: &mut Cx) {
@@ -1387,5 +1422,28 @@ mod final_reply_tests {
         let items = [message];
         let fallback = answer(&turn, &items).expect("readable fallback");
         assert!(!can_enhance("s", &turn, fallback));
+    }
+}
+
+#[cfg(test)]
+mod detail_tests {
+    use super::ConversationState;
+
+    #[test]
+    fn changing_detail_defaults_does_not_invert_a_manual_choice() {
+        let mut rows = ConversationState::default();
+        for initial in [false, true] {
+            let row = rows.detail("run", initial);
+            assert_eq!(row.open, initial);
+            rows.toggle_detail("run", row);
+            assert_eq!(rows.detail("run", initial).open, !initial);
+            assert_eq!(rows.detail("other", initial).open, initial);
+            let changed = rows.detail("run", !initial);
+            assert_eq!(changed.open, !initial);
+            assert_eq!(rows.detail("other", !initial).open, !initial);
+            rows.toggle_detail("run", changed);
+            assert_eq!(rows.detail("run", !initial).open, initial);
+            rows.toggle_detail("run", rows.detail("run", !initial));
+        }
     }
 }
