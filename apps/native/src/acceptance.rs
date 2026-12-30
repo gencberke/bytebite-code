@@ -110,6 +110,9 @@ enum Step {
     SamplePairing {
         device: Option<u8>,
     },
+    OpenNotification {
+        missing: bool,
+    },
     CheckQuitPrompt {
         expected: bool,
     },
@@ -701,6 +704,19 @@ impl Plan {
                     ensure!(saved == expected, "unexpected saved access");
                     File::create_new(self.directory.join("saved-access.json"))?
                         .write_all(&bytes)?;
+                }
+                Step::OpenNotification { missing } => {
+                    // Exercise the desktop route after OS activation without stealing focus.
+                    cx.update(|window,cx| -> Result<()> {
+                        desktop.update(cx, |d,cx| -> Result<()> {
+                            let [session] = d.model.snapshot.sessions.as_slice() else {
+                                anyhow::bail!("expected one local session")
+                            };
+                            let id = if *missing { "deleted-session".to_owned() } else { session.id.clone() };
+                            d.open_notification(id,window,cx);
+                            Ok(())
+                        })?
+                    })??;
                 }
                 Step::CheckQuitPrompt { expected } => {
                     // Ask the real final-risk collector without opening a system modal.

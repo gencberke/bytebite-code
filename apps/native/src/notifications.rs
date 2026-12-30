@@ -200,6 +200,9 @@ struct Live {
 struct Edits {
     submitted: Vec<(String, Options)>,
     accepted: Option<(u32, Options)>,
+    // A missing outcome cannot authorize an alert. Keep only the affected
+    // restrictions until a fresh snapshot or the next confirmed full save.
+    unconfirmed: Option<(Option<u32>, Options)>,
 }
 
 impl Edits {
@@ -213,11 +216,15 @@ impl Edits {
     // Pending edits may suppress a category immediately. Enabling one
     // must never bypass an earlier restriction that is still in flight.
     fn allows(&self, kind: Kind) -> bool {
-        self.accepted.is_none_or(|(_, value)| value.allows(kind))
+        self.unconfirmed.is_none_or(|(_, value)| value.allows(kind))
+            && self.accepted.is_none_or(|(_, value)| value.allows(kind))
             && self.submitted.iter().all(|(_, value)| value.allows(kind))
     }
 
     fn observed(&mut self, sequence: u32) {
+        if matches!(self.unconfirmed, Some((Some(end),_)) if sequence >= end) {
+            self.unconfirmed = None;
+        }
         if self
             .accepted
             .is_some_and(|(through, _)| sequence >= through)
@@ -335,7 +342,9 @@ impl Notifications {
         if previous.as_deref() != Some(epoch) {
             self.0.edits.take();
         } else {
-            self.0.edits.borrow_mut().observed(settings.sequence);
+            let mut edits = self.0.edits.borrow_mut();
+            edits.observed(settings.sequence);
+            edits.unconfirmed = None;
         }
         let options = Options::read(settings);
         if previous.is_some_and(|old| old != epoch) || !options.enabled {
@@ -379,6 +388,10 @@ impl Notifications {
         self.0.edits.borrow().latest()
     }
 
+    pub(crate) fn unconfirmed(&self) -> bool {
+        self.0.edits.borrow().unconfirmed.is_some()
+    }
+
     pub(crate) fn submitted(&self, token: String, options: Options) {
         self.0.edits.borrow_mut().submitted.push((token, options));
         if options.enabled {
@@ -390,14 +403,34 @@ impl Notifications {
 
     // An earlier accepted save still supplies the next edit if its successor
     // is rejected before the setting arrives. A replaced epoch owns no token.
-    pub(crate) fn receipt(&self, token: &str, accepted: bool, waiting: Option<u32>) -> bool {
+    pub(crate) fn receipt(
+        &self,
+        token: &str,
+        accepted: Option<bool>,
+        waiting: Option<u32>,
+    ) -> bool {
         let mut edits = self.0.edits.borrow_mut();
         let Some(index) = edits.submitted.iter().position(|(id, _)| id == token) else {
             return false;
         };
         let (_, options) = edits.submitted.remove(index);
-        if accepted {
-            edits.accepted = waiting.map(|through| (through, options));
+        match accepted {
+            Some(true) => {
+                edits.accepted = waiting.map(|through| (through, options));
+                edits.unconfirmed = edits
+                    .unconfirmed
+                    .and_then(|(_, restrictions)| waiting.map(|end| (Some(end), restrictions)));
+            }
+            Some(false) => {}
+            None => {
+                let mut quiet = options;
+                if let Some((_, older)) = edits.unconfirmed {
+                    quiet.enabled &= older.enabled;
+                    quiet.work_completes &= older.work_completes;
+                    quiet.input_needed &= older.input_needed;
+                }
+                edits.unconfirmed = Some((None, quiet));
+            }
         }
         edits.submitted.is_empty()
     }

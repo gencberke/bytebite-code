@@ -93,14 +93,16 @@ impl Preferences {
     ) {
         let accepted = result
             .as_ref()
-            .is_ok_and(|r| r.command_id == token && r.accepted);
+            .ok()
+            .filter(|r| r.command_id == token)
+            .map(|r| r.accepted);
         if !cx
             .try_global::<Notifications>()
             .is_some_and(|host| host.receipt(token, accepted, waiting))
         {
             return;
         }
-        if !accepted {
+        if accepted == Some(false) {
             self.notice = Some(
                 "Notifications could not be saved. Your last saved choice is still in use.".into(),
             );
@@ -113,7 +115,12 @@ impl Preferences {
         let state = &self.notification_state;
         let unavailable = state.permission == Some(Permission::Unavailable);
         let denied = state.permission == Some(Permission::Denied);
-        let description = if state.enabling {
+        let description = if cx
+            .try_global::<Notifications>()
+            .is_some_and(Notifications::unconfirmed)
+        {
+            "Could not confirm your choices. Some alerts may be paused until you save again or reconnect."
+        } else if state.enabling {
             "Checking notification permission…"
         } else if unavailable {
             if cfg!(target_os = "linux") {

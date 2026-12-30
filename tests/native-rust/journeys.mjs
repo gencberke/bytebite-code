@@ -3645,6 +3645,25 @@ export const journeys = {
       wait({ settings: false, sessions: 0 })
     ]
   },
+  'notification-session': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, sessions: 1, editor: true }),
+      { op: 'text', text: afterSend },
+      wait({ draft_bytes: afterSend.length }),
+      { op: 'action', action: 'settings' },
+      wait({ settings_page: 'General' }),
+      { op: 'open_notification', missing: false },
+      wait({ settings: false, session: true, turns: 1, status: 'completed' }),
+      capture,
+      { op: 'open_notification', missing: true },
+      wait({ session: false, notice: 'This session no longer exists.', draft_bytes: afterSend.length }),
+      { op: 'check_draft', new_session: true, text: afterSend },
+      capture
+    ]
+  },
   'whats-new': {
     steps: [
       ...completedSession().slice(0, 3),

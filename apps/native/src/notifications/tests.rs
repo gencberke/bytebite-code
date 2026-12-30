@@ -301,8 +301,8 @@ async fn disabled_notifications_stay_quiet_between_receipt_and_observation() {
             ..off
         },
     );
-    host.receipt("category", true, Some(6));
-    host.receipt("master", false, None);
+    host.receipt("category", Some(true), Some(6));
+    host.receipt("master", Some(false), None);
     assert_eq!(host.pending_options(), Some(off));
     send(&host, 4, request("accepted"));
     assert_eq!(counts(&host).await, (1, 0));
@@ -314,7 +314,7 @@ async fn disabled_notifications_stay_quiet_between_receipt_and_observation() {
             ..off
         },
     );
-    host.receipt("again", true, Some(7));
+    host.receipt("again", Some(true), Some(7));
     send(&host, 5, request("before-stream"));
     assert_eq!(counts(&host).await, (1, 0));
     // A subscription snapshot can include a later external re-enable.
@@ -333,7 +333,32 @@ async fn disabled_notifications_stay_quiet_between_receipt_and_observation() {
 
     host.submitted("old".into(), off);
     host.snapshot("two", &sessions, &enabled());
-    host.receipt("old", true, Some(10));
+    host.receipt("old", Some(true), Some(10));
     send(&host, 2, request("new-epoch"));
     assert_eq!(counts(&host).await, (3, 1));
+}
+
+#[tokio::test]
+async fn an_unconfirmed_opt_out_stays_quiet_until_the_saved_choice_is_known() {
+    let (host, _) = Notifications::new(false);
+    let sessions = [summary("s", "working")];
+    host.snapshot("one", &sessions, &enabled());
+    assert_eq!(host.permission(true).await, Permission::Authorized);
+    let mut off = Options::read(&enabled());
+    off.input_needed = false;
+    host.submitted("unknown".into(), off);
+    host.receipt("unknown", None, None);
+    send(&host, 2, request("uncertain"));
+    assert_eq!(counts(&host).await, (0, 0));
+    let mut fresh = enabled();
+    fresh.sequence = 3;
+    host.snapshot("one", &sessions, &fresh);
+    host.event(
+        &EngineEvent {
+            sequence: 4,
+            update: request("confirmed"),
+        },
+        &fresh,
+    );
+    assert_eq!(counts(&host).await, (1, 1));
 }

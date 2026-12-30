@@ -438,6 +438,25 @@ impl Desktop {
         self.focus_editor(w, cx);
     }
 
+    pub(super) fn open_notification(&mut self, session: String, window: &mut Window, cx: &mut Cx) {
+        if self.closing() || self.onboarding() {
+            return;
+        }
+        if self.settings && !self.preferences.read(cx).can_close() {
+            return;
+        }
+        if !self.leave_peer(window, cx) {
+            return;
+        }
+        if self.model.session(&session).is_some() {
+            self.open(Some(session), false, window, cx);
+        } else {
+            self.open(None, false, window, cx);
+            self.notice = Some("This session no longer exists.".into());
+            cx.notify();
+        }
+    }
+
     pub(super) fn open(
         &mut self,
         session: Option<String>,

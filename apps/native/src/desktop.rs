@@ -381,22 +381,7 @@ impl Desktop {
                 if this
                     .update_in(cx, |this, window, cx| {
                         this.reopen(window, cx);
-                        if this.closing() || this.onboarding() {
-                            return;
-                        }
-                        if this.settings && !this.preferences.read(cx).can_close() {
-                            return;
-                        }
-                        if !this.leave_peer(window, cx) {
-                            return;
-                        }
-                        if this.model.session(&session).is_some() {
-                            this.open(Some(session), false, window, cx);
-                        } else {
-                            this.open(None, false, window, cx);
-                            this.notice = Some("This session no longer exists.".into());
-                            cx.notify();
-                        }
+                        this.open_notification(session, window, cx);
                     })
                     .is_err()
                 {
