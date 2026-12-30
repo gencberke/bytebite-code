@@ -554,6 +554,7 @@ impl Preferences {
         for &(group, pages) in NAVIGATION {
             let mut section = div().flex().flex_col().flex_shrink_0().gap_0p5().child(
                 self.note(group)
+                    .text_color(p.sidebar_secondary)
                     .px_2()
                     .pb_1()
                     .font_weight(FontWeight::MEDIUM),
@@ -588,7 +589,7 @@ impl Preferences {
                                 .child(
                                     gpui_component::Icon::new(page.icon())
                                         .size(px(16.))
-                                        .text_color(p.muted),
+                                        .text_color(p.sidebar_secondary),
                                 )
                                 .child(page.label()),
                         )

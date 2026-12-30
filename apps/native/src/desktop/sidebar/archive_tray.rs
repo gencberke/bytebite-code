@@ -342,10 +342,12 @@ impl Desktop {
         .px(px(8.))
         .gap(px(8.))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(p.foreground.opacity(0.8))
-        .child(mark("archive", 16., p.muted))
+        .text_color(p.sidebar_secondary)
+        .child(mark("archive", 16., p.sidebar_secondary))
         .child(fill().child("Archived"))
-        .when_some(count, |d, n| d.child(caption(n, p)))
+        .when_some(count, |d, n| {
+            d.child(caption(n, p).text_color(p.sidebar_secondary))
+        })
         .child(mark(
             if open {
                 "chevron-down"
@@ -353,7 +355,7 @@ impl Desktop {
                 "chevron-right"
             },
             16.,
-            p.muted,
+            p.sidebar_secondary,
         ));
         let tray = column()
             .mx(px(8.))
@@ -361,7 +363,7 @@ impl Desktop {
             .gap(px(4.))
             .min_h(px(top))
             .rounded(px(8.))
-            .bg(p.foreground.opacity(if p.dark { 0.065 } else { 0.08 }))
+            .bg(p.sidebar_accent)
             .flex_shrink_0()
             .child(header)
             .children(undo);

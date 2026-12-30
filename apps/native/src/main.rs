@@ -181,6 +181,23 @@ fn finish_quit(cx: &App) {
     cx.quit();
 }
 
+// Match WebKit's antialiased text. GPUI reads AppleFontSmoothing once before
+// rasterizing glyphs. Keep the override in this process's volatile domain.
+#[cfg(target_os = "macos")]
+fn configure_text_rendering() {
+    use objc2_foundation::{
+        NSArgumentDomain, NSMutableCopying, NSNumber, NSUserDefaults, ns_string,
+    };
+
+    let defaults = NSUserDefaults::standardUserDefaults();
+    // SAFETY: Foundation exports this immutable NSString for the process lifetime.
+    let domain = unsafe { NSArgumentDomain };
+    let arguments = defaults.volatileDomainForName(domain).mutableCopy();
+    arguments.insert(ns_string!("AppleFontSmoothing"), &NSNumber::new_i32(0));
+    // SAFETY: The original defaults dictionary only gains an NSString/NSNumber pair.
+    unsafe { defaults.setVolatileDomain_forName(&arguments, domain) };
+}
+
 fn main() -> anyhow::Result<()> {
     // Keep the package identity in executable data through LTO and symbol stripping.
     #[cfg(not(debug_assertions))]
@@ -238,6 +255,8 @@ fn main() -> anyhow::Result<()> {
             return Err(error);
         }
     };
+    #[cfg(target_os = "macos")]
+    configure_text_rendering();
     let app = gpui_platform::application().with_assets(icons::DesktopIcons);
     bytebite_code_native::notifications::prepare_activation();
     let app_host = host.clone();

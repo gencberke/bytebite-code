@@ -56,6 +56,8 @@ pub struct Palette {
     pub popover: Hsla,
     pub foreground: Hsla,
     pub muted: Hsla,
+    pub sidebar_secondary: Hsla,
+    pub sidebar_accent: Hsla,
     pub border: Hsla,
     pub hover: Hsla,
     pub selected: Hsla,
@@ -76,6 +78,14 @@ pub struct Palette {
 }
 
 impl Palette {
+    pub fn chat_faint(self) -> Hsla {
+        if self.dark {
+            self.background.blend(self.muted.opacity(0.83))
+        } else {
+            self.muted
+        }
+    }
+
     /// The agent-question token is independent of the theme accent.
     pub fn agent_question(&self) -> Hsla {
         opaque(rgb(if self.dark { 0xff6900 } else { 0xf54900 }))
@@ -131,14 +141,24 @@ impl Palette {
         let colors = custom
             .and_then(ResolvedColors::from_custom)
             .unwrap_or(theme);
-        Self::build(
+        let mut palette = Self::build(
             &colors,
             preferences.contrast,
             f32::from(preferences.ui_font_size),
             f32::from(preferences.conversation_font_size),
             f32::from(preferences.code_font_size),
             preferences.motion,
-        )
+        );
+        if cfg!(target_os = "macos")
+            && matches!(
+                preferences.translucency,
+                bytebite_code_contracts::Translucency::High
+                    | bytebite_code_contracts::Translucency::Max
+            )
+        {
+            palette.sidebar_secondary = palette.sidebar.blend(palette.foreground.opacity(0.95));
+        }
+        palette
     }
 
     /// Reads the `appearance` setting from a settings snapshot, as `RealAppearance` does.
@@ -208,6 +228,8 @@ impl Palette {
         Self {
             background: opaque(background),
             sidebar: opaque(sidebar),
+            sidebar_accent: opaque(mix_oklab(foreground, 0.08, sidebar)),
+            sidebar_secondary: opaque(mix_srgb(foreground, 0.8, sidebar)),
             panel: opaque(background),
             popover: opaque(if dark {
                 mix_oklab(foreground, 0.09, background)

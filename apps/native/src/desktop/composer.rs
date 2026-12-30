@@ -701,7 +701,7 @@ impl Desktop {
             div()
                 .text_size(px(p.ui_size))
                 .line_height(px(20.))
-                .text_color(p.muted)
+                .text_color(p.chat_faint())
                 .child("Welcome back")
                 .into_any_element()
         };
@@ -735,7 +735,7 @@ impl Desktop {
                     div()
                         .truncate()
                         .border_b_1()
-                        .border_color(p.muted)
+                        .border_color(p.chat_faint())
                         .child(place),
                 ),
             );
@@ -767,20 +767,20 @@ impl Desktop {
                     .child(
                         div()
                             .font_weight(FontWeight::NORMAL)
-                            .text_color(p.muted)
+                            .text_color(p.chat_faint())
                             .child(lead),
                     )
                     .child(
                         branch
                             .max_w(px(288.))
                             .rounded(px(4.))
-                            .text_color(p.muted)
+                            .text_color(p.chat_faint())
                             .font_weight(FontWeight::NORMAL)
                             .child(
                                 div()
                                     .truncate()
                                     .border_b_1()
-                                    .border_color(p.muted)
+                                    .border_color(p.chat_faint())
                                     .child(words),
                             ),
                     );
@@ -853,11 +853,11 @@ impl Desktop {
                     .px(px(18.))
                     .max_w(px(932.))
                     .gap(px(if compact { 18. } else { 32. }))
-                    .when(!compact, |el| el.pt(px(146.)))
+                    .when(!compact, |el| el.pt(px(144.)))
                     .child(
                         column()
                             .items_center()
-                            .gap(px(2.))
+                            .gap(px(4.))
                             .child(greeting)
                             .child(title),
                     )

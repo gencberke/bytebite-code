@@ -4,11 +4,7 @@ use super::*;
 use bytebite_code_contracts::{TokenCounts, TurnUsageCoverage};
 
 pub(super) fn faint(p: Palette) -> Hsla {
-    if p.dark {
-        p.background.blend(p.muted.opacity(0.83))
-    } else {
-        p.muted
-    }
+    p.chat_faint()
 }
 
 pub(super) fn timestamp(ms: f64) -> String {

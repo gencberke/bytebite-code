@@ -1333,6 +1333,10 @@ impl Desktop {
         } else {
             self.palette
         };
+        let p = Palette {
+            muted: p.sidebar_secondary,
+            ..p
+        };
         let mut footer = match position {
             StatusPosition::Rail => column().items_center().pb(px(12.)).w(px(40.)),
             StatusPosition::Bottom => row().h(px(36.)).absolute().left_0().bottom(px(8.)),
@@ -1342,12 +1346,15 @@ impl Desktop {
         .gap(px(2.))
         .px(px(8.))
         .child(
-            icon("settings", "Settings", "settings", p, cx, |this, w, cx| {
+            action("settings", "Settings", p, cx, |this, w, cx| {
                 if this.dismiss(cx) {
                     this.show_settings(false, w, cx);
                 }
             })
-            .size(px(24.)),
+            .size(px(24.))
+            .justify_center()
+            .child(mark("settings", 14., p.sidebar_secondary))
+            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Settings").build(w, cx)),
         );
         for (which, popover, glyph) in [
             (usage::Panel::Updates, Popover::Updates, "circle-arrow-up"),
@@ -1391,14 +1398,15 @@ impl Desktop {
             let label = SharedString::from(label);
             let owner = cx.weak_entity();
             footer = footer.child(
-                menu_glyph(
+                menu_action(
                     format!("sidebar-{which:?}"),
                     label.clone(),
-                    glyph,
-                    ink,
+                    p,
                     cx,
                     move |this, w, cx| this.toggle(popover.clone(), w, cx),
                 )
+                .justify_center()
+                .child(mark(glyph, 14., ink.muted))
                 .tooltip(move |window, cx| {
                     if which == usage::Panel::Resources {
                         Self::resource_tooltip(owner.clone(), cx)
@@ -1418,12 +1426,12 @@ impl Desktop {
         let ink = if open || awake.state == KeepAwakeState::Held {
             p.foreground
         } else {
-            p.foreground.opacity(0.8)
+            p.sidebar_secondary
         };
         let cup = div()
             .relative()
-            .size(px(16.))
-            .child(mark("coffee", 16., ink));
+            .size(px(14.))
+            .child(mark("coffee", 14., ink));
         let cup = match awake.state {
             KeepAwakeState::Held => cup.child(
                 div()
@@ -1487,7 +1495,10 @@ impl Desktop {
                 "search-sessions",
                 "Search sessions",
                 "search",
-                p,
+                Palette {
+                    muted: p.sidebar_secondary,
+                    ..p
+                },
                 cx,
                 |this, w, cx| {
                     if this.dismiss(cx) {
@@ -1513,9 +1524,9 @@ impl Desktop {
                 .h(px(32.))
                 .rounded(px(8.))
                 .when(new_session, |d| d.bg(p.selected))
-                .child(mark("square-pen", 16., p.muted))
+                .child(mark("square-pen", 16., p.sidebar_secondary))
                 .child(fill().child("New session"))
-                .child(caption(shortcut("N"), p)),
+                .child(caption(shortcut("N"), p).text_color(p.sidebar_secondary)),
             )
             .child(
                 action("extensions", "Extensions", p, cx, |this, w, cx| {
@@ -1529,7 +1540,7 @@ impl Desktop {
                 .h(px(32.))
                 .rounded(px(8.))
                 .when(self.library, |d| d.bg(p.selected))
-                .child(mark("blocks", 16., p.muted))
+                .child(mark("blocks", 16., p.sidebar_secondary))
                 .child("Extensions"),
             );
         let mut switch = row()

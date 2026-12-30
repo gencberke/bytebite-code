@@ -165,7 +165,10 @@ impl Desktop {
     }
 
     fn navigation_bar(&self, sidebar: f32, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette {
+            muted: self.palette.sidebar_secondary,
+            ..self.palette
+        };
         let inset = if cfg!(target_os = "macos") { 90. } else { 8. };
         let shown = sidebar > 0.;
         let mut navigation = row()
@@ -203,7 +206,7 @@ impl Desktop {
             .child(
                 icon("back", "Back", "arrow-left", p, cx, Self::navigate_back)
                     .when(!self.can_go_back(), |el| {
-                        el.tab_stop(false).cursor_default().opacity(0.43)
+                        el.tab_stop(false).cursor_default().opacity(0.5)
                     }),
             )
             .child(
@@ -211,7 +214,7 @@ impl Desktop {
                     s.navigate(false, w, cx)
                 })
                 .when(self.navigation_target(false).is_none(), |el| {
-                    el.tab_stop(false).cursor_default().opacity(0.43)
+                    el.tab_stop(false).cursor_default().opacity(0.5)
                 }),
             )
     }
