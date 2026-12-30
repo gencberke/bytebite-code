@@ -365,7 +365,7 @@ impl Media {
                     })),
             );
         if let Some(active) = active {
-            let at = active.held.unwrap_or(active.position.seconds);
+            let at = active.display_seconds();
             let time = if active.recording.is_none() {
                 "Opening…".into()
             } else {
@@ -373,12 +373,7 @@ impl Media {
             };
             line = line.child(time);
             if active.position.duration.is_some() {
-                line = line.child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .child(Slider::new(&self.seek).accessibility_label("Playback position")),
-                );
+                line = line.child(active.seek_bar(cx));
             } else {
                 line = line.child(div().flex_1());
             }
@@ -504,7 +499,7 @@ impl Media {
                     .recv()
                     .await
                     .unwrap_or(audio::Update::Error("The audio player stopped."));
-                let done = !matches!(update, audio::Update::Playing(..));
+                let done = !matches!(update, audio::Update::Playing { .. });
                 if this
                     .update_in(cx, |view, window, cx| {
                         if view.generation != generation {
@@ -515,25 +510,19 @@ impl Media {
                             return;
                         };
                         match update {
-                            audio::Update::Playing(position, recording) => {
-                                if !audio::current(owner) {
+                            audio::Update::Playing {
+                                position,
+                                recording,
+                                seek_id,
+                            } => {
+                                if !audio::current(owner) || !active.player.accepts(seek_id) {
                                     return;
                                 }
                                 if active.recording.is_none() {
                                     view.paused.verified(&recording);
                                     active.recording = Some(recording);
                                 }
-                                active.position = position;
-                                if let Some(length) = position.duration
-                                    && active.held.is_none()
-                                {
-                                    view.seek.update(cx, |slider, cx| {
-                                        if slider.max_value() != length {
-                                            slider.set_max(length, window, cx);
-                                        }
-                                        slider.set_value(position.seconds.min(length), window, cx);
-                                    });
-                                }
+                                active.update_position(position, window, cx);
                             }
                             audio::Update::End => view.audio = None,
                             audio::Update::Interrupted => view.interrupt_audio(),
@@ -556,7 +545,7 @@ impl Media {
             player,
             position: Default::default(),
             recording: None,
-            held: None,
+            seek: seek::SeekBar::new(owner, window, cx),
             _watch: watch,
         });
         cx.notify();

@@ -8,7 +8,6 @@ use std::{
     sync::{
         Arc, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
-        mpsc,
     },
     time::{Duration, Instant},
 };
@@ -45,7 +44,11 @@ pub(super) struct Position {
 }
 
 pub(super) enum Update {
-    Playing(Position, Arc<Recording>),
+    Playing {
+        position: Position,
+        recording: Arc<Recording>,
+        seek_id: u64,
+    },
     End,
     Interrupted,
     Error(&'static str),
@@ -62,7 +65,8 @@ fn completion(owned: bool, result: Result<(), &'static str>) -> Update {
 pub(super) struct Player {
     owner: u64,
     paused: Arc<AtomicBool>,
-    seek: mpsc::Sender<Duration>,
+    seek: async_channel::Sender<(u64, Duration)>,
+    seek_id: u64,
 }
 
 fn release(id: u64) -> bool {
@@ -107,12 +111,13 @@ impl Player {
         drop(_handoff);
         let runtime = tokio::runtime::Handle::current();
         let (tx, rx) = async_channel::bounded(1);
-        let (seek, requests) = mpsc::channel();
+        let (seek, requests) = async_channel::bounded(1);
         let paused = Arc::new(AtomicBool::new(false));
         let player = Self {
             owner,
             paused: paused.clone(),
             seek,
+            seek_id: 0,
         };
         std::thread::Builder::new()
             .name("workspace-audio".into())
@@ -163,10 +168,17 @@ impl Player {
         }
     }
 
-    pub fn seek(&self, seconds: f32) {
+    pub fn seek(&mut self, seconds: f32) {
         if let Ok(position) = Duration::try_from_secs_f32(seconds) {
-            let _ = self.seek.send(position);
+            // One in flight and at most one replacement, even during a slow read.
+            self.seek_id += 1;
+            let _ = self.seek.force_send((self.seek_id, position));
         }
+    }
+
+    // A position already published before a seek can arrive after its release.
+    pub fn accepts(&self, seek_id: u64) -> bool {
+        seek_id == self.seek_id
     }
 }
 
@@ -185,7 +197,7 @@ fn stream(
     reader: Reader,
     owner: u64,
     paused: &AtomicBool,
-    requests: mpsc::Receiver<Duration>,
+    requests: async_channel::Receiver<(u64, Duration)>,
     updates: &async_channel::Sender<Update>,
     failed: &AtomicBool,
     bookmark: (&Bookmarks, Arc<Recording>),
@@ -238,16 +250,18 @@ fn stream(
     let mut sink = new_sink()?;
     let mut frames = 0u64;
     let mut base = 0.;
+    let mut seek_id = 0;
     let resume = bookmarks.resume(&recording);
     let mut initial = (!resume.is_zero() && duration.is_none_or(|end| resume.as_secs_f32() < end))
-        .then_some(resume);
+        .then_some((0, resume));
     let mut eof = false;
     let mut last = None;
     let mut next_update = Instant::now();
     let chunk_frames = rate as usize / 25;
     let count = chunk_frames * channels as usize;
     while current(owner) {
-        if let Some(position) = requests.try_iter().last().or(initial.take()) {
+        if let Some((id, position)) = requests.try_recv().ok().or(initial.take()) {
+            seek_id = id;
             sink.stop();
             decoder.try_seek(position).map_err(|_| {
                 remember(Duration::ZERO);
@@ -279,10 +293,11 @@ fn stream(
                 if let Ok(time) = Duration::try_from_secs_f32(seconds) {
                     remember(time);
                 }
-                let _ = updates.force_send(Update::Playing(
-                    Position { seconds, duration },
-                    recording.clone(),
-                ));
+                let _ = updates.force_send(Update::Playing {
+                    position: Position { seconds, duration },
+                    recording: recording.clone(),
+                    seek_id,
+                });
                 last = Some(played);
             }
             next_update = Instant::now() + Duration::from_millis(125);

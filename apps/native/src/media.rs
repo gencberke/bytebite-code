@@ -4,6 +4,7 @@ mod audio;
 mod cards;
 mod gallery;
 mod reader;
+mod seek;
 mod video;
 pub use video::{VideoPlayback, VideoPosition};
 
@@ -45,7 +46,7 @@ struct Playback {
     player: audio::Player,
     position: audio::Position,
     recording: Option<Arc<audio::Recording>>,
-    held: Option<f32>,
+    seek: seek::SeekBar,
     _watch: Task<()>,
 }
 
@@ -72,7 +73,6 @@ pub struct Media {
     bookmarks: audio::Bookmarks,
     paused: audio::PausedClocks,
     error: Option<(String, &'static str)>,
-    seek: Entity<SliderState>,
     volume: Entity<SliderState>,
     audible: u32,
     _subscriptions: Vec<Subscription>,
@@ -80,7 +80,6 @@ pub struct Media {
 
 impl Media {
     pub fn new(engine: LocalWorkspace, cx: &mut Context<Self>) -> Self {
-        let seek = cx.new(|_| SliderState::new().min(0.).max(1.).step(0.1));
         let volume = cx.new(|_| {
             SliderState::new()
                 .min(0.)
@@ -89,20 +88,6 @@ impl Media {
                 .default_value(audio::volume() as f32)
         });
         let subscriptions = vec![
-            cx.subscribe(&seek, |this, _, event: &SliderEvent, cx| {
-                let Some(active) = this.audio.as_mut() else {
-                    return;
-                };
-                match event {
-                    SliderEvent::Change(value) => active.held = Some(value.start()),
-                    SliderEvent::Release(value) => {
-                        active.held = None;
-                        active.position.seconds = value.start();
-                        active.player.seek(value.start());
-                    }
-                }
-                cx.notify();
-            }),
             cx.subscribe(&volume, |this, _, event: &SliderEvent, cx| {
                 if let SliderEvent::Change(value) = event {
                     let level = value.start().round() as u32;
@@ -135,7 +120,6 @@ impl Media {
             bookmarks: Default::default(),
             paused: Default::default(),
             error: None,
-            seek,
             volume,
             audible: 100,
             _subscriptions: subscriptions,
