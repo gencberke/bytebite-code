@@ -242,12 +242,9 @@ if (replyImages) {
     await copyFile(resolve('apps/desktop/src-tauri/icons/icon.png'), join(workspace, file), constants.COPYFILE_EXCL)
   }
 }
-if (video) {
-  await copyFile(
-    resolve('tests/native/fixtures/file-previews/Clip.mp4'),
-    join(workspace, 'Clip.mp4'),
-    constants.COPYFILE_EXCL
-  )
+const previews = video ? ['Clip.mp4'] : name === 'panel-documents' ? ['Report.pdf', 'Slides.pptx'] : []
+for (const file of previews) {
+  await copyFile(resolve('tests/native/fixtures/file-previews', file), join(workspace, file), constants.COPYFILE_EXCL)
 }
 if (name === 'panel-workspace-keys' || name === 'recall-text') {
   const files =

@@ -135,6 +135,7 @@ enum Step {
     FocusFileTree,
     FocusWrapLines,
     FocusExpandFile,
+    FocusNextPage,
     FocusPreviewHtml,
     FocusExpandHtml,
     FocusOpenLog,
@@ -1670,6 +1671,7 @@ impl Plan {
                 | Step::FocusFileTree
                 | Step::FocusWrapLines
                 | Step::FocusExpandFile
+                | Step::FocusNextPage
                 | Step::FocusPreviewHtml
                 | Step::FocusExpandHtml
                 | Step::FocusOpenLog
@@ -1700,6 +1702,7 @@ impl Plan {
                         Step::FocusFileTree => "DriverFileTree",
                         Step::FocusWrapLines => "DriverWrapLines",
                         Step::FocusExpandFile => "DriverExpandFile",
+                        Step::FocusNextPage => "DriverNextPage",
                         Step::FocusPreviewHtml => "DriverPreviewHtml",
                         Step::FocusExpandHtml => "DriverExpandHtml",
                         Step::FocusOpenLog => "DriverOpenLog",
@@ -2495,6 +2498,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("tree_name".into(), panel["tree_name"].clone()),
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
+            (
+                "visible_document".into(),
+                json!(d.inspector.read(cx).driver_document(cx)),
+            ),
             ("table_sample".into(), panel["table_sample"].clone()),
             ("file_first_line".into(), panel["file_first_line"].clone()),
             ("file_wrap".into(), panel["file_wrap"].clone()),

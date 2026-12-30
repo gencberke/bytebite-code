@@ -31,7 +31,10 @@ fn icon(name: IconName, color: Hsla) -> Icon {
 }
 
 fn icon_button(id: &'static str, name: IconName, label: &'static str) -> Button {
-    Button::new(id).ghost().small().icon(name).tooltip(label)
+    let button = Button::new(id).ghost().small().icon(name).tooltip(label);
+    #[cfg(feature = "driver")]
+    let button = button.when(id == "doc-next", |b| b.key_context("DriverNextPage"));
+    button
 }
 
 #[cfg(feature = "driver")]

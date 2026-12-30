@@ -67,6 +67,33 @@ impl Screen {
 }
 
 impl Inspector {
+    // A page number can change before the worker returns or the row enters the viewport.
+    #[cfg(feature = "driver")]
+    pub fn driver_document(&self, cx: &gpui::App) -> Option<(usize, usize)> {
+        if !self.visible || self.loading || self.error.is_some() {
+            return None;
+        }
+        let index = self.document_index()?;
+        let page = &self.screen.page;
+        let doc = page.document.as_ref()?;
+        let number = self.document_number.as_ref()?.input.read(cx).value();
+        if number.as_str().parse::<usize>().ok()? != index + 1 {
+            return None;
+        }
+        let list = if let Some((view, list)) = &self.screen.document_view {
+            view.read(cx).frames.get(&index)?;
+            list
+        } else {
+            page.office
+                .pages
+                .get(&index)
+                .filter(|rows| !rows.is_empty())?;
+            &self.screen.office.as_ref()?.list
+        };
+        let bounds = list.bounds_for_item(index)?;
+        (!bounds.intersect(&list.viewport_bounds()).is_empty()).then_some((index + 1, doc.count))
+    }
+
     pub(in crate::inspector) fn mount_document(&mut self, cx: &mut Context<Self>) {
         if self.screen.document_view.is_some() {
             return;

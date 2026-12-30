@@ -408,6 +408,37 @@ function disconnectedStop(alreadyPressed) {
 
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
 
+function documentPage(file, page, expanded = false) {
+  return {
+    ...wait({
+      panel_kind: 'file',
+      panel_loaded: true,
+      file_open: file,
+      file_expanded: expanded,
+      visible_document: [page, 2],
+      turns: 1
+    }),
+    timeout_ms: 5000
+  }
+}
+
+function readTwoPages(file) {
+  return [
+    { op: 'focus_new_panel' },
+    press('space'),
+    panel('new'),
+    { op: 'focus_panel_search' },
+    { op: 'input', target: 'panel_search', text: file.split('.')[0].toLowerCase(), submit: false },
+    { op: 'input', target: 'panel_search', text: '', submit: true },
+    documentPage(file, 1),
+    capture,
+    { op: 'focus_next_page' },
+    press('space'),
+    documentPage(file, 2),
+    capture
+  ]
+}
+
 function openSide(active) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -1970,6 +2001,28 @@ export const journeys = {
       capture,
       press('escape'),
       wait({ settings: false, editor: true, draft_bytes: 0 })
+    ]
+  },
+  'panel-documents': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      ...readTwoPages('Report.pdf'),
+      { op: 'focus_expand_file' },
+      press('space'),
+      documentPage('Report.pdf', 2, true),
+      capture,
+      press('escape'),
+      documentPage('Report.pdf', 2),
+      capture,
+      ...readTwoPages('Slides.pptx'),
+      // Closing the presentation returns to the parked PDF, including its reading position.
+      { op: 'focus_panel_tab_close' },
+      press('space'),
+      documentPage('Report.pdf', 2),
+      capture
     ]
   },
   'panel-video': {
