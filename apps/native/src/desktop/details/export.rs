@@ -17,11 +17,18 @@ struct Export {
 }
 
 fn simple_path(path: &str) -> bool {
+    use icu_properties::{
+        CodePointMapData,
+        props::{GeneralCategory, GeneralCategoryGroup as Group},
+    };
+
+    let categories = CodePointMapData::<GeneralCategory>::new();
+    let allowed = Group::Letter.union(Group::Mark).union(Group::Number);
     path.starts_with('/')
         && path.len() > 1
-        && path.chars().all(|c| {
-            c.is_alphanumeric() || ('\u{0300}'..='\u{036f}').contains(&c) || " _./@+-".contains(c)
-        })
+        && path
+            .chars()
+            .all(|c| " _./@+-".contains(c) || allowed.contains(categories.get(c)))
 }
 
 fn handoff(control: &SessionControl, mac: bool, panel: Uuid) -> Option<Export> {
@@ -347,10 +354,12 @@ mod tests {
             format!("codex resume {ID}")
         );
         c.summary.provider = "Claude".into();
+        // An enclosing Unicode mark is permitted outside the Latin combining block.
+        c.summary.workspace.push('\u{20dd}');
         assert_eq!(
             handoff(&c, true).unwrap().command,
             format!(
-                "(cd -P '/Users/Berk Ç/one' && test -d '/Users/Berk Ç/.codex' && CLAUDE_CONFIG_DIR='/Users/Berk Ç/.codex' claude --resume {ID})"
+                "(cd -P '/Users/Berk Ç/one\u{20dd}' && test -d '/Users/Berk Ç/.codex' && CLAUDE_CONFIG_DIR='/Users/Berk Ç/.codex' claude --resume {ID})"
             )
         );
         for value in [
@@ -379,6 +388,7 @@ mod tests {
             "/tmp/\u{2028}",
             "/tmp/$(echo bad)",
             "/tmp/;bad",
+            "/tmp/Ⓐ", // Alphabetic symbol, outside the allowed letters, marks and numbers.
             "/tmp/\\bad",
         ] {
             let mut workspace = control();
