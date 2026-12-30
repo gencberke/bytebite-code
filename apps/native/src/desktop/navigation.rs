@@ -257,6 +257,9 @@ impl Desktop {
     }
 
     pub(super) fn focus_editor(&self, window: &mut Window, cx: &mut Cx) {
+        if self.modal_blocks_input(window, cx) {
+            return;
+        }
         if self.popover.is_none()
             && self.visible_find(cx)
             && let Some(search) = &self.search

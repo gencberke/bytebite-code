@@ -1,6 +1,6 @@
 //! Use the same reading line and one-based number field in the panel and
 //! expanded document. List offsets always identify the top, not the reading line.
-use crate::inspector::Inspector;
+use crate::inspector::{Inspector, Location};
 use gpui::{Context, Entity, ListState, Window, prelude::*};
 use gpui_component::input::{InputEvent, InputState};
 use std::ops::Range;
@@ -60,12 +60,43 @@ pub(super) fn nearby(list: &ListState) -> Range<usize> {
 }
 
 impl Inspector {
-    pub(in crate::inspector) fn toggle_document_size(&mut self, cx: &mut Context<Self>) {
+    pub(in crate::inspector) fn can_expand_file(&self) -> bool {
+        let page = &self.screen.page;
+        self.visible
+            && self.session.is_some()
+            && matches!(self.screen.location, Location::File { .. })
+            && !self.loading
+            && self.error.is_none()
+            && self.html.is_none()
+            && page.checked
+            && !page.audio
+            && (page.document.is_some() || page.code || page.image.is_some())
+    }
+
+    pub fn expanded_file(&self) -> bool {
+        self.document_expanded && self.can_expand_file()
+    }
+
+    pub(in crate::inspector) fn toggle_document_size(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_expand_file() {
+            return;
+        }
         self.document_expanded = !self.document_expanded;
+        if self.document_expanded {
+            self.preview_focus.focus(window, cx);
+        } else {
+            self.expand_button.focus(window, cx);
+        }
         if let Some((_, list)) = &self.screen.document_view {
             list.remeasure();
         } else if let Some(anchor) = &self.screen.office {
             anchor.list.remeasure();
+        } else if let Some(list) = &self.screen.wrapped {
+            list.remeasure();
         }
         cx.notify();
     }

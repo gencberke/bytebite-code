@@ -147,6 +147,7 @@ fn entries(page: WorkspaceDirectoryPage, depth: usize) -> Vec<Row> {
     rows
 }
 
+mod position;
 mod search;
 mod tree;
 pub(super) use search::Search;
@@ -357,6 +358,7 @@ pub(super) async fn read(
             end_line,
             eof,
             partial_line,
+            clamped_line,
             beyond_scan_limit,
             ..
         } => {
@@ -373,7 +375,9 @@ pub(super) async fn read(
             if partial_line {
                 page.notice = "Only part of a long line is shown.".into();
             }
-            let exhausted = line.is_some_and(|target| target > end_line);
+            // A clipped final line may have eof=false even after the engine
+            // reached the end while locating a requested line.
+            let exhausted = clamped_line == Some(end_line);
             return worker(move || {
                 Ok(source(
                     page,

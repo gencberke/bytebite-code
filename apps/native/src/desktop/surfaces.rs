@@ -33,6 +33,25 @@ impl Desktop {
         !self.conversation_replaced() && self.search.as_ref().is_some_and(|s| s.read(cx).is_find())
     }
 
+    // Either side of a split can cover the entire window. A parked file
+    // must not keep blocking commands after its pane has disappeared.
+    pub(super) fn expanded_preview(&self, cx: &App) -> bool {
+        !self.conversation_replaced()
+            && self
+                .visible_tabs()
+                .filter_map(|key| self.panel_for(key))
+                .any(|panel| panel.read(cx).expanded_file())
+    }
+
+    pub(super) fn modal_blocks_input(&self, window: &mut Window, cx: &mut App) -> bool {
+        use gpui_component::WindowExt;
+        // Desktop::new focuses the initial draft before Root::new installs
+        // the dialog state. No component dialog can exist at that point.
+        window.has_active_prompt()
+            || self.expanded_preview(cx)
+            || (window.root::<gpui_component::Root>().is_some() && window.has_active_dialog(cx))
+    }
+
     pub(super) fn covered(&self) -> bool {
         self.conversation_replaced() || self.search.is_some()
     }
@@ -42,6 +61,7 @@ impl Desktop {
     pub(super) fn can_copy_conversation(&self, key: TabId, cx: &App) -> bool {
         !self.closing()
             && !self.conversation_replaced()
+            && !self.expanded_preview(cx)
             && self
                 .search
                 .as_ref()

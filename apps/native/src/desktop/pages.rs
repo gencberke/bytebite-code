@@ -212,6 +212,7 @@ impl Desktop {
         !window.is_visible()
             || self.closing()
             || self.covered()
+            || self.expanded_preview(cx)
             || self.attachment_open()
             || self.popover.is_some()
             || window.has_active_dialog(cx)

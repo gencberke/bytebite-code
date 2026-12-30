@@ -115,6 +115,7 @@ enum Step {
     FocusOpenFiles,
     FocusFileTree,
     FocusWrapLines,
+    FocusExpandFile,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -1142,6 +1143,7 @@ impl Plan {
                 | Step::FocusOpenFiles
                 | Step::FocusFileTree
                 | Step::FocusWrapLines
+                | Step::FocusExpandFile
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
@@ -1160,6 +1162,7 @@ impl Plan {
                         Step::FocusOpenFiles => "DriverOpenFiles",
                         Step::FocusFileTree => "DriverFileTree",
                         Step::FocusWrapLines => "DriverWrapLines",
+                        Step::FocusExpandFile => "DriverExpandFile",
                         Step::FocusPanelTabClose => "PanelTabClose",
                         _ => unreachable!(),
                     };
@@ -1705,15 +1708,31 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         ]);
     }
     let panel = d.inspector.read(cx).driver_state();
+    if let Value::Object(base) = &mut state {
+        base.extend([
+            ("panel_kind".into(), panel["kind"].clone()),
+            ("panel_loaded".into(), panel["loaded"].clone()),
+            ("tree_name".into(), panel["tree_name"].clone()),
+            ("file_match".into(), panel["file_match"].clone()),
+            ("file_open".into(), panel["file_open"].clone()),
+            ("file_wrap".into(), panel["file_wrap"].clone()),
+            (
+                "file_expanded".into(),
+                json!(d.inspector.read(cx).expanded_file()),
+            ),
+            ("panel_tab_focused".into(), json!(panel_tab_focused(w))),
+            ("panel".into(), panel),
+            (
+                "pairing_sample".into(),
+                json!(d.preferences.read(cx).driver_pairing_sample()),
+            ),
+        ]);
+    }
     let details = json!({
         "side_editor":d.driver_side_editor(w,cx),
         "side_history":side.is_some_and(|t|t.history.is_some()),
         "side_status":side.and_then(|t|t.control()?.latest_turn.as_ref().map(|turn|turn.status)),
         "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),
-        "panel":panel, "panel_kind":panel["kind"], "panel_loaded":panel["loaded"],
-        "tree_name":panel["tree_name"], "panel_tab_focused":panel_tab_focused(w),
-        "pairing_sample":d.preferences.read(cx).driver_pairing_sample(),
-        "file_match":panel["file_match"], "file_open":panel["file_open"], "file_wrap":panel["file_wrap"],
         "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
         "composing":composing,
         "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),

@@ -609,6 +609,11 @@ impl Desktop {
         let inspector = cx.new(|cx| Inspector::new(host.engine.clone(), window, cx));
         cx.observe(&inspector, |this, source, cx| {
             this.prune_file_pages(cx);
+            // A native browser child can draw over an ordinary GPUI overlay.
+            if this.pages.active() && source.read(cx).expanded_file() {
+                this.pages.cover();
+                cx.notify();
+            }
             if (this.inspector == source && this.panel_side) || this.other_has_side(&source) {
                 cx.notify();
             }

@@ -313,6 +313,7 @@ impl Desktop {
                     && !this.covered()
                     && this.popover.is_none()
                     && !this.pages.is_expanded()
+                    && !this.modal_blocks_input(window, cx)
                     && this.active_conversation(key)
                     && this
                         .tabs

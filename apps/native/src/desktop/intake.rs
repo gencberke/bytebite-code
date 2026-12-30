@@ -5,7 +5,6 @@ mod paste;
 use super::delivery::Mode;
 use super::*;
 use bytebite_code_contracts::MessageAttachment;
-use gpui_component::WindowExt;
 use std::path::PathBuf;
 
 pub(super) const QUIT_NOTICE: &str = "Wait for attachments to finish before quitting.";
@@ -85,8 +84,8 @@ impl Desktop {
             || self.covered()
             || self.popover.is_some()
             || self.pages.is_expanded()
+            || self.modal_blocks_input(w, cx)
             || self.attachment_open()
-            || w.has_active_dialog(cx)
             || !self.active_conversation(key)
             || self.is_side(key)
             || self.side_focused(w, cx)

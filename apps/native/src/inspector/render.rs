@@ -3,6 +3,7 @@ use gpui::{
     AnyElement, Context, Div, FontWeight, Hsla, ListHorizontalSizingBehavior, ObjectFit,
     StyledImage, Window, div, img, prelude::*, px, uniform_list,
 };
+use gpui_base::FocusTrapElement;
 use gpui_component::{
     Icon, IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -471,12 +472,14 @@ impl Render for Inspector {
             .border_color(p.border)
             .child(self.tabs(cx));
         if !self.visible || self.session.is_none() {
-            return root.child(
-                div()
-                    .p_3()
-                    .text_color(p.muted)
-                    .child("Open a session to inspect its workspace."),
-            );
+            return root
+                .child(
+                    div()
+                        .p_3()
+                        .text_color(p.muted)
+                        .child("Open a session to inspect its workspace."),
+                )
+                .into_any_element();
         }
         if self.file_limit_reached() {
             root = root.child(
@@ -487,14 +490,17 @@ impl Render for Inspector {
             );
         }
         if matches!(self.screen.location, Location::Root(Tab::New)) {
-            return root.child(self.open_page(cx));
+            return root.child(self.open_page(cx)).into_any_element();
         }
         self.mount_document(cx);
         self.mount_office(cx);
         self.sync_document_number(window, cx);
+        if !self.can_expand_file() {
+            self.document_expanded = false;
+        }
         root = root.child(self.navigation(cx));
         if let Some(results) = self.file_results(cx) {
-            return root.child(results);
+            return root.child(results).into_any_element();
         }
         if let Some(error) = &self.error {
             root = root.child(
@@ -517,7 +523,9 @@ impl Render for Inspector {
             let generation = self.generation;
             let mut tools = strip(p.border).h_auto().min_h(px(38.)).flex_wrap();
             let frame = self.html_frame(cx);
-            if let Some(target) = self.html_target() {
+            if !self.document_expanded
+                && let Some(target) = self.html_target()
+            {
                 tools = self.html_tools(tools, target, frame.as_ref(), cx);
             }
             if !page.audio {
@@ -569,22 +577,24 @@ impl Render for Inspector {
                         })),
                 );
             }
-            if self.document_number.is_some() {
-                tools = tools.child(
-                    Button::new("expand-document")
-                        .small()
-                        .ghost()
-                        .label(if self.document_expanded {
-                            "Return to panel"
-                        } else {
-                            "Expand file"
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if this.generation == generation {
-                                this.toggle_document_size(cx);
-                            }
-                        })),
-                );
+            if self.can_expand_file() {
+                let expand = Button::new("expand-document")
+                    .track_focus(&self.expand_button)
+                    .small()
+                    .ghost()
+                    .label(if self.document_expanded {
+                        "Return to panel"
+                    } else {
+                        "Expand file"
+                    })
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        if this.generation == generation {
+                            this.toggle_document_size(window, cx);
+                        }
+                    }));
+                #[cfg(feature = "driver")]
+                let expand = expand.key_context("DriverExpandFile");
+                tools = tools.child(expand);
             }
             if self.office_index().is_some() {
                 let zoom = if page.zoom == 2 { 1 } else { 2 };
@@ -654,7 +664,7 @@ impl Render for Inspector {
                 );
                 root = root.child(tools);
                 if let Some(frame) = frame {
-                    return root.child(self.html_body(frame, cx));
+                    return root.child(self.html_body(frame, cx)).into_any_element();
                 }
             }
         }
@@ -776,27 +786,39 @@ impl Render for Inspector {
         {
             root = root.child(editor)
         }
-        if self.document_expanded && self.document_number.is_some() {
+        if self.expanded_file() {
             let size = window.viewport_size();
             let overlay = root
                 .w(size.width)
                 .h(size.height)
                 .occlude()
-                .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                    if event.keystroke.key == "escape" {
-                        this.toggle_document_size(cx);
+                .role(gpui::Role::Dialog)
+                .aria_label(page.title.clone())
+                .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
+                    if event.keystroke.key == "escape"
+                        && !event.is_held
+                        && !event.keystroke.modifiers.modified()
+                        && !this
+                            .document_number
+                            .as_ref()
+                            .is_some_and(|field| field.input.read(cx).is_composing())
+                    {
+                        this.toggle_document_size(window, cx);
                         cx.stop_propagation();
                     }
-                }));
+                }))
+                .focus_trap("inspector", &self.preview_focus);
+            // Keep the same element path so Markdown, image scroll and text
+            // selection stay with the original viewer at either size.
             return div()
-                .id("expanded-document")
                 .size_full()
                 .child(gpui::deferred(
                     gpui::anchored()
                         .position(gpui::point(px(0.), px(0.)))
                         .child(overlay),
-                ));
+                ))
+                .into_any_element();
         }
-        root
+        root.into_any_element()
     }
 }

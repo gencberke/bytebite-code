@@ -238,6 +238,7 @@ impl Tabs {
 
 pub(super) fn clear_body(screen: &mut Screen) {
     screen.release_wrapped();
+    screen.remember_source_anchor();
     screen.release_document();
     let page = &mut screen.page;
     *page = Page {

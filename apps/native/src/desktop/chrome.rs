@@ -1098,6 +1098,11 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
+        // An expanded preview owns Escape. A hidden Find bar, queue edit
+        // or Stop shortcut must not act on the same key.
+        if key == "escape" && self.expanded_preview(cx) {
+            return;
+        }
         // A click on a transcript control moves focus out of Find. Escape
         // still belongs to the bar, ahead of queue edits and the Stop shortcut.
         if key == "escape"
@@ -1188,6 +1193,7 @@ impl Desktop {
             && !self.onboarding()
             && !self.attachment_open()
             && (self.search.is_none() || self.visible_find(cx))
+            && !self.expanded_preview(cx)
             && self.peer.is_none()
             && (!self.settings || self.preferences.read(cx).can_close())
     }
@@ -1208,7 +1214,7 @@ impl Desktop {
     }
 
     fn ready_for_navigation(&mut self, cx: &mut Cx) -> bool {
-        !self.covered() && !self.attachment_open() && self.dismiss(cx)
+        !self.covered() && !self.attachment_open() && !self.expanded_preview(cx) && self.dismiss(cx)
     }
 
     fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
@@ -1301,7 +1307,7 @@ fn frame_action<A: gpui::Action>(
 ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
     cx.listener(move |this, action, window, cx| {
         this.disarm_stop(cx);
-        if !window.has_active_prompt() && !window.has_active_dialog(cx) {
+        if !this.modal_blocks_input(window, cx) {
             handle(this, action, window, cx);
         }
     })

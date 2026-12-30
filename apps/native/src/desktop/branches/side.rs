@@ -377,6 +377,9 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn focus_conversation(&self, key: TabId, w: &mut Window, cx: &mut Cx) {
+        if self.modal_blocks_input(w, cx) {
+            return;
+        }
         if self.active_conversation(key)
             && !self.covered()
             && !self.pages.is_expanded()

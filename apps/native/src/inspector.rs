@@ -214,6 +214,7 @@ struct Screen {
     wrapped: Option<gpui::ListState>,
     table_source: bool,
     reveal: bool,
+    source_anchor: Option<u32>,
 }
 
 impl Screen {
@@ -230,6 +231,7 @@ impl Screen {
             scroll: UniformListScrollHandle::new(),
             table_source: false,
             reveal: false,
+            source_anchor: None,
         }
     }
 }
@@ -263,6 +265,8 @@ pub struct Inspector {
     slide_task: Option<Task<()>>,
     document_number: Option<document::navigation::Number>,
     document_expanded: bool,
+    preview_focus: gpui::FocusHandle,
+    expand_button: gpui::FocusHandle,
     tasks: session::Watch,
     loading: bool,
     error: Option<String>,
@@ -353,6 +357,8 @@ impl Inspector {
             slide_task: None,
             document_number: None,
             document_expanded: false,
+            preview_focus: cx.focus_handle(),
+            expand_button: cx.focus_handle().tab_stop(true),
             tasks: Default::default(),
             loading: false,
             error: None,
@@ -660,36 +666,7 @@ impl Inspector {
                 })
                 .map(|(i, _)| i);
         }
-        if let Location::File {
-            line: Some(target), ..
-        } = self.screen.location
-            && page.document.is_none()
-        {
-            page.highlight = page
-                .rows
-                .iter()
-                .position(|row| row.note.parse::<u32>().ok() == Some(target));
-            if page.highlight.is_none()
-                && let Some((index, last)) = page
-                    .rows
-                    .iter()
-                    .enumerate()
-                    .rev()
-                    .find_map(|(i, row)| row.note.parse::<u32>().ok().map(|n| (i, n)))
-                && target > last
-            {
-                page.highlight = Some(index);
-                page.notice =
-                    format!("Line {target} is beyond the end of the file. Showing line {last}.");
-            }
-            if let Some(index) = page.highlight
-                && self.screen.reveal
-            {
-                self.screen
-                    .scroll
-                    .scroll_to_item(index, gpui::ScrollStrategy::Center);
-            }
-        }
+        self.screen.position_source(&mut page);
         self.screen.reveal = false;
         self.screen.release_document();
         self.screen.page = page;

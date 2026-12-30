@@ -278,6 +278,7 @@ impl Desktop {
             || self.composer_read_only(key)
             || self.closing()
             || self.pages.is_expanded()
+            || self.modal_blocks_input(window, cx)
             || self.attachment_open()
             || self.covered()
             || self.popover.is_some()
