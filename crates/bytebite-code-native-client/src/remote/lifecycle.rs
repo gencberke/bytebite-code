@@ -1,6 +1,6 @@
 //! Each explicit management decision has its own intent. Replaying an old
 //! action can return a historical receipt without changing the current state.
-use super::{DraftKey, Peer, Remote, SessionView};
+use super::{DraftKey, Peer, Remote, SessionView, archive::Archived};
 use bytebite_code_contracts::{
     ArchiveBlocker, CommandReceipt, RemoteSessionAction as Change, RunningDelegatedTask,
     SubagentOrigin, SubagentState,
@@ -15,7 +15,7 @@ pub struct Target {
     pub key: DraftKey,
     pub revision: String,
     pub title: String,
-    pub archived: bool,
+    pub archive: Option<bytebite_code_contracts::SessionArchive>,
     pub pinned: bool,
     pub unread: bool,
     pub running: Option<u32>,
@@ -33,7 +33,7 @@ impl Target {
             },
             revision: view.revision.clone(),
             title: row.title.clone(),
-            archived: row.archive.is_some(),
+            archive: row.archive,
             pinned: row.pinned,
             unread: row.unread,
             running: row.running_delegated_tasks,
@@ -41,7 +41,7 @@ impl Target {
     }
 
     pub fn permits(&self, change: &Change) -> bool {
-        if self.archived {
+        if self.archive.is_some() {
             return matches!(change, Change::Restore);
         }
         match change {
@@ -216,6 +216,38 @@ impl Request {
         if Target::read(&key.peer, &now) != self.target {
             return ResultState::Stale;
         }
+        self.send(&remote).await
+    }
+
+    /// A list click starts with an archive identity, not a loaded Session.
+    /// Read the exact control once and use the same receipt path as the reader.
+    pub async fn restore(remote: Remote, row: &Archived) -> ResultState {
+        if !row.peer.manage()
+            || !remote.readable(&row.peer)
+            || remote.cursor(&row.peer).await.is_err()
+        {
+            return ResultState::Stale;
+        }
+        let Ok(view) = remote.control(&row.peer, &row.session, &row.epoch).await else {
+            return ResultState::Stale;
+        };
+        let target = Target::read(&row.peer, &view);
+        if target.key.epoch != row.epoch
+            || target.key.session != row.session
+            || !target.archive.is_some_and(|stamp| row.matches(stamp))
+        {
+            return ResultState::Stale;
+        }
+        Self::reviewed(&target, Change::Restore, &[])
+            .send(&remote)
+            .await
+    }
+
+    async fn send(&self, remote: &Remote) -> ResultState {
+        let key = &self.target.key;
+        if !remote.readable(&key.peer) {
+            return ResultState::Stale;
+        }
         match remote
             .agent(
                 &key.peer,
@@ -245,7 +277,7 @@ mod tests {
             key: DraftKey::test_key(),
             title: "Source".into(),
             revision: "rev".into(),
-            archived: false,
+            archive: None,
             pinned: false,
             unread: false,
             running: None,
@@ -308,7 +340,10 @@ mod tests {
         assert!(!row.permits(&Change::Rename {
             title: "🦈".repeat(513)
         }));
-        row.archived = true;
+        row.archive = Some(bytebite_code_contracts::SessionArchive {
+            archived_at_ms: 4.,
+            reason: bytebite_code_contracts::ArchiveReason::Manual,
+        });
         assert!(row.permits(&Change::Restore));
         assert!(!row.permits(&Change::Archive));
         assert!(!row.permits(&Change::Pin { pinned: true }));

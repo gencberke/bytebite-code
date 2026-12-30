@@ -840,11 +840,20 @@ mod tests {
         assert_eq!(archive.rows()[0].session_id, "0");
         assert_eq!(archive.rows()[32].session_id, "32");
         assert!(!archive.has_more());
+        let click = super::super::archive::Archived::new(&peer, "host", &archive.rows()[0]);
         archive.refresh();
         assert_eq!(archive.rows().len(), 33);
-        archive.finish(&peer, None, page(0, archived(0, 1, 11, None)));
+        assert!(archive.find(&click).is_some());
+        // Same Session, same title and the same archived bit. A second
+        // archive occurrence must invalidate the old menu and Restore.
+        let mut latest = archived(0, 1, 11, None);
+        if let Reply::Overview { sessions, .. } = &mut latest {
+            sessions[0].archive.as_mut().unwrap().archived_at_ms = 10.;
+        }
+        archive.finish(&peer, None, page(0, latest));
         assert_eq!(archive.rows().len(), 1);
         assert_eq!(archive.sequence(), Some(11));
+        assert!(archive.find(&click).is_none());
     }
 
     #[test]

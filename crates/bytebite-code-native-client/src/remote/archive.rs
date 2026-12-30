@@ -1,11 +1,40 @@
 //! One explicitly opened computer's archive. The caller owns the lifetime of
 //! the request, including cancellation on close, sign-out or a changed grant.
 use super::{Peer, reader::OVERVIEW_WIDTH as WIDTH};
-use bytebite_code_contracts::{ArchivedSession, RemoteAgentReply as Reply};
+use bytebite_code_contracts::{
+    ArchiveReason, ArchivedSession, RemoteAgentReply as Reply, SessionArchive,
+};
 use std::collections::{HashMap, HashSet};
 
 const FAILED: &str = "Archived sessions could not be read.";
 const CHANGED: &str = "The archive changed. Retry to read it from the beginning.";
+
+/// A click refers to one occurrence of an archived Session. The active
+/// Session revision alone cannot distinguish a restore and rearchive.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Archived {
+    pub peer: Peer,
+    pub epoch: String,
+    pub session: String,
+    timestamp: u64,
+    reason: ArchiveReason,
+}
+
+impl Archived {
+    pub fn new(peer: &Peer, epoch: &str, row: &ArchivedSession) -> Self {
+        Self {
+            peer: peer.clone(),
+            epoch: epoch.to_owned(),
+            session: row.session_id.clone(),
+            timestamp: row.archived_at_ms.to_bits(),
+            reason: row.reason,
+        }
+    }
+
+    pub fn matches(&self, stamp: SessionArchive) -> bool {
+        self.timestamp == stamp.archived_at_ms.to_bits() && self.reason == stamp.reason
+    }
+}
 
 // Overview pages advance Projects and Sessions together, even when one list
 // has ended. Keep the host's order and only the fields used by archive rows.
@@ -157,6 +186,18 @@ impl Archive {
             .as_ref()
             .map(|p| p.rows.as_slice())
             .unwrap_or_default()
+    }
+
+    pub fn find(&self, target: &Archived) -> Option<&ArchivedSession> {
+        let page = self.loaded.as_ref()?;
+        if !page.peer.same_grant(&target.peer) || page.epoch != target.epoch {
+            return None;
+        }
+        page.rows.iter().find(|row| {
+            row.session_id == target.session
+                && row.archived_at_ms.to_bits() == target.timestamp
+                && row.reason == target.reason
+        })
     }
 
     pub fn epoch(&self) -> Option<&str> {

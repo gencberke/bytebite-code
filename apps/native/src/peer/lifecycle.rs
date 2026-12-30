@@ -48,7 +48,7 @@ impl PeerView {
             Button::new("manage-session")
                 .small()
                 .ghost()
-                .label(if target.archived {
+                .label(if target.archive.is_some() {
                     "Restore…"
                 } else {
                     "Manage"
@@ -146,7 +146,7 @@ impl PeerView {
                         // work before re-reading this exact session in its new list.
                         self.search = None;
                         self.clear_reader(cx);
-                        self.archived = !request.target().archived;
+                        self.archived = request.target().archive.is_none();
                         if self.archived {
                             "Session archived."
                         } else {
@@ -243,7 +243,7 @@ impl PeerView {
                     }
                 }))
         };
-        if current.archived {
+        if current.archive.is_some() {
             panel =
                 panel.child(self.note(format!("Restore “{}” on {}?", current.title, self.label)));
             buttons = buttons.child(action("restore", "Restore session", Change::Restore));
