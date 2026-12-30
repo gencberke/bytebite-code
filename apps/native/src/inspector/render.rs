@@ -576,8 +576,10 @@ impl Inspector {
                         .text_color(p.muted)
                         .font_weight(FontWeight::MEDIUM);
                 }
+                // A sheet load can paint the previous grid under the new
+                // generation. Only resolve clicks from a settled page.
+                let generation = (!self.loading).then_some(self.generation);
                 for (column, value) in cells.iter().enumerate() {
-                    let text = value.clone();
                     line = line.child(
                         div()
                             .id(("grid-cell", column))
@@ -590,10 +592,23 @@ impl Inspector {
                             .cursor_pointer()
                             .hover(move |el| el.bg(p.hover))
                             .tooltip({
-                                let label = text.chars().take(512).collect::<String>();
+                                let label = value.chars().take(512).collect::<String>();
                                 move |window, cx| Tooltip::new(label.clone()).build(window, cx)
                             })
-                            .on_click(move |_, _, cx| crate::clipboard::write(text.clone(), cx))
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if generation == Some(this.generation)
+                                    && !this.loading
+                                    && let Some(value) = this
+                                        .screen
+                                        .page
+                                        .rows
+                                        .get(index)
+                                        .and_then(|row| row.cells.as_ref())
+                                        .and_then(|cells| cells.get(column))
+                                {
+                                    crate::clipboard::write(value.clone(), cx);
+                                }
+                            }))
                             .child(
                                 value[..value.floor_char_boundary(4096)].replace(['\n', '\r'], " "),
                             ),

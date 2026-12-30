@@ -20,6 +20,11 @@ use zip::ZipArchive;
 const XML_LIMIT: usize = 4 * MIB;
 const PART_LIMIT: usize = 4096;
 const TEXT_LIMIT: usize = MIB;
+// Match the desktop worksheet limits. Count sparse slots as well as values
+// because the native grid keeps its visible columns in coordinate order.
+const SHEET_ROWS: usize = 50_000;
+const SHEET_CELLS: usize = 200_000;
+const SHEET_TEXT: usize = 16 * MIB;
 
 type Archive = ZipArchive<Ranges>;
 type Result<T> = std::result::Result<T, String>;
@@ -63,7 +68,10 @@ fn walk<R: Read + Seek>(
         return Err(INVALID.into());
     }
     let size = file.size();
-    if size > XML_LIMIT as u64 {
+    let sheet = root == "worksheet";
+    let size_limit = if sheet { 32 * MIB } else { XML_LIMIT };
+    let event_limit = if sheet { 2_000_000 } else { 600_000 };
+    if size > size_limit as u64 {
         return Err(LIMIT.into());
     }
     // Bound actual inflation independently of the untrusted central directory.
@@ -78,7 +86,7 @@ fn walk<R: Read + Seek>(
         buf.clear();
         let event = reader.read_event_into(&mut buf).map_err(|_| INVALID)?;
         events += 1;
-        if events > 600_000 || reader.buffer_position() > size {
+        if events > event_limit || reader.buffer_position() > size {
             return Err(LIMIT.into());
         }
         match event {
@@ -406,7 +414,7 @@ fn worksheet<R: Read + Seek>(
     let mut reading = false;
     let mut formula = false;
     let mut skipped = false;
-    let mut hidden_row = false;
+    let mut skip_row = false;
     let mut hidden_columns = [false; 128];
     let mut next_column = 0usize;
     let mut phonetic = false;
@@ -429,8 +437,7 @@ fn worksheet<R: Read + Seek>(
                 "rPh" => phonetic = true,
                 "row" => {
                     next_column = 0;
-                    hidden_row =
-                        attribute(node, "hidden")?.is_some_and(|s| s == "true" || s == "1");
+                    skip_row = attribute(node, "hidden")?.is_some_and(|s| s == "true" || s == "1");
                     cells.clear();
                     row = attribute(node, "r")?
                         .and_then(|v| v.parse().ok())
@@ -463,12 +470,12 @@ fn worksheet<R: Read + Seek>(
             Token::End("c") => {
                 let col = current.take().ok_or(INVALID)?;
                 let added = col.saturating_add(1).saturating_sub(cells.len());
-                if hidden_row
+                if skip_row
                     || col >= hidden_columns.len()
                     || hidden_columns[col]
-                    || page.rows.len() >= 2000
-                    || added > 20_000 - count
-                    || bytes >= TEXT_LIMIT
+                    || page.rows.len() >= SHEET_ROWS
+                    || added > SHEET_CELLS - count
+                    || bytes >= SHEET_TEXT
                 {
                     skipped = true;
                     return Ok(());
@@ -483,11 +490,14 @@ fn worksheet<R: Read + Seek>(
                     _ if value.is_empty() && formula => "[Formula without a stored value]",
                     _ => value.as_str(),
                 };
-                let available = 4096.min(TEXT_LIMIT - bytes);
-                if shown.len() > available {
+                // Cells are also clipboard sources. Keep complete values only.
+                // End this row here so a later sparse cell cannot turn the
+                // omitted value into an apparently empty, copyable cell.
+                if shown.len() > SHEET_TEXT - bytes {
                     skipped = true;
+                    skip_row = true;
+                    return Ok(());
                 }
-                let shown = &shown[..shown.floor_char_boundary(available)];
                 bytes += shown.len();
                 if col >= cells.len() {
                     count += col + 1 - cells.len();
@@ -519,10 +529,16 @@ mod tests {
     };
 
     pub(super) fn part(xml: &str) -> (ZipArchive<Cursor<Vec<u8>>>, Budget) {
+        parts(&[("part.xml", xml)])
+    }
+
+    fn parts(files: &[(&str, &str)]) -> (ZipArchive<Cursor<Vec<u8>>>, Budget) {
         let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
-        zip.start_file("part.xml", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(xml.as_bytes()).unwrap();
+        for &(name, xml) in files {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(xml.as_bytes()).unwrap();
+        }
         let archive = ZipArchive::new(zip.finish().unwrap()).unwrap();
         (
             archive,
@@ -531,6 +547,46 @@ mod tests {
                 deadline: Instant::now() + Duration::from_secs(5),
             },
         )
+    }
+
+    #[test]
+    fn worksheet_keeps_complete_copy_values_through_the_last_supported_row() {
+        let value = format!("{}終END", "ğ".repeat(2047));
+        let rows = "<row><c><v>1</v></c></row>".repeat(49_998);
+        let (mut zip, budget) = part(&format!(
+            "<worksheet><sheetData><row><c t='inlineStr'><is><t>{value}</t></is></c></row>{rows}<row><c><v>42</v></c></row></sheetData></worksheet>"
+        ));
+        let mut page = Page::default();
+        worksheet(&mut zip, &budget, "part.xml", &mut page).unwrap();
+        assert!(page.rows[0].cells.as_ref().unwrap()[0] == value);
+        let last = page.rows.last().unwrap();
+        assert_eq!(last.note, "50000");
+        assert_eq!(last.cells.as_ref().unwrap()[0], "42");
+    }
+
+    #[test]
+    fn worksheet_omits_an_over_budget_cell_instead_of_copying_a_prefix() {
+        // Reusing a single stored string can expand a small worksheet well
+        // beyond its text budget. Never copy a prefix of the next cell.
+        let rows = "<row><c t='s'><v>0</v></c></row>".repeat(256);
+        let (mut zip, budget) = parts(&[
+            (
+                "part.xml",
+                &format!(
+                    "<worksheet><sheetData>{rows}<row><c><v>1</v></c><c t='inlineStr'><is><t>{}</t></is></c></row></sheetData></worksheet>",
+                    "x".repeat(256)
+                ),
+            ),
+            (
+                "xl/sharedStrings.xml",
+                &format!("<sst><si><t>{}</t></si></sst>", "終".repeat(21845)),
+            ),
+        ]);
+        let mut page = Page::default();
+        worksheet(&mut zip, &budget, "part.xml", &mut page).unwrap();
+        let last = page.rows.last().unwrap();
+        assert_eq!(last.cells.as_ref().unwrap(), &["1"]);
+        assert!(page.notice.contains("omitted"));
     }
 
     #[test]
