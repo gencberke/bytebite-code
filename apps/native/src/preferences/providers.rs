@@ -11,12 +11,21 @@ use bytebite_code_contracts::{
     ProviderCheckFailure as Failure, ProviderCompatibility, ProviderDriver, ProviderProfileConfig,
     ProviderUpdateState,
 };
+use bytebite_code_native_client::workspace_access::LocalTarget;
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use std::{collections::BTreeSet, rc::Rc};
 
 pub(super) enum SetupAttempt {
     // An accepted sign-in can precede its running or terminal projection.
     Pending(String, Option<u32>),
     Refused(String),
+}
+
+pub struct RemovalRequest {
+    instance: String,
+    name: String,
+    profile: Option<ProviderProfile>,
+    onboarding: bool,
 }
 
 pub(super) enum ProfileForm {
@@ -42,6 +51,7 @@ pub(super) enum ProfileForm {
         executable: Entity<InputState>,
     },
     Remove {
+        reviewed: Rc<BTreeSet<String>>,
         saving: Option<String>,
         name: String,
         profile: Option<ProviderProfile>,
@@ -69,11 +79,10 @@ impl ProfileForm {
         &self,
         target: &str,
         expected: Option<&ProviderProfile>,
-        shown: usize,
-        current: usize,
+        shown: &Rc<BTreeSet<String>>,
     ) -> bool {
-        shown == current
-            && matches!(self,Self::Remove {saving:None, instance,profile,..} if instance==target && profile.as_ref()==expected)
+        matches!(self,Self::Remove {saving:None, instance,profile,reviewed,..}
+            if instance==target && profile.as_ref()==expected && Rc::ptr_eq(shown, reviewed))
     }
 }
 
@@ -204,6 +213,114 @@ fn idle(check: &ProviderCheck) -> bool {
 }
 
 impl Preferences {
+    /// Borrow the current projection only when a review opens. Ordinary
+    /// Settings updates need neither a session cache nor a full recount.
+    pub fn review_removal(
+        &mut self,
+        request: &RemovalRequest,
+        model: &Model,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let instance = &request.instance;
+        if !self.visible
+            || self.setup_read_only
+            || self.onboarding != request.onboarding
+            || self.profile_form.is_some()
+            || (self.onboarding
+                && (self.step != onboarding::Step::Agents
+                    || matches!(
+                        self.setup_attempts.get(instance),
+                        Some(SetupAttempt::Pending(..))
+                    )))
+            || (!self.onboarding && self.page != Page::Providers)
+            || !self
+                .checks
+                .iter()
+                .any(|c| &c.provider_instance == instance && idle(c))
+            || self
+                .profiles
+                .iter()
+                .find(|p| &p.provider_instance == instance)
+                != request.profile.as_ref()
+        {
+            return;
+        }
+        let reviewed = self.affected_sessions(model, instance);
+        if self.onboarding && request.profile.is_none() && reviewed.is_empty() {
+            window.focus(&self.step_focus[self.step as usize], cx);
+            self.send_to(
+                Command::RemoveProvider {
+                    command_id: id(),
+                    provider_instance: instance.clone(),
+                },
+                Some(LocalTarget::remove_provider(
+                    &self.epoch,
+                    instance,
+                    reviewed,
+                )),
+                cx,
+            );
+            return;
+        }
+        self.notice = None;
+        self.profile_form = Some(ProfileForm::Remove {
+            saving: None,
+            reviewed: Rc::new(reviewed),
+            instance: instance.clone(),
+            name: request.name.clone(),
+            profile: request.profile.clone(),
+        });
+        cx.notify();
+    }
+
+    fn affected_sessions(&self, model: &Model, instance: &str) -> BTreeSet<String> {
+        model
+            .snapshot
+            .sessions
+            .iter()
+            .filter(|s| {
+                s.provider_instance == instance
+                    && s.archive.is_none()
+                    && (self.onboarding || s.side_chat_parent_id.is_none())
+            })
+            .map(|s| s.id.clone())
+            .collect()
+    }
+
+    pub fn recheck_removal(&mut self, model: &Model, cx: &mut Context<Self>) {
+        if let Some(ProfileForm::Remove {
+            instance,
+            reviewed,
+            saving: None,
+            ..
+        }) = &self.profile_form
+            && self.affected_sessions(model, instance) != **reviewed
+        {
+            self.profile_form = None;
+            cx.notify();
+        }
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn removing_provider(&self) -> bool {
+        matches!(
+            self.profile_form,
+            Some(ProfileForm::Remove {
+                saving: Some(_),
+                ..
+            })
+        )
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn reviewed_session_count(&self) -> Option<usize> {
+        let ProfileForm::Remove { reviewed, .. } = self.profile_form.as_ref()? else {
+            return None;
+        };
+        Some(reviewed.len())
+    }
+
     fn can_recheck(&self, check: &ProviderCheck) -> bool {
         check.check_required
             && idle(check)
@@ -431,6 +548,9 @@ impl Preferences {
         } else {
             if matches!(form, ProfileForm::Restoring { .. }) {
                 self.profile_form = Some(ProfileForm::Choose);
+            } else if matches!(form, ProfileForm::Remove { .. }) {
+                // Do not re-enable a stale confirmation under the pointer.
+                self.profile_form = None;
             }
             self.notice = Some(match result {
                 Ok(r) if r.command_id == token => r
@@ -611,9 +731,10 @@ impl Preferences {
                 name,
                 profile,
                 instance,
+                reviewed,
             } => {
-                let count = self.provider_sessions.get(instance).copied().unwrap_or(0);
-                let detail = removal_detail(profile.is_some(), count);
+                let reviewed = reviewed.clone();
+                let detail = removal_detail(profile.is_some(), reviewed.len());
                 let label = if saving.is_some() {
                     "Removing…"
                 } else {
@@ -639,12 +760,7 @@ impl Preferences {
                                     return;
                                 };
                                 if !this.visible
-                                    || !form.can_remove(
-                                        &instance,
-                                        profile.as_ref(),
-                                        count,
-                                        this.provider_sessions.get(&instance).copied().unwrap_or(0),
-                                    )
+                                    || !form.can_remove(&instance, profile.as_ref(), &reviewed)
                                     || !this
                                         .checks
                                         .iter()
@@ -664,7 +780,12 @@ impl Preferences {
                                     },
                                 };
                                 let token = command.id().to_owned();
-                                if this.send_to(command, None, cx)
+                                let target = LocalTarget::remove_provider(
+                                    &this.epoch,
+                                    &instance,
+                                    (*reviewed).clone(),
+                                );
+                                if this.send_to(command, Some(target), cx)
                                     && let Some(ProfileForm::Remove { saving, .. }) =
                                         &mut this.profile_form
                                 {
@@ -775,29 +896,13 @@ impl Preferences {
                     PopupMenuItem::new("Remove…")
                         .danger()
                         .on_click(move |_, _, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                if !this.visible
-                                    || this.page != Page::Providers
-                                    || this.profile_form.is_some()
-                                    || this
-                                        .profiles
-                                        .iter()
-                                        .find(|p| p.provider_instance == selected)
-                                        != profile.as_ref()
-                                    || !this
-                                        .checks
-                                        .iter()
-                                        .any(|c| c.provider_instance == selected && idle(c))
-                                {
-                                    return;
-                                }
-                                this.profile_form = Some(ProfileForm::Remove {
-                                    saving: None,
+                            let _ = weak.update(cx, |_, cx| {
+                                cx.emit(PreferencesEvent::ReviewRemoval(RemovalRequest {
+                                    instance: selected.clone(),
                                     name: label.clone(),
                                     profile: profile.clone(),
-                                    instance: selected.clone(),
-                                });
-                                cx.notify();
+                                    onboarding: false,
+                                }));
                             });
                         }),
                 )
@@ -1015,48 +1120,13 @@ impl Preferences {
                     .icon(IconName::X)
                     .flex_shrink_0()
                     .accessibility_label(format!("Remove {name}"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.visible
-                            || this.setup_read_only
-                            || matches!(
-                                this.setup_attempts.get(&selected),
-                                Some(SetupAttempt::Pending(..))
-                            )
-                            || !this.onboarding
-                            || this.step != onboarding::Step::Agents
-                            || this.profile_form.is_some()
-                            || !this
-                                .checks
-                                .iter()
-                                .any(|c| c.provider_instance == selected && idle(c))
-                            || this
-                                .profiles
-                                .iter()
-                                .find(|p| p.provider_instance == selected)
-                                != profile.as_ref()
-                        {
-                            return;
-                        }
-                        // A built-in can be added back without changing its binding.
-                        // Never skip confirmation for accounts or existing work.
-                        if profile.is_none() && !this.provider_sessions.contains_key(&selected) {
-                            window.focus(&this.step_focus[this.step as usize], cx);
-                            this.send(
-                                Command::RemoveProvider {
-                                    command_id: id(),
-                                    provider_instance: selected.clone(),
-                                },
-                                cx,
-                            );
-                            return;
-                        }
-                        this.profile_form = Some(ProfileForm::Remove {
-                            saving: None,
+                    .on_click(cx.listener(move |_, _, _, cx| {
+                        cx.emit(PreferencesEvent::ReviewRemoval(RemovalRequest {
+                            instance: selected.clone(),
                             name: label.clone(),
                             profile: profile.clone(),
-                            instance: selected.clone(),
-                        });
-                        cx.notify();
+                            onboarding: true,
+                        }));
                     })),
             );
         }
@@ -1315,19 +1385,25 @@ mod tests {
     use super::*;
     #[::core::prelude::v1::test]
     fn refreshed_or_pending_removal_cannot_use_the_previous_confirmation() {
+        let reviewed = Rc::new(BTreeSet::from(["first".to_owned()]));
         let mut form = ProfileForm::Remove {
+            reviewed: reviewed.clone(),
             saving: None,
             instance: "primary".into(),
             profile: None,
             name: "Codex".into(),
         };
-        assert!(form.can_remove("primary", None, 1, 1));
-        assert!(!form.can_remove("primary", None, 1, 2));
-        assert!(!form.can_remove("secondary", None, 1, 1));
+        assert!(form.can_remove("primary", None, &reviewed));
+        assert!(!form.can_remove(
+            "primary",
+            None,
+            &Rc::new(BTreeSet::from(["second".to_owned()]))
+        ));
+        assert!(!form.can_remove("secondary", None, &reviewed));
         if let ProfileForm::Remove { saving, .. } = &mut form {
             *saving = Some("in-flight".into());
         }
-        assert!(!form.can_remove("primary", None, 1, 1));
+        assert!(!form.can_remove("primary", None, &reviewed));
     }
 
     #[::core::prelude::v1::test]

@@ -2966,6 +2966,39 @@ export const journeys = {
       capture
     ]
   },
+  'provider-removal-race': {
+    reply: 'Completed',
+    steps: [
+      ...typedQuestion(),
+      { op: 'hold_ordinary' },
+      press('enter'),
+      wait({ sending: true, sessions: 0 }),
+      { op: 'action', action: 'settings' },
+      wait({ settings_page: 'General' }),
+      click(384, 484),
+      wait({ settings_page: 'Providers' }),
+      click(1220, 207),
+      click(1150, 242),
+      wait({ reviewed_sessions: 0 }),
+      capture,
+      // A first send ahead of Remove has not published its Session yet.
+      click(648, 210),
+      wait({ removing_provider: true }),
+      { op: 'release_dispatch' },
+      wait({
+        sessions: 1,
+        reviewed_sessions: null,
+        removing_provider: false,
+        default_removed: false,
+        status: 'completed'
+      }),
+      capture,
+      click(1220, 207),
+      click(1150, 242),
+      wait({ reviewed_sessions: 1, default_removed: false }),
+      capture
+    ]
+  },
   'archive-refresh': {
     reply: 'Completed',
     steps: [
@@ -2974,6 +3007,13 @@ export const journeys = {
       hitArchive('settings_restore'),
       // The receipt, Session event and settings sync describe the same restore.
       wait({ sessions: 1, settings_archive: { reads: 2, rows: 0, settled: true, restore_focused: true } }),
+      capture,
+      // Restoring here has no open transcript to force a full Settings refresh.
+      click(384, 484),
+      wait({ settings_page: 'Providers', default_removed: false }),
+      click(1220, 207),
+      click(1150, 242),
+      wait({ reviewed_sessions: 1, default_removed: false }),
       capture
     ]
   },

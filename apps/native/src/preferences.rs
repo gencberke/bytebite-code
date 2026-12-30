@@ -47,6 +47,7 @@ pub struct ArchiveProbe {
 impl Global for ArchiveProbe {}
 
 pub enum PreferencesEvent {
+    ReviewRemoval(providers::RemovalRequest),
     SidebarSubmitted { token: String, value: Value },
     SigningOut,
     Close,
@@ -136,7 +137,6 @@ pub struct Preferences {
     appearance: AppearancePreferences,
     checks: Vec<ProviderCheck>,
     profiles: Vec<ProviderProfile>,
-    provider_sessions: std::collections::HashMap<String, usize>,
     removed: Vec<RemovedProvider>,
     updates: Option<ProviderUpdates>,
     usage: Vec<ProviderUsageLimits>,
@@ -216,7 +216,6 @@ impl Preferences {
             appearance: AppearancePreferences::default(),
             checks: Vec::new(),
             profiles: Vec::new(),
-            provider_sessions: Default::default(),
             removed: Vec::new(),
             updates: None,
             usage: Vec::new(),
@@ -322,34 +321,7 @@ impl Preferences {
             redraw = true;
         }
         redraw |= self.sync_setup(snapshot.sequence, reset, cx);
-        let mut counts = std::collections::HashMap::<&str, usize>::new();
-        for session in &snapshot.sessions {
-            if onboarding || (session.archive.is_none() && session.side_chat_parent_id.is_none()) {
-                *counts.entry(&session.provider_instance).or_default() += 1;
-            }
-        }
-        if counts.len() != self.provider_sessions.len()
-            || counts
-                .iter()
-                .any(|(key, n)| self.provider_sessions.get(*key) != Some(n))
-        {
-            if let Some(providers::ProfileForm::Remove {
-                instance,
-                saving: None,
-                ..
-            }) = &self.profile_form
-                && counts.get(instance.as_str()) != self.provider_sessions.get(instance)
-            {
-                // A newly affected Session needs a new confirmation, even
-                // if the redraw would leave Remove under the pointer.
-                self.profile_form = None;
-            }
-            self.provider_sessions = counts
-                .into_iter()
-                .map(|(key, n)| (key.to_owned(), n))
-                .collect();
-            redraw = true;
-        }
+        self.recheck_removal(model, cx);
         if self.updates.as_ref() != Some(&snapshot.provider_updates) {
             self.updates = Some(snapshot.provider_updates.clone());
             redraw = true;

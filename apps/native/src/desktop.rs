@@ -466,6 +466,12 @@ impl Desktop {
             &preferences,
             window,
             |this, _, event: &PreferencesEvent, window, cx| {
+                if let PreferencesEvent::ReviewRemoval(request) = event {
+                    this.preferences.update(cx, |prefs, cx| {
+                        prefs.review_removal(request, &this.model, window, cx)
+                    });
+                    return;
+                }
                 if let PreferencesEvent::SidebarSubmitted { token, value } = event {
                     this.sidebar_submitted(token.clone(), value.clone(), cx);
                     return;
@@ -877,6 +883,7 @@ impl Desktop {
         let mut sidebar = false;
         let mut refresh = false;
         let mut archive_changed = false;
+        let mut sessions_changed = false;
         let mut queue_changed = false;
         let mut retry = HashSet::new();
         let mut controls = HashSet::new();
@@ -943,6 +950,10 @@ impl Desktop {
                 event.update,
                 DraftChanged { .. } | CommandCatalogChanged { .. } | CommandCatalogRemoved { .. }
             );
+            sessions_changed |= matches!(
+                &event.update,
+                SessionArchived { .. } | SessionRemoved { .. }
+            );
             queue_changed |= matches!(
                 &event.update,
                 SessionChanged { .. } | StorageChanged { .. } | RuntimeRecoveryChanged { .. }
@@ -955,6 +966,12 @@ impl Desktop {
                 && session.archive.is_none()
             {
                 let previous = self.model.session(&session.id);
+                sessions_changed |= previous.is_none_or(|old| {
+                    old.provider_instance != session.provider_instance
+                        || old.archive.is_some()
+                        || old.side_chat_parent_id.is_some()
+                            != session.side_chat_parent_id.is_some()
+                });
                 // Refresh once on settlement. Later checkpoint and usage
                 // updates can repeat the final Turn status.
                 if previous.is_some_and(|old| old.latest_turn_status.is_active())
@@ -1171,6 +1188,9 @@ impl Desktop {
                     .provider_receipt_observed(self.model.snapshot.sequence));
         if sync {
             self.sync_surface(window, cx);
+        } else if sessions_changed && (self.settings || self.onboarding()) {
+            self.preferences
+                .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
         }
         self.sync_import(window, cx);
         if redraw || sync || !self.settings {
