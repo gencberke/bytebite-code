@@ -112,8 +112,9 @@ impl Desktop {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn toggle_sidebar(&mut self, cx: &mut Cx) {
+    pub(in crate::desktop) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Cx) {
         self.sidebar = !self.sidebar;
+        self.schedule_layout(window, cx);
         if !self.sidebar {
             self.preferences
                 .update(cx, |prefs, cx| prefs.set_tray(false, cx));

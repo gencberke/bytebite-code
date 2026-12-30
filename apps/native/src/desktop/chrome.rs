@@ -133,7 +133,7 @@ fn insertion(pane: &Pane, dragged: TabId, x: Pixels) -> Option<TabId> {
 
 const BAR: f32 = 36.;
 const MIN_CHAT: f32 = 240.;
-const MIN_PANEL: f32 = 320.;
+pub(super) const MIN_PANEL: f32 = 320.;
 
 impl Desktop {
     fn close_settings(&mut self, w: &mut Window, cx: &mut Cx) {
@@ -185,9 +185,8 @@ impl Desktop {
                     "panel-left",
                     p,
                     cx,
-                    |s, _, cx| {
-                        s.toggle_sidebar(cx);
-                        cx.notify();
+                    |s, window, cx| {
+                        s.toggle_sidebar(window, cx);
                     },
                 )
                 .track_focus(&self.sidebar_toggle),
@@ -762,14 +761,12 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        let sidebar = if self.peer.is_none()
-            && self.sidebar
-            && (!single_panel || total >= self.sidebar_width + min)
-        {
-            self.sidebar_width.min(total - min).max(0.)
-        } else {
-            0.
-        };
+        let sidebar =
+            if self.peer.is_none() && self.sidebar && (!single_panel || total >= 220. + min) {
+                self.sidebar_width.min(total - min).max(0.)
+            } else {
+                0.
+            };
         self.sync_activity_computers(
             sidebar > 0. && self.activity && self.usage_watch.visible && window.is_visible(),
             cx,
@@ -1411,10 +1408,9 @@ impl Render for Desktop {
                     s.show_settings(false, w, cx);
                 }
             }))
-            .on_action(frame_action(cx, |s, _: &ToggleSidebar, _, cx| {
+            .on_action(frame_action(cx, |s, _: &ToggleSidebar, window, cx| {
                 if s.ready_for_window_navigation(cx) {
-                    s.toggle_sidebar(cx);
-                    cx.notify();
+                    s.toggle_sidebar(window, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &TogglePanel, w, cx| {
@@ -1477,7 +1473,7 @@ impl Render for Desktop {
                 }
             }))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.disarm_stop(cx)))
-            .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, _, cx| {
+            .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, window, cx| {
                 if !event.dragging() {
                     s.drag = None;
                     return;
@@ -1498,6 +1494,7 @@ impl Render for Desktop {
                             }
                         }
                     }
+                    s.schedule_layout(window, cx);
                     cx.notify();
                 }
             }))

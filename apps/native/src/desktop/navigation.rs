@@ -468,7 +468,7 @@ impl Desktop {
             self.navigation.revision += 1;
             let returning = self.active != 0;
             self.active = key;
-            self.reveal_sidebar_selection();
+            self.reveal_sidebar_selection(window, cx);
             self.escape = None;
             if session_id.is_some() {
                 self.remember_session_project();

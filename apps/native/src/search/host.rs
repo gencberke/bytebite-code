@@ -177,7 +177,7 @@ impl Desktop {
                     cx,
                 );
             }
-            ToggleSidebar => self.toggle_sidebar(cx),
+            ToggleSidebar => self.toggle_sidebar(window, cx),
             Sidebar(activity) => self.sidebar_setting(*activity, None, cx),
             Shortcuts => self.toggle(Popover::Shortcuts, window, cx),
             _ => {

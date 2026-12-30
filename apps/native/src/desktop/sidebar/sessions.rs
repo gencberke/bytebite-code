@@ -368,6 +368,8 @@ impl Desktop {
             input.focus(w, cx);
             input.select_all(w, cx);
         });
+        self.unfold_session(target, w, cx);
+        self.rebuild_sidebar();
         self.begin_session_action(
             target,
             SessionAction::Rename {

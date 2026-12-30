@@ -271,9 +271,8 @@ impl Desktop {
         self.sidebar_rows = rows;
     }
 
-    pub(super) fn reveal_sidebar_selection(&mut self) {
-        let selected = self.tabs.get(&self.active).and_then(|t| t.session.clone());
-        if let Some(session) = selected.as_deref().and_then(|s| self.model.session(s))
+    fn unfold_session(&mut self, id: &str, window: &Window, cx: &mut Cx) {
+        if let Some(session) = self.model.session(id)
             && !self.activity
         {
             let group = if session.pinned {
@@ -281,7 +280,16 @@ impl Desktop {
             } else {
                 session.project_id.as_deref().unwrap_or("recents")
             };
-            self.collapsed.remove(&format!("projects:{group}"));
+            if self.collapsed.remove(&format!("projects:{group}")) {
+                self.schedule_layout(window, cx);
+            }
+        }
+    }
+
+    pub(super) fn reveal_sidebar_selection(&mut self, window: &Window, cx: &mut Cx) {
+        let selected = self.tabs.get(&self.active).and_then(|t| t.session.clone());
+        if let Some(id) = selected.as_deref() {
+            self.unfold_session(id, window, cx);
         }
         if self.activity && !self.sidebar_state.filters.is_empty() {
             self.sidebar_state.opened = selected.clone().filter(|id| {
@@ -437,13 +445,22 @@ impl Desktop {
                     .rounded(px(8.))
                     .hover(move |d| d.bg(p.hover))
                     .child(
-                        action(format!("fold-{key}"), label, p, cx, move |this, _, cx| {
-                            if !this.collapsed.remove(&group) {
-                                this.collapsed.insert(group.clone());
-                            }
-                            this.rebuild_sidebar();
-                            cx.notify();
-                        })
+                        action(
+                            format!("fold-{key}"),
+                            label,
+                            p,
+                            cx,
+                            move |this, window, cx| {
+                                if !this.collapsed.remove(&group) {
+                                    this.collapsed.insert(group.clone());
+                                }
+                                if !this.activity {
+                                    this.schedule_layout(window, cx);
+                                }
+                                this.rebuild_sidebar();
+                                cx.notify();
+                            },
+                        )
                         .flex_1()
                         .h(px(24.))
                         .pl(px(8.))

@@ -24,6 +24,8 @@ mod requests;
 mod sidebar;
 mod surfaces;
 mod usage_watch;
+mod window_layout;
+pub(crate) use window_layout::WindowLayout;
 
 use crate::{
     activity,
@@ -238,6 +240,7 @@ pub struct Desktop {
     other_panel: Option<navigation::OtherPanel>,
     next_tab: TabId,
     navigation: navigation::Navigation,
+    window_layout: window_layout::Store,
     sidebar: bool,
     sidebar_width: f32,
     panel_width: f32,
@@ -283,6 +286,7 @@ pub struct Desktop {
 impl Desktop {
     pub(crate) fn prepare_for_quit(&mut self) {
         self.flush_drafts();
+        self.flush_layout();
         self.pages.clear();
         self.awake.end();
     }
@@ -292,6 +296,7 @@ impl Desktop {
         store: DraftStore,
         remote: Remote,
         (connection, model, events): Stream,
+        layout: WindowLayout,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Self {
@@ -522,13 +527,14 @@ impl Desktop {
             other_panel: None,
             next_tab: 1,
             navigation: navigation::Navigation::default(),
-            sidebar: true,
-            sidebar_width: 280.,
-            panel_width: 480.,
+            window_layout: window_layout::Store::new(layout.frame),
+            sidebar: layout.sidebar,
+            sidebar_width: layout.sidebar_width,
+            panel_width: layout.panel_width,
             drag: None,
             file_drag: None,
             activity,
-            collapsed: HashSet::new(),
+            collapsed: layout.collapsed,
             show_counts: HashMap::new(),
             sidebar_rows: vec![],
             sidebar_clock: None,
@@ -569,6 +575,8 @@ impl Desktop {
         this.restore_project(true, cx);
         this.sync_initial_provider(cx);
         this.sync_branches(window, cx);
+        cx.observe_window_bounds(window, |this, window, cx| this.schedule_layout(window, cx))
+            .detach();
         cx.observe_window_appearance(window, |this, window, cx| this.sync_surface(window, cx))
             .detach();
         cx.observe_window_visibility(window, |this, visibility, window, cx| {
