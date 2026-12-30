@@ -272,3 +272,35 @@ fn recover(delete: bool, edit: &str) {
     assert_eq!(peer.probes.load(Ordering::SeqCst), 1);
     assert!(requests.is_empty(), "duplicate provider dispatch");
 }
+
+#[test]
+fn a_caller_cannot_publish_a_lookup_as_a_new_session_message() {
+    let directory = tempfile::tempdir().unwrap();
+    let (starts, requests) = async_channel::unbounded();
+    let peer = Peer {
+        probes: Arc::default(),
+        starts,
+    };
+    launch(async {
+        let (engine, model, client, _results) = open(directory.path(), &peer);
+        let opened = client.open_editor(Some("one"), &model).unwrap();
+        let text = draft(FIRST);
+        client.edit(&opened.editor, &text).unwrap();
+        let command = Command::SendMessage {
+            command_id: "presentation".into(),
+            session_id: "one".into(),
+            text: FIRST.into(),
+        };
+        let sent = client.send(
+            &opened.editor,
+            &text,
+            command,
+            false,
+            Some(bytebite_code_engine::LocalTarget::receipt_only()),
+        );
+        assert!(sent.is_err());
+        assert!(!client.has_pending(&opened.editor));
+        assert!(requests.try_recv().is_err());
+        timeout(LIMIT, engine.shutdown()).await.unwrap();
+    });
+}

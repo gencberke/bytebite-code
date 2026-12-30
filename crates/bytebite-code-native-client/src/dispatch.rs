@@ -1,6 +1,6 @@
 //! Workspace selection and configuration must preserve order. Interrupt and
 //! human responses cannot wait behind a filesystem read in another session.
-use crate::connection::{self, CommandOutcome};
+use crate::connection::{self, CommandOutcome, Operation};
 use async_channel::{Receiver, Sender, bounded};
 use bytebite_code_contracts::{Command, MessageScope};
 use bytebite_code_engine::{Engine, LocalTarget};
@@ -93,7 +93,7 @@ enum Submission {
     HoldFirstReceipt(tokio::sync::oneshot::Sender<HeldFirstReceipt>),
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
-    Deliver(Command, Option<LocalTarget>),
+    Deliver(Command, Operation),
     CheckAttachment(Command, tokio::sync::oneshot::Sender<CheckResult>),
 }
 
@@ -127,7 +127,7 @@ impl Dispatch {
 
     fn with<F, T, R>(dispatch: F, read: R) -> (Self, Receipts)
     where
-        F: Fn(Command, Option<LocalTarget>) -> T + Clone + Send + 'static,
+        F: Fn(Command, Operation) -> T + Clone + Send + 'static,
         R: Fn(&Command) -> CheckResult + Clone + Send + 'static,
         T: Future<Output = Result<CommandOutcome, String>> + Send + 'static,
     {
@@ -274,7 +274,9 @@ impl Dispatch {
     }
 
     pub fn submit(&self, command: Command, target: Option<LocalTarget>) -> bool {
-        if command.id().starts_with(DELIVERY_PREFIX)
+        if (target.is_some() && matches!(command, Command::DeleteSession { .. }))
+            || target.as_ref() == Some(&LocalTarget::receipt_only())
+            || command.id().starts_with(DELIVERY_PREFIX)
             || command.message_scope().is_some()
             || matches!(
                 command,
@@ -291,7 +293,11 @@ impl Dispatch {
     }
 
     pub(crate) fn check_message(&self, command: Command) -> bool {
-        self.submit_message(command, Some(LocalTarget::receipt_only()))
+        command.message_scope().is_some()
+            && self
+                .ordinary
+                .try_send(Submission::Deliver(command, Operation::CheckMessage))
+                .is_ok()
     }
 
     pub(crate) fn submit_branch(&self, command: Command) -> bool {
@@ -303,7 +309,7 @@ impl Dispatch {
 
     fn enqueue(&self, command: Command, target: Option<LocalTarget>) -> bool {
         self.lane(&command)
-            .try_send(Submission::Deliver(command, target))
+            .try_send(Submission::Deliver(command, Operation::Admit(target)))
             .is_ok()
     }
 
@@ -340,7 +346,7 @@ impl Dispatch {
         };
         let _ = self
             .lane(&command)
-            .send(Submission::Deliver(command, None))
+            .send(Submission::Deliver(command, Operation::Admit(None)))
             .await;
     }
 }
@@ -349,7 +355,22 @@ impl Dispatch {
 mod tests {
     use super::*;
     use std::time::Duration;
-    async fn stalled_consumer() -> (Dispatch, Receipts, Receiver<(String, Option<LocalTarget>)>) {
+    #[tokio::test]
+    async fn a_target_cannot_reroute_session_deletion_through_ordinary_dispatch() {
+        let (dispatch, _replies) = Dispatch::with(
+            |_, _| async { Err("unexpected dispatch".into()) },
+            |_| Ok(None),
+        );
+        let delete = || Command::DeleteSession {
+            command_id: "delete".into(),
+            session_id: "one".into(),
+            remove_worktree: false,
+        };
+        assert!(!dispatch.submit(delete(), Some(LocalTarget::stop("epoch"))));
+        assert!(dispatch.send(delete()));
+    }
+
+    async fn stalled_consumer() -> (Dispatch, Receipts, Receiver<(String, Operation)>) {
         let (record, seen) = bounded(1);
         let (dispatch, replies) = Dispatch::with(
             move |command, target| {
@@ -377,7 +398,7 @@ mod tests {
                 .await
                 .expect("ordinary admission stopped before its result budget filled")
                 .unwrap();
-            assert_eq!(observed, (token, None));
+            assert_eq!(observed, (token, Operation::Admit(None)));
         }
 
         (dispatch, replies, seen)
@@ -416,7 +437,10 @@ mod tests {
                 .await
                 .expect("a previous receipt blocked control admission")
                 .unwrap();
-            assert_eq!(observed, (token, Some(LocalTarget::stop("epoch"))));
+            assert_eq!(
+                observed,
+                (token, Operation::Admit(Some(LocalTarget::stop("epoch"))))
+            );
         }
 
         drop(dispatch);
@@ -448,7 +472,7 @@ mod tests {
                 let began = began.clone();
                 async move {
                     if matches!(command, Command::Interrupt { .. }) {
-                        assert_eq!(target, Some(LocalTarget::stop("engine")));
+                        assert_eq!(target, Operation::Admit(Some(LocalTarget::stop("engine"))));
                     }
                     if matches!(command, Command::AddProject { .. }) {
                         began.send(()).await.unwrap();

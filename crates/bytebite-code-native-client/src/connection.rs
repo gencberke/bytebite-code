@@ -416,19 +416,27 @@ impl CommandOutcome {
     }
 }
 
+/// A stored observation can restrict a new admission. It can never select
+/// a lookup, which only the client recovery path can request.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Operation {
+    Admit(Option<LocalTarget>),
+    CheckMessage,
+}
+
 /// Admission and completion are different. A join failure cannot establish
 /// rejection; the sender must keep its pending identity for reconciliation.
 pub(crate) async fn dispatch(
     engine: Engine,
     command: Command,
-    target: Option<LocalTarget>,
+    operation: Operation,
 ) -> Result<CommandOutcome, String> {
     match command {
         Command::DeleteSession {
             command_id,
             session_id,
             remove_worktree,
-        } if target.is_none() => Ok(CommandOutcome {
+        } if operation == Operation::Admit(None) => Ok(CommandOutcome {
             receipt: engine
                 .dispatch_delete(command_id, session_id, remove_worktree)
                 .await,
@@ -456,19 +464,15 @@ pub(crate) async fn dispatch(
                 Command::CreateFork { .. } | Command::StartSideChat { .. }
             )
             .then(|| Box::new(other.clone()));
-            let receipt = if origin.is_some() {
-                if target.as_ref() == Some(&LocalTarget::receipt_only()) {
-                    engine.local_message_receipt(&other)?.ok_or(
-                        "Delivery is unconfirmed. Review the session before sending a new message.",
-                    )?
-                } else {
+            let receipt = match operation {
+                Operation::CheckMessage => engine.local_message_receipt(&other)?.ok_or(
+                    "Delivery is unconfirmed. Review the session before sending a new message.",
+                )?,
+                Operation::Admit(target) if origin.is_some() => {
                     engine.deliver_local_message(other, target.as_ref())?
                 }
-            } else {
-                match target {
-                    Some(target) => engine.dispatch_current(other, &target),
-                    None => engine.dispatch(other),
-                }
+                Operation::Admit(Some(target)) => engine.dispatch_current(other, &target),
+                Operation::Admit(None) => engine.dispatch(other),
             };
             let through = if synchronize && receipt.accepted {
                 engine.event_sequence()?

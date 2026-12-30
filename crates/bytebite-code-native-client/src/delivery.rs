@@ -290,6 +290,9 @@ impl Composers {
         observed: Option<LocalTarget>,
     ) -> Result<String, String> {
         self.verify(editor)?;
+        if observed.as_ref() == Some(&LocalTarget::receipt_only()) {
+            return Err("Check the current session before sending.".into());
+        }
         let id = match &mut proposal {
             Command::StartSession { command_id, .. }
             | Command::SendMessage { command_id, .. }
