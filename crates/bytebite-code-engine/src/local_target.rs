@@ -3,8 +3,8 @@
 //! and on the queue that determined how it should be delivered.
 use super::State;
 use bytebite_code_contracts::{
-    Command, ProviderCheck, ProviderCheckFailure, ProviderProfile, SessionSummary, TurnOverview,
-    TurnStatus,
+    Command, ProviderCheck, ProviderCheckFailure, ProviderProfile, ProviderUpdateState,
+    ProviderUpdates, SessionSummary, TurnOverview, TurnStatus,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -19,6 +19,10 @@ pub struct LocalTarget {
 enum Action {
     Stop,
     ReceiptOnly,
+    ProviderUpdates {
+        instance: Option<String>,
+        revision: [u8; 32],
+    },
     SignIn {
         instance: String,
         revision: Option<String>,
@@ -67,6 +71,36 @@ impl LocalTarget {
             epoch: String::new(),
             action: Action::ReceiptOnly,
         }
+    }
+
+    /// A queued dismissal must leave a newer failure visible. Updating
+    /// every available CLI must not pick up offers added after the click.
+    pub fn provider_updates(
+        epoch: &str,
+        updates: &ProviderUpdates,
+        instance: Option<&str>,
+    ) -> Option<Self> {
+        let mut selected: Vec<_> = updates
+            .entries
+            .iter()
+            .filter(|entry| match instance {
+                Some(id) => entry.provider_instance == id,
+                None => {
+                    entry.state == ProviderUpdateState::Available && entry.manual_command.is_none()
+                }
+            })
+            .collect();
+        if selected.is_empty() {
+            return None;
+        }
+        selected.sort_unstable_by_key(|entry| &entry.provider_instance);
+        Some(Self {
+            epoch: epoch.into(),
+            action: Action::ProviderUpdates {
+                instance: instance.map(str::to_owned),
+                revision: digest(selected)?,
+            },
+        })
     }
 
     /// A label or executable edit can preserve an instance. A background
@@ -206,6 +240,21 @@ impl LocalTarget {
     pub(super) fn current(&self, state: &State, command: &Command) -> bool {
         if state.closing || state.epoch != self.epoch {
             return false;
+        }
+        if let Action::ProviderUpdates { instance, .. } = &self.action {
+            let selected = match command {
+                Command::DismissProviderUpdate {
+                    provider_instance, ..
+                } => Some(provider_instance.as_str()),
+                Command::UpdateProviders {
+                    provider_instance, ..
+                } => provider_instance.as_deref(),
+                _ => return false,
+            };
+            return selected == instance.as_deref()
+                && Self::provider_updates(&state.epoch, &state.provider_updates(), selected)
+                    .as_ref()
+                    == Some(self);
         }
         if let Action::SignIn {
             instance,

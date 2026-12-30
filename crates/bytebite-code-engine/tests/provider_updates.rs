@@ -2536,3 +2536,43 @@ async fn manual_refresh_skips_readiness_recheck_when_unchanged_and_guards_mismat
     );
     engine.shutdown().await;
 }
+
+#[tokio::test]
+async fn a_queued_dismissal_cannot_hide_a_new_installer_failure() {
+    let store = tempfile::tempdir().unwrap();
+    let workspace = tempfile::tempdir().unwrap();
+    let codex = Peer::new("Codex", false);
+    codex.installed.mode.store(2, SeqCst);
+    let engine = open_codex(&codex, &store, &workspace);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    assert!(update(&engine, "unchanged", None).accepted);
+    state(&engine, "codex", ProviderUpdateState::Outdated).await;
+    let displayed = engine.subscribe().snapshot;
+
+    codex.installed.mode.store(1, SeqCst);
+    assert!(update(&engine, "retry", Some("codex")).accepted);
+    state(&engine, "codex", ProviderUpdateState::Failed).await;
+    let dismiss_at = |id: &str, snapshot: &bytebite_code_contracts::Snapshot| {
+        let target = bytebite_code_engine::LocalTarget::provider_updates(
+            &snapshot.epoch,
+            &snapshot.provider_updates,
+            Some("codex"),
+        )
+        .unwrap();
+        engine.dispatch_current(
+            Command::DismissProviderUpdate {
+                command_id: id.into(),
+                provider_instance: "codex".into(),
+            },
+            &target,
+        )
+    };
+    assert!(!dismiss_at("old", &displayed).accepted);
+    assert_eq!(
+        entry(&engine, "codex").unwrap().state,
+        ProviderUpdateState::Failed
+    );
+    assert!(dismiss_at("new", &engine.subscribe().snapshot).accepted);
+    state(&engine, "codex", ProviderUpdateState::Available).await;
+    engine.shutdown().await;
+}

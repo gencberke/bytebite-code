@@ -2308,6 +2308,11 @@ impl Engine {
                 operation.id().into(),
                 if matches!(operation, Command::SaveSetting { .. }) {
                     "The saved period changed. Review the current setting and try again."
+                } else if matches!(
+                    operation,
+                    Command::DismissProviderUpdate { .. } | Command::UpdateProviders { .. }
+                ) {
+                    "Provider updates changed. Review the latest results and try again."
                 } else if matches!(operation, Command::SignInProvider { .. }) {
                     "This account changed. Check it before signing in again."
                 } else {
