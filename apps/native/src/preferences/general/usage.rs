@@ -1,10 +1,12 @@
 //! Settings uses the same provider and account grouping as the Usage button.
 //! The more expensive local history scan starts only on Cost or Tokens.
+mod breakdown;
+mod chart;
 mod summary;
 use super::*;
 use crate::usage::limits::{self, UsageView};
 use bytebite_code_contracts::{ProviderDriver, UsageHistory, UsageHistoryQuery, UsagePeriod};
-use summary::{history_summary, priced_amount, session_count};
+use summary::{amount, history_summary, priced_amount, token_count};
 
 #[derive(Clone, Copy, PartialEq, Default)]
 enum Metric {
@@ -71,22 +73,6 @@ impl Usage {
             ..Default::default()
         };
     }
-}
-
-fn amount(metric: Metric, cost: Option<f64>, tokens: f64) -> String {
-    if metric == Metric::Tokens {
-        return format!("{tokens:.0}");
-    }
-    cost.map_or_else(
-        || "Unpriced".to_owned(),
-        |usd| {
-            if usd > 0. && usd < 0.01 {
-                "< $0.01".to_owned()
-            } else {
-                format!("${usd:.2}")
-            }
-        },
-    )
 }
 
 fn limit_bar(share: i64, elapsed: Option<f64>, color: Hsla, p: Palette) -> impl IntoElement {
@@ -439,8 +425,19 @@ impl Preferences {
         let mut panel = column().gap_8().child(self.note(format!(
             "{scanned}Includes local provider history from other apps. Saved Antigravity and OpenCode turn totals fill gaps and stay unpriced."
         )));
-        let mut summary = column().gap_2().child(
-            actions()
+        let coverage = priced_amount(totals);
+        let estimate = self.note(report.label).id("usage-estimate").when(
+            metric == Metric::Cost && coverage.is_some(),
+            |label| label.tooltip(|window, cx| {
+                gpui_component::tooltip::Tooltip::new(concat!(
+                    "Uses provider-reported costs when available and standard API rates otherwise. ",
+                    "Plan limits and subscription charges are separate."
+                )).build(window, cx)
+            }),
+        );
+        let mut summary = column().gap_4().child(
+            column()
+                .gap_1()
                 .child(
                     div()
                         .text_size(px(self.palette.ui_size + 12.))
@@ -448,7 +445,7 @@ impl Preferences {
                         .font_weight(FontWeight::MEDIUM)
                         .child(report.total),
                 )
-                .child(self.note(report.label)),
+                .child(estimate),
         );
         for notice in report.notices {
             summary = summary.child(self.note(notice));
@@ -470,85 +467,80 @@ impl Preferences {
                 inactive.push(name);
             }
         }
-        let mut breakdown = self.card();
-        for provider in &history.providers {
-            if provider.sessions == 0 && provider.totals.tokens.total_tokens == 0. {
-                continue;
+        let active: Vec<_> = history
+            .providers
+            .iter()
+            .filter(|p| p.sessions > 0 || p.totals.tokens.total_tokens > 0.)
+            .collect();
+        let chart = (tokens.total_tokens > 0.
+            && !history.buckets.is_empty()
+            && (metric == Metric::Tokens || coverage.is_some()))
+        .then(|| self.history_chart(history, &active, metric));
+        // Keep the chart in engine order even when ranking the legend by usage.
+        let mut legend = active.clone();
+        legend.sort_by(|a, b| {
+            let by_tokens = b
+                .totals
+                .tokens
+                .total_tokens
+                .total_cmp(&a.totals.tokens.total_tokens);
+            if metric == Metric::Cost {
+                b.totals
+                    .cost_usd
+                    .total_cmp(&a.totals.cost_usd)
+                    .then(by_tokens)
+            } else {
+                by_tokens
             }
-            inactive.retain(|name| *name != provider.provider.as_str());
-            let mut detail = session_count(u64::from(provider.sessions));
-            if provider.totals.unpriced_tokens > 0. {
-                detail.push_str(&format!(
-                    " · {:.0} unpriced tokens",
-                    provider.totals.unpriced_tokens
-                ));
-            }
-            breakdown = breakdown.child(self.row(
-                provider.provider.clone(),
-                &detail,
-                amount(
-                    metric,
-                    priced_amount(&provider.totals),
-                    provider.totals.tokens.total_tokens,
-                ),
-            ));
+        });
+        for provider in legend {
+            let name = &provider.provider;
+            inactive.retain(|p| *p != name.as_str());
+            let entry = &provider.totals;
+            summary = summary.child(
+                column()
+                    .gap_1()
+                    .child(
+                        actions()
+                            .child(div().size(px(8.)).rounded_full().bg(self.series_ink(name)))
+                            .child(self.settings_provider_mark(name))
+                            .child(div().flex_1().min_w_0().truncate().child(name.clone()))
+                            .child(div().font_weight(FontWeight::MEDIUM).child(amount(
+                                metric,
+                                priced_amount(entry),
+                                entry.tokens.total_tokens,
+                            ))),
+                    )
+                    .child(self.note(summary::provider_detail(metric, provider, totals))),
+            );
         }
-        let has_rows = !inactive.is_empty()
-            || tokens.total_tokens > 0.
-            || history.providers.iter().any(|p| p.sessions > 0);
         for provider in inactive {
-            breakdown = breakdown.child(self.row(
-                provider.to_owned(),
-                "No usage reported in this period.",
-                div(),
-            ));
+            summary = summary.child(
+                column()
+                    .gap_1()
+                    .child(
+                        actions()
+                            .child(self.settings_provider_mark(provider))
+                            .child(provider.to_owned()),
+                    )
+                    .child(self.note("No usage reported in this period.")),
+            );
         }
-        panel = panel.child(summary.when(has_rows, |s| s.child(breakdown)));
+        let width = self.content_width();
+        panel = panel.child(match chart {
+            Some(chart) if width >= 576. => div()
+                .flex()
+                .gap_8()
+                .child(summary.w(px(240.)))
+                .child(chart.flex_1()),
+            Some(chart) => column().gap_8().child(summary).child(chart),
+            None => summary,
+        });
         if tokens.total_tokens == 0. {
             return panel;
         }
-        let coverage = priced_amount(totals);
-        let hourly = history.period == UsagePeriod::Past24Hours;
-        let amount_at = |b: &bytebite_code_contracts::UsageHistoryBucket| {
-            if metric == Metric::Tokens {
-                b.tokens.total_tokens
-            } else {
-                b.cost_usd
-            }
-        };
-        let peak = history.buckets.iter().map(amount_at).fold(0_f64, f64::max);
-        if peak > 0.
-            && let (Some(first), Some(last)) = (history.buckets.first(), history.buckets.last())
-        {
-            let mut bars = div()
-                .flex()
-                .items_end()
-                .gap(px(1.))
-                .h(px(124.))
-                .border_b_1()
-                .border_color(self.palette.border);
-            for bucket in &history.buckets {
-                bars = bars.child(
-                    div()
-                        .flex_1()
-                        .h(relative((amount_at(bucket) / peak) as f32))
-                        .bg(self.palette.accent),
-                );
-            }
-            let title = match (metric, hourly) {
-                (Metric::Tokens, true) => "Tokens by hour",
-                (Metric::Tokens, false) => "Tokens by day",
-                (_, true) => "Cost by hour",
-                (_, false) => "Cost by day",
-            };
-            let labels = actions()
-                .child(self.note(period_label(first, hourly)))
-                .child(div().flex_1())
-                .child(self.note(period_label(last, hourly)));
-            panel = panel.child(self.section(title, column().gap_1().child(bars).child(labels)));
-        }
+        let hourly = history.bucket_size == bytebite_code_contracts::UsageBucketSize::Hour;
         let mut grid = actions().gap_y_4().gap_x_6();
-        let width = self.content_width();
         let columns = if width >= 660. {
             6.
         } else if width >= 400. {
@@ -557,11 +549,11 @@ impl Preferences {
             2.
         };
         for (label, value) in [
-            ("Processed tokens", format!("{:.0}", tokens.total_tokens)),
-            ("Input", format!("{:.0}", tokens.input_tokens)),
-            ("Cache read", format!("{:.0}", tokens.cache_read_tokens)),
-            ("Cache write", format!("{:.0}", tokens.cache_write_tokens)),
-            ("Output", format!("{:.0}", tokens.output_tokens)),
+            ("Processed tokens", token_count(tokens.total_tokens)),
+            ("Input", token_count(tokens.input_tokens)),
+            ("Cache read", token_count(tokens.cache_read_tokens)),
+            ("Cache write", token_count(tokens.cache_write_tokens)),
+            ("Output", token_count(tokens.output_tokens)),
             (
                 "Est. cache savings",
                 amount(Metric::Cost, coverage.map(|_| totals.cache_savings_usd), 0.),
@@ -579,65 +571,11 @@ impl Preferences {
         if metric == Metric::Tokens
             && let Some(stats) = &history.claude_subagents
         {
-            values = values.child(self.note(format!(
-                "Cache writes include {:.0} tokens from Claude native subagents across {} replies.",
-                stats.cache_write_tokens, stats.responses
-            )));
+            values = values.child(self.note(summary::subagent_note(stats)));
         }
         panel = panel.child(self.section("Totals", values));
-        if metric == Metric::Tokens || coverage.is_some() {
-            let cost = totals.cost_by_type;
-            let parts = if metric == Metric::Tokens {
-                [
-                    tokens.input_tokens,
-                    tokens.cache_read_tokens,
-                    tokens.cache_write_tokens,
-                    tokens.output_tokens,
-                    0.,
-                ]
-            } else {
-                [
-                    cost.input_usd,
-                    cost.cache_read_usd,
-                    cost.cache_write_usd,
-                    cost.output_usd,
-                    cost.reported_usd.unwrap_or_default(),
-                ]
-            };
-            let total = parts.iter().sum::<f64>();
-            if total > 0. {
-                let p = self.palette;
-                let mut bar = div().flex().h(px(8.)).rounded_full().overflow_hidden();
-                let mut legend = actions().gap_4();
-                for ((name, value), color) in
-                    ["Input", "Cache read", "Cache write", "Output", "Reported"]
-                        .into_iter()
-                        .zip(parts)
-                        .zip([p.accent, p.success, p.warning, p.danger, p.muted])
-                {
-                    if value == 0. {
-                        continue;
-                    }
-                    bar = bar.child(div().w(relative((value / total) as f32)).h_full().bg(color));
-                    legend =
-                        legend.child(
-                            actions()
-                                .child(div().size(px(8.)).rounded_full().bg(color))
-                                .child(self.note(format!(
-                                    "{name}  {}",
-                                    amount(metric, Some(value), value)
-                                ))),
-                        );
-                }
-                panel = panel.child(self.section(
-                    if metric == Metric::Tokens {
-                        "Tokens by type"
-                    } else {
-                        "Cost by type"
-                    },
-                    column().gap_2().child(bar).child(legend),
-                ));
-            }
+        if let Some(split) = self.type_split(metric, totals) {
+            panel = panel.child(split);
         }
         let by_time = self.general_state.usage.by_time;
         let choices = self.usage_choices(
@@ -653,67 +591,11 @@ impl Preferences {
                 cx.notify();
             },
         );
-        let mut table = self.card();
-        if by_time {
-            for item in history
-                .buckets
-                .iter()
-                .rev()
-                .filter(|item| item.tokens.total_tokens > 0.)
-            {
-                let covered = item
-                    .providers
-                    .iter()
-                    .any(|p| p.tokens.total_tokens > 0. && p.cost_usd.is_some());
-                let detail = item
-                    .providers
-                    .iter()
-                    .map(|p| {
-                        format!(
-                            "{} {}",
-                            p.provider,
-                            amount(metric, p.cost_usd, p.tokens.total_tokens)
-                        )
-                    })
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                table = table.child(self.row(
-                    period_label(item, hourly),
-                    &detail,
-                    amount(
-                        metric,
-                        covered.then_some(item.cost_usd),
-                        item.tokens.total_tokens,
-                    ),
-                ));
-            }
+        let table = if by_time {
+            self.time_table(history, &active, metric, hourly)
         } else {
-            let mut models = history.models.iter().collect::<Vec<_>>();
-            if metric == Metric::Tokens {
-                models.sort_by(|a, b| b.tokens.total_tokens.total_cmp(&a.tokens.total_tokens));
-            }
-            let secondary = if metric == Metric::Tokens {
-                Metric::Cost
-            } else {
-                Metric::Tokens
-            };
-            for model in models {
-                table = table.child(
-                    self.row(
-                        model.model.clone(),
-                        &model.provider,
-                        actions()
-                            .gap_4()
-                            .child(amount(metric, model.cost_usd, model.tokens.total_tokens))
-                            .child(self.note(amount(
-                                secondary,
-                                model.cost_usd,
-                                model.tokens.total_tokens,
-                            ))),
-                    ),
-                );
-            }
-        }
+            self.model_table(history, metric)
+        };
         panel.child(
             column()
                 .gap_3()
@@ -733,10 +615,10 @@ impl Preferences {
 }
 
 fn period_label(item: &bytebite_code_contracts::UsageHistoryBucket, hourly: bool) -> String {
-    if hourly && let Some(d) = chrono::DateTime::from_timestamp_millis(item.start_ms as i64) {
+    if let Some(d) = chrono::DateTime::from_timestamp_millis(item.start_ms as i64) {
         return d
             .with_timezone(&chrono::Local)
-            .format("%b %-d, %H:%M")
+            .format(if hourly { "%-I %p" } else { "%b %-d" })
             .to_string();
     }
     item.day.clone()

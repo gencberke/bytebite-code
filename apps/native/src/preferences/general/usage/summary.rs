@@ -1,8 +1,147 @@
 //! Distinguish empty periods, incomplete sources and unpriced reports.
-use super::{Metric, amount, limits};
-use bytebite_code_contracts::{UsageProviderHistory, UsageSourceState, UsageTotals};
+use super::{Metric, limits};
+use bytebite_code_contracts::{
+    ClaudeSubagentUsage, UsageProviderHistory, UsageSourceState, UsageTotals,
+};
 
-pub(super) fn session_count(count: u64) -> String {
+pub(super) fn token_count(tokens: f64) -> String {
+    for (unit, suffix) in [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")] {
+        if tokens >= unit {
+            let scaled = tokens / unit;
+            let digits = if scaled >= 100. {
+                0
+            } else if scaled >= 10. {
+                1
+            } else {
+                2
+            };
+            let rounded = format!("{scaled:.digits$}");
+            let number = if digits == 0 {
+                &rounded
+            } else {
+                rounded.trim_end_matches('0').trim_end_matches('.')
+            };
+            return format!("{number}{suffix}");
+        }
+    }
+    format!("{tokens:.0}")
+}
+
+pub(super) fn usd(value: f64) -> String {
+    if value > 0. && value < 0.005 {
+        "<$0.01".to_owned()
+    } else {
+        format!("${value:.2}")
+    }
+}
+
+pub(super) fn amount(metric: Metric, cost: Option<f64>, tokens: f64) -> String {
+    if metric == Metric::Tokens {
+        token_count(tokens)
+    } else {
+        cost.map_or_else(|| "Unpriced".to_owned(), usd)
+    }
+}
+
+fn reported_label(reported: f64) -> String {
+    if reported == 0. {
+        "Free".into()
+    } else {
+        format!("{} reported", usd(reported))
+    }
+}
+
+pub(super) fn cost_label(cost: Option<f64>, reported: Option<f64>) -> String {
+    match (cost, reported) {
+        (None, _) => "Unpriced".into(),
+        (Some(total), None) => usd(total),
+        (Some(total), Some(part)) if total > part => {
+            format!("{} + {} estimated", reported_label(part), usd(total - part))
+        }
+        (_, Some(part)) => reported_label(part),
+    }
+}
+
+pub(super) fn share(part: f64, total: f64) -> String {
+    let fraction = if total > 0. { part / total } else { 0. };
+    match limits::percent(fraction) {
+        0 if fraction > 0. => "<1%".to_owned(),
+        100 if fraction < 1. => ">99%".to_owned(),
+        value => format!("{value}%"),
+    }
+}
+
+pub(super) fn provider_detail(
+    metric: Metric,
+    provider: &UsageProviderHistory,
+    all: &UsageTotals,
+) -> String {
+    let totals = &provider.totals;
+    let tokens = totals.tokens.total_tokens;
+    let cost = priced_amount(totals);
+    let reported = totals.cost_by_type.reported_usd;
+    let mut detail = session_count(u64::from(provider.sessions));
+    if metric == Metric::Tokens {
+        detail.push_str(&format!(
+            " · {} of tokens · {}",
+            share(tokens, all.tokens.total_tokens),
+            cost_label(cost, reported)
+        ));
+    } else {
+        if let Some(value) = cost {
+            detail.push_str(&format!(" · {} of cost", share(value, all.cost_usd)));
+        }
+        detail.push_str(&format!(" · {} tokens", token_count(tokens)));
+        if let Some(value) = reported {
+            detail.push_str(&format!(" · {}", reported_label(value)));
+        }
+    }
+    if cost.is_some() && totals.unpriced_tokens > 0. {
+        detail.push_str(&format!(
+            " · {} unpriced",
+            token_count(totals.unpriced_tokens)
+        ));
+    }
+    detail
+}
+
+pub(super) fn subagent_note(stats: &ClaudeSubagentUsage) -> String {
+    let replies = |count| {
+        if count == 1 {
+            "1 reply".to_owned()
+        } else {
+            format!("{count} replies")
+        }
+    };
+    let mut note = format!(
+        "Cache writes include {} tokens from Claude native subagents across {}.",
+        token_count(stats.cache_write_tokens),
+        replies(stats.responses)
+    );
+    if stats.resumed_responses > 0 {
+        note.push_str(&format!(
+            " After gaps of at least 5 minutes, {} accounted for {} of those tokens",
+            replies(stats.resumed_responses),
+            token_count(stats.resumed_cache_write_tokens)
+        ));
+        if stats.cache_write_tokens > 0. {
+            note.push_str(&format!(
+                " ({})",
+                share(stats.resumed_cache_write_tokens, stats.cache_write_tokens)
+            ));
+        }
+        if stats.resumed_responses > 1 {
+            note.push_str(&format!(
+                ", up to {} in one reply",
+                token_count(stats.largest_resumed_cache_write_tokens)
+            ));
+        }
+        note.push('.');
+    }
+    note
+}
+
+fn session_count(count: u64) -> String {
     format!(
         "{count} {}",
         if count == 1 { "session" } else { "sessions" }
@@ -104,16 +243,20 @@ pub(super) fn history_summary(
         }
         amount(metric, price, tokens)
     };
+    if metric == Metric::Cost
+        && let Some(reported) = totals.cost_by_type.reported_usd
+    {
+        notices.push(if reported == 0. {
+            "Includes free requests.".into()
+        } else {
+            format!("{} · excluded from cost by type", reported_label(reported))
+        });
+    }
     if totals.unpriced_tokens > 0. && tokens > 0. {
-        let priced = tokens - totals.unpriced_tokens;
-        let share = match limits::percent(priced / tokens) {
-            0 if priced > 0. => "<1%".to_owned(),
-            100 => ">99%".to_owned(),
-            value => format!("{value}%"),
-        };
         notices.push(format!(
-            "{share} of tokens priced · {:.0} unpriced",
-            totals.unpriced_tokens
+            "{} of tokens priced · {} unpriced",
+            share(tokens - totals.unpriced_tokens, tokens),
+            token_count(totals.unpriced_tokens)
         ));
     }
     HistorySummary {
@@ -126,6 +269,34 @@ pub(super) fn history_summary(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn reported_cost_is_identified_once_even_when_free_or_mixed_with_estimates() {
+        let mut totals = UsageTotals::default();
+        totals.tokens.total_tokens = 100.;
+        totals.cost_by_type.reported_usd = Some(0.);
+        let free = history_summary(Metric::Cost, &totals, &[]);
+        assert_eq!(free.total, "$0.00");
+        assert_eq!(free.notices, ["Includes free requests."]);
+
+        totals.cost_usd = 1.25;
+        totals.cost_by_type.input_usd = 0.25;
+        totals.cost_by_type.reported_usd = Some(1.);
+        totals.unpriced_tokens = 20.;
+        let mixed = history_summary(Metric::Cost, &totals, &[]);
+        assert_eq!(mixed.total, "$1.25");
+        assert_eq!(
+            mixed.notices,
+            [
+                "$1.00 reported · excluded from cost by type",
+                "80% of tokens priced · 20 unpriced"
+            ]
+        );
+        assert_eq!(
+            history_summary(Metric::Tokens, &totals, &[]).notices,
+            ["80% of tokens priced · 20 unpriced"]
+        );
+    }
+
     #[::core::prelude::v1::test]
     fn unknown_prices_do_not_turn_into_free_usage() {
         let mut totals = bytebite_code_contracts::UsageTotals::default();
