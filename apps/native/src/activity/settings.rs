@@ -19,20 +19,25 @@ impl Default for ActivityGrouping {
     }
 }
 
-const SIDEBAR_SETTING_KEY: &str = "general.sidebar";
+pub const SIDEBAR_SETTING_KEY: &str = "general.sidebar";
 
 /// The Activity grouping saved in `general.sidebar`.
 ///
 /// Unreadable values default both flags on. The legacy single `activityOrder`
 /// choice is read only when no `activityGrouping` object is present.
 pub fn sidebar_grouping(settings: &SettingsSnapshot) -> ActivityGrouping {
+    grouping_for(
+        settings
+            .settings
+            .iter()
+            .find(|setting| setting.key == SIDEBAR_SETTING_KEY)
+            .map(|setting| &setting.value),
+    )
+}
+
+pub fn grouping_for(value: Option<&Value>) -> ActivityGrouping {
     let default = ActivityGrouping::default();
-    let Some(stored) = settings
-        .settings
-        .iter()
-        .find(|setting| setting.key == SIDEBAR_SETTING_KEY)
-        .and_then(|setting| setting.value.as_object())
-    else {
+    let Some(stored) = value.and_then(Value::as_object) else {
         return default;
     };
     if let Some(Value::Object(grouping)) = stored.get("activityGrouping") {

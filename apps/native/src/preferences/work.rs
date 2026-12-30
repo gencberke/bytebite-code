@@ -1,7 +1,7 @@
 use super::{controls::column, *};
 use bytebite_code_contracts::{IDLE_COMPACTION_SETTING_KEY, SESSION_VIEW_SETTING_KEY};
 
-const SIDEBAR: &str = "general.sidebar";
+use crate::activity::SIDEBAR_SETTING_KEY as SIDEBAR;
 const PERMISSIONS: &str = "general.defaultRuntimeMode";
 
 /// Change only the displayed field. Sidebar grouping and card settings also

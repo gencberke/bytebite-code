@@ -46,6 +46,7 @@ pub struct ArchiveProbe {
 impl Global for ArchiveProbe {}
 
 pub enum PreferencesEvent {
+    SidebarSubmitted { token: String, value: Value },
     SigningOut,
     Close,
     OpenArchive(bytebite_code_contracts::ArchivedSession),
@@ -128,6 +129,7 @@ pub struct Preferences {
     step_focus: [FocusHandle; 4],
     palette: Palette,
     settings: SettingsSnapshot,
+    sidebar_choice: Option<Value>,
     appearance: AppearancePreferences,
     checks: Vec<ProviderCheck>,
     profiles: Vec<ProviderProfile>,
@@ -194,6 +196,7 @@ impl Preferences {
             focus: cx.focus_handle(),
             step_focus: std::array::from_fn(|_| cx.focus_handle()),
             palette: Palette::new(false, false),
+            sidebar_choice: None,
             settings: SettingsSnapshot {
                 sequence: 0,
                 settings: Vec::new(),
@@ -371,7 +374,22 @@ impl Preferences {
             return;
         }
         let tracked = self.track_change(&command);
+        let sidebar = match &command {
+            Command::SaveSetting {
+                command_id,
+                setting,
+            } if setting.key == crate::activity::SIDEBAR_SETTING_KEY => {
+                Some(PreferencesEvent::SidebarSubmitted {
+                    token: command_id.clone(),
+                    value: setting.value.clone(),
+                })
+            }
+            _ => None,
+        };
         self.notice = if self.dispatch.send(command) {
+            if let Some(event) = sidebar {
+                cx.emit(event);
+            }
             None
         } else {
             if let Some(token) = tracked {
@@ -395,7 +413,19 @@ impl Preferences {
         );
     }
 
+    pub fn pending_sidebar(&mut self, value: Option<&Value>, cx: &mut Context<Self>) {
+        self.sidebar_choice = value.cloned();
+        if self.visible {
+            cx.notify();
+        }
+    }
+
     fn value(&self, key: &str) -> &Value {
+        if key == crate::activity::SIDEBAR_SETTING_KEY
+            && let Some(choice) = &self.sidebar_choice
+        {
+            return choice;
+        }
         self.settings
             .settings
             .iter()

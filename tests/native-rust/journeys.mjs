@@ -1056,8 +1056,26 @@ export const journeys = {
     steps: [
       ...completedSession().slice(0, -1),
       wait({ visible: true, sidebar: true, activity: false, menu: null, activity_worktree: null }),
+      { op: 'hold_ordinary' },
       sidebar('activity'),
-      wait({ ...listedReply, activity_worktree: 'activity-check' }),
+      // The selected view must respond even while earlier commands occupy the engine.
+      { ...wait({ ...listedReply, activity_worktree: 'activity-check' }), timeout_ms: 3500 },
+      sidebar('settings'),
+      wait({ menu: 'activity', activity_groups: [true, true], saved_activity: false }),
+      sidebar('attention'),
+      wait({ menu: 'activity', activity_groups: [false, true] }),
+      sidebar('last_activity'),
+      wait({ activity_groups: [false, false], saved_groups: [true, true], saved_activity: false }),
+      press('escape'),
+      { op: 'release_dispatch' },
+      wait({
+        ...listedReply,
+        activity_worktree: 'activity-check',
+        activity_groups: [false, false],
+        saved_groups: [false, false],
+        saved_activity: true,
+        fault: false
+      }),
       capture
     ]
   },

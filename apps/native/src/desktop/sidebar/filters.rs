@@ -187,7 +187,7 @@ impl State {
                 .map(|id| ("local", id));
             let (groups, hidden, refresh) = activity::merged_with_checkouts(
                 self.computers.inputs(model),
-                activity::sidebar_grouping(&model.settings),
+                self.grouping(model),
                 chrono::Utc::now().timestamp_millis(),
                 &self.filters,
                 opened,
@@ -337,7 +337,7 @@ impl Desktop {
         menu = menu
             .child(separator(p))
             .child(caption("Group by", p).px_2().py_1());
-        let grouping = activity::sidebar_grouping(&self.model.settings);
+        let grouping = self.sidebar_state.grouping(&self.model);
         for (attention, label, enabled) in [
             (true, "Attention", grouping.attention),
             (false, "Last activity", grouping.last_activity),
@@ -349,7 +349,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        let mut next = activity::sidebar_grouping(&this.model.settings);
+                        let mut next = this.sidebar_state.grouping(&this.model);
                         if attention {
                             next.attention = !enabled;
                         } else {

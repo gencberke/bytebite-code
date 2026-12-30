@@ -182,7 +182,9 @@ impl Desktop {
         if reload_history {
             self.sidebar_state.undo = Default::default();
         }
+        let new_epoch = self.model.snapshot.epoch != model.snapshot.epoch;
         self.model = model;
+        let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
         self.refresh_activity_checkouts(cx);
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.connect_panels(cx);
@@ -191,7 +193,7 @@ impl Desktop {
         // A fresh subscription can carry later settings even when the
         // transcript revision is unchanged. Preserve the pending read,
         // scroll anchor and live page in that case.
-        if reload_history || settings_changed {
+        if reload_history || settings_changed || sidebar_changed {
             self.rebuild_sidebar();
         }
         if reload_history {

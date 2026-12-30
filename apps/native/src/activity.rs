@@ -22,7 +22,7 @@ use bytebite_code_contracts::{SettingsSnapshot, Snapshot};
 
 pub use activity_view::{ActivityRow, merged, merged_with_checkouts};
 pub use filters::ActivityFilters;
-pub use settings::{ActivityGrouping, sidebar_grouping};
+pub use settings::{ActivityGrouping, SIDEBAR_SETTING_KEY, grouping_for, sidebar_grouping};
 pub use time::{age, age_with_deadline};
 
 /// One sidebar group: a section in Activity or a Pinned, Project or Recents

@@ -1754,6 +1754,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    let shown = d.sidebar_state.grouping(&d.model);
+    let saved = crate::activity::sidebar_grouping(&d.model.settings);
+    state["activity_groups"] = json!([shown.attention, shown.last_activity]);
+    state["saved_activity"] = json!(super::sidebar::activity_view(&d.model));
+    state["saved_groups"] = json!([saved.attention, saved.last_activity]);
     state["activity_worktree"] = json!(
         d.summary(d.active)
             .and_then(|session| d.activity_worktree(&session.workspace))
@@ -1832,6 +1837,8 @@ pub(super) enum ArchiveControl {
 pub(super) enum SidebarControl {
     Activity,
     Settings,
+    Attention,
+    LastActivity,
     Status,
     Hover,
     QuickArchive,
@@ -1975,6 +1982,19 @@ impl Control {
         match control {
             Activity if !d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
             Settings if d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
+            Attention | LastActivity
+                if d.popover == Some(super::Popover::Activity)
+                    && d.menu_trigger.as_deref() == Some("activity-options") =>
+            {
+                Some(
+                    if control == Attention {
+                        "group-Attention"
+                    } else {
+                        "group-Last activity"
+                    }
+                    .into(),
+                )
+            }
             Status
                 if d.popover == Some(super::Popover::Activity)
                     && d.menu_trigger.as_deref() == Some("activity-options") =>

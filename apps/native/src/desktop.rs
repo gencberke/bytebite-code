@@ -429,6 +429,10 @@ impl Desktop {
             &preferences,
             window,
             |this, _, event: &PreferencesEvent, window, cx| {
+                if let PreferencesEvent::SidebarSubmitted { token, value } = event {
+                    this.sidebar_submitted(token.clone(), value.clone(), cx);
+                    return;
+                }
                 if matches!(event, PreferencesEvent::SigningOut) {
                     this.suspend_activity_for_sign_out(cx);
                     this.remote_drafts = Retained::default();
@@ -919,6 +923,7 @@ impl Desktop {
                 self.reset_panels(cx);
             }
         }
+        sidebar |= self.observe_sidebar_choices(false, cx);
         if archive_changed {
             self.preferences
                 .update(cx, |prefs, cx| prefs.refresh_archive(cx));
@@ -933,7 +938,6 @@ impl Desktop {
         }
         if sidebar {
             self.awake.sync(&self.model.settings, &self.model.snapshot);
-            self.activity = sidebar::activity_view(&self.model);
             self.rebuild_sidebar();
             let gone: Vec<_> = self
                 .tabs

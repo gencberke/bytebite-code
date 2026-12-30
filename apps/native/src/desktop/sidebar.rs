@@ -1,6 +1,7 @@
 mod archive_tray;
 mod archive_undo;
 mod checkouts;
+mod choices;
 mod computers;
 mod filters;
 mod indicator;
@@ -59,6 +60,7 @@ impl Render for SessionRows {
 pub(super) struct State {
     pub(super) undo: archive_undo::Undo,
     checkouts: checkouts::Checkouts,
+    choices: choices::Choices,
     computers: computers::Computers,
     edit: Option<projects::Edit>,
     session_edit: Option<sessions::Edit>,
@@ -85,7 +87,7 @@ use activity::state::{ReadTimes, SessionState, session_state};
 use bytebite_code_contracts::{KeepAwakeState, ProviderUpdateState};
 use serde_json::{Value, json};
 
-const SIDEBAR: &str = "general.sidebar";
+use activity::SIDEBAR_SETTING_KEY as SIDEBAR;
 const INITIAL: usize = 5;
 const PAGE: usize = 25;
 
@@ -182,13 +184,16 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 
 impl Desktop {
     pub(super) fn rebuild_sidebar(&mut self) {
-        self.activity = activity_view(&self.model);
+        self.activity = self
+            .sidebar_state
+            .preference(&self.model)
+            .is_some_and(|s| s["view"] == "activity");
         self.sidebar_state.provider_colors =
             theme::appearance_from_settings(&self.model.settings).provider_colors;
         let layout = if self.activity {
             match self
-                .model
-                .setting(SIDEBAR)
+                .sidebar_state
+                .preference(&self.model)
                 .and_then(|s| s["cards"]["layout"].as_str())
             {
                 Some("compact") => "compact",
@@ -374,8 +379,8 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let mut setting = self
-            .model
-            .setting(SIDEBAR)
+            .sidebar_state
+            .preference(&self.model)
             .filter(|s| s.is_object())
             .cloned()
             .unwrap_or_else(|| json!({}));
@@ -384,7 +389,17 @@ impl Desktop {
             setting["activityGrouping"] =
                 json!({"attention":g.attention,"lastActivity":g.last_activity});
         }
-        self.save_setting(SIDEBAR, setting, cx);
+        let token = id();
+        let command = Command::SaveSetting {
+            command_id: token.clone(),
+            setting: Setting {
+                key: SIDEBAR.into(),
+                value: setting.clone(),
+            },
+        };
+        if self.send(command, cx) {
+            self.sidebar_submitted(token, setting, cx);
+        }
     }
 
     fn sidebar_row(&self, index: usize, touch: bool, cx: &Cx) -> AnyElement {
@@ -632,8 +647,8 @@ impl Desktop {
         let now = chrono::Utc::now().timestamp_millis();
         let (age, next_age) = activity::age_with_deadline(s.last_activity_at_ms, now);
         let cards = self
-            .model
-            .setting(SIDEBAR)
+            .sidebar_state
+            .preference(&self.model)
             .map(|setting| &setting["cards"])
             .unwrap_or(&Value::Null);
         let compact = layout == "compact";

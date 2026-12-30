@@ -424,6 +424,7 @@ impl Desktop {
             cx.notify();
             return;
         }
+        self.sidebar_receipt(token, &result, through, cx);
         self.configuration.receipt(token, &result, through);
         self.sync_configuration(cx);
         self.selection_receipt(token, &result, window, cx);

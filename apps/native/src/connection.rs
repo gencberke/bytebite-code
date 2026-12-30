@@ -418,7 +418,8 @@ pub(crate) async fn dispatch(
                     | Command::ConfigureSessionModel { .. }
                     | Command::ConfigureWorkModes { .. }
                     | Command::ChooseDraftWorkspace { .. }
-            );
+            ) || matches!(&other, Command::SaveSetting { setting, .. }
+                if setting.key == crate::activity::SIDEBAR_SETTING_KEY);
             let first = CommandOutcome::starts_session(&other);
             let receipt = match target {
                 Some(target) => engine.dispatch_current(other, &target),

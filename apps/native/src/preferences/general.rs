@@ -90,6 +90,9 @@ impl Preferences {
     /// Merge consecutive field edits even if the engine event for the first
     /// edit hasn't reached the settings snapshot yet. Rendering stays controlled.
     pub(super) fn editing_value(&self, key: &str) -> &Value {
+        if key == crate::activity::SIDEBAR_SETTING_KEY {
+            return self.value(key);
+        }
         self.general_state
             .pending
             .iter()
