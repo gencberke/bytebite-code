@@ -270,10 +270,15 @@ enum Step {
     HoverWorkspaceNotice,
     ClickPermissions,
     ClickModel,
+    ClickSidePanel,
     ClickFork,
     Click {
         x: u16,
         y: u16,
+    },
+    PanelPointer {
+        tab: String,
+        action: Pointer,
     },
     Pointer {
         x: u16,
@@ -286,6 +291,7 @@ enum Step {
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Pointer {
+    Context,
     Move,
     Exit,
     Press,
@@ -332,6 +338,7 @@ enum Key {
     MenuEnter,
     DialogEnter,
     GalleryEnter,
+    PopupEnter,
     PanelEnter,
     PanelDelete,
     HoldPanelDelete,
@@ -585,6 +592,7 @@ impl Plan {
                         | Step::ClickGenerated { .. }
                         | Step::Click { .. }
                         | Step::ClickReplyImage
+                        | Step::PanelPointer { .. }
                         | Step::Pointer { .. }
                         | Step::Scroll { .. }
                         | Step::Text {
@@ -1242,7 +1250,9 @@ impl Plan {
                 | Step::HoverWorkspaceNotice
                 | Step::ClickPermissions
                 | Step::ClickModel
+                | Step::ClickSidePanel
                 | Step::ClickFork
+                | Step::PanelPointer { .. }
                 | Step::Pointer { .. }
                 | Step::Click { .. } => {
                     let point = if let Step::Click { x, y } | Step::Pointer { x, y, .. } = step {
@@ -1253,6 +1263,15 @@ impl Plan {
                             "click outside test window"
                         );
                         point
+                    } else if let Step::PanelPointer { tab, action } = step {
+                        cx.update(|_, cx| desktop.read_with(cx, |d, cx| {
+                            let mut point = d.inspector.read(cx).driver_panel_tab(tab)?;
+                            // Start the gesture within the tab, away from its nested Close.
+                            if matches!(action, Pointer::Press) {
+                                point.x -= px(12.);
+                            }
+                            Some(point)
+                        }))??.context("expected one visible panel tab")?
                     } else if matches!(step, Step::ClickReplyImage) {
                         cx.update(|_, cx| desktop.read_with(cx, |d, cx| {
                             d.tabs.get(&d.active)?.media.read(cx).driver_thumbnail.get()
@@ -1292,6 +1311,7 @@ impl Plan {
                             Step::HoverWorkspaceNotice => Control::WorkspaceNotice,
                             Step::ClickPermissions => Control::Permissions,
                             Step::ClickModel => Control::Model,
+                            Step::ClickSidePanel => Control::SidePanel,
                             Step::ClickFork => Control::Fork,
                             _ => unreachable!(),
                         };
@@ -1392,14 +1412,18 @@ impl Plan {
                             retry_offset =
                                 Some(fs::metadata(root.join("trace/codex.jsonl"))?.len());
                         }
-                        if matches!(step, Step::Pointer { action: Pointer::Exit, .. }) {
+                        let pointer = match step {
+                            Step::Pointer { action, .. } | Step::PanelPointer { action, .. } => Some(action),
+                            _ => None,
+                        };
+                        if matches!(pointer, Some(Pointer::Exit)) {
                             w.dispatch_event(PlatformInput::MouseExited(gpui::MouseExitEvent {
                                 position: point,
                                 ..Default::default()
                             }), cx);
                             return Ok(());
                         }
-                        let held = rearm || matches!(step, Step::Pointer { action: Pointer::Drag | Pointer::Release, .. });
+                        let held = rearm || matches!(pointer, Some(Pointer::Drag | Pointer::Release));
                         w.dispatch_event(
                             PlatformInput::MouseMove(MouseMoveEvent {
                                 position: point,
@@ -1409,8 +1433,9 @@ impl Plan {
                             cx,
                         );
                         let button = match step {
-                            Step::Pointer { action: Pointer::Move | Pointer::Drag, .. }
-                            | Step::TaskRow { control: TaskControl::Hover }
+                            _ if matches!(pointer, Some(Pointer::Context)) => MouseButton::Right,
+                            _ if matches!(pointer, Some(Pointer::Move | Pointer::Drag)) => return Ok(()),
+                            Step::TaskRow { control: TaskControl::Hover }
                             | Step::HoverWorkspaceNotice => return Ok(()),
                             Step::Sidebar {
                                 control: SidebarControl::Hover | SidebarControl::Status
@@ -1433,7 +1458,7 @@ impl Plan {
                                 cx,
                             );
                         }
-                        if matches!(step, Step::Pointer { action: Pointer::Press, .. }) {
+                        if matches!(pointer, Some(Pointer::Press)) {
                             return Ok(());
                         }
                         if matches!(step, Step::ClickStop) {
@@ -1859,6 +1884,10 @@ impl Plan {
                             } else {
                                 "ctrl-enter"
                             }
+                        }
+                        Key::PopupEnter => {
+                            ensure!(w.context_stack().iter().any(|c| c.contains("PopupMenu")), "expected a popup menu");
+                            "enter"
                         }
                         Key::GalleryEnter => {
                             ensure!(desktop.read_with(cx, |d, cx| d.visible_gallery(cx).is_some())?, "expected the image gallery");
@@ -2509,6 +2538,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("gallery_focus".into(), json!(d.visible_gallery(cx).is_some_and(|m| m.read(cx).driver_gallery_focused(w, cx)))),
         ]);
     }
+    d.inspector.read(cx).driver_panel_strip(w, &mut state);
     let panel = d.inspector.read(cx).driver_state(cx);
     if let Value::Object(base) = &mut state {
         base.extend([
@@ -3125,6 +3155,7 @@ pub(super) enum Control {
     HistoryCheck,
     Workspace,
     WorkspaceNotice,
+    SidePanel,
     Fork,
     Permissions,
     Model,
@@ -3228,6 +3259,9 @@ impl Control {
             }
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
+            Self::SidePanel => {
+                return Some(format!("side-panel-{}", d.layout.pane(d.active)?.slot));
+            }
             Self::Fork => return Some("session-fork".into()),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
             Self::Child(ChildControl::Agents) => {
@@ -3458,6 +3492,12 @@ impl Control {
                 !d.covered() && d.popover.is_none() && self.action_id(d, cx).is_some()
             }
             Self::Sidebar(_) | Self::TaskRow(_) | Self::Child(_) => self.action_id(d, cx).is_some(),
+            Self::SidePanel => {
+                !d.covered()
+                    && !d.on_remote_tab()
+                    && d.popover.is_none()
+                    && d.summary(d.active).is_some()
+            }
             Self::Fork => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     && !d.covered()

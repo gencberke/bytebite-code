@@ -7,6 +7,7 @@ import { checkWelcome, question, screens, welcome } from './screens.mjs'
 const wait = (state) => ({ op: 'wait', state })
 const click = (x, y) => ({ op: 'click', x, y })
 const pointer = (action, x, y) => ({ op: 'pointer', action, x, y })
+const panelPointer = (action, tab) => ({ op: 'panel_pointer', action, tab })
 const capture = { op: 'capture' }
 const press = (key) => ({ op: 'key', key })
 const switchList = (direction, list) => [
@@ -407,6 +408,7 @@ function disconnectedStop(alreadyPressed) {
 }
 
 const panel = (kind) => wait({ panel_kind: kind, panel_loaded: true })
+const crowdedTabs = ['bravo.txt', 'Files', 'baker.txt', 'alpha.txt', 'romero.txt']
 
 function documentPage(file, page, expanded = false) {
   return {
@@ -2348,8 +2350,24 @@ export const journeys = {
       panel('file'),
       wait({ panel_tab_focused: true, file_open: 'baker.txt', turns: 1, draft_bytes: 0 }),
       capture,
-      { op: 'resize', width: 1104, height: 740 },
-      wait({ width: 1104, height: 740 }),
+      // Drag an inactive tool across a file. The active document must not change.
+      wait({ panel_tabs: ['Files', 'bravo.txt', 'baker.txt'] }),
+      panelPointer('press', 'Files'),
+      panelPointer('drag', 'Files'),
+      wait({ dragging: true }),
+      panelPointer('drag', 'bravo.txt'),
+      panelPointer('release', 'bravo.txt'),
+      wait({ dragging: false, panel_tabs: ['bravo.txt', 'Files', 'baker.txt'], file_open: 'baker.txt' }),
+      panelPointer('context', 'Files'),
+      press('up'),
+      press('up'),
+      capture,
+      press('popup_enter'),
+      wait({ panel_tabs: ['Files', 'bravo.txt', 'baker.txt'], panel_tab_focus: 'Files', file_open: 'baker.txt' }),
+      panelPointer('context', 'Files'),
+      press('up'),
+      press('popup_enter'),
+      wait({ panel_tabs: ['bravo.txt', 'Files', 'baker.txt'], panel_tab_focus: 'Files', file_open: 'baker.txt' }),
       { op: 'action', action: 'toggle_sidebar' },
       wait({ sidebar: false, inspector: true, file_open: 'baker.txt' })
     ],
@@ -2363,7 +2381,45 @@ export const journeys = {
       wait({ activity: true }),
       sidebar('open'),
       panel('file'),
-      wait({ inspector: true, file_open: 'baker.txt', turns: 1, draft_bytes: 0 }),
+      wait({
+        inspector: true,
+        file_open: 'baker.txt',
+        panel_tabs: ['bravo.txt', 'Files', 'baker.txt'],
+        turns: 1,
+        draft_bytes: 0
+      }),
+      capture,
+      ...['alpha', 'romero'].flatMap((text) => [
+        { op: 'focus_new_panel' },
+        press('space'),
+        panel('new'),
+        { op: 'focus_panel_search' },
+        { op: 'input', target: 'panel_search', text },
+        { op: 'input', target: 'panel_search', text: '', submit: true },
+        wait({ panel_loaded: true, panel_tab_focus: text + '.txt', file_open: text + '.txt' })
+      ]),
+      { op: 'resize', width: 1104, height: 740 },
+      wait({ width: 1104, height: 740, panel_tabs: crowdedTabs, panel_edges: [true, false] }),
+      press('home'),
+      wait({ panel_tab_focus: 'bravo.txt', file_open: 'romero.txt', panel_edges: [false, true] }),
+      capture,
+      press('panel_enter'),
+      wait({ panel_loaded: true, file_open: 'bravo.txt', file_first_line: 'bravo.txt' }),
+      press('end'),
+      wait({ panel_tab_focus: 'romero.txt', file_open: 'bravo.txt', panel_edges: [true, false] }),
+      press('panel_enter'),
+      wait({ panel_loaded: true, file_open: 'romero.txt', file_first_line: 'romeo.txt' }),
+      // Return to the same file before hiding the panel.
+      press('home'),
+      press('right'),
+      press('right'),
+      press('panel_enter'),
+      wait({ panel_loaded: true, file_open: 'baker.txt', panel_tabs: crowdedTabs }),
+      // The header control hides this panel. The Changes shortcut would switch tools.
+      { op: 'click_side_panel' },
+      wait({ inspector: false }),
+      { op: 'click_side_panel' },
+      wait({ panel_loaded: true, file_open: 'baker.txt', panel_tabs: crowdedTabs }),
       capture
     ]
   },

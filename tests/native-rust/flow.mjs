@@ -806,8 +806,11 @@ try {
         if (journey.approval) assert.equal(log.at(-1).state.saved_approval_id, expected.saved_approval_id)
       }
       if (video || journey.reopen) {
+        // A reopened window can be resized intentionally by the journey.
+        const resize = reopen.findIndex((step) => step.op === 'resize')
+        assert.notEqual(resize, 0, 'observe window size before resizing')
         assert.deepEqual(
-          log.at(-1).state.window_size,
+          log.at(resize === -1 ? -1 : resize - 1).state.window_size,
           events.at(-1).state.window_size,
           'window size changed on relaunch'
         )

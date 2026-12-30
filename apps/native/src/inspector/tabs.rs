@@ -238,6 +238,54 @@ pub(super) struct Tabs {
     pub(super) refresh: bool,
 }
 
+#[cfg(feature = "driver")]
+impl Inspector {
+    pub fn driver_panel_tab(&self, title: &str) -> Option<gpui::Point<gpui::Pixels>> {
+        let tabs = &self.tabs;
+        let mut matches = tabs
+            .deck
+            .order
+            .iter()
+            .enumerate()
+            .filter(|(_, key)| key.title() == title);
+        let (index, _) = matches.next()?;
+        if !self.visible || matches.next().is_some() {
+            return None;
+        }
+        let bounds = tabs.strip.bounds_for_item(index)?;
+        let viewport = tabs.strip.bounds();
+        let offset = tabs.strip.offset();
+        let center = bounds.center() + offset;
+        (viewport.contains(&center)
+            && bounds.left() + offset.x >= viewport.left()
+            && bounds.right() + offset.x <= viewport.right())
+        .then_some(center)
+    }
+
+    pub fn driver_panel_strip(&self, window: &Window, state: &mut serde_json::Value) {
+        use gpui::px;
+        use serde_json::json;
+        if !self.visible {
+            return;
+        }
+        let tabs = &self.tabs;
+        let order = &tabs.deck.order;
+        state["panel_tabs"] = json!(order.iter().map(Key::title).collect::<Vec<_>>());
+        state["panel_tab_focus"] = json!(
+            order
+                .iter()
+                .find(|key| {
+                    tabs.focus
+                        .get(*key)
+                        .is_some_and(|focus| focus.is_focused(window))
+                })
+                .map(Key::title)
+        );
+        let left = -tabs.strip.offset().x;
+        state["panel_edges"] = json!([left > px(1.), left + px(1.) < tabs.strip.max_offset().x]);
+    }
+}
+
 impl Tabs {
     fn sync_focus(&mut self, cx: &Context<Inspector>) {
         let order = &self.deck.order;

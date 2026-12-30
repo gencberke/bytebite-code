@@ -185,7 +185,8 @@ impl Inspector {
                 let select = key.clone();
                 let close = key.clone();
                 let middle = key.clone();
-                let close_menu = key.clone();
+                let menu_tab = key.clone();
+                let count = deck.order.len();
                 let weak = cx.weak_entity();
                 let drag = DragTab {
                     owner: cx.entity_id(),
@@ -266,16 +267,43 @@ impl Inspector {
                 let tab = tab.key_context("DriverPanelTab");
                 let tab = tab.context_menu(move |menu, _, cx| {
                     let _ = weak.update(cx, |this, cx| this.close_html(cx));
-                    let weak = weak.clone();
-                    let key = close_menu.clone();
-                    menu.item(PopupMenuItem::new("Close").on_click(move |click, w, cx| {
-                        let keyboard = click.is_keyboard();
-                        let _ = weak.update(cx, |this, cx| {
-                            if this.generation == generation {
-                                this.close_tab(key.clone(), keyboard, w, cx)
-                            }
-                        });
-                    }))
+                    let close = if menu_tab == Key::SideChat {
+                        "Discard side chat"
+                    } else {
+                        "Close"
+                    };
+                    let owner = weak.clone();
+                    let key = menu_tab.clone();
+                    let mut menu =
+                        menu.item(PopupMenuItem::new(close).on_click(move |_, w, cx| {
+                            let _ = owner.update(cx, |this, cx| {
+                                if this.generation == generation {
+                                    this.close_tab(key.clone(), true, w, cx)
+                                }
+                            });
+                        }));
+                    for (label, delta) in [("Move left", -1), ("Move right", 1)] {
+                        let owner = weak.clone();
+                        let key = menu_tab.clone();
+                        let to = i.checked_add_signed(delta).filter(|&at| at < count);
+                        menu =
+                            menu.item(PopupMenuItem::new(label).disabled(to.is_none()).on_click(
+                                move |_, w, cx| {
+                                    let _ = owner.update(cx, |this, cx| {
+                                        if this.visible
+                                            && this.generation == generation
+                                            && let Some(to) = to
+                                            && this.tabs.deck.order.get(i) == Some(&key)
+                                            && to < this.tabs.deck.order.len()
+                                        {
+                                            this.move_tab(i, to, cx);
+                                            this.focus_tab(&key, w, cx);
+                                        }
+                                    });
+                                },
+                            ));
+                    }
+                    menu
                 });
                 strip = strip.child(tab);
             }
