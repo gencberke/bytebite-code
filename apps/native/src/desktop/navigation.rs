@@ -237,11 +237,8 @@ impl Desktop {
                 intake: Default::default(),
                 file_names: HashMap::new(),
                 uncertain,
-                attachment_check: delivery::AttachmentCheck::for_target(
-                    uncertain,
-                    &editor,
-                    &self.composers,
-                ),
+                receipts: delivery::receipt_hints(uncertain, &editor, &self.composers),
+                checking_delivery: false,
                 editor,
                 fault: None,
                 history: None,

@@ -62,6 +62,48 @@ function completedSession() {
   ]
 }
 
+const afterSend = 'keep this note'
+
+function lostFollowup(alternate) {
+  const gate = alternate ? 'end' : 'start'
+  const suffix = ' ' + afterSend
+  const working = { session: true, turns: 2, queued: 0, status: 'working', distinct_modes: alternate }
+  return {
+    reply: 'Completed',
+    followupGate: gate,
+    steps: [
+      ...completedSession(),
+      { op: 'mark', name: 'arm-followup' },
+      { op: 'await_signal', name: 'hold-followup-' + gate },
+      { op: 'lose_followup' },
+      { op: 'text', text: followUp },
+      { op: 'hold_ordinary' },
+      press('enter'),
+      wait({ sending: true, delivery_uncertain: false, turns: 1, queued: 0 }),
+      capture,
+      { op: 'release_dispatch' },
+      ...(alternate ? [] : [{ op: 'await_signal', name: 'followup-received' }]),
+      wait({ ...working, delivery_uncertain: true, sending: false, editor: true, fault: true }),
+      press('end'),
+      { op: 'text', text: suffix },
+      wait({ ...working, draft_bytes: followUp.length + suffix.length, editor: true }),
+      capture,
+      { op: 'hold_ordinary' },
+      press('modified_enter'),
+      wait({ ...working, sending: true, draft_bytes: followUp.length + suffix.length }),
+      capture,
+      { op: 'release_dispatch' },
+      ...(alternate ? [{ op: 'await_signal', name: 'followup-steered' }] : []),
+      wait({ sending: false, turns: 2, status: 'working', queued: 0, draft_bytes: alternate ? 0 : afterSend.length }),
+      ...(alternate ? [] : [{ op: 'check_draft', text: afterSend }]),
+      { op: 'mark', name: 'finish-followup' },
+      wait({ status: 'completed', turns: 2, queued: 0, sending: false, draft_bytes: alternate ? 0 : afterSend.length }),
+      ...(alternate ? [] : [{ op: 'check_draft', text: afterSend }]),
+      capture
+    ]
+  }
+}
+
 // A completed provider Turn must already exist before the extra words are
 // typed. The editor is still New session because its receipt has not arrived.
 function lateFirstReceipt(interrupted) {
@@ -1366,6 +1408,8 @@ export const journeys = {
   'stop-before-receipt-locked': stopBeforeReceipt(true),
   'late-first-receipt': lateFirstReceipt(false),
   'lost-first-receipt': lateFirstReceipt(true),
+  'lost-send-modifier': lostFollowup(false),
+  'lost-send-steer': lostFollowup(true),
   'draft-write-retry': {
     steps: [
       ...completedSession().slice(0, 4),
@@ -2654,6 +2698,50 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(completed.session_id, failed.session_id)
     assert.notEqual(working.turn_id, failed.turn_id)
     assert.equal(completed.turn_id, working.turn_id)
+    return starts.length
+  }
+  if (journeys[name]?.followupGate) {
+    const alternate = journeys[name].followupGate === 'end'
+    const frames = events.filter((e) => e.capture).map((e) => e.state)
+    assert.equal(frames.length, 5)
+    const [before, submitting, edited, pending, settled] = frames
+    const audit = events.at(-1).state.delivery_events
+    assert.equal(audit.length, 2, 'expected the lost send and exactly one subsequent operation')
+    const [send, second] = audit
+    assert.ok(send.token && send.turn && send.session && before.turn_id !== send.turn)
+    assert.equal(send.kind, 'send')
+    assert.ok(!send.check && send.lost && send.accepted && send.token === send.receipt)
+    assert.equal(submitting.delivery_token, send.token)
+    assert.ok(submitting.sending && pending.sending)
+    assert.equal(submitting.checking_delivery, false)
+    assert.equal(edited.checking_delivery, false)
+    assert.equal(pending.checking_delivery, !alternate)
+    assert.equal(settled.checking_delivery, false)
+    assert.equal(pending.delivery_token, second.token)
+    assert.ok(second.accepted && !second.lost && second.receipt === second.token)
+    assert.equal(second.session, send.session)
+    assert.equal(second.kind, alternate ? 'steer' : 'send')
+    assert.equal(second.check, !alternate)
+    assert.equal(second.token === send.token, !alternate)
+    if (!alternate) assert.equal(second.turn, send.turn)
+    assert.ok(edited.delivery_uncertain && !edited.sending)
+    for (const frame of [before, submitting, edited, pending, settled]) {
+      assert.equal(frame.session_id, send.session)
+      assert.equal(frame.queued, 0)
+    }
+    for (const frame of [edited, pending, settled]) assert.equal(frame.turn_id, send.turn)
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [question, followUp]
+    )
+    assert.ok(ids[0] && ids[0] === ids[1])
+    assert.equal(interrupts.length + params('thread/inject_items').length, 0)
+    const steers = params('turn/steer')
+    assert.equal(steers.length, alternate ? 1 : 0)
+    if (alternate) {
+      assert.equal(steers[0].threadId, ids[1])
+      assert.equal(steers[0].input[0].text, followUp + ' ' + afterSend)
+    }
     return starts.length
   }
   if (name === 'offline-followup') {

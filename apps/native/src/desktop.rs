@@ -99,7 +99,8 @@ struct Tab {
     intake: intake::Intake,
     file_names: HashMap<String, String>,
     uncertain: bool,
-    attachment_check: Option<delivery::AttachmentCheck>,
+    receipts: edits::ReceiptHints,
+    checking_delivery: bool,
     fault: Option<String>,
     history: Option<History>,
     // Control reads outlive transcript failures but never a connection gap.

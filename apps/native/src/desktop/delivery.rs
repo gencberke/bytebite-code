@@ -3,7 +3,7 @@
 use super::*;
 use bytebite_code_native_client::workspace_access::LocalTarget;
 mod attachments;
-pub(super) use attachments::AttachmentCheck;
+pub(super) use attachments::receipt_hints;
 pub(super) mod stop;
 
 const SAVE_FAILURE: &str = "Could not save draft changes. ";
@@ -25,12 +25,7 @@ impl DraftSave {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Mode {
-    Send,
-    Queue,
-    Steer,
-}
+pub(super) use edits::Mode;
 
 pub(super) fn follow_up(
     command_id: String,
@@ -168,7 +163,17 @@ impl Desktop {
         }
     }
 
-    fn proposal(&self, key: TabId, alternate: bool) -> Result<Command, String> {
+    pub(super) fn delivery_keys(&self, key: TabId) -> edits::Shortcuts {
+        let tab = &self.tabs[&key];
+        tab.receipts.shortcuts(
+            &tab.draft,
+            tab.latest_delivery_turn(),
+            self.mode(key, false),
+            self.mode(key, true),
+        )
+    }
+
+    fn proposal(&self, key: TabId, mode: Mode) -> Result<Command, String> {
         let tab = &self.tabs[&key];
         let command_id = id();
         let text = tab.draft.outgoing_text();
@@ -196,7 +201,7 @@ impl Desktop {
             {
                 return Err("Wait for the fork to connect before sending more work.".into());
             }
-            match self.mode(key, alternate) {
+            match mode {
                 Mode::Steer => {
                     let expected_turn_id =
                         tab.active_turn().ok_or("This turn has ended.")?.id.clone();
@@ -314,9 +319,30 @@ impl Desktop {
             return;
         }
         let editor = self.tabs[&key].editor.clone();
+        if self.tabs[&key].uncertain && self.tabs[&key].receipts.is_empty() {
+            // A failed hint read must not offer a fresh action in place of a
+            // receipt check. Refresh and let the user see the current choice.
+            let tab = self.tabs.get_mut(&key).unwrap();
+            tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+            tab.fault = Some("Check the previous delivery before sending.".into());
+            cx.notify();
+            return;
+        }
+        let (action, alternate) = self.delivery_keys(key).select(alternate);
         let retry = if self.tabs[&key].uncertain {
-            match self.composers.earlier_message(&editor, alternate) {
-                Ok(retry) => retry,
+            match self.composers.earlier_message(
+                &editor,
+                action.mode,
+                self.tabs[&key].latest_delivery_turn(),
+            ) {
+                Ok(retry) if retry.is_some() == action.checking => retry,
+                Ok(_) => {
+                    let tab = self.tabs.get_mut(&key).unwrap();
+                    tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                    tab.fault = Some("Delivery changed. Review the draft and try again.".into());
+                    cx.notify();
+                    return;
+                }
                 Err(error) => {
                     self.tabs.get_mut(&key).unwrap().fault = Some(error);
                     cx.notify();
@@ -330,7 +356,7 @@ impl Desktop {
             return;
         }
         if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
-            if self.proposal(key, alternate).is_err() {
+            if self.proposal(key, action.mode).is_err() {
                 return;
             }
             self.branch(key, true, window, cx);
@@ -341,7 +367,7 @@ impl Desktop {
             let prior = retry.is_some();
             let command = match retry {
                 Some(command) => command,
-                None => self.proposal(key, alternate)?,
+                None => self.proposal(key, action.mode)?,
             };
             if let Some(session) = tab.session.as_deref()
                 && let Some(turn) = tab.active_turn()
@@ -351,9 +377,12 @@ impl Desktop {
                 return Err("Wait for Stop to finish before retrying the earlier message.".into());
             }
             if prior {
-                return self
-                    .composers
-                    .check_earlier(&editor, alternate, command.id());
+                return self.composers.check_earlier(
+                    &editor,
+                    action.mode,
+                    tab.latest_delivery_turn(),
+                    command.id(),
+                );
             }
             let observed = if let Some(session) = tab.session.as_deref() {
                 let row = self
@@ -371,13 +400,20 @@ impl Desktop {
             } else {
                 None
             };
-            self.composers
-                .send(&editor, &tab.draft, command, alternate, observed)
+            self.composers.send(
+                &editor,
+                &tab.draft,
+                command,
+                alternate,
+                observed,
+                tab.latest_delivery_turn(),
+            )
         })();
         let tab = self.tabs.get_mut(&key).unwrap();
         match result {
-            Ok(token) => {
+            Ok(edits::Submitted { token, checking }) => {
                 tab.supersede_retry();
+                tab.checking_delivery = checking;
                 tab.sending = Some(token);
                 tab.fault = None;
                 tab.list.scroll_to_end();
@@ -520,6 +556,7 @@ impl Desktop {
             return;
         };
         tab.sending = None;
+        tab.checking_delivery = false;
         let target = tab.editor.clone();
         let first = tab.session.is_none();
         // Flush edits made while the receipt was in flight before subtracting

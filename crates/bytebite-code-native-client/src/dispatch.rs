@@ -90,6 +90,8 @@ impl HeldFirstReceipt {
 
 enum Submission {
     #[cfg(feature = "driver")]
+    LoseFollowup(Sender<serde_json::Value>),
+    #[cfg(feature = "driver")]
     HoldFirstReceipt(tokio::sync::oneshot::Sender<HeldFirstReceipt>),
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
@@ -140,8 +142,12 @@ impl Dispatch {
             tokio::spawn(async move {
                 #[cfg(feature = "driver")]
                 let mut first_receipt = None;
+                #[cfg(feature = "driver")]
+                let mut followup: Option<(Sender<serde_json::Value>, bool)> = None;
                 while let Ok(submission) = inbox.recv().await {
                     match submission {
+                        #[cfg(feature = "driver")]
+                        Submission::LoseFollowup(events) => followup = Some((events, true)),
                         #[cfg(feature = "driver")]
                         Submission::HoldFirstReceipt(reply) => first_receipt = Some(reply),
                         #[cfg(feature = "driver")]
@@ -154,7 +160,51 @@ impl Dispatch {
                             let token = command.id().to_owned();
                             #[cfg(feature = "driver")]
                             let first = matches!(&command, Command::StartSession { .. });
+                            #[cfg(feature = "driver")]
+                            let request = followup.as_ref().and_then(|_| {
+                                command.message_scope()?;
+                                let kind = match &command {
+                                    Command::SendMessage { .. } => "send",
+                                    Command::SteerTurn { .. } => "steer",
+                                    Command::QueueMessage { .. } => "queue",
+                                    _ => "other",
+                                };
+                                Some((kind, matches!(target, Operation::CheckMessage)))
+                            });
                             let result = dispatch(command, target).await;
+                            // Lose only a genuine, matching accepted follow-up result,
+                            // after the real dispatch. Keep the original worker and
+                            // result channel for the error and subsequent receipt read.
+                            #[cfg(feature = "driver")]
+                            let result = if let (Some((events, armed)), Some((kind, check))) =
+                                (followup.as_mut(), request)
+                            {
+                                let receipt = result.as_ref().ok().map(|v| v.receipt());
+                                let lost = *armed
+                                    && kind == "send"
+                                    && !check
+                                    && receipt.is_some_and(|r| {
+                                        r.accepted
+                                            && r.command_id == token
+                                            && r.session_id.is_some()
+                                            && r.turn_id.is_some()
+                                    });
+                                let _ = events.try_send(serde_json::json!({
+                                    "token": token, "kind": kind, "check": check, "lost": lost,
+                                    "accepted": receipt.map(|r| r.accepted),
+                                    "receipt": receipt.map(|r| &r.command_id),
+                                    "session": receipt.and_then(|r| r.session_id.as_ref()),
+                                    "turn": receipt.and_then(|r| r.turn_id.as_ref()),
+                                }));
+                                if lost {
+                                    *armed = false;
+                                    Err("Delivery could not be confirmed. Check the session before retrying.".into())
+                                } else {
+                                    result
+                                }
+                            } else {
+                                result
+                            };
                             let slot = if let Some(slots) = &slots {
                                 let Ok(permit) = slots.clone().acquire_owned().await else {
                                     break;
@@ -236,6 +286,17 @@ impl Dispatch {
             .try_send(Submission::HoldFirstReceipt(reply))
             .ok()?;
         Some(wait)
+    }
+
+    /// Arm only the ordinary lane. Four events suffice to expose a third
+    /// attempt in this two-operation diagnostic without blocking the worker.
+    #[cfg(feature = "driver")]
+    pub fn lose_followup(&self) -> Option<Receiver<serde_json::Value>> {
+        let (events, receive) = bounded(4);
+        self.ordinary
+            .try_send(Submission::LoseFollowup(events))
+            .ok()?;
+        Some(receive)
     }
 
     /// Delay a real action without synthesizing its receipt. Dropping the

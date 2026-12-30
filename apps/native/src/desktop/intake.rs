@@ -2,7 +2,6 @@
 //! actual picker, platform drop, or paste can introduce bytes into a draft.
 mod files;
 mod paste;
-use super::delivery::Mode;
 use super::*;
 use bytebite_code_native_client::workspace_access::PreparedFiles;
 use std::path::PathBuf;
@@ -40,7 +39,7 @@ enum Source {
 pub(super) struct Intent {
     draft: Draft,
     alternate: bool,
-    mode: Mode,
+    action: edits::Action,
     turn: Option<(String, TurnStatus)>,
     last_started: Option<f64>,
     generation: u64,
@@ -96,7 +95,7 @@ impl Desktop {
             || tab.intake.busy()
             // A removed attachment may no longer have a recoverable receipt.
             // New handles are distinct. Admission still forbids reusing old ids.
-            || (tab.uncertain && tab.attachment_check.is_none())
+            || (tab.uncertain && !tab.receipts.has_files())
             || tab.media.read(cx).gallery_open()
             || tab.session.is_some() && self.summary(key).is_none_or(|s| s.archive.is_some())
         {
@@ -302,9 +301,10 @@ impl Desktop {
 
     fn file_intent(&self, key: TabId, alternate: bool) -> Intent {
         let tab = &self.tabs[&key];
+        let (action, alternate) = self.delivery_keys(key).select(alternate);
         Intent {
             alternate,
-            mode: self.mode(key, alternate),
+            action,
             draft: tab.draft.clone(),
             // A second client may have completed a whole Turn while bytes
             // were being decoded. Both endpoints can be idle in that case.
@@ -416,7 +416,10 @@ impl Desktop {
         if errors.is_empty()
             && let Some(intent) = request
         {
-            if unchanged && self.mode(key, intent.alternate) == intent.mode {
+            if unchanged
+                && self.delivery_keys(key).select(intent.alternate)
+                    == (intent.action, intent.alternate)
+            {
                 self.submit(key, intent.alternate, w, cx);
             } else {
                 self.tabs.get_mut(&key).unwrap().fault = Some(

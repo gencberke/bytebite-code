@@ -368,6 +368,8 @@ impl Desktop {
             || !tab.draft.attachment_ids.is_empty()
             || !tab.draft.comments.is_empty()
             || !tab.draft.skills.is_empty();
+        let keys = self.delivery_keys(key);
+        let primary_check = keys.primary.checking;
         let blocked = self.configuration.blocked(tab.session.as_deref());
         let primary = |enabled| Palette {
             hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
@@ -431,15 +433,20 @@ impl Desktop {
                 let hint = if let Some(reason) = blocked {
                     reason.to_string()
                 } else {
-                    let verb = |mode| match mode {
-                        Mode::Send => "send",
-                        Mode::Steer => "steer",
-                        Mode::Queue => "queue",
+                    let verb = |action: edits::Action| match action {
+                        edits::Action { checking: true, .. } => "check delivery",
+                        edits::Action {
+                            mode: Mode::Send, ..
+                        } => "send",
+                        edits::Action {
+                            mode: Mode::Steer, ..
+                        } => "steer",
+                        edits::Action {
+                            mode: Mode::Queue, ..
+                        } => "queue",
                     };
-                    let mode = self.mode(key, false);
-                    let alternate = self.mode(key, true);
-                    let mut hint = format!("Enter to {}", verb(mode));
-                    if alternate != mode {
+                    let mut hint = format!("Enter to {}", verb(keys.primary));
+                    if let Some(alternate) = keys.alternate {
                         hint.push_str(&format!(" · {} to {}", shortcut("Enter"), verb(alternate)));
                     }
                     hint
@@ -459,12 +466,14 @@ impl Desktop {
                 && !tab.intake.waiting()
                 && (!tab.intake.busy() || tab.intake.preparing())
                 && tab.opening.is_none();
-            let label = if tab.attachment_check == Some(delivery::AttachmentCheck::Checking) {
+            let label = if tab.checking_delivery {
                 "Checking…"
             } else if tab.sending.is_some() {
-                "Sending"
+                "Sending…"
+            } else if primary_check {
+                "Check earlier delivery"
             } else {
-                match self.mode(key, false) {
+                match keys.primary.mode {
                     Mode::Send => "Send",
                     Mode::Steer => "Steer",
                     Mode::Queue => "Queue",
@@ -489,7 +498,7 @@ impl Desktop {
             .child(if tab.sending.is_some() {
                 mark("clock", 16., ink)
             } else {
-                mark("arrow-up", 20., ink)
+                mark(if primary_check { "clock" } else { "arrow-up" }, 20., ink)
             })
             .when(!ready, |el| {
                 el.bg(p.accent.opacity(0.5))
@@ -545,13 +554,27 @@ impl Desktop {
                     )),
             );
         }
-        if tab.attachment_check == Some(delivery::AttachmentCheck::Checking) {
+        if tab.checking_delivery {
             outer = outer.child(caption("Checking delivery…", p).px(px(8.)));
         } else if tab.uncertain && tab.sending.is_none() {
-            let warning = if tab.attachment_check.is_some() {
-                "Attachment delivery is unconfirmed. Checking won’t resend the message."
+            let warning = if primary_check && keys.alternate.is_some_and(|a| a.checking) {
+                format!(
+                    "Enter and {} check earlier deliveries without resending.",
+                    shortcut("Enter")
+                )
+            } else if primary_check {
+                "Enter checks the earlier delivery without resending. New text stays in the draft."
+                    .to_owned()
+            } else if keys.alternate.is_some_and(|a| a.checking) {
+                format!(
+                    "{} checks the earlier delivery without resending. New text stays in the draft.",
+                    shortcut("Enter")
+                )
+            } else if tab.receipts.has_files() {
+                "The earlier attachment delivery is unconfirmed. Checking won’t resend it."
+                    .to_owned()
             } else {
-                "Delivery is unconfirmed. Checking won’t resend the message. A corrected message starts a new request."
+                "Check the earlier delivery without sending this draft.".to_owned()
             };
             outer = outer.child(
                 row()

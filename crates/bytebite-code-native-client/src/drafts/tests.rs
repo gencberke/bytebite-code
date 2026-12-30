@@ -61,7 +61,7 @@ fn local_retry_preserves_its_observation_and_legacy_attempts_only_recover_receip
         .unwrap();
     drop(store);
     let store = DraftStore::open(dir.path()).unwrap();
-    let saved = store.retry_local(&key, false).unwrap().unwrap();
+    let saved = store.retry_local(&key, Mode::Queue, None).unwrap().unwrap();
     assert_eq!(saved.command, op);
     assert_eq!(saved.observed, Some(observed.clone()));
     let now = LocalTarget::message("new", &summary, Some(&turn)).unwrap();
@@ -72,7 +72,7 @@ fn local_retry_preserves_its_observation_and_legacy_attempts_only_recover_receip
     assert_eq!(repeated.observed, Some(observed));
     store.settle(LOCAL, &key, &receipt(&op, false)).unwrap();
     store.prepare(LOCAL, &key, send("old", "next")).unwrap();
-    let legacy = store.retry_local(&key, false).unwrap().unwrap();
+    let legacy = store.retry_local(&key, Mode::Send, None).unwrap().unwrap();
     assert_eq!(legacy.observed, Some(LocalTarget::receipt_only()));
 }
 
@@ -474,6 +474,197 @@ fn a_failed_delivery_write_cannot_authorize_dispatch() {
 }
 
 #[test]
+fn a_modifier_only_selects_an_offered_alternate_after_a_lost_send() {
+    let dir = tempdir().unwrap();
+    let store = DraftStore::open(dir.path()).unwrap();
+    let key = session_key("one");
+    let first = draft("First.");
+    let idle = ReceiptHints::default().shortcuts(&first, None, Mode::Send, Mode::Send);
+    let (action, alternate) = idle.select(true);
+    assert_eq!(action.mode, Mode::Send);
+    assert!(!alternate);
+    store.save(LOCAL, &key, &first).unwrap();
+    store
+        .prepare_action(LOCAL, &key, send("a", "First."), alternate)
+        .unwrap();
+    let hints = store.receipt_hints(&key).unwrap();
+    let appended = draft("First. Next");
+    let working = hints.shortcuts(&appended, Some("t1"), Mode::Queue, Mode::Queue);
+    assert_eq!(
+        working.select(true),
+        (
+            Action {
+                mode: Mode::Send,
+                checking: true
+            },
+            false
+        )
+    );
+    assert_eq!(working.select(true), working.select(false));
+    // The same rule applies to older records saved with a raw modifier.
+    let legacy_key = session_key("legacy");
+    store.save(LOCAL, &legacy_key, &first).unwrap();
+    let legacy = Command::SendMessage {
+        command_id: "legacy-send".into(),
+        session_id: "legacy".into(),
+        text: first.text.clone(),
+    };
+    store
+        .prepare_action(LOCAL, &legacy_key, legacy, true)
+        .unwrap();
+    let old = store.receipt_hints(&legacy_key).unwrap().shortcuts(
+        &first,
+        Some("t1"),
+        Mode::Queue,
+        Mode::Queue,
+    );
+    assert_eq!(old, working);
+    let steerable = hints.shortcuts(&appended, Some("t1"), Mode::Queue, Mode::Steer);
+    assert_eq!(
+        steerable.select(true),
+        (
+            Action {
+                mode: Mode::Steer,
+                checking: false
+            },
+            true
+        )
+    );
+    let changed = hints.shortcuts(&draft("Correction"), Some("t1"), Mode::Queue, Mode::Queue);
+    assert_eq!(
+        changed.select(true),
+        (
+            Action {
+                mode: Mode::Queue,
+                checking: false
+            },
+            false
+        )
+    );
+}
+
+#[test]
+fn a_lost_alternate_queue_leaves_primary_steer_available() {
+    let dir = tempdir().unwrap();
+    let store = DraftStore::open(dir.path()).unwrap();
+    let key = session_key("one");
+    let message = draft("next");
+    store.save(LOCAL, &key, &message).unwrap();
+    let queue = serde_json::from_value(json!({
+        "kind":"queueMessage","sessionId":"one","text":"next","commandId":"first",
+        "modelSelection":{"provider":"test","model":"test"}
+    }))
+    .unwrap();
+    store.prepare_action(LOCAL, &key, queue, true).unwrap();
+    let keys = store.receipt_hints(&key).unwrap().shortcuts(
+        &message,
+        Some("t1"),
+        Mode::Steer,
+        Mode::Queue,
+    );
+    assert_eq!(
+        keys.select(true),
+        (
+            Action {
+                mode: Mode::Queue,
+                checking: true
+            },
+            true
+        )
+    );
+    let (action, alternate) = keys.select(false);
+    assert_eq!(
+        action,
+        Action {
+            mode: Mode::Steer,
+            checking: false
+        }
+    );
+    let steer = Command::SteerTurn {
+        command_id: "second".into(),
+        session_id: "one".into(),
+        expected_turn_id: "t1".into(),
+        expected_provider_instance: "provider".into(),
+        text: message.text.clone(),
+        skills: None,
+    };
+    let actual = store
+        .prepare_action(LOCAL, &key, steer.clone(), alternate)
+        .unwrap();
+    assert_eq!(actual, steer);
+}
+
+#[test]
+fn a_saved_steer_is_bound_to_its_own_turn_even_on_the_primary_shortcut() {
+    for alternate in [false, true] {
+        let dir = tempdir().unwrap();
+        let store = DraftStore::open(dir.path()).unwrap();
+        let key = session_key("one");
+        let message = draft("First.");
+        let steer = |id: &str, turn: &str| Command::SteerTurn {
+            command_id: id.into(),
+            session_id: "one".into(),
+            expected_turn_id: turn.into(),
+            expected_provider_instance: "provider".into(),
+            text: message.text.clone(),
+            skills: None,
+        };
+        store.save(LOCAL, &key, &message).unwrap();
+        let first = steer("a", "t1");
+        store
+            .prepare_action(LOCAL, &key, first.clone(), alternate)
+            .unwrap();
+        let hints = store.receipt_hints(&key).unwrap();
+        let settled = hints.shortcuts(&message, Some("t1"), Mode::Send, Mode::Send);
+        assert_eq!(
+            settled.select(alternate).0,
+            Action {
+                mode: Mode::Steer,
+                checking: true
+            }
+        );
+        assert_eq!(
+            store
+                .retry_local(&key, Mode::Steer, Some("t1"))
+                .unwrap()
+                .unwrap()
+                .command,
+            first
+        );
+        assert!(
+            store
+                .retry_local(&key, Mode::Steer, Some("t2"))
+                .unwrap()
+                .is_none()
+        );
+        let (normal, other) = if alternate {
+            (Mode::Queue, Mode::Steer)
+        } else {
+            (Mode::Steer, Mode::Queue)
+        };
+        let next = hints.shortcuts(&message, Some("t2"), normal, other);
+        assert_eq!(
+            next.select(alternate).0,
+            Action {
+                mode: Mode::Steer,
+                checking: false
+            }
+        );
+        let prepared = store
+            .prepare_local(
+                &key,
+                steer("b", "t2"),
+                alternate,
+                Some(Edit::Stored(&message, Some("t2"))),
+                Some(LocalTarget::receipt_only()),
+            )
+            .unwrap();
+        assert_eq!(prepared.command, steer("b", "t2"));
+        assert!(prepared.admission.is_some());
+    }
+}
+
+#[test]
 fn primary_retry_keeps_its_identity_when_the_provider_becomes_steerable() {
     let dir = tempdir().unwrap();
     let store = DraftStore::open(dir.path()).unwrap();
@@ -679,7 +870,7 @@ fn a_new_file_added_after_an_unconfirmed_send_stays_visible_with_later_words() {
         drop(store);
         let store = DraftStore::open(dir.path()).unwrap();
         if with_file {
-            assert!(store.retry_local(&key, false).unwrap().is_none());
+            assert!(store.retry_local(&key, Mode::Send, None).unwrap().is_none());
         }
         let editor = store.settle(LOCAL, &key, &receipt(&sent, true)).unwrap();
         assert!(editor.keep_editor && !editor.uncertain);
@@ -715,7 +906,7 @@ fn removing_a_chip_preserves_the_pending_host_receipt_after_restart() {
     let retained = attachments::retained(dir.path()).unwrap();
     assert!(retained.contains(&(Some("one".into()), "host".into())));
     let store = DraftStore::open(dir.path()).unwrap();
-    assert!(store.retry_local(&key, false).unwrap().is_none());
+    assert!(store.retry_local(&key, Mode::Send, None).unwrap().is_none());
     let original = store.attachment_to_check(&key).unwrap();
     assert_eq!(original.id(), "op");
     let result = store
@@ -871,7 +1062,7 @@ fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
             .unwrap();
         drop(store);
         let store = DraftStore::open(dir.path()).unwrap();
-        assert!(store.retry_local(&key, false).unwrap().is_none());
+        assert!(store.retry_local(&key, Mode::Send, None).unwrap().is_none());
         let proposal = attached("new", &corrected.text, corrected.attachment_ids.clone());
         assert!(
             store

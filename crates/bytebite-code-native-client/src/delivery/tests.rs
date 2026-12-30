@@ -1,6 +1,6 @@
 //! The window may disappear after admission and before settlement. Exercise
 //! the real two stores and ordinary dispatch lane, with no GUI or live CLI.
-use super::{Command, CommandOutcome, Composers, Draft, DraftStore, Engine, Model, Receipts};
+use super::{Command, CommandOutcome, Composers, Draft, DraftStore, Engine, Mode, Model, Receipts};
 use crate::connection::Connection;
 use async_channel::Sender;
 use async_trait::async_trait;
@@ -139,14 +139,24 @@ fn recover(delete: bool, edit: &str) {
                     &draft("newer visible text"),
                     first(FIRST),
                     false,
+                    None,
                     None
                 )
                 .is_err()
         );
         assert!(!client.has_pending(&opened.editor));
         let token = client
-            .send(&opened.editor, &draft(FIRST), first(FIRST), false, None)
+            .send(
+                &opened.editor,
+                &draft(FIRST),
+                first(FIRST),
+                false,
+                None,
+                None,
+            )
             .unwrap();
+        assert!(!token.checking);
+        let token = token.token;
         assert_ne!(token, "presentation");
         assert!(
             !client.actions().send(Command::SelectSession {
@@ -177,7 +187,9 @@ fn recover(delete: bool, edit: &str) {
         let reopened = client.open_editor(None, &model).unwrap();
         assert!(reopened.uncertain);
         assert_eq!(reopened.draft, draft(edit));
-        let earlier = client.earlier_message(&reopened.editor, false).unwrap();
+        let earlier = client
+            .earlier_message(&reopened.editor, Mode::Send, None)
+            .unwrap();
         assert_eq!(
             earlier.as_ref().map(Command::id),
             (!replaced).then_some(token.as_str())
@@ -194,7 +206,9 @@ fn recover(delete: bool, edit: &str) {
         let checked = if replaced {
             client.check_latest(&reopened.editor)
         } else {
-            client.check_earlier(&reopened.editor, false, &token)
+            client
+                .check_earlier(&reopened.editor, Mode::Send, None, &token)
+                .map(|v| v.token)
         };
         assert_eq!(checked.unwrap(), token);
         let check = result(&results, &token).await;
@@ -203,9 +217,17 @@ fn recover(delete: bool, edit: &str) {
             // Ordinary Send on the continuing edit must choose the same
             // pending identity and perform only another receipt lookup.
             let repeated = client
-                .send(&reopened.editor, &reopened.draft, first(edit), false, None)
+                .send(
+                    &reopened.editor,
+                    &reopened.draft,
+                    first(edit),
+                    false,
+                    None,
+                    None,
+                )
                 .unwrap();
-            assert_eq!(repeated, token);
+            assert!(repeated.checking);
+            assert_eq!(repeated.token, token);
             assert!(result(&results, &token).await.is_err());
             assert!(client.has_pending(&reopened.editor));
         } else {
@@ -243,7 +265,7 @@ fn recover(delete: bool, edit: &str) {
             assert!(model.snapshot.sessions.is_empty());
             assert_eq!(first_editor.draft, draft(edit));
             assert!(matches!(
-                client.earlier_message(&first_editor.editor, false).unwrap(),
+                client.earlier_message(&first_editor.editor, Mode::Send, None).unwrap(),
                 Some(Command::StartSession { command_id, text, .. }) if command_id == token && text == FIRST
             ));
         } else {
@@ -297,6 +319,7 @@ fn a_caller_cannot_publish_a_lookup_as_a_new_session_message() {
             command,
             false,
             Some(bytebite_code_engine::LocalTarget::receipt_only()),
+            None,
         );
         assert!(sent.is_err());
         assert!(!client.has_pending(&opened.editor));

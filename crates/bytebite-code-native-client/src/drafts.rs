@@ -4,6 +4,9 @@ pub mod attachments;
 mod beta;
 mod database;
 mod message;
+mod shortcuts;
+use shortcuts::same_turn;
+pub use shortcuts::{Action, Mode, ReceiptHints, Shortcuts};
 #[cfg(test)]
 mod tests;
 
@@ -20,7 +23,7 @@ pub const LOCAL: &str = "";
 
 #[derive(Clone, Copy)]
 pub(super) enum Edit<'a> {
-    Stored(&'a Draft),
+    Stored(&'a Draft, Option<&'a str>),
     Side(&'a Draft),
 }
 
@@ -208,6 +211,7 @@ impl DraftStore {
             .map(|a| a.command))
     }
 
+    #[cfg(test)]
     fn retry_attempt(
         &self,
         scope: &str,
@@ -218,13 +222,6 @@ impl DraftStore {
         Ok(attempts.into_iter().rev().find(|attempt| {
             !attempt.check_only && attempt.alternate == alternate && draft.continues(&attempt.sent)
         }))
-    }
-
-    pub fn retry_local(&self, key: &str, alternate: bool) -> Result<Option<Outgoing>, String> {
-        let session = target(key)?[0] == "session";
-        Ok(self
-            .retry_attempt(LOCAL, key, alternate)?
-            .map(|a| a.outgoing(session)))
     }
 
     /// Prefer unresolved files still on screen. Removing the last chip must
@@ -334,12 +331,17 @@ impl DraftStore {
             draft,
             mut attempts,
         } = self.entry(scope, key)?;
-        if let Some(Edit::Stored(visible)) = edit
+        if let Some(Edit::Stored(visible, _)) = edit
             && visible != &draft
         {
             return Err("The saved draft has changed. Review it before sending.".into());
         }
         let proposed = Submission::inspect(key, &command)?;
+        if let Some(Edit::Stored(_, latest)) = edit
+            && !same_turn(proposed.turn, latest)
+        {
+            return Err("The active turn changed. Review the latest turn before steering.".into());
+        }
         for index in (0..attempts.len()).rev() {
             let attempt = &attempts[index];
             let previous = Submission::inspect(key, &attempt.command)?;
@@ -355,7 +357,23 @@ impl DraftStore {
                 previous.mode == proposed.mode
                     || (!alternate && !attempt.alternate && proposed.mode != "steer")
             };
+            // Do not let the primary fallback resurrect a stale Steer. Keep
+            // checking file ownership below, even for a superseded Turn.
+            let current = match edit {
+                Some(Edit::Stored(_, latest)) => {
+                    if !attempt.check_only
+                        && previous.turn.is_some()
+                        && latest.is_none()
+                        && draft.continues(&attempt.sent)
+                    {
+                        return Err("Check the latest turn before sending.".into());
+                    }
+                    same_turn(previous.turn, latest)
+                }
+                _ => true,
+            };
             if !attempt.check_only
+                && current
                 && (same_action || (!alternate && !attempt.alternate))
                 && draft.continues(&attempt.sent)
             {

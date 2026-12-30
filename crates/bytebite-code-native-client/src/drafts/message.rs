@@ -143,12 +143,14 @@ impl Draft {
         // First sends with unresolved files can acquire a second, distinct
         // file. Reusing the old command would silently omit the addition.
         (sent.attachment_ids.is_empty() || self.attachment_ids == sent.attachment_ids)
-            && self.after_acceptance(sent).is_some()
+            && self.comments.starts_with(&sent.comments)
+            && self.skills.starts_with(&sent.skills)
+            && self.remaining_text(sent).is_some()
     }
 
     /// Only consume a sent prefix when there is a word boundary and none of
     /// its references or selected context has been replaced.
-    pub(super) fn after_acceptance(&self, sent: &Self) -> Option<Self> {
+    fn remaining_text<'a>(&'a self, sent: &Self) -> Option<(&'a str, Vec<&'a str>)> {
         let (now, refs) = split_references(&self.text);
         let (before, old_refs) = split_references(&sent.text);
         let added = now.strip_prefix(before)?;
@@ -167,10 +169,16 @@ impl Draft {
         } else {
             added.trim_start()
         };
+        Some((
+            rest,
+            refs.into_iter().filter(|r| !old_refs.contains(r)).collect(),
+        ))
+    }
+
+    pub(super) fn after_acceptance(&self, sent: &Self) -> Option<Self> {
+        let (rest, refs) = self.remaining_text(sent)?;
         Some(Self {
-            text: paragraphs(
-                std::iter::once(rest).chain(refs.into_iter().filter(|r| !old_refs.contains(r))),
-            ),
+            text: paragraphs(std::iter::once(rest).chain(refs)),
             comments: self
                 .comments
                 .strip_prefix(sent.comments.as_slice())?

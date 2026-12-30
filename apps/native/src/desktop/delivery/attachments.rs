@@ -1,27 +1,32 @@
 //! Read the outcome of a previous send without starting provider work.
 use super::*;
 
-/// Compute availability when delivery state changes, never on each frame.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(in crate::desktop) enum AttachmentCheck {
-    Ready,
-    Checking,
-}
-
-impl AttachmentCheck {
-    pub(in crate::desktop) fn for_target(
-        uncertain: bool,
-        editor: &Editor,
-        composers: &Composers,
-    ) -> Option<Self> {
-        (uncertain && composers.can_check_files(editor)).then_some(Self::Ready)
+/// Refresh only when the journal changes. Hints never authorize a command.
+pub(in crate::desktop) fn receipt_hints(
+    uncertain: bool,
+    editor: &Editor,
+    composers: &Composers,
+) -> edits::ReceiptHints {
+    if uncertain {
+        composers.receipt_hints(editor).unwrap_or_default()
+    } else {
+        edits::ReceiptHints::default()
     }
 }
 
 impl Tab {
+    pub(in crate::desktop) fn latest_delivery_turn(&self) -> Option<&str> {
+        let control = self.control()?;
+        let turn = control.latest_turn.as_ref()?;
+        (self.session.as_ref() == Some(&control.session_id)
+            && turn.session_id == control.session_id)
+            .then_some(turn.id.as_str())
+    }
+
     pub(in crate::desktop) fn set_uncertain(&mut self, uncertain: bool, composers: &Composers) {
         self.uncertain = uncertain;
-        self.attachment_check = AttachmentCheck::for_target(uncertain, &self.editor, composers);
+        self.checking_delivery = false;
+        self.receipts = receipt_hints(uncertain, &self.editor, composers);
     }
 }
 
@@ -42,7 +47,7 @@ impl Desktop {
             || !self.visible_conversation(key)
             || !self.tabs.get(&key).is_some_and(|tab| {
                 tab.uncertain
-                    && tab.attachment_check != Some(AttachmentCheck::Checking)
+                    && !tab.checking_delivery
                     && tab.sending.is_none()
                     && !tab.intake.busy()
                     && tab.archive.is_none()
@@ -55,11 +60,12 @@ impl Desktop {
             return;
         }
         let target = self.tabs[&key].editor.clone();
-        if self.tabs[&key].attachment_check.is_none() {
+        if !self.tabs[&key].receipts.has_files() {
             let tab = self.tabs.get_mut(&key).unwrap();
             match self.composers.check_latest(&target) {
                 Ok(token) => {
                     tab.sending = Some(token);
+                    tab.checking_delivery = true;
                     tab.fault = None;
                 }
                 Err(error) => tab.fault = Some(error),
@@ -79,7 +85,7 @@ impl Desktop {
         };
         let token = read.token().to_owned();
         tab.sending = Some(token.clone());
-        tab.attachment_check = Some(AttachmentCheck::Checking);
+        tab.checking_delivery = true;
         tab.fault = None;
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
@@ -90,7 +96,6 @@ impl Desktop {
                 }) else {
                     return;
                 };
-                tab.attachment_check = Some(AttachmentCheck::Ready);
                 match checked.and_then(|proof| this.composers.files_checked(&target, proof)) {
                     Ok(edits::AttachmentStatus::Received(receipt)) => {
                         this.received(&token, Ok(receipt), window, cx)
@@ -105,6 +110,7 @@ impl Desktop {
                     }
                     Err(error) => {
                         tab.sending = None;
+                        tab.checking_delivery = false;
                         tab.fault = Some(error);
                     }
                 }

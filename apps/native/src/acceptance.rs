@@ -152,6 +152,7 @@ enum Step {
     },
     HoldMessageCopy,
     ReleaseMessageCopy,
+    LoseFollowup,
     HoldFirstReceipt,
     WaitFirstReceipt {
         #[serde(default)]
@@ -241,6 +242,7 @@ enum Key {
     Space,
     ShiftSpace,
     Enter,
+    ModifiedEnter,
     MenuEnter,
     DialogEnter,
     PanelEnter,
@@ -409,6 +411,8 @@ impl Plan {
         })??;
         let mut files = files::Samples::default();
         let mut held = None;
+        let mut followup = None;
+        let mut delivery_events: Vec<Value> = Vec::new();
         let mut first_wait = None;
         let mut first_receipt = None;
         let mut copy_permit = None;
@@ -623,6 +627,13 @@ impl Plan {
                 }
                 Step::ReleaseMessageCopy => {
                     drop(copy_permit.take().context("no message copy held")?);
+                }
+                Step::LoseFollowup => {
+                    ensure!(followup.is_none(), "follow-up already armed");
+                    followup = cx.update(|_, cx| {
+                        desktop.read_with(cx, |d, _| d.dispatch.lose_followup())
+                    })??;
+                    ensure!(followup.is_some(), "could not arm follow-up loss");
                 }
                 Step::HoldFirstReceipt => {
                     ensure!(
@@ -1382,6 +1393,14 @@ impl Plan {
                             require_editor(desktop, w, cx)?;
                             "enter"
                         }
+                        Key::ModifiedEnter => {
+                            require_editor(desktop, w, cx)?;
+                            if cfg!(target_os = "macos") {
+                                "cmd-enter"
+                            } else {
+                                "ctrl-enter"
+                            }
+                        }
                         Key::DialogEnter => {
                             ensure!(w.has_active_dialog(cx), "expected a dialog");
                             "enter"
@@ -1494,6 +1513,12 @@ impl Plan {
                 })?,
             }
             let mut state = cx.update(|window, cx| snapshot(desktop, window, cx))??;
+            if let Some(events) = &followup {
+                while let Ok(event) = events.try_recv() {
+                    delivery_events.push(event);
+                }
+                state["delivery_events"] = json!(delivery_events);
+            }
             if let Some(command) = pending_id {
                 state["pending_first"] = json!(command);
             }
@@ -1925,6 +1950,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    state["delivery_uncertain"] = json!(tab.is_some_and(|t| t.uncertain));
+    state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
+    state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
+    state["distinct_modes"] =
+        json!(tab.is_some() && d.mode(d.active, false) != d.mode(d.active, true));
     visible::inspect(d, w, cx, &mut state);
     let shown = d.sidebar_state.grouping(&d.model);
     let saved = crate::activity::sidebar_grouping(&d.model.settings);

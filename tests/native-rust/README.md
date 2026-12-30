@@ -170,6 +170,21 @@ admission, dispatch count and reopened draft separately.
 
 ## Keyboard checks
 
+Use a visible Mac or Windows window for the two follow-up shortcuts. Each
+case discards the result of one committed Send, appends text and presses
+Cmd+Enter or Ctrl+Enter through the focused editor.
+
+- `lost-send-modifier` holds the provider start. With no alternate action
+  available, both keys must check the original receipt. Require an empty
+  queue, no extra Turn and the appended words still in the draft.
+- `lost-send-steer` lets the provider accept steering. The same shortcut
+  must issue one distinct Steer with the full text. The earlier delivery
+  remains separately checkable.
+
+Compare `delivery_events`, the scripted peer trace and the saved draft.
+The five captures distinguish sending, uncertain delivery, a pending check
+or alternate action, and the settled result.
+
 On macOS, `node tests/native-rust/flow.mjs --bin target/release --case session-menu-keys --background`
 exercises the focus order and keyboard activation without taking the
 foreground. The driver paints a hidden window and starts the scripted peer

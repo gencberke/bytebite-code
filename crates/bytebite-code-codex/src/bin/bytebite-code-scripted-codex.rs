@@ -1105,6 +1105,16 @@ async fn serve() {
                         let thread = p["threadId"].as_str().unwrap();
                         let thread_state = threads.get_mut(thread).expect("known thread");
                         assert!(!thread_state.active, "second prompt before the first Turn settled");
+                        // Arm after the first terminal. The follow-up is already
+                        // committed, but cannot yet advertise a native Turn ID.
+                        if scenario == "measure-reply" && dir.join("hold-followup-start").is_file() {
+                            std::fs::write(dir.join("followup-received"), b"").unwrap();
+                            let deadline = std::time::Instant::now() + Duration::from_secs(25);
+                            while !dir.join("release-followup").is_file() {
+                                assert!(std::time::Instant::now() < deadline, "follow-up gate timed out");
+                                tokio::time::sleep(Duration::from_millis(10)).await;
+                            }
+                        }
                         if thread_state.prompt_count == 0 {
                             assert_eq!(p["sandboxPolicy"],thread_state.thread_sandbox);
                         } else {
@@ -1460,6 +1470,9 @@ async fn serve() {
                             thread_state.held_steer=Some(id.clone());
                         } else {
                             send(json!({"id":id,"result":{"turnId":turn}})).await;
+                            if scenario == "measure-reply" && dir.join("hold-followup-end").is_file() {
+                                std::fs::write(dir.join("followup-steered"), b"").unwrap();
+                            }
                         }
                     },
                     // A note for the working Turn. Codex answers `{}` whether the

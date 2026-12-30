@@ -8,7 +8,7 @@ use crate::{
 };
 use bytebite_code_contracts::{Command, CommandReceipt, HistoryReadErrorCode};
 use bytebite_code_engine::{Engine, LocalTarget};
-pub use drafts::{Draft, ReviewComment};
+pub use drafts::{Action, Draft, Mode, ReceiptHints, ReviewComment, Shortcuts};
 use std::sync::Arc;
 
 pub mod fork;
@@ -20,6 +20,11 @@ const UNKNOWN: &str =
 const BUSY: &str = "The engine is busy or disconnected. Try again.";
 
 pub type LocalMessages = (Composers, Receipts);
+
+pub struct Submitted {
+    pub token: String,
+    pub checking: bool,
+}
 
 pub struct Composers {
     pub(crate) store: DraftStore,
@@ -195,12 +200,13 @@ impl Composers {
     pub fn earlier_message(
         &self,
         editor: &Editor,
-        alternate: bool,
+        mode: Mode,
+        latest: Option<&str>,
     ) -> Result<Option<Command>, String> {
         self.verify(editor)?;
         Ok(self
             .store
-            .retry_local(editor.key(), alternate)?
+            .retry_local(editor.key(), mode, latest)?
             .map(|o| o.command))
     }
 
@@ -210,8 +216,9 @@ impl Composers {
             .map_or(true, |(_, pending)| pending)
     }
 
-    pub fn can_check_files(&self, editor: &Editor) -> bool {
-        self.verify(editor).is_ok() && self.store.attachment_to_check(editor.key()).is_ok()
+    pub fn receipt_hints(&self, editor: &Editor) -> Result<ReceiptHints, String> {
+        self.verify(editor)?;
+        self.store.receipt_hints(editor.key())
     }
 
     pub fn check_files(&self, editor: &Editor) -> Result<AttachmentRead, String> {
@@ -266,17 +273,21 @@ impl Composers {
     pub fn check_earlier(
         &self,
         editor: &Editor,
-        alternate: bool,
+        mode: Mode,
+        latest: Option<&str>,
         token: &str,
-    ) -> Result<String, String> {
+    ) -> Result<Submitted, String> {
         let original = self
-            .earlier_message(editor, alternate)?
+            .earlier_message(editor, mode, latest)?
             .filter(|c| c.id() == token)
             .ok_or("The pending message changed. Check the draft again.")?;
         if !self.dispatch.check_message(original) {
             return Err(BUSY.into());
         }
-        Ok(token.to_owned())
+        Ok(Submitted {
+            token: token.to_owned(),
+            checking: true,
+        })
     }
 
     /// Accept the visible proposal only if its text, files and target still
@@ -288,7 +299,8 @@ impl Composers {
         mut proposal: Command,
         alternate: bool,
         observed: Option<LocalTarget>,
-    ) -> Result<String, String> {
+        latest: Option<&str>,
+    ) -> Result<Submitted, String> {
         self.verify(editor)?;
         if observed.as_ref() == Some(&LocalTarget::receipt_only()) {
             return Err("Check the current session before sending.".into());
@@ -313,7 +325,7 @@ impl Composers {
             Some(if editor.side {
                 drafts::Edit::Side(draft)
             } else {
-                drafts::Edit::Stored(draft)
+                drafts::Edit::Stored(draft, latest)
             }),
             observed,
         )?;
@@ -327,7 +339,10 @@ impl Composers {
             self.store.not_dispatched(editor.key(), &token, admission)?;
             return Err(BUSY.into());
         }
-        Ok(token)
+        Ok(Submitted {
+            token,
+            checking: admission.is_none(),
+        })
     }
 
     /// Called after flushing any newer visible edits. The proof is consumed

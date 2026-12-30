@@ -278,8 +278,18 @@ try {
       throw error
     })
   }
-  // Hold the second response until both the working turn and draft are visible.
   const eventsFile = path('evidence/events.jsonl')
+  if (journey.followupGate && (await observed(eventsFile, '"name":"arm-followup"'))) {
+    // CompletedSession has already consumed its terminal. Hold the next
+    // native start or its terminal, never the controller or engine.
+    const alternate = journey.followupGate === 'end'
+    if (alternate) await rm(join(control, 'continue'))
+    await writeFile(join(control, 'hold-followup-' + journey.followupGate), '', { flag: 'wx' })
+    if (await observed(eventsFile, '"name":"finish-followup"')) {
+      await writeFile(join(control, alternate ? 'continue' : 'release-followup'), '', { flag: 'wx' })
+    }
+  }
+  // Hold the second response until both the working turn and draft are visible.
   // Gate the lock on actual peer work, not just a Working summary.
   if (journey.stopBeforeReceipt && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"'))) {
     await writeFile(join(control, 'provider-streaming'), '', { flag: 'wx' })
