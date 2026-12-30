@@ -242,9 +242,10 @@ impl Preferences {
             self.appearance = appearance_from_settings(&self.settings);
         }
         let snapshot = &model.snapshot;
-        self.sync_periods(&snapshot.epoch, &model.settings);
+        let reset = self.sync_periods(&snapshot.epoch, &model.settings);
         let read_only = onboarding && snapshot.storage.as_ref().is_some_and(|s| s.error.is_some());
-        let mut redraw = opening || changed || dark_changed || self.setup_read_only != read_only;
+        let mut redraw =
+            opening || reset || changed || dark_changed || self.setup_read_only != read_only;
         self.setup_read_only = read_only;
         // Once a job starts, the engine takes over. Never attach an old
         // refusal to a replaced profile or to a later provider check.
@@ -299,6 +300,17 @@ impl Preferences {
                 .iter()
                 .any(|(key, n)| self.provider_sessions.get(*key) != Some(n))
         {
+            if let Some(providers::ProfileForm::Remove {
+                instance,
+                saving: None,
+                ..
+            }) = &self.profile_form
+                && counts.get(instance.as_str()) != self.provider_sessions.get(instance)
+            {
+                // A newly affected Session needs a new confirmation, even
+                // if the redraw would leave Remove under the pointer.
+                self.profile_form = None;
+            }
             self.provider_sessions = counts
                 .into_iter()
                 .map(|(key, n)| (key.to_owned(), n))
@@ -411,9 +423,9 @@ impl Preferences {
         command: Command,
         target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.onboarding && self.setup_read_only {
-            return;
+            return false;
         }
         let tracked = self.track_change(&command);
         let sidebar = match &command {
@@ -428,7 +440,8 @@ impl Preferences {
             }
             _ => None,
         };
-        self.notice = if self.dispatch.submit(command, target) {
+        let submitted = self.dispatch.submit(command, target);
+        self.notice = if submitted {
             if let Some(event) = sidebar {
                 cx.emit(event);
             }
@@ -440,6 +453,7 @@ impl Preferences {
             Some("The application is busy. Your change was not sent. Try again.".into())
         };
         cx.notify();
+        submitted
     }
 
     fn save(&mut self, key: &'static str, value: Value, cx: &mut Context<Self>) {

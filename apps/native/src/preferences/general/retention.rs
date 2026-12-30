@@ -126,8 +126,9 @@ impl Preferences {
         &mut self,
         epoch: &str,
         settings: &SettingsSnapshot,
-    ) {
-        if self.general_state.periods.epoch != epoch {
+    ) -> bool {
+        let reset = self.general_state.periods.epoch != epoch;
+        if reset {
             self.general_state.retention = None;
             self.general_state.periods = Periods {
                 epoch: epoch.to_owned(),
@@ -135,6 +136,7 @@ impl Preferences {
             };
         }
         self.general_state.periods.observe(settings);
+        reset
     }
 
     #[cfg(feature = "driver")]

@@ -317,8 +317,7 @@ impl Preferences {
             },
         };
         let token = command.id().to_owned();
-        self.send(command, cx);
-        if self.notice.is_none()
+        if self.send_to(command, None, cx)
             && let Some(ProfileForm::Configure { saving, .. }) = &mut self.profile_form
         {
             *saving = Some(token);
@@ -544,6 +543,7 @@ impl Preferences {
                     "Remove"
                 };
                 let enabled = saving.is_none()
+                    && !self.setup_read_only
                     && self
                         .checks
                         .iter()
@@ -587,8 +587,7 @@ impl Preferences {
                                     },
                                 };
                                 let token = command.id().to_owned();
-                                this.send(command, cx);
-                                if this.notice.is_none()
+                                if this.send_to(command, None, cx)
                                     && let Some(ProfileForm::Remove { saving, .. }) =
                                         &mut this.profile_form
                                 {
