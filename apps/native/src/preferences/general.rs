@@ -1,8 +1,6 @@
 //! Host-bound application preferences. No independent profile discovery or
 //! provider calls. The local engine owns the saved values and diagnostics.
 mod archive;
-pub use archive::Stamp as ArchiveStamp;
-pub use archive::archived_label;
 #[cfg_attr(not(windows), path = "../../../desktop/src-tauri/src/folder_window.rs")]
 mod folder_window;
 mod releases;
@@ -31,7 +29,7 @@ pub(super) struct GeneralState {
     log_scroll: ScrollHandle,
     log_generation: u64,
     folder: Folder,
-    archive: archive::Archive,
+    restore_focus: Option<archive::RestoreFocus>,
     retention: Option<retention::Proposal>,
     periods: retention::Periods,
     pending: Vec<(String, Change)>,
@@ -52,11 +50,9 @@ enum Log {
     Read(Result<LocalErrorLogSnapshot, String>),
 }
 
-enum Change {
-    Setting(String, Option<Value>),
-    // Only a list action owns a row error. The conversation and Undo
-    // handle their own receipts but all four controls share pending state.
-    Restore(String, Option<archive::Stamp>),
+struct Change {
+    key: String,
+    value: Option<Value>,
 }
 
 impl GeneralState {
@@ -73,7 +69,7 @@ impl GeneralState {
             log_scroll: ScrollHandle::new(),
             log_generation: 0,
             folder: Folder::Idle,
-            archive: Default::default(),
+            restore_focus: None,
             retention: None,
             periods: Default::default(),
             pending: Vec::new(),
@@ -86,7 +82,7 @@ impl GeneralState {
         self.log = Log::Closed;
         self.log_generation += 1;
         self.folder = Folder::Idle;
-        self.archive.leave_settings();
+        self.restore_focus = None;
         self.usage.leave();
         self.retention = None;
     }
@@ -96,15 +92,11 @@ impl GeneralState {
     }
 
     pub(super) fn saving_settings(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|(_, change)| matches!(change, Change::Setting(..)))
+        !self.pending.is_empty()
     }
 
     fn saving(&self, key: &str) -> bool {
-        self.pending
-            .iter()
-            .any(|(_, action)| matches!(action,Change::Setting(name, _) if name == key))
+        self.pending.iter().any(|(_, action)| action.key == key)
     }
 }
 
@@ -119,10 +111,8 @@ impl Preferences {
             .pending
             .iter()
             .rev()
-            .find_map(|(_, change)| match change {
-                Change::Setting(name, Some(value)) if name == key => Some(value),
-                _ => None,
-            })
+            .filter(|(_, change)| change.key == key)
+            .find_map(|(_, change)| change.value.as_ref())
             .unwrap_or_else(|| self.value(key))
     }
 
@@ -155,20 +145,22 @@ impl Preferences {
         {
             return None;
         }
-        let change = match command {
-            Command::SaveSetting { setting, .. } => Change::Setting(
+        let (key, value) = match command {
+            Command::SaveSetting { setting, .. } => (
                 setting.key.clone(),
                 (self.onboarding || setting.value.is_object()).then(|| setting.value.clone()),
             ),
-            Command::ClearSetting { key, .. } => Change::Setting(key.clone(), None),
-            Command::SetInactivityArchive { .. } => Change::Setting(
+            Command::ClearSetting { key, .. } => (key.clone(), None),
+            Command::SetInactivityArchive { .. } => (
                 bytebite_code_contracts::INACTIVITY_ARCHIVE_SETTING_KEY.into(),
                 None,
             ),
             _ => return None,
         };
         let token = command.id().to_owned();
-        self.general_state.pending.push((token.clone(), change));
+        self.general_state
+            .pending
+            .push((token.clone(), Change { key, value }));
         Some(token)
     }
 
@@ -196,54 +188,26 @@ impl Preferences {
             return false;
         };
         let (_, action) = self.general_state.pending.remove(index);
-        if let Change::Setting(key, _) = &action
-            && matches!(
-                key.as_str(),
-                retention::OUTPUT | bytebite_code_contracts::ARCHIVE_RETENTION_SETTING_KEY
-            )
-        {
+        if matches!(
+            action.key.as_str(),
+            retention::OUTPUT | bytebite_code_contracts::ARCHIVE_RETENTION_SETTING_KEY
+        ) {
             self.refresh_deletion_periods(cx);
         }
-        if matches!(action, Change::Restore(_, None)) {
-            cx.notify();
-            return false;
-        }
-        let restore = matches!(action, Change::Restore(..));
-        if !self.visible && !(restore && self.archive_watched()) {
+        if !self.visible {
             return false;
         }
         let error = match result {
             Ok(r) if r.command_id == command_id && r.accepted => None,
             Ok(r) if r.command_id == command_id => Some(format!(
-                "{} {}",
+                "{} Your last saved settings are still in use.",
                 r.error.as_deref().unwrap_or("The change was declined."),
-                if restore {
-                    "The session could not be restored."
-                } else {
-                    "Your last saved settings are still in use."
-                }
             )),
             _ => Some(
                 "Could not confirm the change. Check the saved value before trying again.".into(),
             ),
         };
-        if let Change::Restore(session, Some(stamp)) = action
-            && self.archive_watched()
-        {
-            let shown =
-                self.general_state
-                    .archive
-                    .restore_result(&session, &stamp, error.as_deref());
-            if !shown && error.is_some() {
-                // A replaced or paged-out row cannot carry this refusal.
-                // Let the desktop display it when only the tray is open.
-                if !self.visible {
-                    cx.notify();
-                    return false;
-                }
-                self.notice = error;
-            }
-        } else if error.is_some() {
+        if error.is_some() {
             self.notice = error;
         }
         cx.notify();

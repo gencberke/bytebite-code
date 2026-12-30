@@ -293,10 +293,7 @@ impl Desktop {
     }
 
     pub(super) fn load_peer_archive(&mut self, peer: &Peer, load: Load, cx: &mut Cx) {
-        if self.closing()
-            || self.preferences.read(cx).tray().is_none()
-            || !self.remote.readable(peer)
-        {
+        if self.closing() || self.archive.read(cx).tray().is_none() || !self.remote.readable(peer) {
             return;
         }
         let remote = self.remote.clone();
@@ -335,7 +332,7 @@ impl Desktop {
                     return;
                 }
                 section.read = None;
-                if !this.remote.readable(&peer) || this.preferences.read(cx).tray().is_none() {
+                if !this.remote.readable(&peer) || this.archive.read(cx).tray().is_none() {
                     section.pause();
                 } else {
                     let epoch = this
@@ -369,7 +366,7 @@ impl Desktop {
     pub(in crate::desktop) fn listed_archive(&self, row: &Archived, cx: &Cx) -> bool {
         !self.closing()
             && (self.sidebar || self.sidebar_peeking())
-            && self.preferences.read(cx).tray().is_some()
+            && self.archive.read(cx).tray().is_some()
             && self.remote.readable(&row.peer)
             && self
                 .archive_section(&row.peer)
@@ -458,7 +455,7 @@ impl Desktop {
                 Some("The remote computer declined Restore.")
             }
         };
-        let visible = self.remote.readable(&row.peer) && self.preferences.read(cx).tray().is_some();
+        let visible = self.remote.readable(&row.peer) && self.archive.read(cx).tray().is_some();
         let section = self.live_archive_mut(&row.peer).filter(|_| visible);
         let mut inline = false;
         if let Some(section) = section {
@@ -493,7 +490,7 @@ impl Desktop {
             // pre-Restore prefix. Only read through its current live route.
             if let Some(peer) = section.live().cloned()
                 && self.remote.readable(&peer)
-                && self.preferences.read(cx).tray().is_some()
+                && self.archive.read(cx).tray().is_some()
             {
                 self.load_peer_archive(&peer, Load::Refresh, cx);
             } else {

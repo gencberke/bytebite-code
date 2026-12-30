@@ -2480,7 +2480,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let Some(values) = state.as_object_mut() {
         values.extend([
             ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
-            ("settings_archive".into(), d.preferences.read(cx).archive_evidence(w)),
+            ("settings_archive".into(), d.preferences.read(cx).archive_evidence(w, cx)),
             ("output_retention".into(), d.preferences.read(cx).output_retention()),
             ("settings_log".into(), d.preferences.read(cx).log_evidence(w)),
             ("unattended".into(), d.preferences.read(cx).unattended_evidence()),
@@ -2557,9 +2557,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("archive_undo".into(), json!(offer.is_some())),
             ("peer_undo".into(),json!(offer.is_some_and(|(_,_,peer)|peer))),
             ("archive_undo_id".into(), json!(offer.map(|(session, _,_)| session))),
-            ("archive_open".into(), json!(d.preferences.read(cx).tray().is_some())),
+            ("archive_open".into(), json!(d.archive.read(cx).tray().is_some())),
             ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
-            ("tray_restoring".into(), json!(d.preferences.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.preferences.read(cx).restoring(&row.details.session_id))))),
+            ("tray_restoring".into(), json!(d.archive.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.archive.read(cx).restoring(&row.details.session_id))))),
             ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
             ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
                 .iter().all(|label| d.driver_activity_archive(Some(label)).is_some()))),
@@ -2596,8 +2596,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("peer_archive_turns".into(), json!(remote_page.map(|(_,turns)| turns))),
             ("peer_archive_open_id".into(), json!(remote_page.map(|(id,_)| id))),
             ("only_session".into(),json!(match d.model.snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
-            ("archived_rows".into(), json!(d.preferences.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
-            ("archived_id".into(), json!(d.preferences.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.details.session_id))),
+            ("archived_rows".into(), json!(d.archive.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
+            ("archived_id".into(), json!(d.archive.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.details.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
             ("idle_only".into(), json!(d.sidebar_state.driver_idle_only())),
             ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar_state.driver_kept(&s.id)))),
@@ -3720,7 +3720,7 @@ impl Control {
                 Some(format!("{action}-{}", row?.key()))
             }
             ReadArchived | Restore if d.popover.is_none() && rows.is_empty() => {
-                let page = d.preferences.read(cx).tray().filter(|page| !page.loading)?;
+                let page = d.archive.read(cx).tray().filter(|page| !page.loading)?;
                 let [entry] = page.rows.as_slice() else {
                     return None;
                 };

@@ -242,8 +242,7 @@ impl Desktop {
             }
             // A gap may have hidden a restore and an archive with no net
             // change in the active session count.
-            self.preferences
-                .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+            self.archive.update(cx, |archive, cx| archive.refresh(cx));
             // Close the active tab last so its fallback is a surviving neighbor.
             let active = self.active;
             for key in missing

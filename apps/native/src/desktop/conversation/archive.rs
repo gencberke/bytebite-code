@@ -43,7 +43,7 @@ impl Desktop {
             || tab
                 .session
                 .as_deref()
-                .is_some_and(|session| self.preferences.read(cx).restoring(session))
+                .is_some_and(|session| self.archive.read(cx).restoring(session))
         {
             bar = bar.child(caption("Restoring…", p));
         } else if self.online && tab.opening.is_none() {
@@ -71,10 +71,7 @@ impl Desktop {
                         let (Some(archive), Some(history)) = (&tab.archive, &tab.history) else {
                             return;
                         };
-                        if this
-                            .preferences
-                            .read(cx)
-                            .restoring(&archive.details.session_id)
+                        if this.archive.read(cx).restoring(&archive.details.session_id)
                             || archive.epoch != this.model.snapshot.epoch
                             || history.control.session_id != archive.details.session_id
                             || history.control.epoch != this.model.snapshot.epoch
@@ -93,8 +90,8 @@ impl Desktop {
                             session_id: session.clone(),
                         };
                         if this.send_observed(command, Some(archive.restore_target()), cx) {
-                            this.preferences.update(cx, |prefs, cx| {
-                                prefs.track_restore(token.clone(), &session, None, cx)
+                            this.archive.update(cx, |archive, cx| {
+                                archive.track_external_restore(token.clone(), &session, cx)
                             });
                             let tab = this.tabs.get_mut(&key).unwrap();
                             tab.archive_restore = Some(token);

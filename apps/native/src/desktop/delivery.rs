@@ -512,6 +512,19 @@ impl Desktop {
             }
             return;
         }
+        use bytebite_code_native::archive::RestoreReceipt;
+        match self
+            .archive
+            .update(cx, |archive, cx| archive.receipt(token, &result, cx))
+        {
+            RestoreReceipt::Handled => return,
+            RestoreReceipt::Unshown(error) if self.settings || self.onboarding() => {
+                self.preferences
+                    .update(cx, |prefs, cx| prefs.show_archive_error(error, cx));
+                return;
+            }
+            RestoreReceipt::Unshown(_) | RestoreReceipt::Forward => {}
+        }
         if self.preferences.update(cx, |prefs, cx| {
             prefs.receipt(token, &result, waiting, self.model.settings.sequence, cx)
         }) {

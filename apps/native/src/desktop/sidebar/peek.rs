@@ -103,7 +103,7 @@ impl Desktop {
         self.sidebar_state.peek = Peek::Closed;
         cx.defer_in(w, |this, _, cx| {
             if !this.sidebar && !this.sidebar_peeking() {
-                this.preferences.update(cx, |v, cx| v.set_tray(false, cx));
+                this.archive.update(cx, |v, cx| v.set_tray(false, cx));
             }
         });
     }
@@ -131,7 +131,7 @@ impl Desktop {
         } else {
             Peek::Closed
         };
-        self.preferences.update(cx, |v, cx| v.set_tray(false, cx));
+        self.archive.update(cx, |v, cx| v.set_tray(false, cx));
         cx.notify();
     }
 

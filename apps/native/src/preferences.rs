@@ -4,8 +4,6 @@ mod account;
 mod appearance;
 mod controls;
 mod general;
-pub use general::ArchiveStamp;
-pub use general::archived_label;
 mod launch_at_login;
 mod notifications;
 mod onboarding;
@@ -14,6 +12,7 @@ mod providers;
 mod switch;
 mod work;
 
+use crate::archive::LocalArchive;
 use crate::dispatch::{Dispatch, StatusRequests};
 use crate::{
     connection::Model,
@@ -122,7 +121,14 @@ const NAVIGATION: &[(&str, &[Page])] = &[
     ("Agents", &[Page::Providers, Page::Usage]),
 ];
 
+pub struct SharedViews {
+    pub archive: Entity<LocalArchive>,
+    pub status_requests: Entity<StatusRequests>,
+    pub scene: Entity<Scene>,
+}
+
 pub struct Preferences {
+    archive: Entity<LocalArchive>,
     panel_width: f32,
     look: appearance::Look,
     dispatch: Dispatch,
@@ -167,11 +173,21 @@ impl Preferences {
         host: &crate::host::Host,
         remote: Remote,
         dispatch: Dispatch,
-        status_requests: Entity<StatusRequests>,
-        scene: Entity<Scene>,
+        views: SharedViews,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let SharedViews {
+            archive,
+            status_requests,
+            scene,
+        } = views;
+        cx.observe(&archive, |this, _, cx| {
+            if this.visible && !this.onboarding && this.page == Page::Archive {
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe(&status_requests, |this, _, cx| {
             if this.visible && this.page == Page::Providers {
                 cx.notify();
@@ -196,6 +212,7 @@ impl Preferences {
         )
         .detach();
         Self {
+            archive,
             panel_width: 1000.,
             look: Default::default(),
             general_state: general::GeneralState::new(host, cx),
@@ -384,6 +401,7 @@ impl Preferences {
         }
         self.leave_notifications(cx);
         self.visible = false;
+        self.sync_archive(cx);
         self.account.pause();
         self.general_state.dismiss();
         self.look = Default::default();
@@ -416,8 +434,13 @@ impl Preferences {
             self.refresh_account_if_visible(cx);
             self.refresh_login(cx);
             self.refresh_notifications(cx);
-            self.refresh_archive(cx);
+            self.sync_archive(cx);
         }
+        cx.notify();
+    }
+
+    pub fn show_archive_error(&mut self, error: String, cx: &mut Context<Self>) {
+        self.notice = Some(error);
         cx.notify();
     }
 

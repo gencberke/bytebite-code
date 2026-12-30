@@ -385,7 +385,7 @@ impl Desktop {
             return;
         };
         if self.model.session(&offer.session).is_some()
-            || self.preferences.read(cx).restoring(&offer.session)
+            || self.archive.read(cx).restoring(&offer.session)
         {
             return;
         }
@@ -402,8 +402,8 @@ impl Desktop {
             let sent = self.send_observed(command, Some(target), cx);
             if sent {
                 self.release_undo_focus(window, cx);
-                self.preferences.update(cx, |prefs, cx| {
-                    prefs.track_restore(token, &session, None, cx)
+                self.archive.update(cx, |archive, cx| {
+                    archive.track_external_restore(token, &session, cx)
                 });
             }
             self.sidebar_state.undo.restore_submitted(sent);
@@ -416,7 +416,7 @@ impl Desktop {
         let text = format!("Archived “{}”", archived.title);
         let pending = match archived.peer {
             Some(row) => self.restoring_peer(row),
-            None => self.preferences.read(cx).restoring(archived.session),
+            None => self.archive.read(cx).restoring(archived.session),
         };
         Some(
             row()

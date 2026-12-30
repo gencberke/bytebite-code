@@ -2,9 +2,9 @@
 //! and this computer share a single reader and observed local Restore.
 use super::archive_computers::Load;
 use super::*;
-use crate::preferences::ArchiveStamp;
 use crate::remote::{Peer, archive::Archived};
 use bytebite_code_contracts::ArchivedSession;
+use bytebite_code_native::archive::Stamp as ArchiveStamp;
 use bytebite_code_native_client::workspace_access::LocalArchiveEntry;
 
 #[derive(Clone, PartialEq, Eq)]
@@ -194,7 +194,9 @@ impl Desktop {
             .truncate()
             .text_size(px((p.ui_size - 2.).max(10.)))
             .text_color(p.muted)
-            .child(crate::preferences::archived_label(entry.archived_at_ms));
+            .child(bytebite_code_native::archive::archived_label(
+                entry.archived_at_ms,
+            ));
         let open_target = target.clone();
         let open = action(
             format!("open-archived-{key}"),
@@ -300,22 +302,22 @@ impl Desktop {
         self.sidebar = !self.sidebar;
         self.schedule_layout(window, cx);
         if !self.sidebar {
-            self.preferences
-                .update(cx, |prefs, cx| prefs.set_tray(false, cx));
+            self.archive
+                .update(cx, |archive, cx| archive.set_tray(false, cx));
         }
         cx.notify();
     }
 
     pub(super) fn archive_tray(&self, p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
-        let prefs = self.preferences.read(cx);
-        let open = prefs.tray().is_some();
+        let archive = self.archive.read(cx);
+        let open = archive.tray().is_some();
         let computers = self
             .sidebar_state
             .peer_archives
             .as_deref()
             .unwrap_or_default();
-        let count = prefs
-            .archive_count()
+        let count = archive
+            .count()
             .and_then(|local| {
                 computers.iter().try_fold(local, |(n, more), section| {
                     let page = &section.page;
@@ -328,9 +330,9 @@ impl Desktop {
         let top = if undo.is_some() { 64. } else { 36. };
         let header = action("archive", "Archived", p, cx, |this, _, cx| {
             if this.dismiss(cx) {
-                this.preferences
-                    .update(cx, |prefs, cx| prefs.set_tray(prefs.tray().is_none(), cx));
-                cx.notify();
+                this.archive.update(cx, |archive, cx| {
+                    archive.set_tray(archive.tray().is_none(), cx)
+                });
             }
         })
         .track_focus(&self.archive_heading)
@@ -363,7 +365,7 @@ impl Desktop {
             .flex_shrink_0()
             .child(header)
             .children(undo);
-        let Some(page) = self.preferences.read(cx).tray() else {
+        let Some(page) = self.archive.read(cx).tray() else {
             return tray;
         };
         let grouped = !computers.is_empty();
@@ -450,12 +452,12 @@ impl Desktop {
     }
 
     fn tray_more(&mut self, _: &mut Window, cx: &mut Cx) {
-        self.preferences.update(cx, |prefs, cx| prefs.tray_more(cx));
+        self.archive.update(cx, |archive, cx| archive.tray_more(cx));
     }
 
     fn tray_row(&self, groups: &[Group], mut index: usize, p: Palette, cx: &Cx) -> Div {
-        let prefs = self.preferences.read(cx);
-        let Some(page) = prefs.tray() else {
+        let archive = self.archive.read(cx);
+        let Some(page) = archive.tray() else {
             return div();
         };
         for (number, group) in groups.iter().enumerate() {
@@ -541,7 +543,7 @@ impl Desktop {
                         selected,
                         readable: true,
                         writable: !self.closing() && !page.loading,
-                        restoring: prefs.restoring(&row.details.session_id),
+                        restoring: archive.restoring(&row.details.session_id),
                         error: page.restore_error(row),
                     }
                 };
@@ -569,8 +571,8 @@ impl Desktop {
         stamp: &ArchiveStamp,
         cx: &'a App,
     ) -> Option<&'a LocalArchiveEntry> {
-        let prefs = self.preferences.read(cx);
-        let page = prefs.tray()?;
+        let archive = self.archive.read(cx);
+        let page = archive.tray()?;
         if !(self.sidebar || self.sidebar_peeking())
             || self.closing()
             || self.model.session(session).is_some()
@@ -584,8 +586,7 @@ impl Desktop {
     }
 
     fn read_from_tray(&mut self, session: &str, stamp: &ArchiveStamp, w: &mut Window, cx: &mut Cx) {
-        if !self.online || !self.can_select_tab(cx) || self.preferences.read(cx).restoring(session)
-        {
+        if !self.online || !self.can_select_tab(cx) || self.archive.read(cx).restoring(session) {
             return;
         }
         if let Some(row) = self.tray_entry(session, stamp, cx).cloned() {
@@ -603,11 +604,10 @@ impl Desktop {
         if self.can_select_tab(cx)
             && self.tray_entry(session, stamp, cx).is_some()
             && self
-                .preferences
-                .update(cx, |prefs, cx| prefs.restore_archived(session, stamp, cx))
+                .archive
+                .update(cx, |archive, cx| archive.restore(session, stamp, cx))
         {
             self.archive_heading.focus(w, cx);
-            cx.notify();
         }
     }
 

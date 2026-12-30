@@ -41,7 +41,7 @@ use crate::{
     inspector::{EditorAttempt, EditorOrigin, EditorStatus, Inspector, InspectorEvent},
     message,
     peer::{PeerEvent, PeerView, Retained},
-    preferences::{Preferences, PreferencesEvent},
+    preferences::{Preferences, PreferencesEvent, SharedViews},
     preview,
     remote::Remote,
     scene::Scene,
@@ -55,6 +55,7 @@ use bytebite_code_contracts::{
     HistoryItem, HistoryTextValue, ItemKind, ModelSelection, QuestionAnswer, SessionSummary,
     Setting, SwitchBranchRequest, TurnOverview, TurnStatus, WorkModes,
 };
+use bytebite_code_native::archive::LocalArchive;
 use bytebite_code_native_client::delivery::{
     self as edits, Composers, Draft, Editor, LocalMessages,
 };
@@ -273,6 +274,7 @@ pub struct Desktop {
     _stop_keys: gpui::Subscription,
     escape: Option<chrome::StopConfirmation>,
     scene: Entity<Scene>,
+    archive: Entity<LocalArchive>,
     preferences: Entity<Preferences>,
     settings: bool,
     setup_pending: bool,
@@ -444,20 +446,27 @@ impl Desktop {
             }
         })
         .detach();
+        let archive = cx.new(|_| LocalArchive::new(host.workspace.clone(), dispatch.clone()));
+        cx.observe(&archive, |_, _, cx| cx.notify()).detach();
         let preferences = cx.new(|cx| {
             Preferences::new(
                 &host,
                 remote.clone(),
                 dispatch.clone(),
-                status_requests.clone(),
-                scene.clone(),
+                SharedViews {
+                    archive: archive.clone(),
+                    status_requests: status_requests.clone(),
+                    scene: scene.clone(),
+                },
                 window,
                 cx,
             )
         });
-        cx.observe(&preferences, |this, prefs, cx| {
+        cx.observe(&preferences, |this, _, cx| {
             this.sync_usage_watch(cx);
-            if prefs.read(cx).archive_watched() || this.notifications.save_feedback().is_some() {
+            if this.notifications.save_feedback().is_some()
+                || this.archive.read(cx).tray().is_some()
+            {
                 cx.notify();
             }
         })
@@ -605,6 +614,7 @@ impl Desktop {
             _stop_keys: Self::watch_stop_keys(window, cx),
             escape: None,
             scene,
+            archive,
             preferences,
             settings: false,
             setup_pending,
@@ -1132,8 +1142,7 @@ impl Desktop {
         }
         sidebar |= self.observe_sidebar_choices(false, cx);
         if archive_changed {
-            self.preferences
-                .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+            self.archive.update(cx, |archive, cx| archive.refresh(cx));
         }
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);

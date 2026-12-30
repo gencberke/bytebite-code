@@ -6,6 +6,7 @@ pub use bytebite_code_native_client::{
 use reqwest::Url;
 
 pub mod activity;
+pub mod archive;
 #[path = "../../desktop/src-tauri/src/external_link.rs"]
 mod browser;
 pub mod message;

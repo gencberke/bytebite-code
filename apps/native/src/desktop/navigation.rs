@@ -399,8 +399,7 @@ impl Desktop {
             return;
         }
         if self.model.session(&session).is_some() {
-            self.preferences
-                .update(cx, |prefs, cx| prefs.refresh_archive(cx));
+            self.archive.update(cx, |archive, cx| archive.refresh(cx));
             self.notice = Some("This session has already been restored.".into());
             self.sync_surface(w, cx);
             cx.notify();

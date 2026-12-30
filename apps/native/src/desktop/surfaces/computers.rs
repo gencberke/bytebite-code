@@ -481,7 +481,7 @@ impl Desktop {
                 }
                 let archive = this.sidebar_state.visiting_archive
                     && this.sidebar
-                    && this.preferences.read(cx).tray().is_some();
+                    && this.archive.read(cx).tray().is_some();
                 match event {
                     PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
                     _ if this.focused_tab() != key => return,

@@ -141,11 +141,11 @@ impl Desktop {
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
         self.watch_activity_checkouts(visible && self.activity, cx);
         let prefs = self.preferences.read(cx);
-        let archive = visible && prefs.tray().is_some() && !prefs.signing_out();
+        let tray_open = self.archive.read(cx).tray().is_some() && !prefs.signing_out();
+        let archive = visible && tray_open;
         let opening = archive && self.sidebar_state.peer_archives.is_none();
         if !archive {
-            if self.sidebar_state.visiting_archive && prefs.tray().is_some() && !prefs.signing_out()
-            {
+            if self.sidebar_state.visiting_archive && tray_open {
                 // Keep only the loaded prefix while the reader owns this connection.
                 // A grant change still purges these sections immediately.
                 if let Some(sections) = &mut self.sidebar_state.peer_archives {
