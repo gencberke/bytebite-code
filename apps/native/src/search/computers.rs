@@ -3,10 +3,10 @@
 use super::*;
 use crate::{
     activity::state::session_state,
-    peer::{ActivityInventory, ActivityLease},
+    peer::ActivityLease,
     remote::{Peer, SearchHit, owned_read},
 };
-use std::{collections::HashMap, sync::Arc};
+use std::collections::HashMap;
 
 #[derive(Clone, PartialEq)]
 pub struct PeerChoice {
@@ -119,10 +119,20 @@ impl SearchView {
             generation: ticket,
         });
         let remote = self.remote.clone();
+        // The results are hidden while opening. Keep the chosen page for
+        // current_choice, but cancel the other reads ahead of confirmation.
+        for computer in &mut self.computers {
+            computer.task = None;
+        }
+        let limit = self.remote_reads.clone();
         self.opening = true;
         cx.notify();
         self.open_task = Some(cx.spawn_in(window, async move |this, cx| {
             let checked = owned_read(async move {
+                let _permit = limit.acquire().await.ok()?;
+                if !remote.readable(&choice.peer) {
+                    return None;
+                }
                 choice.confirm(&remote).await.ok()?;
                 Some(choice)
             })
@@ -224,9 +234,6 @@ impl SearchView {
             return;
         }
         let ticket = self.generation;
-        let limit = Arc::new(tokio::sync::Semaphore::new(
-            ActivityInventory::MAX_COMPUTERS,
-        ));
         for (index, c) in self.computers.iter_mut().enumerate() {
             c.task = None;
             c.page = None;
@@ -241,17 +248,22 @@ impl SearchView {
                 picked_session_id: self.context.picks.peer_pick(&c.binding, &self.query),
             };
             let remote = self.remote.clone();
-            let limit = limit.clone();
+            let limit = self.remote_reads.clone();
             c.task = Some(cx.spawn(async move |this, cx| {
                 if !input.query.is_empty() {
                     cx.background_executor().timer(PALETTE_DEBOUNCE).await;
                 }
-                let Ok(_permit) = limit.acquire().await else {
+                let Ok(permit) = limit.acquire_owned().await else {
                     return;
                 };
                 let target = peer.clone();
-                let answer =
-                    owned_read(async move { remote.search_palette(&target, input).await }).await;
+                // Hold the permit until the owned job finishes or is actually
+                // dropped, including cancellation by a newer query.
+                let answer = owned_read(async move {
+                    let _permit = permit;
+                    remote.search_palette(&target, input).await
+                })
+                .await;
                 let _ = this.update(cx, |view, cx| {
                     if view.generation != ticket {
                         return;

@@ -95,6 +95,7 @@ pub struct SearchView {
     engine: LocalWorkspace,
     remote: crate::remote::Remote,
     computers: Vec<computers::Computer>,
+    remote_reads: std::sync::Arc<tokio::sync::Semaphore>,
     inventory: Option<Task<()>>,
     discovering: bool,
     inventory_failed: bool,
@@ -151,6 +152,30 @@ enum Slot {
     Disabled,
 }
 
+// Keep an explicit choice, even Retry. Only offer Retry as the default
+// once no outstanding read can still produce a result.
+fn palette_selection(
+    groups: &[Vec<Slot>],
+    wanted: Option<Slot>,
+    pending: bool,
+) -> Option<(usize, usize)> {
+    let mut fallback = None;
+    for (section, group) in groups.iter().enumerate() {
+        for (row, &slot) in group.iter().enumerate() {
+            if slot == Slot::Disabled {
+                continue;
+            }
+            if Some(slot) == wanted {
+                return Some((section, row));
+            }
+            if !pending || slot != Slot::Retry {
+                fallback.get_or_insert((section, row));
+            }
+        }
+    }
+    fallback
+}
+
 struct ActionMatch {
     index: usize,
     label_matches: Vec<Range<usize>>,
@@ -159,7 +184,7 @@ struct ActionMatch {
 struct PaletteModel {
     groups: Vec<BuiltGroup>,
     empty: Option<String>,
-    searching: bool,
+    pending: bool,
 }
 
 struct BuiltGroup {
@@ -236,6 +261,9 @@ impl SearchView {
             engine,
             remote,
             computers: Vec::new(),
+            remote_reads: std::sync::Arc::new(tokio::sync::Semaphore::new(
+                crate::peer::ActivityInventory::MAX_COMPUTERS,
+            )),
             inventory: None,
             discovering: false,
             inventory_failed: false,
@@ -1004,32 +1032,6 @@ impl SearchView {
             .is_some_and(|slot| *slot != Slot::Disabled)
     }
 
-    fn first_selectable(&self) -> Option<(usize, usize)> {
-        self.slot_groups
-            .iter()
-            .enumerate()
-            .find_map(|(section, group)| {
-                group
-                    .iter()
-                    .enumerate()
-                    .find(|(_, slot)| **slot != Slot::Disabled)
-                    .map(|(row, _)| (section, row))
-            })
-    }
-
-    fn normalize_selection(&mut self) -> bool {
-        if self
-            .selected
-            .is_some_and(|(section, row)| self.is_selectable(section, row))
-        {
-            return false;
-        }
-        let next = self.first_selectable();
-        let changed = self.selected != next;
-        self.selected = next;
-        changed
-    }
-
     fn flat_index_for(&self, section: usize, row: usize) -> Option<usize> {
         self.row_flat
             .get(section)
@@ -1071,7 +1073,7 @@ impl SearchView {
             return PaletteModel {
                 groups,
                 empty,
-                searching: false,
+                pending: false,
             };
         }
 
@@ -1079,7 +1081,7 @@ impl SearchView {
             return PaletteModel {
                 groups,
                 empty,
-                searching: true,
+                pending: true,
             };
         }
 
@@ -1172,8 +1174,7 @@ impl SearchView {
                 format!("No session, message or action matches “{}”.", self.query)
             });
         }
-        let searching = pending && groups.is_empty();
-        if pending && !searching {
+        if pending && !groups.is_empty() {
             groups.push(group(
                 None,
                 vec![BuiltRow::Status {
@@ -1184,7 +1185,7 @@ impl SearchView {
         PaletteModel {
             groups,
             empty,
-            searching,
+            pending,
         }
     }
 
@@ -1205,18 +1206,8 @@ impl SearchView {
         }
         self.slot_groups = next;
         let old = self.selected;
-        self.selected = wanted.and_then(|slot| {
-            self.slot_groups
-                .iter()
-                .enumerate()
-                .find_map(|(section, group)| {
-                    group
-                        .iter()
-                        .position(|s| *s == slot)
-                        .map(|row| (section, row))
-                })
-        });
-        let selection_changed = self.normalize_selection() || old != self.selected;
+        self.selected = palette_selection(&self.slot_groups, wanted, model.pending);
+        let selection_changed = old != self.selected;
         self.row_flat = model
             .groups
             .iter()
@@ -1268,13 +1259,22 @@ impl SearchView {
         let mut list_children: Vec<AnyElement> = Vec::new();
         let mut flat = 0usize;
 
-        if model.searching {
+        if model.pending && model.groups.is_empty() {
             list_children.push(status_row("Searching…", palette, true));
         } else if model.groups.is_empty() {
             if let Some(empty) = &model.empty {
                 list_children.push(status_row(empty, palette, true));
             }
         } else {
+            // GPUI retains mouse-down by ElementId. Never hand a press to
+            // another result at the same position after an asynchronous redraw.
+            let scope: SharedString = format!(
+                "search-row-{}-{}-{}",
+                cx.entity_id(),
+                self.generation,
+                self.presentation
+            )
+            .into();
             for (section, group) in model.groups.iter().enumerate() {
                 if let Some(heading) = group.heading {
                     list_children.push(heading_row(heading, palette, meta_size));
@@ -1285,9 +1285,15 @@ impl SearchView {
                     if row.slot() != Slot::Disabled {
                         self.row_flat[section][row_index] = Some(flat);
                     }
-                    list_children.push(
-                        self.render_row(row, section, row_index, flat, selected, palette, cx),
-                    );
+                    list_children.push(self.render_row(
+                        row,
+                        section,
+                        row_index,
+                        (scope.clone(), flat),
+                        selected,
+                        palette,
+                        cx,
+                    ));
                     flat += 1;
                 }
             }
@@ -1339,7 +1345,7 @@ impl SearchView {
         row: &BuiltRow,
         section: usize,
         row_index: usize,
-        flat_index: usize,
+        row_id: (SharedString, usize),
         selected: bool,
         palette: Palette,
         cx: &mut Context<Self>,
@@ -1349,7 +1355,7 @@ impl SearchView {
         match row {
             BuiltRow::Action { action, matches } => {
                 let spec = &self.context.actions[*action];
-                base_row(flat_index, position, selected, palette, cx)
+                base_row(row_id, position, selected, palette, cx)
                     .items_center()
                     .aria_label(spec.label.clone())
                     .child(mark(spec.icon, 16., palette))
@@ -1397,7 +1403,7 @@ impl SearchView {
                 } else {
                     meta.project.clone()
                 };
-                base_row(flat_index, position, selected, palette, cx)
+                base_row(row_id, position, selected, palette, cx)
                     .items_center()
                     .aria_label(format!("{title}, {label}"))
                     .child(
@@ -1460,7 +1466,7 @@ impl SearchView {
                     MessageAuthor::User => ("user", "Your message"),
                     MessageAuthor::Assistant => ("message-circle", "Agent reply"),
                 };
-                base_row(flat_index, position, selected, palette, cx)
+                base_row(row_id, position, selected, palette, cx)
                     .items_start()
                     .py(px(8.))
                     .aria_label(format!("{who}, {}, {label}, {snippet}", meta.title))
@@ -1504,7 +1510,7 @@ impl SearchView {
                     .into_any_element()
             }
             BuiltRow::Status { text } => status_row(text, palette, false),
-            BuiltRow::Retry => base_row(flat_index, position, selected, palette, cx)
+            BuiltRow::Retry => base_row(row_id, position, selected, palette, cx)
                 .items_center()
                 .aria_label("Retry")
                 .child(
@@ -1692,14 +1698,14 @@ fn panel_shell(
 }
 
 fn base_row(
-    flat_index: usize,
+    row_id: (SharedString, usize),
     (section, row_index, presentation): (usize, usize, u64),
     selected: bool,
     palette: Palette,
     cx: &mut Context<SearchView>,
 ) -> Stateful<Div> {
     div()
-        .id(("search-row", flat_index))
+        .id(row_id)
         .flex()
         .flex_row()
         .gap_2()
@@ -1715,11 +1721,17 @@ fn base_row(
         .cursor_pointer()
         .role(Role::ListBoxOption)
         .aria_selected(selected)
-        .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
-            if *hovered && view.presentation == presentation {
-                view.select_slot(section, row_index, window, cx);
-            }
-        }))
+        // A redraw alone can put a different row beneath a stationary pointer.
+        .on_mouse_move(
+            cx.listener(move |view, event: &gpui::MouseMoveEvent, window, cx| {
+                if event.pressed_button.is_none()
+                    && !cx.has_active_drag()
+                    && view.presentation == presentation
+                {
+                    view.select_slot(section, row_index, window, cx);
+                }
+            }),
+        )
         .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
             if view.presentation == presentation {
                 view.activate_slot(section, row_index, window, cx);
@@ -2034,6 +2046,27 @@ fn activity_time_label(timestamp_ms: f64, now_ms: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_slow_result_beats_automatic_retry_but_preserves_a_deliberate_choice() {
+        let failed = vec![Slot::Disabled, Slot::Retry];
+        assert_eq!(
+            palette_selection(std::slice::from_ref(&failed), None, true),
+            None
+        );
+        assert_eq!(
+            palette_selection(std::slice::from_ref(&failed), None, false),
+            Some((0, 1))
+        );
+        let peer = Slot::Session(Some(2), 0);
+        let ready = [vec![Slot::Session(None, 0), peer], failed];
+        assert_eq!(palette_selection(&ready, None, true), Some((0, 0)));
+        assert_eq!(palette_selection(&ready, Some(peer), false), Some((0, 1)));
+        assert_eq!(
+            palette_selection(&ready, Some(Slot::Retry), false),
+            Some((1, 1))
+        );
+    }
 
     #[::core::prelude::v1::test]
     fn query_clamps_to_200_characters_not_bytes() {
