@@ -2,7 +2,7 @@
 //! consumes only short, already decoded sample buffers, never workspace I/O.
 mod bookmark;
 use super::{LocalWorkspace, reader::Reader};
-pub(super) use bookmark::{Bookmarks, Recording};
+pub(super) use bookmark::{Bookmarks, PausedClocks, Recording};
 use rodio::{Decoder, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
 use std::{
     sync::{
@@ -45,7 +45,7 @@ pub(super) struct Position {
 }
 
 pub(super) enum Update {
-    Playing(Position),
+    Playing(Position, Arc<Recording>),
     End,
     Interrupted,
     Error(&'static str),
@@ -132,7 +132,7 @@ impl Player {
                             requests,
                             &tx,
                             &failed,
-                            (&bookmarks, &recording),
+                            (&bookmarks, Arc::new(recording)),
                         )
                     });
                 let update = completion(release(owner), result);
@@ -188,7 +188,7 @@ fn stream(
     requests: mpsc::Receiver<Duration>,
     updates: &async_channel::Sender<Update>,
     failed: &AtomicBool,
-    bookmark: (&Bookmarks, &Recording),
+    bookmark: (&Bookmarks, Arc<Recording>),
 ) -> Result<(), &'static str> {
     if !current(owner) {
         return Ok(());
@@ -201,7 +201,7 @@ fn stream(
     let remember = |time| {
         let _output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
         if current(owner) {
-            bookmarks.save(recording, time);
+            bookmarks.save(&recording, time);
         }
     };
     let channels = decoder.channels();
@@ -238,7 +238,7 @@ fn stream(
     let mut sink = new_sink()?;
     let mut frames = 0u64;
     let mut base = 0.;
-    let resume = bookmarks.resume(recording);
+    let resume = bookmarks.resume(&recording);
     let mut initial = (!resume.is_zero() && duration.is_none_or(|end| resume.as_secs_f32() < end))
         .then_some(resume);
     let mut eof = false;
@@ -279,7 +279,10 @@ fn stream(
                 if let Ok(time) = Duration::try_from_secs_f32(seconds) {
                     remember(time);
                 }
-                let _ = updates.force_send(Update::Playing(Position { seconds, duration }));
+                let _ = updates.force_send(Update::Playing(
+                    Position { seconds, duration },
+                    recording.clone(),
+                ));
                 last = Some(played);
             }
             next_update = Instant::now() + Duration::from_millis(125);

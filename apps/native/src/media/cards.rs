@@ -366,12 +366,10 @@ impl Media {
             );
         if let Some(active) = active {
             let at = active.held.unwrap_or(active.position.seconds);
-            let time = if !active.ready {
+            let time = if active.recording.is_none() {
                 "Opening…".into()
-            } else if let Some(length) = active.position.duration {
-                format!("{} / {}", clock(at), clock(length))
             } else {
-                clock(at)
+                playback_time(at, active.position.duration)
             };
             line = line.child(time);
             if active.position.duration.is_some() {
@@ -433,10 +431,12 @@ impl Media {
         } else if let Some(reason) = failed {
             line = line.child(div().text_color(p.danger).child(reason));
         } else {
-            let at = self.checked_audio.as_ref().map_or(0., |recording| {
-                self.bookmarks.resume(recording).as_secs_f32()
+            line = line.child(if let Some(recording) = &self.checked_audio {
+                clock(self.bookmarks.resume(recording).as_secs_f32())
+            } else {
+                let position = self.paused.get(path).unwrap_or_default();
+                playback_time(position.seconds, position.duration)
             });
-            line = line.child(clock(at));
         }
         div()
             .flex()
@@ -453,6 +453,15 @@ impl Media {
             .into_any_element()
     }
 
+    fn interrupt_audio(&mut self) {
+        if let Some(active) = self.audio.take()
+            && self.checked_audio.is_none()
+            && let Some(recording) = active.recording
+        {
+            self.paused.pause(active.path, recording, active.position);
+        }
+    }
+
     fn toggle_audio(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {
             return;
@@ -466,7 +475,8 @@ impl Media {
             cx.notify();
             return;
         }
-        self.audio = None;
+        self.interrupt_audio();
+        self.paused.forget(path);
         self.error = None;
         let key = path.to_owned();
         let generation = self.generation;
@@ -494,7 +504,7 @@ impl Media {
                     .recv()
                     .await
                     .unwrap_or(audio::Update::Error("The audio player stopped."));
-                let done = !matches!(update, audio::Update::Playing(_));
+                let done = !matches!(update, audio::Update::Playing(..));
                 if this
                     .update_in(cx, |view, window, cx| {
                         if view.generation != generation {
@@ -505,11 +515,14 @@ impl Media {
                             return;
                         };
                         match update {
-                            audio::Update::Playing(position) => {
+                            audio::Update::Playing(position, recording) => {
                                 if !audio::current(owner) {
                                     return;
                                 }
-                                active.ready = true;
+                                if active.recording.is_none() {
+                                    view.paused.verified(&recording);
+                                    active.recording = Some(recording);
+                                }
                                 active.position = position;
                                 if let Some(length) = position.duration
                                     && active.held.is_none()
@@ -522,7 +535,8 @@ impl Media {
                                     });
                                 }
                             }
-                            audio::Update::End | audio::Update::Interrupted => view.audio = None,
+                            audio::Update::End => view.audio = None,
+                            audio::Update::Interrupted => view.interrupt_audio(),
                             audio::Update::Error(error) => {
                                 view.audio = None;
                                 view.error = Some((key.clone(), error));
@@ -541,11 +555,18 @@ impl Media {
             path: path.into(),
             player,
             position: Default::default(),
-            ready: false,
+            recording: None,
             held: None,
             _watch: watch,
         });
         cx.notify();
+    }
+}
+
+fn playback_time(at: f32, duration: Option<f32>) -> String {
+    match duration {
+        Some(length) => format!("{} / {}", clock(at), clock(length)),
+        None => clock(at),
     }
 }
 

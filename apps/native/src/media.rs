@@ -44,7 +44,7 @@ struct Playback {
     path: String,
     player: audio::Player,
     position: audio::Position,
-    ready: bool,
+    recording: Option<Arc<audio::Recording>>,
     held: Option<f32>,
     _watch: Task<()>,
 }
@@ -70,6 +70,7 @@ pub struct Media {
     audio: Option<Playback>,
     checked_audio: Option<audio::Recording>,
     bookmarks: audio::Bookmarks,
+    paused: audio::PausedClocks,
     error: Option<(String, &'static str)>,
     seek: Entity<SliderState>,
     volume: Entity<SliderState>,
@@ -132,6 +133,7 @@ impl Media {
             audio: None,
             checked_audio: None,
             bookmarks: Default::default(),
+            paused: Default::default(),
             error: None,
             seek,
             volume,
@@ -179,6 +181,7 @@ impl Media {
         self.selection = None;
         self.audio = None;
         self.checked_audio = None;
+        self.paused = Default::default();
         self.error = None;
         self.loading.clear();
         self.failed.clear();

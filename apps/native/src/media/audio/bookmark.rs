@@ -1,4 +1,5 @@
-//! Keep only verified file identities and playback offsets across unmounts.
+//! Only verified offsets survive unmounts. Chat clocks live for one mounted workspace.
+use super::Position;
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -19,6 +20,42 @@ impl Recording {
             path: path.into(),
             revision: revision.into(),
         }
+    }
+}
+
+// The original link can differ from Reader's normalized path. It names a
+// label only. A fresh Play always resolves and verifies the file again.
+#[derive(Default)]
+pub(in crate::media) struct PausedClocks(VecDeque<(String, Arc<Recording>, Position)>);
+
+impl PausedClocks {
+    pub(in crate::media) fn get(&self, link: &str) -> Option<Position> {
+        self.0
+            .iter()
+            .find(|(path, _, _)| path == link)
+            .map(|(_, _, pos)| *pos)
+    }
+
+    pub(in crate::media) fn forget(&mut self, link: &str) {
+        self.0.retain(|(path, _, _)| path != link);
+    }
+
+    pub(in crate::media) fn verified(&mut self, recording: &Recording) {
+        self.0.retain(|(_, old, _)| {
+            old.binding == recording.binding
+                && (old.path != recording.path || old.revision == recording.revision)
+        });
+    }
+
+    pub(in crate::media) fn pause(
+        &mut self,
+        link: String,
+        recording: Arc<Recording>,
+        pos: Position,
+    ) {
+        self.forget(&link);
+        self.0.push_front((link, recording, pos));
+        self.0.truncate(64);
     }
 }
 
@@ -53,6 +90,28 @@ impl Bookmarks {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn chat_clock_survives_a_different_clip_but_not_a_replaced_file_or_workspace() {
+        let mut clocks = PausedClocks::default();
+        let a = Recording::new("root", "a.wav", "one");
+        let b = Recording::new("root", "b.wav", "one");
+        let pos = Position {
+            seconds: 42.,
+            duration: Some(90.),
+        };
+        clocks.pause("./a.wav".into(), Arc::new(a), pos);
+        clocks.verified(&b);
+        let paused = clocks.get("./a.wav").unwrap();
+        assert_eq!((paused.seconds, paused.duration), (42., Some(90.)));
+        assert!(clocks.get("b.wav").is_none());
+        clocks.pause("b.wav".into(), Arc::new(b), pos);
+        clocks.verified(&Recording::new("root", "a.wav", "two"));
+        assert!(clocks.get("./a.wav").is_none());
+        assert!(clocks.get("b.wav").is_some());
+        clocks.verified(&Recording::new("another", "other.wav", "one"));
+        assert!(clocks.get("b.wav").is_none());
+    }
 
     #[test]
     fn playback_offset_survives_handoff_only_for_the_verified_recording() {
