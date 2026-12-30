@@ -708,7 +708,14 @@ export const journeys = {
       { op: 'input', target: 'file_tree', text: 'br', submit: false },
       wait({ tree_name: 'bravo.txt' }),
       capture,
+      { op: 'input', target: 'file_tree', text: '/', submit: false },
+      { op: 'input', target: 'panel_search', text: 'rome', submit: false },
+      wait({ file_match: 'romeo.txt' }),
+      press('escape'),
+      wait({ file_match: null, panel_kind: 'files', tree_name: 'bravo.txt' }),
+      { op: 'focus_file_tree' },
       press('space'),
+      wait({ file_open: 'bravo.txt' }),
       panel('file'),
       wait({ panel_tab_focused: true }),
       press('home'),
@@ -728,6 +735,17 @@ export const journeys = {
       press('panel_delete'),
       panel('files'),
       wait({ panel_tab_focused: true, turns: 1, draft_bytes: 0 }),
+      { op: 'focus_panel_search' },
+      { op: 'input', target: 'panel_search', text: 'brav', submit: false },
+      wait({ file_match: 'bravo.txt' }),
+      capture,
+      { op: 'input', target: 'panel_search', text: '', submit: true },
+      panel('file'),
+      wait({ file_open: 'bravo.txt', file_wrap: false }),
+      { op: 'focus_wrap_lines' },
+      press('space'),
+      wait({ file_open: 'bravo.txt', file_wrap: true }),
+      capture,
       { op: 'focus_new_panel' },
       press('space'),
       panel('new'),
@@ -837,6 +855,34 @@ export const journeys = {
       capture,
       press('escape'),
       wait({ menu: null, session_editing: false, turns: 1, draft_bytes: 0 })
+    ]
+  },
+  'remote-pairing-focus': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: unsent },
+      { op: 'sample_pairing', device: 1 },
+      wait({ dialog: true, pairing_sample: 1, editor: false, settings: false }),
+      { op: 'sleep', ms: 1100 },
+      press('dialog_enter'),
+      wait({ dialog: true, pairing_sample: 1, sessions: 0 }),
+      capture,
+      { op: 'sample_pairing', device: 2 },
+      wait({ dialog: true, pairing_sample: 2, editor: false }),
+      press('dialog_enter'),
+      wait({ dialog: true, pairing_sample: 2, sessions: 0 }),
+      capture,
+      press('escape'),
+      wait({ dialog: false, editor: true }),
+      { op: 'check_draft', text: unsent },
+      { op: 'sample_pairing', device: 3 },
+      wait({ dialog: true, pairing_sample: 3, editor: false }),
+      { op: 'sample_pairing', device: null },
+      wait({ dialog: false, editor: true, sessions: 0 }),
+      { op: 'check_draft', text: unsent },
+      capture
     ]
   },
   'remote-offline-grant': offlineGrant(),
@@ -2240,6 +2286,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   if (
     name === 'initial-provider-permissions' ||
     name === 'palette-accents' ||
+    name === 'remote-pairing-focus' ||
     name === 'remote-offline-grant' ||
     name === 'remote-offline-write-error'
   ) {

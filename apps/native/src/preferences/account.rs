@@ -13,7 +13,7 @@ use bytebite_code_contracts::{
 use bytebite_code_remote::RemoteHost;
 use gpui_component::input::InputEvent;
 use setup::Stage;
-pub(super) use setup::computer_name;
+pub(super) use setup::{computer_name, name_change};
 use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,8 +97,13 @@ pub(super) struct Account {
 
 pub(super) enum Request {
     Incoming(Host),
+    Decision(RemotePairRequest, Host),
     RetryAccessSave,
     Outgoing(Client),
+    ForgetDevice {
+        endpoint_id: String,
+        client_id: Option<String>,
+    },
     Setup {
         endpoint: String,
         origin: String,
@@ -115,10 +120,21 @@ impl Request {
                 let action = remote.host(action);
                 tokio::spawn(async move { action.await.map(|_| Reply::Ok) })
             }
+            Self::Decision(request, action) => {
+                let decide = remote.decide(request, action);
+                tokio::spawn(async move { decide.await.map(|_| Reply::Ok) })
+            }
             Self::RetryAccessSave => {
                 tokio::spawn(async move { remote.retry_access_save().map(|_| Reply::Ok) })
             }
             Self::Outgoing(action) => tokio::spawn(async move { remote.client(action).await }),
+            Self::ForgetDevice {
+                endpoint_id,
+                client_id,
+            } => {
+                let forget = remote.forget_device(endpoint_id, client_id);
+                tokio::spawn(forget)
+            }
             Self::Setup {
                 endpoint,
                 origin,
@@ -536,7 +552,10 @@ impl Preferences {
             Request::SignOut => Busy::SigningOut,
             Request::Incoming(Host::Allow | Host::Resume) => Busy::Enabling,
             Request::Incoming(Host::Disable) => Busy::Disabling,
-            Request::RetryAccessSave => Busy::Access,
+            Request::Decision(..)
+            | Request::RetryAccessSave
+            | Request::ForgetDevice { .. }
+            | Request::Outgoing(Client::Rename { .. }) => Busy::Access,
             Request::Incoming(
                 Host::Decide { .. } | Host::SetSessionControls { .. } | Host::Revoke { .. },
             ) => Busy::Access,
@@ -556,13 +575,20 @@ impl Preferences {
             return;
         }
         account.google_probe = None;
-        account.signing_out = None;
+        let deciding = matches!(request, Request::Decision(..));
         let refreshing = account.pairing.refreshing
             || busy == Busy::Access
             || matches!(request, Request::Outgoing(Client::Request { .. }));
         // Retain the connection switch so Disable can preempt a slow decision.
         // Withhold only the device actions until a fresh reading arrives.
-        account.pairing = super::pairing::Pairing::waiting(refreshing);
+        if deciding {
+            // The prompt may have interrupted another device edit. Resume it
+            // only if the next directory still lists exactly the same target.
+            account.pairing.refreshing = true;
+        } else {
+            account.signing_out = None;
+            account.pairing = super::pairing::Pairing::waiting(refreshing);
+        }
         // Report uncertainty on the superseding action. A stale reply must
         // never publish into a later account or overwrite a newer failure.
         account.error = (busy == Busy::Disabling && account.busy == Some(Busy::Access)).then(||
@@ -679,6 +705,9 @@ impl Preferences {
                             "The request was interrupted. Check its result before trying again."
                                 .into(),
                         ),
+                    }
+                    if deciding {
+                        this.incoming.finish(account.error.take());
                     }
                     this.refresh_account_if_visible(cx);
                     cx.notify();
@@ -897,6 +926,7 @@ impl Preferences {
                 && !this.account.busy()
                 && begin.matches(this.account.status.as_ref())
             {
+                this.account.pairing.cancel_identity();
                 this.account.signing_out = Some(begin.clone());
                 cx.notify();
             }
@@ -929,11 +959,16 @@ impl Preferences {
                 .as_deref()
                 .or(status.host.username.as_deref())
                 .unwrap_or("Signed in");
-            self.card().child(self.row(
+            let card = self.card().child(self.row(
                 computer_name(status).to_owned(),
                 username,
                 button_start.ghost(),
-            ))
+            ));
+            if pending || self.onboarding {
+                card
+            } else {
+                self.computer_identity(card, status, cx)
+            }
         };
         if pending {
             let question = if blocked {
@@ -1076,7 +1111,7 @@ impl Preferences {
         {
             page = page.child(self.setup(status, stage, cx));
             return if stage == Stage::Add {
-                self.devices(page, status, cx)
+                self.devices(page, status, false, cx)
             } else {
                 page
             };
@@ -1110,8 +1145,11 @@ impl Preferences {
                 })),
             ),
         );
+        if !self.onboarding {
+            account = self.login_control(account, cx);
+        }
         page = page.child(self.section("This computer", account));
-        self.devices(page, status, cx)
+        self.devices(page, status, !self.onboarding, cx)
     }
 }
 

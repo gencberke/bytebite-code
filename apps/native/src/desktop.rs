@@ -1026,7 +1026,10 @@ impl Desktop {
                 prefs.sync(&self.model, palette, onboarding, window, cx)
             });
         } else {
-            self.preferences.update(cx, |prefs, cx| prefs.hide(cx));
+            self.preferences.update(cx, |prefs, cx| {
+                prefs.sync_palette(palette);
+                prefs.hide(cx);
+            });
             self.scene.update(cx, |scene, cx| {
                 scene.configure(
                     &self.model.settings,

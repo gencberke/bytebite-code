@@ -16,6 +16,7 @@ use crate::host::Host;
 use bytebite_code_contracts::{
     RemoteClientAction as ClientAction, RemoteClientResult as ClientResult, RemoteClientStatus,
     RemoteHostAction as HostAction, RemoteHostResult as HostResult, RemoteHostStatus,
+    RemotePairRequest,
 };
 use bytebite_code_remote::{RemoteClient, RemoteHost};
 pub use devices::{Device, Peer};
@@ -144,8 +145,46 @@ impl Remote {
         self.host.retry_access_save()
     }
 
+    pub(crate) fn pairing_requests(&self) -> tokio::sync::watch::Receiver<Vec<RemotePairRequest>> {
+        self.host.pairing_requests()
+    }
+
+    pub(crate) fn decide(
+        &self,
+        request: RemotePairRequest,
+        action: HostAction,
+    ) -> impl Future<Output = Result<(), String>> + Send + 'static + use<> {
+        let task = self.host.queued_decision(request, action);
+        async move { task.await.map(|_| ()) }
+    }
+
     pub fn grant_changes(&self) -> tokio::sync::watch::Receiver<Option<Directory>> {
         self.drafts.directory.subscribe()
+    }
+
+    /// Always cut incoming access locally before waiting for the directory.
+    /// A failed save must leave the device discoverable for a safe retry.
+    pub(crate) fn forget_device(
+        &self,
+        endpoint_id: String,
+        client_id: Option<String>,
+    ) -> impl Future<Output = Result<ClientResult, String>> + Send + 'static + use<> {
+        let remote = self.clone();
+        let mut account = self.status_order.sign_outs.subscribe();
+        let signing_out = *account.borrow() != 0;
+        async move {
+            if signing_out || account.has_changed().unwrap_or(true) {
+                return Err(CHANGED.into());
+            }
+            if let Some(client_id) = client_id {
+                remote.host(HostAction::Revoke { client_id }).await?;
+            }
+            tokio::select! {
+                biased;
+                _ = account.changed() => Err(CHANGED.into()),
+                reply = remote.client(ClientAction::Forget { endpoint_id }) => reply,
+            }
+        }
     }
 
     /// A row or receipt needs only the current grant, not a subscription
@@ -348,6 +387,74 @@ mod tests {
         fs::remove_dir_all(root).unwrap();
         assert!(late.is_err(), "the reader received the previous account");
         assert!(after.client_id.is_none());
+    }
+
+    #[tokio::test]
+    async fn queued_denial_still_withdraws_a_lost_approval_after_disable() {
+        let (mut remote, engine, root) = local_account();
+        let path = root.join("remote-host.json");
+        let mut profile: serde_json::Value =
+            serde_json::from_str(include_str!("host/disabled-host.json")).unwrap();
+        profile["enabled"] = true.into();
+        profile["approvals"] = profile["grants"].take();
+        profile["grants"] = serde_json::json!([]);
+        fs::write(&path, profile.to_string()).unwrap();
+        remote.host = RemoteHost::new(engine.clone(), Some(&root));
+        let request = RemotePairRequest {
+            request_id: "saved-request".into(),
+            host_id: profile["hostId"].as_str().unwrap().into(),
+            client_id: profile["approvals"][0]["clientId"].as_str().unwrap().into(),
+            label: "Travel phone".into(),
+            scopes: vec![bytebite_code_contracts::RemoteScope::Read],
+            digits: "12345678".into(),
+            expires_at_ms: u64::MAX,
+        };
+        let denial = HostAction::Decide {
+            request_id: request.request_id.clone(),
+            client_id: request.client_id.clone(),
+            digits: request.digits.clone(),
+            approve: false,
+            scopes: vec![],
+            session_controls: None,
+        };
+        let delayed = remote.decide(request, denial);
+        remote.host(HostAction::Disable).await.unwrap();
+        assert!(delayed.await.is_err(), "the directory is offline");
+        let after: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        remote.host.shutdown();
+        drop(remote);
+        engine.shutdown().await;
+        fs::remove_dir_all(root).unwrap();
+        assert_eq!(after["approvals"], serde_json::json!([]));
+        assert_eq!(after["enabled"], false);
+    }
+
+    #[tokio::test]
+    async fn forgetting_a_device_cuts_local_access_even_when_the_directory_is_unavailable() {
+        let (mut remote, engine, root) = local_account();
+        let profile = root.join("remote-host.json");
+        fs::write(&profile, include_bytes!("host/disabled-host.json")).unwrap();
+        remote.host = RemoteHost::new(engine.clone(), Some(&root));
+        let saved = remote.status().await.unwrap().host;
+        let client = saved.grants[0].client_id.clone();
+        let forget = || remote.forget_device(client.clone(), Some(client.clone()));
+        let stale = forget();
+        drop(remote.status_order.signing_out());
+        assert!(matches!(stale.await, Err(error) if error == CHANGED));
+        assert_eq!(remote.status().await.unwrap().host.grants.len(), 1);
+        // There is no signed-in outgoing account and no network. The directory
+        // cannot finish removal, but restarting must not restore local access.
+        assert!(forget().await.is_err());
+        let after = remote.status().await.unwrap().host;
+        let disk: serde_json::Value = serde_json::from_slice(&fs::read(&profile).unwrap()).unwrap();
+        remote.host.shutdown();
+        drop(remote);
+        engine.shutdown().await;
+        fs::remove_dir_all(root).unwrap();
+        assert!(after.grants.is_empty());
+        assert_eq!(after.pending_revocations, 1);
+        assert_eq!(disk["grants"], serde_json::json!([]));
+        assert_eq!(disk["revocations"], serde_json::json!([client]));
     }
 
     #[tokio::test]

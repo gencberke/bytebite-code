@@ -166,8 +166,11 @@ impl Preferences {
             card = self.scope_choices(
                 card,
                 &id,
-                OFFERED,
-                &displayed.scopes,
+                ScopeChoices {
+                    offered: OFFERED,
+                    selected: &displayed.scopes,
+                    disabled: busy,
+                },
                 cx,
                 move |this, scope, enabled, cx| {
                     if !displayed_status(this, &toggle_displayed)

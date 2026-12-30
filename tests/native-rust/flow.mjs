@@ -40,6 +40,7 @@ if (name === 'idle-composer') {
 if (
   values.background &&
   (offlineGrant ||
+    name === 'remote-pairing-focus' ||
     journey.html ||
     [
       'question-pair',

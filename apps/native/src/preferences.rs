@@ -5,6 +5,7 @@ mod appearance;
 mod controls;
 mod general;
 pub use general::archived_label;
+mod launch_at_login;
 mod notifications;
 mod onboarding;
 mod pairing;
@@ -135,8 +136,10 @@ pub struct Preferences {
     updates: Option<ProviderUpdates>,
     usage: Vec<ProviderUsageLimits>,
     general_state: general::GeneralState,
+    login: launch_at_login::Login,
     notification_state: notifications::State,
     account: account::Account,
+    incoming: pairing::Incoming,
     profile_form: Option<providers::ProfileForm>,
     page: Page,
     step: onboarding::Step,
@@ -165,6 +168,7 @@ impl Preferences {
     ) -> Self {
         cx.observe_window_activation(window, |this, window, cx| {
             if window.is_window_active() {
+                this.refresh_login(cx);
                 this.enter_scene(cx);
             }
         })
@@ -183,6 +187,7 @@ impl Preferences {
             panel_width: 1000.,
             look: Default::default(),
             general_state: general::GeneralState::new(host),
+            login: Default::default(),
             notification_state: Default::default(),
             dispatch,
             scene,
@@ -200,6 +205,7 @@ impl Preferences {
             removed: Vec::new(),
             updates: None,
             usage: Vec::new(),
+            incoming: pairing::Incoming::watch(remote.pairing_requests(), window, cx),
             account: account::Account::new(remote, window, cx),
             profile_form: None,
             page: Page::General,
@@ -284,6 +290,7 @@ impl Preferences {
             }
             self.account.register = onboarding;
             self.refresh_account_if_visible(cx);
+            self.refresh_login(cx);
             self.refresh_notifications(cx);
         }
         if opening || changed || dark_changed {
@@ -307,6 +314,11 @@ impl Preferences {
                 scene.set_preview(self.look.session, cx);
             }
         });
+    }
+
+    /// The pairing prompt also uses the current theme outside Settings.
+    pub fn sync_palette(&mut self, palette: Palette) {
+        self.palette = palette;
     }
 
     pub fn can_close(&self) -> bool {
@@ -347,6 +359,7 @@ impl Preferences {
             self.enter_scene(cx);
             self.configure_scene(cx);
             self.refresh_account_if_visible(cx);
+            self.refresh_login(cx);
             self.refresh_notifications(cx);
             self.refresh_archive(cx);
         }

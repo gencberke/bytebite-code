@@ -121,7 +121,7 @@ HTML
     # Remote acceptance requires noninteractive streams for keyring isolation.
     exec </dev/null
     ;;
-  import-session|import-read-only|export-session|launch-menus|whats-new|palette-accents|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
+  import-session|import-read-only|export-session|launch-menus|whats-new|palette-accents|remote-pairing-focus|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
   *) scenario=$journey ;;
 esac
 number=$((200 + RANDOM % 25000))

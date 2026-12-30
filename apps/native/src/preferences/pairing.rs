@@ -9,8 +9,12 @@ use bytebite_code_contracts::{
     RemotePairRequest, RemoteScope as Scope,
 };
 
+mod activity;
+mod identity;
 mod incoming;
 mod management;
+mod prompt;
+pub(super) use prompt::Incoming;
 mod request;
 
 const MANAGE_DESCRIPTION: &str = "Rename, pin, mark unread, fork, archive and restore sessions, choose harnesses for new sessions and select models, attach files to messages, edit or remove queued messages, resume or steer work, and stop subagents when archiving.";
@@ -20,12 +24,23 @@ const MANAGE_DESCRIPTION: &str = "Rename, pin, mark unread, fork, archive and re
 #[derive(Default)]
 pub(super) struct Pairing {
     pub(super) refreshing: bool,
-    incoming: Option<incoming::Review>,
+    adding: Option<Server>,
+    identity: Option<std::rc::Rc<identity::Edit>>,
     manage: Option<management::Edit>,
     outgoing: Option<request::Edit>,
 }
 
+struct ScopeChoices<'a> {
+    offered: &'a [Scope],
+    selected: &'a [Scope],
+    disabled: bool,
+}
+
 impl Pairing {
+    pub(super) fn cancel_identity(&mut self) {
+        self.identity = None;
+    }
+
     pub(super) fn waiting(refreshing: bool) -> Self {
         Self {
             refreshing,
@@ -39,9 +54,30 @@ impl Pairing {
             return;
         };
         self.refreshing = false;
-        self.incoming = self.incoming.take().filter(|edit| edit.current(status));
+        self.adding = self
+            .adding
+            .take()
+            .filter(|shown| Server::current(status).as_ref() == Some(shown));
+        self.identity = self.identity.take().filter(|edit| edit.current(status));
         self.manage = self.manage.take().filter(|edit| edit.current(status));
         self.outgoing = self.outgoing.take().filter(|edit| edit.current(status));
+    }
+}
+
+#[derive(Clone, PartialEq, Eq)]
+struct Server {
+    origin: String,
+    endpoint: String,
+}
+
+impl Server {
+    fn current(status: &Status) -> Option<Self> {
+        let client = &status.client;
+        let host = &status.host;
+        Some(Self {
+            origin: client.origin.as_ref().or(host.origin.as_ref())?.clone(),
+            endpoint: client.client_id.as_ref().or(host.host_id.as_ref())?.clone(),
+        })
     }
 }
 
@@ -57,18 +93,6 @@ pub(super) fn decision_button(
         window.focus(&this.focus, cx);
         action(this, cx);
     })
-}
-
-fn pending(status: &Status) -> Option<&RemotePairRequest> {
-    if !matches!(status.host.mode, RemoteHostMode::Online) {
-        return None;
-    }
-    let host_id = status.host.host_id.as_ref()?;
-    status
-        .host
-        .pending
-        .iter()
-        .find(|request| &request.host_id == host_id && remaining(request) > 0)
 }
 
 fn label(scope: Scope) -> &'static str {
@@ -108,15 +132,21 @@ impl Preferences {
         &self,
         mut card: Div,
         id: &str,
-        offered: &[Scope],
-        selected: &[Scope],
+        choices: ScopeChoices<'_>,
         cx: &Context<Self>,
         change: impl Fn(&mut Preferences, Scope, bool, &mut Context<Preferences>) + 'static,
     ) -> Div {
+        let ScopeChoices {
+            offered,
+            selected,
+            disabled,
+        } = choices;
         let change = std::rc::Rc::new(change);
         card = card.child(self.note(label(Scope::Read)).px_4());
         for &scope in offered.iter().filter(|item| **item != Scope::Read) {
             let change = change.clone();
+            let disabled =
+                disabled || scope == Scope::Import && !selected.contains(&Scope::Operate);
             let toggle = self
                 .switch(
                     format!("{id}-{scope:?}"),
@@ -124,12 +154,11 @@ impl Preferences {
                     selected.contains(&scope),
                 )
                 .small()
-                .disabled(
-                    self.account.busy()
-                        || scope == Scope::Import && !selected.contains(&Scope::Operate),
-                )
+                .disabled(disabled)
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                    change(this, scope, *on, cx);
+                    if !disabled {
+                        change(this, scope, *on, cx);
+                    }
                 }));
             card = card.child(self.row(label(scope), "", toggle));
         }
@@ -210,6 +239,7 @@ impl Preferences {
         }
         let mut card = self.card();
         card = card.child(self.row(device.label.clone(), presence, controls));
+        card = self.identity_card(card, &device, status, cx);
         if let Some(grant) = &device.grant {
             card = self.manage_card(card, &device, grant, status, cx);
             for &scope in &grant.scopes {
@@ -222,13 +252,17 @@ impl Preferences {
         card
     }
 
-    pub(super) fn devices(&self, mut page: Div, status: &Status, cx: &Context<Self>) -> Div {
+    pub(super) fn devices(
+        &self,
+        mut page: Div,
+        status: &Status,
+        show_add: bool,
+        cx: &Context<Self>,
+    ) -> Div {
         if self.account.pairing.refreshing {
             return page.child(self.note("Checking your devices…"));
         }
-        if let Some(request) = pending(status) {
-            page = page.child(self.approve_card(request, cx));
-        }
+        page = self.deferred_requests(page, status, cx);
         if let Some(request) =
             self.account.outgoing.as_ref().filter(|r| {
                 status.client.client_id.as_ref() == Some(&r.client_id) && remaining(r) > 0
@@ -271,13 +305,41 @@ impl Preferences {
             );
         }
         let mut list = div().flex().flex_col().gap_2();
+        if show_add && let Some(server) = Server::current(status) {
+            let adding = self.account.pairing.adding.as_ref() == Some(&server);
+            list = list.child(
+                actions().px_4().child(
+                    button(
+                        "add-device",
+                        if adding { "Hide" } else { "Add device" },
+                        cx,
+                        move |this, _, cx| {
+                            if this.pairing_status().and_then(Server::current).as_ref()
+                                == Some(&server)
+                            {
+                                this.account.pairing.adding = (!adding).then(|| server.clone());
+                                cx.notify();
+                            }
+                        },
+                    )
+                    .disabled(self.pairing_status().is_none()),
+                ),
+            );
+            if adding {
+                list = list.child(
+                    self.card()
+                        .p_4()
+                        .child(self.server_instructions(status, cx)),
+                );
+            }
+        }
         if status.host.pending_revocations > 0 && !self.account.unsaved_access {
             list = list.child(self.note(
                 "Access stopped on this computer. The server will receive the change when this computer reconnects.",
             ));
         }
         let devices = status.access_devices();
-        if devices.is_empty() {
+        if devices.is_empty() && self.account.pairing.adding.is_none() {
             list = list.child(self.note(if status.client.available {
                 "No other devices."
             } else {
@@ -287,30 +349,7 @@ impl Preferences {
         for device in devices {
             list = list.child(self.device_card(device, status, cx));
         }
-        for activity in &status.host.activity {
-            let activity_id = activity.id.clone();
-            list = list.child(
-                self.row(
-                    activity.label.clone(),
-                    "Remote activity",
-                    button(
-                        format!("stop-{activity_id}"),
-                        "Stop",
-                        cx,
-                        move |this, _, cx| {
-                            this.run_remote(
-                                Request::Incoming(Host::StopActivity {
-                                    id: activity_id.clone(),
-                                }),
-                                cx,
-                            )
-                        },
-                    )
-                    .disabled(self.account.busy()),
-                ),
-            );
-        }
-        page.child(self.section("Your devices", list))
+        self.remote_activity(page.child(self.section("Your devices", list)), status, cx)
     }
 }
 

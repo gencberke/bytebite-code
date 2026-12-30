@@ -1464,6 +1464,7 @@ dependencies = [
  "anyhow",
  "async-channel",
  "async-trait",
+ "auto-launch",
  "base64 0.22.1",
  "block2 0.6.2",
  "bytebite-code-agent-endpoint",

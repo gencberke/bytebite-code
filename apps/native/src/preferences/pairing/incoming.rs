@@ -4,15 +4,15 @@ use super::*;
 
 const MANAGE_SESSIONS: &str = "Manage sessions on this computer";
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Review {
-    request: RemotePairRequest,
+    pub(super) request: RemotePairRequest,
     scopes: Vec<Scope>,
     manage: bool,
 }
 
 impl Review {
-    fn new(request: &RemotePairRequest) -> Self {
+    pub(super) fn new(request: &RemotePairRequest) -> Self {
         Self {
             request: request.clone(),
             scopes: vec![Scope::Read],
@@ -20,36 +20,14 @@ impl Review {
         }
     }
 
-    fn matches(&self, request: &RemotePairRequest) -> bool {
-        let before = &self.request;
-        before.request_id == request.request_id
-            && before.client_id == request.client_id
-            && before.host_id == request.host_id
-            && before.label == request.label
-            && before.digits == request.digits
-            && before.scopes == request.scopes
-            && before.expires_at_ms == request.expires_at_ms
-    }
-
-    pub(super) fn current(&self, status: &Status) -> bool {
-        pending(status).is_some_and(|request| self.matches(request))
+    pub(super) fn current(&self, pending: &[RemotePairRequest]) -> bool {
+        remaining(&self.request) > 0 && pending.contains(&self.request)
     }
 
     fn displayed(&self, this: &Preferences) -> bool {
-        if !this
-            .pairing_status()
-            .is_some_and(|status| self.current(status))
-        {
-            return false;
-        }
-        match this.account.pairing.incoming.as_ref() {
-            None => self.scopes == [Scope::Read] && !self.manage,
-            Some(edit) => {
-                edit.matches(&self.request)
-                    && edit.scopes == self.scopes
-                    && edit.manage == self.manage
-            }
-        }
+        this.can_review_request()
+            && this.incoming.review.as_ref() == Some(self)
+            && self.current(&this.incoming.requests.borrow())
     }
 
     fn toggled(&self, scope: Scope, enabled: bool) -> Option<Self> {
@@ -98,17 +76,10 @@ impl Review {
 }
 
 impl Preferences {
-    pub(super) fn approve_card(&self, request: &RemotePairRequest, cx: &Context<Self>) -> Div {
-        let displayed = self
-            .account
-            .pairing
-            .incoming
-            .as_ref()
-            .filter(|review| review.matches(request))
-            .cloned()
-            .unwrap_or_else(|| Review::new(request));
+    pub(super) fn approve_card(&self, displayed: &Review, ready: bool, cx: &Context<Self>) -> Div {
+        let request = &displayed.request;
         let seconds = remaining(request);
-        let busy = self.account.busy() || seconds == 0;
+        let busy = !ready || !self.can_review_request() || seconds == 0;
         let mut card = self
             .card()
             .gap_2()
@@ -131,14 +102,17 @@ impl Preferences {
         card = self.scope_choices(
             card,
             &id,
-            &request.scopes,
-            &displayed.scopes,
+            ScopeChoices {
+                offered: &request.scopes,
+                selected: &displayed.scopes,
+                disabled: busy,
+            },
             cx,
             move |this, scope, enabled, cx| {
                 if toggle_displayed.displayed(this)
                     && let Some(next) = toggle_displayed.toggled(scope, enabled)
                 {
-                    this.account.pairing.incoming = Some(next);
+                    this.incoming.review = Some(next);
                     cx.notify();
                 }
             },
@@ -150,10 +124,11 @@ impl Preferences {
                 .small()
                 .disabled(busy)
                 .on_change(cx.listener(move |this, on: &bool, _, cx| {
-                    if manage_displayed.displayed(this)
+                    if !busy
+                        && manage_displayed.displayed(this)
                         && let Some(next) = manage_displayed.managed(*on)
                     {
-                        this.account.pairing.incoming = Some(next);
+                        this.incoming.review = Some(next);
                         cx.notify();
                     }
                 }));
@@ -166,15 +141,23 @@ impl Preferences {
         for (approve, label) in [(false, "Deny"), (true, "Numbers match, allow")] {
             let displayed = displayed.clone();
             buttons = buttons.child(
-                decision_button(format!("{id}-{approve}"), label, cx, move |this, cx| {
-                    if displayed.displayed(this)
-                        && let Some(action) = displayed.decision(approve)
-                    {
-                        this.run_remote(Request::Incoming(action), cx);
-                    } else {
-                        this.refresh_account_if_visible(cx);
-                    }
-                })
+                button(
+                    format!("{id}-{approve}"),
+                    label,
+                    cx,
+                    move |this, window, cx| {
+                        if !busy
+                            && displayed.displayed(this)
+                            && let Some(action) = displayed.decision(approve)
+                        {
+                            this.dismiss_incoming(window, cx);
+                            this.run_remote(
+                                Request::Decision(displayed.request.clone(), action),
+                                cx,
+                            );
+                        }
+                    },
+                )
                 .disabled(busy)
                 .when(approve, |button| button.primary()),
             );
@@ -196,26 +179,6 @@ mod tests {
             digits: "12345678".into(),
             scopes: vec![Scope::Read, Scope::Operate, Scope::Import],
             expires_at_ms: u64::MAX,
-        }
-    }
-
-    fn status(request: RemotePairRequest) -> Status {
-        Status {
-            client: Default::default(),
-            host: bytebite_code_contracts::RemoteHostStatus {
-                mode: RemoteHostMode::Online,
-                message: None,
-                origin: None,
-                label: None,
-                username: None,
-                host_id: Some(request.host_id.clone()),
-                grants: vec![],
-                connected: vec![],
-                devices: vec![],
-                pending: vec![request],
-                activity: vec![],
-                pending_revocations: 0,
-            },
         }
     }
 
@@ -262,7 +225,7 @@ mod tests {
     fn incoming_review_binds_the_exact_live_request() {
         let live = request();
         let review = Review::new(&live);
-        assert!(review.current(&status(live.clone())));
+        assert!(review.current(std::slice::from_ref(&live)));
 
         let mutations: [fn(&mut RemotePairRequest); 7] = [
             |request| request.request_id = "other".into(),
@@ -276,11 +239,9 @@ mod tests {
         for mutate in mutations {
             let mut changed = live.clone();
             mutate(&mut changed);
-            assert!(!review.current(&status(changed)));
+            assert!(!review.current(&[changed]));
         }
 
-        let mut offline = status(live);
-        offline.host.mode = RemoteHostMode::Off;
-        assert!(!review.current(&offline));
+        assert!(!review.current(&[]));
     }
 }

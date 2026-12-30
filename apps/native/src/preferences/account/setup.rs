@@ -42,7 +42,10 @@ fn allowed(status: &Status) -> bool {
     status.host.host_id.is_some() && !matches!(status.host.mode, Mode::Off)
 }
 
-fn name_change<'a>(input: &'a str, current: &str) -> Result<Option<&'a str>, &'static str> {
+pub(in crate::preferences) fn name_change<'a>(
+    input: &'a str,
+    current: &str,
+) -> Result<Option<&'a str>, &'static str> {
     let name = input.trim();
     if name.is_empty() || name.encode_utf16().count() > 64 || name.chars().any(char::is_control) {
         return Err("Enter a computer name of up to 64 characters.");
@@ -286,15 +289,18 @@ impl Preferences {
             )
     }
 
-    fn add_device(&self, status: &Status, cx: &Context<Self>) -> Div {
+    pub(in crate::preferences) fn server_instructions(
+        &self,
+        status: &Status,
+        cx: &Context<Self>,
+    ) -> Div {
         let server = status
             .client
             .origin
             .as_deref()
+            .or(status.host.origin.as_deref())
             .and_then(|value| origin(value).ok());
-        let busy = self.account.busy();
-        let devices = !status.devices().is_empty();
-        let instructions = if let Some(server) = server {
+        if let Some(server) = server {
             let copy = server.clone();
             let address = actions().child(self.note(server.clone()).truncate()).child(
                 button("copy-server", "Copy address", cx, move |_, _, cx| {
@@ -312,12 +318,17 @@ impl Preferences {
             self.error(
                 "The server address is unavailable. Check your connection before adding a device.",
             )
-        };
+        }
+    }
+
+    fn add_device(&self, status: &Status, cx: &Context<Self>) -> Div {
+        let busy = self.account.busy();
+        let devices = !status.devices().is_empty();
         div()
             .flex()
             .flex_col()
             .gap_3()
-            .child(instructions)
+            .child(self.server_instructions(status, cx))
             .when(allowed(status), |el| {
                 el.child(
                     actions().child(

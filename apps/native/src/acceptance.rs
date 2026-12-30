@@ -87,6 +87,9 @@ enum Step {
     },
     DropAndQuit,
     CheckSavedAccess,
+    SamplePairing {
+        device: Option<u8>,
+    },
     CheckQuitPrompt {
         expected: bool,
     },
@@ -111,6 +114,7 @@ enum Step {
     },
     FocusOpenFiles,
     FocusFileTree,
+    FocusWrapLines,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -213,6 +217,7 @@ enum Key {
     ShiftSpace,
     Enter,
     MenuEnter,
+    DialogEnter,
     PanelEnter,
     PanelDelete,
     HoldPanelDelete,
@@ -380,6 +385,7 @@ impl Plan {
         let mut copy_permit = None;
         let mut read_permits = None;
         let mut intake_permit = None;
+        let mut pairing_feed = None;
         let background =
             env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref());
         let start = Instant::now();
@@ -1135,6 +1141,7 @@ impl Plan {
                 | Step::FocusAccess { .. }
                 | Step::FocusOpenFiles
                 | Step::FocusFileTree
+                | Step::FocusWrapLines
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
@@ -1152,6 +1159,7 @@ impl Plan {
                         },
                         Step::FocusOpenFiles => "DriverOpenFiles",
                         Step::FocusFileTree => "DriverFileTree",
+                        Step::FocusWrapLines => "DriverWrapLines",
                         Step::FocusPanelTabClose => "PanelTabClose",
                         _ => unreachable!(),
                     };
@@ -1162,6 +1170,25 @@ impl Plan {
                         }
                     }
                     anyhow::bail!("{context} not in tab order")
+                })??,
+                Step::SamplePairing { device } => cx.update(|w, cx| -> Result<()> {
+                    use bytebite_code_contracts::{RemotePairRequest, RemoteScope};
+                    ensure!(!background, "pairing focus requires a visible window");
+                    let prefs = desktop.read_with(cx, |d, _| d.preferences.clone())?;
+                    let feed = pairing_feed.get_or_insert_with(|| {
+                        prefs.update(cx, |view, cx| view.driver_pairing_feed(w, cx))
+                    });
+                    let sample = device.map(|number| RemotePairRequest {
+                        request_id: format!("driver-request-{number}"),
+                        host_id: "driver-host".into(),
+                        client_id: format!("driver-phone-{number}"),
+                        label: format!("Test phone {number}"),
+                        digits: format!("12345{number:03}"),
+                        scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+                        expires_at_ms: chrono::Utc::now().timestamp_millis() as u64 + 120_000,
+                    });
+                    feed.send_replace(sample.into_iter().collect());
+                    Ok(())
                 })??,
                 Step::RemoteHost => {
                     let (host, remote) = cx.update(|_, cx| {
@@ -1211,6 +1238,10 @@ impl Plan {
                             .context("expected one digit")?,
                         Key::Enter => {
                             require_editor(desktop, w, cx)?;
+                            "enter"
+                        }
+                        Key::DialogEnter => {
+                            ensure!(w.has_active_dialog(cx), "expected a dialog");
                             "enter"
                         }
                         Key::MenuEnter => {
@@ -1681,6 +1712,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),
         "panel":panel, "panel_kind":panel["kind"], "panel_loaded":panel["loaded"],
         "tree_name":panel["tree_name"], "panel_tab_focused":panel_tab_focused(w),
+        "pairing_sample":d.preferences.read(cx).driver_pairing_sample(),
+        "file_match":panel["file_match"], "file_open":panel["file_open"], "file_wrap":panel["file_wrap"],
         "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
         "composing":composing,
         "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),
