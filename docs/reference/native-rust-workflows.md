@@ -195,3 +195,70 @@ One terminal wait now serves both completed and failed Turns. No previous
 behavior check was removed. The Mac driver bundle and checksums are in
 `candidates/c8fd482e`. Platform qualification and full visual comparison
 remain separate.
+
+## Local shell, Sessions, sidebar, tabs, search and Archive
+
+`434e9e82..f6f67281` covers the third workflow up to the local desktop
+candidate in `candidates/f6f67281`. The owner moved Remote out of GEN-410
+on 30 December. Earlier cross-computer work remains in the range.
+The inventory row `sidebar-archive-computers` and the cross-computer
+portions of shared rows move to the later plan.
+
+### Local ownership
+
+* The engine accepts or rejects a Session selection. The window owns the
+  editor, tab layout and focus. Closing the active tab or pane waits for
+  its neighbor's acceptance. A newer edit, a different selection or a
+  Find action supersedes an outstanding request. The palette keeps the
+  query and draft if the selection is rejected.
+* Settings belongs to its first pane until that pane closes. Back uncovers
+  the editor. Close removes the Settings tab. Extensions has no Session
+  tab. Forward from either page waits for a confirmed local selection.
+  The window history holds at most 100 places.
+* The sidebar tray and Settings use the same
+  [local Restore action](../../apps/native/src/preferences/general/archive.rs).
+  It checks the original archive event, including after reconnection.
+  The tray also revalidates the displayed entry on click. A late result
+  can report an error without reopening a dismissed page.
+* The sidebar preview reads the last Turn on demand. It does not select a
+  Session. Escape dismisses an open preview before stopping work. A pending
+  hover alone cannot consume Stop. The status controls remain available
+  with the sidebar collapsed.
+
+### Failure evidence and review
+
+Paths below are relative to the Mac evidence root above. The test runs
+share the existing journeys and scripted providers. Dispatch counts,
+saved drafts, identity and focus determine the result.
+
+| Behavior or inventory row | Failure and verification |
+| --- | --- |
+| `extra-sidebar-peek`, `extra-status-collapsed`, `sidebar-session-preview` | `rail-red`, `hover-stop-red2` and `hover-exit-red` exposed missing or stuck overlays and lost Escape. `hover-final` exercised edge hover, drag, menu, exit and preview over 81 and 40 steps. `preview-activate2` covered keyboard activation. |
+| `shell-shortcuts` | `shortcuts-red` lost focus. `shortcuts-v1` checked grouped shortcuts and focus return. The final window journey also opens and dismisses Help on a short viewport. |
+| `extra-identity` | `ca3892fd` aligned the private Quit label and Windows icon resources. `identity/verified-win.log` checked the six embedded sizes. Keep the private name. Installed Dock and taskbar appearance remain platform qualification work. |
+| Close, Find and search | `close-tab-red`, `find-close-red3` and `palette-open-red2` lost a tab or displaced an edit before acceptance. `close-pane-v1`, `find-close-green` and `palette-open-final` covered refusal, Retry and changes during dispatch. |
+| Restore, undo and pending work | `archive-oneclick-v1` passed tray, Settings refresh, offline recovery and a competing restore. `close-archive` checked Undo in the foreground. |
+| Window pages and splits | `settings-red-a` failed at steps 37, 27 and 56 of Extensions, history and window commands. After fixing the tab location, `settings-green-a` still selected the wrong pane on mouse-down. `settings-closed-a` (41 steps), `settings-green-a/history-race.log` (40) and `settings-split-b` (94) preserved the two original conversations in the history race and the 37-byte unsent draft in the split. The split sent one prompt. `settings-shell-a` passed 12 focused tests. |
+
+The independent review in `review/local-window-neon.md` found one more
+case. Returning to the already active tab under Settings could let a late
+Forward receipt move the editor. `settings-reselect-red-a` reproduced it
+at step 43. After `f6f67281` unified page dismissal on tab selection,
+`settings-reselect-green-a` passed 49 steps in 4.394 s with two distinct
+conversations and exactly two sends. Compilation took 21.814 s.
+
+Independent review records in `review/shell-previews-neon.md` and
+`review/panes-find-neon.md` led to stable row focus, cleanup on pointer
+exit, selection reconciliation and pruning stale Find highlights. The
+local comparison in `local-shell-review/NOTES.md` distinguished Back from
+Close. The new checks extend the existing scenarios so one launch covers
+the transition and the saved work that must survive it.
+
+Windows at `52495818` passed 20 local command, import and inspector tab
+tests. Ten additional matches were outside this scope. Debian at `69ca032c`
+passed four private Xvfb journeys in 48.12 seconds, excluding compilation
+(`linux-sidebars/local-shell-a-checks.log`). Each dispatched once, preserved
+the unsent draft and passed SQLite integrity checks. Windows built `fc6f12cd` in
+534.72 s. Its command run took 0.44 s, with 27 local checks passing and
+three computer-specific matches excluded. Debian suspended the same
+build when it switched to battery. These are intermediate builds. The five-target comparison and owner acceptance remain open.
