@@ -339,6 +339,21 @@ impl Desktop {
             .is_some_and(|s| matches!(&s.source, Origin::Saved(_)))
     }
 
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn driver_saved_review_bytes(
+        &self,
+        w: &Window,
+        cx: &App,
+    ) -> Option<usize> {
+        let passage = self.tabs.get(&self.active)?.conversation.passage.as_ref()?;
+        let Origin::Saved(saved) = &passage.source else {
+            return None;
+        };
+        let input = &passage.editor.as_ref()?.input;
+        (saved.is_diff() && input.focus_handle(cx).is_focused(w))
+            .then(|| input.read(cx).value().len())
+    }
+
     pub(super) fn saved_comment(
         &mut self,
         key: TabId,
@@ -355,8 +370,9 @@ impl Desktop {
             return;
         }
         if remove {
-            if let Err(error) = self.edit_comments(key, cx, |draft| saved.apply(draft, None)) {
-                self.notice = Some(error);
+            match self.edit_comments(key, cx, |draft| saved.apply(draft, None)) {
+                Ok(()) => self.focus_editor(w, cx),
+                Err(error) => self.notice = Some(error),
             }
             cx.notify();
             return;

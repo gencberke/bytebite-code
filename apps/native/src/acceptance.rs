@@ -221,6 +221,8 @@ enum Step {
     ClickEditQueued,
     ClickQueueEditor,
     ClickRemoveQueued,
+    ClickEditReview,
+    ClickRemoveReview,
     AnswerQuestionBatch {
         first: usize,
     },
@@ -316,6 +318,7 @@ enum InputTarget {
     FileTree,
     PanelSearch,
     Review,
+    ReplaceSavedReview,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -1250,6 +1253,8 @@ impl Plan {
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
                 | Step::ClickRemoveQueued
+                | Step::ClickEditReview
+                | Step::ClickRemoveReview
                 | Step::ClickApproval { .. }
                 | Step::ClickQuestion { .. }
                 | Step::ClickChild { .. }
@@ -1313,6 +1318,8 @@ impl Plan {
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
                             Step::ClickRemoveQueued => Control::RemoveQueued,
+                            Step::ClickEditReview => Control::EditReview,
+                            Step::ClickRemoveReview => Control::RemoveReview,
                             Step::ClickApproval { control } => Control::Approval(*control),
                             Step::ClickQuestion { control } => Control::Question(*control),
                             Step::ClickChild { control } => Control::Child(*control),
@@ -1546,6 +1553,7 @@ impl Plan {
                                     d.driver_question(w, cx).is_some_and(|q| q.editing)
                                 }
                                 InputTarget::Review => !*submit && d.inspector.read(cx).driver_review_focused(w,cx),
+                                InputTarget::ReplaceSavedReview => d.driver_saved_review_bytes(w, cx).is_some(),
                                 InputTarget::Side => d.driver_side_editor(w, cx),
                                 InputTarget::Queue => d.queue_edit_focused(d.active, w, cx),
                                 InputTarget::Search => {
@@ -1565,6 +1573,10 @@ impl Plan {
                             .unwrap_or(false)
                     };
                     ensure!(valid(w, cx), "test field is not focused");
+                    if matches!(target, InputTarget::ReplaceSavedReview) {
+                        let select = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
+                        ensure!(w.dispatch_keystroke(Keystroke::parse(select)?, cx), "select all ignored");
+                    }
                     for ch in text.chars() {
                         ensure!(valid(w, cx), "test field lost focus");
                         let key = if ch == ' ' {
@@ -2630,6 +2642,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.layout.panes.len(),
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
+        "saved_review_bytes":d.driver_saved_review_bytes(w, cx),
         "draft_skills":tab.map(|t| t.draft.skills.len()),
         "history_opening":tab.is_some_and(|t| t.opening.is_some()),
         "history":history.is_some(),"turns":history.map(|h| h.turns.len()),
@@ -3178,6 +3191,8 @@ pub(super) enum Control {
     EditQueued,
     QueueEditor,
     RemoveQueued,
+    EditReview,
+    RemoveReview,
     Retry,
     ExportCommand,
     HistoryCheck,
@@ -3284,6 +3299,19 @@ impl Control {
                 let key = d.side_of(d.active)?;
                 let turn = d.tabs.get(&key)?.control()?.latest_turn.as_ref()?;
                 return Some(format!("retry-turn-{key}-{}", turn.id));
+            }
+            Self::EditReview | Self::RemoveReview => {
+                let [super::edits::ReviewComment::Diff { .. }] =
+                    d.tabs.get(&d.active)?.draft.comments.as_slice()
+                else {
+                    return None;
+                };
+                let action = if self == Self::EditReview {
+                    "edit"
+                } else {
+                    "remove"
+                };
+                return Some(format!("{action}-review-{}-0", d.active));
             }
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
@@ -3671,6 +3699,12 @@ impl Control {
             }
             Self::QueueEditor => {
                 d.visible_find(cx) && d.editing_queue(d.active) && Self::EditQueued.enabled(d, cx)
+            }
+            Self::EditReview | Self::RemoveReview => {
+                !d.covered()
+                    && d.popover.is_none()
+                    && !d.composer_read_only(d.active)
+                    && self.action_id(d, cx).is_some()
             }
             Self::EditQueued | Self::RemoveQueued => {
                 d.popover.is_none()

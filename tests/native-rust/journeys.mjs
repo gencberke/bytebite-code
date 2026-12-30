@@ -1367,6 +1367,10 @@ const originalReview = {
   comment: 'Check this edit'
 }
 
+const savedReview = { path: 'review.txt', layer: 'unstaged', sectionIndex: 0, ...originalReview }
+const editedReview = { ...savedReview, comment: 'Keep the original range' }
+const discardedComment = 'Discard this'
+
 export const journeys = {
   'details-changes': {
     reply: 'Note ready.',
@@ -1495,11 +1499,7 @@ export const journeys = {
       { op: 'focus_add_review' },
       press('space'),
       wait({ panel_review: null, editor: true, queued: 0, sending: false }),
-      {
-        op: 'check_draft',
-        text: 'keep',
-        review: { path: 'review.txt', layer: 'unstaged', sectionIndex: 0, ...originalReview }
-      },
+      { op: 'check_draft', text: 'keep', review: savedReview },
       capture,
       click(819, 55),
       panel('changes'),
@@ -1529,6 +1529,25 @@ export const journeys = {
       }),
       click(969, 120),
       wait({ panel_loaded: true, panel_changes: ['-initial', '+after', '+second line'] }),
+      capture,
+      // The displayed patch is now staged. The saved comment still owns its original unstaged range.
+      { op: 'click_edit_review' },
+      wait({ saved_review_bytes: Buffer.byteLength(savedReview.comment) }),
+      { op: 'input', target: 'replace_saved_review', text: editedReview.comment, submit: true },
+      wait({ saved_review_bytes: null, editor: true, panel_review: null, queued: 0, sending: false }),
+      { op: 'check_draft', text: 'keep', review: editedReview },
+      { op: 'click_edit_review' },
+      wait({ saved_review_bytes: Buffer.byteLength(editedReview.comment) }),
+      { op: 'input', target: 'replace_saved_review', text: discardedComment, submit: false },
+      wait({ saved_review_bytes: Buffer.byteLength(discardedComment) }),
+      { op: 'check_draft', text: 'keep', review: editedReview },
+      capture,
+      press('escape'),
+      wait({ saved_review_bytes: null, editor: true, panel_review: null }),
+      { op: 'check_draft', text: 'keep', review: editedReview },
+      { op: 'click_remove_review' },
+      wait({ turns: 1, queued: 0, sending: false, draft_bytes: 4, editor: true, notice: null }),
+      { op: 'check_draft', text: 'keep' },
       capture,
       { op: 'action', action: 'previous_tab' },
       wait({ draft_bytes: 5, panel_kind: 'changes', panel_loaded: true, panel_review: null }),
@@ -4846,8 +4865,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       )
       return starts.length
     }
-    const [other, owner, saved, returned] = events.filter((e) => e.op === 'check_draft').map((e) => e.state.session_id)
-    assert.ok(owner && other && owner !== other && owner === saved && other === returned)
+    const owners = events.filter((e) => e.op === 'check_draft').map((e) => e.state.session_id)
+    const [other, owner] = owners
+    assert.ok(owner && other && owner !== other)
+    assert.equal(owners.length, 8)
+    assert.ok(owners.slice(1, -1).every((id) => id === owner))
+    assert.equal(owners.at(-1), other)
     for (const frame of events.filter((e) => e.capture)) assert.equal(frame.state.session_id, owner)
     return starts.length
   }
