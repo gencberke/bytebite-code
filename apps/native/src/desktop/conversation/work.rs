@@ -875,6 +875,15 @@ impl Desktop {
         let (page, index) = large::selection(&id, Some(starts.len()), window, cx);
         let slice = &text[starts[index]..starts.get(index + 1).copied().unwrap_or(text.len())];
         let mut block = self.tool_slice(&id, index, slice, color, window, cx);
+        #[cfg(feature = "driver")]
+        if id.starts_with("task-output-") && acceptance::measuring_output(cx) {
+            block = block.relative().child(acceptance::output_body(
+                self.active,
+                index,
+                starts.len(),
+                slice,
+            ));
+        }
         if starts.len() > 1 {
             block = block.child(pager(&id, page, index, starts.len(), p, cx));
         }

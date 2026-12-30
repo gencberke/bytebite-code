@@ -2740,6 +2740,7 @@ pub(super) enum TaskControl {
     Hover,
     Stop,
     Show,
+    End,
 }
 
 // The scripted peer names its jobs. The task IDs and their display order
@@ -2794,6 +2795,15 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::TaskRow(TaskControl::End) => {
+                let history = d.tabs.get(&d.active)?.history.as_ref()?;
+                let job = history
+                    .tasks
+                    .headers()
+                    .iter()
+                    .find(|t| t.label == "fixture background command job-1")?;
+                return Some(format!("task-end-{}-{}", d.active, job.id));
+            }
             Self::TaskRow(action) => {
                 let [first, second] = task_pair(d)?;
                 let job = if action == TaskControl::Show {

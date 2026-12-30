@@ -564,31 +564,36 @@ impl Desktop {
             && let Some(session_id) = tab.session.clone()
             && session_id == h.control.summary.id
         {
-            body = body.child(
-                button(
-                    format!("background-task-{key}-{}", turn.id),
-                    "View background task",
-                    p,
-                    cx,
-                    move |this, w, cx| {
-                        if this.on_remote_tab()
-                            || this.tabs.get(&key).and_then(|t| t.session.as_ref())
-                                != Some(&session_id)
-                        {
-                            return;
-                        }
-                        this.activate(key, w, cx);
-                        if this.active != key {
-                            return;
-                        }
-                        this.show_inspector = true;
-                        this.sync_surface(w, cx);
-                        this.inspector
-                            .update(cx, |view, cx| view.show_task(&session_id, &task_id, w, cx));
-                    },
-                )
-                .self_start(),
-            );
+            if let Some(task) = h.tasks.headers().iter().find(|t| t.id == task_id) {
+                body = body.children(self.task_end_line(key, task, window, cx));
+            } else {
+                body = body.child(
+                    button(
+                        format!("background-task-{key}-{}", turn.id),
+                        "View background task",
+                        p,
+                        cx,
+                        move |this, w, cx| {
+                            if this.on_remote_tab()
+                                || this.tabs.get(&key).and_then(|t| t.session.as_ref())
+                                    != Some(&session_id)
+                            {
+                                return;
+                            }
+                            this.activate(key, w, cx);
+                            if this.active != key {
+                                return;
+                            }
+                            this.show_inspector = true;
+                            this.sync_surface(w, cx);
+                            this.inspector.update(cx, |view, cx| {
+                                view.show_task(&session_id, &task_id, w, cx)
+                            });
+                        },
+                    )
+                    .self_start(),
+                );
+            }
         }
         if index == 0 && h.limited {
             body = body.child(caption(
@@ -831,7 +836,7 @@ impl Desktop {
             .px(px(12.))
             .pt(px(if index == 0 { 32. } else { 0. }))
             .pb(px(if index + 1 == h.turns.len() { 40. } else { 24. }))
-            .child(body)
+            .child(body.children(self.standalone_task_ends(key, turn, window, cx)))
             .into_any_element()
     }
 

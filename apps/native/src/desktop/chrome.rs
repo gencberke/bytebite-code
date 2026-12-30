@@ -228,10 +228,29 @@ impl Desktop {
         let slot = pane.slot;
         let current = pane.current;
         let session_tools = !self.library && !self.settings && self.summary(current).is_some();
+        let (tasks, children) = self
+            .tabs
+            .get(&current)
+            .filter(|tab| session_tools && !tab.loading.behind)
+            .and_then(|tab| tab.history.as_ref())
+            .map(History::background_counts)
+            .unwrap_or_default();
+        let running = tasks + children;
+        let detail_width = if running == 0 {
+            28.
+        } else {
+            38. + (running.ilog10() + 1) as f32 * 9.
+        };
         let settings_tab = self.layout.settings_slot == Some(slot);
         let slots = (pane.tabs.len() + usize::from(settings_tab)).max(1) as f32;
-        let limit = (width - if session_tools { 119. } else { 55. } - if split { 32. } else { 0. })
-            .max(48.);
+        let limit = (width
+            - if session_tools {
+                91. + detail_width
+            } else {
+                55.
+            }
+            - if split { 32. } else { 0. })
+        .max(48.);
         let tab_width = (limit / slots - 4.).clamp(96., 224.);
         let marker = self
             .layout
@@ -473,10 +492,9 @@ impl Desktop {
         if session_tools {
             controls = controls
                 .child(
-                    menu_icon(
+                    menu_action(
                         format!("detail-{slot}"),
-                        "Session details",
-                        "sliders-horizontal",
+                        details::trigger_label(tasks, children),
                         p,
                         cx,
                         move |s, w, cx| {
@@ -486,6 +504,20 @@ impl Desktop {
                             s.toggle(Popover::Detail, w, cx);
                         },
                     )
+                    .w(px(detail_width))
+                    .justify_center()
+                    .text_color(p.muted)
+                    .tooltip(|w, cx| {
+                        gpui_component::tooltip::Tooltip::new("Session details").build(w, cx)
+                    })
+                    .map(|el| {
+                        if running == 0 {
+                            el.child(mark("sliders-horizontal", 16., p.muted))
+                        } else {
+                            el.child(mark("record", 16., p.muted))
+                                .child(running.to_string())
+                        }
+                    })
                     .when(
                         self.focused_tab() == current && self.popover == Some(Popover::Detail),
                         |el| el.bg(p.hover),

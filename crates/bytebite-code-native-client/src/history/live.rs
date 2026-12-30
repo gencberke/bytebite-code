@@ -147,9 +147,14 @@ impl History {
                 }
             }
             EngineUpdate::ItemChanged { session_id, item }
-                if session_id == id && item.session_id == *id && item.child_item_id.is_none() =>
+                if session_id == id && item.session_id == *id =>
             {
-                self.item_changed(item, seq);
+                if item.kind == ItemKind::Subagent {
+                    self.children.change(item, seq);
+                }
+                if item.child_item_id.is_none() {
+                    self.item_changed(item, seq);
+                }
             }
             EngineUpdate::ContentAppended {
                 session_id,

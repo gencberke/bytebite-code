@@ -1,5 +1,6 @@
 //! The connection owns event continuity and selection generations. Each engine
 //! read fences only the collection it returned, never the whole conversation.
+mod children;
 pub mod display;
 mod live;
 mod retention;
@@ -37,6 +38,7 @@ pub struct History {
     // The origin moves only at the front. Engine positions may have gaps.
     origin: i64,
     pub tasks: TaskRoster,
+    children: children::Children,
     pub items: HashMap<String, Vec<HistoryItem>>,
     pub requests: HashMap<String, Vec<HistoryRequest>>,
     pub before: Option<Boundary>,
@@ -275,6 +277,7 @@ impl History {
             .ok()
             .filter(|s| s.epoch == history.control.epoch && s.session_id == session_id);
         history.tasks.accept(snapshot);
+        history.children = children::Children::read(workspace, session_id, &history.control.epoch);
         Ok(history)
     }
 
@@ -290,6 +293,7 @@ impl History {
             control,
             turns: Vec::new(),
             tasks: TaskRoster::default(),
+            children: children::Children::default(),
             origin: 0,
             items: HashMap::new(),
             requests: HashMap::new(),

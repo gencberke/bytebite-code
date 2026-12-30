@@ -1,6 +1,7 @@
 //! Task identities outlive tool rows. A jump may replace a page, but never a
 //! more recent edit, selection or scroll. Only the measured row claims focus.
 mod output;
+mod settlement;
 use super::*;
 use bytebite_code_contracts::{BackgroundTask, BackgroundTaskKind, BackgroundTaskState as Status};
 
@@ -358,7 +359,7 @@ impl Desktop {
             "Ran"
         };
         let glyph = if task.state.is_live() {
-            "pulse"
+            "record"
         } else if task.kind == BackgroundTaskKind::Command {
             "square-terminal"
         } else {

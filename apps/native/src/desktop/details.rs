@@ -10,6 +10,23 @@ use bytebite_code_contracts::{
 };
 pub(super) use tasks::TaskStops;
 
+pub(super) fn trigger_label(tasks: usize, children: usize) -> String {
+    let mut label = "Session details".to_owned();
+    if tasks > 0 {
+        label.push_str(&format!(
+            ", {tasks} background task{}",
+            if tasks == 1 { "" } else { "s" }
+        ));
+    }
+    if children > 0 {
+        label.push_str(&format!(
+            ", {children} subagent{} running",
+            if children == 1 { "" } else { "s" }
+        ));
+    }
+    label
+}
+
 pub(super) fn margin(width: f32) -> f32 {
     // Match the panel container query. The native title bar owns the platform
     // controls separately, so a pane never subtracts the caption buttons twice.

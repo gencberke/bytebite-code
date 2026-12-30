@@ -1167,6 +1167,9 @@ const editSibling = (text, alternate) => [
   capture
 ]
 
+// A stopped job keeps the bounded UTF-8 tail even after its Turn was interrupted.
+const taskPrefix = '[Output truncated: 17874 bytes dropped]\n'
+const taskFirstPage = taskPrefix + 'é'.repeat(Math.floor((16384 - taskPrefix.length) / 2))
 const taskPrompt = 'Leave two commands running'
 function taskDetails() {
   const both = { menu: 'detail', details_ready: true, both_running: true }
@@ -1198,6 +1201,10 @@ function taskDetails() {
       capture,
       press('space'),
       outputPage(1, 1, 'Output appears when this command finishes.'),
+      capture,
+      press('space'),
+      { op: 'task_row', control: 'end' },
+      outputPage(1, 17, taskFirstPage),
       capture,
       { op: 'mark', name: 'tasks-observed' }
     ]

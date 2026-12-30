@@ -200,7 +200,7 @@ impl Desktop {
                 .w_full()
                 .px(px(8.))
                 .gap(px(8.))
-                .child(mark("pulse", 16., p.muted))
+                .child(mark("record", 16., p.muted))
                 .child(fill().min_w_0().truncate().child(label))
                 .child(caption(meta, p).flex_shrink_0().when(can_stop, |s| {
                     s.group_hover("detail-task", |s| s.opacity(0.))
