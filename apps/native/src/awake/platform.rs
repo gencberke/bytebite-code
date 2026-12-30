@@ -39,9 +39,21 @@ impl SleepAssertions for PlatformAssertions {
     }
 }
 
-#[cfg(not(any(target_os = "macos", windows)))]
+#[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]
 #[derive(Default)]
 pub(super) struct PlatformAssertions;
+
+#[cfg(target_os = "linux")]
+#[derive(Clone, Default)]
+pub(super) struct PlatformAssertions(gio::Cancellable);
+
+#[cfg(target_os = "linux")]
+impl super::deferred::Inhibitor for PlatformAssertions {
+    fn cancel(&mut self) {
+        use gio::prelude::CancellableExt;
+        std::mem::take(&mut self.0).cancel();
+    }
+}
 
 #[cfg(target_os = "linux")]
 impl SleepAssertions for PlatformAssertions {
@@ -55,8 +67,7 @@ impl SleepAssertions for PlatformAssertions {
         // Only inhibit logind's automatic idle action. A sleep inhibitor would interfere with
         // deliberate suspend requests, including closing a lid.
         let failure = |_| "Could not inhibit idle sleep through systemd-logind.".to_owned();
-        let bus =
-            gio::bus_get_sync(gio::BusType::System, gio::Cancellable::NONE).map_err(failure)?;
+        let bus = gio::bus_get_sync(gio::BusType::System, Some(&self.0)).map_err(failure)?;
         let (reply, fds) = bus
             .call_with_unix_fd_list_sync(
                 Some("org.freedesktop.login1"),
@@ -68,7 +79,7 @@ impl SleepAssertions for PlatformAssertions {
                 gio::DBusCallFlags::NONE,
                 2000,
                 None::<&gio::UnixFDList>,
-                gio::Cancellable::NONE,
+                Some(&self.0),
             )
             .map_err(failure)?;
         let Some((Handle(index),)) = reply.get::<(Handle,)>() else {

@@ -2,11 +2,9 @@
 //! prevent-idle-system-sleep assertion only while the saved mode wants it. On holds it always,
 //! Agent while a Session is working, Off never. Neither keeps the display on.
 //!
-//! This is the synchronous, snapshot-driven counterpart of the Tauri host's
-//! `apps/desktop/src-tauri/src/keep_awake.rs`. The policy and platform assertions are the same;
-//! instead of a background engine subscription the native app calls [`Awake::sync`] with the
-//! settings and snapshot it already has. There is no thread, timer or polling loop, and at most
-//! one assertion is ever held. Dropping [`Awake`] (or calling [`Awake::end`]) releases it.
+//! The native app follows its existing settings and Session snapshots. Only Linux
+//! sends the potentially blocking logind request to the blocking pool. No polling
+//! or dedicated thread. Dropping [`Awake`] or calling [`Awake::end`] releases the assertion.
 //!
 //! Unit tests and the `acceptance` feature select an in-memory assertion backend (`fake`), so
 //! tests and acceptance runs never touch real machine power settings.
@@ -20,6 +18,13 @@ use bytebite_code_contracts::{
 mod fake;
 #[cfg(not(any(test, feature = "acceptance")))]
 mod platform;
+
+#[cfg(any(test, all(target_os = "linux", not(feature = "acceptance"))))]
+mod deferred;
+#[cfg(any(not(target_os = "linux"), test, feature = "acceptance"))]
+use Policy as Controller;
+#[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
+use deferred::Deferred as Controller;
 
 #[cfg(any(test, feature = "acceptance"))]
 use fake::Assertions as SelectedAssertions;
@@ -110,15 +115,40 @@ impl<A: SleepAssertions> Policy<A> {
     }
 
     /// Both inputs at once; returns the new status when anything changed.
+    #[cfg(any(not(target_os = "linux"), test, feature = "acceptance"))]
     fn follow(&mut self, mode: KeepAwakeMode, working: bool) -> Option<KeepAwakeStatus> {
+        if self.prepare(mode, working)? {
+            let result = self.assertions.acquire(assertion_name(mode));
+            self.complete(result);
+        }
+        Some(self.status())
+    }
+
+    /// Release obsolete ownership first. Some(true) requests one acquisition.
+    fn prepare(&mut self, mode: KeepAwakeMode, working: bool) -> Option<bool> {
         if self.ended || (mode == self.mode && working == self.working) {
             return None;
         }
         self.mode = mode;
         self.working = working;
-        self.apply();
         self.revision = self.revision.wrapping_add(1);
-        Some(self.status())
+        let wanted = mode == KeepAwakeMode::On || (mode == KeepAwakeMode::Agent && working);
+        if let Some((held_for, held)) = self.held.take() {
+            if wanted && held_for == mode {
+                self.held = Some((held_for, held));
+                return Some(false);
+            }
+            self.assertions.release(held);
+        }
+        self.failure = None;
+        Some(wanted)
+    }
+
+    fn complete(&mut self, result: Result<A::Held, String>) {
+        match result {
+            Ok(held) => self.held = Some((self.mode, held)),
+            Err(reason) => self.failure = Some(reason),
+        }
     }
 
     #[cfg(test)]
@@ -139,29 +169,9 @@ impl<A: SleepAssertions> Policy<A> {
         }
     }
 
-    /// A change of mode or working set: acquire, keep or release. A refusal is tried again at the
-    /// next change, never in a loop.
-    fn apply(&mut self) {
-        let wanted = match self.mode {
-            KeepAwakeMode::On => true,
-            KeepAwakeMode::Agent => self.working,
-            KeepAwakeMode::Off => false,
-        };
-        // The name says the mode; a mode change replaces the assertion, never holding two.
-        if let Some((held_for, held)) = self.held.take() {
-            if wanted && held_for == self.mode {
-                self.held = Some((held_for, held));
-                return;
-            }
-            self.assertions.release(held);
-        }
-        self.failure = None;
-        if wanted {
-            match self.assertions.acquire(assertion_name(self.mode)) {
-                Ok(held) => self.held = Some((self.mode, held)),
-                Err(reason) => self.failure = Some(reason),
-            }
-        }
+    #[cfg(any(not(target_os = "linux"), test, feature = "acceptance"))]
+    fn ended(&self) -> bool {
+        self.ended
     }
 }
 
@@ -171,9 +181,9 @@ impl<A: SleepAssertions> Drop for Policy<A> {
     }
 }
 
-/// The native host's Keep awake. Owned by the UI/app state; no background thread and no polling.
+/// The native host's Keep awake. Owned by the UI/app state; no polling.
 pub struct Awake {
-    policy: Policy<SelectedAssertions>,
+    policy: Controller<SelectedAssertions>,
 }
 
 impl Awake {
@@ -181,17 +191,22 @@ impl Awake {
     /// nothing is acquired and the status stays at revision 0.
     pub fn new(settings: &SettingsSnapshot, snapshot: &Snapshot) -> Self {
         let mut awake = Self {
-            policy: Policy::new(SelectedAssertions::default()),
+            policy: Controller::new(SelectedAssertions::default()),
         };
         awake.sync(settings, snapshot);
         awake
     }
 
-    /// Applies the latest settings and snapshot synchronously. Repeating the same mode and working
+    /// Applies the latest settings and snapshot. Repeating the same mode and working
     /// state does nothing (no system call, no revision bump).
     pub fn sync(&mut self, settings: &SettingsSnapshot, snapshot: &Snapshot) {
         self.policy
             .follow(saved_mode(settings), any_working(snapshot));
+    }
+
+    #[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
+    pub fn updates(&self) -> async_channel::Receiver<()> {
+        self.policy.updates.clone()
     }
 
     /// The current status for the status bar and menu.
@@ -212,7 +227,7 @@ impl Awake {
 
     /// Whether shutdown has released the assertion and stopped further changes.
     pub fn is_ended(&self) -> bool {
-        self.policy.ended
+        self.policy.ended()
     }
 }
 
@@ -346,10 +361,10 @@ mod tests {
             "On holds one assertion through work"
         );
 
-        assert_eq!(
-            keep.set_mode(KeepAwakeMode::Off).unwrap().state,
-            KeepAwakeState::Inactive
-        );
+        let previous = keep.status().revision;
+        let off = keep.set_mode(KeepAwakeMode::Off).unwrap();
+        assert_eq!(off.state, KeepAwakeState::Inactive);
+        assert!(off.revision > previous);
         assert_eq!(take(&fake), ["release"]);
         assert!(fake.live.borrow().is_empty());
     }
@@ -455,14 +470,6 @@ mod tests {
                 "release".into()
             ]
         );
-    }
-
-    #[test]
-    fn revisions_grow_with_each_change() {
-        let mut keep = Policy::new(Fake::default());
-        let first = keep.follow(KeepAwakeMode::On, false).unwrap().revision;
-        let second = keep.set_mode(KeepAwakeMode::Off).unwrap().revision;
-        assert!(second > first);
     }
 
     #[test]

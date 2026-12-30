@@ -401,6 +401,18 @@ impl Desktop {
         let scene = cx.new(|cx| Scene::new(host.scene_folder(), cx));
         let dispatch = composers.actions();
         let awake = Awake::new(&model.settings, &model.snapshot);
+        #[cfg(all(target_os = "linux", not(any(test, feature = "acceptance"))))]
+        {
+            let updates = awake.updates();
+            cx.spawn(async move |this, cx| {
+                while updates.recv().await.is_ok() {
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
         cx.spawn_in(window, async move |this, cx| {
             while let Ok((token, result)) = results.recv().await {
                 if this
