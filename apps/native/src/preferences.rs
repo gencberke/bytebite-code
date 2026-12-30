@@ -188,7 +188,7 @@ impl Preferences {
         Self {
             panel_width: 1000.,
             look: Default::default(),
-            general_state: general::GeneralState::new(host),
+            general_state: general::GeneralState::new(host, cx),
             login: Default::default(),
             notification_state: Default::default(),
             dispatch,
@@ -235,6 +235,7 @@ impl Preferences {
         self.visible = true;
         self.onboarding = onboarding;
         if changed {
+            self.sync_transcript(&model.settings);
             self.settings.clone_from(&model.settings);
             self.appearance = appearance_from_settings(&self.settings);
         }
@@ -619,23 +620,48 @@ impl Preferences {
             .when_some(self.notice.clone(), |pane, message| {
                 pane.child(self.error(message).px(px(padding)).py_2())
             })
-            .when(status && self.notice.is_none(), |pane| {
+            .when_some(self.transcript_error(), |pane, error| {
                 pane.child(
                     div()
                         .flex()
-                        .flex_shrink_0()
                         .items_center()
-                        .h(px(41.))
-                        .border_t_1()
-                        .border_color(self.palette.border)
+                        .gap_2()
                         .px(px(padding))
-                        .child(self.note(if self.general_state.saving_settings() {
-                            "Saving…"
-                        } else {
-                            "All changes saved"
-                        })),
+                        .py_2()
+                        .child(self.error(format!("Transcript: {error}")).flex_1())
+                        .child(controls::button(
+                            "retry-transcript",
+                            "Retry save",
+                            cx,
+                            |this, _, cx| {
+                                this.retry_transcript(cx);
+                            },
+                        )),
                 )
-            });
+            })
+            .when(
+                status && self.notice.is_none() && self.transcript_error().is_none(),
+                |pane| {
+                    pane.child(
+                        div()
+                            .flex()
+                            .flex_shrink_0()
+                            .items_center()
+                            .h(px(41.))
+                            .border_t_1()
+                            .border_color(self.palette.border)
+                            .px(px(padding))
+                            .child(self.note(
+                                if self.general_state.saving_settings() || self.saving_transcript()
+                                {
+                                    "Saving…"
+                                } else {
+                                    "All changes saved"
+                                },
+                            )),
+                    )
+                },
+            );
         div()
             .size_full()
             .relative()
@@ -678,10 +704,10 @@ impl Render for Preferences {
             .line_height(px(p.ui_size + 6.))
             .font_weight(FontWeight::NORMAL)
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| {
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 if event.keystroke.key == "escape" && !this.onboarding && this.can_close() {
                     cx.stop_propagation();
-                    if this.dismiss_general() || this.profile_form.take().is_some() {
+                    if this.dismiss_general(window, cx) || this.profile_form.take().is_some() {
                         cx.notify();
                     } else {
                         cx.emit(PreferencesEvent::Close);

@@ -118,6 +118,8 @@ enum Step {
     FocusExpandFile,
     FocusPreviewHtml,
     FocusExpandHtml,
+    FocusOpenLog,
+    FocusCloseLog,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -1148,6 +1150,8 @@ impl Plan {
                 | Step::FocusExpandFile
                 | Step::FocusPreviewHtml
                 | Step::FocusExpandHtml
+                | Step::FocusOpenLog
+                | Step::FocusCloseLog
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
@@ -1169,6 +1173,8 @@ impl Plan {
                         Step::FocusExpandFile => "DriverExpandFile",
                         Step::FocusPreviewHtml => "DriverPreviewHtml",
                         Step::FocusExpandHtml => "DriverExpandHtml",
+                        Step::FocusOpenLog => "DriverOpenLog",
+                        Step::FocusCloseLog => "DriverCloseLog",
                         Step::FocusPanelTabClose => "PanelTabClose",
                         _ => unreachable!(),
                     };
@@ -1507,6 +1513,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         values.extend([
             ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence()),
+            ("settings_log".into(), d.preferences.read(cx).log_evidence(w)),
             ("settings_access".into(), d.preferences.read(cx).access_evidence()),
             ("tab_actions_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverTabMenu")))),
             ("sidebar_toggle_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverSidebarToggle")))),

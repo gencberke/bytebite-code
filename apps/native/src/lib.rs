@@ -27,6 +27,7 @@ pub mod notifications;
 pub mod peer;
 pub mod preferences;
 pub mod provider_mark;
+pub mod reading;
 pub mod search;
 pub mod terminal;
 pub mod usage;

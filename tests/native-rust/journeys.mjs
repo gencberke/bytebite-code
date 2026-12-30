@@ -1448,6 +1448,23 @@ export const journeys = {
       capture
     ]
   },
+  'local-log': {
+    steps: [
+      ...completedSession().slice(0, 3),
+      click(20, 831),
+      wait({ settings_page: 'General' }),
+      { op: 'focus_open_log' },
+      ...[true, false].flatMap((escape) => [
+        wait({ settings_log: { open: false, loaded: false, reading: false, opener: true } }),
+        press('space'),
+        wait({ settings_log: { open: true, loaded: true, reading: true, opener: false } }),
+        ...(escape ? [capture, press('escape')] : [{ op: 'focus_close_log' }, press('space')]),
+        wait({ settings_page: 'General', settings_log: { open: false, loaded: false, reading: false, opener: true } })
+      ]),
+      press('escape'),
+      wait({ settings: false, sessions: 0 })
+    ]
+  },
   'whats-new': {
     steps: [
       ...completedSession().slice(0, 3),
@@ -2424,7 +2441,13 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(params(method).length, 0, 'setup caused unexpected work')
     }
   }
-  if (journeys[name]?.firstRun || name === 'launch-menus' || name === 'draft-branch' || name === 'whats-new') {
+  if (
+    journeys[name]?.firstRun ||
+    name === 'launch-menus' ||
+    name === 'draft-branch' ||
+    name === 'whats-new' ||
+    name === 'local-log'
+  ) {
     assert.equal(starts.length, 0, 'browsing desktop settings must not send a turn')
     assert.equal(interrupts.length, 0)
     return 0

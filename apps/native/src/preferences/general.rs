@@ -4,6 +4,7 @@ mod archive;
 pub use archive::archived_label;
 mod releases;
 mod retention;
+mod saves;
 mod titles;
 mod usage;
 
@@ -21,10 +22,14 @@ pub(super) struct GeneralState {
     errors: Option<ErrorLog>,
     generation: u64,
     log: Log,
+    log_opener: FocusHandle,
+    log_reader: FocusHandle,
+    log_scroll: ScrollHandle,
     opening_folder: bool,
     archive: archive::Archive,
     retention: Option<retention::Proposal>,
     pending: Vec<(String, Change)>,
+    transcript: saves::Transcript,
 }
 
 #[derive(Default)]
@@ -43,7 +48,7 @@ enum Change {
 }
 
 impl GeneralState {
-    pub(super) fn new(host: &crate::host::Host) -> Self {
+    pub(super) fn new(host: &crate::host::Host, cx: &App) -> Self {
         Self {
             engine: host.engine.clone(),
             usage: Default::default(),
@@ -51,10 +56,14 @@ impl GeneralState {
             errors: host.errors.clone(),
             generation: 0,
             log: Log::Closed,
+            log_opener: cx.focus_handle().tab_stop(true),
+            log_reader: cx.focus_handle().tab_stop(true),
+            log_scroll: ScrollHandle::new(),
             opening_folder: false,
             archive: Default::default(),
             retention: None,
             pending: Vec::new(),
+            transcript: Default::default(),
         }
     }
 
@@ -106,7 +115,7 @@ impl Preferences {
             .unwrap_or_else(|| self.value(key))
     }
 
-    pub(super) fn dismiss_general(&mut self) -> bool {
+    pub(super) fn dismiss_general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let state = &mut self.general_state;
         if state.retention.take().is_some() || state.archive.cancel_restore() {
             return true;
@@ -115,6 +124,7 @@ impl Preferences {
             state.generation += 1;
             state.log = Log::Closed;
             state.opening_folder = false;
+            state.log_opener.focus(window, cx);
             return true;
         }
         false
@@ -162,6 +172,9 @@ impl Preferences {
         result: &Result<CommandReceipt, String>,
         cx: &mut Context<Self>,
     ) -> bool {
+        if self.transcript_receipt(command_id, result, cx) {
+            return true;
+        }
         if self.profile_receipt(command_id, result, cx) {
             return true;
         }
@@ -239,12 +252,14 @@ impl Preferences {
         self.section("App updates", card)
     }
 
-    fn read_log(&mut self, cx: &mut Context<Self>) {
+    fn read_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = &mut self.general_state;
         if matches!(state.log, Log::Loading) {
             return;
         }
         state.log = Log::Loading;
+        state.log_scroll.set_offset(point(px(0.), px(0.)));
+        state.log_reader.focus(window, cx);
         let generation = state.generation;
         let errors = state.errors.clone();
         let read = tokio::task::spawn_blocking(move || read_errors(errors.as_ref()));
@@ -296,6 +311,17 @@ impl Preferences {
         cx.notify();
     }
 
+    #[cfg(feature = "driver")]
+    pub fn log_evidence(&self, window: &Window) -> Value {
+        let state = &self.general_state;
+        json!({
+            "open": !matches!(state.log, Log::Closed),
+            "loaded": matches!(state.log, Log::Read(_)),
+            "reading": state.log_reader.is_focused(window),
+            "opener": state.log_opener.is_focused(window)
+        })
+    }
+
     pub(super) fn diagnostics(&self, cx: &Context<Self>) -> Div {
         let state = &self.general_state;
         let log = &state.log;
@@ -306,28 +332,65 @@ impl Preferences {
                 Log::Read(Ok(_)) => "Refresh",
                 _ => "Open log",
             };
-            commands = commands.child(button("open-error-log", label, cx, |this, _, cx| {
-                this.read_log(cx)
-            }));
+            let open = button("open-error-log", label, cx, |this, window, cx| {
+                this.read_log(window, cx)
+            })
+            .track_focus(&state.log_opener);
+            #[cfg(feature = "driver")]
+            let open = open.key_context("DriverOpenLog");
+            commands = commands.child(open);
         }
         if !matches!(log, Log::Closed) {
-            commands = commands.child(
-                button("close-error-log", "Close log", cx, |this, _, cx| {
-                    this.dismiss_general();
-                    cx.notify();
-                })
-                .ghost(),
-            );
+            let close = button("close-error-log", "Close log", cx, |this, window, cx| {
+                this.dismiss_general(window, cx);
+                cx.notify();
+            })
+            .ghost();
+            #[cfg(feature = "driver")]
+            let close = close.key_context("DriverCloseLog");
+            commands = commands.child(close);
         }
         let mut card = self.card().child(self.row(
             "Local error log",
             "Application errors stored on this computer.",
             commands,
         ));
+        let accent = self.palette.accent;
+        let reader = div()
+            .id("local-error-log")
+            .role(Role::Region)
+            .aria_label("Local error log")
+            .track_focus(&state.log_reader)
+            .track_scroll(&state.log_scroll)
+            .max_h(px(320.))
+            .overflow_y_scroll()
+            .mx_4()
+            .mb_2()
+            .p_3()
+            .rounded_md()
+            .focus_visible(move |style| style.border_1().border_color(accent))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                let state = &this.general_state;
+                if !state.log_reader.is_focused(window) || event.keystroke.modifiers.modified() {
+                    return;
+                }
+                let scroll = &state.log_scroll;
+                let next = crate::reading::scroll_target(
+                    &event.keystroke.key,
+                    scroll.offset(),
+                    scroll.max_offset(),
+                    scroll.bounds().size.height,
+                );
+                if next != scroll.offset() {
+                    scroll.set_offset(next);
+                    cx.stop_propagation();
+                    cx.notify();
+                }
+            }));
         card = match log {
             Log::Closed => card,
-            Log::Loading => card.child(self.note("Reading log…").px_4().pb_2()),
-            Log::Read(Err(message)) => card.child(self.error(message.clone()).px_4().pb_2()),
+            Log::Loading => card.child(reader.child(self.note("Reading log…"))),
+            Log::Read(Err(message)) => card.child(reader.child(self.error(message.clone()))),
             Log::Read(Ok(snapshot)) => {
                 let content = if !snapshot.content.is_empty() {
                     snapshot.content.clone()
@@ -340,19 +403,7 @@ impl Preferences {
                     .when_some(snapshot.warning.clone(), |card, warning| {
                         card.child(self.note(warning).px_4().pb_2())
                     })
-                    .child(
-                        div()
-                            .id("local-error-log")
-                            .max_h(px(320.))
-                            .overflow_y_scroll()
-                            .mx_4()
-                            .mb_2()
-                            .p_3()
-                            .rounded_md()
-                            .bg(self.palette.code)
-                            .text_sm()
-                            .child(content),
-                    )
+                    .child(reader.bg(self.palette.code).text_sm().child(content))
             }
         };
         self.section(

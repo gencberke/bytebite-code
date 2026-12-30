@@ -29,9 +29,12 @@ impl Preferences {
         options: &[(&'static str, &'static str)],
         cx: &Context<Self>,
     ) -> Div {
-        let value = path
-            .iter()
-            .fold(self.value(key), |value, field| &value[*field]);
+        let transcript = key == SESSION_VIEW_SETTING_KEY && !self.onboarding;
+        let draft = transcript.then(|| self.transcript_draft());
+        let value = path.iter().fold(
+            draft.as_ref().unwrap_or_else(|| self.value(key)),
+            |value, field| &value[*field],
+        );
         let current = match (key, value.as_str()) {
             (PERMISSIONS, Some("auto-accept-edits")) => Some("approval-required"),
             (_, value) => value,
@@ -46,7 +49,9 @@ impl Preferences {
                 *id
             });
         let control = self.choice_control(title, selected, options, cx, move |this, next, cx| {
-            if key == PERMISSIONS && next == "provider" {
+            if transcript {
+                this.edit_transcript(replace_field(&this.transcript_draft(), path, next), cx);
+            } else if key == PERMISSIONS && next == "provider" {
                 this.send(
                     Command::ClearSetting {
                         command_id: id(),
