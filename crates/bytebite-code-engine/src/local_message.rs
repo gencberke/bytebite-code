@@ -5,24 +5,6 @@ use bytebite_code_contracts::{Command, CommandReceipt, MessageScope};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 impl Engine {
-    /// An accepted fork opening may not have bound its own provider
-    /// conversation yet. Read lineage without opening the workspace.
-    pub fn pending_local_fork(
-        &self,
-        id: &str,
-    ) -> Result<Option<(String, Box<bytebite_code_contracts::SessionFork>)>, String> {
-        let state = self.0.lock_state()?;
-        let row = &state
-            .sessions
-            .get(id)
-            .ok_or("The message destination is unavailable.")?
-            .summary;
-        Ok(match (&row.fork, &row.provider_conversation_reference) {
-            (Some(lineage), None) => Some((state.epoch.clone(), lineage.clone())),
-            _ => None,
-        })
-    }
-
     /// Look up an earlier delivery without starting or preparing any work.
     /// A miss cannot distinguish an unsent message from a deleted receipt.
     pub fn local_message_receipt(

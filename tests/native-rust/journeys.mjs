@@ -103,6 +103,59 @@ function completedSession(withSkill = false) {
 
 const afterSend = 'keep this note'
 
+function lostFork(bind) {
+  const status = bind ? 'completed' : 'failed'
+  return {
+    forkProbe: true,
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'focus_tab_actions' },
+      wait({ tab_actions_focused: true }),
+      press('menu_enter'),
+      wait({ menu: 'session' }),
+      { op: 'click_fork' },
+      wait({ sessions: 2, menu: null, fork_bound: false, history: true, turns: 0, editor: true }),
+      { op: 'mark', name: 'refuse-fork' },
+      { op: 'await_signal', name: 'start-failure' },
+      { op: 'lose_followup' },
+      { op: 'text', text: 'A' },
+      press('enter'),
+      wait({ status: 'failed', turns: 1, fork_bound: false, delivery_uncertain: true, sending: false, editor: true }),
+      { op: 'check_draft', text: 'A', pending_fork: true },
+      capture,
+      { op: 'mark', name: 'before-send' },
+      ...(bind
+        ? [
+            { op: 'mark', name: 'allow-fork' },
+            { op: 'await_signal', name: 'fork-ready' }
+          ]
+        : []),
+      press('end'),
+      press('backspace'),
+      wait({ draft_bytes: 0 }),
+      { op: 'text', text: 'B' },
+      { op: 'hold_ordinary' },
+      press('enter'),
+      wait({ sending: true, checking_delivery: false, editor: true, turns: 1 }),
+      // Re-enter the earlier words while B owns the in-flight command.
+      press('end'),
+      press('backspace'),
+      wait({ sending: true, draft_bytes: 0 }),
+      { op: 'text', text: 'A' },
+      wait({ sending: true, draft_bytes: 1 }),
+      { op: 'release_dispatch' },
+      wait({ status, turns: 2, fork_bound: bind, sending: false, delivery_uncertain: true, queued: 0 }),
+      { op: 'check_draft', text: 'A', pending_fork: true },
+      capture,
+      { op: 'click_check_delivery' },
+      wait({ sending: false, delivery_uncertain: false, status, turns: 2, queued: 0 }),
+      { op: 'check_draft', text: 'A' },
+      capture
+    ]
+  }
+}
+
 function loseSend(alternate) {
   const gate = alternate ? 'end' : 'start'
   return [
@@ -1512,6 +1565,8 @@ export const journeys = {
   'stop-before-receipt-locked': stopBeforeReceipt(true),
   'late-first-receipt': lateFirstReceipt(false),
   'lost-first-receipt': lateFirstReceipt(true),
+  'fork-lost-send': lostFork(true),
+  'fork-unbound': lostFork(false),
   'lost-send-context': {
     reply: 'Completed',
     followupGate: 'start',
@@ -3005,6 +3060,48 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(completed.session_id, failed.session_id)
     assert.notEqual(working.turn_id, failed.turn_id)
     assert.equal(completed.turn_id, working.turn_id)
+    return starts.length
+  }
+  if (journeys[name]?.forkProbe) {
+    const [source, failed, bound, checked] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(source.session_id && source.turn_id && failed.session_id && failed.turn_id && bound.turn_id)
+    assert.notEqual(failed.session_id, source.session_id)
+    assert.notEqual(failed.turn_id, bound.turn_id)
+    for (const frame of [failed, bound, checked]) {
+      assert.deepEqual(frame.fork_source, [source.session_id, source.turn_id])
+      assert.equal(frame.session_id, failed.session_id)
+    }
+    assert.equal(checked.turn_id, bound.turn_id)
+    const audit = checked.delivery_events
+    assert.equal(audit.length, 2)
+    for (const [index, frame] of [failed, bound].entries()) {
+      const send = audit[index]
+      assert.ok(send.kind === 'send' && send.accepted && !send.check && send.token === send.receipt)
+      assert.equal(send.lost, index === 0)
+      assert.equal(send.session, frame.session_id)
+      assert.equal(send.turn, frame.turn_id)
+    }
+    assert.notEqual(audit[0].token, audit[1].token)
+    assert.deepEqual(
+      events.filter((e) => e.state.pending_fork).map((e) => e.state.pending_fork),
+      [audit[0].token, audit[0].token]
+    )
+    assert.ok(ids[0])
+    if (bound.fork_bound) assert.ok(ids[1] && ids[0] !== ids[1])
+    assert.deepEqual(
+      starts.map((p) => p.input.map((item) => item.text)),
+      bound.fork_bound ? [[question], ['B']] : [[question]]
+    )
+    const prior = beforeRetry.filter((e) => e.direction === 'out').map((e) => e.message.method)
+    assert.equal(prior.filter((m) => m === 'turn/start').length, 1, 'failed opening submitted a prompt')
+    // The adapter can retry one refused fork RPC without the optional agent server.
+    const refused = prior.filter((m) => m === 'thread/fork').length
+    assert.ok(refused === 1 || refused === 2, 'expected a refused native fork')
+    const forks = params('thread/fork')
+    const subsequent = forks.length - refused
+    assert.ok(subsequent === 1 || (!bound.fork_bound && subsequent === 2))
+    assert.ok(forks.every((p) => p.threadId === ids[0]))
+    assert.equal(params('turn/steer').length + params('thread/inject_items').length + interrupts.length, 0)
     return starts.length
   }
   if (name === 'lost-send-context') {

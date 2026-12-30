@@ -2,7 +2,7 @@
 //! polling, or second source of provider/Turn state.
 use async_channel::{Receiver, Sender};
 use bytebite_code_contracts::*;
-use bytebite_code_engine::{Engine, LocalTarget, Subscription};
+use bytebite_code_engine::{Engine, LocalForkOpening, LocalTarget, Subscription};
 use std::{collections::HashMap, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
@@ -355,8 +355,14 @@ pub struct CommandOutcome {
     pub(crate) through: u32,
     pub(crate) destination_unavailable: bool,
     pub(crate) branch: Option<Box<Command>>,
-    pub(crate) fork: Option<(String, Box<SessionFork>)>,
+    pub(crate) fork: Option<LocalForkOpening>,
     pub(crate) message_key: Option<String>,
+}
+
+pub(crate) enum MessageOrigin {
+    First,
+    Send(String),
+    FollowUp(String),
 }
 
 impl CommandOutcome {
@@ -372,10 +378,20 @@ impl CommandOutcome {
         self.through
     }
 
-    pub(crate) fn origin(command: &Command) -> Option<String> {
+    pub(crate) fn origin(command: &Command) -> Option<MessageOrigin> {
         Some(match command.message_scope()? {
-            MessageScope::New => crate::drafts::draft_key("new"),
-            MessageScope::Session(id) => crate::drafts::session_key(id),
+            MessageScope::New => MessageOrigin::First,
+            MessageScope::Session(id) => {
+                let key = crate::drafts::session_key(id);
+                match command {
+                    Command::SendMessage { .. }
+                    | Command::SubmitAttachedMessage {
+                        target: AttachedMessageTarget::Session { .. },
+                        ..
+                    } => MessageOrigin::Send(key),
+                    _ => MessageOrigin::FollowUp(key),
+                }
+            }
         })
     }
 
@@ -383,12 +399,11 @@ impl CommandOutcome {
         engine: &Engine,
         receipt: CommandReceipt,
         through: u32,
-        first: bool,
-        message_key: Option<String>,
+        origin: Option<MessageOrigin>,
     ) -> Result<Self, String> {
         // A replay can return an accepted receipt for an archived session.
         // Query the engine on this worker, before the UI settles its draft.
-        let destination_unavailable = first
+        let destination_unavailable = matches!(origin, Some(MessageOrigin::First))
             && receipt.accepted
             && !engine.session_is_active(
                 receipt
@@ -396,15 +411,15 @@ impl CommandOutcome {
                     .as_deref()
                     .ok_or("Missing first message destination.")?,
             )?;
-        let fork = if !first && message_key.is_some() && receipt.accepted {
-            let session = receipt
-                .session_id
-                .as_deref()
-                .ok_or("Missing message destination.")?;
-            engine.pending_local_fork(session)?
+        let fork = if matches!(origin, Some(MessageOrigin::Send(_))) && receipt.accepted {
+            engine.pending_local_fork(&receipt)?
         } else {
             None
         };
+        let message_key = origin.map(|source| match source {
+            MessageOrigin::First => crate::drafts::draft_key("new"),
+            MessageOrigin::Send(key) | MessageOrigin::FollowUp(key) => key,
+        });
         Ok(Self {
             receipt,
             through,
@@ -458,7 +473,6 @@ pub(crate) async fn dispatch(
                     | Command::ChooseDraftWorkspace { .. }
             ) || matches!(&other, Command::SaveSetting { setting, .. }
                 if setting.key == crate::activity::SIDEBAR_SETTING_KEY);
-            let first = other.message_scope() == Some(MessageScope::New);
             let origin = CommandOutcome::origin(&other);
             let branch = matches!(
                 &other,
@@ -492,7 +506,7 @@ pub(crate) async fn dispatch(
             } else {
                 0
             };
-            let mut outcome = CommandOutcome::resolve(&engine, receipt, through, first, origin)?;
+            let mut outcome = CommandOutcome::resolve(&engine, receipt, through, origin)?;
             outcome.branch = branch;
             Ok(outcome)
         })

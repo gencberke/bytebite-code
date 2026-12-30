@@ -157,6 +157,8 @@ enum Step {
         dropped_files: bool,
         #[serde(default)]
         pending_first: bool,
+        #[serde(default)]
+        pending_fork: bool,
     },
     HoldPageReads,
     ReleasePageReads {
@@ -226,6 +228,7 @@ enum Step {
     HoverWorkspaceNotice,
     ClickPermissions,
     ClickModel,
+    ClickFork,
     Click {
         x: u16,
         y: u16,
@@ -523,6 +526,7 @@ impl Plan {
             let mut capture = None;
             let mut retry_offset = None;
             let mut pending_id = None;
+            let mut fork_attempt = None;
             let mut painted_output = None;
             match step {
                 Step::HoldReconnect | Step::ReleaseReconnect => {
@@ -980,6 +984,7 @@ impl Plan {
                     recalled_files,
                     dropped_files,
                     pending_first,
+                    pending_fork,
                 } => loop {
                     let saved = cx.update(|_, cx| -> Result<bool> {
                         desktop.read_with(cx, |d, cx| -> Result<bool> {
@@ -1029,6 +1034,15 @@ impl Plan {
                                     ensure!(tab.sending.is_none() && tab.uncertain, "expected explicit retry");
                                 }
                                 pending_id = Some(command_id.clone());
+                            } else if *pending_fork {
+                                ensure!(pending && tab.uncertain, "missing pending fork send");
+                                let commands = d.composers.pending_messages(&tab.editor).map_err(anyhow::Error::msg)?;
+                                let [bytebite_code_contracts::Command::SendMessage { command_id, session_id, text: sent }] =
+                                    commands.as_slice() else {
+                                        anyhow::bail!("expected one unresolved fork message")
+                                    };
+                                ensure!(tab.session.as_ref() == Some(session_id) && sent == text, "wrong earlier fork message");
+                                fork_attempt = Some(command_id.clone());
                             } else {
                                 ensure!(!pending && !tab.uncertain, "delivery still unresolved");
                             }
@@ -1070,6 +1084,7 @@ impl Plan {
                 | Step::HoverWorkspaceNotice
                 | Step::ClickPermissions
                 | Step::ClickModel
+                | Step::ClickFork
                 | Step::Click { .. } => {
                     let point = if let Step::Click { x, y } = step {
                         let point = gpui::point(px(*x as f32), px(*y as f32));
@@ -1104,6 +1119,7 @@ impl Plan {
                             Step::HoverWorkspaceNotice => Control::WorkspaceNotice,
                             Step::ClickPermissions => Control::Permissions,
                             Step::ClickModel => Control::Model,
+                            Step::ClickFork => Control::Fork,
                             _ => unreachable!(),
                         };
                         let (key, action_id) = cx.update(|_, cx| {
@@ -1636,6 +1652,9 @@ impl Plan {
                 }
                 state["delivery_events"] = json!(delivery_events);
             }
+            if let Some(command) = fork_attempt {
+                state["pending_fork"] = json!(command);
+            }
             if let Some(command) = pending_id {
                 state["pending_first"] = json!(command);
             }
@@ -2106,6 +2125,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         state["side_sending"] = json!(t.sending.is_some());
         state["side_uncertain"] = json!(t.uncertain);
     }
+    if let Some(h) = history
+        && let Some(fork) = &h.control.summary.fork
+    {
+        state["fork_source"] = json!([fork.source_id, fork.turn_id]);
+        state["fork_bound"] = json!(h.control.summary.provider_conversation_reference.is_some());
+    }
     state["delivery_uncertain"] = json!(tab.is_some_and(|t| t.uncertain));
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
@@ -2326,6 +2351,7 @@ pub(super) enum Control {
     HistoryCheck,
     Workspace,
     WorkspaceNotice,
+    Fork,
     Permissions,
     Model,
 }
@@ -2348,6 +2374,7 @@ impl Control {
             }
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
+            Self::Fork => return Some("session-fork".into()),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
             Self::Sidebar(control) => control,
             _ => return None,
@@ -2421,6 +2448,13 @@ impl Control {
         };
         match self {
             Self::Sidebar(_) => self.action_id(d, cx).is_some(),
+            Self::Fork => {
+                matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
+                    && !d.covered()
+                    && d.summary(d.active)
+                        .and_then(|s| d.menu_fork_target(s))
+                        .is_some()
+            }
             Self::WorkspaceNotice => {
                 !d.covered()
                     && d.popover.is_none()

@@ -2,7 +2,7 @@
 //! human responses cannot wait behind a filesystem read in another session.
 use crate::connection::{self, CommandOutcome, Operation};
 use async_channel::{Receiver, Sender, bounded};
-use bytebite_code_contracts::{Command, MessageScope};
+use bytebite_code_contracts::Command;
 use bytebite_code_engine::{Engine, LocalTarget};
 use std::{future::Future, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
@@ -156,7 +156,6 @@ impl Dispatch {
                             &reader,
                             receipt,
                             0,
-                            command.message_scope() == Some(MessageScope::New),
                             CommandOutcome::origin(command),
                         )
                     })

@@ -173,6 +173,14 @@ lock when the input method marks its next character. Quit must leave
 composition active. Release the lock, commit by moving focus, then check
 the complete draft after relaunch.
 
+Run `fork-lost-send` and `fork-unbound` with a visible window.
+Both drop the accepted receipt for A on a fork whose provider refuses
+to bind. They type A again during the corrected Send B. The first lets
+B bind and the second refuses B too. **Check delivery** must retire
+the earlier identity without consuming the retyped draft. Check both
+the durable draft and the provider trace. A fork RPC can be retried
+without the optional agent server, but only the bound B may start work.
+
 In the visible `side-recovery` window, edit a stopped question with
 both literal Markdown and a quote from the main answer. The driver uses
 the Side quote action on a real passage, bypassing drag selection.

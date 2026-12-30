@@ -3,66 +3,14 @@
 use super::{CommandOutcome, Composers, Draft, Editor, LOCAL};
 use crate::workspace_access::{LocalWorkspace, PreparedFiles};
 use async_channel::Receiver;
-use bytebite_code_contracts::{
-    AttachedMessageTarget, Command, ItemKind, MessageAttachment, SessionControl, SessionFork,
-    SessionSummary,
-};
+use bytebite_code_contracts::{AttachedMessageTarget, Command, MessageAttachment};
+use bytebite_code_engine::{Engine, LocalForkOpening, LocalForkProgress};
 use std::time::Duration;
 
 pub const UNKNOWN: &str =
     "Could not confirm the fork. Retry the original message to check delivery.";
 pub const RESTORE: &str =
     "The fork did not connect. Retry the original message to recover its files.";
-
-#[derive(Clone)]
-pub struct Opening {
-    session: String,
-    turn: String,
-    epoch: String,
-    lineage: Box<SessionFork>,
-    files: Vec<String>,
-}
-
-impl Opening {
-    pub fn matches(&self, row: &SessionSummary, epoch: &str) -> bool {
-        row.id == self.session && row.fork.as_ref() == Some(&self.lineage) && self.epoch == epoch
-    }
-
-    fn read(&self, control: SessionControl) -> Result<Progress, String> {
-        if control.session_id != self.session || !self.matches(&control.summary, &control.epoch) {
-            return Err(UNKNOWN.into());
-        }
-        if let Some(reference) = control.summary.provider_conversation_reference {
-            if reference.is_empty() || reference == self.lineage.source_reference {
-                return Err(UNKNOWN.into());
-            }
-            return Ok(Progress::Bound);
-        }
-        let turn = control
-            .latest_turn
-            .filter(|t| t.session_id == self.session && t.id == self.turn)
-            .ok_or(UNKNOWN)?;
-        if turn.status.is_active() {
-            return Ok(Progress::Waiting);
-        }
-        let message = turn
-            .user_message
-            .filter(|m| {
-                m.session_id == self.session
-                    && m.turn_id == self.turn
-                    && m.kind == ItemKind::UserMessage
-                    && !m.id.is_empty()
-            })
-            .ok_or(UNKNOWN)?;
-        Ok(Progress::Failed(message.id))
-    }
-}
-
-enum Progress {
-    Waiting,
-    Bound,
-    Failed(String),
-}
 
 // The command, not the mutable draft or the current selection, owns the files.
 fn submitted(command: &Command, session: &str) -> Result<Vec<String>, String> {
@@ -100,26 +48,26 @@ impl Copies {
 }
 
 async fn confirm(
-    engine: LocalWorkspace,
-    opening: Opening,
+    engine: Engine,
+    opening: LocalForkOpening,
+    files: Vec<String>,
     wake: Receiver<()>,
 ) -> Result<Option<Copies>, String> {
-    // Notifications only invalidate a read. Only a fresh, scoped control may
-    // decide failure, even if a newer snapshot lists another settled turn.
+    // Notifications wake a fresh engine read for this exact opening.
     let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
     let item = loop {
         let reader = engine.clone();
-        let session = opening.session.clone();
-        let read = tokio::task::spawn_blocking(move || reader.read_session_activity(&session));
-        let control = tokio::time::timeout_at(deadline, read)
+        let target = opening.clone();
+        let read = tokio::task::spawn_blocking(move || reader.local_fork_progress(&target));
+        let progress = tokio::time::timeout_at(deadline, read)
             .await
             .map_err(|_| UNKNOWN)?
             .map_err(|_| UNKNOWN)?
             .map_err(|_| UNKNOWN)?;
-        match opening.read(control)? {
-            Progress::Bound => return Ok(None),
-            Progress::Failed(item) => break item,
-            Progress::Waiting => {
+        match progress {
+            LocalForkProgress::Bound => return Ok(None),
+            LocalForkProgress::Failed { item } => break item,
+            LocalForkProgress::Waiting => {
                 tokio::time::timeout_at(deadline, wake.recv())
                     .await
                     .map_err(|_| UNKNOWN)?
@@ -128,7 +76,13 @@ async fn confirm(
         }
     };
     let copy = tokio::task::spawn_blocking(move || {
-        Copies::prepare(engine, opening.session, &item, opening.files).map(Some)
+        Copies::prepare(
+            LocalWorkspace::new(engine),
+            opening.session().to_owned(),
+            &item,
+            files,
+        )
+        .map(Some)
     });
     tokio::time::timeout(Duration::from_secs(60), copy)
         .await
@@ -137,10 +91,11 @@ async fn confirm(
 }
 
 pub struct Binding {
-    workspace: LocalWorkspace,
+    engine: Engine,
     editor: Editor,
     outcome: CommandOutcome,
-    opening: Opening,
+    opening: LocalForkOpening,
+    files: Vec<String>,
 }
 
 pub enum Confirmation {
@@ -162,16 +117,13 @@ pub struct Restored {
 }
 
 impl Binding {
-    pub fn opening(&self) -> &Opening {
+    pub fn opening(&self) -> &LocalForkOpening {
         &self.opening
     }
 
-    pub async fn wait(mut self, events: Receiver<()>) -> Result<Confirmation, String> {
-        match confirm(self.workspace, self.opening, events).await? {
-            None => {
-                self.outcome.fork = None;
-                Ok(Confirmation::Bound(self.outcome))
-            }
+    pub async fn wait(self, events: Receiver<()>) -> Result<Confirmation, String> {
+        match confirm(self.engine, self.opening, self.files, events).await? {
+            None => Ok(Confirmation::Bound(self.outcome)),
             Some(copies) => Ok(Confirmation::Failed(Restoration {
                 editor: self.editor,
                 token: self.outcome.receipt.command_id,
@@ -182,7 +134,11 @@ impl Binding {
 }
 
 impl Composers {
-    pub fn bind_fork(&self, editor: &Editor, outcome: CommandOutcome) -> Result<Binding, String> {
+    pub fn bind_fork(
+        &self,
+        editor: &Editor,
+        mut outcome: CommandOutcome,
+    ) -> Result<Binding, String> {
         self.verify(editor)?;
         let receipt = outcome.receipt();
         let session = editor.session().ok_or(UNKNOWN)?;
@@ -192,12 +148,6 @@ impl Composers {
         {
             return Err(UNKNOWN.into());
         }
-        let (epoch, lineage) = outcome.fork.clone().ok_or(UNKNOWN)?;
-        let turn = receipt
-            .turn_id
-            .clone()
-            .filter(|id| !id.is_empty())
-            .ok_or(UNKNOWN)?;
         let command = self
             .store
             .pending(LOCAL, editor.key())?
@@ -206,16 +156,11 @@ impl Composers {
             .ok_or(UNKNOWN)?;
         let files = submitted(&command, session)?;
         Ok(Binding {
-            workspace: LocalWorkspace::new(self.engine.clone()),
+            engine: self.engine.clone(),
             editor: editor.clone(),
+            opening: outcome.fork.take().ok_or(UNKNOWN)?,
             outcome,
-            opening: Opening {
-                session: session.to_owned(),
-                turn,
-                epoch,
-                lineage,
-                files,
-            },
+            files,
         })
     }
 

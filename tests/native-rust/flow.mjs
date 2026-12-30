@@ -286,6 +286,16 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (journey.forkProbe && (await observed(eventsFile, '"name":"refuse-fork"'))) {
+    // Only after the source completed. Refuse the real thread/fork, then
+    // remove the refusal only after the failed Turn and its journal are visible.
+    const refusal = join(control, 'start-failure')
+    await writeFile(refusal, '', { flag: 'wx' })
+    if (name === 'fork-lost-send' && (await observed(eventsFile, '"name":"allow-fork"'))) {
+      await rm(refusal)
+      await writeFile(join(control, 'fork-ready'), '', { flag: 'wx' })
+    }
+  }
   if (journey.followupGate && (await observed(eventsFile, '"name":"arm-followup"'))) {
     // CompletedSession has already consumed its terminal. Hold the next
     // native start or its terminal, never the controller or engine.
@@ -578,6 +588,11 @@ try {
     const before = parseLines(wire.subarray(0, offset))
     const work = ['thread/start', 'thread/resume', 'thread/inject_items', 'turn/start', 'turn/steer']
     assert.ok(!before.some((e) => e.direction === 'out' && work.includes(e.message.method)), 'work before Enter')
+  }
+  if (journey.forkProbe) {
+    const offset = events.find((e) => e.name === 'before-send')?.state.wire_bytes_before_send
+    assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing fork retry boundary')
+    beforeRetry = parseLines(wire.subarray(0, offset))
   }
   if (journey.retry || name === 'side-recovery') {
     const clicks = events.filter((e) => e.op === (journey.retry ? 'click_retry' : 'click_side_retry'))

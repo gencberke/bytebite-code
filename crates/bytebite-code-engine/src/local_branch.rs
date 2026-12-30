@@ -1,7 +1,7 @@
 //! Only a saved opening receipt can settle a local Side chat or fork.
 //! Its source owns the receipt even after the child has been removed.
 use super::Engine;
-use bytebite_code_contracts::{Command, CommandReceipt};
+use bytebite_code_contracts::{Command, CommandReceipt, ItemKind, SessionFork, SessionSummary};
 
 pub struct LocalBranchReceipt {
     pub receipt: CommandReceipt,
@@ -71,5 +71,112 @@ impl Engine {
             available,
             epoch: state.epoch.clone(),
         })
+    }
+}
+
+/// The child owns the Send receipt. Its Turn can cease to be the latest
+/// before the window learns the outcome of the provider handshake.
+#[derive(Clone)]
+pub struct LocalForkOpening {
+    session: String,
+    turn: String,
+    epoch: String,
+    lineage: Box<SessionFork>,
+}
+
+impl LocalForkOpening {
+    pub fn matches(&self, row: &SessionSummary, epoch: &str) -> bool {
+        row.id == self.session && row.fork.as_ref() == Some(&self.lineage) && self.epoch == epoch
+    }
+
+    pub fn session(&self) -> &str {
+        &self.session
+    }
+}
+
+pub enum LocalForkProgress {
+    Waiting,
+    Bound,
+    Failed { item: String },
+}
+
+impl Engine {
+    /// Only session Sends can open a new provider conversation on a fork.
+    pub fn pending_local_fork(
+        &self,
+        receipt: &CommandReceipt,
+    ) -> Result<Option<LocalForkOpening>, String> {
+        const UNKNOWN: &str = "Could not verify the fork message.";
+        let session = receipt.session_id.as_ref().ok_or(UNKNOWN)?;
+        let state = self.0.lock_state()?;
+        let row = &state.sessions.get(session).ok_or(UNKNOWN)?.summary;
+        let (Some(lineage), None) = (&row.fork, &row.provider_conversation_reference) else {
+            return Ok(None);
+        };
+        let turn = receipt
+            .turn_id
+            .as_ref()
+            .filter(|id| !id.is_empty())
+            .ok_or(UNKNOWN)?;
+        if !receipt.accepted
+            || !Self::history_readable(&state)
+            || state
+                .store
+                .as_ref()
+                .ok_or(UNKNOWN)?
+                .receipt(&receipt.command_id)?
+                .as_ref()
+                != Some(receipt)
+        {
+            return Err(UNKNOWN.into());
+        }
+        Ok(Some(LocalForkOpening {
+            session: session.clone(),
+            turn: turn.clone(),
+            epoch: state.epoch.clone(),
+            lineage: lineage.clone(),
+        }))
+    }
+
+    /// Read binding and the admitted Turn under one publication lock.
+    /// A failed older opening can still own files that need copying back.
+    pub fn local_fork_progress(
+        &self,
+        opening: &LocalForkOpening,
+    ) -> Result<LocalForkProgress, String> {
+        const UNKNOWN: &str = "Could not verify the fork message.";
+        let state = self.0.lock_state()?;
+        let row = &state.sessions.get(&opening.session).ok_or(UNKNOWN)?.summary;
+        if !Self::history_readable(&state) || !opening.matches(row, &state.epoch) {
+            return Err(UNKNOWN.into());
+        }
+        if let Some(reference) = &row.provider_conversation_reference {
+            if reference.is_empty() || reference == &opening.lineage.source_reference {
+                return Err(UNKNOWN.into());
+            }
+            return Ok(LocalForkProgress::Bound);
+        }
+        let turn = state
+            .store
+            .as_ref()
+            .ok_or(UNKNOWN)?
+            .read_one_turn(&opening.session, &opening.turn)
+            .map_err(|_| UNKNOWN)?;
+        if turn.session_id != opening.session || turn.id != opening.turn {
+            return Err(UNKNOWN.into());
+        }
+        if turn.status.is_active() {
+            return Ok(LocalForkProgress::Waiting);
+        }
+        let message = turn
+            .user_message
+            .filter(|m| {
+                m.session_id == opening.session
+                    && m.turn_id == opening.turn
+                    && m.kind == ItemKind::UserMessage
+                    && !m.id.is_empty()
+            })
+            .ok_or(UNKNOWN)?;
+        Ok(LocalForkProgress::Failed { item: message.id })
     }
 }

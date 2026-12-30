@@ -102,7 +102,7 @@ use bytebite_code_provider::{
     RuntimeRegistry, TurnRequest,
 };
 use history_store::HistoryStore;
-pub use local_branch::LocalBranchReceipt;
+pub use local_branch::{LocalBranchReceipt, LocalForkOpening, LocalForkProgress};
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
 pub use local_sessions::{LocalSession, LocalSessions};
 pub use local_target::LocalTarget;
