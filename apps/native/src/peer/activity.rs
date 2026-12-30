@@ -2,8 +2,8 @@
 //! Each computer has one cancellable reader and no composer or history view.
 use super::*;
 use crate::activity::state::ReadTimes;
-use bytebite_code_contracts::{RemoteDeviceKind, SessionSummary};
-use std::collections::HashSet;
+use bytebite_code_contracts::{RemoteDeviceKind, RemoteRole, SessionSummary};
+use std::collections::{HashMap, HashSet};
 
 /// Transient presentation state only. Never seed an overview or a grant
 /// from another view. The receiving reader must confirm the same revision
@@ -114,6 +114,10 @@ pub struct ArchiveComputer {
 
 #[derive(Default)]
 pub struct ActivityInventory {
+    /// Local always precedes the outgoing computers. Metadata is only
+    /// available for a verified client snapshot.
+    pub local_label: Option<String>,
+    pub local_laptop: bool,
     pub archives: Vec<ArchiveComputer>,
     pub sources: Vec<ActivitySource>,
     pub incomplete: bool,
@@ -218,8 +222,7 @@ impl ActivityInventory {
         Self {
             incomplete: true,
             availability: Availability::Uncertain,
-            sources: vec![],
-            archives: vec![],
+            ..Self::default()
         }
     }
 
@@ -233,35 +236,62 @@ impl ActivityInventory {
         if client.message.is_some() {
             return Self::uncertain();
         }
-        if client.client_id.is_none() {
+        let Some(client_id) = client.client_id.as_deref() else {
             return result;
-        }
-        let Some(directory) = crate::remote::Directory::read(client, None) else {
+        };
+        let (Some(snapshot), Some(directory)) = (
+            client.snapshot.as_ref(),
+            crate::remote::Directory::read(client, None),
+        ) else {
             return Self::uncertain();
         };
-        let mut seen = std::collections::HashSet::new();
+        let own = snapshot.devices.iter().find(|d| {
+            d.role == RemoteRole::Client && d.endpoint_id == client_id && d.online && !d.suspended
+        });
+        result.local_label = own
+            .map(|d| d.label.clone())
+            .or_else(|| client.label.clone());
+        result.local_laptop = own.is_some_and(|d| d.kind == Some(RemoteDeviceKind::Laptop));
+
+        // The picker groups this machine's keys and sorts by presence.
+        // Keep its eligible devices, but visit them in outgoing binding order
+        // before admitting the first four live sources.
+        let devices = status.devices();
+        let outgoing: HashMap<_, _> = devices
+            .iter()
+            .filter_map(|device| {
+                let b = device.binding.as_ref()?;
+                (b.client_id == client_id && !device.label.is_empty())
+                    .then_some(((b.host_id.as_str(), b.request_id.as_str()), device))
+            })
+            .collect();
+        let mut seen = HashSet::new();
         let mut bound = false;
         let mut dialing = false;
-        for device in status.devices() {
-            // A binding remains eligible while its host is offline. An
-            // explicit refusal instead requires the user to connect again.
-            let Some(binding) = device.binding.as_ref() else {
+        for binding in snapshot
+            .bindings
+            .iter()
+            .filter(|b| b.client_id == client_id)
+        {
+            let Some(device) =
+                outgoing.get(&(binding.host_id.as_str(), binding.request_id.as_str()))
+            else {
                 continue;
             };
+            // A binding remains eligible while its host is offline. An
+            // explicit refusal instead requires the user to connect again.
             let Some(grant) = directory
                 .read_grant(&binding.host_id, &binding.request_id)
-                .filter(|_| seen.insert(binding.request_id.clone()))
+                .filter(|_| seen.insert(binding.request_id.as_str()))
             else {
                 result.incomplete = true;
                 continue;
             };
             bound = true;
-            let laptop = client.snapshot.as_ref().is_some_and(|s| {
-                s.devices.iter().any(|d| {
-                    d.endpoint_id == device.endpoint_id && d.kind == Some(RemoteDeviceKind::Laptop)
-                })
+            let laptop = snapshot.devices.iter().any(|d| {
+                d.endpoint_id == device.endpoint_id && d.kind == Some(RemoteDeviceKind::Laptop)
             });
-            let peer = device.peer.filter(|peer| allowed(peer));
+            let peer = device.peer.as_ref().filter(|peer| allowed(peer)).cloned();
             let cursor = peer.as_ref().and_then(|p| status.cursor(p));
             result.archives.push(ArchiveComputer {
                 binding: grant,
@@ -287,7 +317,7 @@ impl ActivityInventory {
             };
             result.sources.push(ActivitySource {
                 peer,
-                label: device.label,
+                label: device.label.clone(),
                 laptop,
                 cursor,
                 pending: None,
@@ -970,17 +1000,57 @@ mod tests {
     #[::core::prelude::v1::test]
     fn failed_status_and_unverified_grants_do_not_report_an_empty_complete_list() {
         let mut status = linked();
+        status.client.label = Some("Old name".into());
+        let snapshot = status.client.snapshot.as_mut().unwrap();
+        snapshot.devices[1].kind = Some(RemoteDeviceKind::Laptop);
+        // Include an inactive route, an unrelated outgoing client and five
+        // live hosts. Device order would put "a" first and exclude "z".
+        for id in ["offline", "z", "foreign", "a", "c", "b"] {
+            let mut host = snapshot.devices[0].clone();
+            host.endpoint_id = id.into();
+            host.label = id.into();
+            host.online = id != "offline";
+            snapshot.devices.push(host);
+            let mut binding = snapshot.bindings[0].clone();
+            binding.host_id = id.into();
+            binding.request_id = id.into();
+            binding.active = id != "offline";
+            if id == "foreign" {
+                binding.client_id = "other".into();
+            }
+            snapshot.bindings.push(binding);
+            let mut connection = status.client.connections[0].clone();
+            connection.host_id = id.into();
+            connection.grant_id = id.into();
+            connection.connected = id != "offline";
+            status.client.connections.push(connection);
+        }
+        let inventory = ActivityInventory::from_status(&status, |_| true);
+        assert_eq!(inventory.local_label.as_deref(), Some("Here"));
+        assert!(inventory.local_laptop && inventory.incomplete);
         assert_eq!(
-            ActivityInventory::from_status(&status, |_| true)
+            inventory
                 .sources
-                .len(),
-            1
+                .iter()
+                .map(|s| s.peer.activity_id())
+                .collect::<Vec<_>>(),
+            ["grant", "z", "a", "c"]
         );
+        assert_eq!(
+            inventory
+                .archives
+                .iter()
+                .map(|a| a.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Remote", "offline", "z", "a", "c", "b"]
+        );
+        assert!(inventory.archives[1].peer.is_none());
         let denied = ActivityInventory::from_status(&status, |_| false);
         assert!(denied.incomplete && denied.sources.is_empty());
         status.client = Default::default();
         let signed_out = ActivityInventory::from_status(&status, |_| false);
         assert!(!signed_out.incomplete && signed_out.sources.is_empty());
+        assert!(signed_out.local_label.is_none());
         status.client.message = Some("Account unavailable".into());
         let failure = ActivityInventory::from_status(&status, |_| true);
         assert!(failure.incomplete && failure.sources.is_empty());
