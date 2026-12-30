@@ -938,7 +938,7 @@ impl Render for Inspector {
                     &s.id,
                     &page.title,
                     "Open in preferred editor",
-                    true,
+                    None,
                     p,
                     window,
                     cx,

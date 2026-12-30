@@ -7,6 +7,7 @@ use gpui_component::{
 
 pub(super) struct Selection {
     pub path: String,
+    opener: gpui::WeakEntity<gpui::FocusHandle>,
     zoom: f32,
     x: f32,
     y: f32,
@@ -14,9 +15,10 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    pub fn new(path: String) -> Self {
+    pub fn new(path: String, opener: gpui::WeakEntity<gpui::FocusHandle>) -> Self {
         Self {
             path,
+            opener,
             zoom: 1.,
             x: 0.,
             y: 0.,
@@ -59,9 +61,9 @@ fn action(
         .icon(icon)
         .tooltip(tip)
         .accessibility_label(tip)
-        .on_click(cx.listener(move |view, _, _, cx| {
+        .on_click(cx.listener(move |view, _, window, cx| {
             cx.stop_propagation();
-            view.key(key, cx);
+            view.key(key, window, cx);
         }))
 }
 
@@ -73,12 +75,49 @@ impl Media {
             .collect()
     }
 
-    pub fn key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+    /// Match the sent-attachment dialog. Only a focused gallery control
+    /// may receive activation keys. Other input must not reach the editor.
+    pub fn gallery_key(
+        &mut self,
+        event: &gpui::KeyDownEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let key = event.keystroke.key.as_str();
+        let mods = &event.keystroke.modifiers;
+        if !mods.platform && !mods.control && !mods.alt {
+            if key == "tab" {
+                if mods.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                if !self.gallery_focus.contains_focused(window, cx) {
+                    self.gallery_focus.focus(window, cx);
+                }
+            } else if matches!(key, "enter" | "space")
+                && self.gallery_focus.contains_focused(window, cx)
+                && !self.gallery_focus.is_focused(window)
+            {
+                return;
+            } else {
+                self.key(key, window, cx);
+            }
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
+    fn key(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         if self.selection.is_none() {
-            return false;
+            return;
         }
         match key {
-            "escape" | "Escape" | "esc" => self.selection = None,
+            "escape" | "Escape" | "esc" => {
+                if let Some(trigger) = self.selection.take().and_then(|s| s.opener.upgrade()) {
+                    trigger.read(cx).clone().focus(window, cx);
+                }
+            }
             "left" | "right" | "ArrowLeft" | "ArrowRight" => {
                 let available = self.available();
                 if available.len() > 1
@@ -90,7 +129,10 @@ impl Media {
                     } else {
                         (index + available.len() - 1) % available.len()
                     };
-                    self.selection = Some(Selection::new(available[next].clone()));
+                    self.selection = Some(Selection::new(
+                        available[next].clone(),
+                        selected.opener.clone(),
+                    ));
                 }
             }
             "+" | "=" | "-" | "0" => {
@@ -102,10 +144,24 @@ impl Media {
                     });
                 }
             }
-            _ => return false,
+            _ => return,
         }
         cx.notify();
-        true
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_gallery_position(&self) -> (usize, Option<usize>) {
+        let available = self.available();
+        let selected = self
+            .selection
+            .as_ref()
+            .and_then(|s| available.iter().position(|p| **p == s.path));
+        (available.len(), selected)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_gallery_focused(&self, w: &Window, cx: &App) -> bool {
+        self.gallery_open() && self.gallery_focus.contains_focused(w, cx)
     }
 
     pub fn gallery_open(&self) -> bool {
@@ -165,8 +221,8 @@ impl Media {
                     .ghost()
                     .label(format!("{:.0}%", selected.zoom * 100.))
                     .tooltip("Fit image")
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.key("0", cx);
+                    .on_click(cx.listener(|view, _, window, cx| {
+                        view.key("0", window, cx);
                     })),
             )
             .child(action("zoom-in", IconName::Plus, "Zoom in", "+", cx))
@@ -268,6 +324,8 @@ impl Media {
         Some(
             div()
                 .id("chat-gallery")
+                .track_focus(&self.gallery_focus)
+                .tab_group()
                 .role(Role::Dialog)
                 .aria_label("Image gallery")
                 .absolute()

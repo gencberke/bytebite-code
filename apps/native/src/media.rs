@@ -49,7 +49,12 @@ struct Playback {
     _watch: Task<()>,
 }
 
+#[cfg(feature = "driver")]
+type ThumbnailCenter = std::rc::Rc<std::cell::Cell<Option<gpui::Point<gpui::Pixels>>>>;
+
 pub struct Media {
+    #[cfg(feature = "driver")]
+    pub driver_thumbnail: ThumbnailCenter,
     engine: LocalWorkspace,
     session: Option<String>,
     workspace: String,
@@ -61,6 +66,7 @@ pub struct Media {
     pictures: HashMap<String, Picture>,
     inserted: u64,
     selection: Option<gallery::Selection>,
+    gallery_focus: gpui::FocusHandle,
     audio: Option<Playback>,
     checked_audio: Option<audio::Recording>,
     bookmarks: audio::Bookmarks,
@@ -110,6 +116,8 @@ impl Media {
         ];
         Self {
             engine,
+            #[cfg(feature = "driver")]
+            driver_thumbnail: Default::default(),
             session: None,
             workspace: String::new(),
             generation: 0,
@@ -120,6 +128,7 @@ impl Media {
             pictures: HashMap::new(),
             inserted: 0,
             selection: None,
+            gallery_focus: cx.focus_handle(),
             audio: None,
             checked_audio: None,
             bookmarks: Default::default(),
@@ -163,6 +172,8 @@ impl Media {
 
     fn clear(&mut self, cx: &mut App) {
         self.generation += 1;
+        #[cfg(feature = "driver")]
+        self.driver_thumbnail.set(None);
         self.session = None;
         self.workspace.clear();
         self.selection = None;
@@ -201,7 +212,7 @@ impl Media {
         session_id: &str,
         path: &str,
         label: &str,
-        audio: bool,
+        image_node: Option<&str>,
         p: Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -217,13 +228,13 @@ impl Media {
                 .child(label.to_owned())
                 .into_any_element();
         }
-        if audio {
+        let Some(node) = image_node else {
             return if audio_path(path) {
                 self.audio_card(path, label, p, cx)
             } else {
                 self.link(path, label, p, cx)
             };
-        }
+        };
         let ext = path
             .rsplit_once('.')
             .map(|(_, e)| e.to_ascii_lowercase())
@@ -232,7 +243,7 @@ impl Media {
             ext.as_str(),
             "png" | "jpg" | "jpeg" | "apng" | "gif" | "webp" | "svg" | "svgz"
         ) {
-            return self.image_card(path, label, p, window, cx);
+            return self.image_card(node, path, label, p, window, cx);
         }
         self.link(path, label, p, cx)
     }

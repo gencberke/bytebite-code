@@ -3228,6 +3228,36 @@ export const journeys = {
       capture
     ]
   },
+  'reply-gallery': {
+    reply: '![Chart](chart.png)\n\n![Map](map.png)',
+    steps: [
+      ...completedSession().slice(0, -1),
+      wait({ reply_thumbnail: true, gallery_position: [2, null], editor: true }),
+      { op: 'text', text: 'keep' },
+      wait({ draft_bytes: 4 }),
+      { op: 'click_reply_image' },
+      wait({ gallery: true, gallery_position: [2, 0] }),
+      press('right'),
+      wait({ gallery_position: [2, 1] }),
+      press('space'),
+      press('gallery_enter'),
+      { op: 'action', action: 'new_tab' },
+      { op: 'action', action: 'settings' },
+      { op: 'action', action: 'find' },
+      wait({ gallery_focus: true, editor: false, turns: 1, draft_bytes: 4, tabs: 1, settings: false, search: false }),
+      press('tab'),
+      wait({ gallery_focus: true, editor: false }),
+      capture,
+      press('escape'),
+      wait({ gallery: false, thumbnail_focus: true, stop_armed: false, editor: false }),
+      // Space must reopen the exact trigger rather than append to the draft.
+      press('space'),
+      wait({ gallery_focus: true, gallery_position: [2, 0] }),
+      press('escape'),
+      wait({ gallery: false, thumbnail_focus: true, turns: 1, tabs: 1, draft_bytes: 4, queued: 0 }),
+      { op: 'check_draft', text: 'keep' }
+    ]
+  },
   'live-card': {
     reply: 'Local chart\n\n[Report](report.html)',
     html: `<!doctype html><html><meta charset="utf-8">

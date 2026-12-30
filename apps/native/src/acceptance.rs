@@ -253,6 +253,7 @@ enum Step {
         receipt: Vec<String>,
     },
     ClickRetry,
+    ClickReplyImage,
     ClickExport,
     ClickRefresh,
     ClickWorkspace,
@@ -317,6 +318,7 @@ enum Key {
     ModifiedEnter,
     MenuEnter,
     DialogEnter,
+    GalleryEnter,
     PanelEnter,
     PanelDelete,
     HoldPanelDelete,
@@ -567,6 +569,7 @@ impl Plan {
                         | Step::CheckSideDraft { .. }
                         | Step::Capture
                         | Step::Click { .. }
+                        | Step::ClickReplyImage
                         | Step::Pointer { .. }
                         | Step::Scroll { .. }
                         | Step::Text {
@@ -1212,6 +1215,7 @@ impl Plan {
                 | Step::Sidebar { .. }
                 | Step::ClickOutput { .. }
                 | Step::ClickRetry
+                | Step::ClickReplyImage
                 | Step::ClickExport
                 | Step::ClickRefresh
                 | Step::ClickWorkspace
@@ -1229,6 +1233,10 @@ impl Plan {
                             "click outside test window"
                         );
                         point
+                    } else if matches!(step, Step::ClickReplyImage) {
+                        cx.update(|_, cx| desktop.read_with(cx, |d, cx| {
+                            d.tabs.get(&d.active)?.media.read(cx).driver_thumbnail.get()
+                        }))??.context("no painted reply thumbnail")?
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
@@ -1807,6 +1815,10 @@ impl Plan {
                             } else {
                                 "ctrl-enter"
                             }
+                        }
+                        Key::GalleryEnter => {
+                            ensure!(desktop.read_with(cx, |d, cx| d.visible_gallery(cx).is_some())?, "expected the image gallery");
+                            "enter"
                         }
                         Key::DialogEnter => {
                             ensure!(w.has_active_dialog(cx), "expected a dialog");
@@ -2438,6 +2450,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ),
             ("export".into(), json!(d.export_state())),
             ("attachment_content".into(), json!(d.attachment_content(cx))),
+            ("reply_thumbnail".into(), json!(tab.is_some_and(|t| t.media.read(cx).driver_thumbnail.get().is_some()))),
+            ("thumbnail_focus".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverReplyImage")))),
+            ("gallery".into(), json!(d.visible_gallery(cx).is_some())),
+            ("gallery_position".into(), json!(tab.map(|t| t.media.read(cx).driver_gallery_position()))),
+            ("gallery_focus".into(), json!(d.visible_gallery(cx).is_some_and(|m| m.read(cx).driver_gallery_focused(w, cx)))),
         ]);
     }
     let panel = d.inspector.read(cx).driver_state();

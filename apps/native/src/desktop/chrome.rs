@@ -1158,15 +1158,8 @@ impl Desktop {
                     }),
                 ))
                 .child(menu);
-        } else if !self.covered() {
-            for key in self.visible_tabs() {
-                if let Some(tab) = self.tabs.get(&key)
-                    && let Some(gallery) = tab.media.update(cx, |v, cx| v.gallery(p, cx))
-                {
-                    area = area.child(gallery);
-                    break;
-                }
-            }
+        } else if let Some(media) = self.visible_gallery(cx) {
+            area = area.children(media.update(cx, |v, cx| v.gallery(p, cx)));
         }
         area
     }
@@ -1214,6 +1207,10 @@ impl Desktop {
         // The prompt or dialog owns keys until it closes. In particular,
         // Escape must not cancel an edit or arm Stop behind it.
         if window.has_active_prompt() || window.has_active_dialog(cx) {
+            return;
+        }
+        if let Some(media) = self.visible_gallery(cx) {
+            media.update(cx, |view, cx| view.gallery_key(event, window, cx));
             return;
         }
         if self.import_key(event, window, cx) || self.attachment_key(event, window, cx) {
@@ -1295,12 +1292,6 @@ impl Desktop {
             && tab.input.read(cx).is_composing()
         {
             return;
-        }
-        for tab in self.visible_tabs().filter_map(|k| self.tabs.get(&k)) {
-            if tab.media.update(cx, |v, cx| v.key(key, cx)) {
-                cx.stop_propagation();
-                return;
-            }
         }
         if self.suggestion_key(target, key, window, cx) {
             return;

@@ -226,6 +226,11 @@ const git = await initializeWorkspace(root, project, env, async (run) => {
 })
 if (name === 'changes-refresh') await writeFile(join(workspace, 'review.txt'), 'before\n')
 if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
+if (name === 'reply-gallery') {
+  for (const file of ['chart.png', 'map.png']) {
+    await copyFile(resolve('apps/desktop/src-tauri/icons/icon.png'), join(workspace, file), constants.COPYFILE_EXCL)
+  }
+}
 if (video) {
   await copyFile(
     resolve('tests/native/fixtures/file-previews/Clip.mp4'),

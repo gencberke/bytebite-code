@@ -1179,7 +1179,15 @@ impl Desktop {
                             Block::Audio { label, path } | Block::Image { label, path } => {
                                 let session = tab.session.as_deref()?;
                                 let card = tab.media.update(cx, |media, cx| {
-                                    media.render_item(session, &path, &label, audio, p, window, cx)
+                                    media.render_item(
+                                        session,
+                                        &path,
+                                        &label,
+                                        (!audio).then_some(node.as_str()),
+                                        p,
+                                        window,
+                                        cx,
+                                    )
                                 });
                                 div().id(node).w_full().child(card).into_any_element()
                             }

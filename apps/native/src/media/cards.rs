@@ -51,6 +51,7 @@ impl Media {
 
     pub(super) fn image_card(
         &mut self,
+        node: &str,
         path: &str,
         label: &str,
         p: Palette,
@@ -71,34 +72,63 @@ impl Media {
         let generation = self.generation;
         let key = path.to_owned();
         if let Some(picture) = self.pictures.get(path) {
+            // The same path may occur in several replies or twice in one message.
+            let trigger = window.use_keyed_state(format!("reply-image-{node}"), cx, |_, cx| {
+                cx.focus_handle().tab_stop(true)
+            });
+            let opener = trigger.downgrade();
             let height = (picture.height as f32).min(240.);
             let width = height * picture.width as f32 / picture.height as f32;
-            body = body.child(
-                div()
-                    .id(format!("media-image-{path}"))
-                    .role(Role::Button)
-                    .aria_label(format!("Open image {label}"))
-                    .w(px(width))
-                    .max_w_full()
-                    .h(px(height))
-                    .rounded_lg()
-                    .overflow_hidden()
-                    .cursor_pointer()
-                    .bg(p.code)
-                    .hover(|el| el.opacity(0.9))
-                    .on_click(cx.listener(move |view, _, _, cx| {
-                        cx.stop_propagation();
-                        if generation == view.generation && view.pictures.contains_key(&key) {
-                            view.selection = Some(gallery::Selection::new(key.clone()));
-                            cx.notify();
-                        }
-                    }))
-                    .child(
-                        img(picture.data.clone())
-                            .size_full()
-                            .object_fit(ObjectFit::Contain),
-                    ),
-            );
+            let thumbnail = div()
+                .id(format!("media-image-{path}"))
+                .track_focus(trigger.read(cx))
+                .focus_visible(move |style| style.border_1().border_color(p.accent))
+                .role(Role::Button)
+                .aria_label(format!("Open image {label}"))
+                .w(px(width))
+                .max_w_full()
+                .h(px(height))
+                .rounded_lg()
+                .overflow_hidden()
+                .cursor_pointer()
+                .bg(p.code)
+                .hover(|el| el.opacity(0.9))
+                .on_click(cx.listener(move |view, _, window, cx| {
+                    cx.stop_propagation();
+                    if generation == view.generation
+                        && view.selection.is_none()
+                        && view.pictures.contains_key(&key)
+                    {
+                        view.selection = Some(gallery::Selection::new(key.clone(), opener.clone()));
+                        view.gallery_focus.focus(window, cx);
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    img(picture.data.clone())
+                        .size_full()
+                        .object_fit(ObjectFit::Contain),
+                );
+            #[cfg(feature = "driver")]
+            let thumbnail = if self.order.first().is_some_and(|first| first == path) {
+                let center = self.driver_thumbnail.clone();
+                thumbnail.key_context("DriverReplyImage").relative().child(
+                    gpui::canvas(
+                        |_, _, _| (),
+                        move |bounds, _, w, _| {
+                            let point = bounds.center();
+                            center.set(w.content_mask().bounds.contains(&point).then_some(point));
+                        },
+                    )
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .size_full(),
+                )
+            } else {
+                thumbnail
+            };
+            body = body.child(thumbnail);
         } else {
             if self.loading.len() < 2
                 && self.attempted.len() < PICTURES

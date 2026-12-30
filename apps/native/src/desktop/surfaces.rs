@@ -30,12 +30,23 @@ impl Desktop {
                 .any(|panel| panel.read(cx).expanded_file())
     }
 
+    // The painted gallery belongs to a visible pane, which need not be active.
+    pub(super) fn visible_gallery(&self, cx: &App) -> Option<&Entity<crate::media::Media>> {
+        if self.covered() || self.popover.is_some() {
+            return None;
+        }
+        self.visible_tabs()
+            .map(|key| &self.tabs[&key].media)
+            .find(|media| media.read(cx).gallery_open())
+    }
+
     pub(super) fn modal_blocks_input(&self, window: &mut Window, cx: &mut App) -> bool {
         use gpui_component::WindowExt;
         // Desktop::new focuses the initial draft before Root::new installs
         // the dialog state. No component dialog can exist at that point.
         window.has_active_prompt()
             || self.expanded_preview(cx)
+            || self.visible_gallery(cx).is_some()
             || (window.root::<gpui_component::Root>().is_some() && window.has_active_dialog(cx))
     }
 
