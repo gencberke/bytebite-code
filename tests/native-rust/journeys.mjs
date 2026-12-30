@@ -1017,6 +1017,9 @@ function archiveOn(name) {
     capture
   ]
 }
+// Keep the real opener outside the reader’s 4 KiB overlap. A second
+// page without its fence context would interpret the asterisks as markup.
+const codeMatch = 'skylark **review**'
 const archiveGroup = (manage, rows = 1) => ({
   peer_archive: { label: 'Archive host', rows, manage },
   archive_open: true,
@@ -1087,7 +1090,7 @@ export const journeys = {
     ]
   },
   'archive-host': {
-    reply: 'Completed skylark review.',
+    reply: '~~~md\n' + 'sample line '.repeat(5750) + '\n' + codeMatch + '\n~~~',
     steps: [
       ...archiveOn('archive-host'),
       pair('host'),
@@ -1156,14 +1159,14 @@ export const journeys = {
       { op: 'input', target: 'search', text: 'skyl', submit: false },
       wait({ search_field: true, palette_messages: 2 }),
       capture,
-      { op: 'input', target: 'search', text: 'ark', submit: false },
+      { op: 'input', target: 'search', text: codeMatch.slice(4), submit: false },
       wait({ search_field: true, palette_messages: 1 }),
       { op: 'input', target: 'search', text: '', submit: true },
       wait({
         search: false,
         search_field: false,
         peer_view: true,
-        peer_hit_sha256: createHash('sha256').update('skylark').digest('hex')
+        peer_hit_sha256: createHash('sha256').update(codeMatch).digest('hex')
       }),
       capture,
       sidebar('this_computer'),
@@ -3518,7 +3521,7 @@ export function checkComputerArchive(hostEvents, readerEvents) {
   assert.equal(palette.palette_messages, 2)
   assert.ok(palette.search_field && hit.peer_view && !hit.search)
   assert.equal(hit.peer_hit_session, original.session_id)
-  assert.equal(hit.peer_hit_sha256, createHash('sha256').update('skylark').digest('hex'))
+  assert.equal(hit.peer_hit_sha256, createHash('sha256').update(codeMatch).digest('hex'))
   const copied = readerEvents.find((event) => event.state?.sidebar_action === 'copy_archive_session')
   assert.equal(copied?.state.copy_sha256, createHash('sha256').update(original.session_id).digest('hex'))
   for (const frame of [kept, readOnly, manage, after, refreshed, a, b, fallback, again, previous, final])

@@ -38,7 +38,13 @@ async function prepare(root, name, driverFiles, binary) {
   if (process.platform !== 'win32') env.SHELL = '/bin/sh'
   await initializeWorkspace(dir, workspace, env)
   await writeFile(join(dir, 'steps.json'), JSON.stringify(steps))
-  await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
+  if (Buffer.byteLength(reply) > 64 * 1024) {
+    env.BYTEBITE_CODE_CODEX_SCENARIO = 'large-content'
+    await writeFile(join(workspace, 'large-command-source.txt'), 'Completed', { flag: 'wx' })
+    await writeFile(join(workspace, 'large-reply-source.md'), reply, { flag: 'wx' })
+  } else {
+    await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
+  }
   await writeFile(join(control, 'continue'), '')
   return { dir, env, files, steps, name, app: join(bin, binary('native')) }
 }
