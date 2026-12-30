@@ -30,6 +30,7 @@ pub(super) struct GeneralState {
     opening_folder: bool,
     archive: archive::Archive,
     retention: Option<retention::Proposal>,
+    periods: retention::Periods,
     pending: Vec<(String, Change)>,
     saves: saves::Saves,
 }
@@ -64,6 +65,7 @@ impl GeneralState {
             opening_folder: false,
             archive: Default::default(),
             retention: None,
+            periods: Default::default(),
             pending: Vec::new(),
             saves: Default::default(),
         }
@@ -181,6 +183,14 @@ impl Preferences {
             return false;
         };
         let (_, action) = self.general_state.pending.remove(index);
+        if let Change::Setting(key, _) = &action
+            && matches!(
+                key.as_str(),
+                retention::OUTPUT | bytebite_code_contracts::ARCHIVE_RETENTION_SETTING_KEY
+            )
+        {
+            self.refresh_deletion_periods(cx);
+        }
         if matches!(action, Change::Restore(_, None)) {
             cx.notify();
             return false;

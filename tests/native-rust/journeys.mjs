@@ -3563,6 +3563,31 @@ export const journeys = {
         }
       }),
       capture,
+      // Withhold setting events across Off. Selecting 30 days must now
+      // require a fresh size preview and confirmation, even with no output.
+      click(384, 414),
+      wait({ settings_page: 'Archive', output_retention: { days: null, busy: false, review: null, bytes: null } }),
+      click(1218, 335),
+      click(1120, 399),
+      wait({ output_retention: { days: null, busy: false, review: 7, bytes: 0 } }),
+      click(674, 437),
+      wait({ output_retention: { days: 7, busy: false, review: null, bytes: null } }),
+      { op: 'subscription_gaps' },
+      wait({ online: false, settings_page: 'Archive' }),
+      { op: 'hold_reconnect' },
+      click(1218, 370),
+      click(1120, 407),
+      wait({ online: false, output_retention: { days: null, busy: false, review: null, bytes: null } }),
+      click(1218, 370),
+      click(1120, 490),
+      wait({ online: false, output_retention: { days: null, busy: false, review: 30, bytes: 0 } }),
+      press('escape'),
+      { op: 'release_reconnect' },
+      wait({
+        online: true,
+        settings_page: 'Archive',
+        output_retention: { days: null, busy: false, review: null, bytes: null }
+      }),
       // Neither Cancel nor Escape can withdraw a removal already sent to
       // the engine. Keep the review open until its own receipt arrives.
       click(384, 484),

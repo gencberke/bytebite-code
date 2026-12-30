@@ -2306,7 +2306,11 @@ impl Engine {
         (!target.current(state, operation)).then(|| {
             Self::refused(
                 operation.id().into(),
-                "This session changed. Review it and try again.",
+                if matches!(operation, Command::SaveSetting { .. }) {
+                    "The saved period changed. Review the current setting and try again."
+                } else {
+                    "This session changed. Review it and try again."
+                },
             )
         })
     }

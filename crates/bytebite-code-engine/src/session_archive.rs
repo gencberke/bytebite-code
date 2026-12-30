@@ -120,7 +120,7 @@ pub(super) fn inactivity_days(value: &serde_json::Value) -> Option<u32> {
         .filter(|days| (INACTIVITY_ARCHIVE_MIN_DAYS..=INACTIVITY_ARCHIVE_MAX_DAYS).contains(days))
 }
 
-fn retention_days(value: &serde_json::Value) -> Option<u32> {
+pub(super) fn retention_days(value: &serde_json::Value) -> Option<u32> {
     inactivity_days(value).filter(|days| matches!(days, 3 | 7 | 14 | 20 | 30))
 }
 

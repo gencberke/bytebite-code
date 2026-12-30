@@ -240,6 +240,7 @@ impl Preferences {
             self.appearance = appearance_from_settings(&self.settings);
         }
         let snapshot = &model.snapshot;
+        self.sync_periods(&snapshot.epoch, &model.settings);
         let read_only = onboarding && snapshot.storage.as_ref().is_some_and(|s| s.error.is_some());
         let mut redraw = opening || changed || dark_changed || self.setup_read_only != read_only;
         self.setup_read_only = read_only;
@@ -382,6 +383,15 @@ impl Preferences {
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
+        self.send_to(command, None, cx);
+    }
+
+    fn send_to(
+        &mut self,
+        command: Command,
+        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
+        cx: &mut Context<Self>,
+    ) {
         if self.onboarding && self.setup_read_only {
             return;
         }
@@ -398,7 +408,7 @@ impl Preferences {
             }
             _ => None,
         };
-        self.notice = if self.dispatch.submit(command, None) {
+        self.notice = if self.dispatch.submit(command, target) {
             if let Some(event) = sidebar {
                 cx.emit(event);
             }

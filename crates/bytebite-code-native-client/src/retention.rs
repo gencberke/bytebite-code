@@ -54,6 +54,30 @@ mod tests {
         assert_eq!(read(INACTIVE), Some(7));
         assert_eq!(read(ARCHIVED), None);
         assert_eq!(read(OUTPUT), Some(90));
+        // Repeating the same decision must not re-enable deletion after
+        // Off. These two settings have separate reviews even at equal days.
+        let epoch = engine.subscribe().snapshot.epoch;
+        for key in [ARCHIVED, OUTPUT] {
+            let target = bytebite_code_engine::LocalTarget::retention(&epoch, key, None);
+            assert!(engine.dispatch(period_command(key, None)).accepted);
+            assert!(
+                engine
+                    .dispatch_current(period_command(key, Some(7)), &target)
+                    .accepted
+            );
+            let extension = bytebite_code_engine::LocalTarget::retention(&epoch, key, Some(7));
+            assert!(engine.dispatch(period_command(key, None)).accepted);
+            let stale = engine.dispatch_current(period_command(key, Some(30)), &extension);
+            assert!(!stale.accepted);
+            assert!(
+                !engine
+                    .read_settings()
+                    .unwrap()
+                    .settings
+                    .iter()
+                    .any(|s| s.key == key)
+            );
+        }
         engine.shutdown().await;
     }
 }

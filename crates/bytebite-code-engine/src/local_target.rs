@@ -16,6 +16,10 @@ pub struct LocalTarget {
 enum Action {
     Stop,
     ReceiptOnly,
+    Retention {
+        key: String,
+        previous: Option<u32>,
+    },
     Archive {
         session: String,
         observed: u32,
@@ -53,6 +57,18 @@ impl LocalTarget {
         Self {
             epoch: String::new(),
             action: Action::ReceiptOnly,
+        }
+    }
+
+    /// A longer period only relaxes an existing policy. When that policy
+    /// was turned off meanwhile, enabling it requires a new review.
+    pub fn retention(epoch: &str, key: &str, previous: Option<u32>) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::Retention {
+                key: key.into(),
+                previous,
+            },
         }
     }
 
@@ -167,6 +183,22 @@ impl LocalTarget {
     pub(super) fn current(&self, state: &State, command: &Command) -> bool {
         if state.closing || state.epoch != self.epoch {
             return false;
+        }
+        if let Action::Retention { key, previous } = &self.action {
+            let Command::SaveSetting { setting, .. } = command else {
+                return false;
+            };
+            if setting.key != *key {
+                return false;
+            }
+            let period = match key.as_str() {
+                bytebite_code_contracts::ARCHIVE_RETENTION_SETTING_KEY => {
+                    super::session_archive::retention_days
+                }
+                super::history_output_retention::KEY => super::history_output_retention::period,
+                _ => return false,
+            };
+            return state.settings.get(key).and_then(|s| period(&s.value)) == *previous;
         }
         let Some(session) = command.session_id().and_then(|id| state.sessions.get(id)) else {
             return false;

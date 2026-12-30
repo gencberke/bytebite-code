@@ -2344,6 +2344,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         values.extend([
             ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence(w)),
+            ("output_retention".into(), d.preferences.read(cx).output_retention()),
             ("settings_log".into(), d.preferences.read(cx).log_evidence(w)),
             ("unattended".into(), d.preferences.read(cx).unattended_evidence()),
             ("settings_access".into(), d.preferences.read(cx).access_evidence()),

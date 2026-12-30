@@ -4,7 +4,7 @@ use bytebite_code_contracts::{
 };
 use bytebite_code_native_client::retention::period_command;
 
-const OUTPUT: &str = "general.deleteOutputAfterDays";
+pub(super) const OUTPUT: &str = "general.deleteOutputAfterDays";
 type Period = (Option<u32>, &'static str);
 const ARCHIVE_OPTIONS: &[Period] = &[
     (None, "Off"),
@@ -21,6 +21,38 @@ const OUTPUT_OPTIONS: &[Period] = &[
     (Some(30), "30 days"),
     (Some(90), "90 days"),
 ];
+
+// Setting events and local receipts arrive independently. A direct read
+// after a write covers a disconnected subscription and accepted no-ops.
+// A reconnect can supersede it, but a lagging event cannot roll it back.
+#[derive(Default)]
+pub(super) struct Periods {
+    epoch: String,
+    sequence: Option<u32>,
+    output: Option<u32>,
+    archived: Option<u32>,
+    refreshing: Option<Uuid>,
+    failed: bool,
+}
+
+impl Periods {
+    fn observe(&mut self, settings: &SettingsSnapshot) {
+        if self.sequence.is_some_and(|n| n >= settings.sequence) {
+            return;
+        }
+        let read = |key: &str| {
+            settings
+                .settings
+                .iter()
+                .find(|s| s.key == key)
+                .and_then(|s| period(key, &s.value))
+        };
+        self.sequence = Some(settings.sequence);
+        self.output = read(OUTPUT);
+        self.archived = read(ARCHIVED);
+        self.failed = false;
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) struct Proposal {
@@ -90,8 +122,72 @@ fn needs_confirmation(key: &str, previous: Option<u32>, next: Option<u32>) -> bo
 }
 
 impl Preferences {
+    pub(in crate::preferences) fn sync_periods(
+        &mut self,
+        epoch: &str,
+        settings: &SettingsSnapshot,
+    ) {
+        if self.general_state.periods.epoch != epoch {
+            self.general_state.retention = None;
+            self.general_state.periods = Periods {
+                epoch: epoch.to_owned(),
+                ..Default::default()
+            };
+        }
+        self.general_state.periods.observe(settings);
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn output_retention(&self) -> Value {
+        let review = self.general_state.retention.filter(|p| p.key == OUTPUT);
+        json!({
+            "days": self.period(OUTPUT),
+            "busy": self.period_busy(OUTPUT),
+            "review": review.map(|p| p.days),
+            "bytes": review.and_then(|p| p.bytes),
+        })
+    }
+
+    pub(super) fn refresh_deletion_periods(&mut self, cx: &mut Context<Self>) {
+        let token = Uuid::new_v4();
+        self.general_state.periods.refreshing = Some(token);
+        let engine = self.general_state.engine.clone();
+        let job = tokio::task::spawn_blocking(move || engine.read_settings());
+        cx.spawn(async move |this, cx| {
+            let result = job.await;
+            _ = this.update(cx, |this, cx| {
+                let periods = &mut this.general_state.periods;
+                if periods.refreshing != Some(token) {
+                    return;
+                }
+                periods.refreshing = None;
+                if let Ok(Ok(settings)) = result {
+                    periods.failed = false;
+                    periods.observe(&settings);
+                } else {
+                    periods.failed = true;
+                }
+                this.invalidate_proposal();
+                cx.notify();
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
     fn period(&self, key: &str) -> Option<u32> {
-        period(key, self.value(key))
+        match key {
+            OUTPUT => self.general_state.periods.output,
+            ARCHIVED => self.general_state.periods.archived,
+            _ => period(key, self.value(key)),
+        }
+    }
+
+    fn period_busy(&self, key: &str) -> bool {
+        let periods = &self.general_state.periods;
+        self.general_state.saving(key)
+            || (matches!(key, OUTPUT | ARCHIVED)
+                && (periods.refreshing.is_some() || periods.failed))
     }
 
     pub(super) fn invalidate_proposal(&mut self) {
@@ -103,14 +199,23 @@ impl Preferences {
     }
 
     fn save_period(&mut self, key: &'static str, days: Option<u32>, cx: &mut Context<Self>) {
-        if self.general_state.saving(key) {
+        if self.period_busy(key) {
             return;
         }
-        self.send(period_command(key, days), cx);
+        // Off is always safe. An extension is only safe while the engine
+        // still has the exact policy presented to the owner.
+        let target = (days.is_some() && matches!(key, ARCHIVED | OUTPUT)).then(|| {
+            bytebite_code_native_client::workspace_access::LocalTarget::retention(
+                &self.general_state.periods.epoch,
+                key,
+                self.period(key),
+            )
+        });
+        self.send_to(period_command(key, days), target, cx);
     }
 
     fn propose_period(&mut self, key: &'static str, next: Option<u32>, cx: &mut Context<Self>) {
-        if self.general_state.saving(key) {
+        if self.period_busy(key) {
             return;
         }
         self.general_state.retention = None;
@@ -200,28 +305,29 @@ impl Preferences {
                 )
             }
         };
-        let buttons =
-            actions()
-                .child(
-                    button("cancel-retention", "Cancel", cx, |this, _, cx| {
-                        this.general_state.retention = None;
-                        cx.notify();
-                    })
-                    .ghost(),
-                )
-                .when_some(label, |buttons, label| {
-                    buttons.child(
-                        button("confirm-retention", label, cx, move |this, _, cx| {
-                            if this.general_state.retention.is_some_and(|active| {
+        let buttons = actions()
+            .child(
+                button("cancel-retention", "Cancel", cx, |this, _, cx| {
+                    this.general_state.retention = None;
+                    cx.notify();
+                })
+                .ghost(),
+            )
+            .when_some(label, |buttons, label| {
+                buttons.child(
+                    button("confirm-retention", label, cx, move |this, _, cx| {
+                        if !this.period_busy(p.key)
+                            && this.general_state.retention.is_some_and(|active| {
                                 active.confirmed(p.request, this.period(p.key))
-                            }) {
-                                this.general_state.retention = None;
-                                this.save_period(p.key, Some(p.days), cx);
-                            }
-                        })
-                        .danger(),
-                    )
-                });
+                            })
+                        {
+                            this.general_state.retention = None;
+                            this.save_period(p.key, Some(p.days), cx);
+                        }
+                    })
+                    .danger(),
+                )
+            });
         div()
             .flex()
             .flex_col()
@@ -241,7 +347,7 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> Div {
         let saved = self.period(key);
-        let busy = self.general_state.saving(key);
+        let busy = self.period_busy(key);
         let generation = self.general_state.generation;
         let choices = period_options(saved, options, !busy);
         let picker = self.select_control(title, 224., saved, choices, cx, move |this, days, cx| {
@@ -253,7 +359,9 @@ impl Preferences {
             .flex()
             .flex_col()
             .child(self.row(title, description, picker))
-            .when(busy, |row| row.child(self.note("Saving…").px_4().pb_2()))
+            .when(self.general_state.saving(key), |row| {
+                row.child(self.note("Saving…").px_4().pb_2())
+            })
             .when_some(
                 self.general_state
                     .retention
@@ -267,6 +375,18 @@ impl Preferences {
             .child(self.period_row(INACTIVE,"Archive inactive sessions after","Applies immediately to inactive sessions. Pinned sessions and sessions with work in progress stay active.",ARCHIVE_OPTIONS,cx))
             .child(self.period_row(ARCHIVED,"Delete archived sessions after","Permanently deletes archived sessions, their subagent sessions, history and attachments without further confirmation. This includes manual archives and may happen immediately. Project files stay.",ARCHIVE_OPTIONS,cx))
             .child(self.period_row(OUTPUT,"Delete old command and tool output","Messages, file changes and what each command did stay. Deleted output cannot be restored.",OUTPUT_OPTIONS,cx));
+        if self.general_state.periods.failed {
+            card = card.child(
+                self.row(
+                    "Could not refresh deletion settings",
+                    "Check the saved periods before making another change.",
+                    button("refresh-periods", "Retry", cx, |this, _, cx| {
+                        this.refresh_deletion_periods(cx)
+                    })
+                    .disabled(self.general_state.periods.refreshing.is_some()),
+                ),
+            );
+        }
         if let (Some(a), Some(b)) = (self.period(INACTIVE), self.period(ARCHIVED)) {
             card=card.child(self.note(format!("After {a} {} of inactivity, a session moves to Archived. Unless restored, it is deleted {b} days later ({} days total).",if a==1{"day"}else{"days"},a+b)).px_4().py_2());
         }
