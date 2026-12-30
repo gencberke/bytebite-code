@@ -1,31 +1,66 @@
 // Capture an isolated, real release UI, using the provider and host from
 // the same verified acceptance stage. No story, preview or fixture route.
 import assert from 'node:assert/strict'
-import { mkdir, writeFile, realpath } from 'node:fs/promises'
+import { mkdir, writeFile, realpath, readFile, readdir } from 'node:fs/promises'
 import { join, basename, resolve } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
-import { execFileSync } from 'node:child_process'
-import { readMeasureStage } from '../../scripts/measurement-arguments.mjs'
-import { stageProcesses, cleanupStage } from '../../scripts/process-staging.mjs'
+import { parseArgs } from 'node:util'
+import { fileSha256, nativeExecutables, stageProcesses, cleanupStage } from '../../scripts/process-staging.mjs'
 import { CodexApp, until } from '../native/codex-app.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../native/webdriver-ports.mjs'
 
-import { pages, stream } from './screens.mjs'
+import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
+import { pages, stream, question, checkWelcome } from './screens.mjs'
 
 const release = '8e353f04af16718bc9c9d6a9f10e8f950ee8b891'
-const stage = await realpath(process.argv[2])
-const { identity } = await readMeasureStage(stage)
+const { positionals, values } = parseArgs({
+  allowPositionals: true,
+  options: {
+    background: { type: 'boolean' },
+    overlays: { type: 'boolean' },
+    welcome: { type: 'boolean' },
+    'check-stage': { type: 'boolean' }
+  }
+})
+assert.ok(!(values.welcome && values.overlays), 'choose --welcome or --overlays')
+assert.equal(positionals.length, 1, 'pass the directory containing the beta acceptance identity.json and bin/')
+const stage = await realpath(positionals[0])
+const identity = JSON.parse(await readFile(join(stage, 'identity.json'), 'utf8'))
+assert.equal(identity.profile, 'release')
 assert.equal(identity.source.commit, release)
 assert.equal(identity.source.uncommittedFiles, 0)
 assert.equal(identity.sourceChangedDuringBuild, false)
 assert.equal(identity.frontend.VITE_BYTEBITE_CODE_ACCEPTANCE, '1')
+assert.equal(identity.frontend.tauriConfig, 'apps/desktop/src-tauri/tauri.acceptance.conf.json')
 assert.equal(identity.platform, process.platform)
-assert.ok(identity.features['bytebite-code-desktop'].includes('acceptance'))
+assert.equal(identity.arch, process.arch)
+const measured = identity.targetDirectory === 'target/measure'
+assert.ok(measured || identity.targetDirectory === 'target')
+assert.deepEqual(identity.features['bytebite-code-desktop'], measured ? ['acceptance', 'measure'] : ['acceptance'])
+// A copied stage may contain absolute paths from another account. Only read
+// the named files under this stage. Recheck the copies just before launch.
+const expected = new Map(identity.stage.binaries.map((record) => [basename(record.staged), record.sha256]))
+const files = nativeExecutables('release').map((path) => basename(path))
+assert.equal(identity.stage.binaries.length, files.length)
+for (const file of files) {
+  assert.ok(expected.has(file), 'missing staged executable: ' + file)
+  assert.equal(await fileSha256(join(stage, 'bin', file)), expected.get(file), 'changed executable: ' + file)
+}
+if (values['check-stage']) {
+  console.log(
+    JSON.stringify({ release, measured, platform: process.platform, arch: process.arch, verified: files.length })
+  )
+  process.exit(0)
+}
 const busy = await busyWebdriverPorts()
 if (busy.length) throw new Error(describeBusyPorts(busy))
-const expected = new Map(identity.stage.binaries.map((record) => [basename(record.staged), record.sha256]))
 const suffix = process.platform === 'win32' ? '.exe' : ''
 const names = ['bytebite-code-desktop', 'bytebite-code-scripted-codex', 'bytebite-code-launcher']
+// A machine-wide TEMP can point outside the interactive user's profile.
+if (process.platform === 'win32') {
+  const temp = join(process.env.LOCALAPPDATA, 'Temp')
+  Object.assign(process.env, { TEMP: temp, TMP: temp })
+}
 const local = await stageProcesses(
   names.map((name) => join(stage, 'bin', name + suffix)),
   expected
@@ -35,8 +70,32 @@ const service = await import('@wdio/tauri-service')
 const app = new CodexApp(service, join(local.bin, names[0] + suffix), local.root, 'trial', 'measure-stream')
 const save = (name, data) => writeFile(join(output, name + '.json'), JSON.stringify(data, null, 2) + '\n')
 const home = join(local.root, 'home')
-const background = process.argv.includes('--background')
-const overlays = process.argv.includes('--overlays')
+const background = values.background ?? false
+const overlays = values.overlays ?? false
+let viewport
+
+// WebDriver sizes the outer window on Windows. Measure the client area
+// instead of assuming a particular frame thickness, DPI or window manager.
+async function sizeViewport(width, height) {
+  const browser = app.browser
+  let outerWidth = width
+  let outerHeight = height
+  viewport = undefined
+  for (let attempt = 0; attempt < 3; attempt++) {
+    await browser.setWindowSize(outerWidth, outerHeight)
+    await sleep(160)
+    const [w, h] = await browser.execute(() => [innerWidth, innerHeight])
+    if (w === width && h === height) {
+      viewport = { width, height }
+      return
+    }
+    assert.ok(w > 0 && h > 0, 'missing desktop viewport')
+    outerWidth += width - w
+    outerHeight += height - h
+  }
+  throw new Error(`Cannot obtain a ${width} × ${height} client area on this display`)
+}
+
 async function settleAnimations() {
   if (!background) return
   // An occluded WKWebView can freeze a dismissed menu above later pages.
@@ -164,6 +223,10 @@ async function capture(name, menu = false) {
       text: document.body.innerText.slice(0, 8192)
     }
   })
+  if (viewport && name !== 'error') {
+    assert.equal(page.width, viewport.width, 'client width changed before ' + name)
+    assert.equal(page.height, viewport.height, 'client height changed before ' + name)
+  }
   const image = await browser.takeScreenshot()
   if (name === 'welcome') welcome = image
   if (menu) {
@@ -177,29 +240,55 @@ async function capture(name, menu = false) {
   console.log(name, page.width, page.height, page.active, page.visible)
 }
 
-try {
+async function run() {
   await mkdir(output, { recursive: true })
   await mkdir(home, { mode: 0o700 })
   await mkdir(app.control, { recursive: true })
   app.workspace = join(local.root, 'trial', 'workspace')
-  await mkdir(join(app.workspace, '.codex'), { recursive: true })
-  execFileSync('git', ['init', '-q', '-b', 'main', app.workspace])
+  await mkdir(join(local.root, 'template'))
+  const env = await privateEnvironment(home, local.temporary)
+  // Tauri resolves the Windows known folder even with a private LOCALAPPDATA.
+  // Pin WebView2 itself to the staged copy before starting the embedded driver.
+  if (process.platform === 'win32') env.WEBVIEW2_USER_DATA_FOLDER = join(home, 'webview2')
+  // The embedded driver inherits the process environment as well as its
+  // explicit launch options. Remove the originals from this runner only.
+  for (const key of Object.keys(process.env)) if (!Object.hasOwn(env, key)) delete process.env[key]
+  Object.assign(process.env, env)
+  await initializeWorkspace(local.root, app.workspace, env)
   await writeFile(join(app.control, 'measure-stream.json'), JSON.stringify(stream))
   await writeFile(join(app.control, 'interrupt-terminal'), 'ready\n')
-  for (const key of Object.keys(process.env)) {
-    if (key.startsWith('BYTEBITE_CODE_') || key.startsWith('CODEX_')) delete process.env[key]
-  }
-  Object.assign(process.env, { HOME: home, CFFIXED_USER_HOME: home, TMPDIR: local.temporary + '/' })
   app.environment = { BYTEBITE_CODE_ACCEPTANCE_BACKGROUND: background ? '1' : '0' }
   console.log(output)
-  await save('build', { release, identity, background, overlays, finishFiniteAnimations: background })
+  await save('build', {
+    release,
+    identity,
+    question,
+    stream,
+    background,
+    overlays,
+    welcomeOnly: !!values.welcome,
+    finishFiniteAnimations: background
+  })
   await app.open()
   const browser = app.browser
   const button = (label) => browser.$('button[aria-label="' + label + '"]')
-  await browser.setWindowSize(1280, 850)
+  await sizeViewport(1280, 850)
   const editor = browser.$('textarea[aria-label="Message"]')
   await editor.waitForExist({ timeout: 15000 })
+  if (env.WEBVIEW2_USER_DATA_FOLDER) {
+    assert.ok((await readdir(env.WEBVIEW2_USER_DATA_FOLDER)).length, 'empty private WebView2 profile')
+  }
+  await until(
+    async () => (await app.records()).some((e) => e.direction === 'out' && e.message.method === 'initialized'),
+    'scripted peer initialization'
+  )
   await capture('welcome')
+  if (values.welcome) {
+    await app.close()
+    checkWelcome(await app.records())
+    await save('startup', { scriptedPeer: true, privateWebView2: process.platform === 'win32', providerDispatches: 0 })
+    return
+  }
   const openMenu = async (prefix, snapshot) => {
     assert.equal((await overlayState(null)).count, 0, 'unexpected layer before ' + snapshot)
     const selector = prefix ? 'button[aria-label^="' + prefix + '"]' : '[data-slot="headline-project"]'
@@ -260,7 +349,7 @@ try {
     ])
       await openMenu(prefix, 'menu-' + id)
   }
-  await editor.setValue('Acceptance flow')
+  await editor.setValue(question)
   await capture('typed')
   await browser.keys('Enter')
   await until(
@@ -290,13 +379,17 @@ try {
     await capture('settings-' + label.toLowerCase().replaceAll(' ', '-'))
   }
   await button('Close settings').click()
-  await browser.setWindowSize(960, 700)
+  await sizeViewport(960, 700)
   await capture('narrow')
   if (overlays) {
-    await browser.setWindowSize(1280, 850)
+    await sizeViewport(1280, 850)
     await browser.$('button=Extensions').click()
     await capture('extensions')
   }
+}
+
+try {
+  await run()
 } catch (error) {
   if (app.browser) await capture('error').catch(() => {})
   throw error

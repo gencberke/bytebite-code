@@ -2,7 +2,7 @@
 // Wait for the underlying state, then use real painted controls and focus.
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { screens } from './screens.mjs'
+import { checkWelcome, question, screens, welcome } from './screens.mjs'
 
 const wait = (state) => ({ op: 'wait', state })
 const click = (x, y) => ({ op: 'click', x, y })
@@ -44,7 +44,6 @@ const hitArchive = (control) => ({ op: 'click_archive', control })
 const sidebar = (control) => ({ op: 'sidebar', control })
 const archivedCommand = 'sh scripts/read-fixture.sh --write'
 const archivedReply = '## Result\n\n- Saved locally\n\n```rust\nlet total = 42;\n```'
-const question = 'Acceptance flow'
 // A normal send settlement would consume this shared prefix.
 const unsent = question + ' keep this unsent note'
 const followUp = 'One more'
@@ -568,6 +567,48 @@ function onboarding(blockFinish = false) {
   }
 }
 
+export function windowCommandSteps(platform) {
+  return [
+    ...completedSession(),
+    { op: 'action', action: 'new_tab' },
+    wait({ tabs: 2, session: false, editor: true }),
+    { op: 'action', action: 'close_tab' },
+    wait({ tabs: 1, session: true, turns: 1, editor: true }),
+    { op: 'action', action: 'toggle_panel' },
+    panel('changes'),
+    click(932, 18),
+    panel('new'),
+    { op: 'focus_open_files' },
+    press('space'),
+    panel('files'),
+    ...[true, false].flatMap((open) => [
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: '>show or hide changes', submit: false },
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ search: false, inspector: open, editor: true }),
+      ...(open ? [panel('changes')] : []),
+      capture
+    ]),
+    // macOS can keep working on attachments in a hidden window.
+    ...(platform === 'darwin'
+      ? []
+      : [
+          { op: 'files', gesture: 'enter' },
+          wait({ file_drag: true }),
+          { op: 'hold_intake' },
+          { op: 'files', gesture: 'drop' },
+          wait({ preparing_files: true, notice: null }),
+          { op: 'action', action: 'close_tab' },
+          wait({ closing: false, preparing_files: true, notice: 'Wait for attachments to finish before quitting.' }),
+          { op: 'release_intake' },
+          wait({ tabs: 1, turns: 1, draft_files: 2, preparing_files: false, notice: null }),
+          { op: 'files', gesture: 'remove_sources' },
+          capture
+        ])
+  ]
+}
+
 export const journeys = {
   'mac-focus-login': {
     steps: [
@@ -732,45 +773,7 @@ export const journeys = {
   },
   'window-commands': {
     reply: 'Completed',
-    steps: [
-      ...completedSession(),
-      { op: 'action', action: 'new_tab' },
-      wait({ tabs: 2, session: false, editor: true }),
-      { op: 'action', action: 'close_tab' },
-      wait({ tabs: 1, session: true, turns: 1, editor: true }),
-      { op: 'action', action: 'toggle_panel' },
-      panel('changes'),
-      click(932, 18),
-      panel('new'),
-      { op: 'focus_open_files' },
-      press('space'),
-      panel('files'),
-      ...[true, false].flatMap((open) => [
-        { op: 'action', action: 'search' },
-        wait({ search_field: true }),
-        { op: 'input', target: 'search', text: '>show or hide changes', submit: false },
-        { op: 'input', target: 'search', text: '', submit: true },
-        wait({ search: false, inspector: open, editor: true }),
-        ...(open ? [panel('changes')] : []),
-        capture
-      ]),
-      // macOS can keep working on attachments in a hidden window.
-      ...(process.platform === 'darwin'
-        ? []
-        : [
-            { op: 'files', gesture: 'enter' },
-            wait({ file_drag: true }),
-            { op: 'hold_intake' },
-            { op: 'files', gesture: 'drop' },
-            wait({ preparing_files: true, notice: null }),
-            { op: 'action', action: 'close_tab' },
-            wait({ closing: false, preparing_files: true, notice: 'Wait for attachments to finish before quitting.' }),
-            { op: 'release_intake' },
-            wait({ tabs: 1, turns: 1, draft_files: 2, preparing_files: false, notice: null }),
-            { op: 'files', gesture: 'remove_sources' },
-            capture
-          ])
-    ]
+    steps: windowCommandSteps(process.platform)
   },
   'panel-workspace-keys': {
     reply: 'Completed',
@@ -1225,6 +1228,7 @@ export const journeys = {
     ]
   },
   screens,
+  welcome,
   'question-pair': { steps: answerPair() },
   'question-receipt': { steps: reviewReceipt() },
   'main-retry': retryMessage(true, unsent),
@@ -1659,6 +1663,30 @@ export const journeys = {
       wait({ side_chat: false, side_undo: true }),
       undo,
       wait({ side_chat: true, side_status: 'completed', side_history: true, side_editor: true }),
+      capture
+    ]
+  },
+  'session-keys': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession().slice(0, -1),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, sessions: 1, editor: true }),
+      { op: 'text', text: 'Second task' },
+      press('enter'),
+      wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
+      // Distinguish the newer Session by its history, independent of generated titles.
+      { op: 'text', text: 'Follow up' },
+      press('enter'),
+      wait({ sessions: 2, status: 'completed', turns: 2, draft_bytes: 0, editor: true }),
+      press('session_down'),
+      wait({ turns: 1, editor: true, draft_bytes: 0 }),
+      press('session_up'),
+      wait({ turns: 2, editor: true, draft_bytes: 0 }),
+      { op: 'text', text: 'Keep editing' },
+      press('session_down'),
+      wait({ turns: 2, editor: true, draft_bytes: 12 }),
+      { op: 'check_draft', text: 'Keep editing' },
       capture
     ]
   },
@@ -2369,6 +2397,10 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 // Provider traffic catches silent double submission, misplaced text and
 // interrupts delivered to the wrong conversation even when the UI looks right.
 export function checkDelivery(name, trace, events, beforeRetry) {
+  if (name === 'welcome') {
+    checkWelcome(trace)
+    return 0
+  }
   const calls = trace.filter((e) => e.direction === 'out').map((e) => e.message)
   const params = (method) => calls.filter((m) => m.method === method).map((m) => m.params)
   const starts = params('turn/start')
@@ -2447,6 +2479,15 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(offline.turn_id, before.turn_id)
     assert.equal(settled.session_id, before.session_id)
     assert.notEqual(settled.turn_id, before.turn_id)
+    return starts.length
+  }
+  if (name === 'session-keys') {
+    assert.deepEqual(
+      starts.map((p) => p.input[0].text),
+      [question, 'Second task', 'Follow up']
+    )
+    assert.ok(ids[0] && ids[1] && ids[0] !== ids[1] && ids[1] === ids[2])
+    assert.equal(interrupts.length + params('turn/steer').length, 0)
     return starts.length
   }
   if (name === 'history-race') {

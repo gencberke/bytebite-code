@@ -5,16 +5,29 @@ import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { constants, createReadStream } from 'node:fs'
-import { copyFile, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, rmdir, writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
+import {
+  copyFile,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  rmdir,
+  writeFile
+} from 'node:fs/promises'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { journeys, checkDelivery } from './journeys.mjs'
+import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
 
 const { values } = parseArgs({
   options: {
     bin: { type: 'string' },
+    'check-build': { type: 'boolean' },
     steps: { type: 'string' },
     case: { type: 'string' },
     occluded: { type: 'boolean', default: false },
@@ -25,7 +38,10 @@ const { values } = parseArgs({
 })
 const windows = process.platform === 'win32'
 if (values.background) assert.equal(process.platform, 'darwin', 'background runs need macOS')
-assert.ok(windows || process.platform === 'darwin', 'use linux-flow.sh for a private X11 display')
+assert.ok(
+  windows || process.platform === 'darwin' || values['check-build'],
+  'use linux-flow.sh for a private X11 display'
+)
 assert.ok(values.bin, 'pass the directory containing a driver build and scripted peer')
 assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run']), 'use --case on its own')
 const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
@@ -70,61 +86,70 @@ function peerScenario() {
   return 'streamed'
 }
 
+const binary = (part) => 'bytebite-code-' + part + (windows ? '.exe' : '')
+
+// Read only in preflight. For a real run verify the private copies that
+// will execute. A marker catches an accidental mix-up, not a hostile build.
+async function driverFiles(destination) {
+  const hashes = {}
+  let protocol = null
+  let scripted = false
+  for (const part of windows ? ['native', 'scripted-codex'] : ['native', 'scripted-codex', 'launcher']) {
+    const name = binary(part)
+    const source = resolve(values.bin, name)
+    assert.ok((await lstat(source)).isFile(), 'expected a regular build output: ' + name)
+    const output = destination ? join(destination, name) : source
+    if (destination) await copyFile(source, output, constants.COPYFILE_FICLONE)
+    const digest = createHash('sha256')
+    let suffix = Buffer.alloc(0)
+    for await (const bytes of createReadStream(output)) {
+      digest.update(bytes)
+      if (part === 'launcher' || (part === 'native' ? protocol : scripted)) continue
+      const data = Buffer.concat([suffix, bytes])
+      if (part === 'native') {
+        for (const kind of ['DEBUG', 'RELEASE']) {
+          const marker = 'BYTEBITE_CODE_NATIVE_' + kind + '_DRIVER_V1'
+          if (data.includes(marker)) protocol = marker
+        }
+      } else {
+        scripted = data.includes('BYTEBITE_CODE_CODEX_SCENARIO')
+      }
+      suffix = data.subarray(-64)
+    }
+    hashes[name] = digest.digest('hex')
+  }
+  assert.ok(protocol, 'refusing to launch an ordinary desktop build')
+  assert.ok(scripted, 'expected the scripted Codex peer')
+  return { protocol, hashes }
+}
+
+if (values['check-build']) {
+  const files = await driverFiles()
+  console.log(JSON.stringify({ platform: process.platform, arch: process.arch, ...files }))
+  process.exit(0)
+}
+
 const program =
   journey.steps ?? JSON.parse(await readFile(resolve(values.steps ?? 'apps/native/src/acceptance/steps.json'), 'utf8'))
-const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : tmpdir()
+const temp = windows ? join(process.env.LOCALAPPDATA, 'Temp') : '/private/tmp'
 // WebView2 may keep its profile locked beyond controller close. Give the
 // driver its own temporary parent so the check can never see another run.
-const scratch = windows ? await mkdtemp(join(temp, 'bb-')) : temp
+const scratch = await mkdtemp(join(temp, 'bb-'))
 const root = await realpath(await mkdtemp(join(scratch, 'byte-rust-')))
 const path = (name) => join(root, name)
 console.log(root)
 const directory = path('bin')
 for (const sub of ['bin', 'trace', 'control', 'template', 'home']) await mkdir(path(sub), { mode: 0o700 })
-const binary = (part) => 'bytebite-code-' + part + (windows ? '.exe' : '')
 const host = join(directory, binary('native'))
 const peer = join(directory, binary('scripted-codex'))
-const hashes = {}
-let protocol = null
-for (const part of windows ? ['native', 'scripted-codex'] : ['native', 'scripted-codex', 'launcher']) {
-  const name = binary(part)
-  const output = join(directory, name)
-  await copyFile(resolve(values.bin, name), output, constants.COPYFILE_FICLONE)
-  const digest = createHash('sha256')
-  let suffix = Buffer.alloc(0)
-  for await (const bytes of createReadStream(output)) {
-    digest.update(bytes)
-    if (part !== 'native' || protocol) continue
-    const data = Buffer.concat([suffix, bytes])
-    for (const kind of ['DEBUG', 'RELEASE']) {
-      const marker = 'BYTEBITE_CODE_NATIVE_' + kind + '_DRIVER_V1'
-      if (data.includes(marker)) protocol = marker
-    }
-    suffix = data.subarray(-64)
-  }
-  hashes[name] = digest.digest('hex')
-}
-assert.ok(protocol, 'refusing to launch an ordinary desktop build')
+const { protocol, hashes } = await driverFiles(directory)
 const workspace = path('workspace')
 const steps = path('steps.json')
 const control = path('control')
 const trace = path('trace')
 const home = path('home')
-const env = Object.fromEntries(
-  Object.entries(process.env).filter(([k]) =>
-    remote
-      ? /^(?:PATH|SystemRoot|windir|ComSpec|PATHEXT|LANG|LC_ALL|TERM|TMPDIR|CHROME_BIN)$/i.test(k)
-      : !/^(?:GIT_|BYTEBITE_CODE_|CODEX_|OPENAI_|ANTHROPIC_|HOME$|USERPROFILE$|CFFIXED_USER_HOME$|XDG_)/i.test(k)
-  )
-)
-// Extension discovery also consults the user's home independently of CODEX_HOME.
+const env = await privateEnvironment(home, scratch, { remote })
 Object.assign(env, {
-  HOME: home,
-  ...(windows ? { USERPROFILE: home } : { CFFIXED_USER_HOME: home }),
-  GIT_CONFIG_NOSYSTEM: '1',
-  GIT_CONFIG_GLOBAL: windows ? 'NUL' : '/dev/null',
-  TEMP: scratch,
-  TMP: scratch,
   BYTEBITE_CODE_DATA_DIR: path('store'),
   BYTEBITE_CODE_WORKSPACE: workspace,
   BYTEBITE_CODE_CODEX_EXECUTABLE: peer,
@@ -137,34 +162,18 @@ Object.assign(env, {
 if (values.occluded || values.background) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
 if (values.background) env.BYTEBITE_CODE_NATIVE_BACKGROUND = '1'
 if (values['first-run'] || journey.firstRun) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
-const git = (...args) => execFileSync('git', args, { env, cwd: root, windowsHide: true })
 const project = remote
   ? join(workspace, 'remote-workbench')
   : name === 'activity-worktree'
     ? path('repository')
     : workspace
-git('init', '-q', '-b', 'main', '--template=' + path('template'), project)
-if (remote) {
+const git = await initializeWorkspace(root, project, env, async (run) => {
+  if (!remote) return
   if (!windows) env.SHELL = '/bin/sh'
   await writeFile(join(project, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n', { flag: 'wx' })
-  git('-C', project, 'add', 'fixture.txt')
+  run('-C', project, 'add', 'fixture.txt')
   await writeFile(join(control, 'continue'), '', { flag: 'wx' })
-}
-git(
-  '-C',
-  project,
-  '-c',
-  'user.name=QA',
-  '-c',
-  'user.email=local@example.invalid',
-  '-c',
-  'commit.gpgsign=false',
-  'commit',
-  '-q',
-  '--allow-empty',
-  '-m',
-  'initial'
-)
+})
 if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
 if (video) {
   await copyFile(
@@ -199,7 +208,17 @@ await writeFile(steps, JSON.stringify(program))
 await writeFile(
   path('run.json'),
   JSON.stringify(
-    { protocol, hashes, options: values, platform: process.platform, arch: process.arch, frames: journey.frames },
+    {
+      protocol,
+      hashes,
+      options: values,
+      platform: process.platform,
+      arch: process.arch,
+      stepsSha256: createHash('sha256').update(JSON.stringify(program)).digest('hex'),
+      scenario: peerScenario(),
+      stream: journey.stream,
+      frames: journey.frames
+    },
     null,
     2
   )

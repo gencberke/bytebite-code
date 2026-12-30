@@ -1,5 +1,13 @@
 // Keep both desktop drivers on the same beta surfaces. Captures use real
 // input, native menus and engine state in a disposable workspace.
+import assert from 'node:assert/strict'
+
+export function checkWelcome(trace) {
+  const calls = trace.filter((e) => e.direction === 'out').map((e) => e.message.method)
+  assert.ok(calls.includes('initialized'), 'missing scripted peer initialization')
+  assert.ok(!calls.some((method) => method?.startsWith('turn/')), 'unexpected work on startup')
+}
+
 export const pages = [
   'General',
   'Appearance',
@@ -14,6 +22,7 @@ export const pages = [
   'Usage'
 ]
 
+export const question = 'Acceptance flow'
 export const stream = { totalBytes: 448, fragments: 64, perTick: 1, intervalMs: 75 }
 
 const steps = []
@@ -42,6 +51,8 @@ const captureMenu = (id, name = 'menu-' + id) => {
 wait({ online: true, onboarding: false, model_ready: true, editor: true, sessions: 0 })
 resize(1280, 850)
 shot('welcome')
+// A startup failure can be investigated without driving the menus or sending a Turn.
+export const welcome = { steps: [...steps], frames: { ...frames }, stream }
 const menu = (id, x, y, name) => {
   click(x, y)
   captureMenu(id, name)
@@ -58,7 +69,7 @@ menu('resources', 234, 832)
 menu('awake', 260, 832)
 menu('search', 258, 54)
 click(580, 518)
-steps.push({ op: 'text', text: 'Acceptance flow' })
+steps.push({ op: 'text', text: question })
 wait({ draft_bytes: 15 })
 shot('typed')
 key('enter')
