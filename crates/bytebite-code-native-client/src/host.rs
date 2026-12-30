@@ -7,6 +7,7 @@ mod acceptance;
 ))]
 mod activation;
 mod agent_endpoint;
+mod crash;
 #[cfg(not(feature = "acceptance"))]
 mod providers;
 mod store;
@@ -95,14 +96,18 @@ impl Host {
     /// Call on a worker with the application's Tokio runtime entered. Storage
     /// and runtime recovery must be owned before provider discovery begins.
     /// None means another instance owns this profile and took the launch.
-    pub fn open_or_activate() -> Result<Option<(Self, crate::delivery::LocalMessages)>, String> {
+    pub fn open_or_activate(
+        revision: &'static str,
+    ) -> Result<Option<(Self, crate::delivery::LocalMessages)>, String> {
         Self::open(
+            Some(revision),
             #[cfg(feature = "acceptance")]
             acceptance::Launch::read()?,
         )
     }
 
     fn open(
+        revision: Option<&'static str>,
         #[cfg(feature = "acceptance")] launch: acceptance::Launch,
     ) -> Result<Option<(Self, crate::delivery::LocalMessages)>, String> {
         #[cfg(feature = "acceptance")]
@@ -124,6 +129,11 @@ impl Host {
             };
             (directory, owner)
         };
+        // Only the profile owner may install process-wide diagnostics. A
+        // missing or redirected log folder must not block engine recovery.
+        if let Some(revision) = revision {
+            crash::install(&directory, revision);
+        }
         #[cfg(all(any(windows, target_os = "linux"), not(feature = "acceptance")))]
         let reopen = activation::listen(&directory);
         #[cfg(any(feature = "acceptance", not(any(windows, target_os = "linux"))))]

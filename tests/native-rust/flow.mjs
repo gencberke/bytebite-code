@@ -694,11 +694,28 @@ try {
   const [code, signal] = await exit
   await writeFile(path('stderr.log'), stderr)
   assert.equal(signal, null, stderr)
-  assert.equal(code, 0, stderr)
+  const crash = name === 'panic-recovery'
+  assert.equal(code, crash ? 101 : 0, stderr)
   const events = await lines('evidence/events.jsonl')
-  const result = events.pop()
-  assert.equal(result?.result, 'passed', result?.error ?? stderr)
-  assert.equal(events.length, program.length)
+  if (crash) {
+    assert.equal(events.length, program.length - 1)
+    assert.equal(events.at(-1).state.status, 'working')
+    const folder = path('store/diagnostics/crashes')
+    const records = (await readdir(folder)).filter((file) => /^panic-\d{20}\.txt$/.test(file))
+    assert.equal(records.length, 1)
+    const report = await readFile(join(folder, records[0]), 'utf8')
+    assert.match(report, /^unix_ms=\d+$/m)
+    assert.match(report, /^version=\d+\.\d+\.\d+/m)
+    assert.match(report, /^revision=[a-f0-9]{40}$/m)
+    assert.match(report, /^thread=ThreadId\(\d+\)$/m)
+    assert.match(report, /^location=.*acceptance\.rs:\d+:\d+$/m)
+    assert.match(report, /backtrace:\s+0:/)
+    assert.ok(!report.includes('private driver panic payload'))
+  } else {
+    const result = events.pop()
+    assert.equal(result?.result, 'passed', result?.error ?? stderr)
+    assert.equal(events.length, program.length)
+  }
   if (values.background)
     assert.ok(
       events.every((e) => !e.state.active_window && !e.state.visible),

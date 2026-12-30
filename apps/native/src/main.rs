@@ -222,7 +222,9 @@ fn main() -> anyhow::Result<()> {
     let _guard = runtime.enter();
     let opening = runtime
         .block_on(tokio::task::spawn_blocking(|| {
-            let Some((host, messages)) = Host::open_or_activate()? else {
+            let Some((host, messages)) =
+                Host::open_or_activate(env!("BYTEBITE_CODE_NATIVE_REVISION"))?
+            else {
                 return Ok(None);
             };
             let stream = match host.connect() {

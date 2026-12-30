@@ -1547,6 +1547,7 @@ dependencies = [
  "minisign-verify",
  "reqwest 0.13.5",
  "rusqlite",
+ "rustix",
  "semver",
  "serde",
  "serde_json",

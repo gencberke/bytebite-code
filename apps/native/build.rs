@@ -76,7 +76,40 @@ fn release_notes() {
     }
 }
 
+// Source archives can carry the exact revision in the build environment.
+// Track both HEAD and its ref in linked worktrees, including detached builds.
+fn revision() {
+    println!("cargo:rerun-if-env-changed=BYTEBITE_CODE_NATIVE_REVISION");
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git").args(args).output().ok()?;
+        output
+            .status
+            .success()
+            .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    };
+    let revision = env::var("BYTEBITE_CODE_NATIVE_REVISION").ok().or_else(|| {
+        let head = git(&["rev-parse", "--verify", "HEAD"])?;
+        for name in [
+            Some("HEAD".to_owned()),
+            git(&["symbolic-ref", "-q", "HEAD"]),
+        ]
+        .into_iter()
+        .flatten()
+        {
+            if let Some(path) = git(&["rev-parse", "--git-path", &name]) {
+                println!("cargo:rerun-if-changed={path}");
+            }
+        }
+        Some(head)
+    });
+    let revision = revision
+        .filter(|id| id.len() == 40 && id.bytes().all(|b| b.is_ascii_hexdigit()))
+        .unwrap_or_else(|| "unknown".into());
+    println!("cargo:rustc-env=BYTEBITE_CODE_NATIVE_REVISION={revision}");
+}
+
 fn main() {
+    revision();
     release_notes();
     println!("cargo:rerun-if-changed=build.rs");
     // Deep native view trees (conversation plus inspector) exhaust the

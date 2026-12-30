@@ -28,7 +28,7 @@ impl super::Host {
             "BYTEBITE_CODE_CODEX_EXECUTABLE" => Some(peer.clone()),
             _ => None,
         })?;
-        let (host, _) = Self::open(launch)?.ok_or("The test profile was already active.")?;
+        let (host, _) = Self::open(None, launch)?.ok_or("The test profile was already active.")?;
         host.engine.read_settings()?;
         Ok(Arc::new(host))
     }

@@ -4940,6 +4940,24 @@ export const journeys = {
       wait({ settings: false, draft_files: 2, draft_bytes: unsent.length })
     ]
   },
+  'panic-recovery': {
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ status: 'working', reply: true, draft_bytes: 0, editor: true }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent },
+      { op: 'panic' }
+    ],
+    reopen: [
+      wait({ online: true, session: false, sessions: 1, sidebar: true }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      wait({ history: true, turns: 1, status: 'interrupted', editor: true }),
+      { op: 'check_draft', text: unsent }
+    ]
+  },
   'main-stop': {
     unavailableMainHistory: true,
     steps: [
@@ -5848,6 +5866,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     const hasSide = ['side-stop', 'side-stop-locked', 'side-undo'].includes(name)
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
+    if (name === 'panic-recovery') {
+      assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
+      assert.ok(!JSON.stringify(starts).includes(unsent))
+    }
     if (name === 'recall-long') {
       const body = ('0123456789abcdef'.repeat(8).slice(0, -1) + '\n').repeat(16384).slice(0, -1) + '🦈é'
       assert.ok(starts[0].input[0].text === body, 'provider received a different message')

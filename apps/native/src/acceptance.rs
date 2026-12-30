@@ -50,6 +50,7 @@ const PROTOCOL: &str = if cfg!(debug_assertions) {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Step {
+    Panic,
     Wait {
         state: serde_json::Map<String, Value>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1024,6 +1025,12 @@ impl Plan {
                         )??,
                         "ordinary lane was not full"
                     );
+                }
+                Step::Panic => {
+                    // Exercise the real hook, then exit without GPUI or engine
+                    // shutdown even if the platform catches task panics.
+                    let _ = std::panic::catch_unwind(|| panic!("private driver panic payload"));
+                    std::process::exit(101);
                 }
                 Step::Mark { name } => ensure!(valid_marker(name), "invalid marker"),
                 Step::Sleep { ms } => {
