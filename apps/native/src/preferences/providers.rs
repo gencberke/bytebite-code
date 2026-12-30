@@ -12,7 +12,8 @@ use bytebite_code_contracts::{
 use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 
 pub(super) enum SetupAttempt {
-    Pending(String),
+    // An accepted sign-in can precede its running or terminal projection.
+    Pending(String, Option<u32>),
     Refused(String),
 }
 
@@ -195,22 +196,45 @@ impl Preferences {
     fn can_recheck(&self, check: &ProviderCheck) -> bool {
         check.check_required
             && idle(check)
+            && !self.updates.as_ref().is_some_and(|updates| {
+                updates.entries.iter().any(|u| {
+                    u.provider_instance == check.provider_instance
+                        && u.state == ProviderUpdateState::Updating
+                })
+            })
             && !matches!(
                 self.setup_attempts.get(&check.provider_instance),
-                Some(SetupAttempt::Pending(_))
+                Some(SetupAttempt::Pending(..))
             )
+    }
+
+    // Per-row and bulk checks share admission. Until the engine's checking
+    // state arrives, a second click must not cancel and restart this check.
+    fn recheck(&mut self, instance: &str, cx: &mut Context<Self>) -> bool {
+        let token = id();
+        let command = Command::RecheckProvider {
+            command_id: token.clone(),
+            provider_instance: instance.to_owned(),
+        };
+        if !self.send_to(command, None, cx) {
+            return false;
+        }
+        self.setup_attempts
+            .insert(instance.to_owned(), SetupAttempt::Pending(token, None));
+        true
     }
 
     pub(super) fn setup_receipt(
         &mut self,
         token: &str,
         result: &Result<bytebite_code_contracts::CommandReceipt, String>,
+        waiting: Option<u32>,
         cx: &mut Context<Self>,
     ) -> bool {
         let Some((instance, attempt)) = self
             .setup_attempts
             .iter_mut()
-            .find(|(_, attempt)| matches!(attempt, SetupAttempt::Pending(id) if id == token))
+            .find(|(_, attempt)| matches!(attempt, SetupAttempt::Pending(id, None) if id == token))
         else {
             return false;
         };
@@ -226,6 +250,8 @@ impl Preferences {
         };
         if let Some(message) = error {
             *attempt = SetupAttempt::Refused(message);
+        } else if waiting.is_some() {
+            *attempt = SetupAttempt::Pending(token.to_owned(), waiting);
         } else {
             self.setup_attempts.remove(&instance);
         }
@@ -768,13 +794,14 @@ impl Preferences {
             .max_w_full()
             .child(status_line);
         let attempt = self.setup_attempts.get(instance);
-        let pending = matches!(attempt, Some(SetupAttempt::Pending(_)));
+        let pending = matches!(attempt, Some(SetupAttempt::Pending(..)));
         let refusal = match attempt {
             Some(SetupAttempt::Refused(message)) => Some(message.as_str()),
             _ => None,
         };
+        let sign_in_error = sign_in::failure(check);
         let retry = self.onboarding
-            && (refusal.is_some() || check.install.is_some() || check.sign_in.is_some());
+            && (refusal.is_some() || check.install.is_some() || sign_in_error.is_some());
         let setup = if check.install.as_ref().is_some_and(|i| i.running) {
             Some((
                 "Cancel",
@@ -805,14 +832,7 @@ impl Preferences {
                     provider_instance: instance.clone(),
                 },
             ))
-        } else if !check.checking
-            && matches!(
-                check.failure,
-                Some(Failure::SignedOut | Failure::AuthenticationRejected)
-            )
-            && matches!(check.provider.as_str(), "Codex" | "Claude")
-            && !cfg!(feature = "acceptance")
-        {
+        } else if sign_in::offered(check, self.onboarding) && !cfg!(feature = "acceptance") {
             Some((
                 if retry { "Try again" } else { "Sign in" },
                 Command::SignInProvider {
@@ -829,12 +849,19 @@ impl Preferences {
             let shown = profile.cloned();
             let failure = check.failure.clone();
             let start = self.onboarding && idle(check);
+            let onboarding = self.onboarding;
             controls = controls.child(
                 button(
                     format!("setup-{instance}"),
                     label,
                     cx,
                     move |this, _, cx| {
+                        if matches!(command, Command::SignInProvider { .. }) {
+                            if this.onboarding == onboarding && this.profile_form.is_none() {
+                                this.start_sign_in(shown.as_ref(), command.clone(), cx);
+                            }
+                            return;
+                        }
                         if !start {
                             this.send(command.clone(), cx);
                             return;
@@ -846,7 +873,7 @@ impl Preferences {
                             || this.profile_form.is_some()
                             || matches!(
                                 this.setup_attempts.get(&selected),
-                                Some(SetupAttempt::Pending(_))
+                                Some(SetupAttempt::Pending(..))
                             )
                             || !this.checks.iter().any(|c| {
                                 c.provider_instance == selected && idle(c) && c.failure == failure
@@ -860,7 +887,7 @@ impl Preferences {
                             return;
                         }
                         let attempt = if this.dispatch.submit(command.clone(), None) {
-                            SetupAttempt::Pending(command.id().to_owned())
+                            SetupAttempt::Pending(command.id().to_owned(), None)
                         } else {
                             SetupAttempt::Refused(
                                 "The application is busy. Your request was not sent. Try again."
@@ -876,11 +903,47 @@ impl Preferences {
                 .flex_shrink_0(),
             );
         }
+        if !self.onboarding
+            && check.error.is_some()
+            && (self.can_recheck(check) || pending && idle(check))
+        {
+            let selected = instance.clone();
+            let shown = profile.cloned();
+            controls = controls.child(
+                button(
+                    format!("recheck-{instance}"),
+                    "Check again",
+                    cx,
+                    move |this, _, cx| {
+                        if this.visible
+                            && !this.onboarding
+                            && this.page == Page::Providers
+                            && this.profile_form.is_none()
+                            && this
+                                .profiles
+                                .iter()
+                                .find(|p| p.provider_instance == selected)
+                                == shown.as_ref()
+                            && this.checks.iter().any(|c| {
+                                c.provider_instance == selected
+                                    && c.error.is_some()
+                                    && this.can_recheck(c)
+                            })
+                        {
+                            this.recheck(&selected, cx);
+                        }
+                    },
+                )
+                .xsmall()
+                .disabled(pending)
+                .ghost(),
+            );
+        }
         let (guide, instructions) = self.manual_controls(check, profile, &name, cx);
         controls = controls.children(guide);
-        if idle(check) && !self.onboarding {
+        if idle(check) && !self.onboarding && !pending {
             controls = controls.child(self.agent_menu(check, name.clone(), profile.cloned(), cx));
-        } else if idle(check) {
+        } else if idle(check) && self.onboarding {
             let selected = instance.clone();
             let label = name.clone();
             let profile = profile.cloned();
@@ -897,7 +960,7 @@ impl Preferences {
                             || this.setup_read_only
                             || matches!(
                                 this.setup_attempts.get(&selected),
-                                Some(SetupAttempt::Pending(_))
+                                Some(SetupAttempt::Pending(..))
                             )
                             || !this.onboarding
                             || this.step != onboarding::Step::Agents
@@ -992,20 +1055,21 @@ impl Preferences {
             .install
             .as_ref()
             .and_then(|i| i.error.as_deref())
-            .or_else(|| {
-                check
-                    .sign_in
-                    .as_ref()
-                    .filter(|_| !ready(check))
-                    .and_then(|s| s.error.as_deref())
-            })
             .or(check.error.as_deref())
             .or_else(|| match &check.availability.as_ref()?.compatibility {
                 ProviderCompatibility::Unsupported { message }
                 | ProviderCompatibility::Broken { message } => Some(message.as_str()),
                 _ => None,
             });
-        if let Some(reason) = refusal.or(detail) {
+        let setup_error = refusal.or(sign_in_error);
+        if let Some(reason) = detail.filter(|reason| {
+            !check.sign_in.as_ref().is_some_and(|s| s.running)
+                && Some(*reason) != setup_error
+                && !(setup_error.is_some() && check.failure == Some(Failure::SignedOut))
+        }) {
+            row = row.child(self.note(reason.to_owned()).px_4().pb_2());
+        }
+        if let Some(reason) = setup_error {
             row = row.child(self.note(reason.to_owned()).px_4().pb_2());
         }
         row = row.children(instructions);
@@ -1101,14 +1165,7 @@ impl Preferences {
                             .map(|p| p.provider_instance.clone())
                             .collect::<Vec<_>>();
                         for provider_instance in checkable {
-                            this.send(
-                                Command::RecheckProvider {
-                                    command_id: id(),
-                                    provider_instance,
-                                },
-                                cx,
-                            );
-                            if this.notice.is_some() {
+                            if !this.recheck(&provider_instance, cx) {
                                 break;
                             }
                         }

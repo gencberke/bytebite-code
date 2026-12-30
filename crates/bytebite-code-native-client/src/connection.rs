@@ -489,6 +489,8 @@ pub(crate) async fn dispatch(
             let synchronize = matches!(
                 &other,
                 Command::Configure { .. }
+                    | Command::SignInProvider { .. }
+                    | Command::RecheckProvider { .. }
                     | Command::AddProject { .. }
                     | Command::SelectProvider { .. }
                     | Command::ConfigureSessionModel { .. }

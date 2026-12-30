@@ -19,7 +19,7 @@ impl Preferences {
             || !idle(check)
             || matches!(
                 self.setup_attempts.get(&check.provider_instance),
-                Some(SetupAttempt::Pending(_))
+                Some(SetupAttempt::Pending(..))
             )
         {
             return None;
@@ -58,7 +58,6 @@ impl Preferences {
         if !matches!(check.failure, Some(Failure::Missing))
             || (installable(profile)
                 && check.install.is_none()
-                && check.sign_in.is_none()
                 && !self.setup_attempts.contains_key(&check.provider_instance))
         {
             return None;

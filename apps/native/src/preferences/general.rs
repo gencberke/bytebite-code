@@ -166,12 +166,13 @@ impl Preferences {
         &mut self,
         command_id: &str,
         result: &Result<CommandReceipt, String>,
+        waiting: Option<u32>,
         cx: &mut Context<Self>,
     ) -> bool {
         if self.preference_receipt(command_id, result, cx) {
             return true;
         }
-        if self.setup_receipt(command_id, result, cx)
+        if self.setup_receipt(command_id, result, waiting, cx)
             || self.profile_receipt(command_id, result, cx)
         {
             return true;

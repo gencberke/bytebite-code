@@ -487,9 +487,10 @@ impl Desktop {
                 .view
                 .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
         }
+        let waiting = (through > self.model.snapshot.sequence).then_some(through);
         if self.preferences.update(cx, |prefs, cx| {
             prefs.notification_receipt(token, &result, cx);
-            prefs.general_receipt(token, &result, cx)
+            prefs.general_receipt(token, &result, waiting, cx)
         }) {
             return;
         }

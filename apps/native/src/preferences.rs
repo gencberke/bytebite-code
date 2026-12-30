@@ -249,22 +249,37 @@ impl Preferences {
         self.setup_read_only = read_only;
         // Once a job starts, the engine takes over. Never attach an old
         // refusal to a replaced profile or to a later provider check.
-        self.setup_attempts.retain(|instance, _| {
-            onboarding
-                && self
-                    .checks
-                    .iter()
-                    .find(|c| &c.provider_instance == instance)
-                    .is_some_and(|old| snapshot.provider_checks.iter().any(|c| c == old))
-                && self
+        let attempts = self.setup_attempts.len();
+        self.setup_attempts.retain(|instance, attempt| {
+            if reset
+                || self
                     .profiles
                     .iter()
                     .find(|p| &p.provider_instance == instance)
-                    == snapshot
+                    != snapshot
                         .provider_profiles
                         .iter()
                         .find(|p| &p.provider_instance == instance)
+            {
+                return false;
+            }
+            let Some(current) = snapshot
+                .provider_checks
+                .iter()
+                .find(|c| &c.provider_instance == instance)
+            else {
+                return false;
+            };
+            match attempt {
+                providers::SetupAttempt::Pending(_, through) => {
+                    through.is_none_or(|n| snapshot.sequence < n)
+                        && !current.sign_in.as_ref().is_some_and(|s| s.running)
+                        && !current.install.as_ref().is_some_and(|i| i.running)
+                }
+                providers::SetupAttempt::Refused(_) => self.checks.contains(current),
+            }
         });
+        redraw |= self.setup_attempts.len() != attempts;
         if self.checks != snapshot.provider_checks {
             self.checks.clone_from(&snapshot.provider_checks);
             redraw = true;

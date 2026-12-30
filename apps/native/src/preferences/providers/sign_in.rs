@@ -1,6 +1,34 @@
 use super::*;
 use bytebite_code_contracts::ProviderSignIn;
 
+// A failed browser job survives passive rechecks. Keep its reason separate
+// from the latest check and never show it as the cause of a missing CLI.
+pub(super) fn failure(check: &ProviderCheck) -> Option<&str> {
+    let job = check.sign_in.as_ref()?;
+    if !idle(check)
+        || ready(check)
+        || check.failure == Some(Failure::Missing)
+        || check
+            .availability
+            .as_ref()
+            .is_some_and(|a| a.compatibility.refusal().is_some())
+    {
+        return None;
+    }
+    job.error.as_deref().filter(|s| !s.is_empty())
+}
+
+pub(super) fn offered(check: &ProviderCheck, onboarding: bool) -> bool {
+    idle(check)
+        && matches!(check.provider.as_str(), "Codex" | "Claude")
+        && (matches!(
+            check.failure,
+            Some(Failure::SignedOut | Failure::AuthenticationRejected)
+        ) || (!onboarding
+            && check.failure == Some(Failure::Failed)
+            && failure(check).is_some()))
+}
+
 fn claude_email(value: &str) -> Result<Option<String>, &'static str> {
     let address = value.trim();
     if address.is_empty() {
@@ -59,12 +87,50 @@ impl Preferences {
         !self.onboarding
             && self.sign_in_target(instance, profile).is_some_and(|check| {
                 check.provider == "Claude"
-                    && idle(check)
-                    && matches!(
-                        check.failure,
-                        Some(Failure::SignedOut | Failure::AuthenticationRejected)
+                    && offered(check, false)
+                    && !matches!(
+                        self.setup_attempts.get(instance),
+                        Some(SetupAttempt::Pending(..))
                     )
             })
+    }
+
+    pub(super) fn start_sign_in(
+        &mut self,
+        profile: Option<&ProviderProfile>,
+        command: Command,
+        cx: &mut Context<Self>,
+    ) {
+        let Command::SignInProvider {
+            provider_instance,
+            command_id,
+            ..
+        } = &command
+        else {
+            return;
+        };
+        if !self
+            .sign_in_target(provider_instance, profile)
+            .is_some_and(|check| offered(check, self.onboarding))
+            || matches!(
+                self.setup_attempts.get(provider_instance),
+                Some(SetupAttempt::Pending(..))
+            )
+        {
+            return;
+        }
+        let instance = provider_instance.clone();
+        let token = command_id.clone();
+        if self.send_to(command, None, cx) {
+            self.setup_attempts
+                .insert(instance, SetupAttempt::Pending(token, None));
+            self.profile_form = None;
+        } else if self.profile_form.is_none()
+            && let Some(reason) = self.notice.take()
+        {
+            self.setup_attempts
+                .insert(instance, SetupAttempt::Refused(reason));
+        }
     }
 
     pub(super) fn sign_in_with_email(&mut self, field: EntityId, cx: &mut Context<Self>) {
@@ -87,7 +153,9 @@ impl Preferences {
                 return;
             }
         };
-        self.send(
+        let profile = profile.clone();
+        self.start_sign_in(
+            profile.as_ref(),
             Command::SignInProvider {
                 command_id: id(),
                 provider_instance: instance.clone(),
@@ -95,9 +163,6 @@ impl Preferences {
             },
             cx,
         );
-        if self.notice.is_none() {
-            self.profile_form = None;
-        }
     }
 
     pub(super) fn sign_in_link(
@@ -135,6 +200,44 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[::core::prelude::v1::test]
+    fn a_failed_recheck_after_browser_failure_keeps_a_settings_retry_until_ready() {
+        let mut check: ProviderCheck = serde_json::from_value(serde_json::json!({
+            "providerInstance":"work", "provider":"Claude",
+            "capabilities": bytebite_code_contracts::ProviderCapabilities::default(),
+            "checkRequired":true, "checking":false,
+            "failure":"signedOut", "error":"Sign in required",
+            "signIn":{"running":false, "error":"Browser declined"}
+        }))
+        .unwrap();
+        assert!(offered(&check, true));
+        check.checking = true;
+        assert!(!offered(&check, false));
+        assert_eq!(failure(&check), None);
+        check.checking = false;
+        check.failure = Some(Failure::Failed);
+        check.error = Some("Check timed out".into());
+        assert_eq!(failure(&check), Some("Browser declined"));
+        assert!(offered(&check, false));
+        assert!(!offered(&check, true));
+        check.sign_in.as_mut().unwrap().running = true;
+        assert!(!offered(&check, false));
+        check.sign_in.as_mut().unwrap().running = false;
+        check.failure = Some(Failure::Missing);
+        assert!(!offered(&check, false));
+        assert_eq!(failure(&check), None);
+        check.failure = None;
+        check.error = None;
+        check.availability = Some(
+            serde_json::from_value(serde_json::json!({
+                "executable":"claude","version":"1","models":[]
+            }))
+            .unwrap(),
+        );
+        assert!(!offered(&check, false));
+        assert_eq!(failure(&check), None);
+    }
 
     #[::core::prelude::v1::test]
     fn claude_prefill_is_optional_and_never_passes_an_option_or_multiple_addresses() {
