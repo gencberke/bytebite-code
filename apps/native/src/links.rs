@@ -6,6 +6,7 @@
 
 use percent_encoding::percent_decode_str;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+use std::{collections::HashSet, ops::Range};
 
 /// One rendered piece of an assistant reply.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,16 +20,34 @@ pub enum Block {
 
 /// Split `text` into blocks. `workspace` is the Session's workspace root.
 pub fn blocks(text: &str, workspace: &str) -> Vec<Block> {
-    let Some(ws) = Workspace::new(workspace).filter(|_| has_link_candidate(text)) else {
-        return markdown_only(text);
-    };
+    Workspace::new(workspace)
+        .filter(|_| has_link_candidate(text))
+        .and_then(|ws| split_cards(text, &ws))
+        .unwrap_or_else(|| markdown_only(text))
+}
+
+fn split_cards(text: &str, ws: &Workspace) -> Option<Vec<Block>> {
     let options = Options::ENABLE_GFM | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TABLES;
-    let (mut depth, mut collecting, mut found) = (0usize, false, false);
+    let (mut depth, mut collecting) = (0usize, false);
     let (mut range, mut markdown_start) = (0..0, 0usize);
     let (mut tokens, mut labels, mut result) = (Vec::new(), Vec::new(), Vec::new());
-    for (event, span) in Parser::new_ext(text, options).into_offset_iter() {
+    let mut parser = Parser::new_ext(text, options).into_offset_iter();
+    let mut references = Vec::new();
+    // A short reference may point to a long definition in many views.
+    // Bound the extra Markdown copied and parsed across the entire reply.
+    let mut budget = 64 * 1024;
+    while let Some((event, span)) = parser.next() {
         match event {
             Event::Start(tag) => {
+                // Keep the original parser's choice of definition, including
+                // case folding, shortcuts and references inside tables.
+                if let Tag::Link { id, .. } | Tag::Image { id, .. } = &tag
+                    && !id.is_empty()
+                    && !id.starts_with('^')
+                    && let Some(definition) = parser.reference_definitions().get(id)
+                {
+                    references.push((span.start, definition.span.clone()));
+                }
                 let top = depth == 0 && matches!(&tag, Tag::Paragraph);
                 depth += 1;
                 if top {
@@ -59,11 +78,16 @@ pub fn blocks(text: &str, workspace: &str) -> Vec<Block> {
                 match end {
                     TagEnd::Paragraph if depth == 0 => {
                         collecting = false;
-                        if let Some(block) = classify_paragraph(&tokens, &ws) {
-                            push_markdown(&mut result, &text[markdown_start..range.start]);
+                        if let Some(block) = classify_paragraph(&tokens, ws) {
+                            push_markdown(
+                                &mut result,
+                                text,
+                                markdown_start..range.start,
+                                &mut references,
+                                &mut budget,
+                            )?;
                             result.push(block);
                             markdown_start = range.end;
-                            found = true;
                         }
                     }
                     TagEnd::Link | TagEnd::Image => {
@@ -91,11 +115,17 @@ pub fn blocks(text: &str, workspace: &str) -> Vec<Block> {
             _ => {}
         }
     }
-    if !found {
-        return markdown_only(text);
+    if result.is_empty() {
+        return None;
     }
-    push_markdown(&mut result, &text[markdown_start..]);
-    result
+    push_markdown(
+        &mut result,
+        text,
+        markdown_start..text.len(),
+        &mut references,
+        &mut budget,
+    )?;
+    Some(result)
 }
 
 struct Label {
@@ -172,7 +202,36 @@ fn markdown_only(text: &str) -> Vec<Block> {
     }
 }
 
-fn push_markdown(out: &mut Vec<Block>, chunk: &str) {
+fn push_markdown(
+    out: &mut Vec<Block>,
+    text: &str,
+    range: Range<usize>,
+    references: &mut Vec<(usize, Range<usize>)>,
+    budget: &mut usize,
+) -> Option<()> {
+    // A card splits one document into independent Markdown views. Prepend
+    // only definitions used in this piece and defined outside it. Appending
+    // would let a trailing open code fence swallow them.
+    let mut markdown = String::new();
+    let mut seen = HashSet::new();
+    for (at, definition) in references.drain(..) {
+        if !range.contains(&at)
+            || range.contains(&definition.start)
+            || !seen.insert(definition.start)
+        {
+            continue;
+        }
+        let raw = text.get(definition)?;
+        *budget = budget.checked_sub(raw.len() + 2)?;
+        // A multiline definition lifted out of a quote may expose its
+        // container markers as text. Keep one document if it is not inert.
+        if raw.contains(['\r', '\n']) && Parser::new(raw).next().is_some() {
+            return None;
+        }
+        markdown.push_str(raw);
+        markdown.push_str("\n\n");
+    }
+    let chunk = &text[range];
     let blank = |s: &str| {
         s.trim_end_matches('\r')
             .bytes()
@@ -185,7 +244,7 @@ fn push_markdown(out: &mut Vec<Block>, chunk: &str) {
         pos = end;
     }
     let Some(first) = lines.iter().position(|&(s, e)| !blank(&chunk[s..e])) else {
-        return;
+        return Some(());
     };
     let last = lines
         .iter()
@@ -195,7 +254,9 @@ fn push_markdown(out: &mut Vec<Block>, chunk: &str) {
     if end > lines[last].0 && chunk.as_bytes()[end - 1] == b'\r' {
         end -= 1;
     }
-    out.push(Block::Markdown(chunk[lines[first].0..end].to_owned()));
+    markdown.push_str(&chunk[lines[first].0..end]);
+    out.push(Block::Markdown(markdown));
+    Some(())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -746,6 +807,64 @@ mod tests {
 
     fn markdown(text: &str) -> Block {
         Block::Markdown(text.to_owned())
+    }
+
+    #[test]
+    fn cards_preserve_references_across_independent_markdown_views() {
+        // Exercise the public splitter and the destinations each independent
+        // Markdown document can resolve, without depending on its spelling.
+        let options = Options::ENABLE_TABLES;
+        for card in [
+            "[clip](clip.wav)",
+            "[report](report.html)",
+            "![plot](plot.png)",
+            "[file](notes.md)",
+        ] {
+            let text = format!(
+                "[early]: https://example.org/early\n\nRead [guide][G] and [g].\n\n{card}\n\n| Link |\n| --- |\n| [early][] |\n\n[g]: https://example.org/guide \"Guide\""
+            );
+            let parts = blocks(&text, "/work");
+            assert_eq!(parts.len(), 3, "{card}");
+            assert!(
+                matches!(
+                    (&parts[1], card),
+                    (Block::Audio { .. }, "[clip](clip.wav)")
+                        | (Block::Page { .. }, "[report](report.html)")
+                        | (Block::Image { .. }, "![plot](plot.png)")
+                        | (Block::File { .. }, "[file](notes.md)")
+                ),
+                "{card}"
+            );
+            let mut urls = Vec::new();
+            for block in &parts {
+                if let Block::Markdown(chunk) = block {
+                    for event in Parser::new_ext(chunk, options) {
+                        if let Event::Start(Tag::Link { dest_url, .. }) = event {
+                            urls.push(dest_url.into_string());
+                        }
+                    }
+                }
+            }
+            assert_eq!(
+                urls,
+                [
+                    "https://example.org/guide",
+                    "https://example.org/guide",
+                    "https://example.org/early"
+                ],
+                "{card}"
+            );
+        }
+    }
+
+    #[test]
+    fn repeated_cross_card_definitions_cannot_multiply_the_document_without_bound() {
+        let text = format!(
+            "{}[g]: https://example.org/{}",
+            "Read [g].\n\n[clip](clip.wav)\n\n".repeat(10),
+            "x".repeat(8192)
+        );
+        assert_eq!(blocks(&text, "/work"), [markdown(&text)]);
     }
 
     #[test]
