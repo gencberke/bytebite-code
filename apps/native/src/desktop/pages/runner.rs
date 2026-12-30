@@ -54,9 +54,7 @@ impl Desktop {
                         if this.pages.get_mut(&escape_key, &ticket).is_some()
                             && this.pages.expanded.as_ref() == Some(&escape_key)
                         {
-                            this.pages.collapse();
-                            this.focus_editor(window, cx);
-                            cx.notify();
+                            this.return_from_page(window, cx);
                         }
                     })
                     .is_err()
@@ -84,6 +82,37 @@ impl Desktop {
         })
         .detach();
 
+        let video = match &page.origin {
+            Origin::File(file) if file.target.is_video() => {
+                let Some((player, pauses, millis)) = self
+                    .inspector
+                    .update(cx, |panel, _| panel.watch_video(&file.target))
+                else {
+                    self.pages.entries.remove(&key);
+                    return;
+                };
+                let player_key = key.clone();
+                let ticket = stamp.clone();
+                cx.spawn_in(window, async move |this, cx| {
+                    while pauses.recv().await.is_ok() {
+                        if !matches!(
+                            this.update_in(cx, |this, _, _| {
+                                let host =
+                                    this.pages.get_mut(&player_key, &ticket)?.host.as_ref()?;
+                                host.pause_video();
+                                Some(())
+                            }),
+                            Ok(Some(()))
+                        ) {
+                            break;
+                        }
+                    }
+                })
+                .detach();
+                Some((player, millis))
+            }
+            _ => None,
+        };
         let engine = self.host.engine.clone();
         cx.spawn_in(window, async move |this, cx| {
             // The native child may enter its own message loop while opening.
@@ -166,6 +195,12 @@ impl Desktop {
                             }
                             let card = this.pages.get_mut(&key, &stamp)?;
                             card.isolated = true;
+                            let resume = if let Some((playback, millis)) = &video {
+                                card.host.as_mut()?.watch_video(playback.clone());
+                                Some(*millis)
+                            } else {
+                                None
+                            };
                             let reader = engine.clone();
                             let session = page.session.clone();
                             let path = page.path.clone();
@@ -180,10 +215,21 @@ impl Desktop {
                                     if let Some(file) = &file {
                                         file.verify_revision(&reader).await?;
                                     }
-                                    let html = preview::read_page(&reader, session, path).await?;
-                                    if let Some(file) = file {
-                                        file.verify_content(&html)?;
-                                        file.verify_revision(&reader).await?;
+                                    let html = match (&file, resume) {
+                                        (Some(target), Some(millis)) => {
+                                            target.read_video(&reader, millis).await?
+                                        }
+                                        _ => {
+                                            let html =
+                                                preview::read_page(&reader, session, path).await?;
+                                            if let Some(target) = &file {
+                                                target.verify_content(&html)?;
+                                            }
+                                            html
+                                        }
+                                    };
+                                    if let Some(target) = &file {
+                                        target.verify_revision(&reader).await?;
                                     }
                                     let note = tokio::task::spawn_blocking(move || {
                                         Pending::record(marker)

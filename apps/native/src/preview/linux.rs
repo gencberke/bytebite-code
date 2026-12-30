@@ -10,7 +10,7 @@ use gpui::{
 };
 use image::{Frame, RgbaImage};
 use protocol::{
-    ESCAPE, FRAME, ISOLATED, Input, LOADED, MAX_HEIGHT, MAX_PAGE, MAX_WIDTH, frame_length,
+    ESCAPE, FRAME, ISOLATED, Input, LOADED, MAX_HEIGHT, MAX_PAGE, MAX_WIDTH, frame_length, video,
 };
 use std::{
     cell::{Cell, RefCell},
@@ -40,6 +40,7 @@ struct Card {
     scroll: Cell<f32>,
     focus: FocusHandle,
     frame: RefCell<Option<Arc<RenderImage>>>,
+    playback: RefCell<Option<bytebite_code_native::media::VideoPlayback>>,
 }
 
 pub(crate) struct PageHost {
@@ -72,6 +73,7 @@ impl PageHost {
             scroll: Cell::new(0.),
             focus: cx.focus_handle(),
             frame: RefCell::new(None),
+            playback: RefCell::new(None),
         });
         let host = Self {
             child: Some(child),
@@ -81,9 +83,7 @@ impl PageHost {
             .name("page input".into())
             .spawn(move || {
                 while let Ok(command) = requests.recv_blocking() {
-                    if serde_json::to_writer(&mut stdin, &command).is_err()
-                        || stdin.write_all(b"\n").and_then(|_| stdin.flush()).is_err()
-                    {
+                    if write_input(&mut stdin, command).is_err() {
                         break;
                     }
                 }
@@ -108,6 +108,12 @@ impl PageHost {
                         (State::Starting, Event::Isolated) => card.state.set(State::Isolated),
                         (State::Offered, Event::Loaded) => card.state.set(State::Loaded),
                         (State::Loaded, Event::Escape) => on_escape(),
+                        (State::Offered | State::Loaded, Event::Video(value)) => {
+                            let Some(playback) = card.playback.borrow().clone() else {
+                                break;
+                            };
+                            playback.report(&value);
+                        }
                         (State::Offered | State::Loaded, Event::Frame(image)) => {
                             if card.size.get().is_none() {
                                 continue;
@@ -145,14 +151,39 @@ impl PageHost {
         }
     }
 
+    pub(crate) fn watch_video(&mut self, playback: bytebite_code_native::media::VideoPlayback) {
+        if matches!(self.card.state.get(), State::Starting | State::Isolated) {
+            self.card.playback.replace(Some(playback));
+        }
+    }
+
+    pub(crate) fn focus_video(&self, window: &mut Window, cx: &mut gpui::App) {
+        self.card.focus.focus(window, cx);
+    }
+
+    pub(crate) fn pause_video(&self) {
+        if self.card.playback.borrow().is_some()
+            && matches!(self.card.state.get(), State::Offered | State::Loaded)
+        {
+            self.card.send(Input::PauseVideo);
+        }
+    }
+
     pub(crate) fn show(&mut self, page: String) -> Result<(), String> {
-        if self.card.state.get() != State::Isolated || page.len() > MAX_PAGE {
+        if self.card.state.get() != State::Isolated {
             return Err(UNAVAILABLE.into());
         }
-        self.card
-            .input
-            .try_send(Input::Page(page))
-            .map_err(|_| UNAVAILABLE)?;
+        // Move the allocation once. The pipe writer splits it off the UI
+        // thread without queuing a second full copy or interleaving inputs.
+        let command = match self.card.playback.borrow().is_some() {
+            true if !page.is_empty() && page.len() <= video::MAX_DOCUMENT => Input::VideoChunk {
+                content: page,
+                last: true,
+            },
+            false if page.len() <= MAX_PAGE => Input::Page(page),
+            _ => return Err(UNAVAILABLE.into()),
+        };
+        self.card.input.try_send(command).map_err(|_| UNAVAILABLE)?;
         self.card.state.set(State::Offered);
         Ok(())
     }
@@ -248,6 +279,7 @@ impl PageHost {
 impl Drop for PageHost {
     fn drop(&mut self) {
         self.card.input.close();
+        self.card.playback.take();
         self.card.frame.take();
         if let Some(mut child) = self.child.take() {
             // The namespace's init and all descendants die with bubblewrap.
@@ -338,7 +370,29 @@ enum Event {
     Isolated,
     Loaded,
     Escape,
+    Video(String),
     Frame(Arc<RenderImage>),
+}
+
+fn write_input(output: &mut impl Write, command: Input) -> io::Result<()> {
+    let mut line = |command: &Input| -> io::Result<()> {
+        serde_json::to_writer(&mut *output, command)?;
+        output.write_all(b"\n")
+    };
+    if let Input::VideoChunk { content, .. } = command {
+        let mut rest = content.as_str();
+        while !rest.is_empty() {
+            let (chunk, tail) = rest.split_at(rest.floor_char_boundary(video::CHUNK));
+            line(&Input::VideoChunk {
+                content: chunk.to_owned(),
+                last: tail.is_empty(),
+            })?;
+            rest = tail;
+        }
+    } else {
+        line(&command)?;
+    }
+    output.flush()
 }
 
 fn read_event(input: &mut impl Read) -> io::Result<Event> {
@@ -348,6 +402,15 @@ fn read_event(input: &mut impl Read) -> io::Result<Event> {
         ISOLATED => Ok(Event::Isolated),
         LOADED => Ok(Event::Loaded),
         ESCAPE => Ok(Event::Escape),
+        video::READY => Ok(Event::Video("ready".into())),
+        video::PLAY => Ok(Event::Video("play".into())),
+        video::PAUSE => Ok(Event::Video("pause".into())),
+        video::ENDED => Ok(Event::Video("ended".into())),
+        video::TIME => {
+            let mut bytes = [0; 8];
+            input.read_exact(&mut bytes)?;
+            Ok(Event::Video(format!("time/{}", u64::from_le_bytes(bytes))))
+        }
         FRAME => {
             let mut header = [0; 4];
             input.read_exact(&mut header)?;
@@ -363,5 +426,36 @@ fn read_event(input: &mut impl Read) -> io::Result<Event> {
             )]))))
         }
         _ => Err(io::ErrorKind::InvalidData.into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn video_chunks_bound_json_escapes_and_keep_utf8_intact() {
+        let page = format!("{}▶{}", "\0".repeat(video::CHUNK - 1), "a".repeat(MAX_PAGE));
+        let mut pipe = Vec::new();
+        write_input(
+            &mut pipe,
+            Input::VideoChunk {
+                content: page.clone(),
+                last: true,
+            },
+        )
+        .unwrap();
+        let mut received = String::new();
+        let mut finished = false;
+        for line in pipe.split_inclusive(|b| *b == b'\n') {
+            assert!(!finished && line.len() < MAX_PAGE);
+            let Input::VideoChunk { content, last } = serde_json::from_slice(line).unwrap() else {
+                panic!("unexpected page input");
+            };
+            received.push_str(&content);
+            finished = last;
+        }
+        assert!(finished);
+        assert_eq!(received, page);
     }
 }

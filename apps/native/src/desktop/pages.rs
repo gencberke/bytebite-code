@@ -315,6 +315,30 @@ impl Desktop {
         .size_full()
     }
 
+    pub(super) fn return_from_page(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
+        let Some(id) = self.pages.expanded.take() else {
+            return false;
+        };
+        let file = self
+            .pages
+            .entries
+            .get(&id)
+            .filter(|card| card.ready && card.page.is_file());
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        if let Some(host) = file.and_then(|card| card.host.as_ref()) {
+            host.focus_parent();
+        }
+        if file.is_none()
+            || !self
+                .inspector
+                .update(cx, |panel, cx| panel.focus_page_expansion(&id, window, cx))
+        {
+            self.focus_editor(window, cx);
+        }
+        cx.notify();
+        true
+    }
+
     fn activate_card(&mut self, page: &Page, window: &mut Window, cx: &mut Cx) {
         if !self.page_wanted(page, window, cx, true) {
             return;
@@ -331,6 +355,18 @@ impl Desktop {
             self.escape = None;
             self.focus.focus(window, cx);
             self.pages.expanded = Some(page.id.clone());
+            if matches!(&page.origin, Origin::File(file) if file.target.is_video())
+                && let Some(host) = self
+                    .pages
+                    .entries
+                    .get(&page.id)
+                    .and_then(|card| card.host.as_ref())
+            {
+                #[cfg(any(target_os = "windows", target_os = "macos"))]
+                host.focus_video();
+                #[cfg(target_os = "linux")]
+                host.focus_video(window, cx);
+            }
         } else if !self
             .pages
             .entries
@@ -512,9 +548,7 @@ impl Desktop {
                             .child(card.page.label.clone()),
                     )
                     .child(icon("restore-card", "Close", "x", p, cx, |this, w, cx| {
-                        this.pages.collapse();
-                        this.focus_editor(w, cx);
-                        cx.notify();
+                        this.return_from_page(w, cx);
                     })),
             )
             .child(div().w_full().flex_1().min_h_0().child(host.element()));

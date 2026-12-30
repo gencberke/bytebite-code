@@ -64,6 +64,10 @@ fn release(id: u64) {
     let _ = OWNER.compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire);
 }
 
+pub(super) fn pause_for_video() {
+    release(OWNER.load(Ordering::Acquire));
+}
+
 impl Drop for Player {
     fn drop(&mut self) {
         release(self.owner);
@@ -76,6 +80,7 @@ impl Player {
         session: String,
         path: String,
     ) -> Result<(Self, async_channel::Receiver<Update>), &'static str> {
+        super::video::pause_active();
         let owner = NEXT.fetch_add(1, Ordering::Relaxed);
         {
             let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());

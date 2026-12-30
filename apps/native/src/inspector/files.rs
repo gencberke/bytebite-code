@@ -451,7 +451,15 @@ pub(super) async fn read(
         }
         Content::Preview {
             format: Format::Video,
-        } => page.notice = "Use a trusted media player for this video.".into(),
+        } => {
+            page.video = super::html::Video::checked(&page.title, result.size_bytes, page.checked);
+            page.notice = if page.video.is_some() {
+                "Open the video preview to play this file."
+            } else {
+                "Preview requires a checked, supported video up to 32 MiB."
+            }
+            .into();
+        }
         Content::Preview { format } => {
             let preview = match super::document::Position::first(result, format) {
                 Ok(doc) => doc.read(engine, 0).await,

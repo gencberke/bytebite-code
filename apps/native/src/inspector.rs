@@ -161,6 +161,7 @@ struct Page {
     binding: Option<String>,
     revision: Option<String>,
     html_digest: Option<[u8; 32]>,
+    video: Option<html::Video>,
     markdown: Option<gpui::SharedString>,
     preview_markdown: bool,
     git_marks: files::GitMarks,
@@ -223,6 +224,7 @@ struct Screen {
     table_source: bool,
     reveal: bool,
     source_anchor: Option<u32>,
+    video: Option<html::Bookmark>,
 }
 
 impl Screen {
@@ -240,6 +242,7 @@ impl Screen {
             table_source: false,
             reveal: false,
             source_anchor: None,
+            video: None,
         }
     }
 }

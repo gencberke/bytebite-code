@@ -1203,8 +1203,9 @@ impl Desktop {
         if key != "escape" {
             return;
         }
-        if self.pages.collapse() {
-            self.focus_editor(window, cx);
+        if self.return_from_page(window, cx) {
+            cx.stop_propagation();
+            return;
         } else if target == self.active && self.escape_passage(window, cx) {
             cx.stop_propagation();
             return;
@@ -1303,9 +1304,7 @@ impl Desktop {
         if self.onboarding() {
             return;
         }
-        if self.pages.collapse() {
-            self.focus_editor(window, cx);
-            cx.notify();
+        if self.return_from_page(window, cx) {
             return;
         }
         if self.popover.is_some() {
@@ -1331,6 +1330,11 @@ impl Desktop {
             }
         } else if self.side_focused(window, cx) {
             self.hide_side(self.active, window, cx);
+            return;
+        } else if self.layout.keys().len() == 1 {
+            // Only the window command closes the last tab's window. Clicking
+            // the tab's close button still leaves the New session draft.
+            self.request_close(false, window, cx);
             return;
         } else {
             self.close_tab(self.active, window, cx);
@@ -1460,13 +1464,7 @@ impl Render for Desktop {
             }))
             .on_action(frame_action(cx, |s, _: &TogglePanel, w, cx| {
                 if s.ready_for_navigation(cx) && s.summary(s.active).is_some() {
-                    if s.show_inspector && s.inspector.read(cx).changes_selected() {
-                        s.toggle_panel(w, cx);
-                    } else {
-                        s.show_inspector = true;
-                        s.sync_surface(w, cx);
-                        s.inspector.update(cx, |v, cx| v.show_changes(w, cx));
-                    }
+                    s.toggle_changes(w, cx);
                 }
             }))
             .on_action(frame_action(cx, |s, _: &Split, w, cx| {

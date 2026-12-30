@@ -63,6 +63,7 @@ pub(super) struct Gate {
     offline: bool,
     reached: bool,
     page: String,
+    pub(super) video: Option<bytebite_code_native::media::VideoPlayback>,
 }
 
 impl Gate {
@@ -78,6 +79,7 @@ impl Gate {
             offline: false,
             reached: false,
             page: String::new(),
+            video: None,
         }
     }
 
@@ -148,6 +150,11 @@ impl Gate {
             "failed" => self.fail(),
             "ready" if self.phase == Phase::Delivered => self.phase = Phase::Loaded,
             "escape" if self.phase == Phase::Loaded => return Navigation::Escape,
+            _ if matches!(self.phase, Phase::Delivered | Phase::Loaded) => {
+                if let (Some(player), Some(signal)) = (&self.video, route.strip_prefix("video/")) {
+                    player.report(signal);
+                }
+            }
             _ => {}
         }
         Navigation::Cancel
@@ -177,12 +184,15 @@ function frame(name) {
     return child;
 }
 const checks = new Set();
-let page;
+let page, video = false;
 function report(name) { location.replace(root + name) }
 addEventListener('message', event => {
     if (event.origin !== 'null') return;
     if (page) {
-        if (event.source === page.contentWindow && event.data === 'escape') report('escape');
+        if (event.source !== page.contentWindow) return;
+        if (event.data === 'escape') report('escape');
+        else if (video && typeof event.data === 'string' && event.data.length <= 24
+            && /^video\/(play|pause|ready|ended|time\/[0-9]{1,10})$/.test(event.data)) report(event.data);
         return;
     }
     for (const check of checks) {
@@ -194,8 +204,9 @@ addEventListener('message', event => {
         return;
     }
 });
-function showPage() {
+function showPage(isVideo) {
     if (page || checks.size) return;
+    video = isVideo;
     page = frame('page');
     page.onload = () => report('ready');
     document.body.append(page);
@@ -305,6 +316,30 @@ mod tests {
         assert!(!gate.isolated().unwrap());
         assert_eq!(fetch(&mut gate, "page").status(), StatusCode::NOT_FOUND);
         gate
+    }
+
+    #[::core::prelude::v1::test]
+    fn only_an_armed_and_delivered_player_updates_its_bookmark() {
+        use bytebite_code_native::media::{VideoPlayback, VideoPosition};
+        let mut gate = checking();
+        let position = VideoPosition::default();
+        let (player, _) = VideoPlayback::new(position.clone());
+        gate.video = Some(player.clone());
+        report(&mut gate, "video/time/900");
+        assert_eq!(position.millis(), 0);
+        fetch(&mut gate, "control/result");
+        report(&mut gate, "verified");
+        gate.offer("player".into()).unwrap();
+        fetch(&mut gate, "page");
+        report(&mut gate, "video/time/300");
+        assert_eq!(position.millis(), 300);
+        gate.video = None;
+        report(&mut gate, "video/ready");
+        assert!(!player.ready());
+        gate.fail();
+        gate.video = Some(player);
+        report(&mut gate, "video/time/800");
+        assert_eq!(position.millis(), 300);
     }
 
     #[::core::prelude::v1::test]

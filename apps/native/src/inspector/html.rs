@@ -1,5 +1,6 @@
-//! Files opens HTML as ordinary source. The only handoff to the isolated
-//! page runner is an identity for a complete, checked text read.
+//! Files hands the isolated runner a checked identity. Only the built-in
+//! video player can send media events to the host.
+mod video;
 use super::*;
 use gpui::{AnyElement, App, Div, div};
 use gpui_component::{
@@ -7,6 +8,7 @@ use gpui_component::{
     button::{Button, ButtonVariants},
 };
 use sha2::{Digest, Sha256};
+pub(super) use video::{Bookmark, Video};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HtmlFile {
@@ -16,7 +18,13 @@ pub struct HtmlFile {
     generation: u64,
     binding: String,
     revision: String,
-    digest: [u8; 32],
+    body: Body,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Body {
+    Source([u8; 32]),
+    Player(Video),
 }
 
 pub(super) fn complete_digest(path: &str, text: &str) -> Option<[u8; 32]> {
@@ -30,12 +38,7 @@ const STALE: &str = "The file changed or is unavailable. Refresh the source befo
 
 impl HtmlFile {
     fn checked(page: &Page, session: &Selection, generation: u64) -> Option<Self> {
-        if !page.checked
-            || !page.code
-            || session.archived
-            || page.previous.is_some()
-            || page.next.is_some()
-        {
+        if !page.checked || session.archived || page.previous.is_some() || page.next.is_some() {
             return None;
         }
         Some(Self {
@@ -45,7 +48,11 @@ impl HtmlFile {
             generation,
             binding: page.binding.clone().filter(|s| !s.is_empty())?,
             revision: page.revision.clone().filter(|s| !s.is_empty())?,
-            digest: page.html_digest?,
+            body: match (page.code, page.html_digest, page.video) {
+                (true, Some(digest), None) => Body::Source(digest),
+                (false, None, Some(video)) => Body::Player(video),
+                _ => return None,
+            },
         })
     }
 
@@ -66,7 +73,10 @@ impl HtmlFile {
     }
 
     pub fn verify_content(&self, html: &str) -> Result<(), String> {
-        if complete_digest(&self.path, html) != Some(self.digest) {
+        let Body::Source(digest) = self.body else {
+            return Err(STALE.into());
+        };
+        if complete_digest(&self.path, html) != Some(digest) {
             return Err(STALE.into());
         }
         Ok(())
@@ -82,6 +92,7 @@ pub struct HtmlFrame {
 pub(super) struct Preview {
     id: String,
     frame: Box<dyn Fn(&App) -> Option<HtmlFrame>>,
+    playback: Option<crate::media::VideoPlayback>,
 }
 
 impl Inspector {
@@ -100,6 +111,14 @@ impl Inspector {
         HtmlFile::checked(&self.screen.page, self.session.as_ref()?, self.generation)
     }
 
+    pub fn focus_page_expansion(&self, id: &str, window: &mut gpui::Window, cx: &mut App) -> bool {
+        if self.html_id() != Some(id) || self.html_target().is_none() {
+            return false;
+        }
+        self.expand_button.focus(window, cx);
+        true
+    }
+
     pub fn html_id(&self) -> Option<&str> {
         self.html.as_ref().map(|p| p.id.as_str())
     }
@@ -113,6 +132,7 @@ impl Inspector {
         self.html = Some(Preview {
             id,
             frame: Box::new(frame),
+            playback: None,
         });
         cx.notify();
     }
@@ -136,14 +156,18 @@ impl Inspector {
     ) -> Div {
         let show_source = frame.is_some();
         let mounted = self.html_id().map(str::to_owned);
+        let preview = Button::new("preview-html");
+        #[cfg(feature = "driver")]
+        let preview = preview.key_context("DriverPreviewHtml");
         let mut tools = tools.child(
-            Button::new("preview-html")
+            preview
                 .small()
                 .ghost()
-                .label(if show_source {
-                    "Source"
-                } else {
-                    "Preview HTML"
+                .label(match (target.is_video(), show_source) {
+                    (true, true) => "Close video",
+                    (true, false) => "Preview video",
+                    (false, true) => "Source",
+                    (false, false) => "Preview HTML",
                 })
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.html_id() != mounted.as_deref()
@@ -161,8 +185,11 @@ impl Inspector {
         if frame.is_some_and(|f| f.ready)
             && let Some(id) = self.html_id().map(str::to_owned)
         {
+            let expand = Button::new("expand-html").track_focus(&self.expand_button);
+            #[cfg(feature = "driver")]
+            let expand = expand.key_context("DriverExpandHtml");
             tools = tools.child(
-                Button::new("expand-html")
+                expand
                     .small()
                     .ghost()
                     .label("Expand file")

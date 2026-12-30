@@ -10,6 +10,7 @@ pub(super) struct QuitRisks {
     upload: bool,
     failed: HashMap<TabId, Draft>,
     side: HashMap<String, Draft>,
+    comments: HashMap<gpui::EntityId, (gpui::SharedString, bool)>,
 }
 
 impl QuitRisks {
@@ -18,6 +19,10 @@ impl QuitRisks {
             && (self.remote || !next.remote)
             && (next.access.is_none() || self.access == next.access)
             && (self.upload || !next.upload)
+            && next
+                .comments
+                .iter()
+                .all(|(editor, text)| self.comments.get(editor) == Some(text))
             && next
                 .failed
                 .iter()
@@ -35,6 +40,9 @@ impl QuitRisks {
         }
         if !self.side.is_empty() {
             losses.push("Unsent Side chat drafts will be lost.");
+        }
+        if !self.comments.is_empty() {
+            losses.push("Unsaved diff comments will be lost. Cancel to add them to your drafts.");
         }
         if self.upload {
             losses.push("A remote upload may stop or remain unconfirmed. Check the destination before retrying.");
@@ -99,6 +107,10 @@ impl Desktop {
                 .is_some_and(|peer| peer.read(cx).upload_at_risk(cx)),
             failed,
             side: self.unsaved_side_drafts(),
+            comments: std::iter::once(&self.inspector)
+                .chain(self.other_panel.iter().map(|other| &other.view))
+                .flat_map(|panel| panel.read(cx).pending_comments(cx))
+                .collect(),
         }
     }
 }
@@ -106,6 +118,31 @@ impl Desktop {
 #[cfg(test)]
 mod tests {
     use super::{Draft, QuitRisks};
+
+    #[cfg(feature = "driver")]
+    #[gpui::test]
+    fn discard_only_covers_the_review_text_and_composition_that_were_shown(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use gpui::AppContext;
+        let editor = cx.new(|_| ()).entity_id();
+        let mut shown = QuitRisks::default();
+        let mut current = QuitRisks::default();
+        current
+            .comments
+            .insert(editor, ("check line".into(), false));
+        assert!(!shown.permits(&current));
+        assert!(current.prompt().unwrap().1.contains("diff comments"));
+        shown.comments.clone_from(&current.comments);
+        assert!(shown.permits(&current));
+        current.comments.insert(editor, ("check line".into(), true));
+        assert!(!shown.permits(&current));
+        current.comments.insert(editor, ("revised".into(), false));
+        assert!(!shown.permits(&current));
+        current.comments.clear();
+        assert!(shown.permits(&current));
+        assert!(current.prompt().is_none());
+    }
 
     #[test]
     fn a_later_access_change_requires_a_new_quit_decision() {

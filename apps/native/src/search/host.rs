@@ -188,7 +188,7 @@ impl Desktop {
                 match action {
                     Stop(turn) => self.interrupt(self.active, turn, cx),
                     Find => self.show_search(true, window, cx),
-                    Changes => self.toggle_panel(window, cx),
+                    Changes => self.toggle_changes(window, cx),
                     Files => {
                         self.show_inspector = true;
                         self.sync_surface(window, cx);

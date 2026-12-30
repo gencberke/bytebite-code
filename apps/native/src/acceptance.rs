@@ -116,6 +116,8 @@ enum Step {
     FocusFileTree,
     FocusWrapLines,
     FocusExpandFile,
+    FocusPreviewHtml,
+    FocusExpandHtml,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -1144,6 +1146,8 @@ impl Plan {
                 | Step::FocusFileTree
                 | Step::FocusWrapLines
                 | Step::FocusExpandFile
+                | Step::FocusPreviewHtml
+                | Step::FocusExpandHtml
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
@@ -1163,6 +1167,8 @@ impl Plan {
                         Step::FocusFileTree => "DriverFileTree",
                         Step::FocusWrapLines => "DriverWrapLines",
                         Step::FocusExpandFile => "DriverExpandFile",
+                        Step::FocusPreviewHtml => "DriverPreviewHtml",
+                        Step::FocusExpandHtml => "DriverExpandHtml",
                         Step::FocusPanelTabClose => "PanelTabClose",
                         _ => unreachable!(),
                     };
@@ -1716,6 +1722,15 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
             ("file_wrap".into(), panel["file_wrap"].clone()),
+            ("preview_id".into(), json!(d.inspector.read(cx).html_id())),
+            (
+                "video_ready".into(),
+                json!(d.inspector.read(cx).video_ready()),
+            ),
+            (
+                "window_size".into(),
+                json!(w.window_bounds().get_bounds().size),
+            ),
             (
                 "file_expanded".into(),
                 json!(d.inspector.read(cx).expanded_file()),

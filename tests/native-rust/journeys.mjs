@@ -689,6 +689,89 @@ export const journeys = {
       wait({ settings: false, editor: true, draft_bytes: 0 })
     ]
   },
+  'panel-video': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      click(932, 18),
+      panel('new'),
+      { op: 'focus_open_files' },
+      press('space'),
+      panel('files'),
+      { op: 'focus_file_tree' },
+      press('home'),
+      wait({ tree_name: 'Clip.mp4' }),
+      press('space'),
+      panel('file'),
+      wait({ file_open: 'Clip.mp4', preview_id: null, video_ready: false, pages: empty }),
+      { op: 'focus_preview_html' },
+      press('space'),
+      { ...wait({ video_ready: true, pages: pages(true) }), timeout_ms: 35000 },
+      capture,
+      { op: 'focus_expand_html' },
+      press('space'),
+      wait({ video_ready: true, pages: pages(true, true) }),
+      capture,
+      press('escape'),
+      wait({ file_open: 'Clip.mp4', video_ready: true, pages: pages(true) }),
+      capture,
+      { op: 'focus_preview_html' },
+      press('space'),
+      wait({ file_open: 'Clip.mp4', preview_id: null, video_ready: false, pages: empty }),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      { op: 'action', action: 'toggle_panel' },
+      wait({ inspector: false, sidebar: true }),
+      { op: 'resize', width: 960, height: 700 },
+      wait({ width: 960, height: 700 }),
+      { op: 'action', action: 'toggle_sidebar' },
+      wait({ sidebar: false, width: 960, height: 700, pages: empty, turns: 1 })
+    ]
+  },
+  'window-commands': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'new_tab' },
+      wait({ tabs: 2, session: false, editor: true }),
+      { op: 'action', action: 'close_tab' },
+      wait({ tabs: 1, session: true, turns: 1, editor: true }),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      click(932, 18),
+      panel('new'),
+      { op: 'focus_open_files' },
+      press('space'),
+      panel('files'),
+      ...[true, false].flatMap((open) => [
+        { op: 'action', action: 'search' },
+        wait({ search_field: true }),
+        { op: 'input', target: 'search', text: '>show or hide changes', submit: false },
+        { op: 'input', target: 'search', text: '', submit: true },
+        wait({ search: false, inspector: open, editor: true }),
+        ...(open ? [panel('changes')] : []),
+        capture
+      ]),
+      // macOS can keep working on attachments in a hidden window.
+      ...(process.platform === 'darwin'
+        ? []
+        : [
+            { op: 'files', gesture: 'enter' },
+            wait({ file_drag: true }),
+            { op: 'hold_intake' },
+            { op: 'files', gesture: 'drop' },
+            wait({ preparing_files: true, notice: null }),
+            { op: 'action', action: 'close_tab' },
+            wait({ closing: false, preparing_files: true, notice: 'Wait for attachments to finish before quitting.' }),
+            { op: 'release_intake' },
+            wait({ tabs: 1, turns: 1, draft_files: 2, preparing_files: false, notice: null }),
+            { op: 'files', gesture: 'remove_sources' },
+            capture
+          ])
+    ]
+  },
   'panel-workspace-keys': {
     reply: 'Completed',
     steps: [

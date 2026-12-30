@@ -1,8 +1,8 @@
 //! A new, ephemeral context per card. A trusted document controls one opaque
 //! frame. No script message handlers and no application bridge are registered.
 use crate::{
-    display::signal,
-    protocol::{ESCAPE, ISOLATED, LOADED, MAX_PAGE},
+    display::{playback_time, signal},
+    protocol::{ESCAPE, ISOLATED, LOADED, MAX_PAGE, video},
 };
 use gtk::{
     gio,
@@ -57,6 +57,7 @@ struct Documents {
     probe: String,
     page: String,
     content: String,
+    video: bool,
 }
 
 impl Documents {
@@ -68,6 +69,7 @@ impl Documents {
             probe: address(),
             page: address(),
             content: String::new(),
+            video: false,
         }
     }
 
@@ -94,6 +96,19 @@ impl Documents {
                 signal(LOADED);
             }
             Some("/escape") if self.stage == Stage::Loaded => signal(ESCAPE),
+            Some(path) if self.video && matches!(self.stage, Stage::Delivered | Stage::Loaded) => {
+                match path {
+                    "/video/ready" => signal(video::READY),
+                    "/video/play" => signal(video::PLAY),
+                    "/video/pause" => signal(video::PAUSE),
+                    "/video/ended" => signal(video::ENDED),
+                    _ => {
+                        if let Some(ms) = video_time(path) {
+                            playback_time(ms);
+                        }
+                    }
+                }
+            }
             Some(result) if self.stage == Stage::Checking && result.starts_with("/failed") => {
                 eprintln!("Page probe declined: {result}");
                 std::process::exit(1)
@@ -116,7 +131,7 @@ impl Documents {
  allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; fullscreen 'none'; display-capture 'none'"></iframe>
 <script>
 const frame = document.querySelector('iframe');
-let checking = true;
+let checking = true, video = false, loaded = false, pausePending = false;
 function report(name) { location.replace('$SHELL/' + name) }
 addEventListener('message', event => {
     if (event.source !== frame.contentWindow || event.origin !== 'null') return;
@@ -124,9 +139,21 @@ addEventListener('message', event => {
         checking = false;
         report(event.data === 'isolated' ? 'isolated' : /^failed-[01]{6}$/.test(event.data) ? event.data : 'failed');
     } else if (event.data === 'escape') report('escape');
+    else if (video && typeof event.data === 'string' && event.data.length <= 31
+        && /^video\/(play|pause|ready|ended|time\/[0-9]{1,20})$/.test(event.data)) report(event.data);
 });
-function showPage() {
-    frame.onload = () => report('ready');
+function pauseVideo() {
+    if (!video) return;
+    if (!loaded) pausePending = true;
+    else frame.contentWindow.postMessage('pause-video', '*');
+}
+function showPage(isVideo) {
+    video = isVideo;
+    frame.onload = () => {
+        loaded = true;
+        report('ready');
+        if (pausePending) pauseVideo();
+    };
     frame.src = '$PAGE';
 }
 frame.src = '$PROBE';
@@ -143,6 +170,34 @@ frame.src = '$PROBE';
             }
             _ => None,
         }
+    }
+}
+
+fn video_time(path: &str) -> Option<u64> {
+    let digits = path.strip_prefix("/video/time/")?;
+    if digits.len() > 20 || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+#[cfg(test)]
+#[test]
+fn video_time_accepts_only_unsigned_decimal_milliseconds() {
+    assert_eq!(
+        video_time("/video/time/18446744073709551615"),
+        Some(u64::MAX)
+    );
+    for invalid in [
+        "",
+        "+1",
+        "-2",
+        "1.5",
+        "18446744073709551616",
+        "3/4",
+        "5?url",
+    ] {
+        assert_eq!(video_time(&format!("/video/time/{invalid}")), None);
     }
 }
 
@@ -261,6 +316,7 @@ impl Page {
     pub fn show(&self, html: String) {
         let mut documents = self.documents.borrow_mut();
         if documents.stage != Stage::Verified
+            || documents.video
             || html.len() > MAX_PAGE
             || html.lines().count() > 20_000
         {
@@ -269,16 +325,46 @@ impl Page {
         documents.stage = Stage::Offered;
         documents.content = html;
         drop(documents);
-        self.view.evaluate_javascript(
-            "showPage()",
-            None,
-            None,
-            None::<&gio::Cancellable>,
-            |result| {
+        self.shell_command("showPage(false)");
+    }
+
+    pub fn video_chunk(&self, content: String, last: bool) {
+        let mut documents = self.documents.borrow_mut();
+        if documents.stage != Stage::Verified
+            || content.is_empty()
+            || content.len() > video::CHUNK
+            || content.len() > video::MAX_DOCUMENT - documents.content.len()
+        {
+            std::process::exit(1);
+        }
+        documents.video = true;
+        documents.content.push_str(&content);
+        if last {
+            documents.stage = Stage::Offered;
+            drop(documents);
+            self.shell_command("showPage(true)");
+        }
+    }
+
+    pub fn pause_video(&self) {
+        let documents = self.documents.borrow();
+        if documents.video
+            && matches!(
+                documents.stage,
+                Stage::Offered | Stage::Delivered | Stage::Loaded
+            )
+        {
+            drop(documents);
+            self.shell_command("pauseVideo()");
+        }
+    }
+
+    fn shell_command(&self, command: &'static str) {
+        self.view
+            .evaluate_javascript(command, None, None, None::<&gio::Cancellable>, |result| {
                 if result.is_err() {
                     std::process::exit(1);
                 }
-            },
-        );
+            });
     }
 }

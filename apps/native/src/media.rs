@@ -4,6 +4,8 @@ mod audio;
 mod cards;
 mod gallery;
 mod reader;
+mod video;
+pub use video::{VideoPlayback, VideoPosition};
 
 use crate::theme::Palette;
 use bytebite_code_contracts::ReadWorkspaceFileRequest;

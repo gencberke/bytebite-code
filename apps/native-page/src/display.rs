@@ -2,7 +2,7 @@
 //! Real input events reach the web view without using a page-side bridge.
 use crate::{
     page::Page,
-    protocol::{FRAME, Input, MAX_HEIGHT, MAX_PAGE, MAX_WIDTH, frame_length},
+    protocol::{FRAME, Input, MAX_HEIGHT, MAX_PAGE, MAX_WIDTH, frame_length, video},
 };
 use gtk::{glib, prelude::*};
 use std::{
@@ -27,9 +27,19 @@ use x11rb::{
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 pub fn signal(code: u8) {
+    write_status(&[code]);
+}
+
+pub fn playback_time(ms: u64) {
+    let mut status = [video::TIME; 9];
+    status[1..].copy_from_slice(&ms.to_le_bytes());
+    write_status(&status);
+}
+
+fn write_status(status: &[u8]) {
     let mut output = io::stdout().lock();
     if output
-        .write_all(&[code])
+        .write_all(status)
         .and_then(|_| output.flush())
         .is_err()
     {
@@ -162,6 +172,8 @@ impl Display {
     fn input(&self, input: Input, window: &gtk::Window, page: &Page) -> Result<()> {
         match input {
             Input::Page(html) => page.show(html),
+            Input::VideoChunk { content, last } => page.video_chunk(content, last),
+            Input::PauseVideo => page.pause_video(),
             Input::Size(w, h) if frame_length(w, h).is_some() => {
                 self.size.set(Some((w, h)));
                 window.resize(w.into(), h.into());
@@ -255,6 +267,9 @@ pub fn run() -> Result<()> {
             let Ok(command) = serde_json::from_slice::<Input>(&line) else {
                 break;
             };
+            if matches!(&command, Input::VideoChunk { .. }) && line.len() >= MAX_PAGE {
+                break;
+            }
             if send.send_blocking(command).is_err() {
                 break;
             }

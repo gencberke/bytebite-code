@@ -98,6 +98,8 @@ mod unavailable {
             Err("Page isolation is unavailable on this platform.".into())
         }
 
+        pub(crate) fn watch_video(&mut self, _: bytebite_code_native::media::VideoPlayback) {}
+        pub(crate) fn pause_video(&self) {}
         pub(crate) fn show(&mut self, _: String) -> Result<(), String> {
             match *self {}
         }

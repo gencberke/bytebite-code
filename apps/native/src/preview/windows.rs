@@ -120,7 +120,35 @@ impl PageHost {
         self.child.gate.lock().expect("page isolation").isolated()
     }
 
+    pub(crate) fn watch_video(&mut self, playback: bytebite_code_native::media::VideoPlayback) {
+        self.child.gate.lock().expect("preview video").video = Some(playback);
+    }
+
+    pub(crate) fn focus_video(&self) {
+        let _ = self.child.view.focus();
+        let _ = self.child.view.evaluate_script(
+            "document.querySelector('iframe')?.contentWindow?.postMessage('focus-video','*')",
+        );
+    }
+
+    pub(crate) fn focus_parent(&self) {
+        let _ = self.child.view.focus_parent();
+    }
+
+    pub(crate) fn pause_video(&self) {
+        let _ = self.child.view.evaluate_script(
+            "document.querySelector('iframe')?.contentWindow?.postMessage('pause-video','*')",
+        );
+    }
+
     pub(crate) fn show(&mut self, page: String) -> Result<(), String> {
+        let video = self
+            .child
+            .gate
+            .lock()
+            .expect("preview video")
+            .video
+            .is_some();
         self.child
             .gate
             .lock()
@@ -130,7 +158,11 @@ impl PageHost {
         // bytes are never interpolated into script or a URL.
         self.child
             .view
-            .evaluate_script("showPage()")
+            .evaluate_script(if video {
+                "showPage(true)"
+            } else {
+                "showPage(false)"
+            })
             .map_err(|_| UNAVAILABLE.into())
     }
 

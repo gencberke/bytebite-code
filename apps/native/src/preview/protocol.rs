@@ -53,6 +53,7 @@ pub(super) struct Delivery {
     escape: String,
     failed: String,
     body: String,
+    pub(super) video: Option<bytebite_code_native::media::VideoPlayback>,
 }
 
 pub(super) enum Navigation {
@@ -75,6 +76,7 @@ impl Delivery {
             escape: address(),
             failed: address(),
             body: String::new(),
+            video: None,
         }
     }
 
@@ -149,6 +151,13 @@ impl Delivery {
             self.stage = Stage::Verified;
         } else if url == self.ready && self.stage == Stage::Delivered {
             self.stage = Stage::Loaded;
+        } else if matches!(self.stage, Stage::Delivered | Stage::Loaded)
+            && let Some(player) = &self.video
+            && let Some(signal) = url
+                .strip_prefix(&self.ready)
+                .and_then(|s| s.strip_prefix("/video/"))
+        {
+            player.report(signal);
         } else if url == self.escape && self.stage == Stage::Loaded {
             return Navigation::Escape;
         }
@@ -165,9 +174,11 @@ impl Delivery {
 const frame = document.querySelector('iframe');
 let checking = true;
 let verified = false;
-function showPage() {{
+let video = false;
+function showPage(isVideo) {{
     if (!verified || 'ipc' in window || window.webkit?.messageHandlers?.ipc) return false;
     verified = false;
+    video = isVideo;
     frame.onload = () => location.replace('{ready}');
     frame.src = '{page}';
     return true;
@@ -183,6 +194,9 @@ addEventListener('message', event => {{
         verified = true;
         location.replace('{verified}');
     }} else if (event.data === 'escape') location.replace('{escape}');
+    else if (video && typeof event.data === 'string' && event.data.length <= 24
+        && /^video\/(play|pause|ready|ended|time\/[0-9]{{1,10}})$/.test(event.data))
+        location.replace('{ready}/' + event.data);
 }});
 frame.src = '{probe}';
 </script>"#,

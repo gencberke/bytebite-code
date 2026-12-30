@@ -32,6 +32,8 @@ const name = values.case ?? (values.steps || values.reply || values['first-run']
 assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' needs AppKit')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
+const video = name === 'panel-video'
+if (video) assert.ok(windows && !values.occluded, 'panel-video requires a visible Windows WebView2 host')
 const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
@@ -164,6 +166,13 @@ git(
   'initial'
 )
 if (name === 'activity-worktree') git('-C', project, 'worktree', 'add', '-q', '-b', 'activity-check', workspace)
+if (video) {
+  await copyFile(
+    resolve('tests/native/fixtures/file-previews/Clip.mp4'),
+    join(workspace, 'Clip.mp4'),
+    constants.COPYFILE_EXCL
+  )
+}
 if (name === 'panel-workspace-keys') {
   for (const file of ['alpha.txt', 'baker.txt', 'bravo.txt', 'romeo.txt']) {
     await writeFile(join(workspace, file), file + '\n', { flag: 'wx' })
@@ -347,7 +356,22 @@ try {
     assert.ok(!interrupted.history && interrupted.status === 'interrupted')
     assert.equal(interrupted.turn_id, working.turn_id, 'Stop changed the active turn')
   }
-  if (journey.html) {
+  if (video) {
+    const [, preview, expanded, restored] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(preview.preview_id && preview.video_ready)
+    assert.equal(expanded.preview_id, preview.preview_id, 'expansion replaced the file preview')
+    assert.equal(restored.preview_id, preview.preview_id, 'Escape replaced the file preview')
+    const layout = JSON.parse(await readFile(path('store/window-layout.json'), 'utf8'))
+    assert.equal(layout.sidebar, false)
+    assert.equal(layout.frame.maximized, false)
+    // Win32 restore bounds may include chrome outside the client viewport.
+    for (const axis of ['width', 'height']) {
+      const observed = events.at(-1).state.window_size[axis]
+      assert.ok(Math.abs(layout.frame.bounds.size[axis] - observed) < 0.01, 'wrong saved ' + axis)
+    }
+    assert.notDeepEqual(events.at(-1).state.window_size, preview.window_size, 'resize did not change restore bounds')
+  }
+  if (journey.html || video) {
     assert.ok(
       events.every(({ state: { pages: p } }) => p.hosts <= 1 && p.children <= 1 && p.failed === 0),
       'overlapping or failed preview'
@@ -362,7 +386,7 @@ try {
       'unexpected web content in an ordinary flow'
     )
   }
-  if (journey.firstRun) {
+  if (journey.firstRun || video) {
     if (journey.blockFinish) {
       const { DatabaseSync } = await import('node:sqlite')
       const db = new DatabaseSync(path('store/history.sqlite3'))
@@ -377,10 +401,20 @@ try {
     const expected = journey.blockFinish
       ? { onboarding: true, setup_step: 'Welcome' }
       : { onboarding: false, editor: true }
+    // Reopen the same isolated profile, without any resize step or new
+    // dispatch. A previous version marker simulates an in-place upgrade.
+    const version = path('store/installed-version')
+    const installed = video ? await readFile(version, 'utf8') : null
+    if (video) {
+      assert.match(installed, /^\d+\.\d+\.\d+/)
+      await writeFile(version, '0.0.1\n')
+    }
     const reopen = [
       {
         op: 'wait',
-        state: { online: true, storage_blocked: false, setup_dark: true, cursor_editor: true, sessions: 0, ...expected }
+        state: video
+          ? { online: true, storage_blocked: false, sidebar: false, inspector: false, sessions: 1 }
+          : { online: true, storage_blocked: false, setup_dark: true, cursor_editor: true, sessions: 0, ...expected }
       },
       { op: 'capture' }
     ]
@@ -397,6 +431,14 @@ try {
       const log = await lines('evidence/events.jsonl')
       assert.equal(log.pop()?.result, 'passed')
       assert.equal(log.length, reopen.length)
+      if (video) {
+        assert.equal(await readFile(version, 'utf8'), installed)
+        assert.deepEqual(
+          log.at(-1).state.window_size,
+          events.at(-1).state.window_size,
+          'window size changed on relaunch'
+        )
+      }
       for (const [i, e] of log.entries()) {
         assert.equal(e.index, i)
         assert.equal(e.op, reopen[i].op)

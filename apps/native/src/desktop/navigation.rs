@@ -916,6 +916,20 @@ impl Desktop {
         self.focus_editor(w, cx);
     }
 
+    pub(super) fn toggle_changes(&mut self, window: &mut Window, cx: &mut Cx) {
+        if self.show_inspector && self.inspector.read(cx).changes_selected() {
+            self.toggle_panel(window, cx);
+        } else {
+            self.show_inspector = true;
+            self.sync_surface(window, cx);
+            self.inspector
+                .update(cx, |view, cx| view.show_changes(window, cx));
+        }
+        // A shortcut can unmount the focused file action or the command
+        // palette itself. Keep the next shortcut on the active desktop.
+        self.focus_editor(window, cx);
+    }
+
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Cx) {
         if self.side_shown(self.active) {
             self.hide_side(self.active, window, cx);

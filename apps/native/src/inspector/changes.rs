@@ -11,6 +11,26 @@ use std::{collections::HashSet, sync::Arc};
 mod review;
 pub(super) use review::Range;
 
+impl super::Inspector {
+    /// Switching sessions parks the editor with its original selection. Both
+    /// that parked input and the visible one are volatile until added to a draft.
+    pub fn pending_comments(
+        &self,
+        cx: &gpui::App,
+    ) -> impl Iterator<Item = (gpui::EntityId, (gpui::SharedString, bool))> {
+        self.editor
+            .iter()
+            .chain(self.suspended.values())
+            .filter_map(move |editor| {
+                let input = editor.input.read(cx);
+                let text = input.value();
+                let composing = input.is_composing();
+                (!text.is_empty() || composing)
+                    .then_some((editor.input.entity_id(), (text, composing)))
+            })
+    }
+}
+
 pub(super) enum Read {
     Summary,
     List,
