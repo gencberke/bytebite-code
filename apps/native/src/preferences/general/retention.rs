@@ -133,7 +133,6 @@ impl Preferences {
             days,
             bytes: None,
         });
-        self.general_state.archive.cancel_restore();
         cx.notify();
         if key != OUTPUT {
             return;

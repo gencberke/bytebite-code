@@ -372,15 +372,6 @@ impl Preferences {
     }
 
     fn send(&mut self, command: Command, cx: &mut Context<Self>) {
-        self.send_observed(command, None, cx)
-    }
-
-    fn send_observed(
-        &mut self,
-        command: Command,
-        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
-        cx: &mut Context<Self>,
-    ) {
         if self.onboarding && self.setup_read_only {
             return;
         }
@@ -397,7 +388,7 @@ impl Preferences {
             }
             _ => None,
         };
-        self.notice = if self.dispatch.submit(command, target) {
+        self.notice = if self.dispatch.submit(command, None) {
             if let Some(event) = sidebar {
                 cx.emit(event);
             }

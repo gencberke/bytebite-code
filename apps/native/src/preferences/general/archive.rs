@@ -52,7 +52,7 @@ pub struct Archive {
     loaded: bool,
     refresh_again: bool,
     pub error: Option<String>,
-    restore: Option<(String, Stamp)>,
+    restore_focus: Option<RestoreFocus>,
     restore_errors: HashMap<String, (Stamp, String)>,
     restored_during_read: HashMap<String, Stamp>,
     retry_prefix: usize,
@@ -60,9 +60,18 @@ pub struct Archive {
     reads: usize,
 }
 
+// A stable focus handle follows the clicked row through a refusal, or
+// moves to the nearest remaining Restore button after a successful receipt.
+// Rebinding the handle leaves focus alone if the user already moved on.
+struct RestoreFocus {
+    session: String,
+    index: usize,
+    handle: FocusHandle,
+}
+
 impl Archive {
     pub(super) fn leave_settings(&mut self) {
-        self.cancel_restore();
+        self.restore_focus = None;
         if !self.tray_open {
             *self = Self {
                 generation: self.generation + 1,
@@ -151,10 +160,6 @@ impl Archive {
         self.next = page.next_cursor;
         self.restore_errors.retain(|id, _| seen.contains(id));
     }
-
-    pub(super) fn cancel_restore(&mut self) -> bool {
-        self.restore.take().is_some()
-    }
 }
 
 // A failed continuation leaves the existing prefix readable. Retry rebuilds
@@ -234,6 +239,46 @@ impl Preferences {
             .any(|(_, action)| matches!(action, Change::Restore(id, _) if id == session))
     }
 
+    // Both local lists use the same observed archive occurrence. Even
+    // during a subscription gap, the local engine checks it on admission.
+    pub fn restore_archived(
+        &mut self,
+        session: &str,
+        stamp: &Stamp,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !self.archive_watched() || self.restoring(session) {
+            return false;
+        }
+        let archive = &mut self.general_state.archive;
+        if archive.loading {
+            return false;
+        }
+        let Some(row) = archive
+            .rows
+            .iter()
+            .find(|row| row.details.session_id == session && stamp.matches(row))
+        else {
+            return false;
+        };
+        let token = id();
+        let command = Command::RestoreSession {
+            command_id: token.clone(),
+            session_id: session.to_owned(),
+        };
+        if !self.dispatch.submit(command, Some(row.restore_target())) {
+            archive.restore_result(
+                session,
+                stamp,
+                Some("The application is busy. Restore was not sent. Try again."),
+            );
+            cx.notify();
+            return false;
+        }
+        self.track_restore(token, session, Some(stamp.clone()), cx);
+        true
+    }
+
     pub fn track_restore(
         &mut self,
         token: String,
@@ -242,7 +287,6 @@ impl Preferences {
         cx: &mut Context<Self>,
     ) {
         let state = &mut self.general_state;
-        state.archive.cancel_restore();
         state.archive.restore_errors.remove(session);
         state
             .pending
@@ -251,14 +295,14 @@ impl Preferences {
     }
 
     #[cfg(feature = "driver")]
-    pub fn archive_evidence(&self) -> Value {
+    pub fn archive_evidence(&self, window: &Window) -> Value {
         let state = &self.general_state.archive;
         serde_json::json!({
             "reads": state.reads,
             "rows": state.rows.len(),
             "settled": state.loaded && !state.loading && state.error.is_none()
                 && !self.general_state.pending.iter().any(|(_, change)| matches!(change, Change::Restore(..))),
-            "confirming": state.restore.is_some()
+            "restore_focused": state.restore_focus.as_ref().is_some_and(|focus| focus.handle.is_focused(window))
         })
     }
 
@@ -300,7 +344,6 @@ impl Preferences {
             state.reads += 1;
         }
         state.error = None;
-        state.cancel_restore();
         let generation = state.generation;
         let engine = self.general_state.engine.clone();
         let more = cursor.is_some();
@@ -335,10 +378,17 @@ impl Preferences {
     pub(super) fn archived_sessions(&self, cx: &Context<Self>) -> Div {
         let state = &self.general_state.archive;
         let mut card = self.card();
-        for row in &state.rows {
+        let focused = state.restore_focus.as_ref().map(|focus| {
+            let index = state
+                .rows
+                .iter()
+                .position(|row| row.details.session_id == focus.session)
+                .unwrap_or_else(|| focus.index.min(state.rows.len().saturating_sub(1)));
+            (index, &focus.handle)
+        });
+        for (index, row) in state.rows.iter().enumerate() {
             let stamp = Stamp::of(row);
             let open_stamp = stamp.clone();
-            let observed = row.restore_target();
             let generation = self.general_state.generation;
             let session = row.details.session_id.clone();
             let project = row
@@ -380,65 +430,35 @@ impl Preferences {
             );
             let target = row.details.session_id.clone();
             let pending = self.restoring(&target);
-            let confirming = state
-                .restore
-                .as_ref()
-                .is_some_and(|(id, seen)| id == &target && seen == &stamp);
-            if confirming {
-                group = group.child(
-                    button(
-                        format!("cancel-restore-{target}"),
-                        "Cancel",
-                        cx,
-                        |this, _, cx| {
-                            this.general_state.archive.cancel_restore();
-                            cx.notify();
-                        },
-                    )
-                    .ghost(),
-                );
-            }
-            let label = if pending {
-                "Restoring…"
-            } else if confirming {
-                "Confirm restore"
-            } else {
-                "Restore"
-            };
+            let label = if pending { "Restoring…" } else { "Restore" };
             group = group.child(
                 button(
                     format!("restore-session-{target}"),
                     label,
                     cx,
-                    move |this, _, cx| {
+                    move |this, window, cx| {
                         if this.general_state.generation != generation
-                            || !this.general_state.archive.current(&target, &stamp)
+                            || !this.visible
+                            || this.onboarding
+                            || this.page != Page::Archive
                             || this.restoring(&target)
+                            || !this.general_state.archive.current(&target, &stamp)
                         {
                             return;
                         }
-                        let archive = &mut this.general_state.archive;
-                        let expected = (target.clone(), stamp.clone());
-                        if confirming {
-                            if archive.restore.as_ref() != Some(&expected) {
-                                return;
-                            }
-                            archive.cancel_restore();
-                            archive.restore_errors.remove(&target);
-                            this.send_observed(
-                                Command::RestoreSession {
-                                    command_id: id(),
-                                    session_id: target.clone(),
-                                },
-                                Some(observed.clone()),
-                                cx,
-                            );
-                        } else {
-                            this.general_state.retention = None;
-                            archive.restore = Some(expected);
-                            cx.notify();
-                        }
+                        let handle = cx.focus_handle();
+                        handle.focus(window, cx);
+                        this.general_state.archive.restore_focus = Some(RestoreFocus {
+                            session: target.clone(),
+                            index,
+                            handle,
+                        });
+                        this.restore_archived(&target, &stamp, cx);
                     },
+                )
+                .when_some(
+                    focused.filter(|(i, _)| *i == index),
+                    |button, (_, handle)| button.track_focus(handle),
                 )
                 .disabled(pending || state.loading)
                 .accessibility_label(format!("{label} {}", row.details.title))
@@ -474,7 +494,12 @@ impl Preferences {
                 move |this, _, cx| this.read_archives(Some(cursor.clone()), cx),
             )));
         } else if state.rows.is_empty() {
-            card = card.child(self.note("No archived sessions.").px_4().py_2());
+            card = card.child(
+                self.note("No archived sessions.")
+                    .px_4()
+                    .py_2()
+                    .when_some(focused, |note, (_, handle)| note.track_focus(handle)),
+            );
         }
         self.described_section("Archived sessions","Restore a session to cancel its own timer. A subagent session is still deleted with its parent.",card)
     }

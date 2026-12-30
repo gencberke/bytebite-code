@@ -731,7 +731,7 @@ function openSettingsArchive() {
     { op: 'action', action: 'settings' },
     wait({ settings_page: 'General' }),
     click(384, 414),
-    wait({ settings_page: 'Archive', settings_archive: { reads: 1, rows: 1, settled: true, confirming: false } })
+    wait({ settings_page: 'Archive', settings_archive: { reads: 1, rows: 1, settled: true, restore_focused: false } })
   ]
 }
 
@@ -1577,12 +1577,10 @@ export const journeys = {
     reply: 'Completed',
     steps: [
       ...openSettingsArchive(),
-      hitArchive('settings_restore'),
-      wait({ settings_archive: { reads: 1, rows: 1, settled: true, confirming: true } }),
       capture,
       hitArchive('settings_restore'),
       // The receipt, Session event and settings sync describe the same restore.
-      wait({ sessions: 1, settings_archive: { reads: 2, rows: 0, settled: true, confirming: false } }),
+      wait({ sessions: 1, settings_archive: { reads: 2, rows: 0, settled: true, restore_focused: true } }),
       capture
     ]
   },
@@ -1590,21 +1588,23 @@ export const journeys = {
     reply: 'Completed',
     steps: [
       ...openSettingsArchive(),
-      hitArchive('settings_restore'),
-      wait({ settings_archive: { reads: 1, rows: 1, settled: true, confirming: true } }),
       { op: 'subscription_gaps' },
       wait({ online: false, settings_page: 'Archive' }),
       { op: 'hold_reconnect' },
       { op: 'hold_ordinary' },
       hitArchive('settings_restore'),
-      wait({ settings_archive: { reads: 1, rows: 1, settled: false, confirming: false } }),
+      wait({ settings_archive: { reads: 1, rows: 1, settled: false, restore_focused: true } }),
       { op: 'rearchive_session' },
       { op: 'release_dispatch' },
       // Wait for the stale Restore receipt before allowing a replacement snapshot.
-      wait({ online: false, settings_archive: { reads: 1, rows: 1, settled: true, confirming: false } }),
+      wait({ online: false, settings_archive: { reads: 1, rows: 1, settled: true, restore_focused: true } }),
       capture,
       { op: 'release_reconnect' },
-      wait({ online: true, sessions: 0, settings_archive: { reads: 2, rows: 1, settled: true, confirming: false } }),
+      wait({
+        online: true,
+        sessions: 0,
+        settings_archive: { reads: 2, rows: 1, settled: true, restore_focused: true }
+      }),
       hitArchive('open'),
       wait({ settings: false, archive_history: true, sessions: 0, turns: 1 }),
       { op: 'check_no_composer' },
@@ -1615,16 +1615,18 @@ export const journeys = {
     reply: 'Completed',
     steps: [
       ...openSettingsArchive(),
-      hitArchive('settings_restore'),
-      wait({ settings_archive: { reads: 1, rows: 1, settled: true, confirming: true } }),
       { op: 'subscription_gaps' },
       wait({ online: false, settings_page: 'Archive' }),
       { op: 'hold_reconnect' },
       hitArchive('settings_restore'),
-      wait({ online: false, settings_archive: { reads: 1, rows: 0, settled: true, confirming: false } }),
+      wait({ online: false, settings_archive: { reads: 1, rows: 0, settled: true, restore_focused: true } }),
       capture,
       { op: 'release_reconnect' },
-      wait({ online: true, sessions: 1, settings_archive: { reads: 2, rows: 0, settled: true, confirming: false } }),
+      wait({
+        online: true,
+        sessions: 1,
+        settings_archive: { reads: 2, rows: 0, settled: true, restore_focused: true }
+      }),
       capture
     ]
   },

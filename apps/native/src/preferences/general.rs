@@ -115,7 +115,7 @@ impl Preferences {
 
     pub(super) fn dismiss_general(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let state = &mut self.general_state;
-        if state.retention.take().is_some() || state.archive.cancel_restore() {
+        if state.retention.take().is_some() {
             return true;
         }
         if !matches!(state.log, Log::Closed) {
@@ -152,10 +152,6 @@ impl Preferences {
             Command::SetInactivityArchive { .. } => Change::Setting(
                 bytebite_code_contracts::INACTIVITY_ARCHIVE_SETTING_KEY.into(),
                 None,
-            ),
-            Command::RestoreSession { session_id, .. } => Change::Restore(
-                session_id.clone(),
-                Some(self.general_state.archive.stamp(session_id)?),
             ),
             _ => return None,
         };

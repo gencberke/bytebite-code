@@ -538,7 +538,7 @@ impl Desktop {
                         computer: (groups.len() > 1).then_some(name),
                         selected,
                         readable: true,
-                        writable: self.online,
+                        writable: !self.closing() && !page.loading,
                         restoring: prefs.restoring(&row.details.session_id),
                         error: page.restore_error(row),
                     }
@@ -598,23 +598,14 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some(entry) = self.tray_entry(session, stamp, cx) else {
-            return;
-        };
-        if !self.online || self.preferences.read(cx).restoring(session) || !self.can_select_tab(cx)
+        if self.can_select_tab(cx)
+            && self.tray_entry(session, stamp, cx).is_some()
+            && self
+                .preferences
+                .update(cx, |prefs, cx| prefs.restore_archived(session, stamp, cx))
         {
-            return;
-        }
-        let token = id();
-        let command = Command::RestoreSession {
-            command_id: token.clone(),
-            session_id: session.to_owned(),
-        };
-        if self.send_observed(command, Some(entry.restore_target()), cx) {
             self.archive_heading.focus(w, cx);
-            self.preferences.update(cx, |prefs, cx| {
-                prefs.track_restore(token, session, Some(stamp.clone()), cx);
-            });
+            cx.notify();
         }
     }
 
