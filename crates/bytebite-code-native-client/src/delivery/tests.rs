@@ -121,8 +121,9 @@ fn first(text: &str) -> Command {
 
 fn open(path: &Path, peer: &Peer) -> (Engine, Model, Composers, Receipts) {
     let profile = path.join("profile");
-    let store = DraftStore::open(&profile).unwrap();
+    let mut store = DraftStore::open(&profile).unwrap();
     let engine = Engine::open(path.into(), Arc::new(peer.clone()), profile);
+    store.recover_local_drafts(&engine).unwrap();
     let (_, model, _) = Connection::start(engine.clone()).unwrap();
     assert!(model.snapshot.storage.as_ref().unwrap().error.is_none());
     let (client, results) = Composers::new(engine.clone(), store);

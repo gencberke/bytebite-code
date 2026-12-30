@@ -245,3 +245,136 @@ async fn a_declined_side_question_is_no_longer_a_restart_candidate() {
     timeout(LIMIT, engine.shutdown()).await.unwrap();
     assert!(calls.is_empty());
 }
+
+#[test]
+fn interrupted_local_removal_forgets_only_the_matching_draft_after_reopen() {
+    use crate::drafts::{LOCAL, draft_key, session_key};
+    use std::fs;
+
+    #[derive(Clone, Copy, PartialEq)]
+    enum Reopen {
+        Unavailable,
+        Locked,
+        Restored,
+        OlderUpdate,
+        OlderInsert,
+    }
+    use Reopen::*;
+    for reopen in [Unavailable, Locked, Restored, OlderUpdate, OlderInsert] {
+        let restore = matches!(reopen, Restored | OlderUpdate | OlderInsert);
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path();
+        let profile = root.join("profile");
+        let history = profile.join("history.sqlite3");
+        let (peer, calls) = peer();
+        let id = launch(async {
+            let (engine, _, client, _) = open(root, &peer);
+            let (id, _) = source(&engine, &calls).await;
+            client
+                .store
+                .save(LOCAL, &session_key(&id), &draft("old"))
+                .unwrap();
+            client
+                .store
+                .save("other", &session_key(&id), &draft("private"))
+                .unwrap();
+            client
+                .store
+                .save(LOCAL, &draft_key("new"), &draft("new"))
+                .unwrap();
+            engine.shutdown().await;
+            id
+        });
+        let key = session_key(&id);
+        let snapshot = root.join("before.sqlite3");
+        let deleted = root.join("after.sqlite3");
+        assert!(!profile.join("history.sqlite3-wal").exists());
+        fs::copy(&history, &snapshot).unwrap();
+        launch(async {
+            let (engine, _, client, results) = open(root, &peer);
+            let lock = rusqlite::Connection::open(profile.join("composer.sqlite3")).unwrap();
+            if reopen != OlderInsert {
+                lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+            }
+            assert!(client.actions().send(Command::DeleteSession {
+                command_id: "forget".into(),
+                session_id: id.clone(),
+                remove_worktree: false,
+            }));
+            assert!(result(&results, "forget").await.unwrap().receipt().accepted);
+            if reopen == OlderInsert {
+                client.session_removed(&id).unwrap();
+                assert_eq!(client.store.load(LOCAL, &key).unwrap(), Draft::default());
+            } else {
+                assert!(client.session_removed(&id).is_err());
+                assert_eq!(client.store.load(LOCAL, &key).unwrap(), draft("old"));
+            }
+            engine.shutdown().await;
+        });
+        if restore {
+            // A later edit under an older history must outlive a stale
+            // removal if the user switches back to the deleted history.
+            assert!(!profile.join("history.sqlite3-wal").exists());
+            fs::rename(&history, &deleted).unwrap();
+            fs::rename(&snapshot, &history).unwrap();
+            if reopen != Restored {
+                // A writer predating the handshake still uses composer v1.
+                let store = DraftStore::open(&profile).unwrap();
+                store.save(LOCAL, &key, &draft("restored")).unwrap();
+            } else {
+                launch(async {
+                    let (engine, model, client, _) = open(root, &peer);
+                    let open = client.open_editor(Some(&id), &model).unwrap();
+                    assert_eq!(open.draft, draft("old"));
+                    client.edit(&open.editor, &draft("restored")).unwrap();
+                    engine.shutdown().await;
+                });
+            }
+            assert!(!profile.join("history.sqlite3-wal").exists());
+            fs::rename(&history, &snapshot).unwrap();
+            fs::rename(&deleted, &history).unwrap();
+        } else {
+            // With no edits a failed open must preserve the last valid pairing.
+            if reopen == Unavailable {
+                fs::rename(&history, &deleted).unwrap();
+                fs::create_dir(&history).unwrap();
+            }
+            launch(async {
+                let mut store = DraftStore::open(&profile).unwrap();
+                let engine = Engine::open(root.into(), Arc::new(peer.clone()), profile.clone());
+                let lock = rusqlite::Connection::open(profile.join("composer.sqlite3")).unwrap();
+                if reopen == Locked {
+                    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+                    assert!(store.recover_local_drafts(&engine).is_err());
+                } else {
+                    assert!(engine.read_settings().is_err());
+                    store.recover_local_drafts(&engine).unwrap();
+                }
+                assert_eq!(store.load(LOCAL, &key).unwrap(), draft("old"));
+                engine.shutdown().await;
+            });
+            if reopen == Unavailable {
+                fs::remove_dir(&history).unwrap();
+                fs::rename(&deleted, &history).unwrap();
+            }
+        }
+        launch(async {
+            let (engine, _, client, _) = open(root, &peer);
+            assert!(client.confirmed_missing(&id).unwrap());
+            assert_eq!(client.store.load("other", &key).unwrap(), draft("private"));
+            assert_eq!(
+                client.store.load(LOCAL, &draft_key("new")).unwrap(),
+                draft("new")
+            );
+            assert_eq!(
+                client.store.load(LOCAL, &key).unwrap(),
+                if restore {
+                    draft("restored")
+                } else {
+                    Draft::default()
+                }
+            );
+            engine.shutdown().await;
+        });
+    }
+}

@@ -62,6 +62,7 @@ pub struct Settlement {
 
 pub struct DraftStore {
     db: Connection,
+    paired: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -138,7 +139,41 @@ struct Entry {
 impl DraftStore {
     pub fn open(directory: &Path) -> Result<Self, String> {
         let db = database::open(directory)?;
-        Ok(Self { db })
+        Ok(Self { db, paired: false })
+    }
+
+    /// Pair only this profile's LOCAL rows with the history writer. A
+    /// rollback to a different history invalidates old cleanup obligations.
+    /// Rotation and discard either both commit or both retry on next open.
+    pub(crate) fn recover_local_drafts(
+        &mut self,
+        engine: &bytebite_code_engine::Engine,
+    ) -> Result<(), String> {
+        let tx = self.transaction()?;
+        database::prepare_recovery(&tx)?;
+        let previous: Option<String> = tx
+            .query_row(
+                "SELECT epoch FROM local_history_epoch WHERE id=1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(error)?;
+        let Some((epoch, removed)) = engine.begin_local_drafts(previous.as_deref())? else {
+            // Leave the previous pair intact until history can be read.
+            return Ok(());
+        };
+        for id in removed {
+            self.discard_session(LOCAL, &id)?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO local_history_epoch(id,epoch) VALUES(1,?1)",
+            [epoch],
+        )
+        .map_err(error)?;
+        tx.commit().map_err(error)?;
+        self.paired = true;
+        Ok(())
     }
 
     fn transaction(&self) -> Result<Transaction<'_>, String> {
@@ -185,8 +220,13 @@ impl DraftStore {
         target(key)?;
         self.db
             .execute(
-                "INSERT INTO composer(scope,target,draft) VALUES(?,?,?)
-             ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft",
+                if self.paired && scope == LOCAL {
+                    "INSERT INTO composer(scope,target,draft,paired_edit) VALUES(?,?,?,1)
+                     ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft, paired_edit=paired_edit+1"
+                } else {
+                    "INSERT INTO composer(scope,target,draft) VALUES(?,?,?)
+                     ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft"
+                },
                 params![scope, key, serde_json::to_string(draft).map_err(error)?],
             )
             .map_err(error)?;
@@ -197,7 +237,11 @@ impl DraftStore {
         let updated = self
             .db
             .execute(
-                "UPDATE composer SET attempts=? WHERE scope=? AND target=?",
+                if self.paired && scope == LOCAL {
+                    "UPDATE composer SET attempts=?, paired_edit=paired_edit+1 WHERE scope=? AND target=?"
+                } else {
+                    "UPDATE composer SET attempts=? WHERE scope=? AND target=?"
+                },
                 params![serde_json::to_string(attempts).map_err(error)?, scope, key],
             )
             .map_err(error)?;

@@ -87,6 +87,7 @@ pub(super) struct HistoryStore {
     pub path: PathBuf,
     pub(super) attachments_dir: PathBuf,
     temporary_attachments_dir: bool,
+    local_drafts: bool,
     /// An older store could not be rewritten to track freed pages; it works as before.
     pub(super) rewrite_failed: bool,
     pub(super) epoch: String,
@@ -665,6 +666,7 @@ impl HistoryStore {
             path,
             attachments_dir,
             temporary_attachments_dir,
+            local_drafts: false,
             rewrite_failed,
             epoch: uuid::Uuid::new_v4().to_string(),
             cursor_key: RandomState::new(),
@@ -817,6 +819,48 @@ impl HistoryStore {
     pub fn load(&self) -> Result<(SavedHistory, HashMap<String, CommandReceipt>), String> {
         Ok((self.load_history()?, read_receipts(&self.connection)?))
     }
+
+    /// Bound to the single native writer before accepting local commands.
+    /// Keep the last launch until the client has durably rotated its epoch.
+    /// A crash during draft cleanup can then repeat the exact same deletes.
+    pub(super) fn begin_local_drafts(
+        &mut self,
+        previous: Option<&str>,
+    ) -> Result<Vec<String>, String> {
+        if self.local_drafts {
+            return Err("Local drafts already opened for this store.".into());
+        }
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|e| e.to_string())?;
+        tx.execute_batch(
+            "CREATE TABLE IF NOT EXISTS local_draft_removals(
+                session_id TEXT PRIMARY KEY NOT NULL, epoch TEXT NOT NULL
+            ) WITHOUT ROWID;",
+        )
+        .map_err(|e| e.to_string())?;
+        // Never treat a missing or replaced history as a deletion. Only
+        // the preceding launch can own the current composer's old notes.
+        tx.execute(
+            "DELETE FROM local_draft_removals WHERE epoch IS NOT ?1",
+            [previous],
+        )
+        .map_err(|e| e.to_string())?;
+        let ids = tx
+            .prepare(
+                "SELECT session_id FROM local_draft_removals r
+             WHERE epoch=?1 AND NOT EXISTS (SELECT 1 FROM sessions WHERE id=r.session_id)",
+            )
+            .map_err(|e| e.to_string())?
+            .query_map([previous], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(|e| e.to_string())?;
+        tx.commit().map_err(|e| e.to_string())?;
+        self.local_drafts = true;
+        Ok(ids)
+    }
     #[cfg(test)]
     pub fn commit(
         &mut self,
@@ -926,7 +970,13 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             }
             write_current_update(&tx, update)?;
-            if matches!(update, EntityUpdate::SessionRemoved { .. }) {
+            if let EntityUpdate::SessionRemoved { session_id } = update {
+                if self.local_drafts {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO local_draft_removals(session_id,epoch) VALUES(?1,?2)",
+                        params![session_id.as_str(), self.epoch],
+                    ).map_err(|e| e.to_string())?;
+                }
                 super::history_index::index_update(&tx, update)?;
             }
         }

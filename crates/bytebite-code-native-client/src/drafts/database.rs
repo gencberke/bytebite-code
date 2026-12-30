@@ -51,6 +51,35 @@ pub(super) fn open(directory: &Path) -> Result<Connection, String> {
     Ok(db)
 }
 
+/// A v1 writer can still edit the same profile after a history restore.
+/// Such an edit, including a receipt-only change, revokes stale cleanup
+/// authority. Paired edits advance the counter in their existing write.
+pub(super) fn prepare_recovery(tx: &rusqlite::Transaction<'_>) -> Result<(), String> {
+    let installed: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('composer') WHERE name='paired_edit')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(error)?;
+    if !installed {
+        tx.execute_batch("ALTER TABLE composer ADD COLUMN paired_edit INTEGER NOT NULL DEFAULT 0;")
+            .map_err(error)?;
+    }
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS local_history_epoch(
+            id INTEGER PRIMARY KEY CHECK(id=1), epoch TEXT NOT NULL
+        );
+        CREATE TRIGGER IF NOT EXISTS unpaired_insert AFTER INSERT ON composer
+        WHEN NEW.scope='' AND NEW.paired_edit=0
+        BEGIN DELETE FROM local_history_epoch; END;
+        CREATE TRIGGER IF NOT EXISTS unpaired_edit AFTER UPDATE OF draft,attempts ON composer
+        WHEN NEW.scope='' AND NEW.paired_edit=OLD.paired_edit
+        BEGIN DELETE FROM local_history_epoch; END;",
+    )
+    .map_err(error)
+}
+
 fn staging_file(directory: &Path) -> Result<tempfile::TempDir, String> {
     let staging = tempfile::Builder::new()
         .prefix(".composer-")

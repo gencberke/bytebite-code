@@ -41,6 +41,23 @@ pub struct LocalSessions {
 }
 
 impl Engine {
+    /// Called once by the owner of the local composer, before serving
+    /// external commands. An unreadable history grants no deletion rights.
+    pub fn begin_local_drafts(
+        &self,
+        previous: Option<&str>,
+    ) -> Result<Option<(String, Vec<String>)>, String> {
+        let mut state = self.0.lock_state()?;
+        if !Self::history_readable(&state) {
+            return Ok(None);
+        }
+        let Some(store) = state.store.as_mut() else {
+            return Ok(None);
+        };
+        let removed = store.begin_local_drafts(previous)?;
+        Ok(Some((store.epoch.clone(), removed)))
+    }
+
     /// Initialize once on the profile-opening worker under the publication lock.
     pub fn local_sessions(&self) -> LocalSessions {
         let mut local = LocalSessions {

@@ -136,7 +136,7 @@ impl Host {
         let retained = crate::drafts::attachments::retained(&directory)?;
         // Keep the ownership scan read-only, then verify writable composer
         // setup before starting the engine, its workers or external access.
-        let store = DraftStore::open(&directory)?;
+        let mut store = DraftStore::open(&directory)?;
         let errors = ErrorLog::start(&directory).ok();
         let engine = Engine::open_with_managed_drafts(
             workspace,
@@ -145,6 +145,14 @@ impl Host {
             errors.clone(),
             &retained,
         );
+
+        // A busy journal must not take away Stop. Unpaired edits revoke
+        // cleanup on the next launch, even after an earlier history restore.
+        if store.recover_local_drafts(&engine).is_err()
+            && let Some(log) = &errors
+        {
+            log.record(LocalError::StorageWrite);
+        }
 
         // A storage fault stays visible in the engine snapshot. Remote access
         // must not restore a profile when the store is unavailable.
