@@ -470,6 +470,7 @@ function offlineGrant(blockSave = false) {
       ...action('revoke'),
       review(0, 'stop'),
       ...confirm('access', true),
+      { op: 'check_saved_access' },
       capture,
       press('escape'),
       wait({ settings: false, sessions: 0, editor: true })

@@ -18,7 +18,7 @@ use std::{
     path::Path,
     sync::{
         Arc, Mutex, MutexGuard,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::Duration,
 };
@@ -39,6 +39,9 @@ struct Owner {
     store: Option<Store>,
     engine: Engine,
     state: Mutex<State>,
+    // A shared counter lets the UI capture the current generation without
+    // contending with a status read or an in-progress profile write.
+    generation: Arc<AtomicU64>,
     enrollment: AsyncMutex<()>,
 }
 
@@ -48,7 +51,7 @@ struct State {
     pending_access_write: bool,
     live: Option<Arc<Live>>,
     message: Option<String>,
-    generation: u64,
+    generation: Arc<AtomicU64>,
     closed: bool,
 }
 
@@ -147,10 +150,14 @@ enum Resume {
 }
 
 impl State {
+    fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
     fn resume_profile(&self, request: Resume) -> Result<(Profile, u64), String> {
         if self.closed
             || self.live.is_some()
-            || matches!(request, Resume::Guarded(g) if g != self.generation)
+            || matches!(request, Resume::Guarded(g) if g != self.generation())
         {
             return Err(CHANGED.into());
         }
@@ -159,11 +166,11 @@ impl State {
         if matches!(request, Resume::Restore) && !profile.enabled {
             return Err(CHANGED.into());
         }
-        Ok((profile.clone(), self.generation))
+        Ok((profile.clone(), self.generation()))
     }
 
     fn disable(&mut self, store: Option<&Store>) -> Result<Option<Arc<Live>>, String> {
-        self.generation = self.generation.wrapping_add(1);
+        self.generation.fetch_add(1, Ordering::Release);
         let live = self.live.take();
         if let Some(l) = &live {
             l.end();
@@ -259,7 +266,7 @@ impl State {
         request: &str,
         allow: bool,
     ) -> Result<(), String> {
-        if self.closed || self.generation != generation {
+        if self.closed || self.generation() != generation {
             return Err(CHANGED.into());
         }
         let mut next = self.profile.clone().ok_or(CHANGED)?;
@@ -280,6 +287,31 @@ impl State {
         self.profile = Some(next);
         self.pending_access_write = !allow;
         self.save_pending_access(store)
+    }
+
+    fn reconcile_directory(
+        &mut self,
+        store: &Store,
+        snapshot: &Snapshot,
+        revoke: impl FnMut(&str),
+    ) -> Result<(), String> {
+        let profile = self.profile.as_mut().ok_or(CHANGED)?;
+        // Reconciliation removes access in memory even if persistence fails.
+        // A repeated snapshot will not report those removals a second time.
+        self.pending_access_write |= profile.reconcile(snapshot, revoke);
+        let old_label = label_of(snapshot, &profile.host_id)
+            .filter(|label| *label != profile.label)
+            .map(|label| std::mem::replace(&mut profile.label, label.to_owned()));
+        if self.pending_access_write || old_label.is_some() {
+            if let Err(error) = store.save(profile) {
+                if let Some(label) = old_label {
+                    profile.label = label;
+                }
+                return Err(error);
+            }
+            self.pending_access_write = false;
+        }
+        Ok(())
     }
 
     fn status(&self) -> Status {
@@ -356,6 +388,7 @@ impl RemoteHost {
         Self(Arc::new(Owner {
             store,
             engine,
+            generation: state.generation.clone(),
             state: Mutex::new(state),
             enrollment: AsyncMutex::new(()),
         }))
@@ -365,7 +398,7 @@ impl RemoteHost {
     }
     fn state_at(&self, expected: Option<u64>) -> Result<MutexGuard<'_, State>, String> {
         let state = self.state()?;
-        if expected.is_some_and(|generation| generation != state.generation) {
+        if expected.is_some_and(|generation| generation != state.generation()) {
             return Err(CHANGED.into());
         }
         Ok(state)
@@ -396,7 +429,7 @@ impl RemoteHost {
     pub fn shutdown(&self) {
         if let Ok(mut state) = self.state() {
             state.closed = true;
-            state.generation = state.generation.wrapping_add(1);
+            state.generation.fetch_add(1, Ordering::Release);
             if let Some(live) = state.live.take() {
                 live.end();
             }
@@ -414,17 +447,13 @@ impl RemoteHost {
             Action::Allow
             | Action::Resume
             | Action::SetSessionControls { allow: true, .. }
-            | Action::Decide { approve: true, .. } => self
-                .0
-                .state
-                .try_lock()
-                .map(|state| Some(state.generation))
-                .map_err(|_| CHANGED),
-            _ => Ok(None),
+            | Action::Decide { approve: true, .. } => {
+                Some(self.0.generation.load(Ordering::Acquire))
+            }
+            _ => None,
         };
         let host = self.clone();
         async move {
-            let expected = expected?;
             match action {
                 Action::Allow => {
                     host.allow_at(client.as_ref().ok_or(UNAVAILABLE)?, expected)
@@ -551,18 +580,34 @@ impl RemoteHost {
                 request_id,
                 allow,
             } => {
-                let (live, generation) = {
-                    let state = self.state_at(expected)?;
-                    (state.live.clone(), state.generation)
+                // A local withdrawal takes a single state lock, even when
+                // Disable races it. Only an increase waits for a live lease.
+                let live = if allow {
+                    Some(self.state_at(expected)?.online()?)
+                } else {
+                    None
                 };
-                // Only wider access needs to wait for an in-flight refresh.
-                // A local withdrawal is serialized by the state lock alone.
-                let _sync = if let (true, Some(live)) = (allow, &live) {
+                let _sync = if let Some(live) = &live {
                     Some(live.sync.lock().await)
                 } else {
                     None
                 };
-                self.state()?.set_session_controls(
+                let mut state = self.state()?;
+                if let Some(live) = &live
+                    && (!state.current(live)
+                        || !live.online()
+                        || !live.snapshot().is_some_and(|snapshot| {
+                            snapshot.devices.iter().any(|key| {
+                                key.endpoint_id == client_id
+                                    && key.role == bytebite_code_contracts::RemoteRole::Client
+                                    && !key.suspended
+                            })
+                        }))
+                {
+                    return Err(CHANGED.into());
+                }
+                let generation = expected.unwrap_or_else(|| state.generation());
+                state.set_session_controls(
                     self.0.store.as_ref(),
                     generation,
                     &client_id,
@@ -592,7 +637,11 @@ impl RemoteHost {
             if state.closed {
                 return Err(CHANGED.into());
             }
-            (state.profile.clone(), state.live.clone(), state.generation)
+            (
+                state.profile.clone(),
+                state.live.clone(),
+                state.generation(),
+            )
         };
         let sign_in = client.companion().await?;
         let directory = sign_in.directory;
@@ -637,7 +686,7 @@ impl RemoteHost {
             };
             let live = Live::new(self.0.engine.clone(), &profile, key, Some(member))?;
             let mut state = self.state()?;
-            if generation != state.generation || state.closed || state.profile.is_some() {
+            if generation != state.generation() || state.closed || state.profile.is_some() {
                 return Err(CHANGED.to_owned());
             }
             store.save(&profile)?;
@@ -690,7 +739,7 @@ impl RemoteHost {
         profile.enabled = true;
         let live = Live::new(self.0.engine.clone(), &profile, key, None)?;
         let mut state = self.state()?;
-        if state.closed || state.generation != generation {
+        if state.closed || state.generation() != generation {
             return Err(CHANGED.into());
         }
         // Reconcile local removals made while the keyring was locked.
@@ -895,18 +944,10 @@ impl RemoteHost {
         if !state.current(live) {
             return Err(CHANGED.into());
         }
-        let retry_access = state.pending_access_write;
-        let profile = state.profile.as_mut().ok_or(CHANGED)?;
-        let mut changed = profile.reconcile(&member.snapshot, |client| live.hub.revoke(client));
-        if let Some(label) = label_of(&member.snapshot, &profile.host_id)
-            && label != profile.label
-        {
-            profile.label = label.to_owned();
-            changed = true;
-        }
-        if changed || retry_access {
-            self.store()?.save(profile)?;
-        }
+        state.reconcile_directory(self.store()?, &member.snapshot, |client| {
+            live.hub.revoke(client)
+        })?;
+        let profile = state.profile.as_ref().ok_or(CHANGED)?;
         live.hub.sync(profile, &member.snapshot);
         *live.membership.lock().map_err(|_| CHANGED)? = Some(member);
         live.fresh.store(true, Ordering::Release);
@@ -915,7 +956,6 @@ impl RemoteHost {
         if !profile.revocations.is_empty() {
             live.revocations.notify_one();
         }
-        state.pending_access_write = false;
         if live.bound.load(Ordering::Acquire) {
             state.message = None;
         }
@@ -1229,6 +1269,50 @@ mod tests {
     }
 
     #[test]
+    fn an_unchanged_directory_retries_a_failed_removal_on_disk() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path());
+        let blocked = Store::new(&temp.path().join("missing"));
+        let mut profile = profile_with(grant());
+        profile.stage(RemoteGrant {
+            request_id: "later".into(),
+            ..grant()
+        });
+        let snapshot = Snapshot {
+            account_id: profile.account_id.clone(),
+            username: profile.username.clone(),
+            version: 1,
+            theme: "system".into(),
+            language: "en".into(),
+            devices: vec![],
+            pending: vec![],
+            bindings: vec![],
+            lease_until_ms: now_ms() + 45_000,
+        };
+        store.save(&profile).unwrap();
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        let mut revoked = Vec::new();
+        assert!(
+            state
+                .reconcile_directory(&blocked, &snapshot, |id| revoked.push(id.to_owned()))
+                .is_err()
+        );
+        assert_eq!(revoked, ["phone"]);
+        assert!(state.status().grants.is_empty());
+        assert_eq!(store.load().unwrap().unwrap().grants.len(), 1);
+        state
+            .reconcile_directory(&store, &snapshot, |id| revoked.push(id.to_owned()))
+            .unwrap();
+        let saved = store.load().unwrap().unwrap();
+        assert!(saved.grants.is_empty() && saved.approvals.is_empty());
+        assert_eq!(revoked, ["phone"]);
+        assert!(!state.pending_access_write);
+    }
+
+    #[test]
     fn retrying_a_failed_disable_prevents_automatic_restore_after_restart() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::new(temp.path());
@@ -1320,11 +1404,11 @@ mod tests {
             ..Default::default()
         };
         let temp = tempfile::tempdir().unwrap();
-        let before = state.generation;
+        let before = state.generation();
         let store = Store::new(temp.path());
         state.disable(Some(&store)).unwrap();
         state
-            .set_session_controls(Some(&store), state.generation, "phone", "pairing", false)
+            .set_session_controls(Some(&store), state.generation(), "phone", "pairing", false)
             .unwrap();
         assert_eq!(
             store.load().unwrap().unwrap().grants[0].session_controls,
@@ -1358,7 +1442,7 @@ mod tests {
                 state
                     .set_session_controls(
                         blocked.as_ref(),
-                        state.generation,
+                        state.generation(),
                         "phone",
                         "pairing",
                         allow

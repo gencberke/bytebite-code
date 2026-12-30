@@ -39,7 +39,8 @@ if (name === 'idle-composer') {
 }
 if (
   values.background &&
-  (journey.html ||
+  (offlineGrant ||
+    journey.html ||
     [
       'question-pair',
       'question-receipt',

@@ -86,6 +86,7 @@ enum Step {
         gesture: files::Gesture,
     },
     DropAndQuit,
+    CheckSavedAccess,
     CheckQuitPrompt {
         expected: bool,
     },
@@ -473,6 +474,25 @@ impl Plan {
                         desktop.read_with(cx, |d, _| d._connection.lose_events())
                     })??;
                     ensure!(injected, "could not interrupt subscription");
+                }
+                Step::CheckSavedAccess => {
+                    let root = self.directory.parent().context("missing driver root")?;
+                    let profile = root.join("store/remote-host.json");
+                    ensure!(
+                        root.join("control/offline-grant").is_file()
+                            && profile.symlink_metadata()?.is_file()
+                            && profile.canonicalize()? == profile,
+                        "expected the private offline sample"
+                    );
+                    let mut expected: Value =
+                        serde_json::from_slice(include_bytes!("host/disabled-host.json"))?;
+                    expected["revocations"] = json!([expected["grants"][0]["clientId"]]);
+                    expected["grants"] = json!([]);
+                    let bytes = fs::read(profile)?;
+                    let saved: Value = serde_json::from_slice(&bytes)?;
+                    ensure!(saved == expected, "unexpected saved access");
+                    File::create_new(self.directory.join("saved-access.json"))?
+                        .write_all(&bytes)?;
                 }
                 Step::CheckQuitPrompt { expected } => {
                     // Ask the real final-risk collector without opening a system modal.

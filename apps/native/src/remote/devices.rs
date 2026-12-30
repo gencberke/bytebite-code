@@ -101,7 +101,14 @@ impl Status {
 
     pub fn devices(&self) -> Vec<Device> {
         let directory = self.client.snapshot.as_ref();
-        let devices = directory.map_or(&self.host.devices, |s| &s.devices);
+        // A disconnected host can retain its last directory snapshot.
+        // With no client listing only a live host supplies device rows.
+        // Settings still exposes the local grants through access_devices.
+        let devices: &[RemoteDirectoryDevice] = match directory {
+            Some(snapshot) => &snapshot.devices,
+            None if matches!(self.host.mode, RemoteHostMode::Online) => &self.host.devices,
+            None => &[],
+        };
         let current = if self.client.client_id.is_some() {
             self.client.available && directory.is_some()
         } else {

@@ -25,7 +25,14 @@ impl Target {
     fn new(device: &Device, grant: &RemoteGrant, status: &Status) -> Self {
         Self {
             device_id: device.id.clone(),
-            listed: !device.saved_only && !device.signed_out,
+            listed: !device.saved_only
+                && !device.signed_out
+                && matches!(status.host.mode, RemoteHostMode::Online)
+                && status.host.devices.iter().any(|key| {
+                    key.endpoint_id == grant.client_id
+                        && key.role == bytebite_code_contracts::RemoteRole::Client
+                        && !key.suspended
+                }),
             client_id: grant.client_id.clone(),
             host_id: status.host.host_id.clone(),
             account_id: status
@@ -288,7 +295,7 @@ mod tests {
     };
 
     fn status(scopes: Vec<Scope>, controls: Option<bool>) -> Status {
-        Status {
+        let mut status = Status {
             host: RemoteHostStatus {
                 mode: RemoteHostMode::Online,
                 message: None,
@@ -351,7 +358,9 @@ mod tests {
                 available: true,
                 connections: vec![],
             },
-        }
+        };
+        status.host.devices = status.client.snapshot.as_ref().unwrap().devices.clone();
+        status
     }
 
     fn open(current: &Status) -> (Device, RemoteGrant, Edit) {
@@ -441,6 +450,31 @@ mod tests {
         );
         offline.host.grants[0].request_id = "replacement".into();
         assert!(stop.decision(&offline).is_none());
+    }
+
+    #[::core::prelude::v1::test]
+    fn a_client_listing_or_stale_host_cannot_authorize_management() {
+        let online = status(vec![Scope::Read, Scope::Operate], None);
+        let (_, _, mut shown) = open(&online);
+        assert!(shown.toggle(true));
+        for mode in [
+            RemoteHostMode::Off,
+            RemoteHostMode::Unavailable,
+            RemoteHostMode::Connecting,
+        ] {
+            let mut stale = online.clone();
+            stale.host.mode = mode;
+            assert!(shown.decision(&stale).is_none());
+            let (_, _, mut edited) = open(&stale);
+            assert!(!edited.toggle(true));
+        }
+        let mut suspended = online;
+        suspended.host.devices[1].suspended = true;
+        assert!(shown.decision(&suspended).is_none());
+        let (_, _, mut edited) = open(&suspended);
+        assert!(!edited.toggle(true));
+        suspended.host.devices.clear();
+        assert!(!open(&suspended).2.can_grant());
     }
 
     #[::core::prelude::v1::test]

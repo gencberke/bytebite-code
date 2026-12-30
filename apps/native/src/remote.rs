@@ -366,9 +366,12 @@ mod tests {
         fs::write(root.join("remote-host.json"), profile.to_string()).unwrap();
         // Open only the saved host state. Never start the network or keyring.
         remote.host = RemoteHost::new(engine.clone(), Some(&root));
-        let delayed = remote.host(change);
+        let delayed = remote.host(change.clone());
         remote.host(HostAction::Disable).await.unwrap();
         let outcome = delayed.await;
+        // A new attempt must also fail while this host is off, for a
+        // different reason than the invalidated, pre-Disable request.
+        let offline = remote.host(change).await;
         let saved = serde_json::from_slice::<serde_json::Value>(
             &fs::read(root.join("remote-host.json")).unwrap(),
         )
@@ -378,6 +381,8 @@ mod tests {
         engine.shutdown().await;
         fs::remove_dir_all(root).unwrap();
         assert!(outcome.is_err());
+        assert!(offline.is_err());
+        assert_ne!(outcome, offline);
         assert_eq!(saved["enabled"], false);
         assert!(saved["grants"][0]["sessionControls"].is_null());
     }

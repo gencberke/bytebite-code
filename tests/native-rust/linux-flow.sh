@@ -235,6 +235,10 @@ if [[ $journey == draft-branch ]]; then
   [[ $(git -C "$root/workspace" branch --show-current) == main ]]
 fi
 if [[ $journey == remote-offline-grant || $journey == remote-offline-write-error ]]; then
+  # The driver checked the complete sample before quitting. Shutdown must
+  # leave the same permissions on disk.
+  [[ -f store/remote-host.json && ! -L store/remote-host.json ]]
+  cmp evidence/saved-access.json store/remote-host.json
   [[ -s trace/codex.jsonl ]]
   [[ $(grep -Ec '"method":"(thread|turn)/' trace/codex.jsonl) == 0 ]]
 fi
