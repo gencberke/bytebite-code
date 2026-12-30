@@ -53,9 +53,13 @@ test('rejects Tauri and desktop dependencies and malformed metadata', () => {
   const metadata = workspace(['bytebite-code-desktop'])
   dependency(metadata, 'bytebite-code-engine', 'tauri-plugin-dialog', { path: null, optional: true })
   dependency(metadata, 'bytebite-code-queue', 'bytebite-code-desktop')
+  dependency(metadata, 'bytebite-code-engine', client)
+  dependency(metadata, 'bytebite-code-queue', 'gpui_platform', { path: null, target: 'cfg(windows)' })
   assert.deepEqual(checkRustBoundaries(metadata), [
     'bytebite-code-engine -> tauri-plugin-dialog',
-    'bytebite-code-queue -> bytebite-code-desktop'
+    'bytebite-code-engine -> bytebite-code-native-client',
+    'bytebite-code-queue -> bytebite-code-desktop',
+    'bytebite-code-queue -> gpui_platform'
   ])
   assert.throws(
     () => checkRustBoundaries({ packages: [], workspace_members: [] }),
@@ -108,7 +112,9 @@ test('keeps the agent endpoint and the engine apart in both directions', () => {
   dependency(metadata, 'bytebite-code-engine', 'bytebite-code-agent-endpoint')
   dependency(metadata, 'bytebite-code-agent-endpoint', 'tauri', { path: null })
   dependency(metadata, 'bytebite-code-agent-endpoint', 'bytebite-code-engine')
+  dependency(metadata, 'bytebite-code-agent-endpoint', presentation)
   const violations = checkRustBoundaries(metadata)
+  assert.ok(violations.includes('bytebite-code-agent-endpoint -> bytebite-code-native'))
   assert.ok(violations.includes('bytebite-code-agent-endpoint -> bytebite-code-engine'), violations.join('\n'))
   assert.ok(violations.includes('bytebite-code-agent-endpoint -> bridge -> bytebite-code-codex'), violations.join('\n'))
   assert.ok(violations.includes('bytebite-code-engine -> bytebite-code-agent-endpoint'), violations.join('\n'))
@@ -116,21 +122,28 @@ test('keeps the agent endpoint and the engine apart in both directions', () => {
 })
 
 test('presentation can reach native services only through the client, even under aliases', () => {
-  const metadata = workspace(['bytebite-code-remote', 'bytebite-code-contracts', 'bytebite-code-opencode'])
+  const metadata = workspace([
+    'bytebite-code-remote',
+    'bytebite-code-contracts',
+    'bytebite-code-opencode',
+    'bytebite-code-runtime'
+  ])
   dependency(metadata, presentation, client, { rename: 'app' })
   dependency(metadata, presentation, 'gpui', { path: null })
   dependency(metadata, presentation, 'bytebite-code-contracts')
   dependency(metadata, presentation, 'rusqlite', { path: null, rename: 'storage', kind: 'dev' })
-  const services = ['bytebite-code-engine', 'bytebite-code-remote', 'bytebite-code-opencode']
+  const services = ['bytebite-code-engine', 'bytebite-code-remote', 'bytebite-code-opencode', 'bytebite-code-runtime']
   for (const name of services) dependency(metadata, client, name)
   dependency(metadata, client, 'rusqlite', { path: null })
   assert.deepEqual(checkRustBoundaries(metadata), [])
 
   for (const name of services) dependency(metadata, presentation, name, { rename: 'alias-' + name })
   dependency(metadata, presentation, 'rusqlite', { path: null, rename: 'storage', kind: 'build' })
+  dependency(metadata, presentation, 'libsqlite3-sys', { path: null, rename: 'ffi' })
+  dependency(metadata, presentation, 'tauri', { path: null })
   assert.deepEqual(
     checkRustBoundaries(metadata),
-    [...services, 'rusqlite'].map((name) => presentation + ' -> ' + name)
+    [...services, 'rusqlite', 'libsqlite3-sys', 'tauri'].map((name) => presentation + ' -> ' + name)
   )
 })
 
@@ -144,8 +157,9 @@ test('a shared local dependency cannot bypass the native client', () => {
   assert.deepEqual(checkRustBoundaries(metadata), [])
 
   dependency(metadata, presentation, 'bridge', { optional: true, target: 'cfg(windows)', rename: client })
-  assert.deepEqual(checkRustBoundaries(metadata), [
+  assert.deepEqual(checkRustBoundaries(metadata).sort(), [
     'bytebite-code-native -> bridge -> bytebite-code-codex',
+    'bytebite-code-native -> bridge -> bytebite-code-runtime',
     'bytebite-code-native -> bridge -> bytebite-code-runtime -> rusqlite'
   ])
 })

@@ -90,36 +90,30 @@ export function checkRustBoundaries(metadata) {
       }
     }
   }
-  for (const root of engineRoots) {
-    traverse(
-      root,
-      (name) => adapters.has(name) || name === 'bytebite-code-desktop' || name === 'tauri' || name.startsWith('tauri-')
-    )
-  }
+  const desktop = (name) => name === 'bytebite-code-desktop' || /^tauri(?:[-_]|$)/.test(name)
+  const ui = (name) => name === presentation || desktop(name) || /^gpui(?:[-_]|$)/.test(name)
+  const hostLayer = (name) => name === client || adapters.has(name) || ui(name)
+  for (const root of engineRoots) traverse(root, hostLayer)
   for (const root of adapters) traverse(root, (name) => engineRoots.includes(name))
   // Only the actual workspace client can hide its implementation from presentation.
   // Stop at that edge so a second route to the same crate is still checked.
   // Cargo's dep.name is the package name even when the import is renamed.
-  const internals = new Set([...engineRoots, ...adapterNames, 'bytebite-code-remote', 'rusqlite'])
-  traverse(presentation, (name) => internals.has(name), client)
-  traverse(
-    client,
-    (name) => name === presentation || name === 'bytebite-code-desktop' || /^(gpui|tauri)(?:[-_]|$)/.test(name)
-  )
-  // The agent endpoint is a door into the engine that the host wires up; the
-  // two never depend on each other, and the endpoint reaches no adapter or UI.
   const endpoint = 'bytebite-code-agent-endpoint'
-  if (byName.has(endpoint)) {
-    traverse(
-      endpoint,
-      (name) =>
-        engineRoots.includes(name) ||
-        adapters.has(name) ||
-        name === 'bytebite-code-desktop' ||
-        name === 'tauri' ||
-        name.startsWith('tauri-')
-    )
-  }
+  const internals = new Set([
+    ...engineRoots,
+    ...adapterNames,
+    endpoint,
+    'bytebite-code-remote',
+    'bytebite-code-checkpoint',
+    'bytebite-code-runtime',
+    'bytebite-code-owned-process',
+    'rusqlite',
+    'libsqlite3-sys'
+  ])
+  traverse(presentation, (name) => internals.has(name) || desktop(name), client)
+  traverse(client, ui)
+  // Only the host wires the endpoint to the engine.
+  if (byName.has(endpoint)) traverse(endpoint, (name) => engineRoots.includes(name) || hostLayer(name))
   for (const root of engineRoots) traverse(root, (name) => name === endpoint)
   // The process constructor (platform seam 6) lies beneath every crate that
   // starts a process and reaches none of ours. Git reads and providers stay
