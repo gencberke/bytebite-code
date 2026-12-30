@@ -490,6 +490,8 @@ pub(crate) async fn dispatch(
                 &other,
                 Command::Configure { .. }
                     | Command::SignInProvider { .. }
+                    | Command::AddProviderProfile { .. }
+                    | Command::RestoreProvider { .. }
                     | Command::RecheckProvider { .. }
                     | Command::AddProject { .. }
                     | Command::SelectProvider { .. }

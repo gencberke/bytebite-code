@@ -14,8 +14,9 @@ struct Manual {
 
 impl Preferences {
     fn manual(&self, check: &ProviderCheck, profile: Option<&ProviderProfile>) -> Option<Manual> {
-        if !self.onboarding
-            || self.step != onboarding::Step::Agents
+        let setup = self.in_setup(&check.provider_instance);
+        if !(setup || (self.onboarding && self.step == onboarding::Step::Agents))
+            || (setup && profile.is_some_and(|p| p.executable_path.is_some()))
             || !idle(check)
             || matches!(
                 self.setup_attempts.get(&check.provider_instance),
@@ -56,7 +57,8 @@ impl Preferences {
             });
         }
         if !matches!(check.failure, Some(Failure::Missing))
-            || (installable(profile)
+            || (!setup
+                && installable(profile)
                 && check.install.is_none()
                 && !self.setup_attempts.contains_key(&check.provider_instance))
         {
@@ -92,14 +94,15 @@ impl Preferences {
             return (None, None);
         };
         let instance = &check.provider_instance;
-        let automatic = installable(profile);
+        let setup = self.in_setup(instance);
+        let automatic = !setup && installable(profile);
         let current = {
             let id = instance.clone();
             let provider = check.provider.clone();
             let shown = profile.cloned();
             let expected = manual.clone();
             move |this: &Self| {
-                if !this.visible || this.setup_read_only || this.profile_form.is_some() {
+                if !this.visible || this.setup_read_only || !this.agent_row_current(&id, setup) {
                     return false;
                 }
                 let profile = this.profiles.iter().find(|p| p.provider_instance == id);

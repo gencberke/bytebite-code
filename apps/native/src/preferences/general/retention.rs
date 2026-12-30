@@ -27,7 +27,6 @@ const OUTPUT_OPTIONS: &[Period] = &[
 // A reconnect can supersede it, but a lagging event cannot roll it back.
 #[derive(Default)]
 pub(super) struct Periods {
-    epoch: String,
     sequence: Option<u32>,
     output: Option<u32>,
     archived: Option<u32>,
@@ -124,19 +123,14 @@ fn needs_confirmation(key: &str, previous: Option<u32>, next: Option<u32>) -> bo
 impl Preferences {
     pub(in crate::preferences) fn sync_periods(
         &mut self,
-        epoch: &str,
+        reset: bool,
         settings: &SettingsSnapshot,
-    ) -> bool {
-        let reset = self.general_state.periods.epoch != epoch;
+    ) {
         if reset {
             self.general_state.retention = None;
-            self.general_state.periods = Periods {
-                epoch: epoch.to_owned(),
-                ..Default::default()
-            };
+            self.general_state.periods = Periods::default();
         }
         self.general_state.periods.observe(settings);
-        reset
     }
 
     #[cfg(feature = "driver")]
@@ -208,7 +202,7 @@ impl Preferences {
         // still has the exact policy presented to the owner.
         let target = (days.is_some() && matches!(key, ARCHIVED | OUTPUT)).then(|| {
             bytebite_code_native_client::workspace_access::LocalTarget::retention(
-                &self.general_state.periods.epoch,
+                &self.epoch,
                 key,
                 self.period(key),
             )

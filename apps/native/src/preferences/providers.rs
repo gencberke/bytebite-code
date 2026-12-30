@@ -1,4 +1,5 @@
 mod manual;
+mod setup;
 mod sign_in;
 
 use super::{
@@ -19,16 +20,23 @@ pub(super) enum SetupAttempt {
 
 pub(super) enum ProfileForm {
     Choose,
+    Restoring {
+        token: String,
+        provider: RemovedProvider,
+    },
+    Setup(setup::Setup),
     ClaudeSignIn {
         instance: String,
         profile: Option<ProviderProfile>,
         email: Entity<InputState>,
     },
     Configure {
-        saving: Option<String>,
+        saving: Option<(String, Option<String>)>,
         original: Option<ProviderProfile>,
         driver: ProviderDriver,
         name: Entity<InputState>,
+        email: Entity<InputState>,
+        advanced: bool,
         home: Entity<InputState>,
         executable: Entity<InputState>,
     },
@@ -44,13 +52,15 @@ impl ProfileForm {
     pub(super) fn saving(&self) -> bool {
         matches!(
             self,
-            Self::Configure {
-                saving: Some(_),
-                ..
-            } | Self::Remove {
-                saving: Some(_),
-                ..
-            }
+            Self::Restoring { .. }
+                | Self::Configure {
+                    saving: Some(_),
+                    ..
+                }
+                | Self::Remove {
+                    saving: Some(_),
+                    ..
+                }
         )
     }
 
@@ -274,6 +284,8 @@ impl Preferences {
         self.profile_form = Some(ProfileForm::Configure {
             saving: None,
             name: input(original.as_ref().map_or("", |p| &p.display_name)),
+            email: input(""),
+            advanced: original.is_some(),
             home: input(original.as_ref().map_or("", |p| &p.config_home)),
             executable: input(
                 original
@@ -297,6 +309,8 @@ impl Preferences {
             name,
             home,
             executable,
+            email,
+            ..
         }) = &self.profile_form
         else {
             return;
@@ -330,6 +344,18 @@ impl Preferences {
             cx.notify();
             return;
         }
+        let address = if original.is_none() && *driver == ProviderDriver::Claude {
+            match sign_in::claude_email(&email.read(cx).value()) {
+                Ok(address) => address,
+                Err(reason) => {
+                    self.notice = Some(reason.into());
+                    cx.notify();
+                    return;
+                }
+            }
+        } else {
+            None
+        };
         let command = match original {
             Some(p) => Command::EditProviderProfile {
                 command_id: id(),
@@ -346,7 +372,7 @@ impl Preferences {
         if self.send_to(command, None, cx)
             && let Some(ProfileForm::Configure { saving, .. }) = &mut self.profile_form
         {
-            *saving = Some(token);
+            *saving = Some((token, address));
         }
     }
 
@@ -354,34 +380,66 @@ impl Preferences {
         &mut self,
         token: &str,
         result: &Result<bytebite_code_contracts::CommandReceipt, String>,
+        waiting: Option<u32>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some(ProfileForm::Configure { saving, .. } | ProfileForm::Remove { saving, .. }) =
-            &mut self.profile_form
-        else {
+        let Some(form) = &mut self.profile_form else {
             return false;
         };
-        if saving.as_deref() != Some(token) {
-            return false;
-        }
-        *saving = None;
-        match result {
-            Ok(r) if r.command_id == token && r.accepted => {
-                self.profile_form = None;
-                self.notice = None;
+        let address = match form {
+            ProfileForm::Configure { saving, .. }
+                if saving.as_ref().is_some_and(|(pending, _)| pending == token) =>
+            {
+                saving.take().and_then(|(_, address)| address)
             }
-            Ok(r) if r.command_id == token => {
-                self.notice = Some(
-                    r.error
+            ProfileForm::Remove { saving, .. } if saving.as_deref() == Some(token) => {
+                *saving = None;
+                None
+            }
+            ProfileForm::Restoring { token: pending, .. } if pending == token => None,
+            _ => return false,
+        };
+        if let Ok(receipt) = result
+            && receipt.command_id == token
+            && receipt.accepted
+        {
+            self.notice = None;
+            let setup = match form {
+                ProfileForm::Restoring { provider, .. } => {
+                    Some(setup::Setup::restored(provider.clone(), waiting))
+                }
+                ProfileForm::Configure {
+                    original: None,
+                    driver,
+                    ..
+                } => {
+                    if receipt.provider_profile_id.is_none() {
+                        self.notice = Some("Check the new account in your provider list.".into());
+                    }
+                    receipt
+                        .provider_profile_id
                         .clone()
-                        .unwrap_or_else(|| "This change was declined.".into()),
-                )
+                        .map(|key| setup::Setup::added(key, *driver, address, waiting))
+                }
+                _ => None,
+            };
+            self.profile_form = setup.map(ProfileForm::Setup);
+            if waiting.is_none() {
+                self.sync_setup(0, false, cx);
             }
-            _ => {
-                self.notice = Some(
-                    "Could not confirm the change. Check your accounts before trying again.".into(),
-                )
+        } else {
+            if matches!(form, ProfileForm::Restoring { .. }) {
+                self.profile_form = Some(ProfileForm::Choose);
             }
+            self.notice = Some(match result {
+                Ok(r) if r.command_id == token => r
+                    .error
+                    .clone()
+                    .unwrap_or_else(|| "This change was declined.".into()),
+                _ => {
+                    "Could not confirm the change. Check your accounts before trying again.".into()
+                }
+            });
         }
         cx.notify();
         true
@@ -438,115 +496,107 @@ impl Preferences {
                         ),
                     )
             }
-            ProfileForm::Choose => {
-                let mut choices = self.card();
-                for entry in &self.removed {
-                    let instance = entry.provider_instance.clone();
-                    choices = choices.child(self.row(
-                        provider_name(&entry.provider).to_owned(),
-                        "",
-                        button(
-                            format!("restore-{instance}"),
-                            "Add",
-                            cx,
-                            move |this, _, cx| {
-                                this.send(
-                                    Command::RestoreProvider {
-                                        command_id: id(),
-                                        provider_instance: instance.clone(),
-                                    },
-                                    cx,
-                                );
-                            },
-                        ),
-                    ));
-                }
-                if !cfg!(feature = "acceptance") {
-                    for (driver, name) in [
-                        (ProviderDriver::Codex, "Codex"),
-                        (ProviderDriver::Claude, "Claude Code"),
-                    ] {
-                        choices = choices.child(self.row(
-                            name,
-                            "",
-                            button(
-                                format!("new-account-{name}"),
-                                "Add account",
-                                cx,
-                                move |this, w, cx| this.add_account(driver, w, cx),
-                            ),
-                        ));
-                    }
-                }
+            ProfileForm::Choose | ProfileForm::Restoring { .. } => {
+                let busy = form.saving();
                 column()
-                    .child(self.section("Add provider", choices))
-                    .child(actions().child(cancel))
+                    .child(self.choose_provider(busy, cx))
+                    .child(actions().child(cancel.disabled(busy)))
             }
-
+            ProfileForm::Setup(setup) => self.setup_page(setup, cx),
             ProfileForm::Configure {
                 saving,
                 original,
                 driver,
                 name,
+                email,
                 home,
                 executable,
+                advanced,
             } => {
                 let busy = saving.is_some();
                 let mut card = self.card();
-                if original.is_none() && !busy {
-                    card = card.child(self.choices(
-                        "Provider",
-                        "",
-                        *driver,
-                        &[
-                            (ProviderDriver::Codex, "Codex"),
-                            (ProviderDriver::Claude, "Claude Code"),
-                        ],
-                        cx,
-                        |this, next, cx| {
-                            if let Some(ProfileForm::Configure {
-                                driver,
-                                saving: None,
-                                ..
-                            }) = &mut this.profile_form
-                            {
-                                *driver = next;
-                            }
-                            cx.notify();
-                        },
-                    ));
-                }
                 card = card.child(self.row(
                     "Account name",
                     "",
                     div().w(px(240.)).child(Input::new(name).disabled(busy)),
                 ));
                 if original.is_none() {
-                    card = card.child(self.row(
-                        "Configuration folder",
-                        "Leave empty for a private folder managed by ByteBite Code.",
-                        div().w(px(240.)).child(Input::new(home).disabled(busy)),
-                    ));
+                    if *driver == ProviderDriver::Claude {
+                        card = card.child(self.row(
+                            "Email (optional)",
+                            "Pre-fills the Claude sign-in page.",
+                            div().w(px(240.)).child(Input::new(email).disabled(busy)),
+                        ));
+                    }
+                    card = card.child(
+                        actions().px_4().py_2().child(
+                            button(
+                                "account-paths",
+                                if *advanced {
+                                    "Hide advanced options"
+                                } else {
+                                    "Advanced"
+                                },
+                                cx,
+                                |this, _, cx| {
+                                    if let Some(ProfileForm::Configure {
+                                        saving: None,
+                                        advanced,
+                                        ..
+                                    }) = &mut this.profile_form
+                                    {
+                                        *advanced = !*advanced;
+                                        cx.notify();
+                                    }
+                                },
+                            )
+                            .disabled(busy)
+                            .ghost(),
+                        ),
+                    );
+                    if *advanced {
+                        card = card.child(self.row(
+                            "Configuration folder",
+                            "Leave empty for a private folder managed by ByteBite Code.",
+                            div().w(px(240.)).child(Input::new(home).disabled(busy)),
+                        ));
+                    }
                 }
-                card = card.child(
-                    self.row(
-                        "Executable path",
-                        "Leave empty to find the installed command.",
-                        div()
-                            .w(px(240.))
-                            .child(Input::new(executable).disabled(busy)),
-                    ),
-                );
-                let label = if original.is_some() {
-                    "Edit account"
+                if *advanced {
+                    card = card.child(
+                        self.row(
+                            "Executable path",
+                            "Leave empty to find the installed command.",
+                            div()
+                                .w(px(240.))
+                                .child(Input::new(executable).disabled(busy)),
+                        ),
+                    );
+                }
+                let section = if original.is_some() {
+                    self.section("Edit account", card)
                 } else {
-                    "Add account"
+                    let title = match driver {
+                        ProviderDriver::Codex => "Add another Codex account",
+                        ProviderDriver::Claude => "Add another Claude Code account",
+                    };
+                    self.described_section(
+                        title,
+                        "You sign in with the provider in your browser next.",
+                        card,
+                    )
                 };
-                column().child(self.section(label, card)).child(
-                    actions().child(cancel).child(
+                column().child(section).child(
+                    actions().child(cancel.disabled(busy)).child(
                         button(
                             "save-profile",
-                            if busy { "Saving…" } else { "Save" },
+                            if busy {
+                                "Saving…"
+                            } else if original.is_some() {
+                                "Save"
+                            } else {
+                                "Continue"
+                            },
                             cx,
                             |this, _, cx| this.save_profile(cx),
                         )
@@ -634,7 +684,16 @@ impl Preferences {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if cfg!(feature = "acceptance") {
+        if cfg!(feature = "acceptance")
+            || !self.visible
+            || self.onboarding
+            || self.page != Page::Providers
+            || !matches!(&self.profile_form, None | Some(ProfileForm::Choose))
+            || !self
+                .checks
+                .iter()
+                .any(|c| setup::account_driver(&c.provider) == Some(selected))
+        {
             return;
         }
         self.edit_profile(None, window, cx);
@@ -654,11 +713,7 @@ impl Preferences {
         let selected = check.provider_instance.clone();
         let provider = check.provider.clone();
         let prefill = self.can_prefill(&selected, profile.as_ref());
-        let add = match provider.as_str() {
-            "Codex" => Some(ProviderDriver::Codex),
-            "Claude" => Some(ProviderDriver::Claude),
-            _ => None,
-        };
+        let add = setup::account_driver(&provider);
         Button::new(format!("provider-actions-{selected}"))
             .ghost()
             .small()
@@ -695,7 +750,7 @@ impl Preferences {
                     let weak = weak.clone();
                     menu = menu.item(PopupMenuItem::new("Edit…").on_click(move |_, window, cx| {
                         let _ = weak.update(cx, |this, cx| {
-                            if this.profiles.contains(&original) {
+                            if this.profile_form.is_none() && this.profiles.contains(&original) {
                                 this.edit_profile(Some(original.clone()), window, cx);
                             }
                         });
@@ -758,6 +813,7 @@ impl Preferences {
         let name = profile
             .map(|p| p.display_name.clone())
             .unwrap_or_else(|| provider_name(&check.provider).to_owned());
+        let in_setup = self.in_setup(instance);
         let (label, icon, color) = status(check, self.onboarding, self.palette);
         let label_color = if self.onboarding {
             self.palette.muted
@@ -792,7 +848,7 @@ impl Preferences {
             .flex_shrink_0()
             .min_w_0()
             .max_w_full()
-            .child(status_line);
+            .when(!in_setup, |row| row.child(status_line));
         let attempt = self.setup_attempts.get(instance);
         let pending = matches!(attempt, Some(SetupAttempt::Pending(..)));
         let refusal = match attempt {
@@ -800,7 +856,7 @@ impl Preferences {
             _ => None,
         };
         let sign_in_error = sign_in::failure(check);
-        let retry = self.onboarding
+        let retry = (self.onboarding || in_setup)
             && (refusal.is_some() || check.install.is_some() || sign_in_error.is_some());
         let setup = if check.install.as_ref().is_some_and(|i| i.running) {
             Some((
@@ -823,6 +879,7 @@ impl Preferences {
             ))
         } else if !check.checking
             && matches!(check.failure, Some(Failure::Missing))
+            && !in_setup
             && manual::installable(profile)
         {
             Some((
@@ -838,7 +895,7 @@ impl Preferences {
                 Command::SignInProvider {
                     command_id: id(),
                     provider_instance: instance.clone(),
-                    email: None,
+                    email: self.setup_email(instance),
                 },
             ))
         } else {
@@ -856,21 +913,28 @@ impl Preferences {
                     label,
                     cx,
                     move |this, _, cx| {
+                        if !this.visible
+                            || this.onboarding != onboarding
+                            || (onboarding && this.step != onboarding::Step::Agents)
+                            || (!onboarding && this.page != Page::Providers)
+                            || !this.agent_row_current(&selected, in_setup)
+                            || this
+                                .profiles
+                                .iter()
+                                .find(|p| p.provider_instance == selected)
+                                != shown.as_ref()
+                        {
+                            return;
+                        }
                         if matches!(command, Command::SignInProvider { .. }) {
-                            if this.onboarding == onboarding && this.profile_form.is_none() {
-                                this.start_sign_in(shown.as_ref(), command.clone(), cx);
-                            }
+                            this.start_sign_in(shown.as_ref(), command.clone(), cx);
                             return;
                         }
                         if !start {
                             this.send(command.clone(), cx);
                             return;
                         }
-                        if !this.visible
-                            || !this.onboarding
-                            || this.step != onboarding::Step::Agents
-                            || this.setup_read_only
-                            || this.profile_form.is_some()
+                        if this.setup_read_only
                             || matches!(
                                 this.setup_attempts.get(&selected),
                                 Some(SetupAttempt::Pending(..))
@@ -878,11 +942,6 @@ impl Preferences {
                             || !this.checks.iter().any(|c| {
                                 c.provider_instance == selected && idle(c) && c.failure == failure
                             })
-                            || this
-                                .profiles
-                                .iter()
-                                .find(|p| p.provider_instance == selected)
-                                != shown.as_ref()
                         {
                             return;
                         }
@@ -918,7 +977,7 @@ impl Preferences {
                         if this.visible
                             && !this.onboarding
                             && this.page == Page::Providers
-                            && this.profile_form.is_none()
+                            && this.agent_row_current(&selected, in_setup)
                             && this
                                 .profiles
                                 .iter()
@@ -941,7 +1000,7 @@ impl Preferences {
         }
         let (guide, instructions) = self.manual_controls(check, profile, &name, cx);
         controls = controls.children(guide);
-        if idle(check) && !self.onboarding && !pending {
+        if idle(check) && !self.onboarding && !pending && !in_setup {
             controls = controls.child(self.agent_menu(check, name.clone(), profile.cloned(), cx));
         } else if idle(check) && self.onboarding {
             let selected = instance.clone();
@@ -1010,7 +1069,9 @@ impl Preferences {
             || command.clone(),
             |p| format!("{command} · {}", p.config_home),
         );
-        let mut row = div().flex().flex_col().child(if self.onboarding {
+        let mut row = div().flex().flex_col().child(if in_setup {
+            self.setup_lines(check, name, controls)
+        } else if self.onboarding {
             div()
                 .flex()
                 .flex_wrap()
@@ -1213,6 +1274,13 @@ impl Preferences {
         }
         controls = controls.child(
             button("add-provider", "Add provider", cx, |this, _, cx| {
+                if this.profile_form.is_some()
+                    || !this.visible
+                    || this.page != Page::Providers
+                    || this.onboarding
+                {
+                    return;
+                }
                 this.profile_form = Some(ProfileForm::Choose);
                 cx.notify();
             })

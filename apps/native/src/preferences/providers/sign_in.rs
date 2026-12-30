@@ -29,7 +29,7 @@ pub(super) fn offered(check: &ProviderCheck, onboarding: bool) -> bool {
             && failure(check).is_some()))
 }
 
-fn claude_email(value: &str) -> Result<Option<String>, &'static str> {
+pub(super) fn claude_email(value: &str) -> Result<Option<String>, &'static str> {
     let address = value.trim();
     if address.is_empty() {
         return Ok(None);
@@ -109,9 +109,10 @@ impl Preferences {
         else {
             return;
         };
-        if !self
-            .sign_in_target(provider_instance, profile)
-            .is_some_and(|check| offered(check, self.onboarding))
+        let Some(check) = self.sign_in_target(provider_instance, profile) else {
+            return;
+        };
+        if !offered(check, self.onboarding)
             || matches!(
                 self.setup_attempts.get(provider_instance),
                 Some(SetupAttempt::Pending(..))
@@ -119,13 +120,21 @@ impl Preferences {
         {
             return;
         }
+        let target = bytebite_code_native_client::workspace_access::LocalTarget::sign_in(
+            &self.epoch,
+            check,
+            profile,
+        );
+        self.consume_auto_sign_in();
         let instance = provider_instance.clone();
         let token = command_id.clone();
-        if self.send_to(command, None, cx) {
+        if self.send_to(command, Some(target), cx) {
             self.setup_attempts
                 .insert(instance, SetupAttempt::Pending(token, None));
-            self.profile_form = None;
-        } else if self.profile_form.is_none()
+            if matches!(self.profile_form, Some(ProfileForm::ClaudeSignIn { .. })) {
+                self.profile_form = None;
+            }
+        } else if (self.profile_form.is_none() || self.in_setup(&instance))
             && let Some(reason) = self.notice.take()
         {
             self.setup_attempts
@@ -175,6 +184,7 @@ impl Preferences {
         let address = sign_in_page(check.sign_in.as_ref()?)?.to_owned();
         let instance = check.provider_instance.clone();
         let provider = check.provider.clone();
+        let setup = self.in_setup(&instance);
         let profile = profile.cloned();
         Some(
             button(
@@ -182,7 +192,7 @@ impl Preferences {
                 "Open sign-in page",
                 cx,
                 move |this, _, cx| {
-                    if this.profile_form.is_none()
+                    if this.agent_row_current(&instance, setup)
                         && let Some(current) = this.sign_in_target(&instance, profile.as_ref())
                         && current.provider == provider
                         && current.sign_in.as_ref().and_then(sign_in_page) == Some(address.as_str())

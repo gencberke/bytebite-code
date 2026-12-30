@@ -1109,7 +1109,13 @@ impl Desktop {
         if sidebar {
             self.sync_branches(window, cx);
         }
-        if refresh {
+        if refresh
+            || ((self.settings || self.onboarding())
+                && self
+                    .preferences
+                    .read(cx)
+                    .provider_receipt_observed(self.model.snapshot.sequence))
+        {
             self.sync_surface(window, cx);
         }
         self.sync_import(window, cx);

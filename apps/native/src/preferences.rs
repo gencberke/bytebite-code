@@ -129,6 +129,7 @@ pub struct Preferences {
     focus: FocusHandle,
     step_focus: [FocusHandle; 4],
     palette: Palette,
+    epoch: String,
     settings: SettingsSnapshot,
     sidebar_choice: Option<Value>,
     appearance: AppearancePreferences,
@@ -198,6 +199,7 @@ impl Preferences {
             step_focus: std::array::from_fn(|_| cx.focus_handle()),
             palette: Palette::new(false, false),
             sidebar_choice: None,
+            epoch: String::new(),
             settings: SettingsSnapshot {
                 sequence: 0,
                 settings: Vec::new(),
@@ -242,7 +244,11 @@ impl Preferences {
             self.appearance = appearance_from_settings(&self.settings);
         }
         let snapshot = &model.snapshot;
-        let reset = self.sync_periods(&snapshot.epoch, &model.settings);
+        let reset = self.epoch != snapshot.epoch;
+        if reset {
+            self.epoch.clone_from(&snapshot.epoch);
+        }
+        self.sync_periods(reset, &model.settings);
         let read_only = onboarding && snapshot.storage.as_ref().is_some_and(|s| s.error.is_some());
         let mut redraw =
             opening || reset || changed || dark_changed || self.setup_read_only != read_only;
@@ -292,6 +298,8 @@ impl Preferences {
                 self.profile_form,
                 Some(
                     providers::ProfileForm::Configure { .. }
+                        | providers::ProfileForm::Restoring { .. }
+                        | providers::ProfileForm::Setup(_)
                         | providers::ProfileForm::Remove {
                             saving: Some(_),
                             ..
@@ -304,6 +312,7 @@ impl Preferences {
             self.removed.clone_from(&snapshot.removed_providers);
             redraw = true;
         }
+        redraw |= self.sync_setup(snapshot.sequence, reset, cx);
         let mut counts = std::collections::HashMap::<&str, usize>::new();
         for session in &snapshot.sessions {
             if onboarding || (session.archive.is_none() && session.side_chat_parent_id.is_none()) {

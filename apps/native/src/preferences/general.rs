@@ -183,7 +183,7 @@ impl Preferences {
             return true;
         }
         if self.setup_receipt(command_id, result, waiting, cx)
-            || self.profile_receipt(command_id, result, cx)
+            || self.profile_receipt(command_id, result, waiting, cx)
         {
             return true;
         }
