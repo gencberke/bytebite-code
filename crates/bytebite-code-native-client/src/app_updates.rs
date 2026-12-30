@@ -274,6 +274,8 @@ impl Read for VerifiedPackage {
 // Public releases also carry platform-specific installation instructions.
 // Preserve example headings inside Markdown fences and keep CRLF intact.
 fn update_notes(body: &str) -> &str {
+    // ECMAScript trim treats the BOM as whitespace but preserves NEXT LINE.
+    let whitespace = |c: char| c == '\u{feff}' || (c.is_whitespace() && c != '\u{85}');
     let mut fence: Option<&str> = None;
     let mut offset = 0;
     for line in body.split_inclusive(['\n', '\r']) {
@@ -290,7 +292,9 @@ fn update_notes(body: &str) -> &str {
                 })
                 .filter(|m| m.len() >= 3);
             if let Some(open) = fence {
-                if marker.is_some_and(|m| m.starts_with(open) && left.trim_end() == m) {
+                if marker
+                    .is_some_and(|m| m.starts_with(open) && left.trim_end_matches(whitespace) == m)
+                {
                     fence = None;
                 }
             } else if marker.is_some() {
@@ -306,13 +310,13 @@ fn update_notes(body: &str) -> &str {
                         .trim_end_matches([' ', '\t'])
                         .eq_ignore_ascii_case("Install or update")
                 {
-                    return body[..offset].trim();
+                    return body[..offset].trim_matches(whitespace);
                 }
             }
         }
         offset += line.len();
     }
-    body.trim()
+    body.trim_matches(whitespace)
 }
 
 /// Run under the host's exclusive profile lock. A corrupt marker is never

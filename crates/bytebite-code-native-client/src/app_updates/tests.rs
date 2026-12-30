@@ -195,6 +195,11 @@ fn an_unbounded_stream_stops_at_the_byte_limit_or_the_next_cancelled_chunk() {
 
 #[test]
 fn release_notes_omit_installation_sections_but_keep_fenced_examples() {
+    assert_eq!(update_notes("\u{feff}Welcome\u{85}"), "Welcome\u{85}");
+    assert_eq!(
+        update_notes("~~~\nExample\n~~~\u{feff}\n## Install or update\nhidden"),
+        "~~~\nExample\n~~~"
+    );
     let body = "  Welcome\r\n~~~txt\r\n## Install or update\r\n~~~~\r\nDone.\r\n  ### INSTALL OR UPDATE ##\r\nhidden";
     assert_eq!(
         update_notes(body),
