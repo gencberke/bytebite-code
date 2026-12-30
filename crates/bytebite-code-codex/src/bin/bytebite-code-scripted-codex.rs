@@ -2036,6 +2036,14 @@ async fn serve() {
                     }
                     if scenario=="streamed" {
                         if !thread_state.streamed_more && dir.join("more").exists() {
+                            // The already streaming main Turn cannot consume the one-shot failure.
+                            if dir.join("fail-next-stream").is_file() {
+                                std::fs::remove_file(dir.join("fail-next-stream")).unwrap();
+                                notify("turn/completed",json!({"threadId":thread,"turn":{"id":turn,"status":"failed","error":{"message":"Codex lost its sandbox.","codexErrorInfo":"sandboxError","additionalDetails":null},"items":[]}})).await;
+                                thread_state.active=false;
+                                journal(&dir,"terminal",json!("failed"));
+                                continue;
+                            }
                             for delta in &STREAMED_CHUNKS[1..] {
                                 notify("item/agentMessage/delta",json!({"threadId":thread,"turnId":turn,"itemId":"assistant","delta":delta})).await;
                             }

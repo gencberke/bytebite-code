@@ -173,6 +173,14 @@ lock when the input method marks its next character. Quit must leave
 composition active. Release the lock, commit by moving focus, then check
 the complete draft after relaunch.
 
+In the visible `side-recovery` window, edit a stopped question with
+both literal Markdown and a quote from the main answer. The driver uses
+the Side quote action on a real passage, bypassing drag selection.
+It fails only the edited follow-up, then loses the accepted **Try again**
+receipt. **Check send** must preserve an independent Side draft and focus
+without another provider start. Compare both threads and all interrupt
+targets in the trace. The main answer keeps streaming until the final Stop.
+
 Use `side-stop-locked` to hold the store unreadable while opening a Side
 chat. Stop only the Side chat, release the lock and use Retry to load the
 editor. The next edit must reach its draft and the active main Session

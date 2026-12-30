@@ -60,6 +60,13 @@ enum Step {
     },
     InsertLongMessage,
     AddRecallQuote,
+    QuoteSidePassage {
+        passage: String,
+    },
+    CheckSideDraft {
+        text: String,
+        quote: Option<String>,
+    },
     BranchSearch {
         text: String,
     },
@@ -177,6 +184,10 @@ enum Step {
     ClickCheckDelivery,
     ClickCheckSide,
     ClickReopenSideDraft,
+    ClickSideStop,
+    ClickSideEdit,
+    ClickSideDelivery,
+    ClickSideRetry,
     ClickEditStopped,
     ClickEditQueued,
     ClickQueueEditor,
@@ -466,6 +477,7 @@ impl Plan {
                     step,
                     Step::Wait { .. }
                         | Step::CheckDraft { .. }
+                        | Step::CheckSideDraft { .. }
                         | Step::Capture
                         | Step::Click { .. }
                         | Step::Scroll { .. }
@@ -913,6 +925,35 @@ impl Plan {
                         .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
                         .await?;
                 }
+                Step::QuoteSidePassage { passage } => cx.update(|w, cx| -> Result<()> {
+                    desktop.update(cx, |d, cx| -> Result<()> {
+                        let key = d.active;
+                        ensure!(d.driver_side_editor(w, cx) && d.side_of(key).is_none(),
+                            "expected a focused new Side chat");
+                        let history = d.tabs[&key].history.as_ref().context("missing main history")?;
+                        let turn = history.control.latest_turn.as_ref().context("missing main Turn")?;
+                        ensure!(!passage.is_empty() && history.items.get(&turn.id).into_iter().flatten()
+                            .any(|item| item.kind == ItemKind::AssistantMessage
+                                && item.text.preview.contains(passage.as_str())), "passage unavailable");
+                        ensure!(d.start_side_quote(key, passage, w, cx), "Side quote rejected");
+                        Ok(())
+                    })?
+                })??,
+                Step::CheckSideDraft { text, quote } => cx.update(|_, cx| -> Result<()> {
+                    desktop.read_with(cx, |d, cx| -> Result<()> {
+                        let key = d.side_of(d.active).context("missing Side chat")?;
+                        let tab = d.tabs.get(&key).context("missing Side editor")?;
+                        let mut expected = super::Draft { text: text.clone(), ..Default::default() };
+                        if let Some(quote) = quote {
+                            expected.comments.push(super::edits::ReviewComment::Reply {
+                                quote: quote.clone(), comment: String::new(),
+                            });
+                        }
+                        ensure!(tab.draft == expected && tab.input.read(cx).value().as_ref() == text.as_str(),
+                            "wrong Side editor text or structured quote");
+                        Ok(())
+                    })?
+                })??,
                 Step::AddRecallQuote => cx.update(|w, cx| -> Result<()> {
                     require_editor(desktop, w, cx)?;
                     desktop.update(cx, |d, cx| -> Result<()> {
@@ -1010,6 +1051,10 @@ impl Plan {
                 | Step::ClickCheckDelivery
                 | Step::ClickCheckSide
                 | Step::ClickReopenSideDraft
+                | Step::ClickSideStop
+                | Step::ClickSideEdit
+                | Step::ClickSideDelivery
+                | Step::ClickSideRetry
                 | Step::ClickEditStopped
                 | Step::ClickEditQueued
                 | Step::ClickQueueEditor
@@ -1040,6 +1085,10 @@ impl Plan {
                             Step::ClickCheckDelivery => Control::CheckDelivery,
                             Step::ClickCheckSide => Control::CheckSide,
                             Step::ClickReopenSideDraft => Control::ReopenSideDraft,
+                            Step::ClickSideStop => Control::SideStop,
+                            Step::ClickSideEdit => Control::SideEdit,
+                            Step::ClickSideDelivery => Control::SideDelivery,
+                            Step::ClickSideRetry => Control::SideRetry,
                             Step::ClickEditStopped => Control::EditStopped,
                             Step::ClickEditQueued => Control::EditQueued,
                             Step::ClickQueueEditor => Control::QueueEditor,
@@ -1077,7 +1126,8 @@ impl Plan {
                                 control,
                                 Control::Output(
                                     OutputControl::Receipt | OutputControl::MessageRetry
-                                ) | Control::Archive(
+                                ) | Control::SideStop | Control::SideEdit | Control::SideDelivery | Control::SideRetry
+                                    | Control::Archive(
                                     ArchiveControl::Open | ArchiveControl::SettingsRestore
                                 )
                             ) || cx
@@ -1120,7 +1170,7 @@ impl Plan {
                         })??
                     };
                     cx.update(|w, cx| -> Result<()> {
-                        if matches!(step, Step::ClickRetry) {
+                        if matches!(step, Step::ClickRetry | Step::ClickSideRetry) {
                             // Split the real append-only wire log at the user action.
                             let root = self.directory.parent().context("missing driver root")?;
                             retry_offset =
@@ -2041,6 +2091,21 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    if let Some(t) = side {
+        state["side_session_id"] = json!(&t.session);
+        state["side_turn_id"] = json!(
+            t.control()
+                .and_then(|c| c.latest_turn.as_ref())
+                .map(|turn| &turn.id)
+        );
+        state["side_queued"] = json!(
+            d.side_of(d.active)
+                .and_then(|key| d.summary(key))
+                .map(|s| s.queue.entries.len())
+        );
+        state["side_sending"] = json!(t.sending.is_some());
+        state["side_uncertain"] = json!(t.uncertain);
+    }
     state["delivery_uncertain"] = json!(tab.is_some_and(|t| t.uncertain));
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
@@ -2248,6 +2313,10 @@ pub(super) enum Control {
     CheckDelivery,
     CheckSide,
     ReopenSideDraft,
+    SideStop,
+    SideEdit,
+    SideDelivery,
+    SideRetry,
     EditStopped,
     EditQueued,
     QueueEditor,
@@ -2269,6 +2338,14 @@ impl Control {
             Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
             Self::CheckSide => return Some(format!("check-side-{}", d.active)),
             Self::ReopenSideDraft => return Some(format!("reopen-draft-{}", d.side_of(d.active)?)),
+            Self::SideStop => return Some(format!("side-stop-{}", d.side_of(d.active)?)),
+            Self::SideDelivery => return Some(format!("side-retry-{}", d.side_of(d.active)?)),
+            Self::SideEdit => return Some(format!("edit-stopped-{}", d.side_of(d.active)?)),
+            Self::SideRetry => {
+                let key = d.side_of(d.active)?;
+                let turn = d.tabs.get(&key)?.control()?.latest_turn.as_ref()?;
+                return Some(format!("retry-turn-{key}-{}", turn.id));
+            }
             Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
             Self::Model => return Some(format!("model-{}", d.active)),
             Self::Permissions => return Some(format!("permissions-{}", d.active)),
@@ -2423,6 +2500,12 @@ impl Control {
             }
             Self::CheckSide => {
                 !d.covered() && d.popover.is_none() && d.side_shown(d.active) && d.online
+            }
+            Self::SideStop | Self::SideEdit | Self::SideDelivery | Self::SideRetry => {
+                !d.covered()
+                    && d.popover.is_none()
+                    && d.side_shown(d.active)
+                    && self.action_id(d, cx).is_some()
             }
             Self::ReopenSideDraft => {
                 !d.covered()

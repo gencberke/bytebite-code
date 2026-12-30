@@ -276,7 +276,9 @@ impl Desktop {
         match result {
             Ok(()) => {
                 if let Some(parent) = side {
-                    self.branches.cards.accepted(&parent);
+                    self.branches
+                        .cards
+                        .accepted(&parent, outcome.map(|o| o.receipt()));
                 }
             }
             Err(error) => {

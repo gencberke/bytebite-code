@@ -53,8 +53,8 @@ if (video) assert.ok(windows && !values.occluded, 'panel-video requires a visibl
 const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
-if (name === 'idle-composer') {
-  assert.ok(!values.background && !values.occluded, 'The idle composer requires a focused window')
+if (name === 'idle-composer' || name === 'side-recovery') {
+  assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
 }
 if (
   values.background &&
@@ -416,9 +416,16 @@ try {
     await writeFile(join(control, 'read-available'), '', { flag: 'wx' })
   }
   // Working can precede provider dispatch. Gate Stop on the scripted peer.
-  const streams = journey.unavailableSideHistory ? 2 : journey.unavailableMainHistory ? 1 : 0
+  const streams =
+    journey.unavailableSideHistory || name === 'side-recovery' ? 2 : journey.unavailableMainHistory ? 1 : 0
   if (streams && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"', streams))) {
     await writeFile(join(control, 'provider-streaming'), '')
+  }
+  if (name === 'side-recovery' && (await observed(eventsFile, '"name":"arm-side-failure"'))) {
+    await writeFile(join(control, 'fail-next-stream'), '', { flag: 'wx' })
+    if (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"', 3)) {
+      await writeFile(join(control, 'side-retried'), '', { flag: 'wx' })
+    }
   }
   const [code, signal] = await exit
   await writeFile(path('stderr.log'), stderr)
@@ -572,8 +579,8 @@ try {
     const work = ['thread/start', 'thread/resume', 'thread/inject_items', 'turn/start', 'turn/steer']
     assert.ok(!before.some((e) => e.direction === 'out' && work.includes(e.message.method)), 'work before Enter')
   }
-  if (journey.retry) {
-    const clicks = events.filter((e) => e.op === 'click_retry')
+  if (journey.retry || name === 'side-recovery') {
+    const clicks = events.filter((e) => e.op === (journey.retry ? 'click_retry' : 'click_side_retry'))
     const offset = clicks.at(-1)?.state.wire_bytes_before_retry
     assert.ok(Number.isSafeInteger(offset) && offset > 0 && offset < wire.length, 'missing retry boundary')
     beforeRetry = parseLines(wire.subarray(0, offset))

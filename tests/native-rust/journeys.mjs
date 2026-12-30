@@ -16,6 +16,10 @@ const switchList = (direction, list) => [
   wait({ workspace_list: list })
 ]
 const side = (text, submit = false) => ({ op: 'input', target: 'side', text, submit })
+const passage = 'Second streamed chunk.'
+const opening = '> Explain this'
+const followup = opening + ' in detail'
+const sideNote = 'Keep this separate'
 const close = click(1015, 18)
 const undo = click(1214, 80)
 const outputText = (letter) => (letter.repeat(63) + '\n').repeat(256)
@@ -2768,6 +2772,54 @@ export const journeys = {
       capture
     ]
   },
+  'side-recovery': {
+    steps: [
+      ...openSide(true),
+      { op: 'quote_side_passage', passage },
+      wait({ side_editor: true }),
+      side(opening, true),
+      { op: 'await_signal', name: 'provider-streaming' },
+      wait({ side_status: 'working', side_history: true, side_draft_loaded: true }),
+      { op: 'click_side_stop' },
+      wait({ side_status: 'interrupted', status: 'working', side_draft_bytes: 0 }),
+      capture,
+      { op: 'click_side_edit' },
+      wait({ side_editor: true, side_input_bytes: opening.length }),
+      { op: 'check_side_draft', text: opening, quote: passage },
+      capture,
+      press('end'),
+      side(' in detail'),
+      { op: 'check_side_draft', text: followup, quote: passage },
+      { op: 'mark', name: 'arm-side-failure' },
+      { op: 'await_signal', name: 'fail-next-stream' },
+      side('', true),
+      wait({ side_status: 'failed', side_sending: false, side_draft_bytes: 0, side_editor: true }),
+      side(sideNote),
+      { op: 'check_side_draft', text: sideNote },
+      capture,
+      { op: 'lose_followup' },
+      { op: 'click_side_retry' },
+      { op: 'await_signal', name: 'side-retried' },
+      wait({ side_status: 'working', side_sending: false, side_uncertain: true, status: 'working' }),
+      { op: 'check_side_draft', text: sideNote },
+      { op: 'click_side_delivery' },
+      wait({
+        side_status: 'working',
+        side_sending: false,
+        side_uncertain: false,
+        status: 'working',
+        side_editor: true
+      }),
+      { op: 'check_side_draft', text: sideNote },
+      capture,
+      { op: 'click_side_stop' },
+      wait({ side_status: 'interrupted', status: 'working' }),
+      { op: 'click_stop' },
+      wait({ status: 'interrupted', side_status: 'interrupted' }),
+      { op: 'check_side_draft', text: sideNote },
+      capture
+    ]
+  },
   'side-stop-locked': {
     steps: [
       ...openSide(true),
@@ -3097,6 +3149,48 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(starts.length, 0, 'import must never start a provider turn')
     assert.equal(interrupts.length, 0, 'import must not interrupt another conversation')
     return 0
+  }
+  if (name === 'side-recovery') {
+    const before = beforeRetry.filter((e) => e.direction === 'out' && e.message.method === 'turn/start')
+    assert.equal(before.length, 3, 'dispatch before Try again')
+    const terminals = beforeRetry
+      .filter((e) => e.direction === 'in' && e.message.method === 'turn/completed')
+      .map((e) => [e.message.params.threadId, e.message.params.turn.status])
+    assert.deepEqual(terminals, [
+      [ids[1], 'interrupted'],
+      [ids[1], 'failed']
+    ])
+    assert.equal(starts.length, 4)
+    assert.ok(ids[0] && ids[1] && ids[0] !== ids[1])
+    assert.deepEqual(ids.slice(2), [ids[1], ids[1]])
+    assert.equal(params('thread/start').length, 2)
+    assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
+    assert.deepEqual(interrupts, [ids[1], ids[1], ids[0]])
+    assert.equal(starts[0].input[0].text, question)
+    assert.ok(starts[1].input.at(-1).text.endsWith('\nSide request:\n' + opening + '\n\n> ' + passage))
+    assert.equal(starts[2].input.length, 1)
+    assert.equal(starts[2].input[0].text, followup + '\n\n> ' + passage)
+    assert.deepEqual(starts[3], starts[2], 'retry changed the input or run settings')
+    const [main, stopped, edited, failed, retried, final] = events.filter((e) => e.capture).map((e) => e.state)
+    assert.ok(main.session_id && main.turn_id && stopped.side_session_id && main.session_id !== stopped.side_session_id)
+    for (const frame of [stopped, edited, failed, retried, final]) {
+      assert.equal(frame.session_id, main.session_id)
+      assert.equal(frame.turn_id, main.turn_id)
+      assert.equal(frame.side_session_id, stopped.side_session_id)
+      assert.ok(frame.side_turn_id)
+      assert.deepEqual([frame.queued, frame.side_queued, frame.draft_bytes], [0, 0, 0])
+    }
+    assert.ok(edited.side_editor && failed.side_editor)
+    const [lost, ...extra] = final.delivery_events
+    assert.deepEqual(extra, [])
+    assert.ok(lost.lost && lost.accepted && !lost.check && lost.kind === 'send')
+    assert.equal(lost.token, lost.receipt)
+    assert.equal(lost.session, stopped.side_session_id)
+    assert.equal(lost.turn, retried.side_turn_id)
+    assert.equal(edited.side_turn_id, stopped.side_turn_id)
+    assert.equal(new Set([stopped.side_turn_id, failed.side_turn_id, retried.side_turn_id]).size, 3)
+    assert.equal(final.side_turn_id, retried.side_turn_id)
+    return starts.length
   }
   if (name === 'main' || Object.hasOwn(journeys, name)) {
     const hasSide = ['side-stop', 'side-stop-locked', 'side-undo'].includes(name)

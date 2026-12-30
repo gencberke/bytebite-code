@@ -149,6 +149,9 @@ impl Desktop {
         {
             return None;
         }
+        if self.is_side(key) {
+            return self.side_try_again(key, turn, transcript(self.palette), cx);
+        }
         let target = self.retry_target(key, cx)?;
         if target.message.turn_id != turn.id
             || target.message.session_id != turn.session_id

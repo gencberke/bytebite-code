@@ -505,28 +505,31 @@ impl DraftStore {
     /// No receipt means no call. A refused delivery retires only that identity.
     /// The editor is disabled until the receipt arrives. On refusal its text
     /// stays in memory for correction, never in the next window.
-    pub fn settle_side(&self, key: &str, receipt: &CommandReceipt) -> Result<(), String> {
+    pub fn settle_side(&self, key: &str, receipt: &CommandReceipt) -> Result<Draft, String> {
         let tx = self.transaction()?;
-        let pending = self.pending(LOCAL, key)?;
-        let [
-            Command::SendMessage {
-                command_id,
-                session_id,
-                ..
-            },
-        ] = pending.as_slice()
-        else {
+        let mut attempts = self.entry(LOCAL, key)?.attempts;
+        let [attempt] = attempts.as_slice() else {
             return Err("Missing side chat delivery record.".into());
+        };
+        let Command::SendMessage {
+            command_id,
+            session_id,
+            text,
+        } = &attempt.command
+        else {
+            return Err("Invalid side chat delivery record.".into());
         };
         if command_id != &receipt.command_id
             || session_key(session_id) != key
             || receipt.session_id.as_ref().is_some_and(|s| s != session_id)
             || (receipt.accepted && receipt.session_id.is_none())
+            || attempt.sent.outgoing_text() != *text
         {
             return Err("Could not verify the side chat receipt.".into());
         }
         self.discard_session(LOCAL, session_id)?;
-        tx.commit().map_err(error)
+        tx.commit().map_err(error)?;
+        Ok(attempts.remove(0).sent)
     }
 
     pub fn settle(

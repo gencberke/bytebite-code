@@ -193,6 +193,17 @@ impl Desktop {
             if tab.active_turn().is_none() && summary.latest_turn_status.is_active() {
                 return Err("The active turn is changing. Try again.".into());
             }
+            if let Some(fork) = &summary.fork
+                && summary.provider_conversation_reference.is_none()
+                && self
+                    .model
+                    .session(&fork.source_id)
+                    .is_some_and(|source| source.latest_turn_status.is_active())
+            {
+                return Err(
+                    "Wait for the source session to finish its turn before sending.".into(),
+                );
+            }
             if summary.fork.is_some()
                 && summary.provider_conversation_reference.is_none()
                 && (tab.active_turn().is_some()
@@ -309,6 +320,12 @@ impl Desktop {
             cx.notify();
             return;
         }
+        // A failed-Turn retry may have a different payload from the Side
+        // draft. Check the durable command, never submit the visible text.
+        if self.is_side(key) && self.tabs[&key].uncertain {
+            self.check_delivery(key, window, cx);
+            return;
+        }
         self.edit_in_place(key);
         if self.tabs[&key].intake.busy() {
             self.wait_for_intake(key, alternate, cx);
@@ -352,7 +369,7 @@ impl Desktop {
         } else {
             None
         };
-        if self.submit_side(key, retry.as_ref(), cx) {
+        if self.block_side_send(key, cx) {
             return;
         }
         if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
@@ -597,6 +614,7 @@ impl Desktop {
             }
             Ok((delivery, other)) => {
                 let edits::Delivered {
+                    side_sent,
                     receipt,
                     next:
                         edits::Opened {
@@ -612,10 +630,14 @@ impl Desktop {
                 } else {
                     other.unwrap_or(key)
                 };
+                let preserve_side =
+                    side_sent.is_some_and(|sent| self.finish_side_request(dest, &receipt, sent));
                 let tab = self.tabs.get_mut(&dest).unwrap();
                 tab.editor = editor;
                 tab.set_uncertain(uncertain, &self.composers);
-                if receipt.accepted {
+                if receipt.accepted && preserve_side {
+                    tab.fault = None;
+                } else if receipt.accepted {
                     if tab.draft.text != draft.text {
                         tab.input.update(cx, |input, cx| {
                             input.set_value(navigation::editor_text(&draft.text), window, cx)

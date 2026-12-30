@@ -72,6 +72,8 @@ pub struct Opened {
 }
 
 pub struct Delivered {
+    /// Exact window-local Side input, recovered before its journal row is retired.
+    pub side_sent: Option<Draft>,
     pub receipt: CommandReceipt,
     pub next: Opened,
     pub keep_editor: bool,
@@ -419,8 +421,9 @@ impl Composers {
         let unavailable =
             first && outcome.receipt().accepted && !self.first_destination_available(&outcome)?;
         let receipt = outcome.receipt;
+        let mut side_sent = None;
         let result = if editor.side {
-            self.store.settle_side(editor.key(), &receipt)?;
+            side_sent = Some(self.store.settle_side(editor.key(), &receipt)?);
             drafts::Settlement {
                 matched_attempt: true,
                 draft: Draft::default(),
@@ -443,6 +446,7 @@ impl Composers {
             editor.clone()
         };
         Ok(Delivered {
+            side_sent,
             receipt,
             next: Opened {
                 editor: next,

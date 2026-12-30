@@ -6,6 +6,8 @@ use edits::ReviewComment;
 pub(super) struct Editor {
     pub input: Entity<TextareaState>,
     pub draft: Draft,
+    // A reloaded launch contains only wire text, never inferred quote chips.
+    pub submitted: Option<String>,
     _listen: Subscription,
 }
 
@@ -76,6 +78,7 @@ impl Desktop {
                     text,
                     ..Default::default()
                 },
+                submitted: None,
                 _listen: listen,
             },
         );
@@ -163,6 +166,14 @@ impl Desktop {
         // the card so the new editor can inherit it only if the user stays.
         let transfer_focus = editor.input.focus_handle(cx).is_focused(w);
         self.launch(key, &session_id, Intent::SideChat { text }, cx);
+        if let Some(token) = self
+            .branches
+            .pending(&session_id, false)
+            .map(|op| op.token().to_owned())
+            && let Some(editor) = self.branches.cards.drafts.get_mut(&session_id)
+        {
+            editor.submitted = Some(token);
+        }
         if transfer_focus
             && self.branches.pending(&session_id, false).is_some()
             && let Some(focus) = self.branches.cards.focus.get(&session_id)

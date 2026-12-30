@@ -3,9 +3,11 @@
 use super::*;
 mod card;
 mod draft;
+mod sent;
 
 #[derive(Default)]
 pub(super) struct Cards {
+    sent: HashMap<String, sent::Request>,
     shown: HashSet<String>,
     // The same parent can host a fresh draft before an older close is acknowledged.
     bound: HashMap<String, String>,
@@ -40,9 +42,15 @@ impl Desktop {
             .iter()
             .filter(|(key, tab)| {
                 tab.archive.is_none()
-                    && tab.sending.is_none()
-                    && !tab.uncertain
                     && self.is_side(**key)
+                    && ((tab.sending.is_none() && !tab.uncertain)
+                        || tab.session.as_ref().is_some_and(|id| {
+                            self.branches
+                                .cards
+                                .sent
+                                .get(id)
+                                .is_some_and(|r| r.retry.is_some())
+                        }))
             })
             .map(|(_, tab)| {
                 (
@@ -114,59 +122,27 @@ impl Desktop {
 
     // Follow-ups go through the existing durable composer journal. Never let
     // its general queue/steer fallback redirect a side-chat submission.
-    pub(in crate::desktop) fn submit_side(
-        &mut self,
-        key: TabId,
-        retry: Option<&Command>,
-        cx: &mut Cx,
-    ) -> bool {
+    pub(in crate::desktop) fn block_side_send(&mut self, key: TabId, cx: &mut Cx) -> bool {
         let Some(chat) = self.summary(key) else {
             return false;
         };
-        let tab = &self.tabs[&key];
-        if chat.side_chat_parent_id.is_none() {
-            if retry.is_none()
-                && chat.provider_conversation_reference.is_none()
-                && let Some(fork) = &chat.fork
-                && self
-                    .model
-                    .session(&fork.source_id)
-                    .is_some_and(|s| s.latest_turn_status.is_active())
-            {
-                self.notice =
-                    Some("Wait for the source session to finish its turn before sending.".into());
-                cx.notify();
-                return true;
-            }
+        let Some(parent) = &chat.side_chat_parent_id else {
             return false;
-        }
-        if let Some(block) = self
-            .configuration
-            .blocked(chat.side_chat_parent_id.as_deref())
-        {
+        };
+        let tab = &self.tabs[&key];
+        if let Some(block) = self.configuration.blocked(Some(parent)) {
             self.notice = Some(block.into());
             cx.notify();
             return true;
         }
-        let allowed = if chat.side_chat_expires_at_ms.is_some()
-            || self.closing_side(&chat.id)
-            || chat
-                .side_chat_parent_id
-                .as_deref()
-                .is_some_and(|owner| self.branches.pending(owner, false).is_some())
-            || !self.active_conversation(key)
-            || self.covered()
-        {
-            false
-        } else {
-            can_follow_up(
-                chat,
-                &tab.draft,
-                tab.active_turn().is_some() || tab.pending_branch.is_some(),
-                tab.uncertain,
-                retry,
-            )
-        };
+        let allowed = !self.closing_side(&chat.id)
+            && self.branches.pending(parent, false).is_none()
+            && self.active_conversation(key)
+            && !self.covered()
+            && !tab.uncertain
+            && tab.active_turn().is_none()
+            && tab.pending_branch.is_none()
+            && can_follow_up(chat, &tab.draft);
         if !allowed {
             self.notice=Some("Wait for Side chat to finish and resolve any requests. Only text and quoted replies are supported.".into());
             cx.notify();
@@ -246,15 +222,22 @@ impl Desktop {
         let block = self.configuration.blocked(Some(parent));
         if let Some(reason) = block {
             controls = controls.child(caption(reason, p));
+        } else if tab.checking_delivery {
+            controls = controls.child(caption("Checking delivery…", p));
         } else if tab.sending.is_some() {
             controls = controls.child(caption("Sending…", p));
         } else if tab.uncertain {
             controls = controls.child(button(
                 format!("side-retry-{key}"),
-                "Retry original message",
+                "Check send",
                 p,
                 cx,
-                move |this, w, cx| this.submit(key, false, w, cx),
+                move |this, w, cx| {
+                    if this.online && this.active_conversation(key) {
+                        this.check_delivery(key, w, cx);
+                        this.focus_conversation(key, w, cx);
+                    }
+                },
             ));
         }
         let active = self.side_stop_turn(key);
@@ -301,8 +284,7 @@ impl Desktop {
             && block.is_none()
             && tab.sending.is_none()
             && !tab.uncertain
-            && !chat.latest_turn_status.is_active()
-            && chat.pending_requests == 0
+            && can_follow_up(chat, &tab.draft)
             && !tab.draft.outgoing_text().trim().is_empty()
         {
             controls = controls.child(
@@ -514,6 +496,9 @@ impl Desktop {
 
     pub(in crate::desktop) fn forget_side(&mut self, session: &str) {
         let cards = &mut self.branches.cards;
+        cards
+            .sent
+            .retain(|chat, request| chat != session && request.parent != session);
         cards.shown.remove(session);
         cards
             .bound
@@ -548,11 +533,6 @@ impl Cards {
 
     pub(super) fn has_draft(&self, parent: &str) -> bool {
         self.drafts.contains_key(parent)
-    }
-
-    pub(super) fn accepted(&mut self, parent: &str) {
-        self.drafts.remove(parent);
-        self.undo.remove(parent);
     }
 }
 
@@ -666,25 +646,10 @@ fn relative<'a>(
     }
 }
 
-fn can_follow_up(
-    chat: &SessionSummary,
-    draft: &Draft,
-    busy: bool,
-    uncertain: bool,
-    retry: Option<&Command>,
-) -> bool {
-    if chat.side_chat_parent_id.is_none()
-        || chat.archive.is_some()
-        || chat.side_chat_expires_at_ms.is_some()
-    {
-        return false;
-    }
-    if let Some(command) = retry {
-        return uncertain
-            && matches!(command,Command::SendMessage{session_id,..} if session_id==&chat.id);
-    }
-    !uncertain
-        && !busy
+fn can_follow_up(chat: &SessionSummary, draft: &Draft) -> bool {
+    chat.side_chat_parent_id.is_some()
+        && chat.archive.is_none()
+        && chat.side_chat_expires_at_ms.is_none()
         && !chat.latest_turn_status.is_active()
         && chat.pending_requests == 0
         && !chat.queue.paused
@@ -741,46 +706,23 @@ mod tests {
     }
 
     #[::core::prelude::v1::test]
-    fn follow_ups_never_queue_or_retry_a_different_session() {
+    fn side_follow_ups_wait_for_an_open_idle_chat() {
         let mut row = chat("main", "side", None);
         let draft = Draft {
             text: "Next".into(),
             ..Default::default()
         };
-        assert!(can_follow_up(&row, &draft, false, false, None));
+        assert!(can_follow_up(&row, &draft));
         row.pending_requests = 1;
-        assert!(!can_follow_up(&row, &draft, false, false, None));
+        assert!(!can_follow_up(&row, &draft));
         row.pending_requests = 0;
         row.latest_turn_status = TurnStatus::Working;
-        assert!(!can_follow_up(&row, &draft, false, false, None));
-        let original = |owner: &str| Command::SendMessage {
-            command_id: "same-id".into(),
-            session_id: owner.into(),
-            text: "Next".into(),
-        };
-        assert!(!can_follow_up(
-            &row,
-            &draft,
-            true,
-            true,
-            Some(&original("main"))
-        ));
-        assert!(can_follow_up(
-            &row,
-            &draft,
-            true,
-            true,
-            Some(&original("side"))
-        ));
+        assert!(!can_follow_up(&row, &draft));
         row.latest_turn_status = TurnStatus::Completed;
-        assert!(!can_follow_up(&row, &draft, false, true, None));
+        row.queue.paused = true;
+        assert!(!can_follow_up(&row, &draft));
+        row.queue.paused = false;
         row.side_chat_expires_at_ms = Some(10.);
-        assert!(!can_follow_up(
-            &row,
-            &draft,
-            false,
-            true,
-            Some(&original("side"))
-        ));
+        assert!(!can_follow_up(&row, &draft));
     }
 }

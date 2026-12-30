@@ -81,7 +81,12 @@ fn only_an_unconfirmed_side_message_can_be_recovered_after_restart() {
     let dir = tempdir().unwrap();
     let key = session_key("one");
     for accepted in [false, true] {
-        let command = send(if accepted { "a" } else { "b" }, "private");
+        let mut original = draft("private");
+        original.comments.push(ReviewComment::Reply {
+            quote: "literal > and\nmore".into(),
+            comment: String::new(),
+        });
+        let command = send(if accepted { "a" } else { "b" }, &original.outgoing_text());
         let store = DraftStore::open(dir.path()).unwrap();
         assert!(
             store
@@ -90,7 +95,7 @@ fn only_an_unconfirmed_side_message_can_be_recovered_after_restart() {
         );
         assert_eq!(store.load(LOCAL, &key).unwrap(), Draft::default());
         store
-            .prepare_side(&key, &draft("private"), command.clone())
+            .prepare_side(&key, &original, command.clone())
             .unwrap();
         drop(store);
         let store = DraftStore::open(dir.path()).unwrap();
@@ -107,9 +112,12 @@ fn only_an_unconfirmed_side_message_can_be_recovered_after_restart() {
                 .is_err()
         );
         assert_eq!(store.pending(LOCAL, &key).unwrap(), [command.clone()]);
-        store
-            .settle_side(&key, &receipt(&command, accepted))
-            .unwrap();
+        assert_eq!(
+            store
+                .settle_side(&key, &receipt(&command, accepted))
+                .unwrap(),
+            original
+        );
         drop(store);
         let store = DraftStore::open(dir.path()).unwrap();
         assert_eq!(store.load(LOCAL, &key).unwrap(), Draft::default());
