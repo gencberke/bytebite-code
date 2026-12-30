@@ -69,7 +69,10 @@ Wakeups and available task energy cover the sampled processes only.
 On this Mac a positive-control Metal workload still returned zero task GPU
 time. Treat it as unavailable. No display trace established missed frames.
 
-Each scored route ran twice in opposite order. The two-pane and preview routes
+Each scored route ran twice in opposite order. That gives one pair per
+order and no within-order replication. The amended baseline had zero
+rejections in two launches per client. Compare only within each route,
+then repeat on a single final candidate. The two-pane and preview routes
 predate the per-sample display-sleep and console checks in `f9f72f43`.
 They have foreground checks and power measurements. Use the stronger check
 for follow-up comparisons. The test drivers changed between routes. There
@@ -174,7 +177,7 @@ A callback is only an opportunity to display a frame.
 ## Exclusions and follow-up
 
 The original stream series on `c2114501` and `5cd2d0e7` included a pair
-missing two short-lived helpers. Even in the other pairs, WebKit could
+missing two short-lived helpers (one of two native launches, neither beta launch). Even in the other pairs, WebKit could
 report a partial in the DOM before the following animation callback. In
 the first dedicated callback run, the next key arrived up to 27 ms before
 that callback. Preserve those records as diagnostics. The reported baseline
@@ -205,12 +208,12 @@ overall pairs. The two views receive different Escape messages. In the
 sandboxed beta frame the WebKit IPC handler name was visible. No IPC call
 was attempted. The page could not read parent content or browser storage.
 
-| Pair and app | Median MiB | Peak MiB | CPU % | Idle wakeups/s | Interrupt wakeups/s | J |
+| Pair and app | Median MiB | Peak MiB | CPU % | Idle wakeups/s | Interrupt wakeups/s | mJ |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1-gpui | 98.1262 | 98.5481 | 0.0192 | 0.5001 | 2.1670 | 0.0005 |
-| 1-tauri | 334.0035 | 334.5660 | 0.1624 | 2.0336 | 23.4031 | 0.0049 |
-| 2-gpui | 100.5325 | 100.9700 | 0.0189 | 0.0666 | 2.0993 | 0.0006 |
-| 2-tauri | 333.1913 | 333.7538 | 0.1646 | 2.1007 | 23.4411 | 0.0048 |
+| 1-gpui | 98.13 | 98.55 | 0.02 | 0.50 | 2.17 | 0.5 |
+| 1-tauri | 334.00 | 334.57 | 0.16 | 2.03 | 23.40 | 4.9 |
+| 2-gpui | 100.53 | 100.97 | 0.02 | 0.07 | 2.10 | 0.6 |
+| 2-tauri | 333.19 | 333.75 | 0.16 | 2.10 | 23.44 | 4.8 |
 
 ## Reliability before the split
 
@@ -224,13 +227,33 @@ negative result describes a reference behavior to protect against.
 | Reconnect | The renderer lost 1,796 events. A new subscription restored the 64 KiB stream. One provider request, same Session, Turn and local note after Quit and reopen. | `2026-12-30T01-31-44.331Z` |
 | Retry and quit immediately | Both trials showed the corrected stored text in the page, then recovered the earlier marker after relaunch. No sends. | `2026-12-30T01-32-20.833Z`, `2026-12-30T01-33-38.403Z` |
 | Retry and observe backing file | The retried text appeared in private storage 470 ms after the edit observation and survived relaunch. No sends. A fixed delay cannot guarantee durability. | `2026-12-30T01-33-14.700Z` |
-| Enter at quota | Beta started a Turn. The scripted peer received the complete plain local edit once while the origin was full. No saved pending entry was visible. | `2026-12-30T01-33-33.535Z` |
+| Enter at quota | Beta started a Turn. The scripted peer received the complete plain local edit once while the origin was full. The probe only checked the New session pending key after Enter. | `2026-12-30T01-33-33.535Z` |
+
+### Stronger recovery checks
+
+A second probe verifies the initial text in the private backing file before
+applying quota in chunks. It observes all local pending keys at each sample.
+A transient entry can still escape observation. The following single trials
+used the same staged reference. Host and scripted peer counts agreed in
+each run and all four processes passed cleanup checks.
+
+| Probe | Observation | Evidence directory on 30 December UTC |
+| --- | --- | --- |
+| Reconnect | After 796 dropped events the replacement subscription showed the first 33,536 bytes. The remainder of the 64 KiB reply arrived while working. One request, exact rendered paragraphs, same Turn and draft after relaunch. | `2026-12-30T02-01-01.590Z` |
+| Quit immediately | The final corrected text was visible in page storage. Relaunch recovered the initial question, losing the suffix. No sends. | `2026-12-30T02-01-10.617Z` |
+| Observe backing file | Retried bytes seen after 526 ms, correct text on relaunch, no sends. This is an observation time, not a durability guarantee. | `2026-12-30T02-01-17.364Z` |
+| Enter at quota | One Turn started with the complete unsaved text. No local pending entry observed at the Enter or peer-received checkpoints. | `2026-12-30T02-01-24.637Z` |
+
+These are separate functional probes. Browser quota and SQLite contention
+are different faults. Do not combine the results into a paired success rate.
 
 The native writer-lock journey on `c2114501` with runner `4cb13ab7`
 refused Enter, retained the original row and the visible edit, retried on
 the next change and reopened the corrected draft with zero sends. The
-Enter step took 5.147 s, with 5.234 s from edit to refusal. Keep refusal and durability.
-Remove the synchronous wait. The first [integration checks](native-rust-integration.md)
+Enter step took 5.147 s, with 5.234 s from edit to refusal. With `908c6a80` a diagnostic driver recorded 33 ms for Enter and 149 ms
+from edit to refusal, again with no provider send and the corrected text
+after relaunch. The writer uses FULL synchronous mode. This isolates
+contention and does not bound slow disk writes. The first [integration checks](native-rust-integration.md)
 cover native recovery and Stop while disconnected. Receiver overflow,
 offline subscription loss and a provider failure are different conditions.
 An unattended crash while work is running still needs a process-level check.

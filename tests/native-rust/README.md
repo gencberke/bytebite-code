@@ -148,12 +148,15 @@ node tests/native-rust/reference.mjs "$BETA_STAGE" --recovery retry-stored
 node tests/native-rust/reference.mjs "$BETA_STAGE" --recovery quota-send
 ```
 
-- `reconnect` pauses the real renderer receiver during a scripted burst.
-  Require dropped events, a new subscription, the complete reply, one send
-  and recovery of the same Session draft after quitting and relaunching.
-- The storage probes require a fresh marker in a private browser database
-  or log before filling a single temporary storage key up to the origin quota.
-  A missing marker or a quota above the cap prevents the comparison.
+- `reconnect` pauses the renderer receiver during a scripted burst.
+  Hold back the tail until a fresh subscription recovers the exact partial
+  reply. Verify live delivery of the remaining text, then completion.
+  Require one send and the same reply and draft after Quit and relaunch.
+- The storage probes verify a fresh marker and the initial text in a private
+  browser database or log before adding bounded temporary chunks up to
+  the origin quota. Missing evidence or a quota above the cap prevents
+  the comparison. Pending state covers all local composer keys at the
+  observed instant. It cannot rule out entries between observations.
 - `retry` frees space, appends a character and quits immediately through the
   app's Quit command. `retry-stored` also waits for the retried text in the
   private backing file. Only a cold reopen proves the result in either case.
