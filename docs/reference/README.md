@@ -27,6 +27,7 @@ are recorded in the [Capy appearance study](../design/capy-appearance-study.md).
 - [Native desktop checkpoint, 28 December 2026](native-rust-checkpoint-2026-12-28.md) — GEN-410 implementation, measured results, open risks and restart order.
 - [Native desktop checkpoint, 29 December 2026](native-rust-checkpoint-2026-12-29.md) — paired measurements and their limits.
 - [Native desktop integration](native-rust-integration.md) — ordered Windows changes, Mac decisions and combined checks.
+- [Native desktop comparison](native-rust-comparison.md) — pre-split beta.1 behavior inventory, matched Mac observations, exclusions and recovery.
 - [Windows development](native-rust-windows-development.md) — beta.1 feature map and original driver evidence.
 - [Windows recovery checkpoint](native-rust-windows-recovery.md) — local GEN-410 changes, driver evidence, permission recovery and work to reconcile on the Mac.
 - [T3 Code side chats](t3code-side-chat-findings.md) — panel navigation, starting beside an active Turn, context limits and recovery for GEN-374.

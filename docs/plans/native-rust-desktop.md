@@ -6,6 +6,7 @@ Status: active
 [28 December checkpoint](../reference/native-rust-checkpoint-2026-12-28.md) ·
 [29 December measurements](../reference/native-rust-checkpoint-2026-12-29.md) ·
 [Integration and change ledger](../reference/native-rust-integration.md) ·
+[Behavior inventory and paired comparison](../reference/native-rust-comparison.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
