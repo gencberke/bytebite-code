@@ -422,6 +422,22 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (name === 'inspector-tasks-retry' && (await observed(eventsFile, '"name":"before-stop"'))) {
+    const thread = (await lines('trace/codex.jsonl')).find(
+      (e) => e.direction === 'out' && e.message.method === 'turn/start'
+    ).message.params.threadId
+    assert.match(thread, /^shared-[0-9]+-[0-9]+$/)
+    const hold = join(control, 'hold-stop-' + thread)
+    await writeFile(hold, '', { flag: 'wx' })
+    await writeFile(join(control, 'hold-ready'), '', { flag: 'wx' })
+    assert.ok(await observed(eventsFile, '"name":"stop-unconfirmed"'))
+    const sent = (await lines('trace/codex.jsonl')).filter(
+      (e) => e.direction === 'out' && e.message.method === 'thread/backgroundTerminals/terminate'
+    )
+    assert.equal(sent.length, 1, 'Stop retried without user input')
+    await rm(hold)
+    await writeFile(join(control, 'retry-stop'), '', { flag: 'wx' })
+  }
   if (name === 'saved-images' && (await observed(eventsFile, '"name":"hold-chart"'))) {
     // Only the exact driver-generated PNG under this run's private store may be held.
     const marker = (await lines('evidence/events.jsonl')).find((e) => e.name === 'hold-chart')

@@ -1399,7 +1399,9 @@ const editSibling = (text, alternate) => [
 const taskPrefix = '[Output truncated: 17874 bytes dropped]\n'
 const taskFirstPage = taskPrefix + 'é'.repeat(Math.floor((16384 - taskPrefix.length) / 2))
 const taskPrompt = 'Leave two commands running'
-function taskDetails(gap = false) {
+function taskDetails(mode = 'normal') {
+  const gap = mode === 'gap'
+  const retry = mode === 'retry'
   const both = { menu: 'detail', details_ready: true, both_running: true }
   return {
     taskDetails: true,
@@ -1437,6 +1439,12 @@ function taskDetails(gap = false) {
       { op: 'task_row', control: 'hover' },
       capture,
       ...(gap ? [{ op: 'hold_control' }] : []),
+      ...(retry
+        ? [
+            { op: 'mark', name: 'before-stop' },
+            { op: 'await_signal', name: 'hold-ready' }
+          ]
+        : []),
       { op: 'task_row', control: 'stop' },
       ...(gap
         ? [
@@ -1447,6 +1455,14 @@ function taskDetails(gap = false) {
             { op: 'release_dispatch' },
             { op: 'wait_offline_task_stop' },
             { op: 'release_reconnect' }
+          ]
+        : []),
+      ...(retry
+        ? [
+            wait({ menu: 'detail', first_stop_unconfirmed: true }),
+            { op: 'mark', name: 'stop-unconfirmed' },
+            { op: 'await_signal', name: 'retry-stop' },
+            { op: 'task_row', control: 'stop' }
           ]
         : []),
       wait({ online: true, menu: 'detail', details_ready: true, only_second_running: true }),
@@ -1679,7 +1695,8 @@ export const journeys = {
     ]
   },
   'inspector-tasks': taskDetails(),
-  'inspector-tasks-gap': taskDetails(true),
+  'inspector-tasks-gap': taskDetails('gap'),
+  'inspector-tasks-retry': taskDetails('retry'),
   'delegate-approvals': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
@@ -5239,12 +5256,14 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       [[threadId, turn.id]]
     )
     const terminate = 'thread/backgroundTerminals/terminate'
+    const attempts = name === 'inspector-tasks-retry' ? 2 : 1
     assert.deepEqual(
       params(terminate).map((p) => [p.threadId, p.processId]),
-      [[threadId, 'job-1']]
+      Array.from({ length: attempts }, () => [threadId, 'job-1'])
     )
-    const stop = trace.find((e) => e.direction === 'out' && e.message.method === terminate)
-    assert.ok(trace.indexOf(stop) > trace.indexOf(completed[0]))
+    const stops = trace.filter((e) => e.direction === 'out' && e.message.method === terminate)
+    const stop = stops.at(-1)
+    assert.ok(trace.indexOf(stops[0]) > trace.indexOf(completed[0]))
     const replied = trace
       .slice(trace.indexOf(stop) + 1)
       .find(

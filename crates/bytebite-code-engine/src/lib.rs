@@ -4687,7 +4687,7 @@ enum Effect {
     },
     StopBackgroundTasks {
         session_id: String,
-        tasks: Vec<String>,
+        tasks: Vec<background_tasks::StopTarget>,
         all: bool,
     },
     Interrupt {

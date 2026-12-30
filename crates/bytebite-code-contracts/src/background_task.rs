@@ -43,6 +43,10 @@ pub enum BackgroundTaskState {
 }
 
 impl BackgroundTaskState {
+    pub fn can_request_stop(&self) -> bool {
+        matches!(self, Self::Running | Self::Stopping { timed_out: true })
+    }
+
     pub fn is_live(&self) -> bool {
         !matches!(self, Self::Ended { .. })
     }

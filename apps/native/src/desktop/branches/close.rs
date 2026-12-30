@@ -129,7 +129,11 @@ impl Desktop {
         column()
             .gap(px(5.))
             .child(caption(
-                "This chat and its draft will be deleted after 10 seconds.",
+                if job.background {
+                    "All background tasks in this chat will stop. This chat and its draft will be deleted after 10 seconds."
+                } else {
+                    "This chat and its draft will be deleted after 10 seconds."
+                },
                 p,
             ))
             .child(

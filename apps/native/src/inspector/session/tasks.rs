@@ -265,7 +265,7 @@ impl Inspector {
         self.at_target(&header.target)
             && !self.loading
             && self.error.is_none()
-            && header.running()
+            && header.task.state.can_request_stop()
             && self.session.as_ref().is_some_and(|s| !s.archived)
             && !self.tasks.pending(&header.target)
     }
@@ -277,13 +277,13 @@ impl Inspector {
         let action = |label: &str, a| Row::new(label, Style::Normal).action(Action::Task(a));
         let note = |s: &str| Row::new(s, Style::Muted);
         let mut second = note(&status(&header.task.state));
-        if header.running()
+        if header.task.state.can_request_stop()
             && let Some((target, message)) = &self.tasks.failure
             && *target == header.target
         {
             second = note(message);
         }
-        let first = if !header.running() {
+        let first = if !header.task.state.can_request_stop() {
             self.tasks.confirm = None;
             self.tasks.checking = None;
             note("Background task")
@@ -297,7 +297,14 @@ impl Inspector {
             second = action("Confirm stop", TaskAction::Confirm);
             action("Cancel", TaskAction::Cancel)
         } else {
-            action("Stop this task…", TaskAction::Ask)
+            action(
+                if header.running() {
+                    "Stop this task…"
+                } else {
+                    "Retry stop…"
+                },
+                TaskAction::Ask,
+            )
         };
         self.screen.page.rows[0] = first;
         self.screen.page.rows[1] = second;
@@ -328,7 +335,7 @@ impl Inspector {
                 self.tasks.checking = Some(cx.spawn_in(window, async move |this, cx| {
                     let result = worker(move || {
                         let current = Header::read(&engine, &check.session, &check.task)?;
-                        if current.target != check || !current.running() {
+                        if current.target != check || !current.task.state.can_request_stop() {
                             return Err("The task is no longer running.".into());
                         }
                         let control = engine
@@ -434,7 +441,7 @@ impl Inspector {
             if id != task.id {
                 return;
             }
-            if !matches!(task.state, State::Running) {
+            if !task.state.can_request_stop() {
                 self.tasks.confirm = None;
                 self.tasks.checking = None;
             }

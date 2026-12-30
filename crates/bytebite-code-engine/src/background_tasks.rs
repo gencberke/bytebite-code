@@ -20,15 +20,21 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(5);
 const FINAL_OUTPUT_WAIT: Duration = Duration::from_secs(2);
 const ROSTER_GRACE: Duration = Duration::from_secs(1);
 
+pub(super) struct StopTarget {
+    id: String,
+    provider_id: String,
+}
+
 pub(super) struct RuntimeTasks {
     pub generation: String,
     pub controls: mpsc::UnboundedSender<BackgroundControl>,
     pub close_reason: BackgroundTaskEnd,
-    pub stop_all_pending: bool,
+    // Both sets use durable task IDs. The provider's name is only a wire address.
+    stop_all: HashSet<String>,
+    stop_attempts: HashSet<String>,
     output_requests: HashMap<String, Instant>,
     pub final_outputs: HashSet<String>,
     pub continued: HashSet<String>,
-    stop_attempts: HashMap<String, String>,
     stop_requested: HashSet<String>,
     missing: HashMap<String, String>,
 }
@@ -39,11 +45,11 @@ impl RuntimeTasks {
             generation: id(),
             controls,
             close_reason: BackgroundTaskEnd::Lost,
-            stop_all_pending: false,
+            stop_all: HashSet::new(),
             output_requests: HashMap::new(),
             final_outputs: HashSet::new(),
             continued: HashSet::new(),
-            stop_attempts: HashMap::new(),
+            stop_attempts: HashSet::new(),
             stop_requested: HashSet::new(),
             missing: HashMap::new(),
         }
@@ -467,7 +473,7 @@ impl Engine {
                 EntityUpdate::BackgroundTaskChanged { record, .. }
                     if !record.task.state.is_live() =>
                 {
-                    Some(record.provider_id.clone())
+                    Some((record.task.id.clone(), record.provider_id.clone()))
                 }
                 _ => None,
             })
@@ -530,10 +536,11 @@ impl Engine {
             .runtime_mut(session)
             .and_then(|r| r.attachment.as_mut())
         {
-            for task in ended_tasks {
-                attachment.tasks.output_requests.remove(&task);
+            for (task, provider_id) in ended_tasks {
+                attachment.tasks.output_requests.remove(&provider_id);
                 attachment.tasks.stop_attempts.remove(&task);
-                attachment.tasks.missing.remove(&task);
+                attachment.tasks.stop_all.remove(&task);
+                attachment.tasks.missing.remove(&provider_id);
             }
             let changed = (attachment.live_tasks == 0) != (running == 0);
             attachment.live_tasks = running as usize;
@@ -541,6 +548,11 @@ impl Engine {
                 self.background_pin_changed(state, session);
                 return;
             }
+        }
+        // The last pending member can either time out or confirm after
+        // another member timed out. Both paths must settle the same group.
+        if self.maybe_close_after_stop_all(state, session) {
+            return;
         }
         if dispatch && !state.runtime_blocks(session) {
             self.schedule_queue(state, session.into());
@@ -619,7 +631,7 @@ impl Engine {
         session: String,
         task: Option<&str>,
     ) -> Option<Effect> {
-        let mut decide = || -> Result<Vec<String>, String> {
+        let mut decide = || -> Result<Vec<StopTarget>, String> {
             let runtime = state
                 .runtime(&session)
                 .filter(|r| r.shutdown.is_some())
@@ -640,18 +652,41 @@ impl Engine {
                     .map(|(_, record)| record)
                     .collect(),
             };
+            if task.is_none()
+                && !attachment
+                    .tasks
+                    .stop_all
+                    .is_disjoint(&attachment.tasks.stop_attempts)
+            {
+                // A second click can race the receipt. Never extend its
+                // deadline or silently widen the original scope.
+                let scope = &attachment.tasks.stop_all;
+                if records.len() != scope.len()
+                    || records.iter().any(|record| {
+                        record.generation != attachment.tasks.generation
+                            || !scope.contains(&record.task.id)
+                    })
+                {
+                    return Err("Background tasks changed. Review the current tasks.".into());
+                }
+                return Ok(Vec::new());
+            }
             let mut tasks = Vec::new();
             for mut record in records {
                 if record.generation != attachment.tasks.generation
                     || !record.task.state.is_live()
-                    || (task.is_some()
-                        && !matches!(record.task.state, BackgroundTaskState::Running))
+                    || (task.is_some() && !record.task.state.can_request_stop())
                 {
                     continue;
                 }
-                record.task.state = BackgroundTaskState::Stopping { timed_out: false };
-                tasks.push(record.provider_id.clone());
-                changes.push(updated(&session, record));
+                tasks.push(StopTarget {
+                    id: record.task.id.clone(),
+                    provider_id: record.provider_id.clone(),
+                });
+                if record.task.state.can_request_stop() {
+                    record.task.state = BackgroundTaskState::Stopping { timed_out: false };
+                    changes.push(updated(&session, record));
+                }
             }
             if tasks.is_empty() {
                 Err("No matching running background task".into())
@@ -679,7 +714,7 @@ impl Engine {
         &self,
         state: &mut State,
         session: String,
-        tasks: Vec<String>,
+        tasks: Vec<StopTarget>,
         all: bool,
     ) {
         let Some(runtime) = state.runtime_mut(&session) else {
@@ -689,21 +724,27 @@ impl Engine {
         let Some(attachment) = runtime.attachment.as_mut() else {
             return;
         };
-        for provider_id in tasks {
-            let attempt = id();
+        for StopTarget { id, provider_id } in tasks {
+            if all {
+                attachment.tasks.stop_all.insert(id.clone());
+            } else {
+                // An explicit retry after a timeout targets only this task.
+                attachment.tasks.stop_all.remove(&id);
+            }
+            // Promoting a single stop to Stop all reuses its original timer.
+            if !attachment.tasks.stop_attempts.insert(id.clone()) {
+                continue;
+            }
             attachment.tasks.stop_requested.insert(provider_id.clone());
-            attachment
-                .tasks
-                .stop_attempts
-                .insert(provider_id.clone(), attempt.clone());
             let _ = attachment
                 .tasks
                 .controls
                 .send(BackgroundControl::Stop(provider_id.clone()));
             let weak = std::sync::Arc::downgrade(&self.0);
             let session = session.clone();
+            let deadline = Instant::now() + STOP_TIMEOUT;
             tokio::spawn(async move {
-                tokio::time::sleep(STOP_TIMEOUT).await;
+                tokio::time::sleep_until(deadline).await;
                 let Some(inner) = weak.upgrade() else { return };
                 let engine = Self(inner);
                 let Ok(mut state) = engine.0.lock_state() else {
@@ -716,10 +757,9 @@ impl Engine {
                 else {
                     return;
                 };
-                if attachment.tasks.stop_attempts.get(&provider_id) != Some(&attempt) {
+                if !attachment.tasks.stop_attempts.remove(&id) {
                     return;
                 }
-                attachment.tasks.stop_attempts.remove(&provider_id);
                 let generation = attachment.tasks.generation.clone();
                 let result = engine.change_background_record(
                     &state,
@@ -727,17 +767,15 @@ impl Engine {
                     &generation,
                     &provider_id,
                     |record| {
-                        if let BackgroundTaskState::Stopping { timed_out } = &mut record.task.state
+                        if record.task.id == id
+                            && let BackgroundTaskState::Stopping { timed_out } =
+                                &mut record.task.state
                         {
                             *timed_out = true;
                         }
                     },
                 );
-                if all && result.as_ref().is_ok_and(|changes| !changes.is_empty()) {
-                    attachment_stop_all(&mut state, &session);
-                }
                 engine.commit_background_updates(&mut state, &session, result);
-                engine.maybe_close_after_stop_all(&mut state, &session);
             });
         }
     }
@@ -749,17 +787,45 @@ impl Engine {
         else {
             return false;
         };
-        let Some(attachment) = runtime
-            .attachment
-            .as_mut()
-            .filter(|a| a.tasks.stop_all_pending)
+        let Some(attachment) = runtime.attachment.as_mut() else {
+            return false;
+        };
+        let tasks = &mut attachment.tasks;
+        if tasks.stop_all.is_empty() || !tasks.stop_all.is_disjoint(&tasks.stop_attempts) {
+            return false;
+        }
+        // A Turn may outlive the timeout and start another task. Releasing
+        // this attachment would also stop that unreviewed work. Fail closed
+        // on a read error, even if the live task count looks unchanged.
+        let scope = std::mem::take(&mut tasks.stop_all);
+        let Some(headers) = state
+            .store
+            .as_ref()
+            .and_then(|store| store.background_task_headers(session, None).ok())
         else {
             return false;
         };
-        attachment.tasks.stop_all_pending = false;
-        if attachment.live_tasks == 0 {
+        let mut live = 0;
+        for task in headers.into_iter().filter(|task| task.state.is_live()) {
+            if !scope.contains(&task.id)
+                || !matches!(
+                    task.state,
+                    BackgroundTaskState::Stopping { timed_out: true }
+                )
+            {
+                return false;
+            }
+            live += 1;
+        }
+        if live != scope.len() {
             return false;
         }
+        let Some(attachment) = state
+            .runtime_mut(session)
+            .and_then(|r| r.attachment.as_mut())
+        else {
+            return false;
+        };
         attachment.tasks.close_reason = BackgroundTaskEnd::Stopped;
         self.close_attachment(state, session);
         true
@@ -779,15 +845,6 @@ impl Engine {
             attachment.queue_waits_for_tasks = waiting;
             self.publish_control(state, session.into(), state.runtime_blocks(session));
         }
-    }
-}
-
-fn attachment_stop_all(state: &mut State, session: &str) {
-    if let Some(attachment) = state
-        .runtime_mut(session)
-        .and_then(|r| r.attachment.as_mut())
-    {
-        attachment.tasks.stop_all_pending = true;
     }
 }
 

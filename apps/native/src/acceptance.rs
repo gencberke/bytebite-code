@@ -2928,6 +2928,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             matches!(one.state, BackgroundTaskState::Running)
                 && matches!(two.state, BackgroundTaskState::Running)
         );
+        state["first_stop_unconfirmed"] = json!(
+            matches!(one.state, BackgroundTaskState::Stopping { timed_out: true })
+                && matches!(two.state, BackgroundTaskState::Running)
+        );
         state["only_second_running"] = json!(
             matches!(
                 one.state,
@@ -3448,10 +3452,7 @@ impl Control {
                 } else {
                     first
                 };
-                if !matches!(
-                    job.state,
-                    bytebite_code_contracts::BackgroundTaskState::Running
-                ) {
+                if !job.state.can_request_stop() {
                     return None;
                 }
                 let prefix = if action == TaskControl::Stop {

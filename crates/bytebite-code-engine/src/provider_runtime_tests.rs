@@ -19,6 +19,7 @@ enum Wire {
     Closing(RuntimeGeneration),
     Closed(RuntimeGeneration),
     StoppedBeforePrompt(RuntimeGeneration),
+    StopTask(String),
 }
 
 #[derive(Default)]
@@ -32,6 +33,7 @@ struct Script {
     /// the test releases it.
     settings_reached: Notify,
     release_settings: Notify,
+    finish_task_turn: Notify,
 }
 
 impl Script {
@@ -94,6 +96,7 @@ impl Provider for Peer {
             .unwrap()
             .insert(generation, exit.clone());
         Ok(Box::new(Connection {
+            background: None,
             generation,
             script: self.0.clone(),
             exit,
@@ -102,6 +105,7 @@ impl Provider for Peer {
 }
 
 struct Connection {
+    background: Option<BackgroundChannel>,
     generation: RuntimeGeneration,
     script: Arc<Script>,
     exit: Arc<Notify>,
@@ -109,6 +113,10 @@ struct Connection {
 
 #[async_trait]
 impl ProviderRuntime for Connection {
+    fn set_background_channel(&mut self, channel: BackgroundChannel) {
+        self.background = Some(channel);
+    }
+
     async fn apply_followup_settings(
         &mut self,
         request: &TurnRequest,
@@ -158,9 +166,26 @@ impl ProviderRuntime for Connection {
                     .unwrap();
             }
         }
+        let task_turn = request.text == "task controls";
         let busy = request.text == "busy";
         self.script
             .record(Wire::Prompt(self.generation, request.text));
+        if task_turn {
+            // Consume real controls without acknowledging them. Drain all
+            // queued stops before settling so duplicate requests are visible.
+            loop {
+                tokio::select! {
+                    biased;
+                    control = BackgroundChannel::recv(&mut self.background) => {
+                        if let bytebite_code_provider::background_task::BackgroundControl::Stop(id) = control {
+                            self.script.record(Wire::StopTask(id));
+                        }
+                    }
+                    _ = self.script.finish_task_turn.notified() => break,
+                    _ = controls.recv() => return Ok(None),
+                }
+            }
+        }
         if busy {
             assert!(matches!(
                 controls.recv().await,
@@ -606,6 +631,7 @@ impl bytebite_code_provider::execution::SharedProviderRuntime for Host {
                 .unwrap();
         }
         Ok(Box::new(Connection {
+            background: None,
             generation: launch.generation,
             script: self.1.clone(),
             exit: Arc::new(Notify::new()),
@@ -863,4 +889,228 @@ async fn a_runtime_its_stop_closes_before_the_prompt_evicts_no_quiet_one() {
         );
     }
     engine.shutdown().await;
+}
+
+mod background_stop {
+    use super::*;
+    use bytebite_code_contracts::{BackgroundTaskKind, BackgroundTaskState as Status};
+    use bytebite_code_provider::background_task::{BackgroundEvent, DescribedTask};
+
+    struct Jobs {
+        engine: Engine,
+        script: Arc<Script>,
+        session: String,
+        generation: RuntimeGeneration,
+    }
+
+    impl Jobs {
+        async fn start_at(path: &Path) -> Self {
+            let (engine, script) = fixture(path);
+            let session = start(&engine, "task controls");
+            until(|| {
+                script
+                    .wire
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .any(|w| matches!(w, Wire::Prompt(_, text) if text == "task controls"))
+            })
+            .await;
+            let generation = script.generation("task controls");
+            Self {
+                engine,
+                script,
+                session,
+                generation,
+            }
+        }
+
+        fn report(&self, event: BackgroundEvent) {
+            self.engine
+                .ingest_background_task(&self.session, None, self.generation, event);
+        }
+
+        fn observe(&self, provider_id: &str) -> String {
+            self.report(BackgroundEvent::Observed(DescribedTask {
+                id: provider_id.into(),
+                item_reference: None,
+                kind: BackgroundTaskKind::Command,
+                label: provider_id.into(),
+                output_while_running: false,
+            }));
+            self.engine
+                .read_background_tasks(&self.session)
+                .unwrap()
+                .tasks
+                .into_iter()
+                .find(|task| task.label == provider_id)
+                .unwrap()
+                .id
+        }
+
+        fn confirm(&self, provider_id: &str) {
+            self.report(BackgroundEvent::StopConfirmed {
+                id: provider_id.into(),
+                awaits_output: false,
+            });
+        }
+
+        fn status(&self, task: &str) -> Status {
+            self.engine
+                .read_background_tasks_for_task(&self.session, task)
+                .unwrap()
+                .tasks
+                .pop()
+                .unwrap()
+                .state
+        }
+
+        fn stop(&self, task: Option<&str>) -> bool {
+            let command_id = super::super::super::id();
+            let session_id = self.session.clone();
+            self.engine
+                .dispatch(match task {
+                    Some(id) => Command::StopBackgroundTask {
+                        command_id,
+                        session_id,
+                        task_id: id.into(),
+                    },
+                    None => Command::StopAllBackgroundTasks {
+                        command_id,
+                        session_id,
+                    },
+                })
+                .accepted
+        }
+
+        fn sent(&self, provider_id: &str) -> usize {
+            self.script
+                .wire
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, Wire::StopTask(id) if id == provider_id))
+                .count()
+        }
+
+        async fn settle(&self) {
+            self.script.finish_task_turn.notify_one();
+            completed(&self.engine, &self.session, 0).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn only_an_unconfirmed_live_task_can_be_retried_individually() {
+        let root = tempfile::tempdir().unwrap();
+        let jobs = Jobs::start_at(root.path()).await;
+        let a = jobs.observe("a");
+        let b = jobs.observe("b");
+        assert!(jobs.stop(Some(&a)));
+        until(|| jobs.sent("a") == 1).await;
+        assert!(!jobs.stop(Some(&a)));
+        advance(Duration::from_secs(5)).await;
+        until(|| jobs.status(&a) == Status::Stopping { timed_out: true }).await;
+        assert!(jobs.stop(Some(&a)));
+        assert_eq!(jobs.status(&a), Status::Stopping { timed_out: false });
+        until(|| jobs.sent("a") == 2).await;
+        jobs.confirm("a");
+        assert!(!jobs.stop(Some(&a)));
+        jobs.settle().await;
+        advance(Duration::from_secs(6)).await;
+        assert!(!jobs.status(&a).is_live());
+        assert_eq!(jobs.sent("a"), 2);
+        assert_eq!(jobs.sent("b"), 0);
+        assert_eq!(jobs.status(&b), Status::Running);
+        jobs.engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn repeated_stop_all_keeps_the_original_deadline_and_wire_request() {
+        let root = tempfile::tempdir().unwrap();
+        let jobs = Jobs::start_at(root.path()).await;
+        let a = jobs.observe("a");
+        assert!(jobs.stop(None));
+        until(|| jobs.sent("a") == 1).await;
+        advance(Duration::from_secs(4)).await;
+        assert!(jobs.stop(None));
+        jobs.settle().await;
+        assert_eq!(jobs.sent("a"), 1);
+        assert_eq!(jobs.status(&a), Status::Stopping { timed_out: false });
+        advance(Duration::from_secs(1)).await;
+        until(|| jobs.script.saw(Wire::Closed(jobs.generation))).await;
+        jobs.engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn promotion_to_stop_all_waits_for_each_unconfirmed_task() {
+        let root = tempfile::tempdir().unwrap();
+        let jobs = Jobs::start_at(root.path()).await;
+        let a = jobs.observe("a");
+        let b = jobs.observe("b");
+        assert!(jobs.stop(Some(&a)));
+        until(|| jobs.sent("a") == 1).await;
+        advance(Duration::from_secs(4)).await;
+        assert!(jobs.stop(None));
+        until(|| jobs.sent("b") == 1).await;
+        jobs.settle().await;
+        assert_eq!(jobs.sent("a"), 1);
+        advance(Duration::from_secs(1)).await;
+        until(|| jobs.status(&a) == Status::Stopping { timed_out: true }).await;
+        assert_eq!(jobs.status(&b), Status::Stopping { timed_out: false });
+        assert!(!jobs.script.saw(Wire::Closing(jobs.generation)));
+        jobs.confirm("a");
+        advance(Duration::from_secs(4)).await;
+        until(|| jobs.script.saw(Wire::Closed(jobs.generation))).await;
+        jobs.engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_explicit_stop_all_can_retry_after_timeout_during_a_turn() {
+        let root = tempfile::tempdir().unwrap();
+        let jobs = Jobs::start_at(root.path()).await;
+        let a = jobs.observe("a");
+        assert!(jobs.stop(None));
+        until(|| jobs.sent("a") == 1).await;
+        let b = jobs.observe("b");
+        assert!(
+            !jobs.stop(None),
+            "a duplicate must not widen a pending stop"
+        );
+        advance(Duration::from_secs(5)).await;
+        until(|| jobs.status(&a) == Status::Stopping { timed_out: true }).await;
+        assert_eq!(jobs.sent("b"), 0);
+        assert!(jobs.stop(None));
+        until(|| jobs.sent("a") == 2 && jobs.sent("b") == 1).await;
+        assert_eq!(jobs.status(&b), Status::Stopping { timed_out: false });
+        jobs.settle().await;
+        advance(Duration::from_secs(5)).await;
+        until(|| jobs.script.saw(Wire::Closed(jobs.generation))).await;
+        jobs.engine.shutdown().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_late_task_is_not_covered_by_a_timed_out_stop_all() {
+        for original_ended in [true, false] {
+            let root = tempfile::tempdir().unwrap();
+            let jobs = Jobs::start_at(root.path()).await;
+            let a = jobs.observe("a");
+            assert!(jobs.stop(None));
+            until(|| jobs.sent("a") == 1).await;
+            advance(Duration::from_secs(5)).await;
+            until(|| jobs.status(&a) == Status::Stopping { timed_out: true }).await;
+            if original_ended {
+                jobs.confirm("a");
+            }
+            let b = jobs.observe("b");
+            jobs.settle().await;
+            advance(Duration::from_secs(6)).await;
+            assert_eq!(jobs.status(&b), Status::Running);
+            assert_eq!(jobs.sent("b"), 0);
+            assert!(
+                jobs.stop(Some(&b)),
+                "the new task must still have a live attachment"
+            );
+            jobs.engine.shutdown().await;
+        }
+    }
 }

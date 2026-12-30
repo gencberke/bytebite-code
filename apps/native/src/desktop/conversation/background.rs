@@ -300,7 +300,7 @@ impl Desktop {
                     h.tasks
                         .headers()
                         .iter()
-                        .any(|task| address.matches(task) && task.state == Status::Running)
+                        .any(|task| address.matches(task) && task.state.can_request_stop())
                 })
         {
             return;
@@ -334,7 +334,7 @@ impl Desktop {
             && !tab.loading.behind
             && tab.archive.is_none()
             && !pending
-            && task.state == Status::Running;
+            && task.state.can_request_stop();
         let mut failed = false;
         let meta = match task.state {
             Status::Ended {

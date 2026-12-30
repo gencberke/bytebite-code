@@ -128,7 +128,7 @@ impl Desktop {
             .tasks
             .headers()
             .iter()
-            .any(|t| t.id == task_id && t.state == Status::Running && state.standalone(t))
+            .any(|t| t.id == task_id && t.state.can_request_stop() && state.standalone(t))
         {
             return;
         }
@@ -165,7 +165,9 @@ impl Desktop {
                     ended += 1;
                     continue;
                 }
-                Status::Stopping { timed_out: true } => ("stop not confirmed".to_owned(), false),
+                Status::Stopping { timed_out: true } if !pending => {
+                    ("stop not confirmed".to_owned(), ready)
+                }
                 Status::Stopping { .. } => ("stopping".to_owned(), false),
                 Status::Running if pending => ("stopping".to_owned(), false),
                 Status::Running => {
