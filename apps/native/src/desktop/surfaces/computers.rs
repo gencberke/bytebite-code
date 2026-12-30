@@ -428,7 +428,9 @@ impl Desktop {
         seed: impl FnOnce(&mut PeerView),
     ) -> bool {
         let (retained, sibling) = match input {
-            readers::ReaderInput::Shared(owner) => (Retained::default(), Some(owner)),
+            readers::ReaderInput::Shared { owner, replacing } => {
+                (Retained::default(), Some((owner, replacing)))
+            }
             readers::ReaderInput::Parked(work) => (work, None),
         };
         let view = cx.new(|cx| {
@@ -448,12 +450,27 @@ impl Desktop {
             view.set_window_visible(self.usage_watch.visible, cx);
             view
         });
-        if let Some(owner) = sibling
-            && !view.update(cx, |v, cx| v.share_with(&owner, cx))
-        {
-            self.notice = Some("The other pane changed. Open this session again.".into());
-            cx.notify();
-            return false;
+        if let Some((owner, replacing)) = sibling {
+            let previous = replacing.and_then(|key| {
+                let old = self.reader_for(key)?.clone();
+                let destination = old.read(cx).destination();
+                Some((key, old, destination))
+            });
+            if replacing.is_some() != previous.is_some()
+                || !view.update(cx, |v, cx| {
+                    let outgoing = previous
+                        .as_ref()
+                        .map(|(_, old, _)| (old, &mut self.remote_drafts));
+                    v.share_with(&owner, outgoing, cx)
+                })
+            {
+                self.notice = Some("The other pane changed. Open this session again.".into());
+                cx.notify();
+                return false;
+            }
+            if let Some((key, _, destination)) = previous {
+                self.reader_parked(key, destination, cx);
+            }
         }
         cx.subscribe_in(
             &view,

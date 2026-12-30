@@ -333,15 +333,18 @@ impl Retained {
     // Session ownership includes the project-start draft and every held
     // intent. Never split by draft kind or move just the visible editor.
     pub(super) fn take_session(&mut self, peer: &Peer, epoch: &str, session: &str) -> Option<Self> {
-        if session.is_empty()
-            || epoch.is_empty()
-            || self
+        (!session.is_empty() && self.belongs_to(peer, epoch)).then(|| self.detach_session(session))
+    }
+
+    pub(super) fn belongs_to(&self, peer: &Peer, epoch: &str) -> bool {
+        !epoch.is_empty()
+            && self
                 .keys()
-                .any(|key| &key.peer != peer || key.epoch != epoch)
-        {
-            return None;
-        }
-        Some(Self {
+                .all(|key| &key.peer == peer && key.epoch == epoch)
+    }
+
+    pub(super) fn detach_session(&mut self, session: &str) -> Self {
+        Self {
             drafts: self
                 .drafts
                 .extract_if(.., |d| d.key.session == session)
@@ -351,15 +354,12 @@ impl Retained {
                 .extract_if(.., |(key, _)| key.session == session)
                 .collect(),
             questions: self.questions.take_session(session),
-        })
+        }
     }
 
     pub(super) fn merge(&mut self, peer: &Peer, epoch: &str, incoming: &mut Self) -> bool {
-        if epoch.is_empty()
-            || incoming
-                .keys()
-                .chain(self.keys())
-                .any(|key| &key.peer != peer || key.epoch != epoch)
+        if !self.belongs_to(peer, epoch)
+            || !incoming.belongs_to(peer, epoch)
             || incoming
                 .keys()
                 .any(|key| self.keys().any(|k| k.session == key.session))

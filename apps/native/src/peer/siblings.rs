@@ -68,7 +68,12 @@ impl PeerView {
 
     /// The incoming reader has only its checked route. No handling of a
     /// receipt or a file is possible until this update finishes.
-    pub fn share_with(&mut self, owner: &Entity<Self>, cx: &mut Context<Self>) -> bool {
+    pub fn share_with(
+        &mut self,
+        owner: &Entity<Self>,
+        replacing: Option<(&Entity<Self>, &mut Parked)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let target = self.destination();
         let (Some(epoch), Some(session)) = (&target.epoch, &target.session) else {
             return false;
@@ -80,20 +85,37 @@ impl PeerView {
         {
             return false;
         }
-        let incoming = cx.weak_entity();
-        let Some(work) = owner.update(cx, |first, cx| {
-            if first.sibling.is_some() || !first.may_share(&self.peer, &target) {
-                return None;
-            }
-            let work = first.take_session_work(&self.peer, epoch, session, cx)?;
-            // All checks and both assignments are synchronous. No pending
-            // receipt can cross this handoff.
-            first.install_sibling(Some((epoch, incoming)), cx);
-            Some(work)
-        }) else {
+        let first = owner.read(cx);
+        if !first.may_share(&self.peer, &target) || !first.retained.belongs_to(&self.peer, epoch) {
             return false;
-        };
-        self.retained = work;
+        }
+        let linked = first.sibling.is_some();
+        if linked
+            && replacing
+                .as_ref()
+                .is_none_or(|(old, _)| !first.linked_to(old))
+        {
+            return false;
+        }
+        // The new route is seeded and authorized before the old pane can
+        // lose its editor. Returning a sibling merges only the same visit.
+        if let Some((old, parked)) = replacing {
+            if old.entity_id() == cx.entity_id()
+                || old == owner
+                || old.read(cx).peer.same_draft_owner(&self.peer) != linked
+                || !old.update(cx, |v, cx| v.park_into(parked, linked.then_some(owner), cx))
+            {
+                return false;
+            }
+        }
+        // No fallible steps after parking. Move existing local work only.
+        // The new reader still requires a live grant to fetch any host data.
+        let incoming = cx.weak_entity();
+        self.retained = owner.update(cx, |first, cx| {
+            let work = first.retained.detach_session(session);
+            first.install_sibling(Some((epoch, incoming)), cx);
+            work
+        });
         self.install_sibling(Some((epoch, owner.downgrade())), cx);
         true
     }

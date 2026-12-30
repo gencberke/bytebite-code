@@ -6,7 +6,10 @@ mod grants;
 
 pub(super) enum ReaderInput {
     Parked(Retained),
-    Shared(Entity<PeerView>),
+    Shared {
+        owner: Entity<PeerView>,
+        replacing: Option<TabId>,
+    },
 }
 
 #[derive(Default)]
@@ -226,13 +229,18 @@ impl Desktop {
             cx.notify();
             return false;
         }
-        if let Some(tab) = self.readers.entries.get_mut(&key) {
-            tab.destination = target;
-            tab.view = None;
-        }
-        self.sidebar_state
-            .return_reads(view.update(cx, |v, _| v.take_reads()));
+        self.reader_parked(key, target, cx);
         true
+    }
+
+    pub(super) fn reader_parked(&mut self, key: TabId, target: Destination, cx: &mut Cx) {
+        if let Some(tab) = self.readers.entries.get_mut(&key)
+            && let Some(view) = tab.view.take()
+        {
+            tab.destination = target;
+            self.sidebar_state
+                .return_reads(view.update(cx, |v, _| v.take_reads()));
+        }
     }
 
     // Validate both sides before changing the layout. A busy transfer or
@@ -316,27 +324,34 @@ impl Desktop {
         } else {
             None
         };
+        if let Some((key, peer, label, destination, Some(owner))) = mount {
+            if leaving.len() > 1 {
+                return false;
+            }
+            let input = ReaderInput::Shared {
+                owner,
+                replacing: leaving.first().copied(),
+            };
+            return self.mount_reader(key, peer, label, input, w, cx, |view| {
+                view.resume(destination)
+            });
+        }
         for key in leaving {
             if !self.park_reader(key, cx) {
                 return false;
             }
         }
-        if let Some((key, peer, label, destination, sibling)) = mount {
-            let work = if let Some(owner) = sibling {
-                ReaderInput::Shared(owner)
-            } else {
-                let Ok(work) = self.remote_drafts.take_for_epoch(
-                    &peer,
-                    destination.epoch.as_deref(),
-                    &self.readers.live(),
-                ) else {
-                    self.notice = Some("Review unsaved work before opening this computer.".into());
-                    cx.notify();
-                    return false;
-                };
-                ReaderInput::Parked(work)
+        if let Some((key, peer, label, destination, None)) = mount {
+            let Ok(work) = self.remote_drafts.take_for_epoch(
+                &peer,
+                destination.epoch.as_deref(),
+                &self.readers.live(),
+            ) else {
+                self.notice = Some("Review unsaved work before opening this computer.".into());
+                cx.notify();
+                return false;
             };
-            return self.mount_reader(key, peer, label, work, w, cx, |view| {
+            return self.mount_reader(key, peer, label, ReaderInput::Parked(work), w, cx, |view| {
                 view.resume(destination)
             });
         }

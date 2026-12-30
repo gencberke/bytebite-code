@@ -500,12 +500,12 @@ mod tests {
                 });
                 b.update(cx, |view,cx| {
                     view.selected = Some("b".into());
-                    assert!(!view.share_with(&a, cx));
+                    assert!(!view.share_with(&a, None, cx));
                     a.update(cx, |v,_| v.sending = false);
                     view.snapshot.as_mut().unwrap().epoch = "replacement".into();
-                    assert!(!view.share_with(&a, cx));
+                    assert!(!view.share_with(&a, None, cx));
                     view.snapshot.as_mut().unwrap().epoch = "store".into();
-                    assert!(view.share_with(&a, cx));
+                    assert!(view.share_with(&a, None, cx));
                     assert!(!view.claim_session("a", cx));
                 });
                 a.update(cx, |view, cx| {
@@ -524,6 +524,18 @@ mod tests {
                     assert!(view.can_release(view.deliveries.as_ref().unwrap().id, &row));
                     assert!(!view.park_into(&mut parked, Some(&a), cx));
                     a.update(cx, |v,_| v.sending = false);
+                });
+                let next = cx.new(reader);
+                next.update(cx, |view, cx| {
+                    // A stale row cannot detach the current reader. A valid
+                    // third Session can replace it and return the held file.
+                    view.selected = Some("a".into());
+                    assert!(!view.share_with(&a, Some((&b, &mut parked)), cx));
+                    assert!(b.read(cx).owns_delivery(&key));
+                    assert!(b.read(cx).retained.has_held_files(&key, &intent));
+                    view.selected = Some("c".into());
+                    assert!(view.share_with(&a, Some((&b, &mut parked)), cx));
+                    assert!(a.read(cx).owns_delivery(&key));
                     assert!(view.park_into(&mut parked, Some(&a), cx));
                 });
                 assert!(parked.is_empty());
@@ -536,6 +548,8 @@ mod tests {
                 });
                 assert_eq!(remote.held_message(&key, &intent).unwrap(), draft.text);
             });
+            // Let canceled reader leases release their database handles.
+            cx.run_until_parked();
         });
     }
 }
