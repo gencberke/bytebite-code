@@ -23,7 +23,10 @@ export const pages = [
 ]
 
 export const question = 'Acceptance flow'
-export const stream = { totalBytes: 448, fragments: 64, perTick: 1, intervalMs: 75 }
+// The peer stays working until Stop. Hold the same partial answer on screen
+// regardless of how long a WebDriver or GPUI capture takes.
+export const stream = { reply: ' The project is ready for review.', fragments: 1, perTick: 1 }
+export const partial = 'Codex peer is working.' + stream.reply
 
 const steps = []
 const frames = {}
@@ -73,8 +76,7 @@ steps.push({ op: 'text', text: question })
 wait({ draft_bytes: 15 })
 shot('typed')
 key('enter')
-wait({ sessions: 1, status: 'working', reply: true, draft_bytes: 0 })
-steps.push({ op: 'sleep', ms: 850 })
+wait({ sessions: 1, status: 'working', reply_bytes: Buffer.byteLength(partial), draft_bytes: 0 })
 shot('working')
 steps.push({ op: 'click_stop' })
 wait({ status: 'interrupted', turns: 1 })

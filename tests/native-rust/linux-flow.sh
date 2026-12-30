@@ -54,7 +54,11 @@ touch "$root/control/more" "$root/control/interrupt-terminal" "$XAUTHORITY"
 scenario=streamed
 case "$journey" in
   onboarding) export BYTEBITE_CODE_NATIVE_FIRST_RUN=1 ;;
-  screens|welcome|measure-stream)
+  screens|welcome)
+    scenario=measure-stream
+    printf '%s' '{"reply":" The project is ready for review.","fragments":1,"perTick":1}' >"$root/control/measure-stream.json"
+    ;;
+  measure-stream)
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;

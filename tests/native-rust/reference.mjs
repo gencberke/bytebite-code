@@ -10,7 +10,7 @@ import { CodexApp, until } from '../native/codex-app.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../native/webdriver-ports.mjs'
 
 import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
-import { pages, stream, question, checkWelcome } from './screens.mjs'
+import { pages, stream, partial, question, checkWelcome } from './screens.mjs'
 
 const release = '8e353f04af16718bc9c9d6a9f10e8f950ee8b891'
 const { positionals, values } = parseArgs({
@@ -296,6 +296,12 @@ async function run() {
     checkWelcome(await app.records())
     return recovery.runRecovery(app, values.recovery, home, save)
   }
+  if (!background && process.platform === 'darwin' && !(await browser.execute(() => document.hasFocus()))) {
+    const { yieldMeasurementFocus } = await import('../native/measurement-window-phases.mjs')
+    const { host } = JSON.parse(await readFile(join(app.control, 'renderer-process.json'), 'utf8'))
+    await yieldMeasurementFocus(local.root, host, app.binary)
+    await until(() => browser.execute(() => document.hasFocus()), 'focused beta window', 5000)
+  }
   await capture('welcome')
   if (values.welcome) {
     await app.close()
@@ -367,7 +373,7 @@ async function run() {
   await capture('typed')
   await browser.keys('Enter')
   await until(
-    async () => (await app.state()) === 'working' && (await app.text()).includes('Codex peer is working.'),
+    async () => (await app.state()) === 'working' && (await app.text()).includes(partial),
     'streaming response'
   )
   await capture('working')
