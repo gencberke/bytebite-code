@@ -30,6 +30,7 @@ use line::{faint, timestamp};
 
 #[derive(Default)]
 pub(super) struct ConversationState {
+    transcript: std::cell::OnceCell<Entity<Transcript>>,
     details: HashMap<String, bool>,
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
@@ -274,6 +275,97 @@ impl ConversationState {
     }
 }
 
+/// GPUI associates keyed Markdown state (including its fade timer) with
+/// the rendering entity. Keep that lifetime local to this tab's viewport.
+struct Transcript {
+    desktop: WeakEntity<Desktop>,
+    key: TabId,
+    width: f32,
+    _updates: Subscription,
+}
+
+impl Transcript {
+    fn new(key: TabId, width: f32, cx: &mut Cx) -> Entity<Self> {
+        let desktop = cx.entity();
+        cx.new(|cx| Self {
+            desktop: desktop.downgrade(),
+            key,
+            width,
+            _updates: cx.observe(&desktop, |_, _, cx| cx.notify()),
+        })
+    }
+}
+
+impl Render for Transcript {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.desktop
+            .update(cx, |d, cx| {
+                d.transcript_body(self.key, self.width, window, cx)
+            })
+            .unwrap_or_else(|_| div())
+    }
+}
+
+impl Desktop {
+    pub(super) fn notify_transcripts(&self, events: &[EngineEvent], cx: &mut App) {
+        // Notifications invalidate a later frame. Apply the whole batch before
+        // the window can read the projection again.
+        for key in self
+            .visible_tabs()
+            .flat_map(|key| std::iter::once(key).chain(self.side_of(key)))
+        {
+            let tab = &self.tabs[&key];
+            if let Some(view) = tab.conversation.transcript.get()
+                && let Some(session) = &tab.session
+                && events.iter().any(|event| matches!(
+                    &event.update, EngineUpdate::ContentAppended { session_id, .. } if session == session_id
+                ))
+            {
+                cx.notify(view.entity_id());
+            }
+        }
+    }
+
+    fn transcript_body(&mut self, key: TabId, width: f32, window: &mut Window, cx: &mut Cx) -> Div {
+        let Some(tab) = self.tabs.get(&key) else {
+            return div();
+        };
+        let Some(history) = &tab.history else {
+            return div();
+        };
+        let weak = cx.weak_entity();
+        let mut area = column().size_full().min_h_0().relative();
+        #[cfg(feature = "driver")]
+        {
+            self.transcript_renders += 1;
+        }
+        let timeline = list(tab.list.clone(), move |index, window, cx| {
+            weak.update(cx, |this, cx| this.turn(key, index, width, window, cx))
+                .unwrap_or_else(|_| div().into_any_element())
+        })
+        .w_full()
+        .flex_1()
+        .min_h_0();
+        if let Some(nav) = self.turn_navigator(key, history, width, window, cx) {
+            let right = (width - COLUMN - 48.).clamp(12., 48.);
+            area = area
+                .child(
+                    column()
+                        .flex_1()
+                        .min_h_0()
+                        .w_full()
+                        .pl(px(36.))
+                        .pr(px(right - 12.))
+                        .child(timeline),
+                )
+                .child(nav);
+        } else {
+            area = area.child(timeline);
+        }
+        area
+    }
+}
+
 impl Desktop {
     pub(super) fn conversation(
         &mut self,
@@ -283,7 +375,6 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let p = self.palette;
-        let weak = cx.weak_entity();
         if self.tabs[&key].archive.is_some() {
             return self.archive_timeline(key, cx);
         }
@@ -340,33 +431,17 @@ impl Desktop {
                         .map(|line| line.mx(px(12.))),
                 );
             } else {
-                #[cfg(feature = "driver")]
-                {
-                    self.transcript_renders += 1;
+                let view = tab
+                    .conversation
+                    .transcript
+                    .get_or_init(|| Transcript::new(key, width, cx));
+                if view.read(cx).width != width {
+                    view.update(cx, |view, cx| {
+                        view.width = width;
+                        cx.notify();
+                    });
                 }
-                let timeline = list(tab.list.clone(), move |index, window, cx| {
-                    weak.update(cx, |this, cx| this.turn(key, index, width, window, cx))
-                        .unwrap_or_else(|_| div().into_any_element())
-                })
-                .w_full()
-                .flex_1()
-                .min_h_0();
-                if let Some(nav) = self.turn_navigator(key, history, width, window, cx) {
-                    let right = (width - COLUMN - 48.).clamp(12., 48.);
-                    area = area
-                        .child(
-                            column()
-                                .flex_1()
-                                .min_h_0()
-                                .w_full()
-                                .pl(px(36.))
-                                .pr(px(right - 12.))
-                                .child(timeline),
-                        )
-                        .child(nav);
-                } else {
-                    area = area.child(timeline);
-                }
+                area = area.child(view.clone().cached(StyleRefinement::default().size_full()));
             }
             let reload = history.needs_latest_read(self.online);
             if reload

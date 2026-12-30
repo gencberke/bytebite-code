@@ -883,17 +883,14 @@ impl Desktop {
         // The inspector owns its child updates. The sidebar reads summaries,
         // which change in separate events. Split and Side chat panes both read
         // live history, even when they do not own keyboard focus.
-        let hidden_text = self.popover.is_none()
+        let text_only = self.popover.is_none()
             && !self.configuration.awaiting_projection()
-            && events.iter().all(|event| matches!(event.update, EngineUpdate::ContentAppended { .. }))
-            && (self.settings || !self.visible_tabs().any(|key| {
-                let reads = |id: TabId| self.tabs[&id].session.as_ref().is_some_and(|session| {
-                    events.iter().any(|event| matches!(
-                        &event.update, EngineUpdate::ContentAppended { session_id, .. } if session == session_id
-                    ))
-                });
-                reads(key) || self.side_of(key).is_some_and(reads)
-            }));
+            && events
+                .iter()
+                .all(|event| matches!(event.update, EngineUpdate::ContentAppended { .. }));
+        if text_only && !self.settings {
+            self.notify_transcripts(&events, cx);
+        }
         self.update_detail_agents(&events, cx);
         self.inspector
             .update(cx, |view, cx| view.child_updates(&events, window, cx));
@@ -1166,7 +1163,7 @@ impl Desktop {
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
         self.pages.retain_current(&self.tabs, &self.model);
-        let redraw = !hidden_text || sidebar || !retry.is_empty() || !controls.is_empty();
+        let redraw = !text_only || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.load(key, None, window, cx);
         }

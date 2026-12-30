@@ -440,7 +440,10 @@ try {
     await rm(hold)
     await writeFile(join(control, 'retry-stop'), '', { flag: 'wx' })
   }
-  if (coveredStream && (await observed(eventsFile, '"name":"cover-start"'))) {
+  if (
+    coveredStream &&
+    (await observed(eventsFile, name === 'background-stream' ? '"name":"release-stream"' : '"name":"cover-start"'))
+  ) {
     await rm(join(control, 'measure-hold'))
     if (
       name === 'background-stream' &&

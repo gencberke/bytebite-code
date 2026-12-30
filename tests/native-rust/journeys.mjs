@@ -1422,11 +1422,22 @@ const taskFirstPage = taskPrefix + 'é'.repeat(Math.floor((16384 - taskPrefix.le
 const taskPrompt = 'Leave two commands running'
 function coveredStream(backgroundTab) {
   return {
-    stream: { reply: coveredReply, fragments: 64, perTick: 1, intervalMs: 32 },
+    stream: { reply: coveredReply, fragments: backgroundTab ? 96 : 64, perTick: 1, intervalMs: 32 },
     steps: [
       ...typedQuestion(),
       press('enter'),
       wait({ status: 'working', reply: true }),
+      ...(backgroundTab
+        ? [
+            // Release the peer while visible. Let the initial status and focus settle
+            // before sampling, then hide the same Turn while it is still streaming.
+            { op: 'mark', name: 'release-stream' },
+            { op: 'sleep', ms: 320 },
+            { op: 'mark', name: 'visible-start' },
+            { op: 'sleep', ms: 720 },
+            { op: 'mark', name: 'visible-end' }
+          ]
+        : []),
       { op: 'action', action: backgroundTab ? 'new_tab' : 'settings' },
       wait(backgroundTab ? { tabs: 2, session: false, editor: true } : { settings_page: 'General' }),
       { op: 'mark', name: 'cover-start' },
@@ -5802,11 +5813,20 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
   }
   if (name === 'covered-stream' || name === 'background-stream') {
-    const frames = (name) => events.find((e) => e.name === name).state.renders
+    const state = (name) => events.find((e) => e.name === name).state
+    if (name === 'background-stream') {
+      const start = state('visible-start')
+      const end = state('visible-end')
+      assert.ok(start.sidebar && end.sidebar && start.sidebar_list_renders > 0)
+      assert.ok(end.reply_bytes > start.reply_bytes && end.reply_bytes < coveredBytes)
+      assert.ok(end.transcript_renders > start.transcript_renders, 'visible transcript did not refresh')
+      assert.equal(end.sidebar_list_renders, start.sidebar_list_renders, 'streaming invalidated the Session list')
+    }
+    const frames = (name) => state(name).renders
     const count = frames('cover-end') - frames('cover-start')
     // Allow incidental focus, window and status updates. Text delivered to
     // an entirely covered conversation must not repaint the window per chunk.
-    assert.ok(count < journeys[name].stream.fragments / 2, count + ' covered redraws')
+    assert.ok(count < 32, count + ' covered redraws')
   }
   if (name === 'covered-queue' || name === 'covered-queue-save') {
     if (name === 'covered-queue-save') {

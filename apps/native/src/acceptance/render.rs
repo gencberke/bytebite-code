@@ -233,10 +233,8 @@ pub(in crate::desktop) fn target(
                     return;
                 }
                 probe.painted = true;
-                if probe.callback_diagnostic {
-                    let now = probe.now();
-                    probe.rows[index].witness_ms = Some(now);
-                }
+                let now = probe.now();
+                probe.rows[index].witness_ms = Some(now);
                 window.on_next_frame(move |window, cx| {
                     let probe = cx.global_mut::<Probe>();
                     if probe.rows.len() != index + 1 {
