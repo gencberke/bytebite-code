@@ -3,7 +3,9 @@
 pub mod display;
 mod live;
 mod retention;
+mod tasks;
 pub use live::control_event;
+pub use tasks::TaskRoster;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -34,6 +36,7 @@ pub struct History {
     pub turns: Vec<TurnOverview>,
     // The origin moves only at the front. Engine positions may have gaps.
     origin: i64,
+    pub tasks: TaskRoster,
     pub items: HashMap<String, Vec<HistoryItem>>,
     pub requests: HashMap<String, Vec<HistoryRequest>>,
     pub before: Option<Boundary>,
@@ -100,6 +103,7 @@ impl Older {
         workspace: &LocalWorkspace,
         session: &str,
         window: HistoryWindow,
+        item_id: Option<&str>,
     ) -> Result<Self, String> {
         let cursor = match &window {
             HistoryWindow::Before { cursor } => Some(Boundary::Cursor(cursor.clone())),
@@ -116,7 +120,9 @@ impl Older {
                     session,
                     &turn.id,
                     HistoryItemCollection::All,
-                    HistoryWindow::Latest,
+                    item_id.map_or(HistoryWindow::Latest, |id| HistoryWindow::Around {
+                        anchor_id: id.to_owned(),
+                    }),
                 )
                 .map_err(|e| e.message)?;
             let requests = workspace
@@ -157,7 +163,7 @@ impl Older {
 
 impl History {
     pub fn load(workspace: &LocalWorkspace, session_id: &str) -> Result<Self, String> {
-        Self::open(workspace, session_id, HistoryWindow::Latest)
+        Self::open(workspace, session_id, HistoryWindow::Latest, None)
     }
 
     pub fn jump(
@@ -178,15 +184,81 @@ impl History {
             HistoryWindow::Around {
                 anchor_id: target.id,
             },
+            None,
         )
+    }
+
+    /// Resolve a task origin without walking through newer Turns or Items.
+    pub fn jump_item(
+        workspace: &LocalWorkspace,
+        session_id: &str,
+        epoch: &str,
+        turn_id: &str,
+        item_id: &str,
+    ) -> Result<Self, String> {
+        let around = workspace
+            .read_session_history(
+                session_id,
+                HistoryWindow::Around {
+                    anchor_id: turn_id.into(),
+                },
+            )
+            .map_err(|e| e.message)?;
+        if around.epoch != epoch || around.session_id != session_id {
+            return Err("The Session changed while locating this task.".into());
+        }
+        // Around starts at most one Turn before the anchor. The byte cap
+        // can leave only that predecessor, so one After read suffices.
+        let window = if let Some(turn) = around
+            .entries
+            .iter()
+            .find(|t| t.id == turn_id && t.session_id == session_id)
+        {
+            HistoryWindow::AtTurn {
+                position: turn.position,
+            }
+        } else if around.has_newer && around.entries.len() == 1 {
+            HistoryWindow::After {
+                cursor: around.after_cursor.ok_or("Missing history cursor.")?,
+            }
+        } else {
+            return Err("Turn not found.".into());
+        };
+        let history = Self::open(workspace, session_id, window, Some(item_id))?;
+        if !history.contains_item(session_id, epoch, turn_id, item_id) {
+            return Err("The original task activity is unavailable.".into());
+        }
+        Ok(history)
+    }
+
+    /// Recheck the target after replay, before replacing the resident view.
+    pub fn contains_item(
+        &self,
+        session_id: &str,
+        epoch: &str,
+        turn_id: &str,
+        item_id: &str,
+    ) -> bool {
+        self.control.session_id == session_id
+            && self.control.summary.id == session_id
+            && self.control.epoch == epoch
+            && self
+                .turns
+                .iter()
+                .any(|t| t.id == turn_id && t.session_id == session_id)
+            && self.items.get(turn_id).is_some_and(|rows| {
+                rows.iter()
+                    .any(|i| i.id == item_id && i.turn_id == turn_id && i.session_id == session_id)
+            })
     }
 
     fn open(
         workspace: &LocalWorkspace,
         session_id: &str,
         window: HistoryWindow,
+        item_id: Option<&str>,
     ) -> Result<Self, String> {
-        let page = Older::read(workspace, session_id, window)?;
+        let page = Older::read(workspace, session_id, window, item_id)?;
         let control = workspace
             .read_session_control(session_id)
             .map_err(|e| e.message)?;
@@ -197,21 +269,35 @@ impl History {
         {
             return Err("The Session changed while loading history.".into());
         }
-        Ok(Self::from_page(control, page))
+        let mut history = Self::from_page(control, page);
+        let snapshot = workspace
+            .read_background_tasks(session_id)
+            .ok()
+            .filter(|s| s.epoch == history.control.epoch && s.session_id == session_id);
+        history.tasks.accept(snapshot);
+        Ok(history)
     }
 
     fn from_page(control: SessionControl, page: Older) -> Self {
+        // An anchored Item read returns a single Turn. Keep the same detached
+        // edge as a back eviction so live events cannot append across the gap.
+        let truncated_items = page
+            .children
+            .last()
+            .filter(|(items, _)| items.has_newer)
+            .and_then(|(items, _)| items.parent_id.clone());
         let mut history = Self {
             control,
             turns: Vec::new(),
+            tasks: TaskRoster::default(),
             origin: 0,
             items: HashMap::new(),
             requests: HashMap::new(),
             before: None,
             item_before: HashMap::new(),
-            has_newer: page.turns.has_newer,
+            has_newer: page.turns.has_newer || truncated_items.is_some(),
             limited: false,
-            truncated_items: None,
+            truncated_items,
             files: HashMap::new(),
             fences: HashMap::new(),
             item_reads: HashMap::new(),
@@ -277,6 +363,7 @@ impl History {
             workspace,
             session_id,
             HistoryWindow::Before { cursor: token },
+            None,
         )?;
         page.cursor = Some(cursor);
         Ok(page)

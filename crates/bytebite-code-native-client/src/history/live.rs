@@ -97,6 +97,9 @@ impl History {
         control_event(&mut self.control, event);
         let id = &self.control.session_id;
         match &event.update {
+            EngineUpdate::BackgroundTaskChanged { session_id, task } if session_id == id => {
+                self.tasks.change(task, seq);
+            }
             EngineUpdate::TurnChanged { session_id, turn }
                 if session_id == id && turn.session_id == *id =>
             {

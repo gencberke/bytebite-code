@@ -1078,3 +1078,71 @@ fn a_near_full_window_reports_expansion_errors_and_leaves_streaming_room() {
     assert_eq!(h.items["turn-1"][0].id, "reply");
     assert!(h.has_newer);
 }
+
+#[test]
+fn an_item_jump_keeps_requests_and_does_not_bridge_a_gap_during_replay() {
+    let mut origin = call();
+    origin.position = 42;
+    let mut items = page(Some("turn-1".into()), vec![origin.clone()], 12);
+    items.has_older = true;
+    items.before_cursor = Some("earlier".into());
+    items.has_newer = true;
+    let receipt: HistoryRequest = serde_json::from_value(json!({
+        "id":"request","turnId":"turn-1","position":0,"status":"resolved",
+        "isQuestion":false,"hasSelectedOption":false,"responseSubmitted":false,
+        "uncertain":false,"title":value("approve","1"),"subject":value("operation","1"),
+        "questionCount":0,"hasAnswers":false
+    }))
+    .unwrap();
+    let mut requests = page(Some("turn-1".into()), vec![receipt], 14);
+    requests.has_newer = true;
+    let mut history = History::from_page(
+        view().control,
+        Older {
+            cursor: None,
+            turns: page(None, vec![turn(1)], 10),
+            children: vec![(items, requests)],
+        },
+    );
+    assert!(history.needs_latest_read(true));
+    assert!(history.contains_item("s", "engine", "turn-1", "call"));
+    assert!(!history.contains_item("s", "other", "turn-1", "call"));
+    assert!(!history.contains_item("other", "engine", "turn-1", "call"));
+    assert!(!history.contains_item("s", "engine", "turn-2", "call"));
+    assert!(!history.contains_item("s", "engine", "turn-1", "missing"));
+
+    origin.completed = false;
+    history.apply(&EngineEvent {
+        sequence: 13,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(origin),
+        },
+    });
+    stream_item(&mut history, 200);
+    history.apply(&EngineEvent {
+        sequence: 221,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(2)),
+        },
+    });
+    assert_eq!(history.control.latest_turn.as_ref().unwrap().id, "turn-2");
+    assert_eq!(history.turns.len(), 1);
+    assert_eq!(history.items["turn-1"].len(), 1);
+    assert!(!history.items["turn-1"][0].completed);
+    assert_eq!(history.requests["turn-1"][0].id, "request");
+    assert_eq!(history.request_count(&history.turns[0]), 2);
+    assert_eq!(
+        history.prepend_items(OlderItems {
+            cursor: Boundary::Cursor("earlier".into()),
+            page: page(
+                Some("turn-1".into()),
+                view().items.remove("turn-1").unwrap(),
+                222
+            ),
+        }),
+        1
+    );
+    assert!(history.contains_item("s", "engine", "turn-1", "call"));
+}
