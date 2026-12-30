@@ -9,6 +9,7 @@ Status: active
 [Behavior inventory and paired comparison](../reference/native-rust-comparison.md) ·
 [Package ownership and review](../reference/native-rust-ownership.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
+[Draft interlude in step 5](native-rust-view-boundaries.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
 **Goal.** Preserve 100% of the local desktop screens and interactions in ByteBite Code
