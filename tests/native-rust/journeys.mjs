@@ -1313,6 +1313,8 @@ export const journeys = {
       hitArchive('after_tasks'),
       wait({ ...heldChildren, menu: null, session_editing: false, waiting_for_children: true }),
       capture,
+      { ...hitArchive('cancel_wait'), rearm: true },
+      wait({ ...heldChildren, waiting_for_children: true }),
       hitArchive('cancel_wait'),
       wait({ ...heldChildren, menu: null, archive_wait: null }),
       capture,

@@ -658,22 +658,20 @@ impl Desktop {
             }
         }
         menu = menu.child(keys.separator());
-        if waiting(s) {
+        if waiting(s)
+            && let Some(sequence) = self.model.archive_wait_observed(&s.id)
+        {
             menu = menu.child(
                 menu_item(
                     format!(
-                        "cancel-archive-menu-{}-{}-{:?}",
-                        self.model.snapshot.epoch,
-                        s.id,
-                        s.archive_wait
-                            .as_ref()
-                            .and_then(|wait| wait.turn_id.as_deref())
+                        "cancel-archive-menu-{}-{}-{sequence}",
+                        self.model.snapshot.epoch, s.id
                     ),
                     "Cancel archive",
                     "archive-restore",
                     p,
                     cx,
-                    self.cancel_wait(s, None),
+                    self.cancel_wait(s, sequence, None),
                 )
                 .h(px(28.))
                 .map(|button| keys.item(button, "cancel-archive", None, cx)),

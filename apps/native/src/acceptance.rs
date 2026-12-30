@@ -221,6 +221,8 @@ enum Step {
     },
     ClickArchive {
         control: ArchiveControl,
+        #[serde(default)]
+        rearm: bool,
     },
     Sidebar {
         control: SidebarControl,
@@ -1238,7 +1240,7 @@ impl Plan {
                             Step::ClickApproval { control } => Control::Approval(*control),
                             Step::ClickQuestion { control } => Control::Question(*control),
                             Step::ClickChild { control } => Control::Child(*control),
-                            Step::ClickArchive { control } => Control::Archive(*control),
+                            Step::ClickArchive { control, .. } => Control::Archive(*control),
                             Step::Sidebar { control } => Control::Sidebar(*control),
                             Step::ClickOutput { control } => Control::Output(*control),
                             Step::ClickRetry => Control::Retry,
@@ -1316,6 +1318,31 @@ impl Plan {
                             Ok(point)
                         })??
                     };
+                    let rearm = matches!(step, Step::ClickArchive {
+                        control: ArchiveControl::CancelWait, rearm: true,
+                    });
+                    if rearm {
+                        let (workspace, session) = cx.update(|w, cx| -> Result<_> {
+                            w.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent {
+                                position: point, ..Default::default()
+                            }), cx);
+                            w.dispatch_event(PlatformInput::MouseDown(MouseDownEvent {
+                                position: point, button: MouseButton::Left, click_count: 1, ..Default::default()
+                            }), cx);
+                            desktop.read_with(cx, |d, _| {
+                                let parent = d.summary(d.active).context("missing parent")?;
+                                Ok((d.host.workspace.clone(), parent.id.clone()))
+                            })?
+                        })??;
+                        let through = tokio::task::spawn_blocking(move || {
+                            workspace.replace_archive_wait(&session).map_err(anyhow::Error::msg)
+                        }).await??;
+                        while cx.update(|_, cx| desktop.read_with(cx, |d, _| d.model.snapshot.sequence))?? < through {
+                            ensure!(Instant::now() < deadline, "replacement wait not observed");
+                            pause(cx).await;
+                        }
+                        frame(cx, deadline, true).await?;
+                    }
                     cx.update(|w, cx| -> Result<()> {
                         if matches!(step, Step::ClickRetry | Step::ClickSideRetry) {
                             // Split the real append-only wire log at the user action.
@@ -1330,7 +1357,7 @@ impl Plan {
                             }), cx);
                             return Ok(());
                         }
-                        let held = matches!(step, Step::Pointer { action: Pointer::Drag | Pointer::Release, .. });
+                        let held = rearm || matches!(step, Step::Pointer { action: Pointer::Drag | Pointer::Release, .. });
                         w.dispatch_event(
                             PlatformInput::MouseMove(MouseMoveEvent {
                                 position: point,
@@ -3068,8 +3095,11 @@ impl Control {
                     return None;
                 }
                 return Some(format!(
-                    "cancel-archive-{}-{}-{}-{anchor:?}",
-                    d.active, d.model.snapshot.epoch, session.id
+                    "cancel-archive-{}-{}-{}-{}",
+                    d.active,
+                    d.model.snapshot.epoch,
+                    session.id,
+                    d.model.archive_wait_observed(&session.id)?
                 ));
             }
             Self::Sidebar(control) => control,

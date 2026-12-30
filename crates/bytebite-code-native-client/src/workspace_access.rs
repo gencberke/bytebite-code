@@ -449,6 +449,48 @@ impl LocalWorkspace {
 
 #[cfg(feature = "driver")]
 impl LocalWorkspace {
+    /// Another local window replaces the wait while the first holds Cancel.
+    pub fn replace_archive_wait(&self, session: &str) -> Result<u32, String> {
+        use bytebite_code_contracts::{ArchiveDelegatedTasks, ArchiveWaitState, Command};
+        let read = || self.read_session_control(session).map_err(|e| e.message);
+        let original = read()?;
+        if original.summary.running_delegated_tasks != Some(2)
+            || !original
+                .summary
+                .archive_wait
+                .as_ref()
+                .is_some_and(|w| w.state == ArchiveWaitState::Waiting)
+        {
+            return Err("Expected a waiting parent with two tasks".into());
+        }
+        for command in [
+            Command::CancelArchiveWait {
+                session_id: session.to_owned(),
+                command_id: uuid::Uuid::new_v4().to_string(),
+            },
+            Command::ArchiveWithDelegatedTasks {
+                session_id: session.to_owned(),
+                command_id: uuid::Uuid::new_v4().to_string(),
+                tasks: ArchiveDelegatedTasks::AfterTheyEnd,
+            },
+        ] {
+            let receipt = self.engine.dispatch(command);
+            if !receipt.accepted {
+                return Err(format!(
+                    "Could not replace the archive wait: {:?}",
+                    receipt.error
+                ));
+            }
+        }
+        let current = read()?;
+        if current.sequence <= original.sequence
+            || current.summary.archive_wait != original.summary.archive_wait
+        {
+            return Err("The wait no longer names the same Turn".into());
+        }
+        Ok(current.sequence)
+    }
+
     /// A competing writer in this launch's disposable profile. Both changes
     /// still pass normal admission. This cannot submit a message.
     pub fn rearchive_only_session(&self) -> Result<(), String> {

@@ -59,16 +59,17 @@ impl Desktop {
                 .text_size(px((p.chat_size - 2.).max(10.))),
         );
         if waiting(session) {
+            let sequence = self.model.archive_wait_observed(&session.id)?;
             line = line.child(
                 action(
                     format!(
-                        "cancel-archive-{key}-{}-{}-{anchor:?}",
+                        "cancel-archive-{key}-{}-{}-{sequence}",
                         self.model.snapshot.epoch, session.id
                     ),
                     "Cancel archive",
                     p,
                     cx,
-                    self.cancel_wait(session, Some((key, tab.generation))),
+                    self.cancel_wait(session, sequence, Some((key, tab.generation))),
                 )
                 .h(px(24.))
                 .px_1()
@@ -82,11 +83,11 @@ impl Desktop {
     pub(super) fn cancel_wait(
         &self,
         session: &SessionSummary,
+        sequence: u32,
         pane: Option<(TabId, u64)>,
     ) -> impl Fn(&mut Desktop, &mut Window, &mut Cx) + use<> {
         let session_id = session.id.clone();
         let epoch = self.model.snapshot.epoch.clone();
-        let sequence = self.model.snapshot.sequence;
         let turn = session
             .archive_wait
             .as_ref()
@@ -96,6 +97,7 @@ impl Desktop {
             // still owns at admission, even across a same-Turn rearm.
             if this.modal_blocks_input(window, cx)
                 || this.model.snapshot.epoch != epoch
+                || this.model.archive_wait_observed(&session_id) != Some(sequence)
                 || !this.model.session(&session_id).is_some_and(|s| {
                     s.archive.is_none()
                         && s.archive_wait.as_ref().is_some_and(|wait| {

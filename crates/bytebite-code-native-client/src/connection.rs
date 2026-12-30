@@ -14,6 +14,9 @@ pub struct Model {
     pub settings: SettingsSnapshot,
     pub resources: Option<Box<ResourceUsageSample>>,
     queue_targets: HashMap<String, LocalTarget>,
+    // A button press belongs to one occurrence of the wait. Unrelated
+    // progress must not invalidate it, even in a busy Session.
+    archive_waits: HashMap<String, u32>,
 }
 
 pub enum Delivery {
@@ -91,6 +94,12 @@ fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
     Ok((
         Model {
             queue_targets,
+            archive_waits: snapshot
+                .sessions
+                .iter()
+                .filter(|s| s.archive_wait.is_some())
+                .map(|s| (s.id.clone(), snapshot.sequence))
+                .collect(),
             reads: Default::default(),
             snapshot,
             settings,
@@ -207,6 +216,10 @@ impl Model {
         self.queue_targets.get(session)
     }
 
+    pub fn archive_wait_observed(&self, session: &str) -> Option<u32> {
+        self.archive_waits.get(session).copied()
+    }
+
     pub fn check(&self, instance: &str) -> Option<&ProviderCheck> {
         self.snapshot
             .provider_checks
@@ -233,6 +246,15 @@ impl Model {
                 // Hash only on a queue change. Text fragments, timers and
                 // repaints must never rescan a queue of large prompts.
                 let old = s.sessions.iter_mut().find(|row| row.id == session.id);
+                if old.as_ref().and_then(|s| s.archive_wait.as_ref())
+                    != session.archive_wait.as_ref()
+                {
+                    if session.archive_wait.is_some() {
+                        self.archive_waits.insert(session.id.clone(), sequence);
+                    } else {
+                        self.archive_waits.remove(&session.id);
+                    }
+                }
                 if old.as_ref().is_none_or(|row| {
                     row.queue != session.queue
                         || row.provider_instance != session.provider_instance
@@ -258,6 +280,7 @@ impl Model {
             SessionRemoved { session_id } | SessionArchived { session_id } => {
                 self.reads.forget(&session_id);
                 self.queue_targets.remove(&session_id);
+                self.archive_waits.remove(&session_id);
                 s.sessions.retain(|item| item.id != session_id);
                 s.restart_continuations
                     .retain(|item| item.session_id != session_id);
