@@ -1173,7 +1173,7 @@ function taskDetails() {
   return {
     taskDetails: true,
     steps: [
-      wait({ online: true, model_ready: true, onboarding: false, editor: true }),
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, active_window: true }),
       { op: 'resize', width: 1280, height: 850 },
       wait({ width: 1280, height: 850 }),
       { op: 'text', text: taskPrompt },
@@ -1194,7 +1194,10 @@ function taskDetails() {
       wait({ menu: 'detail', only_second_running: true }),
       capture,
       { op: 'task_row', control: 'show' },
-      wait({ menu: null, inspector: false, task_focused: true }),
+      wait({ menu: null, inspector: false, task_focused: true, active_window: true }),
+      capture,
+      press('space'),
+      outputPage(1, 1, 'Output appears when this command finishes.'),
       capture,
       { op: 'mark', name: 'tasks-observed' }
     ]

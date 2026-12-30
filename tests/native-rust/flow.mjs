@@ -53,7 +53,7 @@ if (video) assert.ok(windows && !values.occluded, 'panel-video requires a visibl
 const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
-if (['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)) {
+if (journey.taskDetails || ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)) {
   assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
 }
 if (

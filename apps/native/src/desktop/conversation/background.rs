@@ -1,5 +1,6 @@
 //! Task identities outlive tool rows. A jump may replace a page, but never a
 //! more recent edit, selection or scroll. Only the measured row claims focus.
+mod output;
 use super::*;
 use bytebite_code_contracts::{BackgroundTask, BackgroundTaskKind, BackgroundTaskState as Status};
 
@@ -379,6 +380,7 @@ impl Desktop {
                 }
             },
         )
+        .aria_expanded(open)
         .w_full()
         .gap(px(6.))
         .px(px(6.))
@@ -442,13 +444,7 @@ impl Desktop {
         }
         let block = column().w_full().child(line);
         if open {
-            block.child(self.tool_text(
-                format!("task-command-{}", task.id),
-                &task.label,
-                p.foreground,
-                w,
-                cx,
-            ))
+            block.child(output::details(self, key, session, task, w, cx))
         } else {
             block
         }
