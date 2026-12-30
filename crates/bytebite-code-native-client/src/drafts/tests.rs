@@ -1102,6 +1102,37 @@ fn correcting_an_unconfirmed_message_preserves_both_receipts_after_restart() {
 }
 
 #[test]
+fn a_correction_protects_retyped_text_even_if_both_receipts_were_lost() {
+    let key = session_key("one");
+    for newer_first in [false, true] {
+        let dir = tempdir().unwrap();
+        let store = DraftStore::open(dir.path()).unwrap();
+        let issue = |id, text| {
+            store.save(LOCAL, &key, &draft(text)).unwrap();
+            store.prepare(LOCAL, &key, send(id, text)).unwrap()
+        };
+        let old = issue("first", "review");
+        let new = issue("correction", "replace");
+        let retyped = draft("review this new change");
+        store.save(LOCAL, &key, &retyped).unwrap();
+        let (first, last) = if newer_first {
+            (&new, &old)
+        } else {
+            (&old, &new)
+        };
+        let settled = store.settle(LOCAL, &key, &receipt(first, true)).unwrap();
+        assert!(settled.uncertain);
+        assert_eq!(settled.draft, retyped);
+        drop(store);
+        let store = DraftStore::open(dir.path()).unwrap();
+        let settled = store.settle(LOCAL, &key, &receipt(last, true)).unwrap();
+        assert!(!settled.uncertain);
+        assert_eq!(settled.draft, retyped);
+        assert_eq!(store.load(LOCAL, &key).unwrap(), retyped);
+    }
+}
+
+#[test]
 fn a_late_alternate_receipt_cannot_consume_the_same_text_typed_again() {
     let dir = tempdir().unwrap();
     let key = session_key("one");

@@ -71,8 +71,12 @@ struct Attempt {
     observed: Option<LocalTarget>,
     sent: Draft,
     alternate: bool,
-    // Another accepted action already consumed this edit. Its siblings
-    // can still be checked, but cannot own the next version of the draft.
+    // Set only when the user submitted a replacement for a pending edit.
+    // Imported or reconstructed journal order alone cannot prove an edit.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    correction: bool,
+    // A correction superseded this edit or a sibling already consumed it.
+    // The receipt is still checkable without owning the next draft.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     check_only: bool,
 }
@@ -94,6 +98,26 @@ pub struct Admission {
 }
 
 impl Attempt {
+    // Journal order is submission order, not receipt order. A later
+    // correction may also be missing its receipt. Protect the retyped
+    // prefix now and persist that protection when the correction retires.
+    // Refusals and failures before dispatch must leave older retries intact.
+    fn accept(attempts: &mut Vec<Self>, index: usize) -> Self {
+        let mut accepted = attempts.remove(index);
+        let (earlier, later) = attempts.split_at_mut(index);
+        if accepted.correction {
+            for previous in earlier {
+                if !accepted.sent.continues(&previous.sent) {
+                    previous.check_only = true;
+                }
+            }
+        }
+        accepted.check_only |= later
+            .iter()
+            .any(|next| next.correction && !next.sent.continues(&accepted.sent));
+        accepted
+    }
+
     fn outgoing(self, session: bool) -> Outgoing {
         Outgoing {
             command: self.command,
@@ -406,11 +430,19 @@ impl DraftStore {
         {
             return Err("The draft is empty.".into());
         }
+        // Record the transition with the new reservation. Removing it
+        // before admission or on refusal also removes this evidence.
+        let correction = scope == LOCAL
+            && attempts
+                .iter()
+                .rev()
+                .any(|previous| !previous.check_only && !draft.continues(&previous.sent));
         attempts.push(Attempt {
             command,
             observed,
             sent: draft,
             alternate,
+            correction,
             check_only: false,
         });
         self.save_attempts(scope, key, &attempts)?;
@@ -495,7 +527,7 @@ impl DraftStore {
                 id.clone_from(&restored[index].1);
             }
         }
-        attempts.remove(index);
+        Attempt::accept(&mut attempts, index);
         self.save(LOCAL, key, &draft)?;
         self.save_attempts(LOCAL, key, &attempts)?;
         tx.commit().map_err(error)?;
@@ -595,8 +627,8 @@ impl DraftStore {
                 keep_editor,
             });
         };
-        let resolved = attempts.remove(index);
         if receipt.accepted {
+            let resolved = Attempt::accept(&mut attempts, index);
             let [kind, id] = target(key)?;
             if kind == "session" && receipt.session_id.as_ref().is_some_and(|s| *s != id) {
                 return Err("The receipt belongs to a different Session.".into());
@@ -636,6 +668,8 @@ impl DraftStore {
                     self.save(scope, key, &corrected)?;
                 }
             }
+        } else {
+            attempts.remove(index);
         }
         self.save_attempts(scope, key, &attempts)?;
         // Never retire the retry identity before the UI can install its result.

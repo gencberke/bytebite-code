@@ -100,6 +100,7 @@ impl Export {
                 observed: None,
                 sent: original,
                 alternate: pending.via_alternate,
+                correction: false,
                 check_only: false,
             });
         }
