@@ -21,7 +21,7 @@ Use clearly fewer resources than the beta, against the
 
 **Order.** Reconcile, list the gaps, set the package boundaries, then move
 and complete one workflow at a time. Audit the integrated architecture
-after step 4 and pause before step 5. Reopen affected workflows for a
+after step 4. Pause before step 6. Reopen affected workflows for a
 defect, an optimization or a substantiated cross-workflow finding. Rewrite
 a part only when a recorded finding shows that moving it is not enough.
 
@@ -55,8 +55,7 @@ patch or rerunning a check.
 GEN-410 tracks seven numbered steps and a separate
 [architecture audit](#architecture-audit-before-step-5). Finish all seven
 local workflows in step 4, then proceed directly to the audit and its fixes.
-**Stop after the audit. Step 5 and later work require the owner's explicit
-go-ahead.** This limit also applies on resume and to delegated work.
+**Step 5 is authorized. Stop before step 6 until the owner approves it.** This limit also applies on resume and to delegated work.
 Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
 
@@ -364,8 +363,7 @@ leave the affected decision open and continue independent work.
 review findings and dispositions, focused checks, runnable build, commit
 range and remaining risks in a concise Turkish handoff on GEN-410. Leave
 unresolved work or control risks open. Mark the audit complete only with
-evidence. Stop all work at this checkpoint and wait for the owner to
-authorize step 5. Do not start platform qualification in parallel.
+evidence. The owner authorized step 5 after the audit closed at `9d435f1b`.
 
 ## 5. Compare with beta.1 and qualify each target
 
@@ -484,11 +482,11 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **Paused before step 5.** The [second local architecture review](../reference/native-rust-ownership.md#second-review-before-platform-qualification)
+- **Step 5 in progress.** The [second local architecture review](../reference/native-rust-ownership.md#second-review-before-platform-qualification)
   started at `c2a1bfb6`. The Mac diagnostic driver passed 17 targeted
   journeys at `14520386`. After the final receipt shortcut correction,
   `b17b3294` passed both affected journeys and the journal checks.
-  The owner must explicitly authorize step 5.
+  The owner authorized local comparison and platform checks only.
   Cross-platform evidence for this revision, beta.1 visual comparisons,
   resource targets, upgrade checks and owner acceptance remain open.
 - **Remaining local risk.** A branch opening interrupted before binding
