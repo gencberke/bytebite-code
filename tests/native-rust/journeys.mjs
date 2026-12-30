@@ -90,13 +90,19 @@ const chooseSkill = (key) => [
   wait({ suggestions: false, draft_skills: 1, draft_bytes: 0, editor: true })
 ]
 
-function completedSession(withSkill = false) {
+function typedQuestion(withSkill = false) {
   return [
     wait({ online: true, model_ready: true, onboarding: false, editor: true }),
     { op: 'resize', width: 1280, height: 850 },
     wait({ width: 1280, height: 850 }),
     ...(withSkill ? chooseSkill('enter') : []),
-    { op: 'text', text: question },
+    { op: 'text', text: question }
+  ]
+}
+
+function completedSession(withSkill = false) {
+  return [
+    ...typedQuestion(withSkill),
     press('enter'),
     wait({ sessions: 1, status: 'completed', turns: 1, history: true, draft_bytes: 0 }),
     capture
@@ -306,7 +312,7 @@ function lostFollowup(alternate) {
 
 // A completed provider Turn must already exist before the extra words are
 // typed. The editor is still New session because its receipt has not arrived.
-function lateFirstReceipt(interrupted) {
+function lateFirstReceipt(interrupted, composing = false) {
   const suffix = unsent.slice(question.length)
   const remaining = suffix.trimStart()
   const pending = { op: 'check_draft', new_session: true, text: unsent, pending_first: true }
@@ -325,10 +331,20 @@ function lateFirstReceipt(interrupted) {
     sending: false,
     fault: false
   }
-  const retained = interrupted ? remaining : remaining + '!'
+  const retained = interrupted ? remaining : remaining + (composing ? '!に' : '!')
   const finish = [
+    ...(composing ? [press('preedit'), wait({ editor: true, composing: true, sending: true })] : []),
     { op: 'release_first_receipt' },
-    wait({ ...settled, draft_bytes: retained.length }),
+    ...(composing
+      ? [
+          wait({ composing: true, sending: true, delivery_deferred: true }),
+          { op: 'action', action: 'settings' },
+          wait({ settings: true, sending: false }),
+          { op: 'action', action: 'close_tab' },
+          wait({ editor: true, settings: false })
+        ]
+      : []),
+    wait({ ...settled, draft_bytes: Buffer.byteLength(retained) }),
     { op: 'check_draft', text: retained }
   ]
   const fresh = wait({ online: true, session: false, sessions: 1, editor: true, sending: false })
@@ -336,7 +352,7 @@ function lateFirstReceipt(interrupted) {
   return {
     reply: 'Completed',
     steps: [
-      ...completedSession().slice(0, 4),
+      ...typedQuestion(),
       ...admit,
       { op: 'text', text: suffix },
       pending,
@@ -378,7 +394,7 @@ function stopBeforeReceipt(locked, intake = false) {
   return {
     stopBeforeReceipt: true,
     steps: [
-      ...completedSession().slice(0, 4),
+      ...typedQuestion(),
       { op: 'hold_first_receipt' },
       press('enter'),
       { op: 'wait_first_receipt', working: true },
@@ -696,7 +712,8 @@ function approvalJourney(once) {
   return {
     approval: { label, decision: once ? 'accept' : 'decline', command: once ? undefined : deniedCommand.join('') },
     steps: [
-      ...completedSession().slice(0, 5),
+      ...typedQuestion(),
+      press('enter'),
       pending('open'),
       capture,
       ...(once ? [] : Array(3).fill({ op: 'scroll', x: 561, y: 490, delta: -2048 })),
@@ -737,7 +754,8 @@ function approvalJourney(once) {
 
 function reviewReceipt() {
   return [
-    ...completedSession().slice(0, 5),
+    ...typedQuestion(),
+    press('enter'),
     promptState(1, 2),
     hitQuestion('field'),
     { op: 'input', target: 'answer', text: 'Violet', submit: true },
@@ -774,7 +792,8 @@ function reviewReceipt() {
 
 function answerPair() {
   return [
-    ...completedSession().slice(0, 5),
+    ...typedQuestion(),
+    press('enter'),
     promptState(1, 2),
     capture,
     // A last answer cannot bypass a missing required step.
@@ -3116,6 +3135,7 @@ export const journeys = {
   'intake-queue-race': stopBeforeReceipt(false, true),
   'stop-before-receipt-locked': stopBeforeReceipt(true),
   'late-first-receipt': lateFirstReceipt(false),
+  'composing-first-receipt': lateFirstReceipt(false, true),
   'lost-first-receipt': lateFirstReceipt(true),
   'fork-lost-send': lostFork(true),
   'fork-unbound': lostFork(false),
@@ -3184,7 +3204,7 @@ export const journeys = {
   },
   'draft-write-retry': {
     steps: [
-      ...completedSession().slice(0, 4),
+      ...typedQuestion(),
       { op: 'check_draft', new_session: true, text: question },
       wait({ fault: false, sessions: 0, editor: true }),
       { op: 'mark', name: 'begin-lock' },
@@ -3236,7 +3256,8 @@ export const journeys = {
   welcome,
   'question-multi': {
     steps: [
-      ...completedSession().slice(0, 5),
+      ...typedQuestion(),
+      press('enter'),
       promptState(1, 2),
       hitQuestion({ choice: 0 }),
       promptState(2, 2),
@@ -3260,7 +3281,8 @@ export const journeys = {
   },
   'question-many': {
     steps: [
-      ...completedSession().slice(0, 5),
+      ...typedQuestion(),
+      press('enter'),
       promptState(1, 129),
       hitQuestion('field'),
       { op: 'input', target: 'answer', text: 'Violet', submit: true },
@@ -3757,7 +3779,7 @@ export const journeys = {
   'saved-images': {
     reply: 'Saved charts.',
     steps: [
-      ...completedSession().slice(0, 4),
+      ...typedQuestion(),
       ...['enter', 'enter_alternate'].flatMap((gesture, index) => [
         { op: 'files', gesture },
         wait({ file_drag: true }),
@@ -4192,6 +4214,36 @@ export const journeys = {
       capture
     ]
   },
+  'covered-queue': {
+    steps: [
+      ...typedQuestion(),
+      press('enter'),
+      wait({ status: 'working', reply_bytes: 67, draft_bytes: 0, editor: true }),
+      { op: 'text', text: queueText },
+      press('enter'),
+      wait({ queued: 1, queue_waiting: true, draft_bytes: 0, sending: false }),
+      { op: 'text', text: unsent },
+      { op: 'check_draft', text: unsent, queued_text: queueText },
+      { op: 'click_edit_queued' },
+      wait({ queue_editor: true }),
+      press('end'),
+      { op: 'input', target: 'queue', text: ' saved' },
+      { op: 'action', action: 'settings' },
+      wait({ settings: true, editing_queue: true }),
+      { op: 'mark', name: 'run-queued' },
+      wait({ settings: true, status: 'completed', queued: 0, turns: 2 }),
+      { ...wait({ editing_queue: false, settings: true }), timeout_ms: 1800 },
+      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
+    ],
+    reopen: [
+      wait({ online: true, session: false, sessions: 1, sidebar: true }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      wait({ turns: 2, status: 'completed', editor: true }),
+      { op: 'check_draft', text: unsent + '\n\n' + savedQueueText }
+    ]
+  },
   'queue-remove': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true }),
@@ -4457,7 +4509,8 @@ export const journeys = {
       const liveTail = (length) =>
         wait({ status: 'working', history: true, reply_bytes: 512, live_reply_bytes: String(prefix.length + length) })
       return [
-        ...completedSession().slice(0, 5),
+        ...typedQuestion(),
+        press('enter'),
         liveTail(1),
         hitOutput('message'),
         outputPage(1, 33, page),
@@ -4520,7 +4573,8 @@ export const journeys = {
   },
   'stream-reply': {
     steps: [
-      ...completedSession().slice(0, 5),
+      ...typedQuestion(),
+      press('enter'),
       liveReply(40),
       hitOutput('message'),
       outputPage(1, 40, outputText('A')),
@@ -4590,7 +4644,8 @@ export const journeys = {
   'archive-session': {
     source: outputPages.slice(0, 4).join(''),
     steps: [
-      ...completedSession().slice(0, 5),
+      ...typedQuestion(),
+      press('enter'),
       wait({ sessions: 1, status: 'working', history: true, turns: 1, command_bytes: '65536' }),
       { op: 'mark', name: 'append-output-1' },
       wait({ status: 'working', command_bytes: '81920' }),
@@ -4712,7 +4767,8 @@ export const journeys = {
   },
   'mac-quit': {
     steps: [
-      ...completedSession().slice(0, 5),
+      ...typedQuestion(),
+      press('enter'),
       wait({ status: 'working', reply: true, turns: 1, editor: true }),
       { op: 'text', text: unsent },
       wait({ draft_bytes: unsent.length }),
@@ -5617,6 +5673,15 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.equal(final.side_turn_id, retried.side_turn_id)
     return starts.length
   }
+  if (name === 'covered-queue') {
+    assert.deepEqual(
+      starts.map((start) => start.input.map((part) => part.text)),
+      [[question], [queueText]]
+    )
+    assert.equal(new Set(ids).size, 1)
+    assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
+    return starts.length
+  }
   if (name === 'main' || Object.hasOwn(journeys, name)) {
     const hasSide = ['side-stop', 'side-stop-locked', 'side-undo'].includes(name)
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
@@ -5635,7 +5700,10 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     } else {
       assert.equal(starts[0].input[0].text, question)
     }
-    if (journeys[name]?.stopBeforeReceipt || name === 'late-first-receipt' || name === 'lost-first-receipt') {
+    if (
+      journeys[name]?.stopBeforeReceipt ||
+      ['late-first-receipt', 'lost-first-receipt', 'composing-first-receipt'].includes(name)
+    ) {
       assert.deepEqual(
         starts[0].input.filter((item) => item.type === 'text').map((item) => item.text),
         [question]

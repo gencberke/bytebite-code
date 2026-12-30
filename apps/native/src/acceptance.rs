@@ -2813,6 +2813,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
     }
+    state["delivery_deferred"] = json!(tab.is_some_and(|t| t.deferred_delivery.is_some()));
     if let Some(exchanges) = history.and_then(files::sample_exchanges) {
         state["sample_exchanges"] = json!(exchanges.len());
         state["sample_ids"] = json!(exchanges);

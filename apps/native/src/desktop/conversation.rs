@@ -287,7 +287,6 @@ impl Desktop {
         if self.tabs[&key].archive.is_some() {
             return self.archive_timeline(key, cx);
         }
-        self.reconcile_queue(key, window, cx);
         // A settled turn folds its interim replies even without scrolling.
         // Retire any embedded host hidden by that transition.
         let tab = self.tabs.get_mut(&key).unwrap();

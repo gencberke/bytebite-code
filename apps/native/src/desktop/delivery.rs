@@ -27,6 +27,16 @@ impl DraftSave {
 
 pub(super) use edits::Mode;
 
+/// Only a proven acceptance can replace editor text. Leave the original
+/// send pending until its marked input has committed or been cancelled.
+pub(super) struct Deferred {
+    outcome: crate::connection::CommandOutcome,
+    blocked: TabId,
+    _events: gpui::Subscription,
+    _changed: gpui::Subscription,
+    _released: gpui::Subscription,
+}
+
 pub(super) fn follow_up(
     command_id: String,
     session_id: String,
@@ -305,10 +315,9 @@ impl Desktop {
             || self.covered()
             || self.popover.is_some()
             || !self.visible_conversation(key)
-            || !self
-                .tabs
-                .get(&key)
-                .is_some_and(|t| t.archive.is_none() && t.sending.is_none())
+            || !self.tabs.get(&key).is_some_and(|t| {
+                t.archive.is_none() && t.sending.is_none() && !t.input.read(cx).is_composing()
+            })
         {
             return;
         }
@@ -580,6 +589,68 @@ impl Desktop {
         }
     }
 
+    fn resume_delivery(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        let Some(pending) = self
+            .tabs
+            .get_mut(&key)
+            .and_then(|t| t.deferred_delivery.take())
+        else {
+            return;
+        };
+        let token = pending.outcome.receipt().command_id.clone();
+        self.finish_delivery(key, &token, Ok(pending.outcome), window, cx);
+        for id in std::iter::once(key).chain((pending.blocked != key).then_some(pending.blocked)) {
+            if self.tabs.get(&id).is_some_and(|tab| {
+                tab.sending.is_none()
+                    && !tab.uncertain
+                    && tab.ordinary_session().is_some_and(|s| {
+                        self.model.session(s).is_none() && self.composers.confirmed_archived(s)
+                    })
+            }) {
+                self.retire_tab(id, window, cx);
+            }
+        }
+        self.flush_selection(cx);
+    }
+
+    // Subscriptions exist only while a receipt waits. Cancellation may
+    // notify without Change. Defer until any committed Change has reached
+    // the draft, then resolve the destination again in case it moved.
+    fn defer_delivery(
+        &mut self,
+        key: TabId,
+        blocked: TabId,
+        outcome: crate::connection::CommandOutcome,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let input = &self.tabs[&blocked].input;
+        let events = cx.subscribe_in(
+            input,
+            window,
+            move |_, _, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Change | InputEvent::Blur) {
+                    cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
+                }
+            },
+        );
+        let changed = cx.observe_in(input, window, move |_, input, window, cx| {
+            if !input.read(cx).is_composing() {
+                cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
+            }
+        });
+        let released = cx.observe_release_in(input, window, move |_, _, window, cx| {
+            cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
+        });
+        self.tabs.get_mut(&key).unwrap().deferred_delivery = Some(Box::new(Deferred {
+            outcome,
+            blocked,
+            _events: events,
+            _changed: changed,
+            _released: released,
+        }));
+    }
+
     pub(super) fn finish_delivery(
         &mut self,
         key: TabId,
@@ -590,15 +661,44 @@ impl Desktop {
     ) {
         let Some(tab) = self
             .tabs
-            .get_mut(&key)
+            .get(&key)
             .filter(|tab| tab.sending.as_deref() == Some(token))
         else {
             return;
         };
+        let first = tab.session.is_none();
+        let other = result
+            .as_ref()
+            .ok()
+            .filter(|proof| first && proof.receipt().accepted)
+            .and_then(|proof| proof.receipt().session_id.as_deref())
+            .and_then(|id| {
+                self.layout.keys().into_iter().find(|k| {
+                    *k != key
+                        && self
+                            .tabs
+                            .get(k)
+                            .is_some_and(|tab| tab.session.as_deref() == Some(id))
+                })
+            });
+        let result = match result {
+            Ok(outcome) if outcome.receipt().accepted && outcome.receipt().command_id == token => {
+                if let Some(blocked) = std::iter::once(key).chain(other).find(|id| {
+                    self.tabs[id].input.read(cx).is_composing()
+                        && (*id == key
+                            || self.composers.first_destination_available(&outcome) == Ok(true))
+                }) {
+                    self.defer_delivery(key, blocked, outcome, window, cx);
+                    return;
+                }
+                Ok(outcome)
+            }
+            other => other,
+        };
+        let tab = self.tabs.get_mut(&key).unwrap();
         tab.sending = None;
         tab.checking_delivery = false;
         let target = tab.editor.clone();
-        let first = tab.session.is_none();
         // Flush edits made while the receipt was in flight before subtracting
         // the submitted text. Never install an acknowledgement for another id.
         let resolved = result.and_then(|outcome| {
@@ -611,17 +711,6 @@ impl Desktop {
             if !self.persist(key) {
                 return Err("Save the draft before retrying delivery.".into());
             }
-            let other = if first && receipt.accepted {
-                self.layout.keys().iter().copied().find(|k| {
-                    *k != key
-                        && self
-                            .tabs
-                            .get(k)
-                            .is_some_and(|tab| tab.session == receipt.session_id)
-                })
-            } else {
-                None
-            };
             if let Some(other) = other
                 && self.composers.first_destination_available(&outcome)?
                 && !self.persist(other)

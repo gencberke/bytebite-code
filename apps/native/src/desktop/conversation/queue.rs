@@ -127,7 +127,7 @@ impl Desktop {
         let Some(edit) = tray.edit.as_ref() else {
             return true;
         };
-        if tray.pending.is_none() && !edit.changed(cx) {
+        if tray.pending.is_none() && !edit.input.read(cx).is_composing() && !edit.changed(cx) {
             return true;
         }
         let title = self
@@ -360,6 +360,9 @@ impl Desktop {
             &input,
             window,
             move |this, input, event: &InputEvent, window, cx| {
+                if matches!(event, InputEvent::Blur | InputEvent::Change) && this.covered() {
+                    cx.defer_in(window, move |this, w, cx| this.reconcile_queue(key, w, cx));
+                }
                 if matches!(event, InputEvent::PressEnter { shift: false, .. })
                     && !this.covered()
                     && this.popover.is_none()
@@ -384,6 +387,18 @@ impl Desktop {
                 }
             },
         )
+        .detach();
+        // A cancelled preedit can end without a Change event. Reconcile
+        // only after the field has committed its text, even if now covered.
+        let mut composing = false;
+        cx.observe_in(&input, window, move |_, input, window, cx| {
+            let marked = input.read(cx).is_composing();
+            if std::mem::replace(&mut composing, marked) && !marked {
+                cx.defer_in(window, move |this, window, cx| {
+                    this.reconcile_queue(key, window, cx);
+                });
+            }
+        })
         .detach();
         input.update(cx, |editor, cx| editor.focus(window, cx));
         cx.notify();
@@ -446,6 +461,9 @@ impl Desktop {
         else {
             return;
         };
+        if edit.input.read(cx).is_composing() {
+            return;
+        }
         let text = edit.input.read(cx).value().to_string();
         if text.trim().is_empty() && edit.attachments.is_empty() && edit.skills.is_empty() {
             self.notice =
@@ -475,8 +493,24 @@ impl Desktop {
         );
     }
 
-    pub(super) fn reconcile_queue(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        let tray = &self.tabs[&key].conversation.queue;
+    // The complete queue arrives with a Session event or a subscription.
+    // Settlement can write a draft. It must never depend on painting a tab.
+    pub(in crate::desktop) fn reconcile_queue_edits(&mut self, window: &mut Window, cx: &mut Cx) {
+        let editing: Vec<_> = self
+            .tabs
+            .iter()
+            .filter_map(|(&key, tab)| tab.conversation.queue.edit.is_some().then_some(key))
+            .collect();
+        for key in editing {
+            self.reconcile_queue(key, window, cx);
+        }
+    }
+
+    fn reconcile_queue(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        let Some(tab) = self.tabs.get(&key) else {
+            return;
+        };
+        let tray = &tab.conversation.queue;
         if let Some(edit) = &tray.edit
             && tray.pending.is_none()
             && self.online
@@ -497,6 +531,9 @@ impl Desktop {
         };
         let tray = &mut tab.conversation.queue;
         if tab.archive.is_some()
+            || tab.sending.is_some()
+            || tab.uncertain
+            || tab.input.read(cx).is_composing()
             || tray.pending.is_some()
             || tray.edit.as_ref().is_none_or(|edit| {
                 tab.session.as_deref() != Some(edit.session.as_str())

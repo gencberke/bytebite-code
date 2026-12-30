@@ -438,6 +438,9 @@ try {
     await rm(hold)
     await writeFile(join(control, 'retry-stop'), '', { flag: 'wx' })
   }
+  if (name === 'covered-queue' && (await observed(eventsFile, '"name":"run-queued"'))) {
+    await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+  }
   if (name === 'saved-images' && (await observed(eventsFile, '"name":"hold-chart"'))) {
     // Only the exact driver-generated PNG under this run's private store may be held.
     const marker = (await lines('evidence/events.jsonl')).find((e) => e.name === 'hold-chart')
@@ -828,7 +831,7 @@ try {
       }
       if (journey.reopen) {
         let expected = events.at(-1).state
-        if (name === 'late-first-receipt' || name === 'lost-first-receipt') {
+        if (['late-first-receipt', 'lost-first-receipt', 'composing-first-receipt'].includes(name)) {
           const original = events.find((e) => e.op === 'wait_first_receipt').state.held_first
           assert.ok(original.command_id && original.session_id && original.turn_id)
           const pending = events.find((e) => e.state.pending_first)?.state

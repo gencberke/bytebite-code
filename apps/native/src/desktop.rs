@@ -98,6 +98,7 @@ struct Tab {
     media: Entity<crate::media::Media>,
     conversation: conversation::ConversationState,
     sending: Option<String>,
+    deferred_delivery: Option<Box<delivery::Deferred>>,
     saving: delivery::DraftSave,
     intake: intake::Intake,
     file_names: HashMap<String, String>,
@@ -867,6 +868,7 @@ impl Desktop {
         let mut sidebar = false;
         let mut refresh = false;
         let mut archive_changed = false;
+        let mut queue_changed = false;
         let mut retry = HashSet::new();
         let mut controls = HashSet::new();
         let mut archived_while_loading = HashSet::new();
@@ -931,6 +933,10 @@ impl Desktop {
             refresh |= matches!(
                 event.update,
                 DraftChanged { .. } | CommandCatalogChanged { .. } | CommandCatalogRemoved { .. }
+            );
+            queue_changed |= matches!(
+                &event.update,
+                SessionChanged { .. } | StorageChanged { .. } | RuntimeRecoveryChanged { .. }
             );
             archive_changed |= matches!(
                 &event.update,
@@ -1079,6 +1085,9 @@ impl Desktop {
             if panels && self.panel_store.setting(&self.model) {
                 self.reset_panels(cx);
             }
+        }
+        if queue_changed {
+            self.reconcile_queue_edits(window, cx);
         }
         if !changed_workspaces.is_empty() {
             self.refresh_workspace_views(

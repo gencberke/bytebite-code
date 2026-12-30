@@ -224,6 +224,7 @@ impl Desktop {
         self.awake.sync(&self.model.settings, &self.model.snapshot);
         self.reconcile_panels(!new_epoch, cx);
         self.online = true;
+        self.reconcile_queue_edits(window, cx);
         self.sync_configuration(cx);
         // A fresh subscription can carry later settings even when the
         // transcript revision is unchanged. Preserve the pending read,

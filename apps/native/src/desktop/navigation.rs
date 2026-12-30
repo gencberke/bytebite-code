@@ -278,6 +278,7 @@ impl Desktop {
                 _listen: listen,
                 draft,
                 sending: None,
+                deferred_delivery: None,
                 saving: Default::default(),
                 intake: Default::default(),
                 file_names: HashMap::new(),
@@ -901,6 +902,11 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return false;
         };
+        if tab.input.read(cx).is_composing() {
+            self.notice = Some("Finish composing the draft before closing.".into());
+            cx.notify();
+            return false;
+        }
         if tab.sending.is_some() || tab.intake.busy() {
             self.notice =
                 Some("Waiting for delivery confirmation. You can switch tabs meanwhile.".into());
