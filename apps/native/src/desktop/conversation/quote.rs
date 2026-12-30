@@ -1,6 +1,7 @@
 //! Save selected passages and complete Side chat replies as removable draft comments.
 use super::*;
 use drafts::ReviewComment;
+use std::{borrow::Cow, rc::Rc};
 
 fn quoted(draft: &Draft, text: &str) -> bool {
     draft
@@ -14,14 +15,29 @@ pub(in crate::desktop) fn add(
     text: &str,
     comment: &str,
 ) -> Result<bool, &'static str> {
-    let comment = comment.trim();
-    if comment.encode_utf16().take(16001).count() > 16000 {
-        return Err("Shorten the comment to 16,000 characters.");
-    }
-    if (comment.is_empty() && quoted(draft,text)) || draft.comments.iter().any(|entry|
-        matches!(entry, ReviewComment::Reply{quote, comment:old} if quote==text && old==comment)) {
+    // Re-delivery from a side chat is idempotent. A new explicit selection
+    // in the main conversation is a new note even if its words match.
+    if (comment.trim().is_empty() && quoted(draft, text))
+        || draft.comments.iter().any(|entry| {
+            matches!(entry, ReviewComment::Reply { quote, comment: old }
+                if quote == text && old == comment.trim())
+        })
+    {
         return Ok(false);
     }
+    append(draft, text, comment)
+}
+
+fn checked_comment(comment: &str) -> Result<&str, &'static str> {
+    let comment = comment.trim();
+    if comment.encode_utf16().take(16_001).count() > 16_000 {
+        return Err("Shorten the comment to 16,000 characters.");
+    }
+    Ok(comment)
+}
+
+pub(super) fn append(draft: &mut Draft, text: &str, comment: &str) -> Result<bool, &'static str> {
+    let comment = checked_comment(comment)?;
     if text.trim().is_empty() || text.encode_utf16().take(32001).count() > 32000 {
         return Err("This reply is too long or empty. Copy a shorter passage instead.");
     }
@@ -32,7 +48,163 @@ pub(in crate::desktop) fn add(
     Ok(true)
 }
 
+/// One snapshot shared by every control in the tray. A removed identical
+/// predecessor must not silently retarget an old click or an open editor.
+#[derive(Clone)]
+pub(super) struct Saved {
+    session: Option<String>,
+    generation: u64,
+    index: usize,
+    entries: Rc<[ReviewComment]>,
+}
+
+impl Saved {
+    fn matches(&self, draft: &Draft) -> bool {
+        self.index < self.entries.len() && draft.comments.starts_with(&self.entries)
+    }
+
+    pub(super) fn current(&self, desktop: &Desktop, key: TabId) -> bool {
+        desktop.tabs.get(&key).is_some_and(|tab| {
+            tab.generation == self.generation
+                && tab.session == self.session
+                && tab.archive.is_none()
+                && self.session.as_ref().is_none_or(|id| {
+                    desktop.summary(key).is_some_and(|row| {
+                        &row.id == id && row.archive.is_none() && row.side_chat_parent_id.is_none()
+                    })
+                })
+                && tab.opening.is_none()
+                && self.matches(&tab.draft)
+        })
+    }
+
+    pub(super) fn is_diff(&self) -> bool {
+        matches!(&self.entries[self.index], ReviewComment::Diff { .. })
+    }
+
+    pub(super) fn label(&self) -> Cow<'_, str> {
+        match &self.entries[self.index] {
+            ReviewComment::Reply { quote, .. } => Cow::Borrowed(quote),
+            ReviewComment::Diff {
+                path, layer, label, ..
+            } => Cow::Owned(format!("{path} · {layer} · {label}")),
+        }
+    }
+
+    pub(super) fn comment(&self) -> &str {
+        match &self.entries[self.index] {
+            ReviewComment::Reply { comment, .. } | ReviewComment::Diff { comment, .. } => comment,
+        }
+    }
+
+    pub(super) fn apply(
+        &self,
+        draft: &mut Draft,
+        value: Option<&str>,
+    ) -> Result<bool, &'static str> {
+        if !self.matches(draft) {
+            return Err("The draft changed. Open the comment again.");
+        }
+        let Some(value) = value else {
+            draft.comments.remove(self.index);
+            return Ok(true);
+        };
+        let value = checked_comment(value)?;
+        let comment = match &mut draft.comments[self.index] {
+            ReviewComment::Reply { comment, .. } => comment,
+            ReviewComment::Diff { comment, .. } => {
+                if value.is_empty() {
+                    return Err("Enter a comment or remove it from the draft.");
+                }
+                comment
+            }
+        };
+        if comment.as_str() == value {
+            return Ok(false);
+        }
+        *comment = value.to_owned();
+        Ok(true)
+    }
+}
+
 impl Desktop {
+    pub(in crate::desktop) fn review_controls(&self, key: TabId, cx: &Cx) -> Vec<Stateful<Div>> {
+        let tab = &self.tabs[&key];
+        let p = self.palette;
+        let entries: Rc<[ReviewComment]> = tab.draft.comments.clone().into();
+        let editable = !self.composer_read_only(key)
+            && tab.archive.is_none()
+            && tab.sending.is_none()
+            && !tab.uncertain
+            && !self.editing_queue(key)
+            && !self.editing_passage(key);
+        let excerpt = |text: &str| {
+            text.chars()
+                .take(180)
+                .collect::<String>()
+                .replace(['\n', '\r'], " ")
+        };
+        let mut controls = Vec::with_capacity(entries.len());
+        for index in 0..entries.len() {
+            let saved = Saved {
+                session: tab.session.clone(),
+                generation: tab.generation,
+                entries: entries.clone(),
+                index,
+            };
+            let label = saved.label();
+            let comment = saved.comment();
+            let target = if saved.is_diff() {
+                format!("comment {}, {label}", index + 1)
+            } else {
+                format!("quote {}", index + 1)
+            };
+            let preview = column()
+                .max_w(px(220.))
+                .child(caption(excerpt(&label), p).truncate())
+                .when(!comment.is_empty(), |view| {
+                    view.child(
+                        caption(excerpt(comment), p)
+                            .text_color(p.foreground)
+                            .truncate(),
+                    )
+                });
+            let chip = row()
+                .id(format!("review-{key}-{index}"))
+                .rounded(px(8.))
+                .bg(p.code)
+                .aria_label(target.clone());
+            if !editable {
+                controls.push(chip.px(px(8.)).child(preview));
+                continue;
+            }
+            let edit = saved.clone();
+            controls.push(
+                chip.child(
+                    action(
+                        format!("edit-review-{key}-{index}"),
+                        format!("Edit {target}"),
+                        p,
+                        cx,
+                        move |this, w, cx| this.saved_comment(key, edit.clone(), false, w, cx),
+                    )
+                    .px(px(8.))
+                    .h(px(if comment.is_empty() { 28. } else { 44. }))
+                    .child(preview),
+                )
+                .child(icon(
+                    format!("remove-review-{key}-{index}"),
+                    format!("Remove {target}"),
+                    "x",
+                    p,
+                    cx,
+                    move |this, w, cx| this.saved_comment(key, saved.clone(), true, w, cx),
+                )),
+            );
+        }
+        controls
+    }
+
     // Opening history is asynchronous, but make_tab restores the input and
     // draft synchronously. A newly opened target may still be loading.
     pub(in crate::desktop) fn save_quote(
@@ -193,7 +365,65 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{Draft, add};
+    use super::{Draft, ReviewComment, Saved, add, append};
+
+    fn saved(draft: &Draft, index: usize) -> Saved {
+        Saved {
+            session: Some("session".into()),
+            generation: 1,
+            entries: draft.comments.clone().into(),
+            index,
+        }
+    }
+
+    #[test]
+    fn explicit_repeated_quotes_edit_independently_and_reject_stale_actions() {
+        let mut draft = Draft {
+            text: "Keep".into(),
+            attachment_ids: vec!["image".into()],
+            ..Default::default()
+        };
+        append(&mut draft, "same", "").unwrap();
+        append(&mut draft, "same", "").unwrap();
+        let first = saved(&draft, 0);
+        let second = saved(&draft, 1);
+        let mut shifted = draft.clone();
+        first.apply(&mut shifted, None).unwrap();
+        assert!(first.apply(&mut shifted, None).is_err());
+        assert_eq!(shifted.comments.len(), 1);
+        assert_eq!(second.apply(&mut draft, Some(" second ")), Ok(true));
+        assert_eq!(draft.outgoing_text(), "Keep\n\n> same\n\n> same\n\nsecond");
+        assert!(second.apply(&mut draft, None).is_err());
+        assert!(first.apply(&mut draft, Some("stale")).is_err());
+        saved(&draft, 0).apply(&mut draft, None).unwrap();
+        assert_eq!(draft.outgoing_text(), "Keep\n\n> same\n\nsecond");
+        assert_eq!(draft.attachment_ids, vec!["image"]);
+    }
+
+    #[test]
+    fn editing_a_diff_changes_only_the_note_and_validates_before_mutation() {
+        let mut draft = Draft::default();
+        draft.comments.push(ReviewComment::Diff {
+            path: "src/main.rs".into(),
+            layer: "working".into(),
+            section_index: 3,
+            label: "line 10".into(),
+            diff: "-old\n+new".into(),
+            comment: "original".into(),
+        });
+        let before = draft.outgoing_text();
+        let target = saved(&draft, 0);
+        assert_eq!(target.label(), "src/main.rs · working · line 10");
+        assert!(target.apply(&mut draft, Some("  ")).is_err());
+        assert!(target.apply(&mut draft, Some(&"a".repeat(16_001))).is_err());
+        assert_eq!(draft.outgoing_text(), before);
+        target.apply(&mut draft, Some("corrected")).unwrap();
+        assert_eq!(
+            draft.outgoing_text(),
+            before.replace("original", "corrected")
+        );
+    }
+
     #[test]
     fn adding_a_side_reply_preserves_the_draft_and_never_duplicates_a_quote() {
         let mut draft = Draft {

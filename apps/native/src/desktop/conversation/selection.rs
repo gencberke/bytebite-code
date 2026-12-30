@@ -67,9 +67,33 @@ struct Editor {
     _listen: Subscription,
 }
 
+enum Origin {
+    Selection(Source, String),
+    Saved(quote::Saved),
+}
+
+impl Origin {
+    fn current(&self, desktop: &Desktop, key: TabId) -> bool {
+        match self {
+            Self::Selection(source, _) => source.current(desktop, key),
+            Self::Saved(saved) => {
+                saved.current(desktop, key)
+                    && !desktop.storage_unavailable()
+                    && desktop.continuation_block(key).is_none()
+            }
+        }
+    }
+
+    fn parent(&self) -> Option<&String> {
+        match self {
+            Self::Selection(source, _) => source.parent.as_ref(),
+            Self::Saved(_) => None,
+        }
+    }
+}
+
 pub(super) struct Passage {
-    source: Source,
-    node: String,
+    source: Origin,
     text: String,
     token: String,
     editor: Option<Editor>,
@@ -100,7 +124,9 @@ impl Desktop {
         item: &HistoryItem,
         cx: &Cx,
     ) -> Option<message::selection::Handler> {
-        if !item.completed
+        if self.composer_read_only(key)
+            || self.editing_queue(key)
+            || !item.completed
             || !item.text.complete
             || item.child_item_id.is_some()
             || self.tabs[&key].session.as_ref() != Some(&item.session_id)
@@ -118,7 +144,11 @@ impl Desktop {
         let weak = cx.weak_entity();
         Some(std::rc::Rc::new(move |node, text, _, cx| {
             let _ = weak.update(cx, |this, cx| {
-                if !this.passage_ready(key) || !source.current(this, key) {
+                if !this.passage_ready(key)
+                    || this.composer_read_only(key)
+                    || this.editing_queue(key)
+                    || !source.current(this, key)
+                {
                     return;
                 }
                 let slot = &mut this.tabs.get_mut(&key).unwrap().conversation.passage;
@@ -131,17 +161,16 @@ impl Desktop {
                         this.notice = Some("Select a passage of up to 32,000 characters.".into());
                     } else {
                         *slot = Some(Passage {
-                            source: source.clone(),
-                            node: node.into(),
+                            source: Origin::Selection(source.clone(), node.into()),
                             text: text.into(),
                             token: id(),
                             editor: None,
                         });
                     }
-                } else if slot
-                    .as_ref()
-                    .is_some_and(|s| s.source == source && s.node == node)
-                {
+                } else if slot.as_ref().is_some_and(|s| {
+                    matches!(&s.source,
+                        Origin::Selection(reply, id) if reply == &source && id == node)
+                }) {
                     *slot = None;
                 } else {
                     return;
@@ -169,14 +198,21 @@ impl Desktop {
             .tabs
             .get(&key)
             .and_then(|t| t.conversation.passage.as_ref())
-            .and_then(|s| s.editor.as_ref())
-            .is_some_and(|e| !e.input.read(cx).value().is_empty())
+            .is_some_and(|s| {
+                s.editor.as_ref().is_some_and(|e| {
+                    let original = match &s.source {
+                        Origin::Selection(..) => "",
+                        Origin::Saved(saved) => saved.comment(),
+                    };
+                    e.input.read(cx).value().as_ref() != original || e.input.read(cx).is_composing()
+                })
+            })
         {
             let title = self
                 .summary(key)
                 .map_or("this session", |s| s.title.as_str());
             self.notice = Some(format!(
-                "Add the quote to the draft in {title} or cancel it before closing."
+                "Save or cancel your comment in {title} before closing."
             ));
             cx.notify();
             return false;
@@ -208,13 +244,15 @@ impl Desktop {
         true
     }
 
-    pub(super) fn passage_bar(&self, key: TabId, cx: &Cx) -> Option<Div> {
+    pub(in crate::desktop) fn passage_bar(&self, key: TabId, cx: &Cx) -> Option<Div> {
         if !self.active_conversation(key) {
             return None;
         }
         let s = self.tabs.get(&key)?.conversation.passage.as_ref()?;
         let current = s.source.current(self, key);
-        if !current && s.editor.is_none() {
+        if s.editor.is_none()
+            && (!current || self.composer_read_only(key) || self.editing_queue(key))
+        {
             return None;
         }
         let p = transcript(self.palette);
@@ -252,21 +290,31 @@ impl Desktop {
             .gap(px(4.))
             .child(caption(preview, p).truncate().w_full());
         if let Some(edit) = &s.editor {
+            let label = match &s.source {
+                Origin::Saved(saved) if saved.is_diff() => {
+                    format!("Draft comment on {}", s.text)
+                }
+                _ => "Draft comment".to_owned(),
+            };
             bar = bar.child(
                 div()
                     .w_full()
                     .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
-                    .child(Textarea::new(&edit.input).aria_label("Quote comment")),
+                    .child(Textarea::new(&edit.input).aria_label(label)),
             );
             if current {
-                actions = actions.child(control("Add to draft", Choice::Save));
+                let label = match &s.source {
+                    Origin::Selection(..) => "Add to draft",
+                    Origin::Saved(_) => "Save changes",
+                };
+                actions = actions.child(control(label, Choice::Save));
             } else {
                 actions = actions.child(
-                    caption("The reply changed. Copy your comment before canceling.", p)
+                    caption("The target changed. Copy your comment before canceling.", p)
                         .text_color(p.warning),
                 );
             }
-        } else if s.source.parent.is_some() {
+        } else if s.source.parent().is_some() {
             actions = actions.child(control("Add to main draft", Choice::Main));
         } else {
             actions = actions.child(control("Ask in chat", Choice::Edit));
@@ -275,6 +323,84 @@ impl Desktop {
             }
         }
         Some(bar.child(actions.child(control("Cancel", Choice::Cancel))))
+    }
+
+    pub(super) fn editing_passage(&self, key: TabId) -> bool {
+        self.tabs
+            .get(&key)
+            .and_then(|tab| tab.conversation.passage.as_ref())
+            .is_some_and(|s| s.editor.is_some())
+    }
+
+    pub(in crate::desktop) fn editing_saved_comment(&self, key: TabId) -> bool {
+        self.tabs
+            .get(&key)
+            .and_then(|tab| tab.conversation.passage.as_ref())
+            .is_some_and(|s| matches!(&s.source, Origin::Saved(_)))
+    }
+
+    pub(super) fn saved_comment(
+        &mut self,
+        key: TabId,
+        saved: quote::Saved,
+        remove: bool,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !self.passage_ready(key)
+            || self.composer_read_only(key)
+            || self.editing_passage(key)
+            || !saved.current(self, key)
+        {
+            return;
+        }
+        if remove {
+            if let Err(error) = self.edit_comments(key, cx, |draft| saved.apply(draft, None)) {
+                self.notice = Some(error);
+            }
+            cx.notify();
+            return;
+        }
+        if self.editing_queue(key) || self.tabs[&key].sending.is_some() || self.tabs[&key].uncertain
+        {
+            return;
+        }
+        let token = id();
+        let editor = Self::comment_editor(key, token.clone(), saved.comment(), w, cx);
+        let input = editor.input.clone();
+        self.tabs.get_mut(&key).unwrap().conversation.passage = Some(Passage {
+            text: saved.label().into_owned(),
+            source: Origin::Saved(saved),
+            token,
+            editor: Some(editor),
+        });
+        input.update(cx, |field, cx| field.focus(w, cx));
+        cx.notify();
+    }
+
+    fn comment_editor(
+        key: TabId,
+        token: String,
+        initial: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Editor {
+        let input = cx.new(|cx| {
+            TextareaState::new(w, cx)
+                .auto_grow(1, 4)
+                .submit_on_enter(true)
+                .placeholder("Add a comment")
+                .default_value(initial.to_owned())
+        });
+        let listen = cx.subscribe_in(&input, w, move |this, _, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
+                this.choose_passage(key, &token, Choice::Save, w, cx);
+            }
+        });
+        Editor {
+            input,
+            _listen: listen,
+        }
     }
 
     fn choose_passage(
@@ -304,54 +430,51 @@ impl Desktop {
             }
             return;
         }
-        if !self.passage_ready(key) || !s.source.current(self, key) {
+        if !self.passage_ready(key)
+            || !s.source.current(self, key)
+            || (matches!(&s.source, Origin::Selection(..))
+                && (self.composer_read_only(key) || self.editing_queue(key)))
+        {
             return;
         }
         let text = s.text.clone();
         let mut target = key;
-        let mut comment = String::new();
-        match choice {
-            Choice::Edit if s.editor.is_none() && s.source.parent.is_none() => {
-                let input = cx.new(|cx| {
-                    TextareaState::new(w, cx)
-                        .auto_grow(1, 4)
-                        .submit_on_enter(true)
-                        .placeholder("Add a comment")
-                });
-                let token = token.to_owned();
-                let listen =
-                    cx.subscribe_in(&input, w, move |this, _, event: &InputEvent, w, cx| {
-                        if matches!(event, InputEvent::PressEnter { shift: false, .. }) {
-                            this.choose_passage(key, &token, Choice::Save, w, cx);
-                        }
-                    });
-                let s = self
-                    .tabs
+        let result = match choice {
+            Choice::Edit if s.editor.is_none() && s.source.parent().is_none() => {
+                let editor = Self::comment_editor(key, token.to_owned(), "", w, cx);
+                let input = editor.input.clone();
+                self.tabs
                     .get_mut(&key)
                     .unwrap()
                     .conversation
                     .passage
                     .as_mut()
-                    .unwrap();
-                s.editor = Some(Editor {
-                    input: input.clone(),
-                    _listen: listen,
-                });
+                    .unwrap()
+                    .editor = Some(editor);
                 input.update(cx, |field, cx| field.focus(w, cx));
                 cx.notify();
                 return;
             }
-            Choice::Save if s.source.parent.is_none() => {
+            Choice::Save if s.source.parent().is_none() => {
                 let Some(editor) = &s.editor else { return };
                 if editor.input.read(cx).is_composing() {
                     return;
                 }
-                comment = editor.input.read(cx).value().to_string();
+                let comment = editor.input.read(cx).value().to_string();
+                match &s.source {
+                    Origin::Selection(..) => {
+                        self.edit_comments(key, cx, |draft| quote::append(draft, &text, &comment))
+                    }
+                    Origin::Saved(saved) => {
+                        let saved = saved.clone();
+                        self.edit_comments(key, cx, |draft| saved.apply(draft, Some(&comment)))
+                    }
+                }
             }
             Choice::Main | Choice::Side(_) if s.editor.is_none() => {
                 let destination = match choice {
                     Choice::Main => {
-                        let Some(parent) = s.source.parent.as_ref().filter(|id| {
+                        let Some(parent) = s.source.parent().filter(|id| {
                             self.model.session(id).is_some_and(|row| {
                                 row.archive.is_none() && row.side_chat_parent_id.is_none()
                             })
@@ -361,7 +484,7 @@ impl Desktop {
                         parent.clone()
                     }
                     Choice::Side(expected)
-                        if s.source.parent.is_none()
+                        if s.source.parent().is_none()
                             && self.quote_side_target(key).as_ref() == Some(&expected) =>
                     {
                         if self.start_side_quote(key, &text, w, cx) {
@@ -389,10 +512,11 @@ impl Desktop {
                     }
                     target = self.active;
                 }
+                self.save_quote(target, &text, "", cx)
             }
             _ => return,
-        }
-        if let Err(err) = self.save_quote(target, &text, &comment, cx) {
+        };
+        if let Err(err) = result {
             self.notice = Some(err);
         } else {
             self.tabs.get_mut(&key).unwrap().conversation.passage = None;

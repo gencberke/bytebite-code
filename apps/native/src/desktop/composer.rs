@@ -39,7 +39,9 @@ impl Desktop {
     }
 
     pub(super) fn composer_read_only(&self, key: TabId) -> bool {
-        self.storage_unavailable() || self.continuation_block(key).is_some()
+        self.storage_unavailable()
+            || self.continuation_block(key).is_some()
+            || self.editing_saved_comment(key)
     }
 
     pub(super) fn offline_stop_hint(&self, tab: &Tab, p: Palette) -> Option<Div> {
@@ -160,34 +162,8 @@ impl Desktop {
                         ),
                 );
             }
-            for (index, comment) in tab.draft.comments.iter().enumerate() {
-                let label = match comment {
-                    drafts::ReviewComment::Diff { label, .. } => label.clone(),
-                    drafts::ReviewComment::Reply { quote, .. } => quote.clone(),
-                };
-                tray = tray.child(
-                    row()
-                        .pl(px(8.))
-                        .rounded(px(8.))
-                        .bg(p.code)
-                        .child(caption(label, p).max_w(px(220.)).truncate())
-                        .child(icon(
-                            format!("remove-review-{key}-{index}"),
-                            "Remove comment",
-                            "x",
-                            p,
-                            cx,
-                            move |this, _, cx| {
-                                if let Some(tab) = this.tabs.get_mut(&key)
-                                    && index < tab.draft.comments.len()
-                                {
-                                    tab.draft.comments.remove(index);
-                                    this.persist(key);
-                                    cx.notify();
-                                }
-                            },
-                        )),
-                );
+            if !tab.draft.comments.is_empty() {
+                tray = tray.children(self.review_controls(key, cx));
             }
             for (index, skill) in tab.draft.skills.iter().enumerate() {
                 tray = tray.child(
@@ -746,6 +722,9 @@ impl Desktop {
         let narrow = width < 470.;
         if self.active == key && self.suggestions.read(cx).is_open() {
             input = input.child(self.suggestions.clone());
+        }
+        if let Some(bar) = self.passage_bar(key, cx) {
+            input = input.child(bar);
         }
         input = input.child(self.composer(key, narrow, cx)).child(
             row()

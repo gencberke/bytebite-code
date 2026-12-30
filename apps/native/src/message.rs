@@ -31,8 +31,7 @@ use std::{
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, Hsla, ImageSource,
     InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, WhiteSpace, Window, div, prelude::FluentBuilder as _, px,
-    relative, rems,
+    StatefulInteractiveElement, Styled, WhiteSpace, Window, div, px, relative, rems,
 };
 use gpui_base::{
     Easing,
@@ -382,9 +381,11 @@ fn code_block_actions(
     cx: &mut App,
 ) -> AnyElement {
     let code = block.code().to_string();
-    let copy = copy_button(
-        message_id, "code", code, "Copy", "Copied", palette, window, cx,
+    let id = format!(
+        "{message_id}/code/{}",
+        block.span.as_ref().map_or(0, |span| span.start)
     );
+    let copy = copy_button(&id, "code", code, "Copy", "Copied", palette, window, cx);
     let mut row = div().flex().flex_row().items_center().gap(px(8.));
     if let Some(lang) = block.lang().filter(|lang| !lang.is_empty()) {
         row = row.child(
@@ -401,7 +402,24 @@ fn code_block_actions(
 
 #[derive(Default)]
 struct CopyFeedback {
-    copied: bool,
+    result: Option<Result<(), String>>,
+    reset: Option<gpui::Task<()>>,
+}
+
+impl CopyFeedback {
+    fn copy(&mut self, value: String, cx: &mut gpui::Context<Self>) {
+        self.result = Some(crate::clipboard::CopyIntent::begin(cx).write(value, cx));
+        // Replacing the task cancels the previous notice's deadline. A new
+        // click always owns the clipboard, even when the text is identical.
+        self.reset = Some(cx.spawn(async move |state, cx| {
+            cx.background_executor().timer(COPY_FEEDBACK).await;
+            let _ = state.update(cx, |feedback, cx| {
+                feedback.result = None;
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
 }
 
 fn copy_key(message_id: &str, kind: &str, value: &str) -> u64 {
@@ -427,15 +445,14 @@ fn copy_button(
         window.use_keyed_state(("sphyrna.assistant.copy", key), cx, |_, _| {
             CopyFeedback::default()
         });
-    let copied = state.read(cx).copied;
-    let text_color = if copied {
-        palette.success
-    } else {
-        palette.muted
+    let (caption, text_color) = match &state.read(cx).result {
+        Some(Ok(())) => (copied_label, palette.success),
+        Some(Err(_)) => ("Copy failed", palette.danger),
+        None => (label, palette.muted),
     };
     let hover_bg = palette.hover;
     let hover_fg = palette.foreground;
-    let success = palette.success;
+    let focus = palette.accent;
     let value_for_click = value;
 
     div()
@@ -450,31 +467,19 @@ fn copy_button(
         .text_size(px((palette.ui_size - 2.0).max(10.0)))
         .line_height(relative(CODE_LINE_HEIGHT))
         .text_color(text_color)
-        .aria_label(if copied { copied_label } else { label })
-        .when(copied, move |this| this.text_color(success))
+        .role(gpui::Role::Button)
+        .aria_label(caption)
+        .tab_index(0)
+        .focus_visible(move |style| style.border_1().border_color(focus))
         .hover(move |style| style.bg(hover_bg).text_color(hover_fg))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            if state.read(cx).copied {
-                return;
-            }
-            crate::clipboard::write(value_for_click.clone(), cx);
             state.update(cx, |feedback, cx| {
-                feedback.copied = true;
-                cx.notify();
+                feedback.copy(value_for_click.clone(), cx)
             });
-            let reset = state.clone();
-            cx.spawn(async move |cx| {
-                cx.background_executor().timer(COPY_FEEDBACK).await;
-                _ = reset.update(cx, |feedback, cx| {
-                    feedback.copied = false;
-                    cx.notify();
-                });
-            })
-            .detach();
         })
-        .child(if copied { copied_label } else { label })
+        .child(caption)
         .into_any_element()
 }
 
@@ -633,6 +638,32 @@ fn is_decimal(value: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "driver")]
+    #[gpui::test]
+    fn repeated_copy_wins_before_feedback_expires(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        let first = cx.new(|_| CopyFeedback::default());
+        let next = cx.new(|_| CopyFeedback::default());
+        for (state, value) in [(&first, "A"), (&next, "B"), (&first, "A")] {
+            state.update(cx, |feedback, cx| feedback.copy(value.into(), cx));
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some(value)
+            );
+        }
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        {
+            first.update(cx, |feedback, cx| {
+                feedback.copy("broken\0value".into(), cx);
+                assert!(matches!(feedback.result, Some(Err(_))));
+            });
+            assert_eq!(
+                cx.read_from_clipboard().unwrap().text().as_deref(),
+                Some("A")
+            );
+        }
+    }
 
     #[test]
     fn only_explicit_safe_links_are_allowed() {
