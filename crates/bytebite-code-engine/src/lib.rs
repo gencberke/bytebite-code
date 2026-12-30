@@ -2313,6 +2313,11 @@ impl Engine {
                     Command::DismissProviderUpdate { .. } | Command::UpdateProviders { .. }
                 ) {
                     "Provider updates changed. Review the latest results and try again."
+                } else if matches!(
+                    operation,
+                    Command::RemoveProvider { .. } | Command::RemoveProviderProfile { .. }
+                ) {
+                    "Sessions using this provider changed. Review them before removing it."
                 } else if matches!(operation, Command::SignInProvider { .. }) {
                     "This account changed. Check it before signing in again."
                 } else {

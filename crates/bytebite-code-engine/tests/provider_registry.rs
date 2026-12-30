@@ -3,7 +3,7 @@ use bytebite_code_contracts::{
     Command, ModelInfo, ModelSelection, ProviderAvailability, ProviderCapabilities, ProviderDriver,
     ProviderProfile, ProviderProfileConfig, Setting, TurnStatus,
 };
-use bytebite_code_engine::{Engine, ProviderRegistry};
+use bytebite_code_engine::{Engine, LocalTarget, ProviderRegistry};
 use bytebite_code_provider::{
     Provider, ProviderDescriptor, ProviderVersion, RuntimeRegistry,
     protocol::{Outcome, ProviderEvent},
@@ -992,6 +992,11 @@ async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_origi
             .is_some_and(|draft| draft.selection.is_some())
     })
     .await;
+    let before_start = LocalTarget::remove_provider(
+        &engine.subscribe().snapshot.epoch,
+        &profile.provider_instance,
+        Default::default(),
+    );
     let created = start(&engine, "named-start");
     assert!(created.accepted, "{created:?}");
     let session = created.session_id.unwrap();
@@ -1003,6 +1008,17 @@ async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_origi
             .runtime_present
     })
     .await;
+
+    let stale = engine.dispatch_current(
+        Command::RemoveProviderProfile {
+            command_id: "remove-before-first-session".into(),
+            profile_id: profile.id.clone(),
+            expected_revision: profile.revision.clone(),
+        },
+        &before_start,
+    );
+    assert!(!stale.accepted, "a queued removal retired the new Session");
+    assert_eq!(active_profiles(&engine), vec![profile.clone()]);
 
     let renamed = edit_profile(
         &engine,
@@ -1066,11 +1082,18 @@ async fn named_profile_rebind_keeps_saved_conversations_and_reaping_on_the_origi
             .accepted
     );
 
-    let removed = engine.dispatch(Command::RemoveProviderProfile {
-        command_id: "remove".into(),
-        profile_id: newer.id.clone(),
-        expected_revision: newer.revision.clone(),
-    });
+    let removed = engine.dispatch_current(
+        Command::RemoveProviderProfile {
+            command_id: "remove".into(),
+            profile_id: newer.id.clone(),
+            expected_revision: newer.revision.clone(),
+        },
+        &LocalTarget::remove_provider(
+            &engine.subscribe().snapshot.epoch,
+            &newer.provider_instance,
+            Default::default(),
+        ),
+    );
     assert!(removed.accepted, "{removed:?}");
     assert!(active_profiles(&engine).is_empty());
     engine.shutdown().await;
@@ -1397,7 +1420,21 @@ async fn a_removed_built_in_provider_stays_out_after_restart_and_restoring_it_co
         .pause_reason;
     assert!(pause.is_some());
     assert!(!remove_provider(&engine, "unknown", "nobody").accepted);
-    let removed = remove_provider(&engine, "remove", "alpha-id");
+    let epoch = engine.subscribe().snapshot.epoch;
+    let removal = |id: &str| Command::RemoveProvider {
+        command_id: id.into(),
+        provider_instance: "alpha-id".into(),
+    };
+    // A replaced Session can leave the count unchanged. A reviewed Session
+    // leaving the list before admission, however, cannot expand the impact.
+    let stale = LocalTarget::remove_provider(&epoch, "alpha-id", ["previous".into()].into());
+    assert!(!engine.dispatch_current(removal("stale"), &stale).accepted);
+    let current = LocalTarget::remove_provider(
+        &epoch,
+        "alpha-id",
+        [session.clone(), "previous".into()].into(),
+    );
+    let removed = engine.dispatch_current(removal("remove"), &current);
     assert!(removed.accepted, "{removed:?}");
     let snapshot = engine.subscribe().snapshot;
     assert_eq!(

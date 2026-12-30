@@ -23,6 +23,10 @@ enum Action {
         instance: Option<String>,
         revision: [u8; 32],
     },
+    RemoveProvider {
+        instance: String,
+        reviewed: std::collections::BTreeSet<String>,
+    },
     SignIn {
         instance: String,
         revision: Option<String>,
@@ -101,6 +105,22 @@ impl LocalTarget {
                 revision: digest(selected)?,
             },
         })
+    }
+
+    /// A pending first send can establish a Session after the user has
+    /// reviewed removal. A count alone cannot detect a different Session.
+    pub fn remove_provider(
+        epoch: &str,
+        instance: &str,
+        reviewed: std::collections::BTreeSet<String>,
+    ) -> Self {
+        Self {
+            epoch: epoch.into(),
+            action: Action::RemoveProvider {
+                instance: instance.into(),
+                reviewed,
+            },
+        }
     }
 
     /// A label or executable edit can preserve an instance. A background
@@ -255,6 +275,30 @@ impl LocalTarget {
                 && Self::provider_updates(&state.epoch, &state.provider_updates(), selected)
                     .as_ref()
                     == Some(self);
+        }
+        if let Action::RemoveProvider { instance, reviewed } = &self.action {
+            let binding = match command {
+                Command::RemoveProvider {
+                    provider_instance, ..
+                } => Some(provider_instance),
+                Command::RemoveProviderProfile { profile_id, .. } => state
+                    .providers
+                    .active_profiles
+                    .iter()
+                    .find(|p| &p.id == profile_id)
+                    .map(|p| &p.provider_instance),
+                _ => None,
+            };
+            // Archived Sessions are covered by the separate account warning.
+            // A listed Session leaving the list does not widen the review.
+            return binding == Some(instance)
+                && state.sessions.values().all(|row| {
+                    let session = &row.summary;
+                    &session.provider_instance != instance
+                        || session.archive.is_some()
+                        || session.side_chat_parent_id.is_some()
+                        || reviewed.contains(&session.id)
+                });
         }
         if let Action::SignIn {
             instance,
