@@ -1,6 +1,7 @@
 //! Decode on a dedicated thread, including after a seek. The audio callback
 //! consumes only short, already decoded sample buffers, never workspace I/O.
 mod bookmark;
+mod worker;
 use super::{LocalWorkspace, reader::Reader};
 pub(super) use bookmark::{Bookmarks, PausedClocks, Recording};
 use rodio::{Decoder, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
@@ -12,9 +13,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-// A previous worker can still be in a bounded read when another pane
-// claims playback. Only its successor may open the device after it drains.
-static DEVICE_ACCESS: Mutex<()> = Mutex::new(());
 static NEXT: AtomicU64 = AtomicU64::new(1);
 static OWNER: AtomicU64 = AtomicU64::new(0);
 static VOLUME: AtomicU32 = AtomicU32::new(100);
@@ -76,9 +74,14 @@ fn release(id: u64) -> bool {
     {
         sink.stop();
     }
-    OWNER
+    let released = OWNER
         .compare_exchange(id, 0, Ordering::AcqRel, Ordering::Acquire)
-        .is_ok()
+        .is_ok();
+    drop(output);
+    if released {
+        worker::cancel(id);
+    }
+    released
 }
 
 pub(super) fn pause_for_video() {
@@ -99,6 +102,11 @@ impl Player {
         expected: Option<Recording>,
         bookmarks: Bookmarks,
     ) -> Result<(Self, async_channel::Receiver<Update>), &'static str> {
+        let runtime = tokio::runtime::Handle::current();
+        let (tx, rx) = async_channel::bounded(1);
+        let (seek, requests) = async_channel::bounded(1);
+        let paused = Arc::new(AtomicBool::new(false));
+        // Publish and enqueue in the same order as video/audio claims.
         let _handoff = super::video::claim_audio();
         let owner = NEXT.fetch_add(1, Ordering::Relaxed);
         {
@@ -108,42 +116,32 @@ impl Player {
                 previous.stop();
             }
         }
-        drop(_handoff);
-        let runtime = tokio::runtime::Handle::current();
-        let (tx, rx) = async_channel::bounded(1);
-        let (seek, requests) = async_channel::bounded(1);
-        let paused = Arc::new(AtomicBool::new(false));
         let player = Self {
             owner,
             paused: paused.clone(),
             seek,
             seek_id: 0,
         };
-        std::thread::Builder::new()
-            .name("workspace-audio".into())
-            .spawn(move || {
-                let failed = Arc::new(AtomicBool::new(false));
-                let result = Reader::open(engine, runtime, session, path, owner, failed.clone())
-                    .and_then(|(reader, recording)| {
-                        if expected.as_ref().is_some_and(|key| key != &recording) {
-                            return Err(
-                                "The recording changed. Refresh the preview before playing.",
-                            );
-                        }
-                        stream(
-                            reader,
-                            owner,
-                            &paused,
-                            requests,
-                            &tx,
-                            &failed,
-                            (&bookmarks, Arc::new(recording)),
-                        )
-                    });
-                let update = completion(release(owner), result);
-                let _ = tx.force_send(update);
-            })
-            .map_err(|_| "Could not start the audio worker.")?;
+        worker::submit(owner, tx, move |tx| {
+            let failed = Arc::new(AtomicBool::new(false));
+            Reader::open(engine, runtime, session, path, owner, failed.clone()).and_then(
+                |(reader, recording)| {
+                    if expected.as_ref().is_some_and(|key| key != &recording) {
+                        return Err("The recording changed. Refresh the preview before playing.");
+                    }
+                    stream(
+                        reader,
+                        owner,
+                        &paused,
+                        requests,
+                        tx,
+                        &failed,
+                        (&bookmarks, Arc::new(recording)),
+                    )
+                },
+            )
+        })?;
+        drop(_handoff);
         Ok((player, rx))
     }
 
@@ -185,12 +183,16 @@ impl Player {
 fn decoder<R: std::io::Read + std::io::Seek + Send + Sync + 'static>(
     input: R,
     byte_len: u64,
+    failed: &AtomicBool,
 ) -> Result<Decoder<R>, &'static str> {
-    Decoder::builder()
+    let result = Decoder::builder()
         .with_data(input)
         .with_byte_len(byte_len)
-        .build()
-        .map_err(|_| DECODE)
+        .build();
+    if failed.load(Ordering::Acquire) {
+        return Err(STALE);
+    }
+    result.map_err(|_| DECODE)
 }
 
 fn stream(
@@ -206,7 +208,7 @@ fn stream(
         return Ok(());
     }
     let byte_len = reader.byte_len();
-    let mut decoder = decoder(reader, byte_len)?;
+    let mut decoder = decoder(reader, byte_len, failed)?;
     let (bookmarks, recording) = bookmark;
     // Serialize progress with device handoff. A retired worker must never
     // clear the successor's position, even if its stopped sink looks empty.
@@ -225,10 +227,6 @@ fn stream(
         .total_duration()
         .map(|d| d.as_secs_f32())
         .filter(|s| s.is_finite() && *s > 0.);
-    if !current(owner) {
-        return Ok(());
-    }
-    let _exclusive = DEVICE_ACCESS.lock().unwrap_or_else(|e| e.into_inner());
     if !current(owner) {
         return Ok(());
     }
@@ -263,10 +261,16 @@ fn stream(
         if let Some((id, position)) = requests.try_recv().ok().or(initial.take()) {
             seek_id = id;
             sink.stop();
-            decoder.try_seek(position).map_err(|_| {
+            let seek = decoder.try_seek(position);
+            // A lost range can also surface as a codec seek error. Preserve
+            // the last verified position if the reader couldn't reach it.
+            if failed.load(Ordering::Acquire) {
+                return Err(STALE);
+            }
+            if seek.is_err() {
                 remember(Duration::ZERO);
-                "Cannot seek in this recording. Retry to play from the start."
-            })?;
+                return Err("Cannot seek in this recording. Retry to play from the start.");
+            }
             sink = new_sink()?;
             base = position.as_secs_f32();
             frames = 0;
@@ -350,12 +354,23 @@ mod tests {
             wav.extend(samples.to_le_bytes());
             wav.resize(44 + samples as usize, 128);
             let len = wav.len() as u64;
-            let mut source = decoder(std::io::Cursor::new(wav), len).unwrap();
+            let mut source =
+                decoder(std::io::Cursor::new(wav), len, &AtomicBool::new(false)).unwrap();
             let end = Duration::from_millis(millis.into());
             assert_eq!(source.total_duration(), Some(end));
             source.try_seek(end - Duration::from_millis(250)).unwrap();
             assert_eq!(source.count(), 2000);
         }
+    }
+
+    #[test]
+    fn opening_a_lost_recording_is_distinct_from_an_unsupported_codec() {
+        let open = |failed| {
+            let input = std::io::Cursor::new([0_u8; 128]);
+            decoder(input, 128, &AtomicBool::new(failed)).err()
+        };
+        assert_eq!(open(false), Some(DECODE));
+        assert_eq!(open(true), Some(STALE));
     }
 
     #[test]
