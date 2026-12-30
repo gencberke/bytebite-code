@@ -131,6 +131,8 @@ enum Step {
     FocusAccess {
         control: AccessControl,
     },
+    FocusReviewLines,
+    FocusAddReview,
     FocusOpenFiles,
     FocusFileTree,
     FocusWrapLines,
@@ -160,6 +162,8 @@ enum Step {
         long_prefix: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         queued_text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        review: Option<super::edits::ReviewComment>,
         #[serde(default)]
         new_session: bool,
         #[serde(default)]
@@ -299,6 +303,7 @@ enum InputTarget {
     Search,
     FileTree,
     PanelSearch,
+    Review,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -309,6 +314,8 @@ enum Key {
     Up,
     Down,
     SessionUp,
+    ReviewEnter,
+    ShiftDown,
     SessionDown,
     Home,
     End,
@@ -1122,6 +1129,7 @@ impl Plan {
                     text,
                     long_prefix,
                     queued_text,
+                    review,
                     new_session,
                     recalled_files,
                     dropped_files,
@@ -1147,6 +1155,9 @@ impl Plan {
                                 text: if *long_prefix { long_message() + text } else { text.clone() },
                                 ..recall_context.clone().unwrap_or_default()
                             };
+                            if let Some(review) = review {
+                                expected.comments.push(review.clone());
+                            }
                             if *recalled_files || *dropped_files {
                                 expected
                                     .attachment_ids
@@ -1494,6 +1505,7 @@ impl Plan {
                                 InputTarget::Answer => {
                                     d.driver_question(w, cx).is_some_and(|q| q.editing)
                                 }
+                                InputTarget::Review => !*submit && d.inspector.read(cx).driver_review_focused(w,cx),
                                 InputTarget::Side => d.driver_side_editor(w, cx),
                                 InputTarget::Queue => d.queue_edit_focused(d.active, w, cx),
                                 InputTarget::Search => {
@@ -1668,6 +1680,8 @@ impl Plan {
                 | Step::FocusNewPanel
                 | Step::FocusPanelSearch
                 | Step::FocusAccess { .. }
+                | Step::FocusReviewLines
+                | Step::FocusAddReview
                 | Step::FocusOpenFiles
                 | Step::FocusFileTree
                 | Step::FocusWrapLines
@@ -1700,6 +1714,8 @@ impl Plan {
                             AccessControl::Cancel => "DriverAccessCancel",
                             AccessControl::Retry => "DriverAccessRetry",
                         },
+                        Step::FocusReviewLines => "DriverReviewLines",
+                        Step::FocusAddReview => "DriverAddReview",
                         Step::FocusOpenFiles => "DriverOpenFiles",
                         Step::FocusFileTree => "DriverFileTree",
                         Step::FocusWrapLines => "DriverWrapLines",
@@ -1893,6 +1909,10 @@ impl Plan {
                         Key::Backspace => "backspace",
                         Key::Up => "up",
                         Key::Down => "down",
+                        Key::ReviewEnter | Key::ShiftDown => {
+                            ensure!(desktop.read_with(cx, |d, cx| d.inspector.read(cx).driver_diff_focused(w))?, "diff is not focused");
+                            if matches!(key, Key::ReviewEnter) { "enter" } else { "shift-down" }
+                        }
                         Key::SessionUp if cfg!(target_os = "macos") => "cmd-up",
                         Key::SessionDown if cfg!(target_os = "macos") => "cmd-down",
                         Key::SessionUp => "ctrl-up",
@@ -2489,13 +2509,14 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("gallery_focus".into(), json!(d.visible_gallery(cx).is_some_and(|m| m.read(cx).driver_gallery_focused(w, cx)))),
         ]);
     }
-    let panel = d.inspector.read(cx).driver_state();
+    let panel = d.inspector.read(cx).driver_state(cx);
     if let Value::Object(base) = &mut state {
         base.extend([
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),
             ("panel_changes".into(), panel["changes"].clone()),
             ("detail_changes".into(), json!(d.detail_changes(cx))),
+            ("panel_review".into(), panel["review"].clone()),
             ("panel_error".into(), panel["error"].clone()),
             ("child_detail".into(), panel["child"].clone()),
             ("child_report".into(), panel["child"]["report"].clone()),

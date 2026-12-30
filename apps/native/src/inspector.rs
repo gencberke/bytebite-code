@@ -332,7 +332,22 @@ pub struct Inspector {
 
 impl Inspector {
     #[cfg(feature = "driver")]
-    pub fn driver_state(&self) -> serde_json::Value {
+    pub fn driver_diff_focused(&self, w: &Window) -> bool {
+        self.visible && self.diff_focus.is_focused(w)
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_review_focused(&self, w: &Window, cx: &gpui::App) -> bool {
+        use gpui::Focusable;
+        self.visible
+            && self
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.input.focus_handle(cx).is_focused(w))
+    }
+
+    #[cfg(feature = "driver")]
+    pub fn driver_state(&self, cx: &gpui::App) -> serde_json::Value {
         use serde_json::json;
         if !self.visible {
             return serde_json::Value::Null;
@@ -411,6 +426,11 @@ impl Inspector {
             _ => None,
         };
         json!({"kind":kind,"changes":changes,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
+            "review":self.editor.as_ref().filter(|_| self.changes_selected()).map(|editor| json!({
+                "label":editor.selection.label,
+                "diff":editor.selection.diff.chars().take(128).collect::<String>(),
+                "comment":editor.input.read(cx).value().chars().take(128).collect::<String>()
+            })),
             "checked":page.checked,
             "table_sample":page.checked.then(|| page.rows.iter().take(2).filter_map(|row|
                 row.cells.as_deref().map(|cells| cells.iter().take(2).map(|s|s.chars().take(64).collect::<String>()).collect::<Vec<_>>())).collect::<Vec<_>>()),

@@ -91,6 +91,11 @@ impl Inspector {
                     IconName::Plus,
                     "Select lines with Shift + ↑ or ↓, then press Enter to comment",
                 )
+                .map(|button| {
+                    #[cfg(feature = "driver")]
+                    let button = button.key_context("DriverReviewLines");
+                    button
+                })
                 .on_click(cx.listener(move |this, _, window, cx| {
                     if this.generation == generation {
                         this.focus_diff(window, cx);
@@ -373,9 +378,11 @@ impl Inspector {
                             })),
                     )
                     .when(!read_only, |this| {
+                        let add = Button::new("add-review");
+                        #[cfg(feature = "driver")]
+                        let add = add.key_context("DriverAddReview");
                         this.child(
-                            Button::new("add-review")
-                                .small()
+                            add.small()
                                 .primary()
                                 .label("Add to draft")
                                 .on_click(cx.listener(|this, _, _, cx| this.submit_comment(cx))),

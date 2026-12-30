@@ -1359,6 +1359,12 @@ const heldChildren = {
 const childList = { ...heldChildren, menu: null, inspector: true, panel_kind: 'session', panel_loaded: true }
 const childReport = { ...childList, panel_kind: 'detail', child_report: true }
 
+const originalReview = {
+  label: '−1–+1',
+  diff: '@@ -1,1 +1,1 @@\n-initial\n+before',
+  comment: 'Check this edit'
+}
+
 export const journeys = {
   'details-changes': {
     reply: 'Note ready.',
@@ -1410,14 +1416,46 @@ export const journeys = {
     reply: 'Review ready.',
     steps: [
       ...completedSession().slice(0, -1),
+      { op: 'text', text: 'other' },
+      { op: 'action', action: 'new_tab' },
+      wait({ tabs: 2, session: false, editor: true }),
+      { op: 'text', text: 'Second task' },
+      press('enter'),
+      wait({ sessions: 2, status: 'completed', turns: 1, draft_bytes: 0, editor: true }),
+      { op: 'text', text: 'keep' },
       { op: 'action', action: 'toggle_panel' },
       wait({ panel_loaded: true, panel_changes: [['review.txt', 1, 1]] }),
       click(969, 120),
       wait({ panel_loaded: true, panel_changes: ['-initial', '+before'] }),
+      { op: 'focus_review_lines' },
+      press('space'),
+      press('shift_down'),
+      press('review_enter'),
+      { op: 'input', target: 'review', text: originalReview.comment },
+      wait({ panel_review: originalReview }),
+      capture,
       { op: 'mark', name: 'edit-workspace' },
       { op: 'await_signal', name: 'workspace-edited' },
       click(1230, 18),
-      wait({ panel_loaded: true, panel_changes: ['-before', '+after', '+second line'] }),
+      wait({ panel_loaded: true, panel_changes: ['-before', '+after', '+second line'], panel_review: originalReview }),
+      capture,
+      // Park the open comment on its owner, with another Session in the same workspace.
+      { op: 'action', action: 'previous_tab' },
+      wait({ draft_bytes: 5, inspector: false }),
+      { op: 'action', action: 'toggle_panel' },
+      wait({ panel_kind: 'changes', panel_loaded: true, panel_review: null }),
+      { op: 'check_draft', text: 'other' },
+      { op: 'action', action: 'next_tab' },
+      wait({ draft_bytes: 4, panel_kind: 'diff', panel_loaded: true, panel_review: originalReview }),
+      { op: 'check_draft', text: 'keep' },
+      { op: 'focus_add_review' },
+      press('space'),
+      wait({ panel_review: null, editor: true, queued: 0, sending: false }),
+      {
+        op: 'check_draft',
+        text: 'keep',
+        review: { path: 'review.txt', layer: 'unstaged', sectionIndex: 0, ...originalReview }
+      },
       capture,
       click(819, 55),
       panel('changes'),
@@ -1447,7 +1485,10 @@ export const journeys = {
       }),
       click(969, 120),
       wait({ panel_loaded: true, panel_changes: ['-initial', '+after', '+second line'] }),
-      capture
+      capture,
+      { op: 'action', action: 'previous_tab' },
+      wait({ draft_bytes: 5, panel_kind: 'changes', panel_loaded: true, panel_review: null }),
+      { op: 'check_draft', text: 'other' }
     ]
   },
   'inspector-tasks': taskDetails(),
@@ -4658,6 +4699,19 @@ export function checkDelivery(name, trace, events, beforeRetry) {
   const starts = params('turn/start')
   const interrupts = params('turn/interrupt').map((p) => p.threadId)
   const ids = starts.map((p) => p.threadId)
+  if (name === 'changes-refresh') {
+    assert.deepEqual(
+      starts.map((start) => start.input.map((part) => part.text)),
+      [[question], ['Second task']]
+    )
+    assert.ok(ids.every(Boolean) && new Set(ids).size === 2)
+    assert.equal(params('thread/start').length, 2)
+    assert.equal(params('turn/steer').length + params('thread/inject_items').length + interrupts.length, 0)
+    const [other, owner, saved, returned] = events.filter((e) => e.op === 'check_draft').map((e) => e.state.session_id)
+    assert.ok(owner && other && owner !== other && owner === saved && other === returned)
+    for (const frame of events.filter((e) => e.capture)) assert.equal(frame.state.session_id, owner)
+    return starts.length
+  }
   if (name === 'delegate-approvals') {
     assert.equal(params('thread/start').length, 3)
     assert.equal(starts.length, 3)
