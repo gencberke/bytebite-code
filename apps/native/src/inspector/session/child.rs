@@ -7,15 +7,65 @@ use bytebite_code_contracts::{
 
 const CHANGED: &str = "The subagent changed. Go back and select it again.";
 
-pub(super) fn detail(
+pub(super) async fn detail(
+    engine: LocalWorkspace,
+    parent: String,
+    mut target: Child,
+    mut window: HistoryWindow,
+) -> Result<Page, String> {
+    use super::super::worker;
+    if parent != target.parent || parent == target.session {
+        return Err(CHANGED.into());
+    }
+    let reader = engine.clone();
+    let session = target.session.clone();
+    let activity = worker(move || match reader.read_session_activity(&session) {
+        Ok(activity) => Ok(Some(activity)),
+        Err(e) if e.code == HistoryReadErrorCode::SessionNotFound => Ok(None),
+        Err(e) => Err(e.message),
+    })
+    .await?;
+    let available = if let Some(child) = activity {
+        let link = child.summary.delegated_by.as_ref().ok_or(CHANGED)?;
+        if child.epoch != target.epoch
+            || child.session_id != target.session
+            || child.summary.id != target.session
+            || link.parent_session_id != parent
+        {
+            return Err(CHANGED.into());
+        }
+        // A parked panel missed the launch event. Resolve only a changed
+        // task against its parent's bounded list before reusing the view.
+        if link.task_id != target.task && child.summary.archive.is_none() {
+            let mut next = None;
+            super::agents::read(engine.clone(), parent.clone(), true, |epoch, item| {
+                if epoch == target.epoch
+                    && item.position > target.position
+                    && let Some(candidate) = Child::from_item(epoch, &parent, item)
+                    && candidate.session == target.session
+                    && candidate.task == link.task_id
+                {
+                    next = Some(candidate);
+                }
+            })
+            .await?;
+            target = next.ok_or(CHANGED)?;
+            window = HistoryWindow::Latest;
+        }
+        child.summary.archive.is_none()
+    } else {
+        false
+    };
+    worker(move || load(&engine, &parent, target, window, available)).await
+}
+
+fn load(
     engine: &LocalWorkspace,
     parent: &str,
     target: Child,
     window: HistoryWindow,
+    available: bool,
 ) -> Result<Page, String> {
-    if parent != target.parent || parent == target.session {
-        return Err(CHANGED.into());
-    }
     let agents = engine
         .read_session_subagents(
             parent,
@@ -38,25 +88,6 @@ pub(super) fn detail(
                 && child.child_session_id.as_ref() == Some(&target.session)
         })
         .ok_or(CHANGED)?;
-    // A later delegation to this child can change its latest task ID.
-    // The selected parent entry above owns the historical task identity.
-    let available = match engine.read_session_activity(&target.session) {
-        Ok(child)
-            if child.epoch == target.epoch
-                && child.session_id == target.session
-                && child.summary.id == target.session
-                && child
-                    .summary
-                    .delegated_by
-                    .as_ref()
-                    .is_some_and(|d| d.parent_session_id == parent) =>
-        {
-            child.summary.archive.is_none()
-        }
-        Ok(_) => return Err(CHANGED.into()),
-        Err(e) if e.code == HistoryReadErrorCode::SessionNotFound => false,
-        Err(e) => return Err(e.message),
-    };
     let turns = if available {
         let history = engine
             .read_session_history(&target.session, window)
@@ -85,6 +116,7 @@ pub(super) fn detail(
         return Ok(page);
     };
     page.child_history = Some(ChildHistory {
+        selection: target.clone(),
         older: turns.before_cursor.filter(|_| turns.has_older),
         newer: turns.after_cursor.filter(|_| turns.has_newer),
     });

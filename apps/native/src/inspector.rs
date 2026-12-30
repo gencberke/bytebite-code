@@ -864,9 +864,7 @@ impl Inspector {
                         Ok(page)
                     }
                     Location::Root(Tab::Session) => session::load(engine, id).await,
-                    Location::Detail(target) => {
-                        worker(move || session::detail(&engine, &id, target)).await
-                    }
+                    Location::Detail(target) => session::detail(engine, id, target).await,
                 }
             },
             |view, page| view.install_page(page),
@@ -874,6 +872,14 @@ impl Inspector {
     }
 
     fn install_page(&mut self, mut page: Page) {
+        if let Some(child) = &page.child_history
+            && let Location::Detail(session::Detail::Child(target, window)) =
+                &mut self.screen.location
+            && *target != child.selection
+        {
+            *target = child.selection.clone();
+            *window = bytebite_code_contracts::HistoryWindow::Latest;
+        }
         self.remember_page(&page);
         if page.image.is_some() || page.document.is_some() {
             page.zoom = self.screen.page.zoom;

@@ -20,6 +20,7 @@ pub(super) struct Child {
 }
 
 pub(super) struct ChildHistory {
+    pub selection: Child,
     pub older: Option<String>,
     pub newer: Option<String>,
 }
@@ -260,123 +261,136 @@ fn body(page: &mut Page, engine: &LocalWorkspace, epoch: &str, id: &str, value: 
     }
 }
 
-pub(super) fn detail(engine: &LocalWorkspace, id: &str, target: Detail) -> Result<Page, String> {
+pub(super) async fn detail(
+    engine: LocalWorkspace,
+    id: String,
+    target: Detail,
+) -> Result<Page, String> {
+    use super::worker;
+    match target {
+        Detail::Task(task) => worker(move || tasks::load(&engine, &id, &task)).await,
+        Detail::Child(target, window) => child::detail(engine, id, target, window).await,
+        Detail::Agent { epoch, item } => worker(move || provider(&engine, &id, epoch, item)).await,
+        Detail::Tool { turn, item } => worker(move || tool(&engine, &id, turn, item)).await,
+    }
+}
+
+fn provider(
+    engine: &LocalWorkspace,
+    id: &str,
+    epoch: String,
+    item: String,
+) -> Result<Page, String> {
+    let agents = engine
+        .read_session_subagents(
+            id,
+            HistoryWindow::Around {
+                anchor_id: item.clone(),
+            },
+        )
+        .map_err(|e| e.message)?;
+    if agents.epoch != epoch || agents.session_id != id {
+        return Err("Subagent unavailable.".into());
+    }
+    let child = agents
+        .entries
+        .into_iter()
+        .find(|row| row.id == item && row.session_id == id)
+        .and_then(|row| row.subagent)
+        .filter(|child| child.origin != Some(SubagentOrigin::Delegated))
+        .ok_or("Subagent unavailable.")?;
+    let activity = engine
+        .read_subagent_activity(id, &item, HistoryWindow::Latest)
+        .map_err(|e| e.message)?;
+    if activity.session_id != id
+        || activity.epoch != agents.epoch
+        || activity.parent_id.as_ref() != Some(&item)
+        || activity
+            .entries
+            .iter()
+            .any(|row| row.session_id != id || row.child_item_id.as_ref() != Some(&item))
+    {
+        return Err("Subagent unavailable.".into());
+    }
+    Ok(child::provider_page(&child, &activity.entries))
+}
+
+fn tool(engine: &LocalWorkspace, id: &str, turn: String, item: String) -> Result<Page, String> {
     let mut page = Page {
         code: true,
         ..Default::default()
     };
-    match target {
-        Detail::Task(task) => return tasks::load(engine, id, &task),
-        Detail::Child(target, window) => return child::detail(engine, id, target, window),
-        Detail::Agent { epoch, item } => {
-            let agents = engine
-                .read_session_subagents(
-                    id,
-                    HistoryWindow::Around {
-                        anchor_id: item.clone(),
-                    },
-                )
-                .map_err(|e| e.message)?;
-            if agents.epoch != epoch || agents.session_id != id {
-                return Err("Subagent unavailable.".into());
-            }
-            let child = agents
-                .entries
-                .into_iter()
-                .find(|row| row.id == item && row.session_id == id)
-                .and_then(|row| row.subagent)
-                .filter(|child| child.origin != Some(SubagentOrigin::Delegated))
-                .ok_or("Subagent unavailable.")?;
-            let activity = engine
-                .read_subagent_activity(id, &item, HistoryWindow::Latest)
-                .map_err(|e| e.message)?;
-            if activity.session_id != id
-                || activity.epoch != agents.epoch
-                || activity.parent_id.as_ref() != Some(&item)
-                || activity
-                    .entries
-                    .iter()
-                    .any(|row| row.session_id != id || row.child_item_id.as_ref() != Some(&item))
-            {
-                return Err("Subagent unavailable.".into());
-            }
-            return Ok(child::provider_page(&child, &activity.entries));
+    let page_items = engine
+        .read_turn_items(
+            id,
+            &turn,
+            HistoryItemCollection::All,
+            HistoryWindow::Around {
+                anchor_id: item.clone(),
+            },
+        )
+        .map_err(|e| e.message)?;
+    let row = page_items
+        .entries
+        .into_iter()
+        .find(|row| row.id == item)
+        .ok_or("Tool unavailable.")?;
+    let work = row.work.ok_or("Tool details unavailable.")?;
+    page.title = work.title.preview.clone();
+    page.subtitle = format!("{:?}", work.status);
+    if !work.title.complete {
+        body(&mut page, engine, &page_items.epoch, id, &work.title)
+    }
+    if row.text.byte_length != "0" && row.text.preview != work.title.preview {
+        page.rows.push(Row::new("Input", Style::Heading));
+        body(&mut page, engine, &page_items.epoch, id, &row.text);
+    }
+    // A tool can start several independent provider tasks. Keep each
+    // task addressable by its own durable id, even after its Turn ends.
+    match engine.read_background_tasks_for_item(id, &item) {
+        Ok(snapshot) if snapshot.session_id == id && snapshot.epoch == page_items.epoch => {
+            add_tasks(
+                &mut page,
+                snapshot.tasks.into_iter().filter(|task| {
+                    task.kind != BackgroundTaskKind::Agent
+                        && task.item_id.as_ref() == Some(&item)
+                        && task.turn_id.as_ref().is_none_or(|origin| origin == &turn)
+                }),
+            );
         }
-        Detail::Tool { turn, item } => {
-            let page_items = engine
-                .read_turn_items(
-                    id,
-                    &turn,
-                    HistoryItemCollection::All,
-                    HistoryWindow::Around {
-                        anchor_id: item.clone(),
-                    },
-                )
-                .map_err(|e| e.message)?;
-            let row = page_items
-                .entries
-                .into_iter()
-                .find(|row| row.id == item)
-                .ok_or("Tool unavailable.")?;
-            let work = row.work.ok_or("Tool details unavailable.")?;
-            page.title = work.title.preview.clone();
-            page.subtitle = format!("{:?}", work.status);
-            if !work.title.complete {
-                body(&mut page, engine, &page_items.epoch, id, &work.title)
+        _ => page.message("Background task details unavailable. Refresh to retry."),
+    }
+    if work.output_deleted_at_ms.is_some() {
+        page.message("Output deleted.")
+    } else if work.output.byte_length != "0" {
+        page.rows.push(Row::new("Output", Style::Heading));
+        if work.output_dropped_bytes > 0 {
+            page.message(format!(
+                "{} earlier bytes omitted.",
+                work.output_dropped_bytes
+            ))
+        }
+        body(&mut page, engine, &page_items.epoch, id, &work.output);
+    }
+    if work.change_count > 0 {
+        let changes = engine
+            .read_item_changes(id, &item, HistoryWindow::First)
+            .map_err(|e| e.message)?;
+        page.rows.push(Row::new("Changed files", Style::Heading));
+        for file in changes.entries {
+            let mut row = Row::new(&file.path.preview, Style::File).note(file.change.preview);
+            if file.path.complete {
+                row.action = Some(Action::Open(Location::File {
+                    path: file.path.preview,
+                    line: None,
+                    end_line: None,
+                    column: None,
+                }));
             }
-            if row.text.byte_length != "0" && row.text.preview != work.title.preview {
-                page.rows.push(Row::new("Input", Style::Heading));
-                body(&mut page, engine, &page_items.epoch, id, &row.text);
-            }
-            // A tool can start several independent provider tasks. Keep each
-            // task addressable by its own durable id, even after its Turn ends.
-            match engine.read_background_tasks_for_item(id, &item) {
-                Ok(snapshot) if snapshot.session_id == id && snapshot.epoch == page_items.epoch => {
-                    add_tasks(
-                        &mut page,
-                        snapshot.tasks.into_iter().filter(|task| {
-                            task.kind != BackgroundTaskKind::Agent
-                                && task.item_id.as_ref() == Some(&item)
-                                && task.turn_id.as_ref().is_none_or(|origin| origin == &turn)
-                        }),
-                    );
-                }
-                _ => page.message("Background task details unavailable. Refresh to retry."),
-            }
-            if work.output_deleted_at_ms.is_some() {
-                page.message("Output deleted.")
-            } else if work.output.byte_length != "0" {
-                page.rows.push(Row::new("Output", Style::Heading));
-                if work.output_dropped_bytes > 0 {
-                    page.message(format!(
-                        "{} earlier bytes omitted.",
-                        work.output_dropped_bytes
-                    ))
-                }
-                body(&mut page, engine, &page_items.epoch, id, &work.output);
-            }
-            if work.change_count > 0 {
-                let changes = engine
-                    .read_item_changes(id, &item, HistoryWindow::First)
-                    .map_err(|e| e.message)?;
-                page.rows.push(Row::new("Changed files", Style::Heading));
-                for file in changes.entries {
-                    let mut row =
-                        Row::new(&file.path.preview, Style::File).note(file.change.preview);
-                    if file.path.complete {
-                        row.action = Some(Action::Open(Location::File {
-                            path: file.path.preview,
-                            line: None,
-                            end_line: None,
-                            column: None,
-                        }));
-                    }
-                    page.rows.push(row);
-                }
-                if changes.has_newer {
-                    page.message("Only the first page is shown.")
-                }
-            }
+            page.rows.push(row);
+        }
+        if changes.has_newer {
+            page.message("Only the first page is shown.")
         }
     }
     if page.rows.is_empty() {

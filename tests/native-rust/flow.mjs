@@ -54,6 +54,7 @@ const remote = name === 'remote'
 const activeList = ['activity-idle', 'activity-archive', 'activity-worktree', 'archive-undo'].includes(name)
 const offlineGrant = name === 'remote-offline-grant' || name === 'remote-offline-write-error'
 const delegateWait = name === 'delegate-wait'
+const delegateParked = name === 'delegate-parked'
 const delegateApprovals = name === 'delegate-approvals'
 if (journey.taskDetails || ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)) {
   assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
@@ -76,6 +77,7 @@ const streamReply = name === 'stream-reply' || name === 'delta-reply' || name ==
 
 function peerScenario() {
   if (journey.approval) return 'approval-command'
+  if (delegateParked) return 'delegate-wait'
   if (delegateWait || delegateApprovals) return name
   if (journey.taskDetails) return 'multiplexed-background'
   if (name === 'mac-focus-login') return 'setup'
@@ -392,7 +394,7 @@ try {
   if (delegateApprovals && (await observed(eventsFile, '"name":"ask-children"'))) {
     await writeFile(join(control, 'ask-children'), '', { flag: 'wx' })
   }
-  if (delegateWait && (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 3))) {
+  if ((delegateWait || delegateParked) && (await observed(join(control, 'peer.jsonl'), '"stage":"turn-started"', 3))) {
     await writeFile(join(control, 'children-started'), '', { flag: 'wx' })
     if (await observed(eventsFile, '"name":"release-b"')) {
       await writeFile(join(control, 'release-b'), '', { flag: 'wx' })
@@ -702,7 +704,7 @@ try {
     if (err.code === 'ENOENT' && name === 'custom') return Buffer.alloc(0)
     throw err
   })
-  if (delegateWait || delegateApprovals || journey.taskDetails) {
+  if (delegateWait || delegateParked || delegateApprovals || journey.taskDetails) {
     // Releasing the attachment on Quit can legitimately clean remaining terminals.
     const end = events.at(-1).state.wire_bytes_before_quit
     assert.ok(Number.isSafeInteger(end) && end > 0 && end <= wire.length, 'missing task check boundary')
@@ -711,6 +713,20 @@ try {
     const during = parseLines(wire.subarray(0, stop))
     if (delegateApprovals) {
       checkChildApprovals(during, events, await lines('control/peer.jsonl'))
+    } else if (delegateParked) {
+      const frames = events.filter((e) => e.capture).map((e) => e.state)
+      assert.equal(frames.length, 2)
+      const [before, after] = frames.map((s) => s.child_detail)
+      const journal = await lines('control/peer.jsonl')
+      const calls = journal.filter((e) => e.stage === 'follow-b-call')
+      assert.equal(calls.length, 1)
+      const next = calls[0].value.reply.body.result.structuredContent
+      assert.equal(before.parent, after.parent)
+      assert.equal(before.session, after.session)
+      assert.equal(after.session, next.session_id)
+      assert.equal(after.task, next.task_id)
+      assert.notEqual(before.item, after.item)
+      assert.ok(!during.some((e) => e.direction === 'out' && e.message.method === 'turn/interrupt'))
     } else if (delegateWait) {
       // Only the newly reviewed A + B2 confirmation can interrupt these two Turns.
       const stopping = parseLines(wire.subarray(stop, end))

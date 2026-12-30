@@ -1326,6 +1326,34 @@ export const journeys = {
       { op: 'mark', name: 'tasks-observed' }
     ]
   },
+  'delegate-parked': {
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'text', text: delegatePrompt },
+      press('enter'),
+      { op: 'await_signal', name: 'children-started' },
+      wait({ ...heldChildren, archive_wait: null }),
+      click(1228, 18),
+      wait({ menu: 'detail', details_ready: true }),
+      childButton('agents'),
+      wait(childList),
+      childButton('select'),
+      wait(childReport),
+      capture,
+      childButton('open'),
+      wait({ history: true, status: 'working', turns: 1, selecting: false, can_go_back: true }),
+      // Keep the parent parked while its original B finishes and B2 starts.
+      { op: 'mark', name: 'release-b' },
+      { op: 'await_signal', name: 'follow-b-started' },
+      wait({ history: true, status: 'working', turns: 2, selecting: false, can_go_back: true }),
+      click(228, 18),
+      wait({ ...childList, turns: 2, panel_kind: 'detail', child_followup: true }),
+      capture,
+      { op: 'mark', name: 'tasks-observed' }
+    ]
+  },
   'delegate-wait': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
@@ -4260,7 +4288,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     }
     return starts.length
   }
-  if (name === 'delegate-wait') {
+  if (name === 'delegate-wait' || name === 'delegate-parked') {
     assert.equal(params('thread/start').length, 3)
     assert.equal(starts.length, 5)
     assert.ok(ids.every(Boolean) && new Set(ids.slice(0, 3)).size === 3)
