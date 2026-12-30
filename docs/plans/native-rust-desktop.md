@@ -110,7 +110,9 @@ records the original tests of the 1,029 restored build inputs from
 The private Windows branch kept beta.1 outside that manifest. Its earlier
 driver ran from a Visual Studio developer shell with the Git Bash tools on
 PATH. Use the matching [driver instructions](../../tests/native-rust/README.md)
-when reproducing those checks on the integrated source.
+when reproducing those checks on the integrated source. The
+[Windows functional inventory](../reference/native-rust-windows-development.md)
+maps later changes to beta.1 and distinguishes driver, window and pending checks.
 
 ### Switching development machines
 

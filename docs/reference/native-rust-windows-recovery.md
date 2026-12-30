@@ -195,9 +195,10 @@ matching web client. The offline Windows gateway build stopped at
 (`target/remote-directory-build.log`). The pinned Rust toolchain also lacks
 the web client's WebAssembly target. No tools were installed. The local
 checks leave incoming and outgoing pairing between two running devices,
-binding replacement, push and the real network race open. The native
-request card currently appears on the account page. The prompt over other
-screens still needs an event-driven path without background client polling.
+binding replacement, push and the real network race open. At `f41bd835` the native
+request card appeared only on the account page. The later
+[functional inventory](native-rust-windows-development.md) describes the
+window prompt and its separate verification limits.
 
 ## Reconcile with the Mac tree
 
