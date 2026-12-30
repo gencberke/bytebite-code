@@ -13,12 +13,16 @@ import { STORES } from '../native/measurement-workloads.mjs'
 import { busyWebdriverPorts, describeBusyPorts } from '../native/webdriver-ports.mjs'
 import { compileCounters } from './measurement-counters.mjs'
 import { analyze, summarize } from './measurement-results.mjs'
-import { gpui, protocol, stream, tauri, verifyPeer } from './measurement-workload.mjs'
+import { paneRoute, preparePanes } from './measurement-panes.mjs'
+import { historyRoute, historySeed } from './measurement-history.mjs'
+import { gpui, protocol, route as baseline, stream, tauri, verifyPeer } from './measurement-workload.mjs'
 
 const text = { type: 'string' }
 const { values } = parseArgs({
   options: {
     stage: text,
+    history: { type: 'boolean', default: false },
+    panes: { type: 'boolean', default: false },
     candidate: text,
     generator: text,
     'beta-commit': text,
@@ -26,6 +30,7 @@ const { values } = parseArgs({
     'background-diagnostic': { type: 'boolean', default: false }
   }
 })
+assert.ok(!values.panes || !values.history, 'choose only one optional route')
 assert.equal(process.platform, 'darwin', 'physical counters require macOS')
 assert.match(values.pairs, /^(?:[1-9]|10)$/, 'expected 1 to 10 pairs')
 assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned beta source SHA')
@@ -65,14 +70,18 @@ const pristine = join(scratch, 'seed')
 const output = resolve('artifacts/native-rust', new Date().toISOString().replaceAll(':', '-'))
 const save = (path, data) => writeFile(join(output, path), JSON.stringify(data, null, 2) + '\n')
 const command = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', timeout: 60000 }).trim()
-const spec = STORES.sessions10x
+const route = values.history ? historyRoute : values.panes ? paneRoute : baseline
+const spec = values.history ? STORES.stream2000 : STORES.sessions10x
 
 async function prepare(client, digest) {
   await mkdir(join(workspace, '.codex'), { recursive: true })
   await writeFile(join(workspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   await mkdir(control)
-  await writeFile(join(control, 'measure-stream.json'), JSON.stringify(stream))
-  await writeFile(join(control, 'interrupt-terminal'), 'ready\n')
+  if (!values.history) {
+    if (values.panes) await preparePanes(control)
+    else await writeFile(join(control, 'measure-stream.json'), JSON.stringify(stream))
+    await writeFile(join(control, 'interrupt-terminal'), 'ready\n')
+  }
   const store = join(root, 'store')
   await cp(pristine, store, { recursive: true })
   await chmod(store, 0o700)
@@ -128,8 +137,10 @@ async function run() {
       ].map(String)
     )
   )
-  assert.equal(generated.sessions, 200)
-  assert.equal(generated.items, 20000)
+  assert.equal(generated.sessions, spec.sessions)
+  assert.equal(generated.turns, spec.sessions * spec.turns)
+  assert.equal(generated.items, spec.sessions * spec.turns * spec.items)
+  const seed = values.history ? await historySeed(join(pristine, 'history.sqlite3')) : undefined
   const digest = await fileSha256(join(pristine, 'history.sqlite3'))
   await save('run.json', {
     createdAt: new Date().toISOString(),
@@ -140,7 +151,8 @@ async function run() {
     diagnostic,
     stagedBinaries: local.binaries,
     protocol,
-    stream,
+    route,
+    stream: route === baseline ? stream : undefined,
     store: { spec, generated, sha256: digest },
     cachePolicy: 'Fresh process and store copy per run. OS caches not flushed.',
     candidateSource: 'Runner checkout at measurement time. Build provenance must be verified separately.'
@@ -156,6 +168,8 @@ async function run() {
       const record = {
         number,
         client,
+        route,
+        historySeed: seed,
         binary,
         diagnostic,
         loadAverage: loadavg(),

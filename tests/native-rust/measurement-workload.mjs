@@ -10,42 +10,56 @@ import { MeasuredApp } from '../native/measurement-app.mjs'
 import { composerReady } from '../native/measurement-page.mjs'
 import { focusAtLaunch, watchFocus } from '../native/measurement-window-phases.mjs'
 import { monitor } from './measurement-counters.mjs'
+import { drivePaneGates, paneMarks, paneSteps, runBrowserPanes, verifyPanePeer } from './measurement-panes.mjs'
+import { historyMarks, historySteps, scrollHistory } from './measurement-history.mjs'
+import { armRenderRound } from './measurement-paint.mjs'
+import { markScreens } from './measurement-results.mjs'
 
 export const protocol = 'BYTEBITE_CODE_NATIVE_RELEASE_DRIVER_V1'
-const prompt = 'Acceptance flow'
+const prompts = ['Acceptance flow 0', 'Acceptance flow 1', 'Acceptance flow 2']
 const prefix = 'Codex peer is working.'
 // Keep the full text inside the bounded history preview on both clients.
 export const stream = { totalBytes: 448, fragments: 64, perTick: 1, intervalMs: 75 }
 const cycles = 6
+const toggleMs = 350
+const settleMs = 6000
+export const route = { prompts, warmupRounds: 1, cycles, toggleMs, settleMs, streamKey: 'x' }
 const mark = (name) => ({ op: 'mark', name })
 const pause = (ms) => ({ op: 'sleep', ms })
 const wait = (state) => ({ op: 'wait', state })
-const steps = [
-  wait({ online: true, sessions: 200, onboarding: false, session: false, editor: true, sidebar: true }),
+const baselineSteps = [
+  wait({ online: true, sessions: 200, onboarding: false, session: false, editor: true, draft_bytes: 0, sidebar: true }),
   mark('usable'),
   { op: 'resize', width: 1280, height: 850 },
-  wait({ width: 1280, height: 850 }),
+  // The idle checkpoint after the resize verifies the client area.
   pause(5000),
   mark('idle'),
   pause(5000),
-  mark('toggle'),
-  ...Array.from({ length: cycles * 2 }, (_, i) => [
-    { op: 'action', action: 'toggle_sidebar' },
-    wait({ sidebar: i % 2 === 1 }),
-    pause(350)
-  ]).flat(),
-  mark('toggled'),
-  { op: 'text', text: prompt },
-  wait({ draft_bytes: prompt.length }),
-  mark('send'),
-  { op: 'key', key: 'enter' },
-  wait({ sessions: 201, status: 'working', reply: true }),
-  mark('stream'),
-  wait({ status: 'working', reply_bytes: prefix.length + stream.totalBytes, draft_bytes: 0 }),
-  mark('stop'),
-  { op: 'click_stop' },
-  wait({ status: 'interrupted', turns: 1 }),
-  mark('interrupted'),
+  ...prompts.flatMap((prompt, round) => [
+    ...(round
+      ? [
+          pause(settleMs),
+          { op: 'action', action: 'new_session' },
+          wait({ sessions: 200 + round, session: false, editor: true, draft_bytes: 0, sidebar: true })
+        ]
+      : []),
+    mark('toggle'),
+    // The driver journals state after every step. Check each toggle at
+    // the end of its dwell, keeping the full route within 128 steps.
+    ...Array.from({ length: cycles * 2 }, () => [{ op: 'action', action: 'toggle_sidebar' }, pause(toggleMs)]).flat(),
+    mark('toggled'),
+    { op: 'text', text: prompt },
+    mark('send'),
+    { op: 'key', key: 'enter' },
+    wait({ sessions: 201 + round, status: 'working', reply: true, draft_bytes: 0, editor: true }),
+    mark('stream'),
+    { op: 'text', text: route.streamKey },
+    wait({ status: 'working', reply_bytes: prefix.length + stream.totalBytes, draft_bytes: 1 }),
+    mark('stop'),
+    { op: 'click_stop' },
+    wait({ status: 'interrupted', turns: 1, draft_bytes: 1 }),
+    mark('interrupted')
+  ]),
   pause(30000),
   mark('after30'),
   pause(30000),
@@ -56,7 +70,14 @@ const steps = [
 async function pageState(browser) {
   return browser.execute(() => {
     const root = document.documentElement
+    const turns = document.querySelectorAll('[data-turn-status]')
+    const turn = turns.length === 1 ? turns[0].dataset : null
+    const inputs = document.querySelectorAll('textarea[aria-label="Message"]')
     return {
+      status: turn?.turnStatus ?? null,
+      turn_id: turn?.turnId ?? null,
+      session_id: turn?.sessionId ?? null,
+      draft_bytes: inputs.length === 1 ? new TextEncoder().encode(inputs[0].value).length : null,
       active_window: document.hasFocus() && !window.__measureFocusLost,
       visible: !document.hidden,
       width: innerWidth,
@@ -79,6 +100,8 @@ export async function tauri({ binary, scratch, root, service, counter, record })
     root: scratch,
     id: 'trial',
     scenario: 'measure-stream',
+    // Keep the legacy response-cloning IPC wrapper out of the paired run.
+    pageProbe: false,
     workspace: join(root, 'workspace')
   })
   app.control = join(root, 'control')
@@ -123,69 +146,116 @@ export async function tauri({ binary, scratch, root, service, counter, record })
         stop = monitor(record, counter, host, binary)
       }
       assert.equal(pinned, host)
-      const checkpoint = async (name) => {
+      const checkpoint = async (name, extra) => {
         const at = Date.now()
-        record.marks.push({ name, at, state: await pageState(browser) })
+        record.marks.push({ name, at, state: { ...(await pageState(browser)), ...extra } })
       }
       await composerReady(browser)
       await browser.$('[data-session-row-id]').waitForExist({ timeout: 10000 })
       await watchFocus(browser)
       await checkpoint('usable')
       await browser.setWindowSize(1280, 850)
+      if (record.route.name === 'history') {
+        await scrollHistory(browser, checkpoint)
+        await stop()
+        return
+      }
       await sleep(5000)
       await checkpoint('idle')
       await sleep(5000)
-      await checkpoint('toggle')
-      for (let i = 0; i < cycles * 2; i++) {
-        const label = i % 2 === 0 ? 'Hide sidebar' : 'Show sidebar'
-        const next = i % 2 === 0 ? 'Show sidebar' : 'Hide sidebar'
-        await browser.$('button[aria-label="' + label + '"]').click()
-        await browser.$('button[aria-label="' + next + '"]').waitForDisplayed({ timeout: 5000 })
-        await sleep(350)
+      if (record.route.name === 'panes') {
+        await runBrowserPanes(app, checkpoint)
+        await stop()
+        return
       }
-      await checkpoint('toggled')
-      const input = browser.$('textarea[aria-label="Message"]')
-      await input.setValue(prompt)
-      assert.equal(await input.getValue(), prompt)
-      await checkpoint('send')
-      await browser.keys('Enter')
-      await until(
-        async () => (await app.latestStatus()) === 'working' && (await app.text()).includes(prefix),
-        'partial reply'
-      )
-      await checkpoint('stream')
-      await app.waitForPeer('measure-stream-emitted', 1, 15000)
-      const expected = await readFile(join(app.control, 'measure-stream-text.txt'), 'utf8')
-      const compact = (s) => s.replace(/\s+/g, '')
-      await until(async () => compact(await app.text()) === compact(prefix + expected), 'all fragments visible')
-      const button = browser.$('button[aria-label="Stop the agent"]')
-      await button.waitForEnabled({ timeout: 3000 })
-      await checkpoint('stop')
-      await button.click()
-      await until(async () => (await app.latestStatus()) === 'interrupted', 'interrupted turn')
-      await checkpoint('interrupted')
+      for (const [round, prompt] of prompts.entries()) {
+        if (round) {
+          await sleep(settleMs)
+          await app.newSession()
+          await composerReady(browser)
+        }
+        await checkpoint('toggle')
+        for (let i = 0; i < cycles * 2; i++) {
+          const label = i % 2 === 0 ? 'Hide sidebar' : 'Show sidebar'
+          const next = i % 2 === 0 ? 'Show sidebar' : 'Hide sidebar'
+          await browser.$('button[aria-label="' + label + '"]').click()
+          await browser.$('button[aria-label="' + next + '"]').waitForDisplayed({ timeout: 5000 })
+          await sleep(toggleMs)
+        }
+        await checkpoint('toggled')
+        const input = browser.$('textarea[aria-label="Message"]')
+        assert.equal(await input.getValue(), '', 'fresh Session must have an empty draft')
+        await input.setValue(prompt)
+        assert.equal(await input.getValue(), prompt)
+        await browser.execute(armRenderRound, round, prompt, prefix)
+        await checkpoint('send')
+        await browser.keys('Enter')
+        await until(
+          async () => (await app.latestStatus()) === 'working' && (await app.text()).includes(prefix),
+          'partial reply'
+        )
+        const draft = browser.$('textarea[aria-label="Message"]')
+        await until(async () => (await draft.getValue()) === '', 'sent draft cleared')
+        await checkpoint('stream')
+        await browser.keys(route.streamKey)
+        await until(async () => (await draft.getValue()) === route.streamKey, 'typed during stream')
+        await app.waitForPeer('measure-stream-emitted', round + 1, 15000)
+        const expected = await readFile(join(app.control, 'measure-stream-text.txt'), 'utf8')
+        const compact = (s) => s.replace(/\s+/g, '')
+        await until(async () => compact(await app.text()) === compact(prefix + expected), 'all fragments visible')
+        const button = browser.$('button[aria-label="Stop the agent"]')
+        await button.waitForEnabled({ timeout: 3000 })
+        await checkpoint('stop')
+        // The embedded driver's plain element click calls el.click() and
+        // skips mouseup. Click options select the W3C pointer action path.
+        await button.click({ button: 'left' })
+        await until(async () => (await app.latestStatus()) === 'interrupted', 'interrupted turn')
+        await checkpoint('interrupted')
+        assert.equal(
+          await browser.$('textarea[aria-label="Message"]').getValue(),
+          route.streamKey,
+          'draft survived Stop'
+        )
+      }
       await sleep(30000)
       await checkpoint('after30')
       await sleep(30000)
       await checkpoint('after60')
       await sleep(900)
       await stop()
+      record.renderRows = await browser.execute(() => window.__pairedRender?.rows ?? [])
     })
   } finally {
     closed = true
     clearInterval(launch)
     await stop?.()
   }
+  record.marks = annotate(record.route, record.marks)
   record.startup = app.events.filter((e) => e.event.startsWith('startup.') || e.event === 'renderer.connected')
 }
 
+function annotate(route, marks) {
+  if (route.name === 'history') return historyMarks(marks)
+  if (route.name === 'panes') return paneMarks(marks)
+  return markScreens(marks, route.warmupRounds)
+}
+
 export async function gpui({ binary, root, counter, record }) {
+  const history = record.route.name === 'history'
+  const panes = record.route.name === 'panes'
+  const steps = history ? historySteps : panes ? paneSteps : baselineSteps
   const program = join(root, 'steps.json')
   const control = join(root, 'control')
+  assert.ok(steps.length <= 128, 'GPUI acceptance step budget exceeded')
   await writeFile(program, JSON.stringify(steps))
   const env = {
     ...process.env,
     ...(record.diagnostic ? { BYTEBITE_CODE_NATIVE_OCCLUDED: '1' } : {}),
+    ...(history
+      ? { BYTEBITE_CODE_NATIVE_MEASURE_HISTORY: '1' }
+      : panes
+        ? { BYTEBITE_CODE_NATIVE_MEASURE_PANES: '1' }
+        : { BYTEBITE_CODE_NATIVE_MEASURE_RENDER: '1' }),
     BYTEBITE_CODE_DATA_DIR: join(root, 'store'),
     BYTEBITE_CODE_WORKSPACE: join(root, 'workspace'),
     BYTEBITE_CODE_CODEX_CONTROL_DIR: control,
@@ -205,13 +275,36 @@ export async function gpui({ binary, root, counter, record }) {
   const timeout = setTimeout(() => child.kill('SIGTERM'), 245000)
   const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
   try {
+    const gates =
+      panes &&
+      drivePaneGates(root).catch((error) => {
+        if (child.exitCode === null) child.kill('SIGTERM')
+        return error
+      })
     const [code, signal] = await exit
     record.exit = { code, signal }
     record.events = await jsonLines(join(root, 'evidence', 'events.jsonl'))
-    record.marks = record.events.filter((e) => e.op === 'mark')
+    const marks = record.events.filter((e) => e.op === 'mark')
+    record.marks = annotate(record.route, marks)
+    const gateError = await gates
+    if (gateError) throw gateError
     assert.equal(code, 0, stderr)
     assert.equal(record.events.at(-1)?.result, 'passed', stderr)
     assert.ok(record.marks.length && record.marks.every((m) => m.protocol === protocol))
+    if (history) {
+      assert.equal(record.events.filter((e) => e.op === 'scroll').length, record.route.stepsPerLeg * 2)
+      return
+    }
+    if (panes) return
+    const probes = record.events.filter((event) => event.op === 'render_probe')
+    record.renderRows = probes.length === 1 && Array.isArray(probes[0].rows) ? probes[0].rows : []
+    let toggles = 0
+    for (const event of record.events) {
+      if (event.op === 'sleep' && steps[event.index - 1]?.action === 'toggle_sidebar') {
+        assert.equal(event.state.sidebar, toggles++ % 2 === 1, 'sidebar toggle did not take effect')
+      }
+    }
+    assert.equal(toggles, prompts.length * cycles * 2)
   } finally {
     clearTimeout(timeout)
     clearTimeout(hard)
@@ -219,34 +312,71 @@ export async function gpui({ binary, root, counter, record }) {
   }
 }
 
+const peerStages = ['turn-started', 'measure-stream-emitted', 'interrupt', 'terminal']
+
 export async function verifyPeer(root, record) {
   const events = await jsonLines(join(root, 'control', 'peer.jsonl'))
-  const stages = ['turn-started', 'measure-stream-emitted', 'interrupt', 'terminal']
-  record.peer = events.filter((e) => stages.includes(e.stage))
-  assert.deepEqual(
-    record.peer.map((e) => e.stage),
-    stages,
-    'one send, stream, Stop and terminal required'
-  )
-  assert.equal(record.peer[1].value.bytes, stream.totalBytes)
-  assert.equal(record.peer[3].value, 'interrupted')
-  assert.equal(new Set(record.peer.map((e) => e.pid)).size, 1)
-  const request = events.filter((e) => e.stage === 'received' && e.value.method === 'turn/start')
-  const sent = events.filter((e) => e.stage === 'sent')
-  const deltas = sent.filter((e) => e.value.method === 'item/agentMessage/delta')
-  assert.equal(deltas.length, 1 + stream.fragments)
-  const { threadId, turnId } = deltas[0].value.params
-  assert.ok(
-    threadId &&
-      turnId &&
-      deltas.every(({ value }) => value.params.threadId === threadId && value.params.turnId === turnId)
-  )
-  assert.deepEqual(record.peer[2].value, { threadId, turnId }, 'Stop targeted the measured turn')
-  const terminal = sent.filter((e) => e.value.method === 'turn/completed')
-  assert.equal(terminal.length, 1)
-  assert.equal(terminal[0].value.params.turn.id, turnId)
-  assert.equal(terminal[0].value.params.turn.status, 'interrupted')
-  record.fragments = deltas.length
-  assert.equal(request.length, 1)
-  assert.ok(request[0].value.params.input.some((i) => i.type === 'text' && i.text === prompt))
+  record.peer = events.filter((e) => peerStages.includes(e.stage))
+  if (record.route.name === 'history') {
+    assert.equal(record.peer.length, 0, 'unexpected provider work during history scroll')
+    assert.ok(!events.some((e) => e.stage === 'received' && e.value.method === 'turn/start'), 'unexpected send')
+    return
+  }
+  record.turns = record.route.name === 'panes' ? verifyPanePeer(events) : verifyRounds(events)
+  record.fragments = record.turns.reduce((n, turn) => n + turn.fragments, 0)
+}
+
+export function verifyRounds(events) {
+  // The peer may be shared across Sessions, and its first Turn ID is
+  // "native-turn" in every thread. Partition by send, then check both IDs.
+  const requests = events.flatMap((e, i) => (e.stage === 'received' && e.value.method === 'turn/start' ? [i] : []))
+  assert.equal(requests.length, prompts.length, 'one send per round')
+  const threads = new Set()
+  const turns = []
+  const relevant = (e) =>
+    peerStages.includes(e.stage) ||
+    (e.stage === 'sent' && ['item/agentMessage/delta', 'turn/completed'].includes(e.value.method))
+  assert.ok(!events.slice(0, requests[0]).some(relevant), 'unexpected work before the first send')
+  for (const [round, start] of requests.entries()) {
+    const {
+      pid,
+      value: { params }
+    } = events[start]
+    const { threadId } = params
+    assert.ok(threadId && !threads.has(threadId), 'expected a fresh Session')
+    threads.add(threadId)
+    assert.deepEqual(
+      params.input.filter((i) => i.type === 'text').map((i) => i.text),
+      [prompts[round]]
+    )
+    const work = events.slice(start, requests[round + 1]).filter(relevant)
+    assert.ok(
+      work.every((e) => e.pid === pid),
+      'provider changed during a Turn'
+    )
+    const peer = work.filter((e) => peerStages.includes(e.stage))
+    assert.deepEqual(
+      peer.map((e) => e.stage),
+      peerStages
+    )
+    assert.equal(peer[1].value.bytes, stream.totalBytes)
+    assert.equal(peer[3].value, 'interrupted')
+    const deltas = work.filter((e) => e.stage === 'sent' && e.value.method === 'item/agentMessage/delta')
+    assert.equal(deltas.length, 1 + stream.fragments)
+    assert.equal(work[0], peer[0])
+    assert.equal(work[1 + deltas.length], peer[1], 'all deltas must precede Stop')
+    const { turnId } = deltas[0].value.params
+    assert.ok(
+      turnId && deltas.every(({ value }) => value.params.threadId === threadId && value.params.turnId === turnId)
+    )
+    assert.deepEqual(peer[2].value, { threadId, turnId }, 'Stop targeted the measured Turn')
+    const terminal = work.filter((e) => e.stage === 'sent' && e.value.method === 'turn/completed')
+    assert.equal(terminal.length, 1)
+    assert.equal(work.at(-2), terminal[0], 'the interrupted terminal must follow Stop')
+    assert.equal(terminal[0].value.params.threadId, threadId)
+    assert.equal(terminal[0].value.params.turn.id, turnId)
+    assert.equal(terminal[0].value.params.turn.status, 'interrupted')
+    turns.push({ round, prompt: prompts[round], pid, threadId, turnId, fragments: deltas.length })
+  }
+  return turns
 }

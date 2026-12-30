@@ -12,7 +12,7 @@ import { withHistoryResources } from './history-resource-sampling.mjs'
 import { installProbe, probeRecord } from './measurement-page.mjs'
 
 export class MeasuredApp extends CodexApp {
-  constructor({ service, binary, root, id, scenario = 'ordinary', workspace }) {
+  constructor({ service, binary, root, id, scenario = 'ordinary', workspace, pageProbe = true }) {
     // startWdioSession launches the host; keep the moment just before it.
     const timed = {
       ...service,
@@ -30,6 +30,7 @@ export class MeasuredApp extends CodexApp {
     this.measureDir = join(this.output, 'measure')
     this.environment = { BYTEBITE_CODE_MEASURE_DIR: this.measureDir }
     this.traceCodex = false
+    this.pageProbe = pageProbe
     if (workspace) this.workspace = workspace
   }
   /** Copy a generated store into this window's private data folder. */
@@ -45,7 +46,7 @@ export class MeasuredApp extends CodexApp {
   }
   async open() {
     await super.open()
-    await installProbe(this.browser)
+    if (this.pageProbe) await installProbe(this.browser)
   }
   async peerJournal() {
     return jsonLines(join(this.control, 'peer.jsonl'))
@@ -66,7 +67,7 @@ export class MeasuredApp extends CodexApp {
    */
   async finish() {
     this.aggregates = await this.browser.execute(() => window.__TAURI_INTERNALS__.invoke('measure_take'))
-    this.probe = await probeRecord(this.browser)
+    if (this.pageProbe) this.probe = await probeRecord(this.browser)
     await this.close()
     this.events = await jsonLines(join(this.measureDir, 'events.jsonl'))
     this.shutdownAggregates = JSON.parse(
