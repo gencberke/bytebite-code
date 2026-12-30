@@ -7,7 +7,7 @@ pub use live::control_event;
 #[cfg(test)]
 mod tests;
 mod text;
-pub use text::MessageCopy;
+pub(crate) use text::copy_delivery_text;
 pub mod tools;
 
 use crate::workspace_access::LocalWorkspace;

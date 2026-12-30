@@ -1,24 +1,9 @@
 //! Up needs an empty draft. Edit stopped message keeps the current Skills
 //! and review comments. Neither action restores sent Skills or sends work.
 use super::*;
-use crate::history::MessageCopy;
+pub(super) use bytebite_code_native_client::workspace_access::retry::Recall;
 use sent::Prepared;
 use stopped::review_comments;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Recall {
-    Up,
-    Stopped,
-}
-
-impl Recall {
-    fn accepts(self, row: &SessionSummary) -> bool {
-        self == Self::Up
-            || (row.latest_turn_status == TurnStatus::Interrupted
-                && row.queue.entries.is_empty()
-                && !row.queue.paused)
-    }
-}
 
 pub(super) struct Copying {
     generation: u64,
@@ -131,12 +116,7 @@ impl Desktop {
         let epoch = self.model.snapshot.epoch.clone();
         let engine = self.host.workspace.clone();
         if item.text.complete && item.attachments.as_ref().is_none_or(Vec::is_empty) {
-            self.install_recall(
-                key,
-                Prepared::copy_message(engine, &epoch, &item, MessageCopy::Draft, || false),
-                w,
-                cx,
-            );
+            self.install_recall(key, via.prepare(engine, &epoch, &item, || false), w, cx);
             return true;
         }
         let read_epoch = epoch.clone();
@@ -144,34 +124,7 @@ impl Desktop {
         let job = sent::CopyJob::start(
             w,
             cx,
-            move |cancelled| {
-                let prepared = Prepared::copy_message(
-                    engine.clone(),
-                    &read_epoch,
-                    &read,
-                    MessageCopy::Draft,
-                    cancelled,
-                )?;
-                if cancelled() {
-                    return Err("Message copy cancelled.".into());
-                }
-                let current = engine
-                    .read_session_activity(&read.session_id)
-                    .map_err(|e| e.message)?;
-                if current.epoch != read_epoch
-                    || current.summary.archive.is_some()
-                    || !via.accepts(&current.summary)
-                    || !sent::original(&current).is_some_and(|latest| {
-                        latest.id == read.id
-                            && latest.turn_id == read.turn_id
-                            && latest.text.text_ref == read.text.text_ref
-                            && latest.attachments == read.attachments
-                    })
-                {
-                    return Err("The latest message changed. Try again.".into());
-                }
-                Ok(prepared)
-            },
+            move |cancelled| via.prepare(engine, &read_epoch, &read, cancelled),
             move |this, result, w, cx| {
                 let Some(tab) = this.tabs.get_mut(&key) else {
                     return;

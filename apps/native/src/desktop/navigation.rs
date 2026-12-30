@@ -139,10 +139,10 @@ impl Desktop {
                 }
                 match event {
                     InputEvent::Change => {
-                        let value = input.read(cx).value().to_string();
+                        let value = input.read(cx).text();
                         let tab = this.tabs.get_mut(&key).unwrap();
                         if crate::commands::split_session_references(&tab.draft.text).0 != value {
-                            tab.draft.text = edited_text(&tab.draft.text, value.clone());
+                            tab.draft.text = edited_text(&tab.draft.text, String::from(value));
                             let visible =
                                 crate::commands::split_session_references(&tab.draft.text).0;
                             if visible != value {

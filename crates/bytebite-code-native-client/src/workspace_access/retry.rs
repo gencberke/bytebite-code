@@ -1,6 +1,6 @@
-//! A manual retry is bound to a freshly verified failed Turn and the actual saved user message.
+//! Recall and retry copy saved content. Only a verified failed Turn permits a retry.
 use super::{LocalTarget, LocalWorkspace, PreparedFiles};
-use crate::{connection::CommandOutcome, dispatch::Dispatch, history::MessageCopy};
+use crate::{connection::CommandOutcome, dispatch::Dispatch, history::copy_delivery_text};
 use bytebite_code_contracts::{
     AttachedMessageTarget, Command, HistoryItem, ItemKind, RequestStatus, SessionControl,
     SessionSummary, TurnOrigin, TurnStatus, WorkModes,
@@ -27,21 +27,73 @@ pub struct Prepared {
     pub files: PreparedFiles,
 }
 
-impl Prepared {
-    pub fn copy_message(
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Recall {
+    Up,
+    Stopped,
+}
+
+impl Recall {
+    pub fn accepts(self, row: &SessionSummary) -> bool {
+        self == Self::Up
+            || (row.latest_turn_status == TurnStatus::Interrupted
+                && row.queue.entries.is_empty()
+                && !row.queue.paused)
+    }
+
+    /// Copy inline only for text already in the view. Workers verify the
+    /// source before reading and after the last text or file chunk.
+    pub fn prepare(
+        self,
         engine: LocalWorkspace,
         epoch: &str,
         message: &HistoryItem,
-        destination: crate::history::MessageCopy,
         cancelled: impl Fn() -> bool,
+    ) -> Result<Prepared, String> {
+        let prepared = Prepared::copy_message(&engine, epoch, message, &cancelled)?;
+        if !message.text.complete || !prepared.files.metadata().is_empty() {
+            let current = Prepared::verify_original(&engine, epoch, message, &cancelled)?;
+            if !self.accepts(&current) {
+                return Err("The latest message changed. Try again.".into());
+            }
+        }
+        Ok(prepared)
+    }
+}
+
+impl Prepared {
+    fn verify_original(
+        engine: &LocalWorkspace,
+        epoch: &str,
+        message: &HistoryItem,
+        cancelled: &impl Fn() -> bool,
+    ) -> Result<SessionSummary, String> {
+        if cancelled() {
+            return Err("Message copy cancelled.".into());
+        }
+        let current = engine
+            .read_session_activity(&message.session_id)
+            .map_err(|e| e.message)?;
+        if current.epoch != epoch
+            || current.summary.archive.is_some()
+            || original(&current) != Some(message)
+        {
+            return Err("The latest message changed. Try again.".into());
+        }
+        Ok(current.summary)
+    }
+
+    fn copy_message(
+        engine: &LocalWorkspace,
+        epoch: &str,
+        message: &HistoryItem,
+        cancelled: &impl Fn() -> bool,
     ) -> Result<Self, String> {
-        let text = destination.read(
-            &engine,
-            epoch,
-            &message.session_id,
-            &message.text,
-            &cancelled,
-        )?;
+        if !message.text.complete || message.attachments.as_ref().is_some_and(|a| !a.is_empty()) {
+            Self::verify_original(engine, epoch, message, cancelled)?;
+        }
+        let text =
+            copy_delivery_text(engine, epoch, &message.session_id, &message.text, cancelled)?;
         if cancelled() {
             return Err("Message copy cancelled.".into());
         }
@@ -123,13 +175,7 @@ impl Target {
         engine: LocalWorkspace,
         cancelled: &dyn Fn() -> bool,
     ) -> Result<Retry, String> {
-        let prepared = Prepared::copy_message(
-            engine.clone(),
-            &self.epoch,
-            &self.message,
-            MessageCopy::Retry,
-            cancelled,
-        )?;
+        let prepared = Prepared::copy_message(&engine, &self.epoch, &self.message, &cancelled)?;
         if cancelled() {
             return Err("Message copy cancelled.".into());
         }

@@ -74,7 +74,9 @@ fn read_span(
     } else {
         (0, total)
     };
-    let mut text = String::with_capacity(to - from + 3);
+    // Grow with validated chunks. An explicit copy may exceed the display
+    // budget and an untrusted byte count must never size the allocation.
+    let mut text = String::new();
     let mut offset = from.saturating_sub(3);
     while offset < to {
         let part = fetch(offset)?;
@@ -99,7 +101,9 @@ fn read_span(
             }
             n
         };
-        text.push_str(&part.text[floor(from)..floor(to.min(end))]);
+        let fragment = &part.text[floor(from)..floor(to.min(end))];
+        text.try_reserve(fragment.len()).map_err(|_| invalid())?;
+        text.push_str(fragment);
         offset = end;
     }
     if from == 0 && !text.starts_with(&value.preview) {
@@ -291,56 +295,26 @@ pub(super) fn append(
     (removed, encoded(value))
 }
 
-// A retry can stream a larger original into one outgoing command. A draft
-// also has to fit the editor layout and remain cheap to reopen on startup.
-#[derive(Clone, Copy)]
-pub enum MessageCopy {
-    Draft,
-    Retry,
-}
-
-impl MessageCopy {
-    pub fn read(
-        self,
-        workspace: &LocalWorkspace,
-        epoch: &str,
-        session: &str,
-        value: &HistoryTextValue,
-        cancelled: &impl Fn() -> bool,
-    ) -> Result<String, String> {
-        self.assemble(epoch, session, value, |start| {
-            chunk(workspace, session, value, start, cancelled)
-        })
+/// Only an explicitly requested, verified original may bypass the
+/// presentation and clipboard budgets. Keep normal disclosures paged.
+pub(crate) fn copy_delivery_text(
+    workspace: &LocalWorkspace,
+    epoch: &str,
+    session: &str,
+    value: &HistoryTextValue,
+    cancelled: &impl Fn() -> bool,
+) -> Result<String, String> {
+    const UNREADABLE: &str = "The original message could not be read in full.";
+    let total: usize = value.byte_length.parse().map_err(|_| UNREADABLE)?;
+    if value.complete {
+        return (value.preview.len() == total)
+            .then(|| value.preview.clone())
+            .ok_or_else(|| UNREADABLE.to_owned());
     }
-
-    fn assemble(
-        self,
-        epoch: &str,
-        session: &str,
-        value: &HistoryTextValue,
-        fetch: impl FnMut(usize) -> Result<HistoryTextChunk, HistoryReadError>,
-    ) -> Result<String, String> {
-        const UNREADABLE: &str = "The original message could not be read in full.";
-        let total: usize = value.byte_length.parse().map_err(|_| UNREADABLE)?;
-        let (limit, error) = match self {
-            Self::Draft => (
-                MESSAGE_LIMIT,
-                "Messages over 2 MiB cannot be restored to the editor.",
-            ),
-            Self::Retry => (super::BYTE_LIMIT, "Messages over 16 MiB cannot be retried."),
-        };
-        if total > limit {
-            return Err(error.into());
-        }
-        if value.complete {
-            return if value.preview.len() == total {
-                Ok(value.preview.clone())
-            } else {
-                Err(UNREADABLE.into())
-            };
-        }
-        read_span(epoch, session, value, None, limit, fetch).map_err(|e| e.message)
-    }
+    read_span(epoch, session, value, None, isize::MAX as usize, |start| {
+        chunk(workspace, session, value, start, cancelled)
+    })
+    .map_err(|e| e.message)
 }
 
 impl History {
@@ -529,32 +503,6 @@ mod tests {
                 "ordinary expansion must stay bounded"
             ))
             .is_err()
-        );
-    }
-
-    #[test]
-    fn retry_can_copy_a_large_message_without_expanding_the_editor_or_history() {
-        let text = format!("{}🦈é", "x".repeat(MESSAGE_LIMIT - 1));
-        let value = descriptor(&text);
-        let copy = MessageCopy::Retry
-            .assemble("epoch", "session", &value, |start| {
-                Ok(part(&value, &text, start))
-            })
-            .unwrap();
-        assert_eq!(copy, text);
-        assert!(!value.complete);
-        assert!(
-            MessageCopy::Draft
-                .assemble("epoch", "session", &value, |_| panic!("draft too large"))
-                .is_err()
-        );
-
-        let mut huge = value;
-        huge.byte_length = (super::super::BYTE_LIMIT + 1).to_string();
-        assert!(
-            MessageCopy::Retry
-                .assemble("epoch", "session", &huge, |_| panic!("retry too large"))
-                .is_err()
         );
     }
 

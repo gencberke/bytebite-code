@@ -27,12 +27,46 @@ const EDIT: &str = "first message\nlater edit";
 struct Peer {
     probes: Arc<AtomicUsize>,
     starts: Sender<String>,
+    outcome: Outcome,
 }
 
 #[async_trait]
 impl Provider for Peer {
     fn for_turn(&self) -> Arc<dyn Provider> {
         Arc::new(self.clone())
+    }
+
+    fn descriptor(&self) -> bytebite_code_provider::ProviderDescriptor {
+        bytebite_code_provider::ProviderDescriptor {
+            name: "Local peer".into(),
+            requires_setup: false,
+            runtime_mode: "manual".into(),
+            capabilities: bytebite_code_contracts::ProviderCapabilities {
+                continuation: true,
+                ..Default::default()
+            },
+        }
+    }
+
+    fn work_mode_catalog(&self) -> Option<bytebite_code_contracts::WorkModeCatalog> {
+        use bytebite_code_contracts::{
+            InteractionMode, PermissionLevel, WorkModeCatalog, WorkModeInfo, WorkModes,
+        };
+        Some(WorkModeCatalog {
+            plan_runtime_label: None,
+            supports_plan: false,
+            default_modes: WorkModes {
+                runtime_mode: "manual".into(),
+                interaction_mode: InteractionMode::Default,
+            },
+            runtime_modes: vec![WorkModeInfo {
+                id: "manual".into(),
+                label: "Manual".into(),
+                description: String::new(),
+                warning: false,
+                level: PermissionLevel::ApprovalRequired,
+            }],
+        })
     }
 
     fn prepare_version(&self) -> Result<Option<ProviderVersion>, String> {
@@ -48,10 +82,15 @@ impl Provider for Peer {
         Ok(scripted_runtime(
             launch,
             move |request, _, events| async move {
+                events
+                    .send(ProviderEvent::ConversationConfirmed {
+                        reference: "saved-thread".into(),
+                    })
+                    .unwrap();
                 self.starts.try_send(request.text).unwrap();
                 events
                     .send(ProviderEvent::Terminal {
-                        outcome: Outcome::Completed,
+                        outcome: self.outcome.clone(),
                     })
                     .unwrap();
                 Ok(())
@@ -134,6 +173,7 @@ fn recover(delete: bool, edit: &str) {
     let peer = Peer {
         probes: Arc::default(),
         starts,
+        outcome: Outcome::Completed,
     };
     let (token, original) = launch(async {
         let (engine, model, client, results) = open(path, &peer);
@@ -311,6 +351,68 @@ fn recover(delete: bool, edit: &str) {
 }
 
 #[test]
+fn retry_reads_a_saved_message_past_the_clipboard_limit_without_replacing_the_draft() {
+    use crate::workspace_access::{
+        LocalWorkspace,
+        retry::{Resolution, Target},
+    };
+    use bytebite_code_contracts::TurnStatus;
+
+    let directory = tempfile::tempdir().unwrap();
+    let (starts, requests) = async_channel::bounded(2);
+    let peer = Peer {
+        probes: Arc::default(),
+        starts,
+        outcome: Outcome::Failed {
+            message: "Local test failure".into(),
+            detail: None,
+            limit: None,
+        },
+    };
+    launch(async {
+        let (engine, model, client, results) = open(directory.path(), &peer);
+        let mut events = engine.subscribe().events;
+        let body = format!("{}🦈é", "a".repeat(16 * 1024 * 1024 - 1));
+        // A provider can reject an already admitted Turn. Use an in-process
+        // peer to observe all bytes before any adapter-specific frame limit.
+        let receipt = engine.dispatch(first(&body));
+        assert!(receipt.accepted, "{:?}", receipt.error);
+        let session = receipt.session_id.unwrap();
+        assert!(timeout(LIMIT, requests.recv()).await.unwrap().unwrap() == body);
+        let target = timeout(LIMIT, async {
+            loop {
+                let control = engine.read_session_control(&session).unwrap();
+                if !control.runtime_present
+                    && control.summary.latest_turn_status == TurnStatus::Failed
+                {
+                    break Target::from_control(&control).expect("eligible failed user Turn");
+                }
+                events.recv().await.unwrap();
+            }
+        })
+        .await
+        .unwrap();
+        let opened = client.open_editor(Some(&session), &model).unwrap();
+        let note = draft("different local edit");
+        client.edit(&opened.editor, &note).unwrap();
+        let workspace = LocalWorkspace::new(engine.clone());
+        let mut retry = target.prepare(workspace, &|| false).unwrap();
+        let actions = client.actions();
+        assert!(retry.submit(&actions));
+        let outcome = result(&results, retry.token()).await.unwrap();
+        assert!(matches!(retry.confirm(&outcome), Resolution::Accepted));
+        assert!(!retry.submit(&actions));
+        assert!(timeout(LIMIT, requests.recv()).await.unwrap().unwrap() == body);
+        assert_eq!(
+            client.open_editor(Some(&session), &model).unwrap().draft,
+            note
+        );
+        timeout(LIMIT, engine.shutdown()).await.unwrap();
+        assert!(requests.is_empty());
+    });
+}
+
+#[test]
 fn a_changed_snapshot_cannot_convert_a_saved_editor_into_a_side_chat() {
     use bytebite_code_contracts::TurnStatus;
     let directory = tempfile::tempdir().unwrap();
@@ -318,6 +420,7 @@ fn a_changed_snapshot_cannot_convert_a_saved_editor_into_a_side_chat() {
     let peer = Peer {
         probes: Arc::default(),
         starts,
+        outcome: Outcome::Completed,
     };
     launch(async {
         let (engine, model, client, results) = open(directory.path(), &peer);
@@ -376,6 +479,7 @@ fn held_first_receipt_keeps_the_later_edit_after_delete_or_archive() {
         let peer = Peer {
             probes: Arc::default(),
             starts,
+            outcome: Outcome::Completed,
         };
         launch(async {
             let (engine, model, client, results) = open(directory.path(), &peer);

@@ -180,6 +180,15 @@ whose bytes match the saved files. Only one Turn and one interrupt should
 reach the peer. `recall-message` covers Up after completion, including
 leaving the editor during a copy.
 
+Use `recall-long` to insert a 2 MiB + 5 byte message through the focused
+input handler. A single native edit models text input without simulating
+millions of key events. Ordinary large clipboard pastes follow a different
+attachment path. The peer must receive every byte exactly once. Up restores
+the whole body, then an appended character and the original must survive
+relaunch and reopening the Session from Activity. The client retry test
+uses an in-process peer for an original beyond 16 MiB. This does not
+increase any provider transport limit.
+
 ## Keyboard checks
 
 Use a visible Mac or Windows window for the two follow-up shortcuts. Each

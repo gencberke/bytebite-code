@@ -1493,6 +1493,32 @@ export const journeys = {
   'main-retry': retryMessage(true, unsent),
   'main-retry-text': retryMessage(false, unsent),
   'main-retry-empty': retryMessage(false, ''),
+  'recall-long': {
+    reply: 'Completed',
+    steps: [
+      wait({ online: true, model_ready: true, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      { op: 'insert_long_message' },
+      wait({ draft_bytes: 2 * 1024 * 1024 + 5 }),
+      press('enter'),
+      wait({ sessions: 1, status: 'completed', turns: 1, history: true, draft_bytes: 0, editor: true }),
+      capture,
+      press('up'),
+      wait({ draft_bytes: 2 * 1024 * 1024 + 5, recalling: false, editor: true }),
+      { op: 'text', text: '!' },
+      { op: 'check_draft', long_prefix: true, text: '!' }
+    ],
+    reopen: [
+      wait({ online: true, session: false, sessions: 1, sidebar: true, activity: false }),
+      sidebar('activity'),
+      wait({ activity: true }),
+      sidebar('open'),
+      wait({ history: true, status: 'completed', turns: 1, draft_bytes: 2 * 1024 * 1024 + 6 }),
+      { op: 'check_draft', long_prefix: true, text: '!' },
+      capture
+    ]
+  },
   'recall-text': {
     reply: 'Completed',
     steps: [
@@ -2899,7 +2925,12 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     const hasSide = ['side-stop', 'side-stop-locked', 'side-undo'].includes(name)
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
-    assert.equal(starts[0].input[0].text, question)
+    if (name === 'recall-long') {
+      const body = ('0123456789abcdef'.repeat(8).slice(0, -1) + '\n').repeat(16384).slice(0, -1) + '🦈é'
+      assert.ok(starts[0].input[0].text === body, 'provider received a different message')
+    } else {
+      assert.equal(starts[0].input[0].text, question)
+    }
     if (journeys[name]?.stopBeforeReceipt || name === 'late-first-receipt' || name === 'lost-first-receipt') {
       assert.deepEqual(
         starts[0].input.filter((item) => item.type === 'text').map((item) => item.text),
@@ -3162,7 +3193,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.ok(listed.at <= empty.at + 33000, 'missed the 30 second read deadline')
       assert.equal(listed.state.activity_current, true)
     }
-    if (name === 'recall-message' || name === 'recall-text' || name === 'restore-stopped') {
+    if (['recall-message', 'recall-text', 'recall-long', 'restore-stopped'].includes(name)) {
       assert.equal(params('turn/steer').length, 0, 'recalling a message must not steer')
       const settled = events.findIndex((e) => e.capture)
       assert.ok(settled >= 0, 'missing original turn')

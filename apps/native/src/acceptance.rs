@@ -58,6 +58,7 @@ enum Step {
         immediate: bool,
         text: String,
     },
+    InsertLongMessage,
     BranchSearch {
         text: String,
     },
@@ -136,6 +137,8 @@ enum Step {
     },
     CheckDraft {
         text: String,
+        #[serde(default)]
+        long_prefix: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         queued_text: Option<String>,
         #[serde(default)]
@@ -455,6 +458,7 @@ impl Plan {
                             immediate: false,
                             ..
                         }
+                        | Step::InsertLongMessage
                         | Step::BranchSearch { .. }
                         | Step::Input { .. }
                         | Step::Files { .. }
@@ -896,6 +900,7 @@ impl Plan {
                 }
                 Step::CheckDraft {
                     text,
+                    long_prefix,
                     queued_text,
                     new_session,
                     recalled_files,
@@ -913,8 +918,11 @@ impl Plan {
                                     "unexpected queued message"
                                 );
                             }
+                            if tab.saving.pending() || (!*pending_first && tab.sending.is_some()) {
+                                return Ok(false);
+                            }
                             let mut expected = super::Draft {
-                                text: text.clone(),
+                                text: if *long_prefix { long_message() + text } else { text.clone() },
                                 ..Default::default()
                             };
                             if *recalled_files {
@@ -924,12 +932,9 @@ impl Plan {
                             }
                             ensure!(tab.draft == expected, "composer draft changed");
                             ensure!(
-                                tab.input.read(cx).value().as_ref() == text.as_str(),
+                                tab.input.read(cx).value().as_ref() == expected.text.as_str(),
                                 "editor content changed"
                             );
-                            if tab.saving.pending() || (!*pending_first && tab.sending.is_some()) {
-                                return Ok(false);
-                            }
                             let (stored, pending) = d
                                 .composers
                                 .saved_edit(&tab.editor)
@@ -1204,6 +1209,19 @@ impl Plan {
                     }
                     Ok(())
                 })??,
+                Step::InsertLongMessage => {
+                    use gpui::EntityInputHandler as _;
+                    let text = long_message();
+                    cx.update(|w, cx| -> Result<()> {
+                        require_editor(desktop, w, cx)?;
+                        let input =
+                            desktop.read_with(cx, |d, _| d.tabs[&d.active].input.clone())?;
+                        input.update(cx, |editor, cx| {
+                            editor.replace_text_in_range(None, &text, w, cx);
+                        });
+                        Ok(())
+                    })??;
+                }
                 Step::Text { text, .. } | Step::BranchSearch { text } => {
                     ensure!(
                         !text.is_empty() && text.len() <= 1024 && !text.contains(char::is_control),
@@ -1603,6 +1621,18 @@ fn panel_tab_focused(window: &Window) -> bool {
     let stack = window.context_stack();
     stack.iter().any(|c| c.contains("DriverPanelTab"))
         && !stack.iter().any(|c| c.contains("PanelTabClose"))
+}
+
+// One native insertion. Finish a multi-byte scalar beyond the 2 MiB
+// history display budget without a large script or the system clipboard.
+fn long_message() -> String {
+    let mut line = "0123456789abcdef".repeat(8);
+    line.pop();
+    line.push('\n');
+    let mut text = line.repeat(16 * 1024);
+    text.pop();
+    text.push_str("🦈é");
+    text
 }
 
 fn require_editor(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) -> Result<()> {
