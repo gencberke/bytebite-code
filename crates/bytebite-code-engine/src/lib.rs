@@ -43,6 +43,7 @@ mod live_fragments;
 mod live_output;
 mod live_work;
 mod local_errors;
+mod local_message;
 mod local_target;
 mod managed_workspace;
 pub mod measurement;

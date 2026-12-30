@@ -1633,7 +1633,36 @@ pub enum Command {
     },
 }
 
+/// A local delivery can open a Session or address an existing composer.
+/// This Rust view includes nested targets without changing the wire format.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MessageScope<'a> {
+    New,
+    Session(&'a str),
+}
+
 impl Command {
+    pub fn message_scope(&self) -> Option<MessageScope<'_>> {
+        match self {
+            Self::StartSession { .. }
+            | Self::SubmitAttachedMessage {
+                target: AttachedMessageTarget::Draft { .. },
+                ..
+            } => Some(MessageScope::New),
+            Self::SendMessage { session_id, .. }
+            | Self::QueueMessage { session_id, .. }
+            | Self::SteerTurn { session_id, .. }
+            | Self::SubmitAttachedMessage {
+                target:
+                    AttachedMessageTarget::Session { session_id }
+                    | AttachedMessageTarget::Queue { session_id, .. }
+                    | AttachedMessageTarget::Steer { session_id, .. },
+                ..
+            } => Some(MessageScope::Session(session_id)),
+            _ => None,
+        }
+    }
+
     pub fn id(&self) -> &str {
         match self {
             Self::ConfigureSessionModel { command_id, .. }

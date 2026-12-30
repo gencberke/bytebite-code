@@ -254,3 +254,112 @@ async fn a_stalled_checkout_read_allows_stop_in_another_session() {
     interrupted.expect("Stop was blocked on another Session's checkout");
     engine.shutdown().await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_receipt_recovery_never_recreates_a_deleted_session() {
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::new(workspace.path().into(), Arc::new(IdleProvider));
+    let first = Command::StartSession {
+        command_id: "first".into(),
+        text: "hello".into(),
+        expected_draft_revision: None,
+    };
+    let saved = engine.deliver_local_message(first.clone(), None).unwrap();
+    assert!(saved.accepted, "{saved:?}");
+    assert_eq!(
+        engine.local_message_receipt(&first).unwrap(),
+        Some(saved.clone())
+    );
+    let stolen = Command::SendMessage {
+        command_id: saved.command_id,
+        session_id: "a-different-session".into(),
+        text: "other".into(),
+    };
+    assert!(engine.local_message_receipt(&stolen).is_err());
+    let session_id = saved.session_id.unwrap();
+    let follow_up = Command::SendMessage {
+        command_id: "next".into(),
+        session_id: session_id.clone(),
+        text: "again".into(),
+    };
+    assert!(
+        engine
+            .deliver_local_message(follow_up.clone(), None)
+            .is_err()
+    );
+    let stale = engine
+        .deliver_local_message(follow_up, Some(&LocalTarget::receipt_only()))
+        .unwrap();
+    assert!(!stale.accepted);
+    timeout(Duration::from_secs(5), async {
+        while engine.0.lock_state().unwrap().has_runtime(&session_id) {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let deleted = engine.dispatch(Command::DeleteSession {
+        command_id: "delete".into(),
+        session_id,
+        remove_worktree: false,
+    });
+    assert!(deleted.accepted, "{deleted:?}");
+    assert_eq!(engine.local_message_receipt(&first).unwrap(), None);
+    assert!(engine.snapshot().sessions.is_empty());
+    engine.shutdown().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn local_delivery_failure_is_distinct_from_a_definite_refusal() {
+    let workspace = tempfile::tempdir().unwrap();
+    let engine = Engine::new(workspace.path().into(), Arc::new(IdleProvider));
+    let message = |id: &str| Command::StartSession {
+        command_id: id.into(),
+        text: "hello".into(),
+        expected_draft_revision: Some("stale".into()),
+    };
+    let refused = engine
+        .deliver_local_message(message("stale"), None)
+        .unwrap();
+    assert!(!refused.accepted);
+    assert_eq!(
+        engine.local_message_receipt(&message("stale")).unwrap(),
+        Some(refused)
+    );
+
+    engine
+        .0
+        .lock_state()
+        .unwrap()
+        .store
+        .as_ref()
+        .unwrap()
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_receipt BEFORE INSERT ON receipts
+         BEGIN SELECT RAISE(ABORT, 'receipt write failed'); END;",
+        )
+        .unwrap();
+    assert!(
+        engine
+            .deliver_local_message(message("write"), None)
+            .is_err()
+    );
+
+    engine.shutdown().await;
+
+    let engine = Engine::new(workspace.path().into(), Arc::new(IdleProvider));
+    engine.0.panic_under_lock.store(true, Ordering::SeqCst);
+    assert!(
+        engine
+            .deliver_local_message(message("panic"), None)
+            .is_err()
+    );
+    assert!(engine.local_message_receipt(&message("panic")).is_err());
+    assert!(
+        engine
+            .deliver_local_message(message("later"), None)
+            .is_err()
+    );
+    engine.shutdown().await;
+}
