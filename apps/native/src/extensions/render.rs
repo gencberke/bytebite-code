@@ -245,7 +245,11 @@ impl Extensions {
                     cx,
                     |view, window, cx| {
                         view.notice = None;
+                        let results = view.results.take();
                         view.reload(window, cx);
+                        if let Some(Results::Servers(report)) = results {
+                            view.results = Some(Results::Servers(report));
+                        }
                     },
                 )
                 .size(px(28.))
@@ -688,8 +692,11 @@ impl Extensions {
 impl Render for Extensions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.palette;
-        let browsing =
-            !self.writing && !self.loading && self.review.is_none() && self.setup.is_none();
+        let browsing = !self.writing
+            && !self.loading
+            && self.review.is_none()
+            && self.setup.is_none()
+            && !matches!(self.results, Some(Results::Servers(_)));
         let footer = browsing
             && self.tab == Tab::Discover
             && self.detail.is_none()
@@ -720,6 +727,8 @@ impl Render for Extensions {
             body = body.child(self.confirmation(review, cx));
         } else if let Some(setup) = &self.setup {
             body = body.child(self.setup_form(setup, cx));
+        } else if let Some(Results::Servers(report)) = &self.results {
+            body = body.child(self.server_results(report, cx));
         } else {
             body = body.child(self.tabs(cx));
             if let Some(waiting) = self.waiting {

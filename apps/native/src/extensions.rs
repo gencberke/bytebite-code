@@ -8,6 +8,7 @@ mod filters;
 mod library;
 mod operations;
 mod render;
+mod setup;
 mod sources;
 
 use crate::{connection::Model, theme::Palette};
@@ -52,6 +53,7 @@ struct Scope {
 }
 
 enum Results {
+    Servers(setup::Report),
     Registry(RegistrySearch),
     Skills(SkillRepository),
     Plugins(MarketProfile, Vec<MarketPlugin>),
@@ -293,6 +295,14 @@ impl Extensions {
     pub fn driver_page(&self) -> &'static str {
         if self.loading {
             "loading"
+        } else if self.writing {
+            "writing"
+        } else if self.review.is_some() {
+            "review"
+        } else if self.setup.is_some() {
+            "setup"
+        } else if matches!(self.results, Some(Results::Servers(_))) {
+            "setup-results"
         } else if self.detail.is_some() {
             "detail"
         } else if self.collection.is_some() {
@@ -318,7 +328,12 @@ impl Extensions {
         if !self.can_leave() {
             return true;
         }
-        if self.detail.take().is_some() {
+        if matches!(self.results, Some(Results::Servers(_))) {
+            self.results = None;
+            self.notice = None;
+            self.error = None;
+            self.page = 0;
+        } else if self.detail.take().is_some() {
             self.page = std::mem::take(&mut self.installed_return_page);
             self.notice = None;
             if self.collection.is_some() {

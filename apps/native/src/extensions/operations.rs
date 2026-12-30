@@ -35,7 +35,12 @@ impl Operation {
         }
     }
 
-    async fn run(self, engine: LocalWorkspace, targets: Vec<String>) -> Result<String, String> {
+    async fn run(
+        self,
+        engine: LocalWorkspace,
+        targets: Vec<String>,
+        mut report: Option<&mut setup::Report>,
+    ) -> Result<String, String> {
         match self {
             Self::Edit(changes, proposal) => {
                 let count = changes.len();
@@ -69,13 +74,21 @@ impl Operation {
                             ));
                         }
                     }
-                    if let Err(error) = engine.apply_extension(change).await {
+                    if let Some(report) = report.as_deref_mut() {
+                        let result = report.pending(&change.id)?;
+                        *result = Some(engine.apply_extension(change).await);
+                    } else if let Err(error) = engine.apply_extension(change).await {
                         let target = targets.get(index).map_or("Configuration", String::as_str);
                         failures.push(format!("{target} · {error}"));
                         if !independent {
                             break;
                         }
                     }
+                }
+                // Retrying one destination must not resolve the entire proposal
+                // while another destination still needs attention.
+                if report.is_some_and(|r| !r.complete()) {
+                    return Err("Check the results for each destination before retrying.".into());
                 }
                 if !failures.is_empty() {
                     return Err(format!(
@@ -177,7 +190,7 @@ impl Extensions {
         if matches!(operation, Operation::SignIn { .. }) {
             self.request(
                 "Waiting for sign-in…",
-                operation.run(engine, Vec::new()),
+                operation.run(engine, Vec::new(), None),
                 |view, message| {
                     view.notice = Some(message);
                 },
@@ -193,8 +206,15 @@ impl Extensions {
         self.notice = None;
         self.error = None;
         let generation = self.generation;
+        let mut report = match self.results.take() {
+            Some(Results::Servers(report)) => Some(report),
+            _ => self
+                .setup
+                .take()
+                .map(|setup| setup::Report::new(&self.inventory, setup, |file| self.target(file))),
+        };
         let targets = match &operation {
-            Operation::Edit(changes, _) => changes
+            Operation::Edit(changes, _) if report.is_none() => changes
                 .iter()
                 .map(|change| {
                     self.inventory
@@ -206,14 +226,17 @@ impl Extensions {
                 .collect(),
             _ => Vec::new(),
         };
-        let task = tokio::spawn(operation.run(engine, targets));
+        let task = tokio::spawn(async move {
+            let result = operation.run(engine, targets, report.as_mut()).await;
+            (result, report)
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let result = task
-                .await
-                .map_err(|_| {
-                    "The result is unknown. Check local settings before retrying.".to_owned()
-                })
-                .and_then(|v| v);
+            let (result, report) = task.await.unwrap_or_else(|_| {
+                (
+                    Err("The result is unknown. Check local settings before retrying.".to_owned()),
+                    None,
+                )
+            });
             let _ = this.update_in(cx, |view, window, cx| {
                 view.writing = false;
                 if !view.visible {
@@ -221,6 +244,7 @@ impl Extensions {
                 }
                 view.reload(window, cx);
                 if generation + 1 == view.generation {
+                    view.results = report.map(Results::Servers);
                     match result {
                         Ok(message) => view.notice = Some(message),
                         Err(error) => view.error = Some(error),
@@ -306,35 +330,14 @@ impl Extensions {
         let Some(setup) = self.setup.as_ref() else {
             return;
         };
-        let changes = self
+        let files = self
             .inventory
             .files
             .iter()
-            .filter(|file| setup.selected.contains(&file.id) && accepts_servers(file))
-            .map(|file| {
-                let mut edit = change(
-                    file,
-                    ExtensionEdit::AddServer {
-                        name: setup.name.clone(),
-                        url: setup.url.clone(),
-                        enabled: true,
-                    },
-                );
-                edit.proposal = setup.proposal.as_ref().map(|p| p.id.clone());
-                edit
-            })
-            .collect::<Vec<_>>();
-        if changes.is_empty() {
-            return;
+            .filter(|file| setup.selected.contains(&file.id) && accepts_servers(file));
+        if let Some(review) = setup.review(files) {
+            self.prepare(review, cx);
         }
-        self.prepare(
-            Review {
-                title: format!("Add and turn on {}?", setup.name),
-                note: format!("{}\nThis server can receive data an agent sends to its tools. Claude may connect immediately if a prior rule allows it.", setup.url),
-                operation: Operation::Edit(changes, setup.proposal.clone()),
-            },
-            cx,
-        );
     }
 
     pub(super) fn review_proposal(&mut self, cx: &mut Context<Self>) {
