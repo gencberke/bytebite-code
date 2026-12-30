@@ -163,6 +163,11 @@ git(
   '-m',
   'initial'
 )
+if (name === 'panel-workspace-keys') {
+  for (const file of ['alpha.txt', 'baker.txt', 'bravo.txt', 'romeo.txt']) {
+    await writeFile(join(workspace, file), file + '\n', { flag: 'wx' })
+  }
+}
 if (name === 'draft-branch') {
   const head = git('-C', workspace, 'rev-parse', 'HEAD').toString().trim()
   const input = Array.from(

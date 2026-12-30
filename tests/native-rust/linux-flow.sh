@@ -40,11 +40,16 @@ case "$journey" in
     scenario=measure-stream
     printf '%s' '{"totalBytes":448,"fragments":64,"perTick":1,"intervalMs":75}' >"$root/control/measure-stream.json"
     ;;
-  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|activity-idle|activity-archive|archive-tray|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|extension-button-keys|session-menu-keys)
+  initial-provider|initial-provider-edit|initial-provider-permissions|initial-provider-checkout|initial-provider-model|initial-provider-busy|archive-refresh|archive-offline|archive-restore-offline|activity-idle|activity-archive|archive-tray|archive-undo|attachments|extensions|idle-composer|recall-message|recall-text|history-race|offline-followup|offline-recovery|offline-history|offline-selection|panel-button-keys|panel-workspace-keys|extension-button-keys|session-menu-keys)
     if [[ $journey == initial-provider* ]]; then touch "$root/control/primary-signed-out"; fi
     if [[ $journey == initial-provider-* ]]; then touch "$root/control/hold-second"; fi
     if [[ $journey == activity-idle ]]; then touch "$root/control/idle-filter"; fi
     if [[ $journey == offline-history ]]; then touch "$root/control/unavailable-main-history"; fi
+    if [[ $journey == panel-workspace-keys ]]; then
+      for file in alpha.txt baker.txt bravo.txt romeo.txt; do
+        printf '%s\n' "$file" >"$root/workspace/$file"
+      done
+    fi
     scenario=measure-reply
     reply=Completed
     if [[ $journey == archive-tray ]]; then reply='## Result\n\n- Saved locally\n\n```rust\nlet total = 42;\n```'; fi
@@ -111,7 +116,7 @@ HTML
     head=$(git -C "$root/workspace" rev-parse HEAD)
     printf "create refs/heads/topic%s $head\n" {00..31} | git -C "$root/workspace" update-ref --stdin
     ;;
-  import-session|import-read-only|export-session|launch-menus|whats-new|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
+  import-session|import-read-only|export-session|launch-menus|whats-new|palette-accents|escape-stop|queue-remove|offline-stop|offline-first-stop) ;;
   *) scenario=$journey ;;
 esac
 number=$((200 + RANDOM % 25000))

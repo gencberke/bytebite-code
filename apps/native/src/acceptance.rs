@@ -100,6 +100,10 @@ enum Step {
     FocusSidebarToggle,
     FocusExtensionAsk,
     FocusPanelTabClose,
+    FocusNewPanel,
+    FocusPanelSearch,
+    FocusOpenFiles,
+    FocusFileTree,
     AddRemoteProject,
     RemoteHost,
     SampleHistory {
@@ -179,6 +183,8 @@ enum InputTarget {
     Side,
     Queue,
     Search,
+    FileTree,
+    PanelSearch,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -200,6 +206,10 @@ enum Key {
     ShiftSpace,
     Enter,
     MenuEnter,
+    PanelEnter,
+    PanelDelete,
+    HoldPanelDelete,
+    MovePanelLeft,
     ChooseBranch,
     Escape,
     EscapeRepeat,
@@ -977,6 +987,16 @@ impl Plan {
                                 InputTarget::Search => {
                                     d.search.as_ref().is_some_and(|s| s.read(cx).focused(w, cx))
                                 }
+                                InputTarget::PanelSearch => w
+                                    .context_stack()
+                                    .iter()
+                                    .any(|c| c.contains("DriverPanelSearch")),
+                                InputTarget::FileTree => {
+                                    !*submit
+                                        && w.context_stack()
+                                            .iter()
+                                            .any(|c| c.contains("DriverFileTree"))
+                                }
                             })
                             .unwrap_or(false)
                     };
@@ -1073,11 +1093,19 @@ impl Plan {
                 Step::FocusTabActions
                 | Step::FocusSidebarToggle
                 | Step::FocusExtensionAsk
+                | Step::FocusNewPanel
+                | Step::FocusPanelSearch
+                | Step::FocusOpenFiles
+                | Step::FocusFileTree
                 | Step::FocusPanelTabClose => cx.update(|window, cx| -> Result<()> {
                     let context = match step {
                         Step::FocusTabActions => "DriverTabMenu",
                         Step::FocusSidebarToggle => "DriverSidebarToggle",
                         Step::FocusExtensionAsk => "DriverExtensionAsk",
+                        Step::FocusNewPanel => "DriverNewPanel",
+                        Step::FocusPanelSearch => "DriverPanelSearch",
+                        Step::FocusOpenFiles => "DriverOpenFiles",
+                        Step::FocusFileTree => "DriverFileTree",
                         Step::FocusPanelTabClose => "PanelTabClose",
                         _ => unreachable!(),
                     };
@@ -1148,6 +1176,17 @@ impl Plan {
                             );
                             "enter"
                         }
+                        Key::PanelEnter
+                        | Key::PanelDelete
+                        | Key::HoldPanelDelete
+                        | Key::MovePanelLeft => {
+                            ensure!(panel_tab_focused(w), "expected the focused panel tab");
+                            match key {
+                                Key::PanelEnter => "enter",
+                                Key::PanelDelete | Key::HoldPanelDelete => "delete",
+                                _ => "alt-shift-left",
+                            }
+                        }
                         Key::ChooseBranch => {
                             require_branch_search(desktop, w, cx)?;
                             "enter"
@@ -1192,6 +1231,16 @@ impl Plan {
                     };
                     let keystroke = Keystroke::parse(name)?;
                     w.dispatch_keystroke(keystroke.clone(), cx);
+                    if matches!(key, Key::HoldPanelDelete) {
+                        w.dispatch_event(
+                            PlatformInput::KeyDown(gpui::KeyDownEvent {
+                                keystroke: keystroke.clone(),
+                                is_held: true,
+                                prefer_character_input: false,
+                            }),
+                            cx,
+                        );
+                    }
                     if matches!(key, Key::EscapeRepeat) {
                         // Some native input methods replay KeyDown without the repeat flag.
                         w.dispatch_keystroke(keystroke.clone(), cx);
@@ -1280,6 +1329,12 @@ fn require_branch_search(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) ->
         "draft branch search is not focused"
     );
     Ok(())
+}
+
+fn panel_tab_focused(window: &Window) -> bool {
+    let stack = window.context_stack();
+    stack.iter().any(|c| c.contains("DriverPanelTab"))
+        && !stack.iter().any(|c| c.contains("PanelTabClose"))
 }
 
 fn require_editor(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) -> Result<()> {
@@ -1578,6 +1633,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "side_status":side.and_then(|t|t.control()?.latest_turn.as_ref().map(|turn|turn.status)),
         "details_ready":d.details_ready(), "attachment_open":d.attachment_open(),
         "panel":panel, "panel_kind":panel["kind"], "panel_loaded":panel["loaded"],
+        "tree_name":panel["tree_name"], "panel_tab_focused":panel_tab_focused(w),
         "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
         "composing":composing,
         "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),

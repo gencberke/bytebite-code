@@ -158,6 +158,7 @@ struct Page {
     markdown: Option<gpui::SharedString>,
     preview_markdown: bool,
     tree_focus: Option<usize>,
+    tree_typeahead: files::TreeTypeAhead,
     notice: String,
     checked: bool,
     audio: bool,
@@ -281,11 +282,19 @@ impl Inspector {
             Location::Detail(_) => "detail",
         };
         let page = &self.screen.page;
+        let tree_name = if matches!(self.screen.location, Location::Root(Tab::Files)) {
+            page.rows
+                .get(page.tree_focus.unwrap_or(0))
+                .map(|row| row.text.clone())
+        } else {
+            None
+        };
         json!({"kind":kind,"loaded":!self.loading && self.error.is_none(),
             "checked":page.checked,
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
-            "zoom":page.zoom})
+            "zoom":page.zoom,
+            "tree_name":tree_name})
     }
 
     pub fn new(engine: Engine, window: &mut Window, cx: &mut Context<Self>) -> Self {

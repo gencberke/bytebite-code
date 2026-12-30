@@ -36,6 +36,7 @@ use gpui_component::{
     Sizable as _, Size,
     input::{Input, InputEvent, InputState},
 };
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::theme::Palette;
 mod commands;
@@ -1700,42 +1701,18 @@ fn words_of(text: &str) -> Vec<String> {
 }
 
 /// Without case or accents, so "istanbul" finds "İstanbul" and "calisma"
-/// finds "Çalışma". Mirrors the beta's NFD + mark strip + lower-case fold for
-/// Latin letters, including Turkish dotted and dotless i.
+/// finds "Çalışma". Mirrors the beta's canonical NFD, mark removal, lower-case
+/// fold and Turkish dotless i mapping. NFD does not decompose ł, so it stays.
 fn fold_text(text: &str) -> String {
-    let mut folded = String::with_capacity(text.len());
-    for ch in text.chars() {
-        if is_combining_mark(ch) {
-            continue;
-        }
-        for lower in fold_char(ch).to_lowercase() {
-            if !is_combining_mark(lower) {
-                folded.push(lower);
-            }
-        }
+    if text.is_ascii() {
+        return text.to_ascii_lowercase();
     }
-    folded
-}
-
-fn is_combining_mark(ch: char) -> bool {
-    ('\u{0300}'..='\u{036F}').contains(&ch)
-}
-
-fn fold_char(ch: char) -> char {
-    match ch {
-        'ı' | 'İ' => 'i',
-        'À' | 'Á' | 'Â' | 'Ã' | 'Ä' | 'Å' | 'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' => 'a',
-        'Ç' | 'ç' => 'c',
-        'È' | 'É' | 'Ê' | 'Ë' | 'è' | 'é' | 'ê' | 'ë' => 'e',
-        'Ğ' | 'ğ' => 'g',
-        'Ì' | 'Í' | 'Î' | 'Ï' | 'ì' | 'í' | 'î' | 'ï' => 'i',
-        'Ñ' | 'ñ' => 'n',
-        'Ò' | 'Ó' | 'Ô' | 'Õ' | 'Ö' | 'ò' | 'ó' | 'ô' | 'õ' | 'ö' => 'o',
-        'Ş' | 'ş' => 's',
-        'Ù' | 'Ú' | 'Û' | 'Ü' | 'ù' | 'ú' | 'û' | 'ü' => 'u',
-        'Ý' | 'ý' | 'ÿ' => 'y',
-        other => other,
-    }
+    // Case conversion needs the word for context (for example, final sigma).
+    text.nfd()
+        .filter(|ch| !is_combining_mark(*ch))
+        .collect::<String>()
+        .to_lowercase()
+        .replace('ı', "i")
 }
 
 fn label_ranges(label: &str, typed: &[String]) -> Vec<Range<usize>> {
@@ -1772,23 +1749,18 @@ fn label_ranges(label: &str, typed: &[String]) -> Vec<Range<usize>> {
         let mut matched_end = start;
         for (offset, ch) in word.char_indices() {
             if !is_combining_mark(ch) {
-                remaining = remaining.saturating_sub(fold_text(&ch.to_string()).chars().count());
+                if remaining == 0 {
+                    break;
+                }
+                // A composed character can expand to several folded letters.
+                let letters = std::iter::once(ch)
+                    .nfd()
+                    .filter(|c| !is_combining_mark(*c))
+                    .count();
+                remaining = remaining.saturating_sub(letters);
             }
+            // Keep trailing marks attached to the last matched letter.
             matched_end = start + offset + ch.len_utf8();
-            if remaining == 0 {
-                break;
-            }
-        }
-        // Include combining marks attached to the last matched letter.
-        while matched_end < end {
-            let Some(next) = word[matched_end - start..].chars().next() else {
-                break;
-            };
-            if is_combining_mark(next) {
-                matched_end += next.len_utf8();
-            } else {
-                break;
-            }
         }
         if matched_end > start {
             ranges.push(start..matched_end);
@@ -1908,6 +1880,77 @@ mod tests {
         let matched = match_commands(">set");
         assert_eq!(specs[matched[0].index].label, "Settings");
         assert_eq!(&matched[0].label_matches[0], &(0..3));
+    }
+
+    fn project(name: &str) -> bytebite_code_contracts::Project {
+        bytebite_code_contracts::Project {
+            id: format!("project-{name}"),
+            name: name.to_string(),
+            root: "C:/project".to_string(),
+            pinned: false,
+            position: 0,
+        }
+    }
+
+    #[::core::prelude::v1::test]
+    fn action_matching_folds_precomposed_accents_and_highlights_original_bytes() {
+        let name = "Český Łódź ńandú Việt Σοφία ΝΈΟΣ İstanbul Kırmızı";
+        let specs =
+            commands::commands(&[project(name)], None, None, None, None, Default::default());
+        let label = format!("New session in {name}");
+        for (query, word) in [
+            ("cesky", "Český"),
+            ("český", "Český"),
+            ("łodz", "Łódź"),
+            ("nandu", "ńandú"),
+            ("viet", "Việt"),
+            ("σοφια", "Σοφία"),
+            ("νέος", "ΝΈΟΣ"),
+            ("istanbul", "İstanbul"),
+            ("ıstanbul", "İstanbul"),
+            ("kirmizi", "Kırmızı"),
+        ] {
+            let matched = super::match_commands(&specs, query);
+            assert_eq!(matched.len(), 1, "{query}");
+            let spec = &specs[matched[0].index];
+            assert_eq!(spec.label, label, "{query}");
+            let start = label.find(word).expect("word is in the label");
+            assert_eq!(
+                matched[0].label_matches,
+                vec![start..start + word.len()],
+                "{query}"
+            );
+        }
+        // Canonical decomposition preserves the stroke through ł.
+        assert!(super::match_commands(&specs, ">lodz").is_empty());
+    }
+
+    #[::core::prelude::v1::test]
+    fn action_ranges_include_combining_marks_and_stop_at_the_matched_cluster() {
+        let specs = commands::commands(
+            &[project("Cafe\u{301}")],
+            None,
+            None,
+            None,
+            None,
+            Default::default(),
+        );
+        let label = "New session in Cafe\u{301}";
+        let partial = super::match_commands(&specs, "caf");
+        assert_eq!(partial.len(), 1);
+        let start = label.find("Caf").expect("prefix is in the label");
+        assert_eq!(partial[0].label_matches, vec![start..start + "Caf".len()]);
+        for query in ["cafe", "café", "cafe\u{301}"] {
+            let matched = super::match_commands(&specs, query);
+            assert_eq!(matched.len(), 1, "{query}");
+            let word = "Cafe\u{301}";
+            let start = label.find(word).expect("word is in the label");
+            assert_eq!(
+                matched[0].label_matches,
+                vec![start..start + word.len()],
+                "{query}"
+            );
+        }
     }
 
     #[::core::prelude::v1::test]

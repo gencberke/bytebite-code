@@ -608,6 +608,70 @@ export const journeys = {
   ]),
   onboarding: onboarding(),
   'onboarding-write-error': onboarding(true),
+  'palette-accents': {
+    steps: [
+      wait({ online: true, editor: true, sessions: 0, model_ready: true }),
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: '>gěneral', submit: false },
+      capture,
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({ settings_page: 'General', search: false, sessions: 0 }),
+      capture,
+      press('escape'),
+      wait({ settings: false, editor: true, draft_bytes: 0 })
+    ]
+  },
+  'panel-workspace-keys': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'toggle_panel' },
+      panel('changes'),
+      click(932, 18),
+      panel('new'),
+      { op: 'focus_open_files' },
+      press('space'),
+      panel('files'),
+      wait({ panel_tab_focused: true }),
+      { op: 'focus_file_tree' },
+      press('home'),
+      wait({ tree_name: 'alpha.txt' }),
+      // A single-letter search would land on romeo.txt after baker.txt.
+      { op: 'input', target: 'file_tree', text: 'br', submit: false },
+      wait({ tree_name: 'bravo.txt' }),
+      capture,
+      press('space'),
+      panel('file'),
+      wait({ panel_tab_focused: true }),
+      press('home'),
+      press('right'),
+      // Move the inactive Files tab. The file stays selected until Enter.
+      press('move_panel_left'),
+      wait({ panel_kind: 'file', panel_tab_focused: true }),
+      press('panel_enter'),
+      panel('files'),
+      capture,
+      press('end'),
+      press('panel_enter'),
+      panel('file'),
+      // A held key must not close the next tab as it inherits focus.
+      press('hold_panel_delete'),
+      panel('changes'),
+      press('panel_delete'),
+      panel('files'),
+      wait({ panel_tab_focused: true, turns: 1, draft_bytes: 0 }),
+      { op: 'focus_new_panel' },
+      press('space'),
+      panel('new'),
+      { op: 'focus_panel_search' },
+      { op: 'input', target: 'panel_search', text: 'baker', submit: false },
+      { op: 'input', target: 'panel_search', text: '', submit: true },
+      panel('file'),
+      wait({ panel_tab_focused: true, turns: 1, draft_bytes: 0 }),
+      capture
+    ]
+  },
   'panel-button-keys': {
     reply: 'Completed',
     steps: [
@@ -2104,7 +2168,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
     return 0
   }
-  if (name === 'initial-provider-permissions') {
+  if (name === 'initial-provider-permissions' || name === 'palette-accents') {
     assert.equal(starts.length + interrupts.length, 0)
     assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
     return 0

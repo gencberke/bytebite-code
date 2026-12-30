@@ -1,5 +1,7 @@
 use super::*;
-use gpui::{Anchor, Div, KeyDownEvent, MouseButton, Render, Role, Stateful, div, px, svg};
+use gpui::{
+    Anchor, ClickEvent, Div, KeyDownEvent, MouseButton, Render, Role, Stateful, div, px, svg,
+};
 use gpui_component::{
     IconName, Sizable,
     button::{Button, ButtonVariants},
@@ -21,7 +23,7 @@ fn control(
     label: impl Into<gpui::SharedString>,
     p: Palette,
     cx: &Context<Inspector>,
-    handler: impl Fn(&mut Inspector, &mut Window, &mut Context<Inspector>) + 'static,
+    handler: impl Fn(&ClickEvent, &mut Inspector, &mut Window, &mut Context<Inspector>) + 'static,
 ) -> Stateful<Div> {
     div()
         .id(id)
@@ -36,9 +38,9 @@ fn control(
         .rounded(px(8.))
         .hover(move |style| style.bg(p.hover))
         .focus_visible(move |style| style.border_1().border_color(p.accent))
-        .on_click(cx.listener(move |this, _, w, cx| {
+        .on_click(cx.listener(move |this, event: &ClickEvent, w, cx| {
             cx.stop_propagation();
-            handler(this, w, cx)
+            handler(event, this, w, cx)
         }))
 }
 
@@ -77,18 +79,24 @@ impl Inspector {
         self.tabs.deck.limited
     }
     fn move_tab(&mut self, from: usize, to: usize, cx: &mut Context<Self>) {
-        if to >= self.tabs.deck.order.len() {
+        if to >= self.tabs.deck.order.len() || from == to {
             return;
         }
         self.tabs.deck.reorder(from, to);
-        self.tabs.cursor = to;
         self.tabs.strip.scroll_to_item(to);
         self.panel_changed(cx);
         cx.notify();
     }
+    fn focus_tab_at(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.tabs.deck.order.get(index).cloned() else {
+            return;
+        };
+        self.focus_tab(&key, w, cx);
+        self.tabs.strip.scroll_to_item(index);
+    }
     fn tab_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
-        // The nested close button owns its keyboard click. The strip cursor
-        // can point at a different tab from the one that has button focus.
+        // The nested close button owns its keyboard click. Use the actually
+        // focused tab rather than a remembered strip position.
         if !self.visible
             || w.context_stack()
                 .iter()
@@ -96,48 +104,65 @@ impl Inspector {
         {
             return;
         }
-        let at = self.tabs.cursor;
-        let last = self.tabs.deck.order.len() - 1;
-        let Some(key) = self.tabs.deck.order.get(at).cloned() else {
+        let Some(at) = self.tabs.deck.order.iter().position(|key| {
+            self.tabs
+                .focus
+                .get(key)
+                .is_some_and(|handle| handle.is_focused(w))
+        }) else {
             return;
         };
+        let last = self.tabs.deck.order.len() - 1;
         let mods = &event.keystroke.modifiers;
-        if mods.platform || mods.control {
+        let key_name = event.keystroke.key.as_str();
+        let moving = mods.alt
+            && mods.shift
+            && !mods.control
+            && !mods.platform
+            && !mods.function
+            && matches!(key_name, "left" | "right");
+        if mods.modified() && !moving {
             return;
         }
-        let to = match event.keystroke.key.as_str() {
-            "left" => at.saturating_sub(1),
-            "right" => (at + 1).min(last),
-            "home" => 0,
-            "end" => last,
-            "enter" | "space" => {
-                self.switch_tab(key, w, cx);
-                cx.stop_propagation();
-                return;
+        if moving {
+            let to = match key_name {
+                "left" => at.saturating_sub(1),
+                "right" => (at + 1).min(last),
+                _ => return,
+            };
+            self.move_tab(at, to, cx);
+            cx.stop_propagation();
+            return;
+        }
+        match key_name {
+            "left" => {
+                let to = if at == 0 { last } else { at - 1 };
+                self.focus_tab_at(to, w, cx);
             }
+            "right" => {
+                let to = if at == last { 0 } else { at + 1 };
+                self.focus_tab_at(to, w, cx);
+            }
+            "home" => self.focus_tab_at(0, w, cx),
+            "end" => self.focus_tab_at(last, w, cx),
             "delete" => {
-                self.close_tab(key, w, cx);
-                cx.stop_propagation();
-                return;
+                let key = self.tabs.deck.order[at].clone();
+                if !event.is_held && key != Key::SideChat {
+                    self.close_tab(key, true, w, cx);
+                }
             }
             _ => return,
-        };
-        if mods.alt && mods.shift {
-            self.move_tab(at, to, cx);
-        } else {
-            self.tabs.cursor = to;
-            self.tabs.strip.scroll_to_item(to);
-            cx.notify();
         }
         cx.stop_propagation();
     }
-    pub fn tabs(&self, cx: &mut Context<Self>) -> Div {
+    pub fn tabs(&mut self, cx: &mut Context<Self>) -> Div {
         let p = self.palette;
         let generation = self.generation;
+        self.tabs.sync_focus(cx);
         let deck = &self.tabs.deck;
         let mut strip = div()
             .id("panel-tabs")
-            .tab_index(0)
+            .role(Role::TabList)
             .aria_label("Panel tabs")
             .flex()
             .items_center()
@@ -150,6 +175,7 @@ impl Inspector {
         if self.visible {
             for (i, key) in deck.order.iter().enumerate() {
                 let active = key == &deck.current;
+                let focus = &self.tabs.focus[key];
                 let title = if key == &Key::SideChat && self.tabs.side_status == "Needs reply" {
                     "Side chat · Needs reply".to_owned()
                 } else {
@@ -167,7 +193,10 @@ impl Inspector {
                     key: key.clone(),
                 };
                 let tab = div()
-                    .id(("inspector-tab", i))
+                    .id(focus)
+                    .track_focus(focus)
+                    .role(Role::Tab)
+                    .aria_selected(active)
                     .flex()
                     .h(px(28.))
                     .min_w(px(64.))
@@ -181,7 +210,7 @@ impl Inspector {
                     .aria_label(title.clone())
                     .text_color(if active { p.foreground } else { p.muted })
                     .when(active, |tab| tab.bg(p.code))
-                    .when(!active && self.tabs.cursor == i, |tab| tab.bg(p.selected))
+                    .focus_visible(move |style| style.border_1().border_color(p.accent))
                     .when(!active, |tab| tab.hover(move |tab| tab.bg(p.hover)))
                     .when_some(key.glyph(), |tab, name| {
                         tab.child(div().mr(px(6.)).child(glyph(name, 14., p.muted)))
@@ -189,17 +218,18 @@ impl Inspector {
                     .child(div().min_w_0().truncate().child(label.clone()))
                     .child(
                         control(
-                            ("close-inspector-tab", i),
+                            "close-inspector-tab",
                             format!("Close {title}"),
                             p,
                             cx,
-                            move |this, w, cx| {
+                            move |click, this, w, cx| {
                                 if this.generation == generation {
-                                    this.close_tab(close.clone(), w, cx);
+                                    this.close_tab(close.clone(), click.is_keyboard(), w, cx);
                                 }
                             },
                         )
                         .key_context("PanelTabClose")
+                        .tab_stop(active)
                         .size(px(20.))
                         .child(glyph("x", 14., if active { p.foreground } else { p.muted }))
                         .tooltip(|w, cx| Tooltip::new("Close tab").build(w, cx)),
@@ -215,7 +245,7 @@ impl Inspector {
                         cx.listener(move |this, _, w, cx| {
                             cx.stop_propagation();
                             if this.generation == generation {
-                                this.close_tab(middle.clone(), w, cx);
+                                this.close_tab(middle.clone(), false, w, cx);
                             }
                         }),
                     )
@@ -231,19 +261,22 @@ impl Inspector {
                         {
                             this.move_tab(from, i, cx);
                         }
+                    }));
+                #[cfg(feature = "driver")]
+                let tab = tab.key_context("DriverPanelTab");
+                let tab = tab.context_menu(move |menu, _, cx| {
+                    let _ = weak.update(cx, |this, cx| this.close_html(cx));
+                    let weak = weak.clone();
+                    let key = close_menu.clone();
+                    menu.item(PopupMenuItem::new("Close").on_click(move |click, w, cx| {
+                        let keyboard = click.is_keyboard();
+                        let _ = weak.update(cx, |this, cx| {
+                            if this.generation == generation {
+                                this.close_tab(key.clone(), keyboard, w, cx)
+                            }
+                        });
                     }))
-                    .context_menu(move |menu, _, cx| {
-                        let _ = weak.update(cx, |this, cx| this.close_html(cx));
-                        let weak = weak.clone();
-                        let key = close_menu.clone();
-                        menu.item(PopupMenuItem::new("Close").on_click(move |_, w, cx| {
-                            let _ = weak.update(cx, |this, cx| {
-                                if this.generation == generation {
-                                    this.close_tab(key.clone(), w, cx)
-                                }
-                            });
-                        }))
-                    });
+                });
                 strip = strip.child(tab);
             }
         }
@@ -266,7 +299,7 @@ impl Inspector {
                         let _ = owner.update(cx, |this, cx| {
                             if this.generation == generation && this.tabs.overflow != overflow {
                                 this.tabs.overflow = overflow;
-                                this.tabs.strip.scroll_to_item(this.tabs.cursor);
+                                this.tabs.strip.scroll_to_item(this.tabs.active_index());
                                 cx.notify();
                             }
                         });
@@ -286,12 +319,23 @@ impl Inspector {
             .child(strip);
         if self.visible {
             header = header.child(
-                control("new-inspector-tab", "New tab", p, cx, move |this, w, cx| {
-                    if this.generation == generation {
-                        this.select(Tab::New, w, cx);
-                    }
-                })
+                control(
+                    "new-inspector-tab",
+                    "New tab",
+                    p,
+                    cx,
+                    move |_, this, w, cx| {
+                        if this.generation == generation {
+                            this.select(Tab::New, w, cx);
+                        }
+                    },
+                )
                 .size(px(28.))
+                .map(|button| {
+                    #[cfg(feature = "driver")]
+                    let button = button.key_context("DriverNewPanel");
+                    button
+                })
                 .child(glyph("plus", 16., p.muted))
                 .tooltip(|w, cx| Tooltip::new("New tab").build(w, cx)),
             );
@@ -314,10 +358,16 @@ impl Inspector {
                                 menu = menu.item(
                                     PopupMenuItem::new(key.title().to_owned())
                                         .checked(key == &selected)
-                                        .on_click(move |_, w, cx| {
+                                        .on_click(move |click, w, cx| {
                                             let _ = weak.update(cx, |this, cx| {
                                                 if this.generation == generation {
-                                                    this.switch_tab(target.clone(), w, cx)
+                                                    this.switch_tab(target.clone(), w, cx);
+                                                    if click.is_keyboard()
+                                                        && target != Key::SideChat
+                                                        && this.tabs.deck.current == target
+                                                    {
+                                                        this.focus_current_tab(w, cx);
+                                                    }
                                                 }
                                             });
                                         }),
@@ -346,7 +396,7 @@ impl Inspector {
         header
             .when(!self.visible, |header| header.child(div().flex_1()))
             .child(
-                control("close", "Close side panel", p, cx, |_, _, cx| {
+                control("close", "Close side panel", p, cx, |_, _, _, cx| {
                     cx.emit(InspectorEvent::Close)
                 })
                 .size(px(28.))
@@ -368,6 +418,9 @@ impl Inspector {
                         && let Some(path) = this.matches(cx).into_iter().next()
                     {
                         this.open_file(path, w, cx);
+                        if matches!(this.screen.location, Location::File { .. }) {
+                            this.focus_current_tab(w, cx);
+                        }
                     }
                 }
                 _ => {}
@@ -436,6 +489,11 @@ impl Inspector {
                 .rounded(px(8.))
                 .bg(p.code)
                 .cursor_text()
+                .map(|field| {
+                    #[cfg(feature = "driver")]
+                    let field = field.key_context("DriverPanelSearch");
+                    field
+                })
                 .capture_key_down(cx.listener(move |_, event: &KeyDownEvent, w, cx| {
                     if event.keystroke.key == "escape"
                         && !escape.read(cx).is_composing()
@@ -539,16 +597,30 @@ impl Inspector {
             } else {
                 summary.to_owned()
             };
-            let mut row = control(label.clone(), label.clone(), p, cx, move |this, w, cx| {
-                if this.generation != generation {
-                    return;
-                }
-                match &key {
-                    Key::Tool(tab) => this.select(*tab, w, cx),
-                    Key::SideChat => this.request_side(cx),
-                    Key::File(_) => unreachable!(),
-                }
-            })
+            #[cfg(feature = "driver")]
+            let files_launcher = key == Key::Tool(Tab::Files);
+            let mut row = control(
+                label.clone(),
+                label.clone(),
+                p,
+                cx,
+                move |click, this, w, cx| {
+                    if this.generation != generation {
+                        return;
+                    }
+                    match &key {
+                        Key::Tool(tab) => {
+                            let keyboard = click.is_keyboard();
+                            this.select(*tab, w, cx);
+                            if keyboard {
+                                this.focus_current_tab(w, cx);
+                            }
+                        }
+                        Key::SideChat => this.request_side(cx),
+                        Key::File(_) => unreachable!(),
+                    }
+                },
+            )
             .h(px(36.))
             .px(px(8.))
             .gap(px(8.))
@@ -590,6 +662,12 @@ impl Inspector {
             if !detail.is_empty() {
                 row = row.tooltip(move |w, cx| Tooltip::new(detail.clone()).build(w, cx));
             }
+            #[cfg(feature = "driver")]
+            let row = if files_launcher {
+                row.key_context("DriverOpenFiles")
+            } else {
+                row
+            };
             tools = tools.child(row);
         }
         page.child(div().flex_1())

@@ -9,10 +9,12 @@ use bytebite_code_contracts::{
 };
 use gpui::ImageFormat;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 const STALE: &str = "The file changed while it was being read. Refresh Files to read it again.";
 const TREE_LIMIT: usize = 10_000;
 const FILE_LIMIT: usize = 1024 * 1024;
+const TYPEAHEAD_WINDOW: Duration = Duration::from_millis(600);
 
 #[derive(Clone)]
 pub(super) struct More {
@@ -640,7 +642,36 @@ enum TreeKey {
     Activate,
 }
 
-fn tree_key(rows: &[Row], index: usize, key: &str) -> Option<TreeKey> {
+#[derive(Debug, Default)]
+pub(super) struct TreeTypeAhead {
+    text: String,
+    at: Option<Instant>,
+}
+
+impl TreeTypeAhead {
+    fn press(&mut self, key: &str, now: Instant) -> &str {
+        let key = key.to_lowercase();
+        let append = self
+            .at
+            .is_some_and(|at| now.saturating_duration_since(at) < TYPEAHEAD_WINDOW)
+            && self.text != key;
+        if append {
+            self.text.push_str(&key);
+        } else {
+            self.text = key;
+        }
+        self.at = Some(now);
+        &self.text
+    }
+}
+
+fn tree_key(
+    rows: &[Row],
+    index: usize,
+    key: &str,
+    typed: &mut TreeTypeAhead,
+    now: Instant,
+) -> Option<TreeKey> {
     let row = rows.get(index)?;
     let last = rows.len() - 1;
     let expanded = matches!(row.action, Some(Action::Folder { expanded: true, .. }));
@@ -667,21 +698,40 @@ fn tree_key(rows: &[Row], index: usize, key: &str) -> Option<TreeKey> {
         }
         "right" => index,
         _ if key.chars().count() == 1 => {
-            let first = key.chars().next()?.to_ascii_lowercase();
+            let text = typed.press(key, now);
             (1..=rows.len())
                 .map(|offset| (index + offset) % rows.len())
                 .find(|i| {
-                    rows[*i]
-                        .text
-                        .chars()
-                        .next()
-                        .is_some_and(|c| c.to_ascii_lowercase() == first)
+                    let name = &rows[*i].text;
+                    // Avoid a lowercase allocation per row in large ASCII trees.
+                    if name.is_ascii() {
+                        name.get(..text.len())
+                            .is_some_and(|s| s.eq_ignore_ascii_case(text))
+                    } else {
+                        name.to_lowercase().starts_with(text)
+                    }
                 })
                 .unwrap_or(index)
         }
         _ => return None,
     };
     Some(TreeKey::Focus(next))
+}
+
+fn typed_key(event: &gpui::KeyDownEvent) -> Option<&str> {
+    let stroke = &event.keystroke;
+    let mods = stroke.modifiers;
+    if mods.control || mods.alt || mods.platform || mods.function {
+        return None;
+    }
+    if matches!(
+        stroke.key.as_str(),
+        "up" | "down" | "home" | "end" | "enter" | "space" | "left" | "right"
+    ) {
+        return (!mods.shift).then_some(stroke.key.as_str());
+    }
+    let text = stroke.key_char.as_deref().unwrap_or(&stroke.key);
+    (text.chars().count() == 1 && !text.contains(char::is_control)).then_some(text)
 }
 
 impl Inspector {
@@ -691,23 +741,41 @@ impl Inspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !self.visible
-            || !matches!(self.screen.location, Location::Root(super::Tab::Files))
-            || event.keystroke.modifiers.modified()
-        {
+        if !self.visible || !matches!(self.screen.location, Location::Root(super::Tab::Files)) {
+            return;
+        }
+        let Some(key) = typed_key(event) else {
+            return;
+        };
+        // Do not feed discarded keys into the next prefix. A held letter
+        // should not append or rescan the entire tree on every OS repeat.
+        if self.loading || (event.is_held && key.chars().count() == 1) {
+            cx.stop_propagation();
+            window.prevent_default();
             return;
         }
         let index = self.screen.page.tree_focus.unwrap_or(0);
-        let Some(action) = tree_key(&self.screen.page.rows, index, &event.keystroke.key) else {
+        let page = &mut self.screen.page;
+        let Some(action) = tree_key(
+            &page.rows,
+            index,
+            key,
+            &mut page.tree_typeahead,
+            Instant::now(),
+        ) else {
             return;
         };
         cx.stop_propagation();
         window.prevent_default();
-        if self.loading {
-            return;
-        }
         match action {
-            TreeKey::Activate if !event.is_held => self.activate(index, window, cx),
+            TreeKey::Activate if !event.is_held => {
+                self.activate(index, window, cx);
+                // Opening a file removes the focused tree. Folder navigation
+                // and a rejected open must leave keyboard focus in the tree.
+                if matches!(self.screen.location, Location::File { .. }) {
+                    self.focus_current_tab(window, cx);
+                }
+            }
             TreeKey::Activate => {}
             TreeKey::Focus(target) => {
                 self.screen.page.tree_focus = Some(target);
@@ -747,11 +815,41 @@ mod tests {
             },
             folder(0, false),
         ];
-        assert_eq!(tree_key(&rows, 2, "left"), Some(TreeKey::Focus(1)));
-        assert_eq!(tree_key(&rows, 3, "left"), Some(TreeKey::Focus(0)));
-        assert_eq!(tree_key(&rows, 0, "right"), Some(TreeKey::Focus(1)));
-        assert_eq!(tree_key(&rows, 4, "right"), Some(TreeKey::Activate));
-        assert_eq!(tree_key(&rows, 3, "m"), Some(TreeKey::Focus(2)));
+        let now = Instant::now();
+        let mut typed = TreeTypeAhead::default();
+        let mut press = |index, key| tree_key(&rows, index, key, &mut typed, now);
+        assert_eq!(press(2, "left"), Some(TreeKey::Focus(1)));
+        assert_eq!(press(3, "left"), Some(TreeKey::Focus(0)));
+        assert_eq!(press(0, "right"), Some(TreeKey::Focus(1)));
+        assert_eq!(press(4, "right"), Some(TreeKey::Activate));
+        assert_eq!(press(3, "m"), Some(TreeKey::Focus(2)));
+    }
+
+    #[test]
+    fn typeahead_combines_letters_cycles_and_expires_at_the_next_key() {
+        let rows = ["main.rs", "mod.rs", "more.rs", "readme.md", "\u{00c9}clair"]
+            .map(|name| Row::new(name, Style::File));
+        let start = Instant::now();
+        let mut typed = TreeTypeAhead::default();
+        let mut index = 4;
+        for (ms, key, expected) in [
+            (0, "m", 0),
+            (599, "o", 1),  // "mo", not a fresh "o"
+            (1199, "r", 3), // 600 ms breaks the prefix
+            (1800, "m", 0),
+            (1850, "M", 1),
+            (1900, "m", 2),
+            (1950, "m", 0),
+            (2550, "\u{00e9}", 4),
+        ] {
+            let now = start + Duration::from_millis(ms);
+            assert_eq!(
+                tree_key(&rows, index, key, &mut typed, now),
+                Some(TreeKey::Focus(expected)),
+                "{key} at {ms} ms",
+            );
+            index = expected;
+        }
     }
 
     #[test]

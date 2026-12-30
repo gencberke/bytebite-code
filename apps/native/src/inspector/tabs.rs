@@ -4,6 +4,7 @@ mod overview;
 pub(crate) mod saved;
 mod strip;
 use super::*;
+use gpui::FocusHandle;
 use gpui_component::input::InputState;
 use std::collections::{HashMap, VecDeque};
 
@@ -205,8 +206,34 @@ pub(super) struct Tabs {
     side_status: &'static str,
     overview: overview::Overview,
     search: Option<Entity<InputState>>,
-    cursor: usize,
+    focus: HashMap<Key, FocusHandle>,
     pub(super) refresh: bool,
+}
+
+impl Tabs {
+    fn sync_focus(&mut self, cx: &Context<Inspector>) {
+        let order = &self.deck.order;
+        self.focus.retain(|key, _| order.contains(key));
+        // Arrows can focus an inactive tab. Tab always returns to the
+        // selected tab, followed by that same tab's close button.
+        for key in order {
+            let handle = self
+                .focus
+                .entry(key.clone())
+                .or_insert_with(|| cx.focus_handle());
+            let stop = key == &self.deck.current;
+            if handle.tab_stop != stop {
+                *handle = handle.clone().tab_stop(stop);
+            }
+        }
+    }
+    fn active_index(&self) -> usize {
+        let deck = &self.deck;
+        deck.order
+            .iter()
+            .position(|key| key == &deck.current)
+            .unwrap_or_default()
+    }
 }
 
 pub(super) fn clear_body(screen: &mut Screen) {
@@ -248,6 +275,7 @@ impl Inspector {
         self.suspend_editor();
         self.session = None;
         self.tabs.saved.clear();
+        self.tabs.focus.clear();
         self.tabs.deck = Deck::default();
     }
     pub fn forget_session(&mut self, id: &str, cx: &mut Context<Self>) {
@@ -257,6 +285,7 @@ impl Inspector {
             self.hide(cx);
             self.session = None;
             self.editor = None;
+            self.tabs.focus.clear();
             self.tabs.deck = Deck::default();
         }
     }
@@ -314,13 +343,20 @@ impl Inspector {
         cx.notify();
     }
     fn reveal_tab(&mut self) {
-        let d = &self.tabs.deck;
-        self.tabs.cursor = d
-            .order
-            .iter()
-            .position(|k| k == &d.current)
-            .unwrap_or_default();
-        self.tabs.strip.scroll_to_item(self.tabs.cursor);
+        self.tabs.strip.scroll_to_item(self.tabs.active_index());
+    }
+    pub(super) fn focus_current_tab(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let key = self.tabs.deck.current.clone();
+        self.focus_tab(&key, w, cx);
+    }
+    fn focus_tab(&mut self, key: &Key, w: &mut Window, cx: &mut Context<Self>) {
+        let handle = self
+            .tabs
+            .focus
+            .entry(key.clone())
+            .or_insert_with(|| cx.focus_handle())
+            .clone();
+        handle.focus(w, cx);
     }
     pub(super) fn resume_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reveal_tab();
@@ -371,7 +407,7 @@ impl Inspector {
         self.resume_panel(w, cx);
         self.panel_changed(cx);
     }
-    fn close_tab(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
+    fn close_tab(&mut self, key: Key, restore_focus: bool, w: &mut Window, cx: &mut Context<Self>) {
         if !self.visible || !self.tabs.deck.order.contains(&key) {
             return;
         }
@@ -400,6 +436,9 @@ impl Inspector {
         self.panel_changed(cx);
         if active && self.side_selected() {
             self.request_side(cx);
+        }
+        if restore_focus {
+            self.focus_current_tab(w, cx);
         }
     }
     pub(super) fn show_tab(&mut self, location: Location, w: &mut Window, cx: &mut Context<Self>) {

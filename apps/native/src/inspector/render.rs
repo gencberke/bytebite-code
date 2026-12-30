@@ -712,12 +712,14 @@ impl Render for Inspector {
                 .overflow_hidden()
                 .child(list);
             if matches!(self.screen.location, Location::Root(Tab::Files)) {
-                root = root.child(
-                    body.id("files-tree")
-                        .tab_index(0)
-                        .aria_label("Workspace files")
-                        .on_key_down(cx.listener(Self::tree_key_down)),
-                );
+                let tree = body
+                    .id("files-tree")
+                    .tab_index(0)
+                    .aria_label("Workspace files")
+                    .on_key_down(cx.listener(Self::tree_key_down));
+                #[cfg(feature = "driver")]
+                let tree = tree.key_context("DriverFileTree");
+                root = root.child(tree);
             } else {
                 root = root.child(body);
             }
