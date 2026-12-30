@@ -1,17 +1,34 @@
 //! Session-wide child identities survive transcript paging. Keep only the
-//! fields that change the count, never progress, message or output bodies.
+//! identity and bounded line excerpts, never full message or output bodies.
 use super::{History, HistoryItem, HistoryWindow, LocalWorkspace};
 use bytebite_code_contracts::{BackgroundTaskKind, ItemKind, SubagentOrigin, SubagentState};
 use std::collections::HashMap;
 
 const CAPACITY: usize = 500;
 
-struct Child {
+pub struct Child {
+    pub title: String,
+    pub provider: Option<String>,
+    pub preview: String,
+    pub state: SubagentState,
+    pub task: Option<String>,
     sequence: u32,
-    position: u32,
+    pub position: u32,
     turn: String,
-    delegated: Option<String>,
-    running: bool,
+    pub delegated: Option<String>,
+}
+
+fn excerpt(value: &str) -> String {
+    let mut chars = value.chars();
+    let mut out: String = chars
+        .by_ref()
+        .take(160)
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .collect();
+    if chars.next().is_some() {
+        out.push('…');
+    }
+    out
 }
 
 #[derive(Default)]
@@ -19,7 +36,9 @@ pub(super) struct Children {
     rows: HashMap<String, Child>,
     first_read: Option<u32>,
     active: usize,
-    running_by_turn: HashMap<String, usize>,
+    latest: HashMap<String, String>,
+    by_task: HashMap<String, String>,
+    running_by_turn: HashMap<String, Vec<String>>,
 }
 
 impl Children {
@@ -77,10 +96,19 @@ impl Children {
             return;
         }
         if self.rows.len() > CAPACITY {
+            // Evict a superseded task before its newer sibling, even if
+            // the earlier task never emitted a terminal state.
+            self.recount();
             let oldest = self
                 .rows
                 .iter()
-                .min_by_key(|(_, row)| (row.running, row.position))
+                .min_by_key(|(id, row)| {
+                    let current = row
+                        .delegated
+                        .as_ref()
+                        .is_none_or(|session| self.latest.get(session) == Some(*id));
+                    (current, !row.state.is_terminal(), row.position)
+                })
                 .map(|(id, _)| id.clone())
                 .unwrap();
             self.rows.remove(&oldest);
@@ -96,60 +124,113 @@ impl Children {
             .child_session_id
             .as_deref()
             .filter(|id| agent.origin == Some(SubagentOrigin::Delegated) && !id.is_empty());
-        let running = agent.state == SubagentState::Running;
-        if let Some(row) = self.rows.get_mut(&item.id) {
+        let mut recount = true;
+        if let Some(row) = self.rows.get(&item.id) {
             if sequence <= row.sequence || item.position != row.position || item.turn_id != row.turn
             {
                 return false;
             }
-            row.sequence = sequence;
-            if row.running == running && row.delegated.as_deref() == delegated {
-                return false;
-            }
-            row.running = running;
-            row.delegated = delegated.map(str::to_owned);
-        } else {
-            self.rows.insert(
-                item.id.clone(),
-                Child {
-                    sequence,
-                    position: item.position,
-                    turn: item.turn_id.clone(),
-                    delegated: delegated.map(str::to_owned),
-                    running,
-                },
-            );
+            recount = row.state.is_terminal() != agent.state.is_terminal()
+                || row.delegated.as_deref() != delegated
+                || row.task != agent.task_id;
         }
-        true
+        let preview = match agent.state {
+            SubagentState::Running => agent.last_message.as_ref(),
+            SubagentState::Failed => agent.failure.as_ref(),
+            _ => agent.result.as_ref().or(agent.last_message.as_ref()),
+        };
+        self.rows.insert(
+            item.id.clone(),
+            Child {
+                sequence,
+                position: item.position,
+                turn: item.turn_id.clone(),
+                delegated: delegated.map(str::to_owned),
+                task: agent.task_id.clone(),
+                state: agent.state,
+                title: excerpt(&agent.title),
+                provider: agent.provider.clone(),
+                preview: preview.map(|s| excerpt(s)).unwrap_or_default(),
+            },
+        );
+        recount
     }
 
     fn recount(&mut self) {
-        let mut latest = HashMap::new();
-        for row in self.rows.values() {
-            if let Some(id) = row.delegated.as_deref() {
-                let position = latest.entry(id).or_insert(row.position);
-                *position = (*position).max(row.position);
+        self.latest.clear();
+        self.by_task.clear();
+        for (id, row) in &self.rows {
+            if let Some(task) = &row.task {
+                self.by_task.insert(task.clone(), id.clone());
+            }
+            if let Some(session) = &row.delegated
+                && self
+                    .latest
+                    .get(session)
+                    .is_none_or(|old| self.rows[old].position < row.position)
+            {
+                self.latest.insert(session.clone(), id.clone());
             }
         }
         self.active = 0;
         self.running_by_turn.clear();
-        for row in self.rows.values() {
-            if row
-                .delegated
-                .as_deref()
-                .is_some_and(|id| latest[id] > row.position)
+        for (id, row) in &self.rows {
+            if row.state == SubagentState::Running
+                && row.delegated.as_ref().is_none_or(|s| self.latest[s] == *id)
             {
-                continue;
-            }
-            if row.running {
                 self.active += 1;
-                *self.running_by_turn.entry(row.turn.clone()).or_default() += 1;
+                self.running_by_turn
+                    .entry(row.turn.clone())
+                    .or_default()
+                    .push(id.clone());
             }
+        }
+        for ids in self.running_by_turn.values_mut() {
+            ids.sort_unstable_by_key(|id| self.rows[id].position);
         }
     }
 }
 
 impl History {
+    pub fn child_line(&self, id: &str) -> Option<&Child> {
+        self.children.rows.get(id)
+    }
+
+    pub fn latest_child(&self, session: &str) -> Option<&str> {
+        self.children.latest.get(session).map(String::as_str)
+    }
+
+    pub fn current_child(&self, id: &str) -> bool {
+        self.child_line(id).is_some_and(|row| {
+            row.delegated
+                .as_deref()
+                .is_none_or(|s| self.latest_child(s) == Some(id))
+        })
+    }
+
+    pub fn running_children(&self, turn: &str) -> &[String] {
+        self.children
+            .running_by_turn
+            .get(turn)
+            .map(Vec::as_slice)
+            .unwrap_or_default()
+    }
+
+    /// Deliveries name original tasks, even after a follow-up to the same Session.
+    pub fn delivered_children(&self, tasks: &[String]) -> Vec<&str> {
+        let mut ids: Vec<_> = tasks
+            .iter()
+            .filter_map(|task| self.child_for_task(task))
+            .collect();
+        ids.sort_unstable_by_key(|id| self.children.rows[*id].position);
+        ids.dedup();
+        ids
+    }
+
+    pub fn child_for_task(&self, task: &str) -> Option<&str> {
+        self.children.by_task.get(task).map(String::as_str)
+    }
+
     /// Live standalone tasks and running children outside the active Turn.
     pub fn background_counts(&self) -> (usize, usize) {
         let tasks = self
@@ -170,8 +251,7 @@ impl History {
             .latest_turn
             .as_ref()
             .filter(|turn| turn.status.is_active())
-            .and_then(|turn| self.children.running_by_turn.get(&turn.id))
-            .copied()
+            .map(|turn| self.running_children(&turn.id).len())
             .unwrap_or_default();
         (tasks, self.children.active - current)
     }
@@ -235,7 +315,7 @@ mod tests {
             serde_json::from_value::<HistoryItem>(json!({
                 "id":id,"sessionId":"s","turnId":turn,"position":position,"kind":"subagent",
                 "completed":state != "running","createdAtMs":0,"text":text,
-                "subagent":{"state":state,"origin":"delegated","childSessionId":session,"title":id,"startedAtMs":0}
+                "subagent":{"state":state,"origin":"delegated","childSessionId":session,"taskId":id,"title":id,"startedAtMs":0}
             })).unwrap()
         };
         let event = |sequence, item| EngineEvent {
@@ -270,5 +350,28 @@ mod tests {
         history.apply(&event(15, child("next", 2, "current", "one", "completed")));
         assert_eq!(history.background_counts(), (1, 1));
         assert!(history.carries_child("next"));
+        assert_eq!(history.running_children("old"), &["sibling"]);
+        assert!(history.running_children("current").is_empty());
+        assert_eq!(history.latest_child("one"), Some("next"));
+        assert!(!history.current_child("first"));
+        assert_eq!(
+            history.delivered_children(&["next".into(), "first".into()]),
+            ["first", "next"]
+        );
+        let mut progress = child("sibling", 3, "old", "two", "running");
+        progress.subagent.as_mut().unwrap().last_message = Some("Reading files".into());
+        history.apply(&event(16, progress));
+        assert_eq!(
+            history.child_line("sibling").unwrap().preview,
+            "Reading files"
+        );
+        assert_eq!(history.background_counts(), (1, 1));
+        // A stale pre-continuation row must not come back to life when
+        // the priority page rolls past the completed continuation.
+        for n in 4..=501 {
+            let id = format!("finished-{n}");
+            history.apply(&event(n + 20, child(&id, n, "later", &id, "completed")));
+        }
+        assert_eq!(history.background_counts().1, 1);
     }
 }
