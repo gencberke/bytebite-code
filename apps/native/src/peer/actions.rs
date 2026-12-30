@@ -333,7 +333,7 @@ impl PeerView {
                     Outcome::Accepted(new_id) => {
                         if queued { this.edit = None; }
                         if let Some(id) = new_id {
-                            if current.as_ref()==Some(&key) {this.clear_reader(cx);this.selected = Some(id);None}
+                            if current.as_ref()==Some(&key) && this.claim_session(&id, cx) {this.clear_reader(cx);this.selected = Some(id);None}
                             else {Some("New session started. Open it from the session list.".into())}
                         } else {None}
                     }

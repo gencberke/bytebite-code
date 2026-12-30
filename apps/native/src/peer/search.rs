@@ -295,6 +295,9 @@ impl PeerView {
                                 {
                                     return;
                                 }
+                                if !this.claim_session(&id, cx) {
+                                    return;
+                                }
                                 this.clear_reader(cx);
                                 this.archived = true;
                                 this.selected = Some(id.clone());
@@ -377,8 +380,9 @@ impl PeerView {
                         {
                             return;
                         }
-                        this.select(id.clone(), cx);
-                        this.jump = hit.clone().map(crate::remote::SearchHit::new);
+                        if this.select(id.clone(), cx) {
+                            this.jump = hit.clone().map(crate::remote::SearchHit::new);
+                        }
                     }));
             }
             list = list.child(entry);

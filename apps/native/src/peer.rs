@@ -27,6 +27,7 @@ mod render;
 mod requests;
 mod retention;
 mod search;
+mod siblings;
 mod stream;
 
 use crate::{
@@ -104,6 +105,7 @@ pub struct PeerView {
     import: Option<import::Import>,
     upload: Option<attachments::Upload>,
     retained: retention::Retained,
+    sibling: Option<siblings::Sibling>,
     attachment_budget: WindowBudget,
     deliveries: Option<delivery::Deliveries>,
     local_work: local_work::Review,
@@ -174,6 +176,7 @@ impl PeerView {
             import: None,
             upload: None,
             retained,
+            sibling: None,
             attachment_budget,
             deliveries: None,
             local_work: Default::default(),
@@ -377,16 +380,19 @@ impl PeerView {
         self.project_start = None;
     }
 
-    fn select(&mut self, id: String, cx: &mut Context<Self>) {
+    fn select(&mut self, id: String, cx: &mut Context<Self>) -> bool {
         if !self.can_close(cx) || self.disconnected {
-            return;
+            return false;
         }
         if !self.snapshot.as_ref().is_some_and(|s| {
             s.sessions
                 .iter()
                 .any(|row| row.id == id && row.archive.is_none())
         }) {
-            return;
+            return false;
+        }
+        if !self.claim_session(&id, cx) {
+            return false;
         }
         let resume_start =
             self.starting && self.project_start.is_none() && self.selected.as_ref() == Some(&id);
@@ -397,6 +403,7 @@ impl PeerView {
         self.starting = resume_start;
         self.selected = Some(id);
         self.reload(None, cx);
+        true
     }
 
     /// Older pages and a newly arrived control can briefly describe

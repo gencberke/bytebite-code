@@ -108,6 +108,7 @@ impl PeerView {
                 self.notice = Some("Review canceled. Local work was kept.".into());
             }
             self.local_work.close();
+            self.deliveries = None;
             self.receipt.hide();
             self.pause_idle_reader(cx);
         } else if self.reader_paused && self.lease.is_none() {
@@ -503,12 +504,17 @@ impl PeerView {
                 // the parked work against the listed epoch. Preserve that
                 // work before applying a new store to the answer/queue state.
                 if let Overview::Full(next, _) = &overview
-                    && this.snapshot.as_ref().map(|s| &s.epoch)
-                        .or(this.reconnect_epoch.as_ref()).is_some_and(|epoch| *epoch != next.epoch)
-                    && this.has_volatile_work(cx)
+                    && (this.sibling_epoch().is_some_and(|epoch| epoch != next.epoch)
+                        || this.snapshot.as_ref().map(|s| &s.epoch)
+                            .or(this.reconnect_epoch.as_ref()).is_some_and(|epoch| *epoch != next.epoch)
+                            && this.has_volatile_work(cx))
                 {
                     this.offline(cx);
-                    this.notice = Some("The remote session store changed. Unsaved work is kept in this window. Return to This computer. Reopening this connection may require discarding that work.".into());
+                    this.notice = Some(if this.sibling.is_some() {
+                        "The session store changed. Close the other view of this computer before reconnecting. Local work is kept in this window."
+                    } else {
+                        "The remote session store changed. Unsaved work is kept in this window. Return to This computer. Reopening this connection may require discarding that work."
+                    }.into());
                     return;
                 }
                 let old_epoch = this

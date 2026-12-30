@@ -263,7 +263,11 @@ impl PeerView {
                     Some("Could not save the fork result. Check the same response again.".into())
                 }
                 Ok(Some(id)) => {
-                    if self.stopping.is_some() || self.files.is_some() || self.terminal.is_some() {
+                    if self.stopping.is_some()
+                        || self.files.is_some()
+                        || self.terminal.is_some()
+                        || !self.claim_session(&id, cx)
+                    {
                         Some("Fork confirmed. Open it from the session list.".into())
                     } else {
                         self.clear_reader(cx);

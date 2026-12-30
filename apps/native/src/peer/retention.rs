@@ -366,10 +366,14 @@ impl Retained {
         {
             return false;
         }
+        self.append(incoming);
+        true
+    }
+
+    pub(super) fn append(&mut self, incoming: &mut Self) {
         self.drafts.append(&mut incoming.drafts);
         self.edits.append(&mut incoming.edits);
         self.questions.append(&mut incoming.questions);
-        true
     }
 
     pub(super) fn protected_sessions(
@@ -475,7 +479,7 @@ impl PeerView {
         (self.peer.clone(), self.label.clone())
     }
 
-    fn owns_editor(&self, session: &str) -> bool {
+    pub(super) fn owns_editor(&self, session: &str) -> bool {
         self.selected.as_deref() == Some(session)
             || self
                 .session
@@ -488,7 +492,7 @@ impl PeerView {
     }
 
     // Desktop checks all mounted siblings before this synchronous handoff.
-    pub fn take_session_work(
+    pub(super) fn take_session_work(
         &mut self,
         peer: &Peer,
         epoch: &str,
@@ -522,7 +526,7 @@ impl PeerView {
     /// Does not expose an editor or authorize a host action. Offline return
     /// is safe only to a sibling still bound to the original store.
     #[must_use]
-    pub fn accept_work(&mut self, work: &mut Retained, cx: &mut Context<Self>) -> bool {
+    fn accept_work(&mut self, work: &mut Retained, cx: &mut Context<Self>) -> bool {
         if work.is_empty() {
             return true;
         }
@@ -578,13 +582,12 @@ impl PeerView {
         if !self.can_park(cx) || sibling.is_some_and(|other| other.entity_id() == cx.entity_id()) {
             return false;
         }
-        if let Some(other) = sibling
-            && self.has_volatile_work(cx)
-        {
+        if let Some(other) = sibling {
             let reader = other.read(cx);
-            if reader.peer != self.peer
-                || reader.sending
-                || reader.local_work.checking()
+            if !self.linked_to(other)
+                || !reader.linked_to(&cx.entity())
+                || reader.peer != self.peer
+                || !reader.can_bind_sibling(None)
                 || self.work_epoch() != reader.work_epoch()
                 || self
                     .selected
@@ -596,10 +599,18 @@ impl PeerView {
         }
         let (label, mut work) = self.leave(cx);
         let moved = match sibling {
-            Some(other) => other.update(cx, |reader, cx| reader.accept_work(&mut work, cx)),
+            Some(other) => other.update(cx, |reader, cx| {
+                if !reader.accept_work(&mut work, cx) {
+                    return false;
+                }
+                reader.install_sibling(None, cx);
+                true
+            }),
             None => parked.put(label, &mut work),
         };
-        if !moved {
+        if moved {
+            self.sibling = None;
+        } else {
             self.retained = work;
             self.changed_work(cx);
             self.reload(None, cx);

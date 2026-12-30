@@ -184,30 +184,30 @@ impl Desktop {
         {
             Ok(retained) => return self.enter_peer(peer, label, target, retained, window, cx),
             Err(Switch::Mounted) => {
-                // Switching the visible tab to another Session of the same
-                // computer may reuse its reservation, but never its editor.
-                let key = self.focused_tab();
-                if let Some(epoch) = epoch
-                    && self.reader_for(key).is_some_and(|r| {
-                        let view = r.read(cx);
-                        view.reservation().0 == peer
-                            && view.destination().epoch.as_deref() == Some(epoch)
-                    })
-                    && self.remote.readable(&peer)
-                    && self.park_reader(key, cx)
+                if let Some(key) =
+                    self.open_related_reader(peer.clone(), label, destination, window, cx)
                 {
-                    if let Ok(retained) =
-                        self.remote_drafts
-                            .take_for_epoch(&peer, Some(epoch), &self.readers.live())
-                    {
-                        return self.enter_peer(peer, label, target, retained, window, cx);
+                    match target {
+                        Some(Listed::Project(start)) => {
+                            self.sidebar_state.project_starts.remember(&peer, start)
+                        }
+                        Some(Listed::Search(choice)) => {
+                            self.search_picks.remember_peer(
+                                &choice.grant,
+                                &choice.query,
+                                &choice.session,
+                            );
+                            if let Some(hit) = choice.hit
+                                && let Some(view) = self.reader_for(key)
+                            {
+                                view.update(cx, |v, cx| {
+                                    v.reveal_hit(&choice.epoch, &choice.session, hit, cx)
+                                });
+                            }
+                        }
+                        _ => {}
                     }
-                    self.focus_reader(key, window, cx);
                 }
-                self.notice = Some(
-                    "Finish the current operation or switch to the open computer tab first.".into(),
-                );
-                cx.notify();
                 return;
             }
             Err(reason) => reason,
@@ -399,13 +399,21 @@ impl Desktop {
                 .remember_peer(&choice.grant, &choice.query, &choice.session);
         }
         self.sidebar_state.visiting_archive = destination.archived;
-        self.mount_reader(key, peer, label, retained, window, cx, |view| {
-            if let Some(Listed::Search(choice)) = target {
-                view.open_search(choice.epoch, choice.session, choice.hit);
-            } else {
-                view.resume(destination);
-            }
-        });
+        self.mount_reader(
+            key,
+            peer,
+            label,
+            readers::ReaderInput::Parked(retained),
+            window,
+            cx,
+            |view| {
+                if let Some(Listed::Search(choice)) = target {
+                    view.open_search(choice.epoch, choice.session, choice.hit);
+                } else {
+                    view.resume(destination);
+                }
+            },
+        );
         self.reader_focused(key, window, cx);
     }
 
@@ -414,11 +422,15 @@ impl Desktop {
         key: TabId,
         peer: crate::remote::Peer,
         label: String,
-        retained: Retained,
+        input: readers::ReaderInput,
         window: &mut Window,
         cx: &mut Cx,
         seed: impl FnOnce(&mut PeerView),
-    ) {
+    ) -> bool {
+        let (retained, sibling) = match input {
+            readers::ReaderInput::Shared(owner) => (Retained::default(), Some(owner)),
+            readers::ReaderInput::Parked(work) => (work, None),
+        };
         let view = cx.new(|cx| {
             let mut view = PeerView::new(
                 self.remote.clone(),
@@ -430,10 +442,19 @@ impl Desktop {
                 cx,
             );
             seed(&mut view);
-            self.sidebar_state.transfer_to_reader(&peer, &mut view);
+            if sibling.is_none() {
+                self.sidebar_state.transfer_to_reader(&peer, &mut view);
+            }
             view.set_window_visible(self.usage_watch.visible, cx);
             view
         });
+        if let Some(owner) = sibling
+            && !view.update(cx, |v, cx| v.share_with(&owner, cx))
+        {
+            self.notice = Some("The other pane changed. Open this session again.".into());
+            cx.notify();
+            return false;
+        }
         cx.subscribe_in(
             &view,
             window,
@@ -463,5 +484,6 @@ impl Desktop {
         .detach();
         self.observe_reader(key, &view, cx);
         self.readers.register(key, peer, label, view, cx);
+        true
     }
 }

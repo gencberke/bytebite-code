@@ -3,6 +3,11 @@
 use super::*;
 use crate::{peer::Destination, remote::Peer};
 
+pub(super) enum ReaderInput {
+    Parked(Retained),
+    Shared(Entity<PeerView>),
+}
+
 #[derive(Default)]
 pub(super) struct ReaderTabs {
     pub(super) focused: Option<TabId>,
@@ -143,6 +148,47 @@ impl Desktop {
         .detach();
     }
 
+    // A second Session from a mounted computer must obtain its own
+    // selection, even when opening it replaces the first pane.
+    pub(super) fn open_related_reader(
+        &mut self,
+        peer: Peer,
+        label: String,
+        destination: Destination,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<TabId> {
+        let mut next = self.layout.clone();
+        let key = self.next_tab;
+        let same_session = self.readers.entries.iter().find_map(|(&key, tab)| {
+            let view = tab.view.as_ref()?.read(cx);
+            (tab.peer == peer
+                && destination.session.is_some()
+                && view.destination().session == destination.session)
+                .then_some(key)
+        });
+        if !next.open(same_session.unwrap_or(self.focused_tab()), key, false) {
+            return None;
+        }
+        self.readers.entries.insert(
+            key,
+            ReaderTab {
+                peer,
+                label,
+                destination,
+                view: None,
+            },
+        );
+        if !self.prepare_readers(&next, w, cx) {
+            self.readers.remove(key);
+            return None;
+        }
+        self.next_tab += 1;
+        self.layout = next;
+        self.reader_focused(key, w, cx);
+        Some(key)
+    }
+
     pub(super) fn park_reader(&mut self, key: TabId, cx: &mut Cx) -> bool {
         let Some(tab) = self.readers.entries.get(&key) else {
             return true;
@@ -218,16 +264,26 @@ impl Desktop {
                 cx.notify();
                 return false;
             }
-            let readers =
-                self.readers.entries.iter().filter_map(|(id, tab)| {
+            let sibling = self.readers.entries.iter().find_map(|(&id, other)| {
+                (shown(id) && other.peer.same_draft_owner(&tab.peer))
+                    .then_some(other.view.as_ref())
+                    .flatten()
+                    .cloned()
+            });
+            let ready = if let Some(owner) = &sibling {
+                owner.read(cx).may_share(&tab.peer, &tab.destination)
+            } else {
+                let readers = self.readers.entries.iter().filter_map(|(id, tab)| {
                     Some((leaving.contains(id), tab.view.as_ref()?.read(cx)))
                 });
-            if !self.remote_drafts.can_resume(
-                &tab.peer,
-                tab.destination.epoch.as_deref(),
-                readers,
-                cx,
-            ) {
+                self.remote_drafts.can_resume(
+                    &tab.peer,
+                    tab.destination.epoch.as_deref(),
+                    readers,
+                    cx,
+                )
+            };
+            if !ready {
                 self.notice =
                     Some("Reopen this computer from the sidebar to review unsaved work.".into());
                 cx.notify();
@@ -238,6 +294,7 @@ impl Desktop {
                 tab.peer.clone(),
                 tab.label.clone(),
                 tab.destination.clone(),
+                sibling,
             ))
         } else {
             None
@@ -247,17 +304,22 @@ impl Desktop {
                 return false;
             }
         }
-        if let Some((key, peer, label, destination)) = mount {
-            let Ok(work) = self.remote_drafts.take_for_epoch(
-                &peer,
-                destination.epoch.as_deref(),
-                &self.readers.live(),
-            ) else {
-                self.notice = Some("Review unsaved work before opening this computer.".into());
-                cx.notify();
-                return false;
+        if let Some((key, peer, label, destination, sibling)) = mount {
+            let work = if let Some(owner) = sibling {
+                ReaderInput::Shared(owner)
+            } else {
+                let Ok(work) = self.remote_drafts.take_for_epoch(
+                    &peer,
+                    destination.epoch.as_deref(),
+                    &self.readers.live(),
+                ) else {
+                    self.notice = Some("Review unsaved work before opening this computer.".into());
+                    cx.notify();
+                    return false;
+                };
+                ReaderInput::Parked(work)
             };
-            self.mount_reader(key, peer, label, work, w, cx, |view| {
+            return self.mount_reader(key, peer, label, work, w, cx, |view| {
                 view.resume(destination)
             });
         }
