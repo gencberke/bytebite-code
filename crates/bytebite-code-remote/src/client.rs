@@ -6,7 +6,7 @@ mod tests;
 
 use super::{
     access::now_ms,
-    client_peer::{CHANGED, Dial, Dialer, Greeting, INTERRUPTED, Line, Peer, Routes},
+    client_peer::{CHANGED, Dial, Dialer, Greeting, INTERRUPTED, Line, Peer, Routes, other_device},
     client_profile::{self, Account, Profile, valid_scopes},
     computer,
     directory::{Companion, DENIED, Directory},
@@ -137,13 +137,13 @@ impl RemoteClient {
     async fn reach(&self, dialer: &Dialer, dial: &Dial) -> Result<Greeting, String> {
         let line = {
             let mut slot = self.0.line.lock().await;
-            // Signing out clears the line after the generation. Bind no new one.
-            self.routes()?.ensure_current(dial.generation)?;
+            self.routes()?.ensure_dial(dial)?;
             match slot.as_ref().filter(|line| !line.closed()) {
                 Some(line) => line.clone(),
                 None => slot.insert(dialer.bind().await?).clone(),
             }
         };
+        self.routes()?.ensure_dial(dial)?;
         let result = dialer.connect(&line, dial.binding.clone()).await;
         if !line.is_local()
             || !matches!(&result, Err(e) if e == INTERRUPTED)
@@ -153,7 +153,7 @@ impl RemoteClient {
         }
         let public = {
             let mut slot = self.0.line.lock().await;
-            self.routes()?.ensure_current(dial.generation)?;
+            self.routes()?.ensure_dial(dial)?;
             match slot
                 .as_ref()
                 .filter(|next| !Arc::ptr_eq(next, &line) && !next.closed())
@@ -165,6 +165,7 @@ impl RemoteClient {
                 }
             }
         };
+        self.routes()?.ensure_dial(dial)?;
         dialer.connect(&public, dial.binding.clone()).await
     }
 
@@ -548,10 +549,23 @@ impl RemoteClient {
 
     async fn manage(&self, state: &mut State, call: Call) -> Result<Outcome, String> {
         let account = self.synced(state).await?;
+        let forgotten = match &call {
+            Call::Forget { endpoint_id } => Some(other_device(
+                &account.member.snapshot,
+                &account.key.public().to_string(),
+                endpoint_id,
+            )?),
+            _ => None,
+        };
         let token = account.member.token.clone();
         let Reply::Ok = account.directory.clone().call(Some(&token), call).await? else {
             return Err(INVALID.into());
         };
+        if let Some(endpoints) = forgotten {
+            self.routes()?.forget(&endpoints);
+            self.0.settled.notify_waiters();
+            self.rest().await;
+        }
         Ok(Outcome::Ok)
     }
 

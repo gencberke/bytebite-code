@@ -372,6 +372,33 @@ pub(super) struct Routes {
     routes: HashMap<String, Route>,
 }
 
+/// The gateway forgets every key on another device. Self-removal belongs
+/// to SignOut, which also clears local credentials.
+pub(super) fn other_device<'a>(
+    snapshot: &'a Snapshot,
+    client: &str,
+    endpoint: &str,
+) -> Result<Vec<&'a str>, String> {
+    let group = |id: &str| {
+        snapshot
+            .devices
+            .iter()
+            .find(|key| key.endpoint_id == id)
+            .map(|key| key.device_id.as_deref().unwrap_or(&key.endpoint_id))
+            .ok_or(CHANGED)
+    };
+    let target = group(endpoint)?;
+    if target == group(client)? {
+        return Err(CHANGED.into());
+    }
+    Ok(snapshot
+        .devices
+        .iter()
+        .filter(|key| key.device_id.as_deref().unwrap_or(&key.endpoint_id) == target)
+        .map(|key| key.endpoint_id.as_str())
+        .collect())
+}
+
 impl Routes {
     /// A snapshot belongs to the account that requested it. Sign-out
     /// invalidates the request before waiting for the account lock.
@@ -389,6 +416,29 @@ impl Routes {
         } else {
             Err(CHANGED.into())
         }
+    }
+
+    pub fn ensure_dial(&self, dial: &Dial) -> Result<(), String> {
+        self.ensure_current(dial.generation)?;
+        self.routes
+            .get(&dial.binding.request_id)
+            .filter(|route| route.dialing == Some(dial.id))
+            .map(|_| ())
+            .ok_or_else(|| CHANGED.into())
+    }
+
+    pub fn forget(&mut self, endpoints: &[&str]) {
+        self.retain(|binding| !endpoints.contains(&binding.host_id.as_str()));
+    }
+
+    fn retain(&mut self, granted: impl Fn(&Binding) -> bool) {
+        self.routes.retain(|_, route| {
+            let kept = granted(&route.target);
+            if !kept {
+                route.disconnect();
+            }
+            kept
+        });
     }
 
     /// Forgets everything. A dial already under way can no longer publish.
@@ -462,15 +512,8 @@ impl Routes {
     /// Follows an authoritative snapshot and returns the computers to dial.
     pub fn refresh(&mut self, snapshot: &Snapshot, client: &str) -> Vec<Dial> {
         self.lease = Some(Lease::from_snapshot(snapshot));
-        let granted = |target: &Binding| snapshot.bindings.iter().any(|b| same_grant(b, target));
         // A replaced grant is another pairing. It starts without the old route.
-        self.routes.retain(|_, route| {
-            let kept = granted(&route.target);
-            if !kept {
-                route.disconnect();
-            }
-            kept
-        });
+        self.retain(|target| snapshot.bindings.iter().any(|b| same_grant(b, target)));
         let mut due = Vec::new();
         for binding in snapshot.bindings.iter().filter(|b| b.client_id == client) {
             let route = self
@@ -614,6 +657,52 @@ mod tests {
     }
     fn hosts(due: &[Dial]) -> Vec<&str> {
         due.iter().map(|d| d.binding.host_id.as_str()).collect()
+    }
+    #[test]
+    fn forgetting_another_device_ends_only_its_routes_and_pending_dials() {
+        use bytebite_code_contracts::{RemoteDirectoryDevice, RemoteRole};
+        let key = |endpoint: &str, group: Option<&str>, role| RemoteDirectoryDevice {
+            endpoint_id: endpoint.into(),
+            device_id: group.map(str::to_owned),
+            kind: None,
+            role,
+            label: endpoint.into(),
+            suspended: false,
+            online: true,
+            last_seen_ms: 0,
+        };
+        let mut directory = snapshot(vec![
+            grant("server", "a"),
+            grant("second", "b"),
+            grant("laptop", "c"),
+        ]);
+        directory.devices = vec![
+            key("client", Some("this"), RemoteRole::Client),
+            key("local-host", Some("this"), RemoteRole::Host),
+            key("other-client", Some("remote"), RemoteRole::Client),
+            key("server", Some("remote"), RemoteRole::Host),
+            key("second", Some("remote"), RemoteRole::Host),
+            key("laptop", None, RemoteRole::Host),
+        ];
+        for invalid in ["client", "local-host", "missing"] {
+            assert!(other_device(&directory, "client", invalid).is_err());
+        }
+        let mut routes = Routes::default();
+        let due = routes.refresh(&directory, "client");
+        routes.forget(&other_device(&directory, "client", "other-client").unwrap());
+        for dial in &due[..2] {
+            assert!(routes.ensure_dial(dial).is_err());
+            routes.settle(dial, Err(INTERRUPTED.into()));
+            assert_eq!(
+                routes.outcome(&dial.binding.request_id),
+                Some(Err(CHANGED.into()))
+            );
+        }
+        assert!(routes.ensure_dial(&due[2]).is_ok());
+        assert!(routes.outcome("c").is_none());
+        assert_eq!(routes.status().len(), 1);
+        routes.forget(&other_device(&directory, "client", "laptop").unwrap());
+        assert!(routes.status().is_empty());
     }
     #[test]
     fn resumed_watch_sees_the_last_change_on_the_same_route() {

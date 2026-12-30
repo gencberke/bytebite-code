@@ -231,7 +231,7 @@ pub struct RemoteDirectoryBinding {
     pub active: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, TS)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RemotePairRequest {
     pub request_id: String,

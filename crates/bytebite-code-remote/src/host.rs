@@ -10,7 +10,8 @@ use super::{
 use bytebite_code_contracts::{
     RemoteDirectoryCall as Call, RemoteDirectoryReply as Reply,
     RemoteDirectorySnapshot as Snapshot, RemoteGrant, RemoteHostAction as Action,
-    RemoteHostMode as Mode, RemoteHostResult as Outcome, RemoteHostStatus as Status, RemoteScope,
+    RemoteHostMode as Mode, RemoteHostResult as Outcome, RemoteHostStatus as Status,
+    RemotePairRequest, RemoteScope,
 };
 use bytebite_code_engine::Engine;
 use iroh::SecretKey;
@@ -39,6 +40,7 @@ struct Owner {
     store: Option<Store>,
     engine: Engine,
     state: Mutex<State>,
+    requests: watch::Receiver<Vec<RemotePairRequest>>,
     // A shared counter lets the UI capture the current generation without
     // contending with a status read or an in-progress profile write.
     generation: Arc<AtomicU64>,
@@ -49,6 +51,7 @@ struct Owner {
 struct State {
     profile: Option<Profile>,
     pending_access_write: bool,
+    requests: watch::Sender<Vec<RemotePairRequest>>,
     live: Option<Arc<Live>>,
     message: Option<String>,
     generation: Arc<AtomicU64>,
@@ -122,7 +125,7 @@ impl Live {
         let token = self.token()?;
         self.directory.call(Some(&token), call).await
     }
-    async fn update(&self) -> Result<Membership, String> {
+    async fn update(&self, host: &RemoteHost) -> Result<Membership, String> {
         if let Some(snapshot) = self.snapshot()
             && snapshot.lease_until_ms > now_ms() + 25_000
             && let Ok(token) = self.token()
@@ -131,6 +134,7 @@ impl Live {
             if let Some(snapshot) = sync_snapshot(result, || {
                 self.fresh.store(false, Ordering::Release);
                 self.hub.disconnect();
+                host.pairings_changed();
                 Ok(())
             })? && snapshot.account_id == self.account
             {
@@ -175,6 +179,7 @@ impl State {
         if let Some(l) = &live {
             l.end();
         }
+        self.publish_requests();
         self.message = None;
         if let Some(p) = self.profile.as_mut() {
             p.enabled = false;
@@ -314,6 +319,43 @@ impl State {
         Ok(())
     }
 
+    // Publish only the verified, actionable requests. The UI never needs to
+    // refresh the client directory or keep a host status poll alive for this.
+    fn publish_requests(&self) {
+        let membership = self
+            .live
+            .as_ref()
+            .filter(|live| live.online())
+            .and_then(|live| live.membership.lock().ok());
+        let pending = membership
+            .as_deref()
+            .and_then(Option::as_ref)
+            .map_or(&[][..], |m| m.snapshot.pending.as_slice());
+        self.update_requests(pending);
+    }
+
+    fn verified_requests(&self, pending: &[RemotePairRequest]) -> Vec<RemotePairRequest> {
+        let Some(profile) = self.profile.as_ref().filter(|p| p.enabled) else {
+            return Vec::new();
+        };
+        pending
+            .iter()
+            .filter(|r| verified_pairing(r, &profile.host_id))
+            .cloned()
+            .collect()
+    }
+
+    fn update_requests(&self, pending: &[RemotePairRequest]) {
+        let next = self.verified_requests(pending);
+        self.requests.send_if_modified(|current| {
+            if *current == next {
+                return false;
+            }
+            *current = next;
+            true
+        });
+    }
+
     fn status(&self) -> Status {
         let profile = self.profile.as_ref();
         let live = self.live.as_ref();
@@ -330,14 +372,7 @@ impl State {
         let pending = if matches!(mode, Mode::Online) {
             snapshot
                 .as_ref()
-                .zip(profile)
-                .map(|(s, p)| {
-                    s.pending
-                        .iter()
-                        .filter(|r| verified_pairing(r, &p.host_id))
-                        .cloned()
-                        .collect()
-                })
+                .map(|s| self.verified_requests(&s.pending))
                 .unwrap_or_default()
         } else {
             Vec::new()
@@ -389,10 +424,21 @@ impl RemoteHost {
             store,
             engine,
             generation: state.generation.clone(),
+            requests: state.requests.subscribe(),
             state: Mutex::new(state),
             enrollment: AsyncMutex::new(()),
         }))
     }
+    pub fn pairing_requests(&self) -> watch::Receiver<Vec<RemotePairRequest>> {
+        self.0.requests.clone()
+    }
+
+    fn pairings_changed(&self) {
+        if let Ok(state) = self.state() {
+            state.publish_requests();
+        }
+    }
+
     fn state(&self) -> Result<MutexGuard<'_, State>, String> {
         self.0.state.lock().map_err(|_| CHANGED.into())
     }
@@ -433,6 +479,7 @@ impl RemoteHost {
             if let Some(live) = state.live.take() {
                 live.end();
             }
+            state.publish_requests();
         }
     }
     /// Bind permission increases to the current host before dispatch to a
@@ -459,16 +506,43 @@ impl RemoteHost {
                     host.allow_at(client.as_ref().ok_or(UNAVAILABLE)?, expected)
                         .await
                 }
-                action => host.action_at(action, expected).await,
+                action => host.action_at(action, expected, None).await,
             }
         }
     }
 
     pub async fn action(&self, action: Action) -> Result<Outcome, String> {
-        self.action_at(action, None).await
+        self.action_at(action, None, None).await
     }
 
-    async fn action_at(&self, action: Action, expected: Option<u64>) -> Result<Outcome, String> {
+    /// Bind a desktop decision to the complete prompt shown to the owner.
+    /// Check it again after taking the directory lock, before saving consent.
+    pub fn queued_decision(
+        &self,
+        request: RemotePairRequest,
+        action: Action,
+    ) -> impl Future<Output = Result<Outcome, String>> + Send + 'static + use<> {
+        let host = self.clone();
+        // Disable invalidates permission increases. A denial still has to
+        // withdraw the exact local receipt left by an earlier lost reply.
+        let expected = matches!(action, Action::Decide { approve: true, .. })
+            .then(|| self.0.generation.load(Ordering::Acquire));
+        async move {
+            if !matches!(&action, Action::Decide {request_id, client_id, digits, ..}
+                if request_id == &request.request_id && client_id == &request.client_id && digits == &request.digits)
+            {
+                return Err(CHANGED.into());
+            }
+            host.action_at(action, expected, Some(request)).await
+        }
+    }
+
+    async fn action_at(
+        &self,
+        action: Action,
+        expected: Option<u64>,
+        reviewed: Option<RemotePairRequest>,
+    ) -> Result<Outcome, String> {
         match action {
             Action::Status => Ok(Outcome::Status {
                 status: Box::new(self.state()?.status()),
@@ -515,6 +589,7 @@ impl RemoteHost {
                             p.client_id == client_id
                                 && p.request_id == request_id
                                 && p.digits == digits
+                                && reviewed.as_ref().is_none_or(|shown| p == shown)
                                 && verified_pairing(p, &live.host_id)
                         })
                     })
@@ -532,7 +607,7 @@ impl RemoteHost {
                 };
                 {
                     let mut state = self.state()?;
-                    if !state.current(&live) {
+                    if !state.current(&live) || (approve && !live.online()) {
                         return Err(CHANGED.into());
                     }
                     if approve {
@@ -572,6 +647,7 @@ impl RemoteHost {
                 {
                     m.snapshot.pending.retain(|v| v.request_id != request_id);
                 }
+                self.pairings_changed();
                 live.wake.notify_one();
                 Ok(Outcome::Ok)
             }
@@ -832,12 +908,23 @@ impl RemoteHost {
             _=self.events(&live)=>{},
         }
         live.end();
+        self.set_bound(&live, false);
     }
+
+    fn set_bound(&self, live: &Live, online: bool) {
+        if live.bound.swap(online, Ordering::AcqRel) != online {
+            self.pairings_changed();
+        }
+    }
+
     async fn maintenance(&self, live: &Arc<Live>) {
         loop {
             tokio::time::sleep(Duration::from_secs(1)).await;
             if !live.hub.valid() {
                 live.hub.disconnect();
+                if !self.0.requests.borrow().is_empty() {
+                    self.pairings_changed();
+                }
             }
             live.hub.io.expire();
         }
@@ -873,7 +960,7 @@ impl RemoteHost {
                                 tokio::time::timeout(Duration::from_secs(2), ep.socket.online())
                                     .await
                                     .is_ok();
-                            live.bound.store(online, Ordering::Release);
+                            self.set_bound(live, online);
                             if online {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
                             } else {
@@ -886,7 +973,7 @@ impl RemoteHost {
                         }
                     };
                     let rotate = tokio::select! {_=accept=>false,_=monitor=>true};
-                    live.bound.store(false, Ordering::Release);
+                    self.set_bound(live, false);
                     live.hub.rebind();
                     ep.socket.close().await;
                     if rotate {
@@ -902,7 +989,7 @@ impl RemoteHost {
                 }
                 Err(message) => self.problem(live, message),
             }
-            live.bound.store(false, Ordering::Release);
+            self.set_bound(live, false);
             tokio::time::sleep(Duration::from_secs(5)).await;
         }
     }
@@ -925,6 +1012,7 @@ impl RemoteHost {
                 Ok(()) => delay = INTERVAL,
                 Err(message) => {
                     live.fresh.store(false, Ordering::Release);
+                    self.pairings_changed();
                     // Definitive denials cut off the channel even during a
                     // valid lease. A temporary partition cannot extend it.
                     if message == DENIED {
@@ -939,7 +1027,7 @@ impl RemoteHost {
     }
 
     async fn refresh(&self, live: &Arc<Live>) -> Result<(), String> {
-        let member = live.update().await?;
+        let member = live.update(self).await?;
         let mut state = self.state()?;
         if !state.current(live) {
             return Err(CHANGED.into());
@@ -951,6 +1039,7 @@ impl RemoteHost {
         live.hub.sync(profile, &member.snapshot);
         *live.membership.lock().map_err(|_| CHANGED)? = Some(member);
         live.fresh.store(true, Ordering::Release);
+        state.publish_requests();
         live.lease
             .send_modify(|value| *value = value.wrapping_add(1));
         if !profile.revocations.is_empty() {
@@ -1310,6 +1399,48 @@ mod tests {
         assert!(saved.grants.is_empty() && saved.approvals.is_empty());
         assert_eq!(revoked, ["phone"]);
         assert!(!state.pending_access_write);
+    }
+
+    #[test]
+    fn pairing_watch_only_wakes_for_verified_changes_and_clears_before_saving_disable() {
+        let temp = tempfile::tempdir().unwrap();
+        let mut profile = profile_with(grant());
+        profile.host_id = "a07aa6c96a47f783f74b06eafad1d5ae4add0aa17350d6bd1698c893007cb05e".into();
+        let request = RemotePairRequest {
+            request_id: "new-request".into(),
+            host_id: profile.host_id.clone(),
+            client_id: "5d1de04e04dea863de5d48a8ee51cffe9385db721a1cb2970fe817290168332a".into(),
+            label: "Phone".into(),
+            digits: "85597790".into(),
+            expires_at_ms: now_ms() + 60_000,
+            scopes: vec![RemoteScope::Read],
+        };
+        let mut state = State {
+            profile: Some(profile),
+            ..Default::default()
+        };
+        let mut changes = state.requests.subscribe();
+        let expired = RemotePairRequest {
+            expires_at_ms: 0,
+            ..request.clone()
+        };
+        let invalid = RemotePairRequest {
+            digits: "12345678".into(),
+            ..request.clone()
+        };
+        state.update_requests(&[invalid, expired]);
+        assert!(!changes.has_changed().unwrap());
+        state.update_requests(std::slice::from_ref(&request));
+        assert_eq!(
+            &*changes.borrow_and_update(),
+            std::slice::from_ref(&request)
+        );
+        state.update_requests(&[request]);
+        assert!(!changes.has_changed().unwrap());
+        let unavailable = Store::new(&temp.path().join("missing"));
+        assert!(state.disable(Some(&unavailable)).is_err());
+        assert!(changes.has_changed().unwrap());
+        assert!(changes.borrow().is_empty());
     }
 
     #[test]
