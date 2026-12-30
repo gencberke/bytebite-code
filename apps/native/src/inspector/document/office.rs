@@ -1,7 +1,8 @@
-//! Only standard, internal XML parts are eligible. No archive extraction,
-//! relationship fetches, images, macros, formulas, DTDs or plugin handlers.
+//! Only standard internal parts are eligible. No archive extraction,
+//! external fetches, macros, formula execution, DTDs or plugin handlers.
 mod flow;
 mod layout;
+mod slide;
 pub(in crate::inspector) use flow::Anchor;
 pub(in crate::inspector) use layout::Content;
 
@@ -204,7 +205,7 @@ pub(super) fn read(
         return archive.into_inner().verify();
     }
     let sheets = format == Format::Xlsx;
-    let parts = ordered_parts(&mut archive, budget, sheets)?;
+    let Index { parts, canvas } = ordered_parts(&mut archive, budget, sheets)?;
     let (name, title) = parts.get(position.index).ok_or(INVALID)?;
     position.count = parts.len();
     if sheets {
@@ -221,21 +222,28 @@ pub(super) fn read(
             page.rows.rotate_right(1);
         }
     } else {
-        page.notice = "Reflowed slides · Graphics and animations are omitted.".into();
+        page.notice = "Static preview · Styling and master graphics may differ.".into();
         if position.opened {
-            layout::read(&mut archive, budget, name, position, page)?;
+            if let Some(scene) = slide::read(&mut archive, budget, name, canvas)? {
+                page.office
+                    .pages
+                    .insert(position.index, layout::Body::Slide(scene));
+            } else {
+                layout::read(&mut archive, budget, name, position, page)?;
+            }
         }
     }
     archive.into_inner().verify()
 }
 
+struct Index {
+    parts: Vec<(String, String)>,
+    canvas: Option<[i64; 2]>,
+}
+
 // Preserve workbook and slide order, including documents edited after
 // creation. Never turn a relationship into a filesystem or network path.
-fn ordered_parts(
-    archive: &mut Archive,
-    budget: &Budget,
-    sheets: bool,
-) -> Result<Vec<(String, String)>> {
+fn ordered_parts(archive: &mut Archive, budget: &Budget, sheets: bool) -> Result<Index> {
     let (base, folder, prefix, source, root, item, kind) = if sheets {
         (
             "xl",
@@ -287,6 +295,7 @@ fn ordered_parts(
         Ok(())
     })?;
     let mut ordered = vec![];
+    let mut canvas = None;
     walk(
         archive,
         budget,
@@ -296,6 +305,14 @@ fn ordered_parts(
             let Token::Start(node) = token else {
                 return Ok(());
             };
+            if !sheets && node.local_name().into_inner() == "sldSz" {
+                let side = |name| -> Result<_> {
+                    Ok(attribute(node, name)?
+                        .and_then(|s| s.parse::<i64>().ok())
+                        .filter(|v| (914_400..=51_206_400).contains(v)))
+                };
+                canvas = side("cx")?.zip(side("cy")?).map(|(x, y)| [x, y]);
+            }
             if node.local_name().into_inner() != item {
                 return Ok(());
             }
@@ -314,7 +331,10 @@ fn ordered_parts(
             Ok(())
         },
     )?;
-    Ok(ordered)
+    Ok(Index {
+        parts: ordered,
+        canvas,
+    })
 }
 
 fn shared_strings<R: Read + Seek>(

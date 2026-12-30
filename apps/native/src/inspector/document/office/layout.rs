@@ -8,9 +8,21 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub(in crate::inspector) struct Content {
-    pub(in crate::inspector) pages: BTreeMap<usize, Vec<Block>>,
+    pub(in crate::inspector) pages: BTreeMap<usize, Body>,
     pub(super) sheets: Vec<String>,
     pub(super) failed: BTreeSet<usize>,
+}
+
+pub(in crate::inspector) enum Body {
+    Flow(Vec<Block>),
+    Slide(super::slide::Scene),
+}
+
+#[cfg(feature = "driver")]
+impl Body {
+    pub(in crate::inspector) fn is_empty(&self) -> bool {
+        matches!(self, Body::Flow(blocks) if blocks.is_empty())
+    }
 }
 
 pub(in crate::inspector) enum Block {
@@ -47,7 +59,11 @@ pub(super) fn read(
     if !slide {
         position.count = layout.pages.len();
     }
-    page.office.pages = layout.pages;
+    page.office.pages = layout
+        .pages
+        .into_iter()
+        .map(|(index, blocks)| (index, Body::Flow(blocks)))
+        .collect();
     Ok(())
 }
 

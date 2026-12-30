@@ -1,7 +1,10 @@
-//! Only the active page owns text. The tab keeps a revision-bound scroll
+//! Only the visible slides and their neighbors own graphics. The tab keeps a revision-bound scroll
 //! anchor, never a workbook, an archive reader or a slide task.
 use super::super::navigation;
-use super::{Format, Page, layout::Block};
+use super::{
+    Format, Page,
+    layout::{Block, Body},
+};
 use crate::{inspector::Inspector, theme::Palette};
 use gpui::{
     AnyElement, Context, FontWeight, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle,
@@ -168,7 +171,6 @@ impl Inspector {
         let current = self.office_index()?;
         let state = self.screen.office.as_ref()?.list.clone();
         let size = state.viewport_bounds().size;
-        let viewport = size.height;
         let nearby = navigation::nearby(&state);
         let owner = cx.weak_entity();
         let before = nearby.clone();
@@ -190,7 +192,7 @@ impl Inspector {
         Some(
             list(state, move |index, window, cx| {
                 weak.update(cx, |view, cx| {
-                    view.office_page(index, nearby.contains(&index), viewport, window, cx)
+                    view.office_page(index, nearby.contains(&index), size, window, cx)
                 })
                 .unwrap_or_else(|_| div().into_any_element())
             })
@@ -205,7 +207,7 @@ impl Inspector {
         &mut self,
         index: usize,
         nearby: bool,
-        viewport: Pixels,
+        viewport: gpui::Size<Pixels>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -216,6 +218,20 @@ impl Inspector {
         };
         let slide = doc.source.format == Format::Pptx;
         let zoom = self.screen.document_zoom.scale();
+        let row = div()
+            .px_3()
+            .py_1()
+            .w_full()
+            .min_h(if index + 1 == doc.count {
+                viewport.height
+            } else {
+                viewport.height / 5.
+            });
+        if let Some(Body::Slide(scene)) = page.office.pages.get(&index) {
+            return row
+                .child(scene.paper(index, viewport, zoom))
+                .into_any_element();
+        }
         let mut paper = div()
             .id(("office-paper", index))
             .flex()
@@ -232,7 +248,14 @@ impl Inspector {
                 doc.unit,
                 index + 1
             )));
-        if let Some(blocks) = page.office.pages.get(&index) {
+        if let Some(Body::Flow(blocks)) = page.office.pages.get(&index) {
+            if slide {
+                paper = paper.child(
+                    div()
+                        .text_color(p.muted)
+                        .child("Text only · Slide graphics and layout are omitted."),
+                );
+            }
             if blocks.is_empty() {
                 paper = paper.child(
                     div()
@@ -288,11 +311,14 @@ impl Inspector {
                             return;
                         }
                         let content = &mut view.screen.page.office;
-                        if let Some(blocks) = result
+                        if let Some(mut body) = result
                             .ok()
                             .and_then(|mut page| page.office.pages.remove(&index))
                         {
-                            content.pages.insert(index, blocks);
+                            if let Body::Slide(scene) = &mut body {
+                                scene.mount(cx);
+                            }
+                            content.pages.insert(index, body);
                         } else {
                             content.failed.insert(index);
                         }
@@ -303,17 +329,7 @@ impl Inspector {
             }
         }
         // Keep the last sheet of paper reachable at the same reading line.
-        div()
-            .px_3()
-            .py_1()
-            .w_full()
-            .min_h(if index + 1 == doc.count {
-                viewport
-            } else {
-                viewport / 5.
-            })
-            .child(paper)
-            .into_any_element()
+        row.child(paper).into_any_element()
     }
 }
 

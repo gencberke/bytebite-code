@@ -19,7 +19,7 @@ acceptance = ["bytebite-code-native-client/acceptance"]
 anyhow = "1"
 auto-launch = "0.6"
 base64 = "0.22"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 keyring = { version = "3.6.3", default-features = false, optional = true }
 async-channel = "2"
 dirs = "6"
