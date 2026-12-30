@@ -151,6 +151,7 @@ enum Step {
     SampleHistory {
         settled: bool,
     },
+    ExtendSampleHistory,
     CheckDraft {
         text: String,
         #[serde(default)]
@@ -537,6 +538,7 @@ impl Plan {
         let mut read_permits = None;
         let mut intake_permit = None;
         let mut pairing_feed = None;
+        let mut sample_history = None;
         let mut batch_card = None;
         let background =
             env::var_os("BYTEBITE_CODE_NATIVE_BACKGROUND").as_deref() == Some("1".as_ref());
@@ -1634,7 +1636,15 @@ impl Plan {
                     ensure!(handled, "large paste was not handled");
                     Ok(())
                 })??,
-                Step::SampleHistory { settled } => files::history(&self.directory, *settled)?,
+                Step::SampleHistory { settled } => {
+                    let file = files::history(&self.directory, *settled)?;
+                    if *settled && self.steps.iter().any(|s| matches!(s, Step::ExtendSampleHistory)) {
+                        sample_history = Some(file);
+                    }
+                }
+                Step::ExtendSampleHistory => {
+                    files::extend_history(sample_history.take().context("missing settled sample")?)?;
+                }
                 Step::FocusTabActions
                 | Step::FocusSidebarToggle
                 | Step::FocusCurrentClose
@@ -2523,6 +2533,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
         base.extend(rest);
+    }
+    if let Some(exchanges) = history.and_then(files::sample_exchanges) {
+        state["sample_exchanges"] = json!(exchanges.len());
+        state["sample_ids"] = json!(exchanges);
+        state["sample_command_sha256"] = json!(d.export_command_digest());
     }
     if let Some(token) = d.driver_question_retry() {
         state["question_retry"] = json!(true);

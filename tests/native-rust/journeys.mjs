@@ -3025,18 +3025,28 @@ export const journeys = {
   'export-session': {
     steps: [
       ...importSession(true).steps,
+      wait({ turns: 1, sample_exchanges: 1 }),
+      { op: 'text', text: 'Keep this local draft' },
+      { op: 'mark', name: 'imported' },
+      { op: 'extend_sample_history' },
       click(1228, 18),
-      wait({ menu: 'detail', details_ready: true, export: [true, false, null] }),
+      wait({ menu: 'detail', details_ready: true, export: [true, false, null], turns: 1, sample_exchanges: 1 }),
       capture,
       { op: 'click_refresh' },
-      wait({ export: [true, false, 0], sessions: 1, turns: 1 }),
+      wait({ export: [true, false, 2], sessions: 1, turns: 2, sample_exchanges: 2 }),
+      { op: 'mark', name: 'appended' },
+      capture,
+      { op: 'click_refresh' },
+      wait({ export: [true, false, 0], sessions: 1, turns: 2, sample_exchanges: 2 }),
       capture,
       // The isolated driver refuses access to the system clipboard.
       { op: 'click_export' },
-      wait({ export: [true, true, 0] }),
+      wait({ export: [true, true, 0], sample_exchanges: 2 }),
+      { op: 'mark', name: 'handoff' },
       capture,
       { op: 'key', key: 'escape' },
-      wait({ menu: null, export: null, sessions: 1, turns: 1, fault: false })
+      wait({ menu: null, export: null, sessions: 1, turns: 2, sample_exchanges: 2, fault: false }),
+      { op: 'check_draft', text: 'Keep this local draft' }
     ]
   },
   extensions: {
@@ -4761,6 +4771,9 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     return 0
   }
   if (name === 'import-session' || name === 'import-read-only' || name === 'export-session') {
+    if (name === 'export-session') {
+      assert.ok(!calls.some((m) => m.method?.startsWith('thread/') || m.method?.startsWith('turn/')))
+    }
     assert.equal(starts.length, 0, 'import must never start a provider turn')
     assert.equal(interrupts.length, 0, 'import must not interrupt another conversation')
     return 0

@@ -609,6 +609,32 @@ try {
       'window was shown'
     )
   assert.ok(events.every((e, i) => e.index === i && e.protocol === protocol && e.op === program[i].op))
+  if (name === 'export-session') {
+    const [imported, appended, handoff] = ['imported', 'appended', 'handoff'].map(
+      (name) => events.find((e) => e.name === name).state
+    )
+    assert.ok(imported.session_id)
+    const start = events.findIndex((e) => e.op === 'extend_sample_history')
+    const check = events.findIndex((e) => e.op === 'click_refresh')
+    assert.ok(start >= 0 && check > start)
+    for (const { state } of events.slice(start, check)) {
+      assert.equal(state.session_id, imported.session_id)
+      assert.deepEqual(state.sample_ids, imported.sample_ids)
+    }
+    assert.equal(appended.session_id, imported.session_id)
+    assert.equal(handoff.session_id, imported.session_id)
+    assert.deepEqual(appended.sample_ids[0], imported.sample_ids[0])
+    assert.equal(new Set(appended.sample_ids.flat()).size, 6)
+    assert.equal(appended.turn_id, appended.sample_ids[1][0])
+    assert.deepEqual(handoff.sample_ids, appended.sample_ids)
+    const profile = path('store/codex-home')
+    const resume = 'codex resume 4f607aed-bc67-4768-86b7-b598d6ed1cd6'
+    const command =
+      process.platform === 'darwin'
+        ? `(cd -P '${workspace}' && test -d '${profile}' && CODEX_HOME='${profile}' ${resume})`
+        : resume
+    assert.equal(handoff.sample_command_sha256, createHash('sha256').update(command).digest('hex'))
+  }
   if (journey.unavailableMainHistory) {
     const [working, interrupted] = events.filter((e) => e.capture).map((e) => e.state)
     assert.ok(working.turn_id && !working.history && working.status === 'working')

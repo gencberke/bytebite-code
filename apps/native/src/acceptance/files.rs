@@ -141,9 +141,19 @@ pub(super) fn check_recall(d: &Desktop, tab: &super::super::Tab) -> Result<()> {
     Ok(())
 }
 
+const SAMPLE_ID: &str = "4f607aed-bc67-4768-86b7-b598d6ed1cd6";
+const FIRST: (&str, &str) = (
+    "Explain the session lifecycle",
+    "The session stays available in this project.",
+);
+const SECOND: (&str, &str) = (
+    "What changed in the terminal?",
+    "The terminal exchange is complete.",
+);
+
 /// Write a single transcript only inside the already initialized private
 /// driver home. Refuse a second seed and any preexisting sessions directory.
-pub(super) fn history(directory: &Path, settled: bool) -> Result<()> {
+pub(super) fn history(directory: &Path, settled: bool) -> Result<File> {
     let root = directory.parent().context("missing driver root")?;
     let home = root.join("store/codex-home");
     ensure!(home.canonicalize()? == home, "unexpected provider home");
@@ -153,34 +163,75 @@ pub(super) fn history(directory: &Path, settled: bool) -> Result<()> {
         fs::create_dir(&dir)?;
     }
     let mut file = File::create_new(dir.join("rollout-local.jsonl"))?;
+    writeln!(
+        file,
+        "{}",
+        json!({
+            "type":"session_meta","timestamp":"2026-12-11T08:00:00Z",
+            "payload":{"cwd":root.join("workspace"),"id":SAMPLE_ID}
+        })
+    )?;
+    exchange(&mut file, "2026-12-11T08:00:00Z", FIRST, settled)?;
+    Ok(file)
+}
+
+pub(super) fn extend_history(mut file: File) -> Result<()> {
+    exchange(&mut file, "2026-12-11T08:05:00Z", SECOND, true)
+}
+
+fn exchange(
+    file: &mut File,
+    timestamp: &str,
+    (user, reply): (&str, &str),
+    settled: bool,
+) -> Result<()> {
     let mut record = |kind: &str, payload: Value| {
         writeln!(
             file,
             "{}",
-            json!({
-                "type":kind,"timestamp":"2026-12-11T08:00:00Z","payload":payload
-            })
+            json!({"type":kind,"timestamp":timestamp,"payload":payload})
         )
     };
-    record(
-        "session_meta",
-        json!({
-            "cwd":root.join("workspace"),"id":"4f607aed-bc67-4768-86b7-b598d6ed1cd6"
-        }),
-    )?;
     record("event_msg", json!({"type":"task_started"}))?;
-    record(
-        "event_msg",
-        json!({"type":"user_message","message":"Explain the session lifecycle"}),
-    )?;
+    record("event_msg", json!({"type":"user_message","message":user}))?;
     record(
         "response_item",
         json!({"type":"message","role":"assistant",
-            "content":[{"type":"output_text","text":"The session stays available in this project."}]
+            "content":[{"type":"output_text","text":reply}]
         }),
     )?;
     if settled {
         record("event_msg", json!({"type":"task_complete"}))?;
     }
     Ok(())
+}
+
+// Expose only identities of complete, exact sample exchanges in the active history.
+pub(super) fn sample_exchanges(h: &crate::history::History) -> Option<Vec<Value>> {
+    let origin = h.control.summary.external_origin.as_ref()?;
+    if origin.conversation_id != SAMPLE_ID || !(1..=2).contains(&h.turns.len()) {
+        return None;
+    }
+    h.turns
+        .iter()
+        .zip([FIRST, SECOND])
+        .map(|(turn, (user, reply))| {
+            let [a, b] = h.items.get(&turn.id)?.as_slice() else {
+                return None;
+            };
+            (turn.session_id == h.control.session_id
+                && turn.status == bytebite_code_contracts::TurnStatus::Completed
+                && a.kind == ItemKind::UserMessage
+                && b.kind == ItemKind::AssistantMessage
+                && a.text.preview == user
+                && b.text.preview == reply
+                && [a, b].iter().all(|item| {
+                    item.completed
+                        && item.text.complete
+                        && item.session_id == turn.session_id
+                        && item.turn_id == turn.id
+                }))
+            .then(|| json!([turn.id, a.id, b.id]))
+        })
+        .collect()
 }

@@ -226,6 +226,16 @@ impl Desktop {
         Some((target.refresh, manual, added))
     }
 
+    #[cfg(feature = "driver")]
+    pub(in crate::desktop) fn export_command_digest(&self) -> Option<String> {
+        use sha2::{Digest, Sha256};
+        let (last, CopyNotice::Manual(text)) = self.details.as_ref()?.export.copied.as_ref()?
+        else {
+            return None;
+        };
+        (last == &self.export_target()?).then(|| format!("{:x}", Sha256::digest(text.as_bytes())))
+    }
+
     pub(super) fn detail_export(&self, state: &State, p: Palette, cx: &Cx) -> Option<Div> {
         let target = self.export_target()?;
         let feedback = &state.export;
