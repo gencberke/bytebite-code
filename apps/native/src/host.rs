@@ -18,6 +18,7 @@ pub struct Host {
     pub directory: PathBuf,
     pub remote: RemoteHost,
     pub upgraded: bool,
+    pub(crate) imported_channel: Option<crate::app_updates::Channel>,
     pub errors: Option<ErrorLog>,
     endpoint: Option<Arc<AgentEndpoint>>,
     started: std::sync::Once,
@@ -66,17 +67,32 @@ impl Host {
         let remote = RemoteHost::new(engine.clone(), folder);
         // This only records the installed version. It cannot start a check,
         // download or installer, including in isolated acceptance profiles.
-        let upgraded = folder.is_some_and(|path| {
-            let legacy = store
+        // Only a disposable acceptance profile can activate a rehearsed
+        // choice. The current native setting takes precedence on every read.
+        let imported_channel = if cfg!(feature = "acceptance") && folder.is_some() {
+            store
                 .beta_preference(crate::drafts::LOCAL, "bytebite.appUpdateChannel", &[])
                 .ok()
                 .flatten()
-                .is_some_and(|channel| matches!(channel.as_str(), "beta" | "stable"));
-            crate::app_updates::upgrade_notice(path, env!("CARGO_PKG_VERSION"), legacy)
-                .unwrap_or(false)
+                .and_then(|channel| match channel.as_str() {
+                    "stable" => Some(crate::app_updates::Channel::Stable),
+                    "beta" => Some(crate::app_updates::Channel::Beta),
+                    _ => None,
+                })
+        } else {
+            None
+        };
+        let upgraded = folder.is_some_and(|path| {
+            crate::app_updates::upgrade_notice(
+                path,
+                env!("CARGO_PKG_VERSION"),
+                imported_channel.is_some(),
+            )
+            .unwrap_or(false)
         });
         let host = Self {
             upgraded,
+            imported_channel,
             engine,
             directory,
             remote,

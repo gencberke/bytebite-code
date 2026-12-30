@@ -17,6 +17,7 @@ use bytebite_code_engine::{Engine, ErrorLog};
 pub(super) struct GeneralState {
     engine: Engine,
     usage: usage::Usage,
+    imported_channel: Option<crate::app_updates::Channel>,
     errors: Option<ErrorLog>,
     generation: u64,
     log: Log,
@@ -46,6 +47,7 @@ impl GeneralState {
         Self {
             engine: host.engine.clone(),
             usage: Default::default(),
+            imported_channel: host.imported_channel,
             errors: host.errors.clone(),
             generation: 0,
             log: Log::Closed,
@@ -211,11 +213,12 @@ impl Preferences {
     pub(super) fn release_notes(&self, cx: &Context<Self>) -> Div {
         // Read the local release history without invoking any updater.
         let channel = "bytebite.appUpdateChannel";
-        let channel_value = if self.value(channel) == "beta" {
-            "beta"
-        } else {
-            "stable"
-        };
+        let saved = self.settings.settings.iter().find(|s| s.key == channel);
+        let beta = saved.map_or_else(
+            || self.general_state.imported_channel == Some(crate::app_updates::Channel::Beta),
+            |s| s.value == "beta",
+        );
+        let channel_value = if beta { "beta" } else { "stable" };
         let card = self
             .card()
             .child(self.choices(
