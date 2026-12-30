@@ -253,6 +253,9 @@ enum Step {
         #[serde(default)]
         receipt: Vec<String>,
     },
+    ClickGenerated {
+        file: String,
+    },
     ClickRetry,
     ClickReplyImage,
     ClickExport,
@@ -570,6 +573,7 @@ impl Plan {
                         | Step::CheckDraft { .. }
                         | Step::CheckSideDraft { .. }
                         | Step::Capture
+                        | Step::ClickGenerated { .. }
                         | Step::Click { .. }
                         | Step::ClickReplyImage
                         | Step::Pointer { .. }
@@ -1216,6 +1220,7 @@ impl Plan {
                 | Step::ClickArchive { .. }
                 | Step::Sidebar { .. }
                 | Step::ClickOutput { .. }
+                | Step::ClickGenerated { .. }
                 | Step::ClickRetry
                 | Step::ClickReplyImage
                 | Step::ClickExport
@@ -1239,6 +1244,13 @@ impl Plan {
                         cx.update(|_, cx| desktop.read_with(cx, |d, cx| {
                             d.tabs.get(&d.active)?.media.read(cx).driver_thumbnail.get()
                         }))??.context("no painted reply thumbnail")?
+                    } else if let Step::ClickGenerated { file } = step {
+                        cx.update(|w, cx| desktop.read_with(cx, |d, cx| {
+                            let points = visible::generated(d, w, cx)?;
+                            let mut hits = points.into_iter().filter(|(name, _)| *name == file.as_str());
+                            let (_, point) = hits.next()?;
+                            hits.next().is_none().then_some(point)
+                        }))??.context("expected one visible generated file control")?
                     } else {
                         let control = match step {
                             Step::ClickStop => Control::Stop,
@@ -2483,6 +2495,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("tree_name".into(), panel["tree_name"].clone()),
             ("file_match".into(), panel["file_match"].clone()),
             ("file_open".into(), panel["file_open"].clone()),
+            ("table_sample".into(), panel["table_sample"].clone()),
             ("file_wrap".into(), panel["file_wrap"].clone()),
             ("preview_id".into(), json!(d.inspector.read(cx).html_id())),
             (
@@ -3578,6 +3591,9 @@ struct ControlTarget {
 impl Global for ControlTarget {}
 
 pub(super) fn action_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
+    if let Some(target) = visible::generated_target(id, cx) {
+        return Some(target);
+    }
     let target = cx.try_global::<ControlTarget>()?;
     (target.action_id.as_deref() == Some(id))
         .then(|| control_target(target.key, target.control).into_any_element())

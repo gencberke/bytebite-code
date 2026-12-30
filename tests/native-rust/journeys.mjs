@@ -1324,6 +1324,36 @@ const childList = { ...heldChildren, menu: null, inspector: true, panel_kind: 's
 const childReport = { ...childList, panel_kind: 'detail', child_report: true }
 
 export const journeys = {
+  'generated-files': {
+    reply: 'Reports ready.',
+    steps: [
+      ...completedSession(),
+      {
+        ...wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'show all'], editor: true }),
+        timeout_ms: 4500
+      },
+      { op: 'text', text: 'keep' },
+      wait({ draft_bytes: 4 }),
+      capture,
+      { op: 'click_generated', file: 'show all' },
+      wait({ generated_files: ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'z/report.csv'] }),
+      capture,
+      { op: 'click_generated', file: 'z/report.csv' },
+      wait({
+        panel_kind: 'file',
+        panel_loaded: true,
+        panel_error: false,
+        file_open: 'z/report.csv',
+        table_sample: [
+          ['output', 'value'],
+          ['z/report.csv', '42']
+        ]
+      }),
+      wait({ turns: 1, queued: 0, sending: false, draft_bytes: 4 }),
+      { op: 'check_draft', text: 'keep' },
+      capture
+    ]
+  },
   'changes-refresh': {
     reply: 'Review ready.',
     steps: [

@@ -409,6 +409,8 @@ impl Inspector {
         };
         json!({"kind":kind,"changes":changes,"child":child,"child_links":child_links,"loaded":!self.loading && self.error.is_none(),
             "checked":page.checked,
+            "table_sample":page.checked.then(|| page.rows.iter().take(2).filter_map(|row|
+                row.cells.as_deref().map(|cells| cells.iter().take(2).map(|s|s.chars().take(64).collect::<String>()).collect::<Vec<_>>())).collect::<Vec<_>>()),
             "error":self.error.is_some(),"document":page.document.as_ref().map(|d|d.count),
             "page":self.document_index().map(|index|index+1),
             "zoom":page.zoom,

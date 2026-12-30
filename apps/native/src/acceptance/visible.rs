@@ -6,6 +6,7 @@ use bytebite_code_contracts::TurnStatus;
 struct PaneFrames {
     window: gpui::AnyWindowHandle,
     painted: Vec<Paint>,
+    generated: Vec<(String, Point<Pixels>)>,
 }
 struct Paint {
     key: TabId,
@@ -31,6 +32,7 @@ pub(super) fn install(window: &Window, cx: &mut App) {
         cx.set_global(PaneFrames {
             window: window.window_handle(),
             painted: Vec::new(),
+            generated: Vec::new(),
         });
     }
 }
@@ -40,7 +42,9 @@ pub(in crate::desktop) fn start_frame(window: &Window, cx: &mut App) {
         .try_global::<PaneFrames>()
         .is_some_and(|p| p.window == window.window_handle())
     {
-        cx.global_mut::<PaneFrames>().painted.clear();
+        let frame = cx.global_mut::<PaneFrames>();
+        frame.painted.clear();
+        frame.generated.clear();
     }
 }
 
@@ -97,6 +101,71 @@ fn witness(key: TabId, session: &str, turn: &str, content: Content) -> gpui::Any
     .left_0()
     .size_full()
     .into_any_element()
+}
+
+pub(super) fn generated_target(id: &str, cx: &App) -> Option<gpui::AnyElement> {
+    cx.try_global::<PaneFrames>()?;
+    if !id.starts_with("turn-files-") && !id.starts_with("show-changes-") {
+        return None;
+    }
+    let id = id.to_owned();
+    Some(
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, cx| {
+                let frame = cx.global_mut::<PaneFrames>();
+                let point = bounds.center();
+                if frame.window == window.window_handle()
+                    && window.content_mask().bounds.contains(&point)
+                {
+                    frame.generated.push((id, point));
+                }
+            },
+        )
+        .absolute()
+        .top_0()
+        .left_0()
+        .size_full()
+        .into_any_element(),
+    )
+}
+
+pub(super) fn generated<'a>(
+    d: &Desktop,
+    w: &Window,
+    cx: &'a App,
+) -> Option<Vec<(&'a str, Point<Pixels>)>> {
+    let frame = cx.try_global::<PaneFrames>()?;
+    if !w.is_visible()
+        || !w.is_window_active()
+        || frame.window != w.window_handle()
+        || d.covered()
+        || d.popover.is_some()
+    {
+        return None;
+    }
+    let key = d.active;
+    let tab = d.tabs.get(&key)?;
+    let turn = tab.history.as_ref()?.control.latest_turn.as_ref()?;
+    let fold = format!("turn-files-{key}-{}-{}", tab.generation, turn.id);
+    let prefix = format!("{fold}-");
+    let changes = format!("show-changes-{key}-{}", turn.id);
+    Some(
+        frame
+            .generated
+            .iter()
+            .filter_map(|(id, point)| {
+                let name = if id == &fold {
+                    "show all"
+                } else if id == &changes {
+                    "changes"
+                } else {
+                    id.strip_prefix(prefix.as_str())?
+                };
+                Some((name, *point))
+            })
+            .collect(),
+    )
 }
 
 pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
@@ -176,6 +245,13 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
     };
     let visible =
         w.is_visible() && w.is_window_active() && frame.window == w.window_handle() && !d.covered();
+    state["generated_files"] = json!(
+        generated(d, w, cx)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(file, _)| file)
+            .collect::<Vec<_>>()
+    );
     state["pane_rows"] = Value::Array(
         d.visible_tabs()
             .filter_map(|key| {

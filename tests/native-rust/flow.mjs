@@ -48,6 +48,7 @@ const name = values.case ?? (values.steps || values.reply || values['first-run']
 assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' needs AppKit')
 assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
 const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
+const generatedFiles = name === 'generated-files'
 const video = name === 'panel-video'
 const retryPage = name === 'live-card-retry'
 if (retryPage) assert.ok(!values.occluded, 'live-card-retry requires a visible window')
@@ -59,7 +60,11 @@ const multi = name === 'question-multi'
 const delegateWait = name === 'delegate-wait'
 const delegateParked = name === 'delegate-parked'
 const delegateApprovals = name === 'delegate-approvals'
-if (journey.taskDetails || ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)) {
+if (
+  generatedFiles ||
+  journey.taskDetails ||
+  ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)
+) {
   assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
 }
 if (
@@ -202,6 +207,7 @@ Object.assign(env, {
   CODEX_HOME: path('store/codex-home'),
   RUST_BACKTRACE: '1'
 })
+if (generatedFiles) env.BYTEBITE_CODE_NATIVE_MEASURE_PANES = '1'
 if (name === 'workspace-notice') {
   assert.ok(!values.occluded && !values.background, 'Capture a visible workspace tooltip')
   delete env.BYTEBITE_CODE_WORKSPACE
@@ -300,7 +306,7 @@ if (journey.unavailableMainHistory || journey.restoreTranscript)
 if (journey.unavailableSideHistory) await writeFile(join(control, 'unavailable-side-history'), '')
 if (reply) {
   await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
-  await writeFile(join(control, 'continue'), '')
+  if (!generatedFiles) await writeFile(join(control, 'continue'), '')
 }
 const child = spawn(host, ['--acceptance-steps', steps], {
   cwd: root,
@@ -415,6 +421,15 @@ try {
     })
   }
   const eventsFile = path('evidence/events.jsonl')
+  if (generatedFiles && (await observed(join(control, 'peer.jsonl'), '"stage":"measure-stream-emitted"'))) {
+    // Inside the real Turn checkpoint interval, before scripted Turn completion.
+    await mkdir(join(workspace, 'a'))
+    await mkdir(join(workspace, 'z'))
+    for (const file of ['a/report.csv', 'b.csv', 'c.csv', 'd.csv', 'z/report.csv']) {
+      await writeFile(join(workspace, file), 'output,value\n' + file + ',42\n', { flag: 'wx' })
+    }
+    await writeFile(join(control, 'continue'), '', { flag: 'wx' })
+  }
   if (name === 'panel-workspace-keys' && (await observed(eventsFile, '"name":"rename-selection"'))) {
     await rename(join(workspace, 'romeo.txt'), join(workspace, 'romero.txt'))
     await writeFile(join(control, 'selection-renamed'), '', { flag: 'wx' })

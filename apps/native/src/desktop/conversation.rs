@@ -24,6 +24,7 @@ mod retry;
 mod selection;
 mod sent;
 mod stopped;
+mod turn_files;
 mod work;
 use line::{faint, timestamp};
 
@@ -315,7 +316,7 @@ impl Desktop {
                 );
             } else {
                 let timeline = list(tab.list.clone(), move |index, window, cx| {
-                    weak.update(cx, |this, cx| this.turn(key, index, window, cx))
+                    weak.update(cx, |this, cx| this.turn(key, index, width, window, cx))
                         .unwrap_or_else(|_| div().into_any_element())
                 })
                 .w_full()
@@ -521,7 +522,14 @@ impl Desktop {
         )
     }
 
-    fn turn(&self, key: TabId, index: usize, window: &mut Window, cx: &mut Cx) -> AnyElement {
+    fn turn(
+        &self,
+        key: TabId,
+        index: usize,
+        width: f32,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
         let Some(tab) = self.tabs.get(&key) else {
             return div().into_any_element();
         };
@@ -847,42 +855,8 @@ impl Desktop {
         } else if !live {
             body = body.child(self.turn_branches(key, turn, p, cx));
         }
-        if !live
-            && let Some(bytebite_code_contracts::TurnChanges::Measured {
-                file_count,
-                additions,
-                deletions,
-                files,
-                ..
-            }) = &turn.changes
-            && (*file_count > 0 || !files.is_empty() || *additions > 0 || *deletions > 0)
-        {
-            let count = *file_count as usize + files.len();
-            let title = format!(
-                "{count} {} changed",
-                if count == 1 { "file" } else { "files" }
-            );
-            body = body.child(
-                action(
-                    format!("show-changes-{key}-{}", turn.id),
-                    "View changes",
-                    p,
-                    cx,
-                    move |this, w, cx| {
-                        this.activate(key, w, cx);
-                        this.show_inspector = true;
-                        this.sync_surface(w, cx);
-                        this.inspector
-                            .update(cx, |view, cx| view.show_changes(w, cx));
-                    },
-                )
-                .self_start()
-                .text_size(px(p.ui_size))
-                .child(title)
-                .child(div().text_color(p.success).child(format!("+{additions}")))
-                .child(div().text_color(p.danger).child(format!("−{deletions}")))
-                .child(mark("chevron-right", 14., faint(p))),
-            );
+        if !live {
+            body = self.append_turn_changes(body, key, turn, width, cx);
         }
         column()
             .id(format!("turn-{key}-{}", turn.id))
