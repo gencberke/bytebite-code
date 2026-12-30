@@ -1,4 +1,4 @@
-//! Only static PNG and JPEG parts in this presentation. Never resolve a relationship here.
+//! Only static PNG and JPEG parts in this Office package. Never resolve a relationship here.
 use super::super::{Budget, INVALID, LIMIT, Result};
 use image::{
     DynamicImage, Frame, ImageDecoder, ImageError, Limits,
@@ -20,14 +20,17 @@ fn decode_error(error: ImageError) -> &'static str {
     }
 }
 
-pub(super) fn read<R: Read + Seek>(
+pub(in crate::inspector::document::office) fn read<R: Read + Seek>(
     archive: &mut ZipArchive<R>,
     budget: &Budget,
     part: &str,
     remaining: &mut usize,
 ) -> Result<Arc<gpui::RenderImage>> {
     budget.check()?;
-    let name = part.strip_prefix("ppt/media/").ok_or(INVALID)?;
+    let name = part
+        .strip_prefix("ppt/media/")
+        .or_else(|| part.strip_prefix("word/media/"))
+        .ok_or(INVALID)?;
     let (stem, ext) = name.rsplit_once('.').ok_or(INVALID)?;
     if stem.is_empty() || name.contains(['/', '\\', ':', '\0']) {
         return Err(INVALID.into());

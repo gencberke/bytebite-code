@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Default)]
 pub(in crate::inspector) struct Content {
     pub(in crate::inspector) pages: BTreeMap<usize, Body>,
+    pub(super) pictures: super::word::Pictures,
     pub(super) sheets: Vec<String>,
     pub(super) failed: BTreeSet<usize>,
 }
@@ -32,7 +33,15 @@ pub(in crate::inspector) enum Block {
         centered: bool,
         indent: usize,
     },
-    Row(Vec<String>),
+    Picture(usize),
+    Row(Vec<Cell>),
+}
+
+#[derive(Default)]
+pub(in crate::inspector) struct Cell {
+    pub(super) text: String,
+    // Byte offsets are recorded only at UTF-8 boundaries.
+    pub(super) pictures: Vec<(usize, usize)>,
 }
 
 pub(super) fn read(
@@ -58,6 +67,7 @@ pub(super) fn read(
     layout.finish()?;
     if !slide {
         position.count = layout.pages.len();
+        page.office.pictures = super::word::Pictures::read(archive, budget, layout.pictures)?;
     }
     page.office.pages = layout
         .pages
@@ -83,17 +93,25 @@ struct Layout {
     bullet: bool,
     indent: usize,
     text: String,
-    cells: Option<Vec<String>>,
-    cell: String,
+    cells: Option<Vec<Cell>>,
+    cell: Cell,
+    pictures: Vec<Option<String>>,
 }
 
 impl Layout {
     fn accept(&mut self, token: Token<'_>) -> Result<()> {
         match token {
-            Token::Start(node) if matches!(node.local_name().into_inner(), "del" | "moveFrom") => {
+            Token::Start(node)
+                if matches!(node.local_name().into_inner(), "del" | "moveFrom")
+                    || (!self.slide && node.local_name().into_inner() == "Fallback") =>
+            {
                 self.hidden += 1
             }
-            Token::End("del" | "moveFrom") => self.hidden = self.hidden.saturating_sub(1),
+            Token::End(name)
+                if matches!(name, "del" | "moveFrom") || (!self.slide && name == "Fallback") =>
+            {
+                self.hidden = self.hidden.saturating_sub(1)
+            }
             _ if self.hidden != 0 => {}
             Token::Start(node) => {
                 let attr = |name: &str| -> Result<String> {
@@ -103,6 +121,15 @@ impl Layout {
                 };
                 match node.local_name().into_inner() {
                     "t" => self.inside = true,
+                    "blip" | "imagedata" if !self.slide => {
+                        let key = if node.local_name().into_inner() == "blip" {
+                            "r:embed"
+                        } else {
+                            "r:id"
+                        };
+                        let reference = attribute(node, key)?;
+                        self.picture(reference)?;
+                    }
                     "ph" if self.slide => {
                         self.title = matches!(attr("type")?.as_str(), "title" | "ctrTitle")
                     }
@@ -170,12 +197,31 @@ impl Layout {
                 let cells = self.cells.take().ok_or(INVALID)?;
                 let lines = cells
                     .iter()
-                    .map(|s| s.chars().count().div_ceil(20))
+                    .map(|cell| cell.text.chars().count().div_ceil(20) + cell.pictures.len() * 6)
                     .max()
                     .unwrap_or(0);
                 self.push(Block::Row(cells), lines + 1)?;
             }
             _ => {}
+        }
+        Ok(())
+    }
+
+    fn picture(&mut self, reference: Option<String>) -> Result<()> {
+        // Keep inline pictures at the boundary between the runs on either side.
+        if !self.text.is_empty() {
+            self.paragraph()?;
+            self.bullet = false;
+        }
+        let index = self.pictures.len();
+        if index >= super::PART_LIMIT {
+            return Err(LIMIT.into());
+        }
+        self.pictures.push(reference);
+        if self.cells.is_some() {
+            self.cell.pictures.push((self.cell.text.len(), index));
+        } else {
+            self.push(Block::Picture(index), 12)?;
         }
         Ok(())
     }
@@ -221,11 +267,17 @@ impl Layout {
         }
         let text = std::mem::take(&mut self.text);
         if self.cells.is_some() {
-            if !self.cell.is_empty() {
-                self.cell.push('\n');
+            if !self.cell.text.is_empty()
+                && self
+                    .cell
+                    .pictures
+                    .last()
+                    .is_none_or(|(at, _)| *at != self.cell.text.len())
+            {
+                self.cell.text.push('\n');
             }
-            self.cell.push_str(&text);
-            if self.cell.len() > 4096 {
+            self.cell.text.push_str(&text);
+            if self.cell.text.len() > 4096 {
                 return Err(LIMIT.into());
             }
             return Ok(());
@@ -292,6 +344,25 @@ mod tests {
     }
 
     #[test]
+    fn word_keeps_reading_order_and_picture_only_pages() {
+        let doc = parse(
+            r#"<w:document><w:body><w:p><w:r><w:t>Before</w:t>
+            <w:drawing><a:blip r:embed="rId1"/></w:drawing><w:t>After</w:t>
+            <w:br w:type="page"/><w:drawing><a:blip r:embed="rId1"/></w:drawing>
+            </w:r></w:p><w:del><w:drawing><a:blip r:embed="deleted"/></w:drawing></w:del>
+            </w:body></w:document>"#,
+            false,
+        )
+        .unwrap();
+        assert!(matches!(
+            &doc.pages[&0][..],
+            [Block::Paragraph {text: first, ..}, _, Block::Paragraph {text: last, ..}]
+                if first == "Before" && last == "After"
+        ));
+        assert_eq!(doc.pages[&1].len(), 1);
+    }
+
+    #[test]
     fn word_breaks_preserve_heading_runs_and_table_cell_boundaries() {
         let doc = parse(
             r#"<w:document><w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>
@@ -307,7 +378,7 @@ mod tests {
             matches!(&doc.pages[&0][..], [Block::Paragraph { heading:1, text, .. }] if text == "One & two")
         );
         assert!(
-            matches!(&doc.pages[&1][..], [Block::Row(cells)] if cells.as_slice() == ["A\nB","","C"])
+            matches!(&doc.pages[&1][..], [Block::Row(cells)] if cells.iter().map(|cell| cell.text.as_str()).eq(["A\nB","","C"]))
         );
     }
 

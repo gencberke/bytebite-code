@@ -36,6 +36,7 @@ impl Anchor {
 
 impl Inspector {
     pub(in crate::inspector) fn mount_office(&mut self, cx: &mut Context<Self>) {
+        self.screen.page.office.pictures.mount(cx);
         let page = &self.screen.page;
         let Some(doc) = &page.document else { return };
         if doc.source.format == Format::Pdf {
@@ -280,11 +281,12 @@ impl Inspector {
                 if matches!(group[0], Block::Row(_)) {
                     let mut table = div().id(("office-table", i)).w_full().overflow_x_scroll();
                     for (row, block) in group.iter().enumerate() {
-                        table = table.child(render_block(block, row, p, zoom));
+                        table =
+                            table.child(render_block(block, row, p, zoom, &page.office.pictures));
                     }
                     paper = paper.child(table);
                 } else {
-                    paper = paper.child(render_block(&group[0], i, p, zoom));
+                    paper = paper.child(render_block(&group[0], i, p, zoom, &page.office.pictures));
                 }
             }
         } else if page.office.failed.contains(&index) {
@@ -344,7 +346,13 @@ impl Inspector {
     }
 }
 
-fn render_block(block: &Block, index: usize, p: Palette, zoom: f32) -> AnyElement {
+fn render_block(
+    block: &Block,
+    index: usize,
+    p: Palette,
+    zoom: f32,
+    pictures: &super::word::Pictures,
+) -> AnyElement {
     match block {
         Block::Paragraph {
             text,
@@ -374,25 +382,45 @@ fn render_block(block: &Block, index: usize, p: Palette, zoom: f32) -> AnyElemen
                 )
                 .into_any_element()
         }
+        Block::Picture(slot) => pictures.render(*slot, zoom),
         Block::Row(cells) => {
             let mut row = div()
                 .id(("office-table-row", index))
                 .flex()
                 .w_full()
                 .text_size(px(p.ui_size * zoom));
-            for (i, value) in cells.iter().enumerate() {
-                row = row.child(
-                    div()
-                        .flex_1()
-                        .min_w(px(84. * zoom))
-                        .border_1()
-                        .border_color(p.border)
-                        .p_1()
-                        .child(
-                            gpui_base::SelectableText::new(("cell", i), value.clone())
-                                .in_paint_order(),
-                        ),
-                );
+            for (i, cell) in cells.iter().enumerate() {
+                let mut column = div()
+                    .id(("office-column", i))
+                    .flex_1()
+                    .min_w(px(84. * zoom))
+                    .border_1()
+                    .border_color(p.border)
+                    .p_1();
+                let mut start = 0;
+                for (part, &(end, picture)) in cell.pictures.iter().enumerate() {
+                    if start < end {
+                        column = column.child(
+                            gpui_base::SelectableText::new(
+                                ("cell", part),
+                                cell.text[start..end].to_owned(),
+                            )
+                            .in_paint_order(),
+                        );
+                    }
+                    column = column.child(pictures.render(picture, zoom));
+                    start = end;
+                }
+                if start < cell.text.len() {
+                    column = column.child(
+                        gpui_base::SelectableText::new(
+                            ("cell", cell.pictures.len()),
+                            cell.text[start..].to_owned(),
+                        )
+                        .in_paint_order(),
+                    );
+                }
+                row = row.child(column);
             }
             row.into_any_element()
         }

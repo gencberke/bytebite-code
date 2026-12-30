@@ -1,6 +1,7 @@
 //! A static page is all or nothing. Unrepresentable slides use the same
 //! reading layout as before, with a disclosure on the affected page.
 mod picture;
+pub(super) use picture::read as read_picture;
 mod shapes;
 mod view;
 
@@ -35,10 +36,16 @@ struct Links {
 
 // Accept only a direct sibling within this package. Never resolve a URI,
 // traverse a path or use a name supplied by a relationship as a disk path.
-fn target(path: &str, kind: &str) -> Option<String> {
-    let relative = path
-        .strip_prefix("../")
-        .or_else(|| path.strip_prefix("/ppt/"))?;
+fn target(path: &str, kind: &str, word: bool) -> Option<String> {
+    if word && kind != "image" {
+        return None;
+    }
+    let relative = if word {
+        path.strip_prefix("/word/").unwrap_or(path)
+    } else {
+        path.strip_prefix("../")
+            .or_else(|| path.strip_prefix("/ppt/"))?
+    };
     let (folder, name) = relative.split_once('/')?;
     if kind == "image" {
         if folder != "media"
@@ -59,7 +66,8 @@ fn target(path: &str, kind: &str) -> Option<String> {
             return None;
         }
     }
-    Some(format!("ppt/{relative}"))
+    let base = if word { "word" } else { "ppt" };
+    Some(format!("{base}/{relative}"))
 }
 
 fn links<R: Read + Seek>(
@@ -101,7 +109,9 @@ fn links<R: Read + Seek>(
         if kind != template && kind != "image" {
             return Ok(());
         }
-        let Some(part) = attribute(node, "Target")?.and_then(|s| target(&s, kind)) else {
+        let Some(part) =
+            attribute(node, "Target")?.and_then(|s| target(&s, kind, part == "word/document.xml"))
+        else {
             return Ok(());
         };
         if kind == "image" {
@@ -112,6 +122,13 @@ fn links<R: Read + Seek>(
         Ok(())
     })?;
     Ok(links)
+}
+
+pub(super) fn word_images<R: Read + Seek>(
+    archive: &mut ZipArchive<R>,
+    budget: &Budget,
+) -> Result<HashMap<String, String>> {
+    Ok(links(archive, budget, "word/document.xml", "image")?.images)
 }
 
 impl Shape {

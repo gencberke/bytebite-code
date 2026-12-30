@@ -3,6 +3,7 @@
 mod flow;
 mod layout;
 mod slide;
+mod word;
 pub(in crate::inspector) use flow::Anchor;
 pub(in crate::inspector) use layout::Content;
 
@@ -208,7 +209,7 @@ pub(super) fn read(
     }
     let format = position.source.format;
     if format == Format::Docx {
-        page.notice = "Reflowed pages · Images are omitted. Page breaks may differ.".into();
+        page.notice = "Reflowed pages · Picture placement and page breaks may differ.".into();
         layout::read(&mut archive, budget, "word/document.xml", position, page)?;
         return archive.into_inner().verify();
     }
