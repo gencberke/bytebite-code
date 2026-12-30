@@ -218,7 +218,9 @@ struct Hover {
 
 impl Tab {
     pub(super) fn cancel_turn_jump(&mut self) -> bool {
-        if !self.conversation.navigator.pending {
+        // Only scrolling a resident page can cancel a jump. A queued jump
+        // can still own the first transcript read when the list is empty.
+        if !self.conversation.navigator.pending || self.history.is_none() {
             return false;
         }
         // The resident history also receives every event during a jump.

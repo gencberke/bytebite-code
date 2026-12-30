@@ -250,6 +250,14 @@ impl Desktop {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await.map_err(|e| e.to_string()).and_then(|x| x);
+            // Exercise delayed reads without blocking the engine or the window.
+            #[cfg(feature = "driver")]
+            drop(
+                acceptance::HISTORY
+                    .acquire()
+                    .await
+                    .expect("driver history gate"),
+            );
             let _ = this.update_in(cx, |this, window, cx| {
                 this.finish_history(key, intent, result, window, cx);
             });
@@ -301,9 +309,18 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if abandoned && tab.generation == intent.generation {
-            // A palette jump may have replaced the initial history read.
-            // Load normally if there is no resident transcript to leave alone.
+        let current = tab.generation == intent.generation;
+        let task = matches!(intent.destination, Some(Destination::Task(_)));
+        // A Turn-only refresh can evict an older command from a long Turn.
+        // Keep the live page instead of focusing an incomplete task result.
+        let missed_task = task && replay.incomplete;
+        if current && (abandoned || !destination_valid || missed_task) {
+            if missed_task && destination_valid {
+                self.notice =
+                    Some("Activity changed while opening this task. Select it again.".into());
+            }
+            // Both search and task navigation can supersede the first read.
+            // A newer edit cancels the jump, not the Session's transcript.
             if tab.history.is_none() {
                 self.load(key, None, window, cx);
             } else {
@@ -312,7 +329,7 @@ impl Desktop {
             }
             return;
         }
-        if destination_valid && tab.generation == intent.generation {
+        if current {
             if replay.retry_on_error && result.is_err() && can_retry {
                 // This read began before reconnect. A valid result is usable,
                 // but one failure must not strand the tab on that old read.

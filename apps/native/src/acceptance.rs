@@ -168,6 +168,8 @@ enum Step {
         #[serde(default)]
         pending_fork: bool,
     },
+    HoldHistory,
+    ReleaseHistory,
     HoldPageReads,
     ReleasePageReads {
         #[serde(default)]
@@ -516,6 +518,7 @@ impl Plan {
         let mut first_receipt = None;
         let mut copy_permit = None;
         let mut recall_context: Option<super::Draft> = None;
+        let mut history_hold = None;
         let mut read_permits = None;
         let mut intake_permit = None;
         let mut pairing_feed = None;
@@ -716,6 +719,13 @@ impl Plan {
                     ensure!(Instant::now() < deadline, "no Quit confirmation sheet");
                     pause(cx).await;
                 },
+                Step::HoldHistory => {
+                    ensure!(history_hold.is_none(), "history publication already held");
+                    history_hold = Some(HISTORY.try_acquire().context("history publication busy")?);
+                }
+                Step::ReleaseHistory => {
+                    drop(history_hold.take().context("history publication not held")?);
+                }
                 Step::HoldPageReads => {
                     ensure!(read_permits.is_none(), "page reads already held");
                     read_permits = Some(Desktop::hold_page_reads().context("page read in flight")?);
@@ -2386,6 +2396,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
         "draft_skills":tab.map(|t| t.draft.skills.len()),
+        "history_opening":tab.is_some_and(|t| t.opening.is_some()),
         "history":history.is_some(),"turns":history.map(|h| h.turns.len()),
         "turn_id":turn.map(|t| &t.id),
         "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
@@ -2673,6 +2684,8 @@ fn archive_target(cx: &App, control: ArchiveControl) -> Option<gpui::AnyElement>
     (target.control == Control::Archive(control))
         .then(|| control_target(target.key, target.control).into_any_element())
 }
+
+pub(super) static HISTORY: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
 pub(super) static INTAKE: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
 
