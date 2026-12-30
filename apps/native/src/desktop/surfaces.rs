@@ -6,6 +6,7 @@ use crate::remote::archive::Archived;
 pub(super) enum Listed {
     Active { epoch: String, session: String },
     Archived(Archived),
+    Search(Box<crate::search::PeerChoice>),
 }
 
 impl Listed {
@@ -13,6 +14,7 @@ impl Listed {
         match self {
             Self::Active { epoch, .. } => epoch,
             Self::Archived(row) => &row.epoch,
+            Self::Search(hit) => &hit.epoch,
         }
     }
 
@@ -20,6 +22,13 @@ impl Listed {
         match self {
             Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session),
             Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
+            Self::Search(hit) => {
+                &hit.peer == peer
+                    && desktop
+                        .search
+                        .as_ref()
+                        .is_some_and(|s| s.read(cx).current_choice(hit, s.entity_id()))
+            }
         }
     }
 }
@@ -259,6 +268,11 @@ impl Desktop {
             match target {
                 Some(Listed::Active { epoch, session }) => view.open_listed(epoch, session, false),
                 Some(Listed::Archived(row)) => view.open_listed(row.epoch, row.session, true),
+                Some(Listed::Search(choice)) => {
+                    self.search_picks
+                        .remember_peer(&choice.grant, &choice.query, &choice.session);
+                    view.open_search(choice.epoch, choice.session, choice.hit);
+                }
                 None => {}
             }
             self.sidebar_state.transfer_to_reader(&peer, &mut view);

@@ -1916,6 +1916,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .sum();
     let viewport = w.viewport_size();
     let peer_group = d.driver_archive_group();
+    let peer_hit = d
+        .peer
+        .as_ref()
+        .and_then(|peer| peer.read(cx).driver_search_hit());
     let remote_page = d
         .peer
         .as_ref()
@@ -2038,6 +2042,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
             ("peer_active".into(),json!(active_peer.is_some())),
             ("peer_view".into(), json!(d.peer.is_some())),
+            ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
+            ("peer_hit_session".into(), json!(peer_hit.map(|(session, _)| session))),
+            ("peer_hit_sha256".into(), json!(peer_hit.map(|(_, text)| {
+                use sha2::{Digest, Sha256};
+                format!("{:x}", Sha256::digest(text.as_bytes()))
+            }))),
             ("peer_archive".into(), json!(peer_group.as_ref().map(|(name,rows,manage,_)|json!({"label":name,"rows":rows,"manage":manage})))),
             ("peer_archived_id".into(), json!(peer_group.as_ref().and_then(|(_,_,_,row)|match row.as_ref()? {
                 super::sidebar::ArchiveTarget::Peer(row) => Some(&row.session),

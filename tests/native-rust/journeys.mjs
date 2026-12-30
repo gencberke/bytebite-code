@@ -1018,7 +1018,7 @@ const pair = (phase) => ({ op: 'desktop_pair', phase })
 
 export const journeys = {
   'archive-host': {
-    reply: 'Completed',
+    reply: 'Completed skylark review.',
     steps: [
       ...archiveOn('archive-host'),
       pair('host'),
@@ -1042,7 +1042,7 @@ export const journeys = {
     ]
   },
   'archive-reader': {
-    reply: 'Completed',
+    reply: 'Completed skyline review.',
     steps: [
       ...archiveOn('archive-reader'),
       pair('read'),
@@ -1080,6 +1080,33 @@ export const journeys = {
       wait({ activity: true, peer_active: true, sessions: 0, archived_rows: 1 }),
       sidebar('restore'),
       wait({ sessions: 1, archived_rows: 0, peer_active: true, draft_bytes: Buffer.byteLength(unsent) }),
+      // Before starting either Undo clock, find both replies and narrow to
+      // the host. Result arrival order must not decide which row Enter opens.
+      { op: 'action', action: 'search' },
+      wait({ search_field: true }),
+      { op: 'input', target: 'search', text: 'skyl', submit: false },
+      wait({ search_field: true, palette_messages: 2 }),
+      capture,
+      { op: 'input', target: 'search', text: 'ark', submit: false },
+      wait({ search_field: true, palette_messages: 1 }),
+      { op: 'input', target: 'search', text: '', submit: true },
+      wait({
+        search: false,
+        search_field: false,
+        peer_view: true,
+        peer_hit_sha256: createHash('sha256').update('skylark').digest('hex')
+      }),
+      capture,
+      sidebar('this_computer'),
+      wait({
+        ...archiveGroup(true, 0),
+        archived_rows: 0,
+        editor: true,
+        session: false,
+        peer_active: true,
+        sessions: 1
+      }),
+      { op: 'check_draft', new_session: true, text: unsent },
       sidebar('hover'),
       sidebar('quick_archive'),
       wait({ sessions: 0, archived_rows: 1, archive_pending: false, archive_undo: true, peer_undo: false }),
@@ -3320,10 +3347,30 @@ function checkSingleTurn(name, trace, events, params, threadId) {
 export function checkComputerArchive(hostEvents, readerEvents) {
   const frames = (events) => events.filter((e) => e.capture).map((e) => e.state)
   const [original, archived, restored, rearchived, independent, undone] = frames(hostEvents)
-  const [local, kept, readOnly, reading, manage, after, refreshed, a, b, fallback, again, previous, final] =
-    frames(readerEvents)
+  const [
+    local,
+    kept,
+    readOnly,
+    reading,
+    manage,
+    after,
+    refreshed,
+    palette,
+    hit,
+    a,
+    b,
+    fallback,
+    again,
+    previous,
+    final
+  ] = frames(readerEvents)
   assert.ok(original.session_id && local.session_id)
   assert.notEqual(local.session_id, original.session_id)
+  assert.equal(palette.only_session, local.session_id)
+  assert.equal(palette.palette_messages, 2)
+  assert.ok(palette.search_field && hit.peer_view && !hit.search)
+  assert.equal(hit.peer_hit_session, original.session_id)
+  assert.equal(hit.peer_hit_sha256, createHash('sha256').update('skylark').digest('hex'))
   const copied = readerEvents.find((event) => event.state?.sidebar_action === 'copy_archive_session')
   assert.equal(copied?.state.copy_sha256, createHash('sha256').update(original.session_id).digest('hex'))
   for (const frame of [kept, readOnly, manage, after, refreshed, a, b, fallback, again, previous, final])

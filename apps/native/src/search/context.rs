@@ -1,4 +1,5 @@
 use super::{MAX_PICKS, Palette, commands};
+use crate::remote::ReadGrant;
 use crate::{
     activity::{
         listed_sessions,
@@ -13,27 +14,49 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 /// In-memory ranking belongs to a window and disappears with it.
 #[derive(Clone, Default)]
-pub struct Picks(Rc<RefCell<Vec<(String, String)>>>);
+pub struct Picks(Rc<RefCell<Vec<Pick>>>);
+struct Pick {
+    grant: Option<ReadGrant>,
+    query: String,
+    session: String,
+}
+
 impl Picks {
     pub fn remember(&self, query: &str, id: &str) {
+        self.record(None, query, id)
+    }
+    pub fn remember_peer(&self, grant: &ReadGrant, query: &str, id: &str) {
+        self.record(Some(grant), query, id)
+    }
+    fn record(&self, grant: Option<&ReadGrant>, query: &str, id: &str) {
         let key = query.trim().to_lowercase();
         if key.is_empty() {
             return;
         }
         let mut picks = self.0.borrow_mut();
-        picks.retain(|(q, _)| *q != key);
-        picks.push((key, id.into()));
+        picks.retain(|p| p.query != key || p.grant.as_ref() != grant);
+        picks.push(Pick {
+            grant: grant.cloned(),
+            query: key,
+            session: id.into(),
+        });
         if picks.len() > MAX_PICKS {
             picks.remove(0);
         }
     }
     pub(super) fn get(&self, query: &str) -> Option<String> {
+        self.lookup(None, query)
+    }
+    pub(super) fn peer_pick(&self, grant: &ReadGrant, query: &str) -> Option<String> {
+        self.lookup(Some(grant), query)
+    }
+    fn lookup(&self, grant: Option<&ReadGrant>, query: &str) -> Option<String> {
         let key = query.trim().to_lowercase();
         self.0
             .borrow()
             .iter()
-            .find(|(q, _)| *q == key)
-            .map(|(_, id)| id.clone())
+            .find(|p| p.query == key && p.grant.as_ref() == grant)
+            .map(|p| p.session.clone())
     }
 }
 

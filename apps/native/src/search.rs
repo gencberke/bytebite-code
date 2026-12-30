@@ -40,6 +40,8 @@ use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::theme::Palette;
 mod commands;
+mod computers;
+pub use computers::PeerChoice;
 mod context;
 mod rows;
 pub use commands::PaletteAction;
@@ -83,6 +85,7 @@ pub enum SearchEvent {
         /// The palette stays a palette until the host admits this result.
         hit: Option<Box<bytebite_code_contracts::SessionFindResults>>,
     },
+    OpenPeer(Box<PeerChoice>),
     Run(PaletteAction),
 }
 
@@ -90,6 +93,13 @@ pub enum SearchEvent {
 /// palette; `session == Some(id)` is the Find bar for that Session.
 pub struct SearchView {
     engine: LocalWorkspace,
+    remote: crate::remote::Remote,
+    computers: Vec<computers::Computer>,
+    inventory: Option<Task<()>>,
+    discovering: bool,
+    inventory_failed: bool,
+    presentation: u64,
+    pending_slot: Option<Slot>,
     session: Option<String>,
     palette: Palette,
     input: Entity<InputState>,
@@ -134,8 +144,8 @@ enum FindStatus {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Slot {
     Action(usize),
-    Session(usize),
-    Message(usize),
+    Session(Option<usize>, usize),
+    Message(Option<usize>, usize),
     Retry,
     Disabled,
 }
@@ -163,12 +173,14 @@ enum BuiltRow {
         matches: Vec<Range<usize>>,
     },
     Session {
+        owner: Option<usize>,
         index: usize,
         title: String,
         matches: Vec<Range<usize>>,
         time: String,
     },
     Message {
+        owner: Option<usize>,
         index: usize,
         snippet: String,
         matches: Vec<Range<usize>>,
@@ -185,8 +197,8 @@ impl BuiltRow {
     fn slot(&self) -> Slot {
         match self {
             Self::Action { action, .. } => Slot::Action(*action),
-            Self::Session { index, .. } => Slot::Session(*index),
-            Self::Message { index, .. } => Slot::Message(*index),
+            Self::Session { owner, index, .. } => Slot::Session(*owner, *index),
+            Self::Message { owner, index, .. } => Slot::Message(*owner, *index),
             Self::Status { .. } => Slot::Disabled,
             Self::Retry => Slot::Retry,
         }
@@ -205,6 +217,7 @@ enum OpenOutcome {
 impl SearchView {
     pub fn new(
         engine: LocalWorkspace,
+        remote: crate::remote::Remote,
         context: SearchContext,
         session: Option<String>,
         palette: Palette,
@@ -220,6 +233,13 @@ impl SearchView {
         let subscriptions = vec![cx.subscribe_in(&input, window, Self::on_input_event)];
         let mut view = Self {
             engine,
+            remote,
+            computers: Vec::new(),
+            inventory: None,
+            discovering: false,
+            inventory_failed: false,
+            presentation: 0,
+            pending_slot: None,
             session,
             palette,
             input,
@@ -246,6 +266,8 @@ impl SearchView {
         };
         view.bind_keys(cx);
         if view.session.is_none() {
+            view.discovering = true;
+            view.watch_computers(cx);
             view.start_palette_search(true, window, cx);
         }
         view.input.update(cx, |state, cx| state.focus(window, cx));
@@ -352,6 +374,8 @@ impl SearchView {
         self.search_task = None;
         self.preview = None;
         self.partial = false;
+        self.search_computers(cx);
+        self.pending_slot = None;
         self.slot_groups.clear();
         self.selected = None;
         if clear_missing {
@@ -431,6 +455,14 @@ impl SearchView {
                 }
                 view.preview = None;
                 view.partial = false;
+                let slot = view.selected_slot();
+                let preview_id = match slot {
+                    Some(Slot::Session(None, i)) => view
+                        .results(None)
+                        .and_then(|p| p.sessions.get(i))
+                        .map(|s| s.session_id.clone()),
+                    _ => None,
+                };
                 view.slot_groups.clear();
                 view.palette_state = match result {
                     Ok(mut results) if results.epoch == view.context.epoch => {
@@ -438,6 +470,13 @@ impl SearchView {
                         PaletteState::Ready(results)
                     }
                     _ => PaletteState::Error,
+                };
+                view.pending_slot = match preview_id {
+                    Some(id) => view
+                        .results(None)
+                        .and_then(|p| p.sessions.iter().position(|s| s.session_id == id))
+                        .map(|i| Slot::Session(None, i)),
+                    None => slot,
                 };
                 view.selected = None;
                 cx.notify();
@@ -463,6 +502,7 @@ impl SearchView {
         self.find_task = None;
         self.preview = None;
         self.opening = true;
+        self.search_computers(cx);
         cx.notify();
 
         let engine = self.engine.clone();
@@ -511,6 +551,8 @@ impl SearchView {
                         turn_position,
                         hit,
                     }) => {
+                        view.inventory = None;
+                        view.computers.clear();
                         cx.emit(SearchEvent::Open {
                             session_id,
                             turn_position: Some(turn_position),
@@ -525,6 +567,7 @@ impl SearchView {
                         view.start_palette_search(false, window, cx);
                     }
                     Err(_) => {
+                        view.search_computers(cx);
                         view.palette_state = PaletteState::Error;
                         cx.notify();
                     }
@@ -573,6 +616,19 @@ impl SearchView {
             input.focus(window, cx);
         });
         cx.notify();
+    }
+
+    /// A message-only result list with a keyboard selection, after all
+    /// placeholder, error and action rows have left the rendered palette.
+    #[cfg(feature = "driver")]
+    pub fn driver_palette_messages(&self) -> Option<usize> {
+        let (section, row) = self.selected?;
+        let slots = self.slot_groups.iter().flatten();
+        (!self.is_find()
+            && !self.opening
+            && self.is_selectable(section, row)
+            && slots.clone().all(|slot| matches!(slot, Slot::Message(..))))
+        .then(|| slots.count())
     }
 
     #[cfg(feature = "driver")]
@@ -760,6 +816,11 @@ impl SearchView {
         }
     }
 
+    fn selected_slot(&self) -> Option<Slot> {
+        let (section, row) = self.selected?;
+        self.slot_groups.get(section)?.get(row).copied()
+    }
+
     fn activate_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((section, row)) = self.selected else {
             return;
@@ -791,36 +852,50 @@ impl SearchView {
                     cx.emit(SearchEvent::Run(command.action.clone()));
                 }
             }
-            Slot::Session(index) => {
-                let session_id = match &self.palette_state {
-                    PaletteState::Ready(results) => results
-                        .sessions
-                        .get(index)
-                        .map(|session| session.session_id.clone()),
-                    _ => None,
-                };
-                if let Some(session_id) = session_id {
-                    cx.emit(SearchEvent::Open {
-                        session_id,
-                        turn_position: None,
-                        hit: None,
-                    });
+            Slot::Session(owner, index) => {
+                if let Some(session) = self.results(owner).and_then(|r| r.sessions.get(index)) {
+                    if let Some(computer) = owner {
+                        self.choose_computer(
+                            computer,
+                            session.session_id.clone(),
+                            None,
+                            window,
+                            cx,
+                        );
+                    } else {
+                        cx.emit(SearchEvent::Open {
+                            session_id: session.session_id.clone(),
+                            turn_position: None,
+                            hit: None,
+                        });
+                    }
                 }
             }
-            Slot::Message(index) => {
-                let data = match &self.palette_state {
-                    PaletteState::Ready(results) => results
-                        .messages
-                        .get(index)
-                        .cloned()
-                        .map(|message| (message, results.epoch.clone())),
-                    _ => None,
-                };
-                if let Some((message, epoch)) = data {
-                    self.open_message(message, epoch, window, cx);
+            Slot::Message(owner, index) => {
+                if let Some(results) = self.results(owner)
+                    && let Some(hit) = results.messages.get(index)
+                {
+                    if let Some(computer) = owner {
+                        self.choose_computer(
+                            computer,
+                            hit.session_id.clone(),
+                            Some(hit.clone()),
+                            window,
+                            cx,
+                        );
+                    } else {
+                        self.open_message(hit.clone(), results.epoch.clone(), window, cx);
+                    }
                 }
             }
-            Slot::Retry => self.start_palette_search(true, window, cx),
+            Slot::Retry => {
+                self.inventory = None;
+                self.inventory_failed = false;
+                self.computers.clear();
+                self.discovering = true;
+                self.watch_computers(cx);
+                self.start_palette_search(true, window, cx);
+            }
             Slot::Disabled => {}
         }
     }
@@ -921,6 +996,23 @@ impl SearchView {
 
     // MARK: Model
 
+    fn results(&self, owner: Option<usize>) -> Option<&SessionSearchResults> {
+        if let Some(i) = owner {
+            return self.computers.get(i)?.page.as_ref();
+        }
+        match &self.palette_state {
+            PaletteState::Ready(page) => Some(page),
+            _ => None,
+        }
+    }
+
+    fn metadata(&self, owner: Option<usize>, session: &str) -> Option<&context::Row> {
+        match owner {
+            Some(i) => self.computers.get(i)?.rows.get(session),
+            None => self.context.rows.get(session),
+        }
+    }
+
     fn build_palette_model(&self) -> PaletteModel {
         let now = now_ms();
         let mut groups = Vec::new();
@@ -939,98 +1031,111 @@ impl SearchView {
             };
         }
 
-        if self.opening || matches!(self.palette_state, PaletteState::Searching) {
+        if self.opening {
             return PaletteModel {
-                groups: Vec::new(),
-                empty: None,
+                groups,
+                empty,
                 searching: true,
             };
         }
 
-        match &self.palette_state {
-            PaletteState::Error => {
-                let rows = vec![
-                    BuiltRow::Status {
-                        text: "Could not search sessions.".to_string(),
-                    },
-                    BuiltRow::Retry,
-                ];
-                let slots = rows.iter().map(BuiltRow::slot).collect();
-                groups.push(BuiltGroup {
-                    heading: None,
-                    rows,
-                    slots,
+        let mut pending = self.partial
+            || self.discovering
+            || matches!(self.palette_state, PaletteState::Searching);
+        let mut titles = Vec::new();
+        let mut messages = Vec::new();
+        let mut failed = Vec::new();
+        if self.inventory_failed {
+            failed.push(BuiltRow::Status {
+                text: "Could not search other computers.".into(),
+            })
+        }
+        let mut append = |owner: Option<usize>, results: &SessionSearchResults| {
+            for (index, session) in results.sessions.iter().enumerate() {
+                titles.push(BuiltRow::Session {
+                    owner,
+                    index,
+                    title: session.title.clone(),
+                    matches: utf16_ranges_to_byte_ranges(&session.title, &session.title_matches),
+                    time: activity_time_label(session.recent_at_ms, now),
                 });
-                if let Some(group) = action_group(&self.context.actions, &self.query) {
-                    groups.push(group);
-                }
             }
-            PaletteState::Ready(results) => {
-                let recent = results.query.trim().is_empty();
-                if recent {
-                    if !results.sessions.is_empty() {
-                        groups.push(session_group("Recent", &results.sessions, now));
-                    }
-                    if let Some(group) = action_group(&self.context.actions, &self.query) {
-                        groups.push(group);
-                    }
-                    if groups.is_empty() {
-                        empty = Some("No other sessions yet.".to_string());
-                    }
-                } else {
-                    if !results.sessions.is_empty() {
-                        groups.push(session_group("Sessions", &results.sessions, now));
-                    }
-                    if let Some(group) = action_group(&self.context.actions, &self.query) {
-                        groups.push(group);
-                    }
-                    if self.partial {
-                        groups.push(BuiltGroup {
-                            heading: None,
-                            rows: vec![BuiltRow::Status {
-                                text: "Searching…".into(),
-                            }],
-                            slots: vec![Slot::Disabled],
-                        });
-                    }
-                    if !results.messages.is_empty() {
-                        let rows: Vec<BuiltRow> = results
-                            .messages
-                            .iter()
-                            .enumerate()
-                            .map(|(index, message)| BuiltRow::Message {
-                                index,
-                                snippet: message.snippet.clone(),
-                                matches: utf16_ranges_to_byte_ranges(
-                                    &message.snippet,
-                                    &message.snippet_matches,
-                                ),
-                                author: message.author,
-                                time: activity_time_label(message.created_at_ms, now),
-                            })
-                            .collect();
-                        let slots = rows.iter().map(BuiltRow::slot).collect();
-                        groups.push(BuiltGroup {
-                            heading: Some("Messages"),
-                            rows,
-                            slots,
-                        });
-                    }
-                    if groups.is_empty() {
-                        empty = Some(format!(
-                            "No session, message or action matches “{}”.",
-                            self.query
-                        ));
-                    }
-                }
+            for (index, message) in results.messages.iter().enumerate() {
+                messages.push(BuiltRow::Message {
+                    owner,
+                    index,
+                    snippet: message.snippet.clone(),
+                    matches: utf16_ranges_to_byte_ranges(
+                        &message.snippet,
+                        &message.snippet_matches,
+                    ),
+                    author: message.author,
+                    time: activity_time_label(message.created_at_ms, now),
+                });
             }
+        };
+        match &self.palette_state {
+            PaletteState::Ready(results) => append(None, results),
+            PaletteState::Error => failed.push(BuiltRow::Status {
+                text: "Could not search sessions.".into(),
+            }),
             PaletteState::Searching => {}
         }
-
+        for (i, c) in self.computers.iter().enumerate() {
+            if c.task.is_some() {
+                pending = true
+            } else if let Some(page) = &c.page {
+                append(Some(i), page);
+            } else if !c.label.is_empty() {
+                failed.push(BuiltRow::Status {
+                    text: format!("Could not search {}.", c.label),
+                })
+            }
+        }
+        let group = |heading, rows: Vec<BuiltRow>| BuiltGroup {
+            heading,
+            slots: rows.iter().map(BuiltRow::slot).collect(),
+            rows,
+        };
+        let recent = self.query.trim().is_empty();
+        if !titles.is_empty() {
+            groups.push(group(
+                Some(if recent { "Recent" } else { "Sessions" }),
+                titles,
+            ));
+        }
+        if !matches!(self.palette_state, PaletteState::Searching)
+            && let Some(actions) = action_group(&self.context.actions, &self.query)
+        {
+            groups.push(actions);
+        }
+        if !messages.is_empty() {
+            groups.push(group(Some("Messages"), messages));
+        }
+        if !failed.is_empty() {
+            failed.push(BuiltRow::Retry);
+            groups.push(group(None, failed));
+        }
+        if groups.is_empty() && !pending {
+            empty = Some(if recent {
+                "No other sessions yet.".to_string()
+            } else {
+                format!("No session, message or action matches “{}”.", self.query)
+            });
+        }
+        let searching = pending && groups.is_empty();
+        if pending && !searching {
+            groups.push(group(
+                None,
+                vec![BuiltRow::Status {
+                    text: "Searching…".into(),
+                }],
+            ));
+        }
         PaletteModel {
             groups,
             empty,
-            searching: false,
+            searching,
         }
     }
 
@@ -1040,12 +1145,29 @@ impl SearchView {
         let palette = self.palette;
         let meta_size = meta_size(palette);
         let model = self.build_palette_model();
-        self.slot_groups = model
+        let wanted = self.pending_slot.take().or_else(|| self.selected_slot());
+        let next: Vec<_> = model
             .groups
             .iter()
             .map(|group| group.slots.clone())
             .collect();
-        let selection_changed = self.normalize_selection();
+        if next != self.slot_groups {
+            self.presentation = self.presentation.wrapping_add(1);
+        }
+        self.slot_groups = next;
+        let old = self.selected;
+        self.selected = wanted.and_then(|slot| {
+            self.slot_groups
+                .iter()
+                .enumerate()
+                .find_map(|(section, group)| {
+                    group
+                        .iter()
+                        .position(|s| *s == slot)
+                        .map(|row| (section, row))
+                })
+        });
+        let selection_changed = self.normalize_selection() || old != self.selected;
         self.row_flat = model
             .groups
             .iter()
@@ -1174,10 +1296,11 @@ impl SearchView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let meta_size = meta_size(palette);
+        let position = (section, row_index, self.presentation);
         match row {
             BuiltRow::Action { action, matches } => {
                 let spec = &self.context.actions[*action];
-                base_row(flat_index, section, row_index, selected, palette, cx)
+                base_row(flat_index, position, selected, palette, cx)
                     .items_center()
                     .aria_label(spec.label.clone())
                     .child(mark(spec.icon, 16., palette))
@@ -1207,18 +1330,27 @@ impl SearchView {
                     .into_any_element()
             }
             BuiltRow::Session {
+                owner,
                 index,
                 title,
                 matches,
                 time,
             } => {
-                let PaletteState::Ready(results) = &self.palette_state else {
+                let Some(meta) = self
+                    .results(*owner)
+                    .and_then(|r| r.sessions.get(*index))
+                    .and_then(|r| self.metadata(*owner, &r.session_id))
+                else {
                     return div().into_any_element();
                 };
-                let meta = &self.context.rows[&results.sessions[*index].session_id];
-                base_row(flat_index, section, row_index, selected, palette, cx)
+                let label = if owner.is_none() && !self.computers.is_empty() {
+                    format!("This computer · {}", meta.project)
+                } else {
+                    meta.project.clone()
+                };
+                base_row(flat_index, position, selected, palette, cx)
                     .items_center()
-                    .aria_label(title.clone())
+                    .aria_label(format!("{title}, {label}"))
                     .child(
                         div()
                             .size(px(20.))
@@ -1242,7 +1374,7 @@ impl SearchView {
                             .truncate()
                             .text_size(px(meta_size))
                             .text_color(palette.muted)
-                            .child(meta.project.clone()),
+                            .child(label.clone()),
                     )
                     .child(
                         div()
@@ -1256,24 +1388,33 @@ impl SearchView {
                     .into_any_element()
             }
             BuiltRow::Message {
+                owner,
                 index,
                 snippet,
                 matches,
                 author,
                 time,
             } => {
-                let PaletteState::Ready(results) = &self.palette_state else {
+                let Some(meta) = self
+                    .results(*owner)
+                    .and_then(|r| r.messages.get(*index))
+                    .and_then(|r| self.metadata(*owner, &r.session_id))
+                else {
                     return div().into_any_element();
                 };
-                let meta = &self.context.rows[&results.messages[*index].session_id];
+                let label = if owner.is_none() && !self.computers.is_empty() {
+                    format!("This computer · {}", meta.project)
+                } else {
+                    meta.project.clone()
+                };
                 let (icon, who) = match author {
                     MessageAuthor::User => ("user", "Your message"),
                     MessageAuthor::Assistant => ("message-circle", "Agent reply"),
                 };
-                base_row(flat_index, section, row_index, selected, palette, cx)
+                base_row(flat_index, position, selected, palette, cx)
                     .items_start()
                     .py(px(8.))
-                    .aria_label(format!("{who}, {}, {snippet}", meta.title))
+                    .aria_label(format!("{who}, {}, {label}, {snippet}", meta.title))
                     .child(mark(icon, 14., palette))
                     .child(
                         div()
@@ -1306,12 +1447,7 @@ impl SearchView {
                                             .child(meta.title.clone()),
                                     )
                                     .child("·")
-                                    .child(
-                                        div()
-                                            .max_w(px(168.))
-                                            .truncate()
-                                            .child(meta.project.clone()),
-                                    )
+                                    .child(div().max_w(px(168.)).truncate().child(label.clone()))
                                     .child("·")
                                     .child(time.clone()),
                             ),
@@ -1319,7 +1455,7 @@ impl SearchView {
                     .into_any_element()
             }
             BuiltRow::Status { text } => status_row(text, palette, false),
-            BuiltRow::Retry => base_row(flat_index, section, row_index, selected, palette, cx)
+            BuiltRow::Retry => base_row(flat_index, position, selected, palette, cx)
                 .items_center()
                 .aria_label("Retry")
                 .child(
@@ -1508,8 +1644,7 @@ fn panel_shell(
 
 fn base_row(
     flat_index: usize,
-    section: usize,
-    row_index: usize,
+    (section, row_index, presentation): (usize, usize, u64),
     selected: bool,
     palette: Palette,
     cx: &mut Context<SearchView>,
@@ -1532,12 +1667,14 @@ fn base_row(
         .role(Role::ListBoxOption)
         .aria_selected(selected)
         .on_hover(cx.listener(move |view, hovered: &bool, window, cx| {
-            if *hovered {
+            if *hovered && view.presentation == presentation {
                 view.select_slot(section, row_index, window, cx);
             }
         }))
         .on_click(cx.listener(move |view, _: &ClickEvent, window, cx| {
-            view.activate_slot(section, row_index, window, cx);
+            if view.presentation == presentation {
+                view.activate_slot(section, row_index, window, cx);
+            }
         }))
 }
 
@@ -1713,29 +1850,6 @@ fn action_group(commands: &[Spec], query: &str) -> Option<BuiltGroup> {
         rows,
         slots,
     })
-}
-
-fn session_group(
-    heading: &'static str,
-    sessions: &[bytebite_code_contracts::SessionTitleMatch],
-    now: f64,
-) -> BuiltGroup {
-    let rows: Vec<BuiltRow> = sessions
-        .iter()
-        .enumerate()
-        .map(|(index, session)| BuiltRow::Session {
-            index,
-            title: session.title.clone(),
-            matches: utf16_ranges_to_byte_ranges(&session.title, &session.title_matches),
-            time: activity_time_label(session.recent_at_ms, now),
-        })
-        .collect();
-    let slots = rows.iter().map(BuiltRow::slot).collect();
-    BuiltGroup {
-        heading: Some(heading),
-        rows,
-        slots,
-    }
 }
 
 fn words_of(text: &str) -> Vec<String> {

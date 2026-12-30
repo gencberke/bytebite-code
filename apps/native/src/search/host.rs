@@ -50,6 +50,7 @@ impl Desktop {
         let search = cx.new(|cx| {
             SearchView::new(
                 self.host.workspace.clone(),
+                self.remote.clone(),
                 context,
                 session,
                 self.palette,
@@ -77,6 +78,19 @@ impl Desktop {
                 match event {
                     SearchEvent::Close => return,
                     SearchEvent::ClearReveal => return cx.notify(),
+                    SearchEvent::OpenPeer(choice) => {
+                        if finding || !source.read(cx).current_choice(choice, source.entity_id()) {
+                            source.update(cx, |view, cx| view.unavailable(window, cx));
+                            return;
+                        }
+                        this.open_peer_at(
+                            choice.peer.clone(),
+                            choice.label.clone(),
+                            Some(crate::desktop::surfaces::Listed::Search(choice.clone())),
+                            window,
+                            cx,
+                        );
+                    }
                     SearchEvent::Open {
                         session_id,
                         turn_position,
