@@ -84,3 +84,21 @@ instead of repeating the same arrangement. The final intake pair took
 8.95 s after an 11.2 s diagnostic build. Windows verified 53 client tests
 in 4.40 s at `c19bad0c` after separate 15 min 31 s app and 8 min 55 s test
 builds. That session had no interactive desktop.
+
+The Gemini Neon xHigh review of `d7317348` (`review/recovery-complete-neon.md`)
+identified a skipped page when a check ended early. The regression lost
+the only real hit between plain misses. A scan now advances only after the
+window applies a full page of successful misses. A hit resets the cursor,
+an abandoned read leaves it alone and a changed prefix starts at the newest
+conflict. Seven focused checks passed in 0.49 s. The amended regression
+also inserted new attempts between pages. The second app termination
+(`crash-v2/yes.log`) recovered the unsent suffix with all 32 distinct
+other IDs intact and one provider start.
+
+The other two findings proposed suppressing a different keyboard action
+during a pending check. Keep beta.1's existing primary and alternate
+bindings. `session-composer.tsx` and `composer-flow.ts` keep the original
+action on its shortcut and allow a distinct offered action. This is the
+[different action rule](../specs/durable-history.md#transactions-and-recovery).
+The modifier proof covers both a real alternate and the case where only
+one action was available. A modifier alone cannot invent an alternate.

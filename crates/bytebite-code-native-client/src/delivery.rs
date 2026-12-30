@@ -41,7 +41,7 @@ pub struct Editor {
     session: Option<String>,
     side: bool,
     loaded: bool,
-    checked_through: Option<String>,
+    checked_through: Option<CheckPosition>,
 }
 
 impl Editor {
@@ -78,14 +78,28 @@ pub struct Delivered {
     pub unavailable: bool,
 }
 
-pub struct PendingRead {
+// Only the prefix of plain misses can be skipped. A new request or a
+// newly prioritised attachment conflict moves the head of that prefix.
+#[derive(Clone, PartialEq)]
+struct CheckPosition {
+    head: String,
+    through: String,
+    count: usize,
+}
+
+struct Scan {
     editor: Editor,
+    next: Option<CheckPosition>,
+}
+
+pub struct PendingRead {
+    scan: Scan,
     token: String,
     result: DeliveryCheck,
 }
 
 pub struct PendingProof {
-    editor: Editor,
+    scan: Scan,
     outcome: Evidence,
 }
 
@@ -96,7 +110,7 @@ impl PendingRead {
     pub async fn wait(self, limit: std::time::Duration) -> Result<PendingProof, String> {
         let outcome = self.result.wait(limit).await?;
         Ok(PendingProof {
-            editor: self.editor,
+            scan: self.scan,
             outcome,
         })
     }
@@ -260,25 +274,32 @@ impl Composers {
     /// the window ignore late results after a different request starts.
     /// Bound work on the shared dispatch lane, not the number of distinct
     /// drafts a user may send. A lost result never frees a journal entry.
-    pub fn check_pending(&self, editor: &mut Editor) -> Result<PendingRead, String> {
+    pub fn check_pending(&self, editor: &Editor) -> Result<PendingRead, String> {
         const PAGE: usize = 16;
         self.verify(editor)?;
         let commands = self.store.pending_checks(editor.key())?;
         let start = editor
             .checked_through
-            .as_deref()
-            .and_then(|last| commands.iter().position(|c| c.id() == last))
-            .map_or(0, |i| i + 1);
-        // A previous check may have settled the last command on a page.
-        // Start at visible file conflicts again when the cursor disappears.
-        let start = if start < commands.len() { start } else { 0 };
-        let more = commands.len() - start > PAGE;
-        let page: Vec<_> = commands.into_iter().skip(start).take(PAGE).collect();
-        let through = more.then(|| page[PAGE - 1].id().to_owned());
+            .as_ref()
+            .filter(|position| {
+                position.count < commands.len()
+                    && commands[0].id() == position.head
+                    && commands[position.count - 1].id() == position.through
+            })
+            .map_or(0, |position| position.count);
+        let end = start + PAGE;
+        let next = (end < commands.len()).then(|| CheckPosition {
+            head: commands[0].id().to_owned(),
+            through: commands[end - 1].id().to_owned(),
+            count: end,
+        });
+        let page = commands.into_iter().skip(start).take(PAGE).collect();
         let result = self.dispatch.check_pending(page)?;
-        editor.checked_through = through;
         Ok(PendingRead {
-            editor: editor.clone(),
+            scan: Scan {
+                editor: editor.clone(),
+                next,
+            },
             token: crate::dispatch::delivery_id(),
             result,
         })
@@ -288,14 +309,23 @@ impl Composers {
     /// missing plain receipt or an interrupted check cannot retire an ID.
     pub fn finish_check(
         &self,
-        editor: &Editor,
+        editor: &mut Editor,
         checked: PendingProof,
     ) -> Result<CheckStatus, String> {
         self.verify(editor)?;
-        if !editor.same_editor(&checked.editor) {
+        if !editor.same_editor(&checked.scan.editor)
+            || editor.checked_through != checked.scan.editor.checked_through
+        {
             return Err(UNKNOWN.into());
         }
+        // A hit can be the first item on a page. An error, timeout or
+        // abandoned read yields no proof, so the same page stays eligible.
+        editor.checked_through = None;
         match checked.outcome {
+            Evidence::Missing => {
+                editor.checked_through = checked.scan.next;
+                Err("No receipt found in this check. Delivery is still unconfirmed.".into())
+            }
             Evidence::Received(receipt) => Ok(CheckStatus::Received(receipt)),
             Evidence::UnclaimedFiles(token) => Ok(CheckStatus::Unclaimed {
                 remaining: self.store.release_unclaimed(editor.key(), &token)?,

@@ -179,6 +179,23 @@ fn recover(delete: bool, edit: &str) {
         starts,
         outcome: Outcome::Completed,
     };
+    // Requests committed to the journal before dispatch, on both
+    // sides of the single real admission.
+    let reserve = |client: &Composers, editor: &super::Editor, range: std::ops::Range<usize>| {
+        for n in range {
+            let text = format!("correction-{n:02}");
+            client.edit(editor, &draft(&text)).unwrap();
+            let op = Command::StartSession {
+                command_id: format!("lost-{n}"),
+                text,
+                expected_draft_revision: None,
+            };
+            client
+                .store
+                .prepare(super::LOCAL, editor.key(), op)
+                .unwrap();
+        }
+    };
     let (token, original) = launch(async {
         let (engine, model, client, results) = open(path, &peer);
         let opened = client.open_editor(None, &model).unwrap();
@@ -197,6 +214,10 @@ fn recover(delete: bool, edit: &str) {
                 .is_err()
         );
         assert!(!client.has_pending(&opened.editor));
+        if replaced {
+            reserve(&client, &opened.editor, 0..16);
+            client.edit(&opened.editor, &draft(FIRST)).unwrap();
+        }
         let token = client
             .send(
                 &opened.editor,
@@ -263,25 +284,26 @@ fn recover(delete: bool, edit: &str) {
                     assert!(pending(&client, editor).await.is_err());
                     assert!(editor.has_earlier_checks());
                 }
+                // A closing surface might never deliver the worker's hit.
+                // The next check must still reach that receipt immediately.
+                let abandoned = client.check_pending(editor).unwrap();
+                drop(abandoned.wait(LIMIT).await.unwrap());
             }
             let result = pending(&client, editor).await;
+            if replaced {
+                assert!(
+                    result.is_ok(),
+                    "an abandoned check skipped the only receipt"
+                );
+            }
             assert!(!editor.has_earlier_checks());
             result
         };
         let check = if replaced {
-            for n in 0..32 {
-                let text = format!("correction-{n:02}");
-                client.edit(&reopened.editor, &draft(&text)).unwrap();
-                let op = Command::StartSession {
-                    command_id: format!("lost-{n}"),
-                    text,
-                    expected_draft_revision: None,
-                };
-                client
-                    .store
-                    .prepare(super::LOCAL, reopened.editor.key(), op)
-                    .unwrap();
-            }
+            reserve(&client, &reopened.editor, 16..32);
+            assert!(pending(&client, &mut reopened.editor).await.is_err());
+            // Newly lost requests must be checked before older pages.
+            reserve(&client, &reopened.editor, 32..48);
             client.edit(&reopened.editor, &draft(edit)).unwrap();
             lookup(&mut reopened.editor).await
         } else {

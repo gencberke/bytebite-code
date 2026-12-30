@@ -54,6 +54,7 @@ impl Receipts {
 type CheckResult = Result<Option<CommandOutcome>, String>;
 
 pub(crate) enum Evidence {
+    Missing,
     Received(CommandOutcome),
     UnclaimedFiles(String),
 }
@@ -74,12 +75,14 @@ fn check_pending(commands: Vec<Command>, read: impl Fn(&Command) -> CheckResult)
             Ok(None) if has_files(&command) => {
                 return Ok(Evidence::UnclaimedFiles(command.id().to_owned()));
             }
+            Ok(Some(_)) if failure.is_none() => {
+                failure = Some("The delivery receipt did not match the request.".into());
+            }
             Err(error) if failure.is_none() => failure = Some(error),
             _ => {}
         }
     }
-    Err(failure
-        .unwrap_or_else(|| "No receipt found in this check. Delivery is still unconfirmed.".into()))
+    failure.map_or(Ok(Evidence::Missing), Err)
 }
 
 fn has_files(command: &Command) -> bool {

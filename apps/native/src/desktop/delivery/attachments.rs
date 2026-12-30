@@ -66,7 +66,7 @@ impl Desktop {
             return;
         }
         let tab = self.tabs.get_mut(&key).unwrap();
-        let read = match self.composers.check_pending(&mut tab.editor) {
+        let read = match self.composers.check_pending(&tab.editor) {
             Ok(pending) => pending,
             Err(error) => {
                 tab.fault = Some(error);
@@ -88,7 +88,8 @@ impl Desktop {
                 }) else {
                     return;
                 };
-                match checked.and_then(|proof| this.composers.finish_check(&target, proof)) {
+                match checked.and_then(|proof| this.composers.finish_check(&mut tab.editor, proof))
+                {
                     Ok(edits::CheckStatus::Received(receipt)) => {
                         // Route the proof by its real delivery ID after
                         // matching the separate check request above.
