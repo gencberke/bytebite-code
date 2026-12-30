@@ -256,7 +256,8 @@ after relaunch. The writer uses FULL synchronous mode. This isolates
 contention and does not bound slow disk writes. The first [integration checks](native-rust-integration.md)
 cover native recovery and Stop while disconnected. Receiver overflow,
 offline subscription loss and a provider failure are different conditions.
-An unattended crash while work is running still needs a process-level check.
+The later [abrupt exit check](native-rust-workflows.md#abrupt-exit-and-independent-review)
+terminates the private app during provider work and checks the same Turn after restart.
 
 ## Later changes on main
 

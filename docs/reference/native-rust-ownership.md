@@ -27,8 +27,8 @@ schema, storage or admission change.
    load the saved edit before enabling typing. Session identity and role
    come from the engine even if the visible model has fallen behind.
 3. The client assigns the delivery ID. A generic action cannot submit a
-   message, open a branch or claim a reserved delivery ID. Each editor
-   journal holds up to 16 pending deliveries. Admission and control each
+   message, open a branch or claim a reserved delivery ID. Each explicit check scans up to 16
+   attempts and can continue with [earlier deliveries](native-rust-workflows.md#draft-send-stop-and-recovery). Admission and control each
    have 32 queued slots. The shared result queue holds 96 results, with at
    most 64 ordinary results. Stop can pass an ordinary backlog. Full lanes
    refuse new work before admission.
