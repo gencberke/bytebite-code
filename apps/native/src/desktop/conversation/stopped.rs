@@ -17,7 +17,7 @@ impl Desktop {
     // Side chat owns a separate, transient draft. Only main Sessions can
     // adopt saved files through the durable recall path.
     fn stopped_message<'a>(&self, key: TabId, cx: &'a Cx) -> Option<&'a HistoryItem> {
-        if !self.is_side(key, cx) {
+        if !self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
             return self
                 .recall_candidate(key, Recall::Stopped, cx)
                 .filter(|_| !self.tabs[&key].read(cx).recalling());
@@ -69,7 +69,7 @@ impl Desktop {
         else {
             return;
         };
-        if !self.is_side(key, cx) {
+        if !self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
             self.activate(key, window, cx);
             self.focus_conversation(key, window, cx);
             self.recall_from(key, Recall::Stopped, window, cx);

@@ -88,11 +88,7 @@ impl Stops {
 
 /// A retry retains its durable target. Never rewrite an earlier Queue into
 /// the paused Queue or allow an old Steer to race the interrupt.
-pub(super) fn can_submit(
-    command: &bytebite_code_contracts::Command,
-    session: &str,
-    turn: &str,
-) -> bool {
+pub fn can_submit(command: &bytebite_code_contracts::Command, session: &str, turn: &str) -> bool {
     use bytebite_code_contracts::{AttachedMessageTarget, Command};
     match command {
         Command::QueueMessage {

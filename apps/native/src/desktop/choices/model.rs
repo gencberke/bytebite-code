@@ -155,7 +155,8 @@ impl Desktop {
                                 && self.summary(key, cx).is_none_or(|s| s.archive.is_none()))
                     })
             });
-            if let (Some(check), Some(selection)) = (searchable, self.selection(key, cx))
+            if let (Some(check), Some(selection)) =
+                (searchable, self.tab(key, cx).and_then(|t| t.selection(cx)))
                 && check.availability.as_ref().is_some_and(|a| {
                     a.models
                         .iter()
@@ -186,9 +187,11 @@ impl Desktop {
         {
             picker.show_models(window, cx);
         }
-        if let (Some(target), Some(check), Some(selection)) =
-            (&picker.target, self.check(key, cx), self.selection(key, cx))
-            && let Some(model) = target.settings(check, selection)
+        if let (Some(target), Some(check), Some(selection)) = (
+            &picker.target,
+            self.check(key, cx),
+            self.tab(key, cx).and_then(|t| t.selection(cx)),
+        ) && let Some(model) = target.settings(check, selection)
         {
             Effort::sync(
                 &mut picker.effort,
@@ -219,7 +222,10 @@ impl Desktop {
             return;
         };
         let settings = model.efforts.len() > 1;
-        if !self.selection(key, cx).is_some_and(|s| s.model == model.id)
+        if !self
+            .tab(key, cx)
+            .and_then(|t| t.selection(cx))
+            .is_some_and(|s| s.model == model.id)
             || self
                 .submissions
                 .read(cx)
@@ -302,7 +308,7 @@ impl Desktop {
                     .flex_shrink_0(),
             );
         }
-        let selected = self.selection(key, cx);
+        let selected = self.tab(key, cx).and_then(|t| t.selection(cx));
         for (index, model) in models.into_iter().enumerate() {
             let target = Target {
                 instance: check.provider_instance.clone(),

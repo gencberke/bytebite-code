@@ -17,6 +17,12 @@ impl Tray {
     }
 }
 
+impl Conversation {
+    pub(in crate::desktop) fn editing_queue(&self) -> bool {
+        self.conversation.queue.edit.is_some()
+    }
+}
+
 #[derive(PartialEq, Eq)]
 enum EditSave {
     Editing,
@@ -114,11 +120,6 @@ fn queued_label(message: &QueuedMessage) -> String {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn editing_queue(&self, key: TabId, cx: &App) -> bool {
-        self.tab(key, cx)
-            .is_some_and(|tab| tab.conversation.queue.edit.is_some())
-    }
-
     pub(in crate::desktop) fn allow_queue_close(&mut self, key: TabId, cx: &mut Cx) -> bool {
         if !self.allow_passage_close(key, cx) {
             return false;
@@ -353,7 +354,7 @@ impl Desktop {
             || tab.recalling()
             || tab.retry_preparing()
             || tab.input.read(cx).is_composing()
-            || self.editing_passage(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.editing_passage())
         {
             self.notices.show(
                 "Finish the current draft action before editing the queue.".into(),
@@ -563,7 +564,7 @@ impl Desktop {
         if let Some(edit) = &tray.edit
             && tray.pending.is_none()
             && self.submissions.read(cx).online
-            && !self.storage_unavailable(cx)
+            && !self.model.read(cx).storage_unavailable()
             && self
                 .model
                 .read(cx)
@@ -648,7 +649,11 @@ impl Desktop {
         self.model.read(cx).queued_steer_target(
             session,
             turn,
-            self.stops.stopping_turn_id(&session.id, turn).is_some(),
+            self.submissions
+                .read(cx)
+                .stops
+                .stopping_turn_id(&session.id, turn)
+                .is_some(),
             message,
         )
     }

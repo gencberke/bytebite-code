@@ -232,7 +232,7 @@ impl Desktop {
             _ => None,
         };
         #[cfg(feature = "driver")]
-        let fail_history = if self.is_side(key, cx) {
+        let fail_history = if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
             acceptance::side_history_fault()
         } else {
             acceptance::main_history_fault()

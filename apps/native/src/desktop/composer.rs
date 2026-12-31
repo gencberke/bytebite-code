@@ -7,6 +7,97 @@ use gpui_component::{
     input::{Enter, IndentInline, MoveDown, MoveUp},
 };
 
+impl Conversation {
+    pub(super) fn model_name(&self, narrow: bool, cx: &App) -> String {
+        let provider = self.check(cx);
+        self.selection(cx)
+            .map(|s| {
+                let label = provider
+                    .and_then(|c| c.availability.as_ref())
+                    .and_then(|a| a.models.iter().find(|m| m.id == s.model))
+                    .map_or(&s.model, |m| &m.label);
+                match s.effort.as_ref().filter(|e| !e.is_empty()) {
+                    Some(effort) if !narrow => {
+                        format!("{label} · {}", choices::model::effort_label(effort))
+                    }
+                    _ => label.clone(),
+                }
+            })
+            .unwrap_or_else(|| "Choose model".to_string())
+    }
+
+    pub(super) fn continuation_block<'a>(&self, cx: &'a App) -> Option<&'a str> {
+        let row = self.summary(cx)?;
+        let reason = row.continuation_unavailable_reason.as_deref()?;
+        let removed = &self.services.model.read(cx).snapshot.removed_providers;
+        // A new provider conversation may still be awaiting its reference.
+        let confirming = row.provider_conversation_reference.is_none()
+            && row.latest_turn_status.is_active()
+            && !removed
+                .iter()
+                .any(|p| p.provider_instance == row.provider_instance);
+        (!confirming).then_some(reason)
+    }
+
+    pub(super) fn composer_read_only(&self, cx: &App) -> bool {
+        self.services.model.read(cx).storage_unavailable()
+            || !self.editor.loaded()
+            || self.continuation_block(cx).is_some()
+            || self.editing_saved_comment()
+            || self.editing_queue()
+    }
+
+    pub(super) fn can_change_context(&self, cx: &App) -> bool {
+        self.editor.loaded()
+            && (!self.uncertain
+                || (!self.is_side(cx) && self.receipts.independent_edit(&self.draft)))
+    }
+
+    /// The Turn a Stop is ending, before or after the engine confirms it.
+    pub(super) fn stopping_turn(&self, cx: &App) -> Option<String> {
+        let turn = self.active_turn()?;
+        let submissions = self.services.submissions.read(cx);
+        submissions.stops.stopping_turn_id(&turn.session_id, turn)
+    }
+
+    pub(super) fn follow_up_modes(&self, cx: &App) -> (Mode, Mode) {
+        self.services.model.read(cx).follow_up_modes(
+            self.summary(cx),
+            self.active_turn(),
+            self.stopping_turn(cx).is_some(),
+            &self.draft,
+            &self.draft_files,
+        )
+    }
+
+    pub(super) fn delivery_keys(&self, cx: &App) -> edits::Shortcuts {
+        let (primary, modified) = self.follow_up_modes(cx);
+        self.receipts
+            .shortcuts(&self.draft, self.latest_delivery_turn(), primary, modified)
+    }
+
+    pub(super) fn sync_composer_hint(&self, window: &mut Window, cx: &mut App) {
+        if self.is_side(cx) || self.archive.is_some() {
+            return;
+        }
+        let hint = if self.active_turn().is_none() {
+            "Message ByteBite Code"
+        } else if self.stopping_turn(cx).is_some() {
+            "Queue a message, then choose Resume"
+        } else if self.follow_up_modes(cx).0 == Mode::Steer {
+            "Steer the current turn"
+        } else {
+            "Queue a message"
+        };
+        // set_placeholder notifies the view. Only a transition needs an update.
+        if self.input.read(cx).presentation().placeholder().as_str() != hint {
+            self.input
+                .clone()
+                .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
+        }
+    }
+}
+
 impl Desktop {
     pub(super) fn suggestion_key(
         &self,
@@ -29,40 +120,6 @@ impl Desktop {
         false
     }
 
-    pub(super) fn model_name(&self, key: TabId, narrow: bool, cx: &App) -> String {
-        let provider = self.check(key, cx);
-        self.selection(key, cx)
-            .map(|s| {
-                let label = provider
-                    .and_then(|c| c.availability.as_ref())
-                    .and_then(|a| a.models.iter().find(|m| m.id == s.model))
-                    .map_or(&s.model, |m| &m.label);
-                match s.effort.as_ref().filter(|e| !e.is_empty()) {
-                    Some(effort) if !narrow => {
-                        format!("{label} · {}", choices::model::effort_label(effort))
-                    }
-                    _ => label.clone(),
-                }
-            })
-            .unwrap_or_else(|| "Choose model".to_string())
-    }
-
-    pub(super) fn continuation_block<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a str> {
-        let row = self.summary(key, cx)?;
-        let reason = row.continuation_unavailable_reason.as_deref()?;
-        // A new provider conversation may still be awaiting its reference.
-        let confirming = row.provider_conversation_reference.is_none()
-            && row.latest_turn_status.is_active()
-            && !self
-                .model
-                .read(cx)
-                .snapshot
-                .removed_providers
-                .iter()
-                .any(|p| p.provider_instance == row.provider_instance);
-        (!confirming).then_some(reason)
-    }
-
     pub(super) fn draft_recovery(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
         row()
             .gap(px(8.))
@@ -75,14 +132,6 @@ impl Desktop {
                 cx,
                 move |this, w, cx| this.reopen_draft(key, w, cx),
             ))
-    }
-
-    pub(super) fn composer_read_only(&self, key: TabId, cx: &App) -> bool {
-        self.storage_unavailable(cx)
-            || self.tab(key, cx).is_none_or(|tab| !tab.editor.loaded())
-            || self.continuation_block(key, cx).is_some()
-            || self.editing_saved_comment(key, cx)
-            || self.editing_queue(key, cx)
     }
 
     pub(super) fn offline_stop_hint(
@@ -102,31 +151,6 @@ impl Desktop {
                 p,
             )
         })
-    }
-
-    fn composer_stopping(&self, turn: &TurnOverview) -> bool {
-        self.stops
-            .stopping_turn_id(&turn.session_id, turn)
-            .is_some()
-    }
-
-    pub(super) fn sync_composer_hint(&self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        let tab = self.tabs[&key].read(cx);
-        if self.is_side(key, cx) || tab.archive.is_some() {
-            return;
-        }
-        let hint = match tab.active_turn() {
-            None => "Message ByteBite Code",
-            Some(turn) if self.composer_stopping(turn) => "Queue a message, then choose Resume",
-            Some(_) if self.follow_up_modes(key, cx).0 == Mode::Steer => "Steer the current turn",
-            Some(_) => "Queue a message",
-        };
-        // set_placeholder notifies the view. Only a transition needs an update.
-        if tab.input.read(cx).presentation().placeholder().as_str() != hint {
-            tab.input
-                .clone()
-                .update(cx, |input, cx| input.set_placeholder(hint, window, cx));
-        }
     }
 }
 fn composer_surface(cx: &App) -> Hsla {
@@ -241,7 +265,7 @@ impl Desktop {
             }
             body = body.child(tray);
         }
-        let read_only = self.composer_read_only(key, cx);
+        let read_only = self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx));
         let desktop = cx.weak_entity();
         let reading = p.chat_size + 1.;
         let line = reading * 1.4;
@@ -307,28 +331,31 @@ impl Desktop {
                         }),
                 ),
         );
-        let selected = self.selection(key, cx);
+        let selected = self.tab(key, cx).and_then(|t| t.selection(cx));
         let provider = self.check(key, cx);
-        let model_name = self.model_name(key, narrow, cx);
-        let permission = self.work_modes(key, cx).and_then(|modes| {
-            let catalog = provider?.work_mode_catalog.as_ref()?;
-            let mode = catalog
-                .runtime_modes
-                .iter()
-                .find(|entry| entry.id == modes.runtime_mode)
-                .or_else(|| catalog.runtime_modes.first())?;
-            if modes.interaction_mode == InteractionMode::Plan {
-                return Some((
-                    catalog.plan_runtime_label.as_deref().unwrap_or("Plan"),
-                    "hand-raised",
-                    p.foreground,
-                    format!(
-                        "Plan is active. {} is saved for execution after Plan.",
-                        mode.label
-                    ),
-                ));
-            }
-            Some((
+        let model_name = self.tabs[&key].read(cx).model_name(narrow, cx);
+        let permission = self
+            .tab(key, cx)
+            .and_then(|t| t.work_modes(cx))
+            .and_then(|modes| {
+                let catalog = provider?.work_mode_catalog.as_ref()?;
+                let mode = catalog
+                    .runtime_modes
+                    .iter()
+                    .find(|entry| entry.id == modes.runtime_mode)
+                    .or_else(|| catalog.runtime_modes.first())?;
+                if modes.interaction_mode == InteractionMode::Plan {
+                    return Some((
+                        catalog.plan_runtime_label.as_deref().unwrap_or("Plan"),
+                        "hand-raised",
+                        p.foreground,
+                        format!(
+                            "Plan is active. {} is saved for execution after Plan.",
+                            mode.label
+                        ),
+                    ));
+                }
+                Some((
                 mode.label.as_str(),
                 choices::permissions::permission_icon(mode),
                 if choices::permissions::warning(mode) {
@@ -339,7 +366,7 @@ impl Desktop {
                 "Applies to the next message. Active and queued messages keep their permissions."
                     .to_owned(),
             ))
-        });
+            });
         let provider = provider
             .map(|check| check.provider.as_str())
             .or_else(|| selected.map(|s| s.provider.as_str()))
@@ -420,7 +447,7 @@ impl Desktop {
             || !tab.draft.attachment_ids.is_empty()
             || !tab.draft.comments.is_empty()
             || !tab.draft.skills.is_empty();
-        let keys = self.delivery_keys(key, cx);
+        let keys = self.tabs[&key].read(cx).delivery_keys(cx);
         let primary_check = keys.primary.checking;
         let blocked = self
             .submissions
@@ -434,7 +461,7 @@ impl Desktop {
         let disabled_ink = composer_surface(cx).blend(p.accent_text.opacity(0.5));
         // Keep Stop mounted, but leave the Session draft and all its controls
         // out of the edit. The queue field owns Enter until the edit ends.
-        let editing_queue = self.editing_queue(key, cx);
+        let editing_queue = self.tab(key, cx).is_some_and(|t| t.editing_queue());
         if editing_queue {
             tools = row()
                 .w_full()
@@ -442,7 +469,7 @@ impl Desktop {
                 .child(caption("Finish editing to add files or send your draft.", p).flex_1());
         }
         if let Some(turn) = tab.active_turn() {
-            let stopping = self.composer_stopping(turn);
+            let stopping = tab.stopping_turn(cx).is_some();
             let turn_id = turn.id.clone();
             if self
                 .escape
@@ -463,7 +490,9 @@ impl Desktop {
                 move |this, w, cx| {
                     if !stopping {
                         this.interrupt(key, &turn_id, cx);
-                        if this.state(cx).active == key && !this.editing_queue(key, cx) {
+                        if this.state(cx).active == key
+                            && !this.tab(key, cx).is_some_and(|t| t.editing_queue())
+                        {
                             this.focus_editor(w, cx);
                         }
                     }

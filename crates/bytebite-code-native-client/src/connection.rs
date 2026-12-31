@@ -224,6 +224,14 @@ impl Model {
         self.archive_waits.get(session).copied()
     }
 
+    /// History cannot be written, so no new work may start.
+    pub fn storage_unavailable(&self) -> bool {
+        self.snapshot
+            .storage
+            .as_ref()
+            .is_some_and(|s| s.error.is_some())
+    }
+
     pub fn check(&self, instance: &str) -> Option<&ProviderCheck> {
         self.snapshot
             .provider_checks

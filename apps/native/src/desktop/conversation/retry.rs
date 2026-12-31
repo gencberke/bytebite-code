@@ -104,9 +104,9 @@ impl Desktop {
         if !self.submissions.read(cx).online
             || self.closing()
             || self.state(cx).covered()
-            || self.storage_unavailable(cx)
+            || self.model.read(cx).storage_unavailable()
             || snapshot.runtime_recovery_error.is_some()
-            || self.is_side(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
             || !self.active_conversation(key, cx)
             || self.pages.is_expanded()
             || self.attachment_open(cx)
@@ -142,7 +142,7 @@ impl Desktop {
             && target.matches(row)
             && LocalTarget::message(&target.epoch, row, control.latest_turn.as_ref()).as_ref()
                 == Some(&target.observed)
-            && self.work_modes(key, cx).as_ref() == Some(&target.modes)
+            && self.tab(key, cx).and_then(|t| t.work_modes(cx)).as_ref() == Some(&target.modes)
             && tab.conversation.retry.accepted.as_ref() != Some(&target.message.turn_id))
         .then_some(target)
     }

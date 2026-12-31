@@ -4,7 +4,6 @@ use super::*;
 use bytebite_code_native_client::workspace_access::LocalTarget;
 mod attachments;
 pub(super) use attachments::receipt_hints;
-pub(super) mod stop;
 
 const SAVE_FAILURE: &str = "Could not save draft changes. ";
 
@@ -70,7 +69,7 @@ impl Desktop {
     }
 
     pub(super) fn persist(&mut self, key: TabId, cx: &mut App) -> bool {
-        if self.is_side(key, cx) {
+        if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
             return true;
         }
         let Some(tab) = self.tab(key, cx) else {
@@ -119,30 +118,6 @@ impl Desktop {
         saved
     }
 
-    pub(super) fn follow_up_modes(&self, key: TabId, cx: &App) -> (Mode, Mode) {
-        let tab = self.tabs[&key].read(cx);
-        let turn = tab.active_turn();
-        let stopping = turn.is_some_and(|turn| {
-            self.stops
-                .stopping_turn_id(&turn.session_id, turn)
-                .is_some()
-        });
-        self.model.read(cx).follow_up_modes(
-            self.summary(key, cx),
-            turn,
-            stopping,
-            &tab.draft,
-            &tab.draft_files,
-        )
-    }
-
-    pub(super) fn delivery_keys(&self, key: TabId, cx: &App) -> edits::Shortcuts {
-        let tab = self.tabs[&key].read(cx);
-        let (primary, modified) = self.follow_up_modes(key, cx);
-        tab.receipts
-            .shortcuts(&tab.draft, tab.latest_delivery_turn(), primary, modified)
-    }
-
     fn proposal(&self, key: TabId, mode: Mode, cx: &App) -> Result<Command, String> {
         let tab = self.tabs[&key].read(cx);
         let destination = if let Some(session) = tab.session.as_deref() {
@@ -158,8 +133,12 @@ impl Desktop {
             edits::Destination::Session {
                 summary,
                 active,
-                stopping_turn_id: active
-                    .and_then(|turn| self.stops.stopping_turn_id(session, turn)),
+                stopping_turn_id: active.and_then(|turn| {
+                    self.submissions
+                        .read(cx)
+                        .stops
+                        .stopping_turn_id(session, turn)
+                }),
             }
         } else {
             edits::Destination::New
@@ -171,7 +150,7 @@ impl Desktop {
 
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
         if !self.submissions.read(cx).online
-            || self.composer_read_only(key, cx)
+            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
             || self.closing()
             || self.pages.is_expanded()
             || self.modal_blocks_input(window, cx)
@@ -197,7 +176,7 @@ impl Desktop {
         }
         // A failed-Turn retry may have a different payload from the Side
         // draft. Check the durable command, never submit the visible text.
-        if self.is_side(key, cx) && self.tabs[&key].read(cx).uncertain {
+        if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) && self.tabs[&key].read(cx).uncertain {
             self.check_delivery(key, window, cx);
             return;
         }
@@ -221,7 +200,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let (action, alternate) = self.delivery_keys(key, cx).select(alternate);
+        let (action, alternate) = self.tabs[&key].read(cx).delivery_keys(cx).select(alternate);
         let retry = if self.tabs[&key].read(cx).uncertain {
             match self.composers.earlier_message(
                 &editor,
@@ -268,8 +247,14 @@ impl Desktop {
             };
             if let Some(session) = tab.session.as_deref()
                 && let Some(turn) = tab.active_turn()
-                && let Some(stopping) = self.stops.stopping_turn_id(session, turn)
-                && !stop::can_submit(&command, session, &stopping)
+                && let Some(stopping) = self
+                    .submissions
+                    .read(cx)
+                    .stops
+                    .stopping_turn_id(session, turn)
+                && !bytebite_code_native::submissions::stops::can_submit(
+                    &command, session, &stopping,
+                )
             {
                 return Err("Wait for Stop to finish before retrying the earlier message.".into());
             }
@@ -390,7 +375,11 @@ impl Desktop {
             }
             Stop | StopAllTasks | SideChat => {
                 self.sync_configuration(cx);
-                if purpose == Stop && self.stops.receipt(token, &result) {
+                if purpose == Stop
+                    && self
+                        .submissions
+                        .update(cx, |s, _| s.stops.receipt(token, &result))
+                {
                     cx.notify();
                 }
                 return self.close_receipt(token, &result, window, cx);
@@ -809,9 +798,15 @@ impl Desktop {
     ) -> Option<String> {
         let tab = self.tab(key, cx)?;
         let session_id = tab.session.clone()?;
-        let turn = tab.active_turn().filter(|turn| turn.id == expected)?;
+        let turn = tab
+            .active_turn()
+            .filter(|turn| turn.id == expected)?
+            .clone();
         let command_id = id();
-        if !self.stops.begin(&session_id, turn, &command_id) {
+        if !self
+            .submissions
+            .update(cx, |s, _| s.stops.begin(&session_id, &turn, &command_id))
+        {
             return None;
         }
         if !self.submissions.send_observed(
@@ -824,14 +819,17 @@ impl Desktop {
             Some(LocalTarget::stop(&self.model.read(cx).snapshot.epoch)),
             cx,
         ) {
-            self.stops.release(&command_id);
+            self.submissions
+                .update(cx, |s, _| s.stops.release(&command_id));
             return None;
         }
         let token = command_id.clone();
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(stop::ACK_TIMEOUT).await;
+            cx.background_executor()
+                .timer(bytebite_code_native::submissions::stops::ACK_TIMEOUT)
+                .await;
             let _ = this.update(cx, |this, cx| {
-                if this.stops.release(&token) {
+                if this.submissions.update(cx, |s, _| s.stops.release(&token)) {
                     cx.notify();
                 }
             });

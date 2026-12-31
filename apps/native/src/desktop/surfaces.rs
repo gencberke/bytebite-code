@@ -204,8 +204,12 @@ impl Desktop {
             .tab(self.state(cx).active, cx)
             .filter(|_| {
                 !self.state(cx).covered()
-                    && !self.composer_read_only(self.state(cx).active, cx)
-                    && !self.is_side(self.state(cx).active, cx)
+                    && self
+                        .tab(self.state(cx).active, cx)
+                        .is_some_and(|t| !t.composer_read_only(cx))
+                    && !self
+                        .tab(self.state(cx).active, cx)
+                        .is_some_and(|t| t.is_side(cx))
                     && !self.side_focused(window, cx)
                     && self.state(cx).popover.is_none()
             })

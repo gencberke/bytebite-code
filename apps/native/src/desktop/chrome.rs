@@ -701,7 +701,9 @@ impl Desktop {
                         move |s, w, cx| s.focus_reader(key, w, cx),
                     ))
             } else if session {
-                self.sync_composer_hint(key, window, cx);
+                self.tabs[&key]
+                    .clone()
+                    .update(cx, |tab, cx| tab.sync_composer_hint(window, cx));
                 self.conversation(key, width - right - rail - inset, window, cx)
             } else {
                 self.welcome(key, width - right - rail, window, cx)
@@ -1404,7 +1406,7 @@ impl Desktop {
             return;
         } else if let Some(tab) = self.tab(target, cx)
             && tab.input.focus_handle(cx).is_focused(window)
-            && let Some(turn) = (if self.is_side(target, cx) {
+            && let Some(turn) = (if tab.is_side(cx) {
                 self.side_stop_turn(target, cx)
             } else {
                 tab.active_turn()

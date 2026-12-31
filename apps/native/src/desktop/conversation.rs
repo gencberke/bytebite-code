@@ -329,7 +329,7 @@ impl Desktop {
             .map(std::rc::Rc::downgrade);
         Controls {
             hit,
-            read_only: self.composer_read_only(key, cx),
+            read_only: self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx)),
             fork_pending: summary.is_some_and(|s| self.branches.pending(&s.id, true).is_some()),
             deleted_forks: self
                 .branches
@@ -358,25 +358,6 @@ impl Render for Conversation {
 impl Conversation {
     pub(super) fn state<'a>(&self, cx: &'a App) -> &'a WindowState {
         self.services.window_state.read(cx)
-    }
-    pub(super) fn summary<'a>(&self, cx: &'a App) -> Option<&'a SessionSummary> {
-        self.services
-            .model
-            .read(cx)
-            .session(self.session.as_deref()?)
-    }
-    fn is_side(&self, cx: &App) -> bool {
-        self.summary(cx)
-            .is_some_and(|s| s.side_chat_parent_id.is_some())
-    }
-    pub(super) fn check<'a>(
-        &self,
-        cx: &'a App,
-    ) -> Option<&'a bytebite_code_contracts::ProviderCheck> {
-        self.services
-            .model
-            .read(cx)
-            .check(&self.summary(cx)?.provider_instance)
     }
 }
 
@@ -632,7 +613,7 @@ impl Desktop {
                 ));
             }
         }
-        if let Some(reason) = self.continuation_block(key, cx) {
+        if let Some(reason) = self.tab(key, cx).and_then(|t| t.continuation_block(cx)) {
             foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
         }
         if self.state(cx).active == key && self.suggestions.read(cx).is_open() {

@@ -132,12 +132,12 @@ impl Desktop {
         let tab = self.tabs[&key].read(cx);
         let p = Palette::current(cx);
         let entries: Rc<[ReviewComment]> = tab.draft.comments.clone().into();
-        let editable = !self.composer_read_only(key, cx)
+        let editable = self.tab(key, cx).is_some_and(|t| !t.composer_read_only(cx))
             && tab.archive.is_none()
             && tab.sending.is_none()
-            && self.can_change_context(key, cx)
-            && !self.editing_queue(key, cx)
-            && !self.editing_passage(key, cx);
+            && self.tabs[&key].read(cx).can_change_context(cx)
+            && !self.tab(key, cx).is_some_and(|t| t.editing_queue())
+            && !self.tab(key, cx).is_some_and(|t| t.editing_passage());
         let excerpt = |text: &str| {
             text.chars()
                 .take(180)
@@ -226,9 +226,9 @@ impl Desktop {
         let tab = self.tabs[&key].read(cx);
         if !tab.editor.loaded()
             || tab.archive.is_some()
-            || self.editing_queue(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.editing_queue())
             || tab.sending.is_some()
-            || !self.can_change_context(key, cx)
+            || !self.tabs[&key].read(cx).can_change_context(cx)
             || tab.intake.busy()
             || tab.pending_branch.is_some()
             || tab.input.read(cx).is_composing()
@@ -240,7 +240,7 @@ impl Desktop {
         }
         let mut next = tab.draft.clone();
         if edit(&mut next)? {
-            if !self.is_side(key, cx) {
+            if !self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
                 self.composers
                     .edit(&tab.editor, &next)
                     .map_err(|err| format!("Could not save the draft. {err}"))?;

@@ -50,7 +50,7 @@ impl Desktop {
         };
         let input = tab.input.read(cx);
         if tab.sending.is_some()
-            || !self.can_change_context(key, cx)
+            || !self.tabs[&key].read(cx).can_change_context(cx)
             || tab.intake.busy()
             || input.is_composing()
             || input.value().as_ref() != split_session_references(&tab.draft.text).0
@@ -64,7 +64,7 @@ impl Desktop {
         }
         let text = if let Some(index) = remove_at {
             remove(&tab.draft.text, index, id)
-        } else if !self.is_side(key, cx)
+        } else if !self.tab(key, cx).is_some_and(|t| t.is_side(cx))
             && self
                 .model
                 .read(cx)
@@ -85,7 +85,7 @@ impl Desktop {
     pub(in crate::desktop) fn reference_target(&self, key: TabId, body: Div, cx: &Cx) -> Div {
         let p = Palette::current(cx);
         let (_, ids) = split_session_references(&self.tabs[&key].read(cx).draft.text);
-        let enabled = !self.is_side(key, cx);
+        let enabled = !self.tab(key, cx).is_some_and(|t| t.is_side(cx));
         let mut content = column()
             .w_full()
             .gap(px(4.))

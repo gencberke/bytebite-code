@@ -213,7 +213,13 @@ impl Desktop {
             return;
         }
         if let Some(turn) = current.filter(|t| t.status == TurnStatus::Working) {
-            if self.stops.stopping_turn_id(&job.chat, turn).is_some() {
+            if self
+                .submissions
+                .read(cx)
+                .stops
+                .stopping_turn_id(&job.chat, turn)
+                .is_some()
+            {
                 self.notices.show(
                     "Stop is already in progress. Close the side chat when it finishes.".into(),
                     cx,

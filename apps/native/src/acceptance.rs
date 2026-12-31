@@ -654,7 +654,7 @@ impl Plan {
                     cx.update(|w, cx| -> Result<()> {
                         ensure!(!w.is_visible() && !w.is_window_active());
                         desktop.read_with(cx, |d, _| {
-                            if !d.storage_unavailable(cx) && !d.closing() {
+                            if !d.model.read(cx).storage_unavailable() && !d.closing() {
                                 d.host.window_ready();
                             }
                         })?;
@@ -2560,7 +2560,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "target_blocked":d.submissions.read(cx).configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.read(cx).snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
         "projects":d.model.read(cx).snapshot.projects.len(),
-        "model_ready":d.selection(d.state(cx).active, cx).is_some() && d.check(d.state(cx).active, cx).is_some_and(|c|c.availability.is_some()),
+        "model_ready":d.tab(d.state(cx).active, cx).and_then(|t| t.selection(cx)).is_some() && d.check(d.state(cx).active, cx).is_some_and(|c|c.availability.is_some()),
         "draft_provider":d.model.read(cx).snapshot.draft.as_ref().map(|draft|draft.provider_instance.as_str()),
         "session_provider":d.summary(d.state(cx).active, cx).map(|session|session.provider_instance.as_str()),
         "primary_signed_out":d.model.read(cx).check("default").is_some_and(|c|!c.checking && c.failure==Some(bytebite_code_contracts::ProviderCheckFailure::SignedOut)),
@@ -2570,7 +2570,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "online":d.submissions.read(cx).online,"onboarding":d.state(cx).onboarding(),"settings":d.state(cx).settings,
         "setup_step":d.state(cx).onboarding().then(||d.preferences.read(cx).onboarding_step()),
         "setup_focused":d.state(cx).onboarding() && d.preferences.read(cx).setup_heading_focused(w),
-        "storage_blocked":d.storage_unavailable(cx),
+        "storage_blocked":d.model.read(cx).storage_unavailable(),
         "removing_provider":d.preferences.read(cx).removing_provider(),
         "reviewed_sessions":d.preferences.read(cx).reviewed_session_count(),
         "default_removed":d.model.read(cx).snapshot.removed_providers.iter().any(|p|p.provider_instance=="default"),
@@ -2743,7 +2743,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "stop_pending".into(),
                 json!(
                     tab.and_then(|t| t.active_turn())
-                        .is_some_and(|t| d.stops.stopping_turn_id(&t.session_id, t).is_some())
+                        .is_some_and(|t| d.submissions.read(cx).stops.stopping_turn_id(&t.session_id, t).is_some())
                 ),
             ),
             (
@@ -2763,7 +2763,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "queue_editor".into(),
                 json!(d.queue_edit_focused(d.state(cx).active, w, cx)),
             ),
-            ("editing_queue".into(), json!(d.editing_queue(d.state(cx).active, cx))),
+            ("editing_queue".into(), json!(d.tab(d.state(cx).active, cx).is_some_and(|t| t.editing_queue()))),
             ("stop_armed".into(), json!(d.escape.is_some())),
             (
                 "queued_id".into(),
@@ -2808,9 +2808,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("import".into(), json!(d.import_state())),
             (
                 "permission".into(),
-                json!(d.work_modes(d.state(cx).active, cx).map(|m| m.runtime_mode)),
+                json!(d.tab(d.state(cx).active, cx).and_then(|t| t.work_modes(cx)).map(|m| m.runtime_mode)),
             ),
-            ("read_only".into(), json!(d.composer_read_only(d.state(cx).active, cx))),
+            ("read_only".into(), json!(d.tab(d.state(cx).active, cx).is_none_or(|t| t.composer_read_only(cx)))),
             ("file_drag".into(), json!(d.file_drag_over(d.state(cx).active))),
             ("details_files".into(), json!(d.details_files(cx))),
             (
@@ -3205,7 +3205,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
     state["distinct_modes"] = json!(tab.is_some_and(|_| {
-        let (primary, modified) = d.follow_up_modes(d.state(cx).active, cx);
+        let (primary, modified) = d.tabs[&d.state(cx).active].read(cx).follow_up_modes(cx);
         primary != modified
     }));
     visible::inspect(d, w, cx, &mut state);
@@ -4096,7 +4096,8 @@ impl Control {
             Self::EditStopped => {
                 !d.state(cx).covered()
                     && d.state(cx).popover.is_none()
-                    && !d.composer_read_only(d.state(cx).active, cx)
+                    && d.tab(d.state(cx).active, cx)
+                        .is_some_and(|t| !t.composer_read_only(cx))
                     && tab
                         .control()
                         .and_then(|c| c.latest_turn.as_ref())
@@ -4110,13 +4111,15 @@ impl Control {
             }
             Self::QueueEditor => {
                 d.visible_find(cx)
-                    && d.editing_queue(d.state(cx).active, cx)
+                    && d.tab(d.state(cx).active, cx)
+                        .is_some_and(|t| t.editing_queue())
                     && Self::EditQueued.enabled(d, cx)
             }
             Self::EditReview | Self::RemoveReview => {
                 !d.state(cx).covered()
                     && d.state(cx).popover.is_none()
-                    && !d.composer_read_only(d.state(cx).active, cx)
+                    && d.tab(d.state(cx).active, cx)
+                        .is_some_and(|t| !t.composer_read_only(cx))
                     && self.action_id(d, cx).is_some()
             }
             Self::EditQueued | Self::RemoveQueued => {

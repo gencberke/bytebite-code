@@ -209,7 +209,7 @@ impl Desktop {
         let (Some(picker), Some(check), Some(selection)) = (
             self.model_picker.as_ref(),
             self.check(key, cx),
-            self.selection(key, cx),
+            self.tab(key, cx).and_then(|t| t.selection(cx)),
         ) else {
             return;
         };

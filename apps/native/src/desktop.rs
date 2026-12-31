@@ -245,7 +245,6 @@ pub struct Desktop {
     host: Arc<Host>,
     composers: Composers,
     branches: branches::State,
-    stops: delivery::stop::Stops,
     restarts: conversation::restart::Restarts,
     notifications: bytebite_code_native::notifications::Notifications,
     model: Entity<Model>,
@@ -648,7 +647,6 @@ impl Desktop {
             projects: choices::workspace::Preferences::new(host.workspace_preferences()),
             environment: Default::default(),
             branches,
-            stops: Default::default(),
             restarts: Default::default(),
             notifications,
             usage_watch: usage_watch::State::new(
@@ -949,7 +947,8 @@ impl Desktop {
             }
         }
         self.cancel_selection_for(session_id, cx);
-        self.stops.remove(session_id);
+        self.submissions
+            .update(cx, |s, _| s.stops.remove(session_id));
         self.panel_store.remove(session_id);
         self.save_panels(cx);
         self.inspector
@@ -1037,11 +1036,13 @@ impl Desktop {
                     );
                 }
                 TurnChanged { session_id, turn } => {
-                    self.stops.observe(session_id, turn);
+                    self.submissions
+                        .update(cx, |s, _| s.stops.observe(session_id, turn));
                 }
                 SessionArchived { session_id } => {
                     self.cancel_selection_for(session_id, cx);
-                    self.stops.remove(session_id)
+                    self.submissions
+                        .update(cx, |s, _| s.stops.remove(session_id))
                 }
                 _ => {}
             }

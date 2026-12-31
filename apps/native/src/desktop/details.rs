@@ -674,7 +674,7 @@ impl Desktop {
                     ),
             );
         }
-        let model = self.model_name(key, false, cx);
+        let model = self.tabs[&key].read(cx).model_name(false, cx);
         let usage = control
             .and_then(|c| c.latest_turn.as_ref())
             .and_then(|t| t.progress.as_ref())

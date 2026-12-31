@@ -164,7 +164,7 @@ impl Desktop {
         // engine. Hold duplicate clicks until its normal deadline or rejection.
         if self.model.read(cx).snapshot.epoch != model.snapshot.epoch {
             self.cancel_pending_copies(cx);
-            self.stops.clear();
+            self.submissions.update(cx, |s, _| s.stops.clear());
             self.submissions
                 .update(cx, |sub, _| sub.task_stops = Default::default());
             self.close_search(window, cx);

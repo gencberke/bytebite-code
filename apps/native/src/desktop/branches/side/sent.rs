@@ -113,7 +113,7 @@ impl Desktop {
             || !self.submissions.read(cx).online
             || self.closing()
             || !self.active_conversation(key, cx)
-            || self.composer_read_only(key, cx)
+            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
             || self.closing_side(&row.id)
             || self.branches.pending(parent, false).is_some()
             || !self.model.read(cx).session(parent).is_some_and(ready)

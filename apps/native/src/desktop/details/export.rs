@@ -120,7 +120,7 @@ impl Desktop {
             || self.state(cx).covered()
             || self.closing()
             || self.state(cx).switching_peer
-            || self.storage_unavailable(cx)
+            || self.model.read(cx).storage_unavailable()
             || tab.sending.is_some()
             || tab.uncertain
             || tab.opening.is_some()

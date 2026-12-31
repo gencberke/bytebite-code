@@ -199,7 +199,7 @@ impl Desktop {
                             });
 
                             this.edit_in_place(key, cx);
-                            if !this.is_side(key, cx) {
+                            if !this.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
                                 this.schedule_save(key, window, cx);
                             }
                             if this.state(cx).active == key {
@@ -217,7 +217,12 @@ impl Desktop {
                             && this.state(cx).popover.is_none()
                             && !this.suggestions.read(cx).is_open()
                         {
-                            this.submit(key, *secondary && !this.is_side(key, cx), window, cx);
+                            this.submit(
+                                key,
+                                *secondary && !this.tab(key, cx).is_some_and(|t| t.is_side(cx)),
+                                window,
+                                cx,
+                            );
                         }
                     }
                     InputEvent::Blur
@@ -226,7 +231,7 @@ impl Desktop {
                         this.escape = None;
                         cx.notify();
                     }
-                    InputEvent::Focus if this.is_side(key, cx) => {
+                    InputEvent::Focus if this.tab(key, cx).is_some_and(|t| t.is_side(cx)) => {
                         this.suggestions.update(cx, |list, cx| list.hide(cx))
                     }
                     InputEvent::Focus
@@ -376,7 +381,10 @@ impl Desktop {
             return;
         }
         if let Some(tab) = self.tab(self.state(cx).active, cx).filter(|tab| {
-            tab.archive.is_none() && !self.composer_read_only(self.state(cx).active, cx)
+            tab.archive.is_none()
+                && self
+                    .tab(self.state(cx).active, cx)
+                    .is_some_and(|t| !t.composer_read_only(cx))
         }) {
             tab.input
                 .clone()

@@ -140,7 +140,7 @@ impl Desktop {
         if !self.start_pending
             || !window.is_visible()
             || self.closing()
-            || self.storage_unavailable(cx)
+            || self.model.read(cx).storage_unavailable()
         {
             return;
         }
@@ -148,7 +148,7 @@ impl Desktop {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |s, cx| {
-                if window.is_visible() && !s.closing() && !s.storage_unavailable(cx) {
+                if window.is_visible() && !s.closing() && !s.model.read(cx).storage_unavailable() {
                     s.host.window_ready();
                 } else {
                     s.start_pending = true;
@@ -156,15 +156,6 @@ impl Desktop {
                 }
             });
         });
-    }
-
-    pub(super) fn storage_unavailable(&self, cx: &App) -> bool {
-        self.model
-            .read(cx)
-            .snapshot
-            .storage
-            .as_ref()
-            .is_some_and(|s| s.error.is_some())
     }
 
     pub(super) fn storage_notice(&self, cx: &Cx) -> Option<Div> {

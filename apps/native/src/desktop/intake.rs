@@ -92,23 +92,23 @@ impl Desktop {
         let blocked = self.modal_blocks_input(w, cx);
         let tab = self.tab(key, cx)?;
         if self.closing()
-            || self.composer_read_only(key, cx)
+            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
             || self.state(cx).covered()
             || self.state(cx).popover.is_some()
             || self.pages.is_expanded()
 ||blocked
             || self.attachment_open(cx)
             || !self.active_conversation(key, cx)
-            || self.is_side(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
             || self.side_focused(w, cx)
-            || self.editing_queue(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.editing_queue())
             || tab.archive.is_some()
             || tab.opening.is_some()
             || tab.sending.is_some()
             || tab.intake.busy()
             // A removed attachment may no longer have a recoverable receipt.
             // New handles are distinct. Admission still forbids reusing old ids.
-            || (!tab.receipts.has_files() && !self.can_change_context(key, cx))
+            || (!tab.receipts.has_files() && !self.tabs[&key].read(cx).can_change_context(cx))
             || tab.media.read(cx).gallery_open()
             || tab.session.is_some() && self.summary(key, cx).is_none_or(|s| s.archive.is_some())
         {
@@ -350,7 +350,7 @@ impl Desktop {
 
     fn file_intent(&self, key: TabId, alternate: bool, cx: &App) -> Intent {
         let tab = self.tabs[&key].read(cx);
-        let (action, alternate) = self.delivery_keys(key, cx).select(alternate);
+        let (action, alternate) = self.tabs[&key].read(cx).delivery_keys(cx).select(alternate);
         Intent {
             alternate,
             action,
@@ -382,8 +382,8 @@ impl Desktop {
                             .unwrap_or_else(|| d.workspace.clone())
                     })
                 }),
-            selection: self.selection(key, cx).cloned(),
-            modes: self.work_modes(key, cx),
+            selection: self.tab(key, cx).and_then(|t| t.selection(cx)).cloned(),
+            modes: self.tab(key, cx).and_then(|t| t.work_modes(cx)),
             provider: self
                 .check(key, cx)
                 .map(|provider| provider.provider_instance.clone()),
@@ -484,7 +484,10 @@ impl Desktop {
             && let Some(intent) = request
         {
             if unchanged
-                && self.delivery_keys(key, cx).select(intent.alternate)
+                && self.tabs[&key]
+                    .read(cx)
+                    .delivery_keys(cx)
+                    .select(intent.alternate)
                     == (intent.action, intent.alternate)
             {
                 self.submit(key, intent.alternate, w, cx);

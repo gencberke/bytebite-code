@@ -34,8 +34,8 @@ impl Desktop {
         if !self.submissions.read(cx).online
             || self.closing()
             || !via.accepts(row)
-            || self.is_side(key, cx)
-            || self.composer_read_only(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
+            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
             || self.state(cx).checkout
             || tab.archive.is_some()
             || tab.opening.is_some()

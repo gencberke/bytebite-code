@@ -77,8 +77,11 @@ impl Origin {
                 .is_some_and(|tab| source.current(tab, cx)),
             Self::Saved(saved) => {
                 saved.current(desktop, key, cx)
-                    && !desktop.storage_unavailable(cx)
-                    && desktop.continuation_block(key, cx).is_none()
+                    && !desktop.model.read(cx).storage_unavailable()
+                    && desktop
+                        .tab(key, cx)
+                        .and_then(|t| t.continuation_block(cx))
+                        .is_none()
             }
         }
     }
@@ -198,6 +201,17 @@ impl Desktop {
     }
 }
 impl Conversation {
+    pub(super) fn editing_passage(&self) -> bool {
+        let passage = self.conversation.passage.as_ref();
+        passage.is_some_and(|s| s.editor.is_some())
+    }
+
+    pub(in crate::desktop) fn editing_saved_comment(&self) -> bool {
+        let passage = self.conversation.passage.as_ref();
+        passage.is_some_and(|s| matches!(&s.source, Origin::Saved(_)))
+    }
+}
+impl Conversation {
     pub(super) fn dismiss_selection(&mut self, cx: &mut ViewCx) {
         if self
             .conversation
@@ -264,7 +278,9 @@ impl Desktop {
         let s = self.tab(key, cx)?.conversation.passage.as_ref()?;
         let current = s.source.current(self, key, cx);
         if s.editor.is_none()
-            && (!current || self.composer_read_only(key, cx) || self.editing_queue(key, cx))
+            && (!current
+                || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
+                || self.tab(key, cx).is_some_and(|t| t.editing_queue()))
         {
             return None;
         }
@@ -347,18 +363,6 @@ impl Conversation {
     }
 }
 impl Desktop {
-    pub(super) fn editing_passage(&self, key: TabId, cx: &App) -> bool {
-        self.tab(key, cx)
-            .and_then(|tab| tab.conversation.passage.as_ref())
-            .is_some_and(|s| s.editor.is_some())
-    }
-
-    pub(in crate::desktop) fn editing_saved_comment(&self, key: TabId, cx: &App) -> bool {
-        self.tab(key, cx)
-            .and_then(|tab| tab.conversation.passage.as_ref())
-            .is_some_and(|s| matches!(&s.source, Origin::Saved(_)))
-    }
-
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_saved_review_bytes(
         &self,
@@ -387,8 +391,8 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if !self.passage_ready(key, cx)
-            || self.composer_read_only(key, cx)
-            || self.editing_passage(key, cx)
+            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
+            || self.tab(key, cx).is_some_and(|t| t.editing_passage())
             || !saved.current(self, key, cx)
         {
             return;
@@ -401,7 +405,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.editing_queue(key, cx)
+        if self.tab(key, cx).is_some_and(|t| t.editing_queue())
             || self.tabs[&key].read(cx).sending.is_some()
             || self.tabs[&key].read(cx).uncertain
         {
@@ -464,7 +468,7 @@ impl Desktop {
             return;
         };
         if matches!(choice, Choice::Cancel) {
-            if self.is_side(key, cx) {
+            if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
                 self.clear_selection_bar(key, cx);
             } else {
                 self.escape_passage(w, cx);
@@ -474,7 +478,8 @@ impl Desktop {
         if !self.passage_ready(key, cx)
             || !s.source.current(self, key, cx)
             || (matches!(&s.source, Origin::Selection(..))
-                && (self.composer_read_only(key, cx) || self.editing_queue(key, cx)))
+                && (self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
+                    || self.tab(key, cx).is_some_and(|t| t.editing_queue())))
         {
             return;
         }

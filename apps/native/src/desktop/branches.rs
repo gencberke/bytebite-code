@@ -93,11 +93,6 @@ impl Desktop {
             .and_then(|s| s.side_chat_parent_id.clone())
             .or(Some(id))
     }
-
-    pub(super) fn is_side(&self, key: TabId, cx: &App) -> bool {
-        self.summary(key, cx)
-            .is_some_and(|s| s.side_chat_parent_id.is_some())
-    }
 }
 impl Conversation {
     pub(super) fn fork_point(&self, turn: Option<&TurnOverview>, cx: &App) -> Option<String> {

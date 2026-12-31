@@ -66,7 +66,7 @@ impl Desktop {
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)
-            || self.is_side(key, cx)
+            || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
         {
             return None;
         }

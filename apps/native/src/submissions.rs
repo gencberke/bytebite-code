@@ -1,5 +1,6 @@
 //! Admission for the window's command lane. Receipt owners retain their own tokens.
 pub mod configuration;
+pub mod stops;
 mod tasks;
 
 use crate::{
@@ -11,6 +12,7 @@ use bytebite_code_contracts::Command;
 use configuration::Configuration;
 use gpui::{App, Context, Entity};
 use std::collections::HashSet;
+use stops::Stops;
 use tasks::TaskStops;
 
 pub struct Submissions {
@@ -20,6 +22,7 @@ pub struct Submissions {
     pub online: bool,
     closing: bool,
     pub configuration: Configuration,
+    pub stops: Stops,
     pub task_stops: TaskStops,
 }
 
@@ -51,6 +54,7 @@ impl Submissions {
             closing: false,
             archives: HashSet::new(),
             configuration: Configuration::default(),
+            stops: Stops::default(),
             task_stops: TaskStops::default(),
         }
     }

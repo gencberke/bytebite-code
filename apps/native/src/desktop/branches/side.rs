@@ -39,11 +39,11 @@ impl Desktop {
             .map(|(parent, editor)| (format!("opening/{parent}"), &editor.draft));
         let followups = self
             .tabs
-            .iter()
-            .map(|(key, view)| (key, view.read(cx)))
-            .filter(|(key, tab)| {
+            .values()
+            .map(|view| view.read(cx))
+            .filter(|tab| {
                 tab.archive.is_none()
-                    && self.is_side(**key, cx)
+                    && tab.is_side(cx)
                     && ((tab.sending.is_none() && !tab.uncertain)
                         || tab.session.as_ref().is_some_and(|id| {
                             self.branches
@@ -53,7 +53,7 @@ impl Desktop {
                                 .is_some_and(|r| r.retry.is_some())
                         }))
             })
-            .map(|(_, tab)| {
+            .map(|tab| {
                 (
                     format!("session/{}", tab.session.as_deref().unwrap()),
                     &tab.draft,
@@ -261,7 +261,9 @@ impl Desktop {
         }
         let active = self.side_stop_turn(key, cx);
         if active.is_some_and(|turn| {
-            self.stops
+            self.submissions
+                .read(cx)
+                .stops
                 .stopping_turn_id(&turn.session_id, turn)
                 .is_some()
         }) {

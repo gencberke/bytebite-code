@@ -101,7 +101,7 @@ impl Desktop {
         let tab = self.tab(key, cx)?;
         if !self.submissions.read(cx).online
             || self.closing()
-            || self.storage_unavailable(cx)
+            || self.model.read(cx).storage_unavailable()
             || self.state(cx).on_remote_tab()
             || self.state(cx).settings
             || self.state(cx).library

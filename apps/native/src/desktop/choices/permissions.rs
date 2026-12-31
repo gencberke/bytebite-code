@@ -66,7 +66,7 @@ impl Target {
                 ),
                 Some(_) => None,
             },
-            current: desktop.work_modes(key, cx)?,
+            current: desktop.tab(key, cx).and_then(|t| t.work_modes(cx))?,
             catalog: catalog.clone(),
         })
     }
