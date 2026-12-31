@@ -22,6 +22,14 @@ The retention decision on GEN-335 is separate.
 
 ## Surface references
 
+**Filled state marks ([D-104](../decisions.md#d-104-state-marks-are-filled)).**
+On 2026-12-31 the owner approved filled marks for states alone. This approves
+the design; the app does not have it yet. Pin `43e1acaa`, neutral, 2×, in
+[dark](../images/filled-states-dark.png) and [light](../images/filled-states-light.png):
+today's marks at the left, the approved ones at the right. Use
+`session-list/filled-states:comparison` for every Session state, `inApp` for
+rows and tabs, and `providerStatus` for Settings.
+
 **Activity filters and cards ([GEN-407](https://linear.app/gencberke/issue/GEN-407)).**
 On 2026-12-27 the owner approved the right sidebar in the
 [comparison](../images/activity-compact.png) and the [narrow layout](../images/activity-narrow.png).
