@@ -15,7 +15,9 @@ mod prompt_usage;
 pub mod request;
 mod session;
 mod session_update;
+mod stop_control;
 mod streams;
+mod task_list;
 pub mod tool_item;
 
 pub use cancel_request::withdrawn_request;
@@ -35,4 +37,6 @@ pub use session::{Agent, ConfigOption, ConfigValue, HttpMcpServer, PromptWrite, 
 pub use session_update::{
     AvailableCommand, PlanEntry, SessionUpdate, ToolCall, ToolCalls, session_update, update_content,
 };
+pub use stop_control::stopped;
 pub use streams::Streams;
+pub use task_list::task_list;

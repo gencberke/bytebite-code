@@ -23,7 +23,7 @@ mod usage_history;
 mod usage_limits;
 
 use async_trait::async_trait;
-use bytebite_code_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer, Incoming};
+use bytebite_code_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer, Incoming, stopped};
 use bytebite_code_contracts::{
     InteractionMode, ModelInfo, ModelSelection, PermissionLevel, ProviderAvailability,
     ProviderCapabilities, ProviderCompatibility, WorkModeCatalog, WorkModes,
@@ -816,17 +816,6 @@ fn emit_between_turns(channel: &BackgroundChannel, event: ProviderEvent) {
 enum Waited {
     Frame(Result<Incoming, String>),
     Control(BackgroundControl),
-}
-
-/// Resolves when the Turn is stopped or its controls end.
-async fn stopped(controls: &mut mpsc::UnboundedReceiver<ProviderControl>) -> bool {
-    loop {
-        match controls.recv().await {
-            Some(ProviderControl::Interrupt) => return true,
-            Some(ProviderControl::Shutdown) | None => return false,
-            Some(_) => {}
-        }
-    }
 }
 
 impl AttachedRuntime {

@@ -6,11 +6,11 @@ use crate::{
 use bytebite_code_acp::{
     Connection, Incoming, OpenRequests, PromptTokens, PromptWrite, SessionUpdate, Streams,
     ToolCalls, context_usage, elicitation_cancelled, permission_cancelled, permission_selected,
-    prompt_blocks, request::Normalized, request::reference, session_update, tool_item,
+    prompt_blocks, request::Normalized, request::reference, session_update, task_list, tool_item,
     withdrawn_request,
 };
 use bytebite_code_contracts::{
-    ItemKind, TaskStatus, TurnTask, TurnTasks, TurnUsage, TurnUsageSource, WorkStatus,
+    ItemKind, TaskStatus, TurnTasks, TurnUsage, TurnUsageSource, WorkStatus,
 };
 use bytebite_code_provider::{
     ProviderControl, TurnEnd, TurnRequest,
@@ -561,25 +561,14 @@ impl Turn<'_> {
                 }
             }
             SessionUpdate::Plan(entries) => {
-                let steps = entries
-                    .iter()
-                    .filter(|entry| !entry.content.trim().is_empty())
-                    .take(TurnTasks::MAX_STEPS)
-                    .enumerate()
-                    .map(|(index, entry)| TurnTask {
-                        id: format!("step-{index}"),
-                        text: entry.content[..entry.content.floor_char_boundary(512)].into(),
-                        status: match entry.status {
-                            "completed" => TaskStatus::Completed,
-                            "in_progress" => TaskStatus::InProgress,
-                            _ => TaskStatus::Pending,
-                        },
-                    })
-                    .collect();
-                let tasks = TurnTasks {
-                    explanation: None,
-                    steps,
-                };
+                let tasks = task_list(entries.iter().map(|entry| {
+                    let status = match entry.status {
+                        "completed" => TaskStatus::Completed,
+                        "in_progress" => TaskStatus::InProgress,
+                        _ => TaskStatus::Pending,
+                    };
+                    (entry.content, status)
+                }));
                 if tasks.is_valid() && self.last_tasks.as_ref() != Some(&tasks) {
                     self.last_tasks = Some(tasks.clone());
                     let _ = self.events.send(ProviderEvent::TasksUpdated { tasks });

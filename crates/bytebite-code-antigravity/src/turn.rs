@@ -6,11 +6,11 @@ use crate::{
 use bytebite_code_acp::{
     Connection, Incoming, OpenRequests, PromptTokens, PromptWrite, SessionUpdate, Streams,
     ToolCalls, context_usage, elicitation_cancelled, permission_cancelled, permission_selected,
-    prompt_blocks, request::Normalized, session_update, tool_item,
+    prompt_blocks, request::Normalized, session_update, task_list, tool_item,
 };
 use bytebite_code_contracts::{
-    ItemKind, TaskStatus, TurnTask, TurnTasks, TurnUsage, TurnUsageCoverage, TurnUsageSource,
-    WorkItem, WorkStatus,
+    ItemKind, TaskStatus, TurnTasks, TurnUsage, TurnUsageCoverage, TurnUsageSource, WorkItem,
+    WorkStatus,
 };
 use bytebite_code_provider::{
     AGENT_SERVER, ProviderControl, TurnEnd, TurnRequest,
@@ -559,25 +559,11 @@ impl Turn<'_> {
                 }
             }
             SessionUpdate::Plan(entries) => {
-                let steps = entries
-                    .iter()
-                    .filter(|entry| !entry.content.trim().is_empty())
-                    .take(TurnTasks::MAX_STEPS)
-                    .enumerate()
-                    .map(|(index, entry)| TurnTask {
-                        id: format!("step-{index}"),
-                        text: entry.content[..entry.content.floor_char_boundary(512)].into(),
-                        status: match entry.status {
-                            "completed" | "done" => TaskStatus::Completed,
-                            "in_progress" => TaskStatus::InProgress,
-                            _ => TaskStatus::Pending,
-                        },
-                    })
-                    .collect();
-                self.emit_tasks(TurnTasks {
-                    explanation: None,
-                    steps,
-                });
+                self.emit_tasks(task_list(
+                    entries
+                        .iter()
+                        .map(|entry| (entry.content, step_status(entry.status))),
+                ));
             }
             SessionUpdate::Usage { used, size } => {
                 let _ = self.events.send(context_usage(used, size));
@@ -889,35 +875,22 @@ fn tasks_from_steps_tool(fields: &Value) -> Option<TurnTasks> {
     let raw_steps = fields["rawInput"]["steps"]
         .as_array()
         .or_else(|| fields["args"]["steps"].as_array())?;
-    let steps: Vec<TurnTask> = raw_steps
-        .iter()
-        .filter_map(|step| {
-            let text = step["title"]
-                .as_str()
-                .or_else(|| step["content"].as_str())
-                .filter(|text| !text.trim().is_empty())?;
-            let status = match step["status"].as_str().unwrap_or("pending") {
-                "done" | "completed" => TaskStatus::Completed,
-                "in_progress" => TaskStatus::InProgress,
-                _ => TaskStatus::Pending,
-            };
-            Some((text, status))
-        })
-        .take(TurnTasks::MAX_STEPS)
-        .enumerate()
-        .map(|(index, (text, status))| TurnTask {
-            id: format!("step-{index}"),
-            text: text[..text.floor_char_boundary(512)].into(),
-            status,
-        })
-        .collect();
-    if steps.is_empty() {
-        return None;
+    let tasks = task_list(raw_steps.iter().filter_map(|step| {
+        let text = step["title"]
+            .as_str()
+            .or_else(|| step["content"].as_str())?;
+        let status = step["status"].as_str().unwrap_or("pending");
+        Some((text, step_status(status)))
+    }));
+    (!tasks.steps.is_empty()).then_some(tasks)
+}
+
+fn step_status(status: &str) -> TaskStatus {
+    match status {
+        "done" | "completed" => TaskStatus::Completed,
+        "in_progress" => TaskStatus::InProgress,
+        _ => TaskStatus::Pending,
     }
-    Some(TurnTasks {
-        explanation: None,
-        steps,
-    })
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@ mod usage_history;
 mod usage_limits;
 
 use async_trait::async_trait;
-use bytebite_code_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer};
+use bytebite_code_acp::{CallFailure, ConfigOption, Connection, HttpMcpServer, stopped};
 use bytebite_code_contracts::{
     InteractionMode, ModelSelection, PermissionLevel, ProviderAvailability, ProviderCapabilities,
     ProviderCompatibility, WorkModeCatalog, WorkModes,
@@ -691,17 +691,6 @@ impl AttachedRuntime {
             .set_config_option(&session, &config_id, value)
             .await?;
         Ok(())
-    }
-}
-
-/// Resolves when the Turn is stopped or its controls end.
-async fn stopped(controls: &mut mpsc::UnboundedReceiver<ProviderControl>) -> bool {
-    loop {
-        match controls.recv().await {
-            Some(ProviderControl::Interrupt) => return true,
-            Some(ProviderControl::Shutdown) | None => return false,
-            Some(_) => {}
-        }
     }
 }
 
