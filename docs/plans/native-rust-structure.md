@@ -395,18 +395,12 @@ The largest slice. Five commits at least, each complete on its own.
 
 **From the review of commit 2.** Settle these in the commit named:
 
-- Commit 3: the welcome composer draws inside the window, so each scene tick
-  rebuilds it. It was a cached view before. Moving it into the conversation
-  must restore that. `composer_renders` stays flat while an idle new Session
-  shows a moving scene.
-- Commit 3: `ReplyPages`, `ReplyCard` and `replies()` repeat `Cards`. Keep one.
 - Commit 4: `recovery_button` and `recovery_notice` build the same button.
-- Commit 5: `transcript_controls` runs for every window frame and clones the
+- Commit 5: `paint_controls` runs for every window frame and clones the
   whole message a retry would send. Pass the Turn id and build the target on
   the click.
-- Every commit: `passage_ready`, `can_copy_conversation` and
-  `copy_cancelled` exist on both owners. Remove the window's copy with its
-  last caller.
+- Commit 5: `composer` draws in one 500-line function. Split it by part once
+  delivery has moved and its inputs stop changing.
 
 After each commit no moved method takes `key: TabId`, and no copy remains on
 `Desktop`. Opening, retiring and reusing tabs, Side chat pairing and forks
@@ -661,7 +655,7 @@ weakened to make a number fit.
 
 ## Next step
 
-Continue with slice 5, commit 3 through the end of slice 6, then stop for
+Continue with slice 5, commit 4 through the end of slice 6, then stop for
 review. The owner moved the implementation to the reviewing agent on
 31 December, so a separate reviewer takes that stop.
 
@@ -695,3 +689,28 @@ review. The owner moved the implementation to the reviewing agent on
   −3,000 for slices 1 to 6 was wrong. The limit in rule 4 stays until the owner
   changes it.
 - **Not covered:** Windows and Linux were not built.
+
+### Slice 5, commit 3
+
+Done on 31 December in `d4d0cd8d..7f201398`. No separate reviewer has read it.
+
+- **Moved:** drafts, attachments, recall, comments, references, the composer
+  and the new Session page. The window acts on typed events. It still sends,
+  places focus, clears notices that span tabs and quotes into other
+  conversations.
+- **Single owners:** `WindowState` holds the navigation revision, the open
+  checkout, a computer switch and the sidebar reveal. `Submissions` holds
+  unconfirmed Stops. One `Cards` entity replaces the copy each conversation
+  made on every paint.
+- **Structure:** window code fell from 21,578 to 19,406 lines, its methods from
+  523 to 472 and methods taking a `TabId` from 206 to 159. The Rust total fell
+  by 15 lines.
+- **New Session page:** with a moving scene, the composer drew 5 times in six
+  idle seconds. It drew 48 times before.
+- **Journeys:** 45 passed, including all eight for this commit.
+  `quit-composing`, `recall-message`, `recall-text`, `attachments` and
+  `composing-first-receipt` need a focused window. With `--background` the
+  window counts as hidden and they time out.
+- **Not covered:** no journey opens a saved comment or quotes a passage into
+  another conversation. Those paths were compared by reading. Windows and Linux
+  were not built.
