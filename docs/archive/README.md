@@ -15,6 +15,12 @@ a dated annotation or successor link, not silent rewriting of an observation.
 
 [Earlier visual references](design-pins-2026-12-13.md) preserve the original design revisions and comparisons.
 
+## Plans retired on 2026-12-31
+
+| Delivery record | Current contract | Related work |
+| --- | --- | --- |
+| [Native structure phase](native-rust-structure.md) | [package ownership](../reference/native-rust-ownership.md), [architecture](../architecture.md) | [GEN-410](https://linear.app/gencberke/issue/GEN-410) stays open for steps 6 and 7 |
+
 ## Plans retired on 2026-12-27
 
 Earlier links to `docs/plans/<name>.md` resolve here by the same filename and

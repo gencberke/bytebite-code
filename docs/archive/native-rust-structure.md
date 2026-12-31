@@ -1,9 +1,16 @@
 # Give native state and engine commands clear owners
 
-Status: active
+> Archived 2026-12-31 from `docs/plans/native-rust-structure.md`. All nine
+> slices are done and reviewed. The owner accepted the 2,555 added production
+> lines and closed the phase the same day. Current ownership lives in
+> [Package ownership](../reference/native-rust-ownership.md#inside-the-window)
+> and [Architecture](../architecture.md). What it left open is in the
+> [native desktop plan](../plans/native-rust-desktop.md#left-open-by-the-structure-phase).
+
+Status: complete
 
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) ·
-[Native desktop plan](native-rust-desktop.md) ·
+[Native desktop plan](../plans/native-rust-desktop.md) ·
 [Current ownership](../reference/native-rust-ownership.md) ·
 [Invariants](../architecture.md#invariants-to-preserve) ·
 [Glossary](../glossary.md)
@@ -19,7 +26,7 @@ for the package split, +1,250 and +337 for the two audits. The step 6 review
 removed 179. None of them had to delete the path it replaced. This phase does.
 
 **Position.** Run it after the current step 6 tuning is committed and before
-[step 7](native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance),
+[step 7](../plans/native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance),
 which must qualify the final structure. It invalidates step 5 and 6 evidence
 for the journeys each slice names.
 
@@ -655,8 +662,8 @@ weakened to make a number fit.
 
 ## Next step
 
-All nine slices are implemented and reviewed. The owner decides what happens to
-rule 4, then [step 7](native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance)
+All nine slices are implemented and reviewed. The owner accepted the growth
+that rule 4 did not allow, so [step 7](../plans/native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance)
 can start. Before it, compile Windows and Linux and run the full check.
 
 ## Implementation review
@@ -829,7 +836,7 @@ Measured from `d706b08e` to `0c434e6e`.
 - **Rule 4 was not met.** Production Rust grew by about 2,555 lines: the native
   app by 2,541 and its client by 229, while the engine fell by 243 and the
   adapters by 13. Test code fell by 13. Slices 1 to 5 caused the growth, as the
-  first review explains. The owner decides whether to accept it.
+  first review explains. The owner accepted it on 31 December.
 - **App evidence:** on `0c434e6e`, 442 native unit tests and 59 journeys
   passed. `stream-reply`, `long-reply` and `tail-reply` copy text, and like the
   focused journeys above they time out with `--background` on old and new builds.

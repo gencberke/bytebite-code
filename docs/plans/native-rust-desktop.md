@@ -10,7 +10,7 @@ Status: active
 [Package ownership and review](../reference/native-rust-ownership.md) ·
 [Preliminary findings](../reference/native-rust-findings.md) ·
 [View boundaries and private trial in step 5](native-rust-view-boundaries.md) ·
-[Structure phase before step 7](native-rust-structure.md) ·
+[Structure phase, closed 31 December](../archive/native-rust-structure.md) ·
 [Surface designs](../design/surfaces.md) · [Behavior](../specs/README.md)
 
 **Goal.** Preserve 100% of the local desktop screens and interactions in ByteBite Code
@@ -232,7 +232,7 @@ Then divide `Desktop` by responsibility as each workflow moves in step 4.
 Give every piece of state one owner. The window keeps layout, focus and
 composition. Add an abstraction only for a current need. Line counts are
 evidence of nothing by themselves and are never a target. The later
-[structure phase](native-rust-structure.md#rules-for-every-slice) sets its
+[structure phase](../archive/native-rust-structure.md#rules-for-every-slice) sets its
 own limit on growth.
 
 **Exit.** The packages build on the available hosts and the forbidden
@@ -493,6 +493,24 @@ to GEN-410. When only the owner's decision remains, move to In Review with
 the build to try and the decision needed. Require every supported row to
 match, zero unresolved discrepancies and owner acceptance before replacement.
 Keep publication separate under the [release workflow](../workflows/release.md).
+
+## Left open by the structure phase
+
+The [structure phase](../archive/native-rust-structure.md) closed on
+31 December at `d9349d25`. Conversations, the sidebar and engine command
+families now own their state and decisions. These items remain:
+
+- **Before step 7:** build and test the current revision on Windows and
+  Linux, then run the full `pnpm check`. Its Clippy step passes on macOS.
+- **`ingest_turn_event`:** still 930 lines on the path of every streamed
+  event. The form used for commands fits. Keep that change apart from
+  tuning and measure streaming before and after.
+- **Refusals still compared as text:** "Session unavailable" in
+  `peer/stream.rs` needs a Remote contract change. `agent_messages.rs` looks
+  for "worktree" and `limit_recovery.rs` compares two sentences.
+- **No journey covers** saved comments, quoting into another conversation,
+  the project default row, the folder prompt, the provider rail or the branch
+  button in Details. They were compared in source only.
 
 ## Implementation review
 
