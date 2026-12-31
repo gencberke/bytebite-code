@@ -58,6 +58,7 @@ pub struct Settlement {
     pub draft: Draft,
     pub uncertain: bool,
     pub keep_editor: bool,
+    pub unclaimed: Vec<String>,
 }
 
 pub struct DraftStore {
@@ -119,6 +120,30 @@ impl Attempt {
         accepted
     }
 
+    /// Only local handles whose final journal owner is gone may be
+    /// reclaimed. Imported attempts can refer to different host copies.
+    fn retire(attempts: &mut Vec<Self>, index: usize, draft: &Draft) -> Vec<String> {
+        let removed = attempts.remove(index);
+        let Command::SubmitAttachedMessage {
+            mut attachment_ids, ..
+        } = removed.command
+        else {
+            return vec![];
+        };
+        if attachment_ids != removed.sent.attachment_ids {
+            return vec![];
+        }
+        attachment_ids.retain(|id| Self::unclaimed(id, draft, attempts));
+        attachment_ids
+    }
+
+    fn unclaimed(id: &String, draft: &Draft, attempts: &[Self]) -> bool {
+        !draft.attachment_ids.contains(id) && !attempts.iter().any(|other| {
+            other.sent.attachment_ids.contains(id)
+                || matches!(&other.command, Command::SubmitAttachedMessage { attachment_ids, .. } if attachment_ids.contains(id))
+        })
+    }
+
     fn outgoing(self, session: bool) -> Outgoing {
         Outgoing {
             command: self.command,
@@ -134,6 +159,59 @@ impl Attempt {
 struct Entry {
     draft: Draft,
     attempts: Vec<Attempt>,
+}
+
+impl Entry {
+    fn decode(owner: &[String; 2], draft: &str, attempts: &str) -> Result<Self, String> {
+        let entry = Entry {
+            draft: serde_json::from_str(draft).map_err(error)?,
+            attempts: serde_json::from_str(attempts).map_err(error)?,
+        };
+        for attempt in &entry.attempts {
+            Submission::inspect_target(owner, &attempt.command)?;
+        }
+        Ok(entry)
+    }
+}
+
+pub(crate) struct PendingJournal {
+    draft: String,
+    attempts: String,
+}
+
+impl PendingJournal {
+    /// Check visible attachment conflicts first, then newest to oldest.
+    /// Removing a chip must not hide a delivery with a different host ID.
+    pub(crate) fn commands(self, key: &str) -> Result<Vec<Command>, String> {
+        let Entry { draft, attempts } = Entry::decode(&target(key)?, &self.draft, &self.attempts)?;
+        drop(self);
+        if attempts.is_empty() {
+            return Err("No message delivery is pending.".into());
+        }
+        let newest = attempts.into_iter().rev();
+        if draft.attachment_ids.is_empty() {
+            return Ok(newest.map(|a| a.command).collect());
+        }
+        // Stable priority in one pass. Compare each sent attachment set
+        // once, dropping the duplicate sent draft as soon as it is read.
+        let mut visible = Vec::new();
+        let mut other = Vec::new();
+        for attempt in newest {
+            if attempt
+                .sent
+                .attachment_ids
+                .iter()
+                .any(|id| draft.attachment_ids.contains(id))
+            {
+                visible.push(attempt.command);
+            } else {
+                other.push(attempt.command);
+            }
+        }
+
+        visible.extend(other);
+        Ok(visible)
+    }
 }
 
 impl DraftStore {
@@ -187,28 +265,30 @@ impl DraftStore {
         Transaction::new_unchecked(&self.db, TransactionBehavior::Immediate).map_err(error)
     }
 
-    fn entry(&self, scope: &str, key: &str) -> Result<Entry, String> {
-        target(key)?;
-        let row: Option<(String, String)> = self
+    fn read_row<T>(
+        &self,
+        scope: &str,
+        key: &str,
+        read: impl FnOnce(&str, &str) -> Result<T, String>,
+    ) -> Result<Option<T>, String> {
+        let mut statement = self
             .db
-            .query_row(
-                "SELECT draft, attempts FROM composer WHERE scope=? AND target=?",
-                [scope, key],
-                |r| Ok((r.get(0)?, r.get(1)?)),
-            )
-            .optional()
+            .prepare_cached("SELECT draft, attempts FROM composer WHERE scope=? AND target=?")
             .map_err(error)?;
-        let Some((draft, attempts)) = row else {
-            return Ok(Entry::default());
+        let mut rows = statement.query([scope, key]).map_err(error)?;
+        let Some(row) = rows.next().map_err(error)? else {
+            return Ok(None);
         };
-        let entry = Entry {
-            draft: serde_json::from_str(&draft).map_err(error)?,
-            attempts: serde_json::from_str(&attempts).map_err(error)?,
-        };
-        for attempt in &entry.attempts {
-            Submission::inspect(key, &attempt.command)?;
-        }
-        Ok(entry)
+        let text = |index: usize| row.get_ref(index).map_err(error)?.as_str().map_err(error);
+        read(text(0)?, text(1)?).map(Some)
+    }
+
+    fn entry(&self, scope: &str, key: &str) -> Result<Entry, String> {
+        let owner = target(key)?;
+        self.read_row(scope, key, |draft, attempts| {
+            Entry::decode(&owner, draft, attempts)
+        })
+        .map(Option::unwrap_or_default)
     }
 
     pub fn load(&self, scope: &str, key: &str) -> Result<Draft, String> {
@@ -221,10 +301,42 @@ impl DraftStore {
         Ok((draft, !attempts.is_empty()))
     }
 
+    pub(crate) fn remove_chip(
+        &self,
+        key: &str,
+        before: &Draft,
+        index: usize,
+    ) -> Result<(Draft, Option<String>), String> {
+        let tx = self.transaction()?;
+        let Entry {
+            mut draft,
+            attempts,
+        } = self.entry(LOCAL, key)?;
+        if draft != *before || index >= draft.attachment_ids.len() {
+            return Err("The draft changed. Check the attachment again.".into());
+        }
+        let removed = draft.attachment_ids.remove(index);
+        self.save(LOCAL, key, &draft)?;
+        tx.commit().map_err(error)?;
+        let unclaimed = Attempt::unclaimed(&removed, &draft, &attempts).then_some(removed);
+        Ok((draft, unclaimed))
+    }
+
     /// An explicitly cleared target retains an empty row so importing an old
     /// export again cannot resurrect sent or intentionally discarded work.
     pub fn save(&self, scope: &str, key: &str, draft: &Draft) -> Result<(), String> {
         target(key)?;
+        let mut encoded = serde_json::to_string(draft).map_err(error)?;
+        // The v1 row stores the journal after the draft. Changing the byte
+        // length shifts every following overflow page on each keystroke.
+        // JSON permits trailing spaces. Keep large local edits in 256-byte
+        // steps so SQLite can skip identical pages without deferring a save.
+        if scope == LOCAL && encoded.len() >= 4096 {
+            encoded.extend(std::iter::repeat_n(
+                ' ',
+                encoded.len().next_multiple_of(256) - encoded.len(),
+            ));
+        }
         self.db
             .execute(
                 if self.paired && scope == LOCAL {
@@ -234,7 +346,7 @@ impl DraftStore {
                     "INSERT INTO composer(scope,target,draft) VALUES(?,?,?)
                      ON CONFLICT(scope,target) DO UPDATE SET draft=excluded.draft"
                 },
-                params![scope, key, serde_json::to_string(draft).map_err(error)?],
+                params![scope, key, encoded],
             )
             .map_err(error)?;
         Ok(())
@@ -295,38 +407,33 @@ impl DraftStore {
         }))
     }
 
-    /// Check visible attachment conflicts first, then newest to oldest.
-    /// Removing a chip must not hide a delivery with a different host ID.
-    pub fn pending_checks(&self, key: &str) -> Result<Vec<Command>, String> {
-        let Entry {
-            draft,
-            mut attempts,
-        } = self.entry(LOCAL, key)?;
-        if attempts.is_empty() {
-            return Err("No message delivery is pending.".into());
-        }
-        attempts.reverse();
-        attempts.sort_by_key(|a| {
-            !a.sent
-                .attachment_ids
-                .iter()
-                .any(|id| draft.attachment_ids.contains(id))
-        });
-        Ok(attempts.into_iter().map(|a| a.command).collect())
+    /// Keep one consistent read on the owning connection. Decoding the
+    /// journal and choosing a page can outlive the window's borrow.
+    pub(crate) fn pending_journal(&self, key: &str) -> Result<PendingJournal, String> {
+        self.read_row(LOCAL, key, |draft, attempts| {
+            Ok(PendingJournal {
+                draft: draft.to_owned(),
+                attempts: attempts.to_owned(),
+            })
+        })?
+        .ok_or_else(|| "No message delivery is pending.".into())
     }
 
     /// A storage check proved that every handle is still unclaimed by the
     /// engine. Remove only this attempt. The user decides whether to send.
-    pub fn release_unclaimed(&self, key: &str, token: &str) -> Result<bool, String> {
+    pub fn release_unclaimed(&self, key: &str, token: &str) -> Result<(bool, Vec<String>), String> {
         let tx = self.transaction()?;
-        let mut attempts = self.entry(LOCAL, key)?.attempts;
+        let Entry {
+            draft,
+            mut attempts,
+        } = self.entry(LOCAL, key)?;
         let index = attempts.iter().position(|a| a.command.id() == token && matches!(
             &a.command, Command::SubmitAttachedMessage { attachment_ids, .. } if !attachment_ids.is_empty()
         )).ok_or("The pending delivery changed. Check it again.")?;
-        attempts.remove(index);
+        let unclaimed = Attempt::retire(&mut attempts, index, &draft);
         self.save_attempts(LOCAL, key, &attempts)?;
         tx.commit().map_err(error)?;
-        Ok(!attempts.is_empty())
+        Ok((!attempts.is_empty(), unclaimed))
     }
 
     /// All unresolved receipts, including ones whose draft has since changed.
@@ -673,11 +780,13 @@ impl DraftStore {
             let (draft, uncertain) = self.composer(scope, destination)?;
             return Ok(Settlement {
                 matched_attempt: false,
+                unclaimed: vec![],
                 draft,
                 uncertain,
                 keep_editor,
             });
         };
+        let mut unclaimed = Vec::new();
         if receipt.accepted {
             let resolved = Attempt::accept(&mut attempts, index);
             let [kind, id] = target(key)?;
@@ -720,7 +829,7 @@ impl DraftStore {
                 }
             }
         } else {
-            attempts.remove(index);
+            unclaimed = Attempt::retire(&mut attempts, index, &draft);
         }
         self.save_attempts(scope, key, &attempts)?;
         // Never retire the retry identity before the UI can install its result.
@@ -730,6 +839,7 @@ impl DraftStore {
         tx.commit().map_err(error)?;
         Ok(Settlement {
             matched_attempt: true,
+            unclaimed,
             draft,
             uncertain,
             keep_editor,

@@ -166,6 +166,8 @@ impl Draft {
             ""
         } else if let Some(i) = leading.rfind('\n') {
             &added[i + 1..]
+        } else if before.ends_with('\n') {
+            added
         } else {
             added.trim_start()
         };
@@ -203,8 +205,14 @@ pub(super) struct Submission<'a> {
 
 impl<'a> Submission<'a> {
     pub fn inspect(key: &str, command: &'a Command) -> Result<Self, String> {
+        Self::inspect_target(&target(key)?, command)
+    }
+
+    pub(super) fn inspect_target(
+        [kind, id]: &[String; 2],
+        command: &'a Command,
+    ) -> Result<Self, String> {
         use AttachedMessageTarget as Target;
-        let [kind, id] = target(key)?;
         let mut files: &[String] = &[];
         let mut selected = None;
         let (mode, session, turn, text) = match command {
@@ -260,7 +268,7 @@ impl<'a> Submission<'a> {
         if command.id().is_empty()
             || turn == Some("")
             || files.iter().any(String::is_empty)
-            || session != (kind == "session").then_some(&id)
+            || session != (kind == "session").then_some(id)
         {
             return Err("Invalid message identity or composer target.".into());
         }

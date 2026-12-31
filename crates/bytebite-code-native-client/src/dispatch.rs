@@ -146,7 +146,7 @@ impl Dispatch {
                 let receipt = if has_files(command) {
                     reader.check_attachment_delivery(command)?
                 } else {
-                    reader.local_message_receipt(command)?
+                    reader.check_local_message(command)?
                 };
                 receipt
                     .map(|receipt| {

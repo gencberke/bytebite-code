@@ -3,7 +3,7 @@
 //! earlier send never enters admission, even when its receipt has expired.
 use crate::{
     connection::{CommandOutcome, Model},
-    dispatch::{DeliveryCheck, Dispatch, Evidence, Receipts},
+    dispatch::{Dispatch, Evidence, Receipts},
     drafts::{self, DraftStore, LOCAL, Outgoing},
 };
 use bytebite_code_contracts::{Command, CommandReceipt};
@@ -97,9 +97,10 @@ struct Scan {
 }
 
 pub struct PendingRead {
-    scan: Scan,
+    editor: Editor,
     token: String,
-    result: DeliveryCheck,
+    journal: drafts::PendingJournal,
+    dispatch: Dispatch,
 }
 
 pub struct PendingProof {
@@ -111,12 +112,46 @@ impl PendingRead {
     pub fn token(&self) -> &str {
         &self.token
     }
+    fn page(
+        editor: Editor,
+        journal: drafts::PendingJournal,
+    ) -> Result<(Scan, Vec<Command>), String> {
+        const PAGE: usize = 16;
+        let commands = journal.commands(editor.key())?;
+        let start = editor
+            .checked_through
+            .as_ref()
+            .filter(|position| {
+                position.count < commands.len()
+                    && commands[0].id() == position.head
+                    && commands[position.count - 1].id() == position.through
+            })
+            .map_or(0, |position| position.count);
+        let end = start + PAGE;
+        let next = (end < commands.len()).then(|| CheckPosition {
+            head: commands[0].id().to_owned(),
+            through: commands[end - 1].id().to_owned(),
+            count: end,
+        });
+        let page = commands.into_iter().skip(start).take(PAGE).collect();
+        Ok((Scan { editor, next }, page))
+    }
+
     pub async fn wait(self, limit: std::time::Duration) -> Result<PendingProof, String> {
-        let outcome = self.result.wait(limit).await?;
-        Ok(PendingProof {
-            scan: self.scan,
-            outcome,
-        })
+        // A cancelled or late decode has no dispatch handle. Only the
+        // caller that is still waiting can submit a bounded page.
+        let started = tokio::time::Instant::now();
+        let decode = tokio::task::spawn_blocking(move || Self::page(self.editor, self.journal));
+        let (scan, page) = tokio::time::timeout(limit, decode)
+            .await
+            .map_err(|_| UNKNOWN)?
+            .map_err(|_| UNKNOWN)??;
+        let remaining = limit
+            .checked_sub(started.elapsed())
+            .filter(|duration| !duration.is_zero())
+            .ok_or(UNKNOWN)?;
+        let outcome = self.dispatch.check_pending(page)?.wait(remaining).await?;
+        Ok(PendingProof { scan, outcome })
     }
 }
 
@@ -293,38 +328,17 @@ impl Composers {
     /// Bound work on the shared dispatch lane, not the number of distinct
     /// drafts a user may send. A lost result never frees a journal entry.
     pub fn check_pending(&self, editor: &Editor) -> Result<PendingRead, String> {
-        const PAGE: usize = 16;
         self.verify(editor)?;
-        let commands = self.store.pending_checks(editor.key())?;
-        let start = editor
-            .checked_through
-            .as_ref()
-            .filter(|position| {
-                position.count < commands.len()
-                    && commands[0].id() == position.head
-                    && commands[position.count - 1].id() == position.through
-            })
-            .map_or(0, |position| position.count);
-        let end = start + PAGE;
-        let next = (end < commands.len()).then(|| CheckPosition {
-            head: commands[0].id().to_owned(),
-            through: commands[end - 1].id().to_owned(),
-            count: end,
-        });
-        let page = commands.into_iter().skip(start).take(PAGE).collect();
-        let result = self.dispatch.check_pending(page)?;
         Ok(PendingRead {
-            scan: Scan {
-                editor: editor.clone(),
-                next,
-            },
+            editor: editor.clone(),
             token: crate::dispatch::delivery_id(),
-            result,
+            journal: self.store.pending_journal(editor.key())?,
+            dispatch: self.dispatch.clone(),
         })
     }
 
-    /// Only the engine can prove an attachment was never claimed. A
-    /// missing plain receipt or an interrupted check cannot retire an ID.
+    /// Only the engine can prove a handle was never claimed or fence a
+    /// Side chat request. An interrupted check cannot retire an ID.
     pub fn finish_check(
         &self,
         editor: &mut Editor,
@@ -345,9 +359,11 @@ impl Composers {
                 Err("No receipt found in this check. Delivery is still unconfirmed.".into())
             }
             Evidence::Received(receipt) => Ok(CheckStatus::Received(receipt)),
-            Evidence::UnclaimedFiles(token) => Ok(CheckStatus::Unclaimed {
-                remaining: self.store.release_unclaimed(editor.key(), &token)?,
-            }),
+            Evidence::UnclaimedFiles(token) => {
+                let (remaining, retired) = self.store.release_unclaimed(editor.key(), &token)?;
+                self.release_retired(editor, retired);
+                Ok(CheckStatus::Unclaimed { remaining })
+            }
         }
     }
 
@@ -442,6 +458,7 @@ impl Composers {
             side_sent = Some(self.store.settle_side(editor.key(), &receipt)?);
             drafts::Settlement {
                 matched_attempt: true,
+                unclaimed: vec![],
                 draft: Draft::default(),
                 uncertain: false,
                 keep_editor: false,
@@ -456,6 +473,7 @@ impl Composers {
         if !result.matched_attempt {
             return Err("This delivery is no longer pending in this editor.".into());
         }
+        self.release_retired(editor, result.unclaimed);
         let next = if first && receipt.accepted && !result.keep_editor {
             self.editor(receipt.session_id.as_deref(), false)
         } else {

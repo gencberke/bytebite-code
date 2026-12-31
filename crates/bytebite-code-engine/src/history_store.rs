@@ -1106,7 +1106,7 @@ impl HistoryStore {
             })
     }
 
-    pub(super) fn opening_receipt(
+    pub(super) fn session_receipt(
         &self,
         command_id: &str,
         source: &str,

@@ -1,7 +1,7 @@
 //! Only newly created handles and a saved editor transition confer cleanup authority.
 use super::LocalWorkspace;
 use crate::delivery::{Composers, Editor};
-use crate::drafts::{Draft, LOCAL};
+use crate::drafts::Draft;
 use bytebite_code_contracts::MessageAttachment;
 use bytebite_code_engine::Engine;
 use std::fs::File;
@@ -95,6 +95,16 @@ fn release(
 }
 
 impl Composers {
+    pub(crate) fn release_retired(&self, editor: &Editor, ids: Vec<String>) {
+        if !ids.is_empty() {
+            release(
+                self.engine.clone(),
+                editor.session().map(str::to_owned),
+                ids.into_iter(),
+            );
+        }
+    }
+
     /// The editor selects a durable row. The index selects a chip in that
     /// exact revision. Only the client decides whether cleanup is safe.
     pub fn remove_local_chip(
@@ -104,18 +114,9 @@ impl Composers {
         index: usize,
     ) -> Result<Draft, String> {
         self.verify(editor)?;
-        let (mut draft, pending) = self.store.composer(LOCAL, editor.key())?;
-        if draft != *before || index >= draft.attachment_ids.len() {
-            return Err("The draft changed. Check the attachment again.".into());
-        }
-        let removed = draft.attachment_ids.remove(index);
-        self.store.save(LOCAL, editor.key(), &draft)?;
-        if !pending && !draft.attachment_ids.contains(&removed) {
-            release(
-                self.engine.clone(),
-                editor.session().map(str::to_owned),
-                std::iter::once(removed),
-            );
+        let (draft, retired) = self.store.remove_chip(editor.key(), before, index)?;
+        if let Some(id) = retired {
+            self.release_retired(editor, vec![id]);
         }
         Ok(draft)
     }

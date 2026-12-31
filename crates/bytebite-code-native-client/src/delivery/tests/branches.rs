@@ -93,6 +93,64 @@ fn checking_a_crashed_opening_releases_the_editor_and_excludes_late_admission() 
 }
 
 #[test]
+fn checking_a_side_follow_up_after_a_crash_excludes_late_dispatch() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let (peer, calls) = peer();
+    let (side, command) = launch(async {
+        let (engine, _, client, _) = open(path, &peer);
+        let (parent, _) = source(&engine, &calls).await;
+        let opened = engine.dispatch(Command::StartSideChat {
+            session_id: parent,
+            command_id: "open-side".into(),
+            text: "Question".into(),
+        });
+        assert!(opened.accepted, "{opened:?}");
+        let side = opened.session_id.unwrap();
+        timeout(LIMIT, calls.recv()).await.unwrap().unwrap();
+        let command = Command::SendMessage {
+            session_id: side.clone(),
+            command_id: "side-follow-up".into(),
+            text: EDIT.into(),
+        };
+        client
+            .store
+            .prepare_side(
+                &crate::drafts::session_key(&side),
+                &draft(EDIT),
+                command.clone(),
+            )
+            .unwrap();
+        timeout(LIMIT, engine.shutdown()).await.unwrap();
+        (side, command)
+    });
+    launch(async {
+        let (engine, model, client, _) = open(path, &peer);
+        let mut opened = client.open_editor(Some(&side), &model).unwrap();
+        assert!(opened.uncertain);
+        let expired = client.check_pending(&opened.editor).unwrap();
+        assert!(expired.wait(std::time::Duration::ZERO).await.is_err());
+        assert!(engine.local_message_receipt(&command).unwrap().is_none());
+        assert!(!opened.editor.has_earlier_checks());
+        let proof = pending(&client, &mut opened.editor).await.unwrap();
+        assert!(!proof.receipt().accepted);
+        assert_eq!(&engine.dispatch(command.clone()), proof.receipt());
+        timeout(LIMIT, engine.shutdown()).await.unwrap();
+    });
+    launch(async {
+        let (engine, model, client, _) = open(path, &peer);
+        let mut opened = client.open_editor(Some(&side), &model).unwrap();
+        let proof = pending(&client, &mut opened.editor).await.unwrap();
+        assert!(!proof.receipt().accepted);
+        let settled = client.received(&opened.editor, proof).unwrap();
+        assert_eq!(settled.side_sent, Some(draft(EDIT)));
+        assert!(!client.has_pending(&opened.editor));
+        timeout(LIMIT, engine.shutdown()).await.unwrap();
+    });
+    assert!(calls.is_empty());
+}
+
+#[test]
 fn a_deleted_fork_releases_its_verified_opening_without_recreating_it() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path();

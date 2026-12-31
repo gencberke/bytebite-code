@@ -49,34 +49,23 @@ impl Engine {
             return Err(UNKNOWN.into());
         }
         let store = state.store.as_ref().ok_or(UNKNOWN)?;
-        let receipt = match store.opening_receipt(command.id(), source)? {
+        let receipt = match store.session_receipt(command.id(), source)? {
             Some(receipt) => receipt,
             None => {
                 // A scoped miss can mean a different owner. Never write in a
                 // degraded store or after deleting the source and its receipts.
                 if matches!(missing, MissingOpening::KeepPending)
-                    || state.closing
-                    || Self::storage_failed(&state)
                     || !state.sessions.contains_key(source)
                     || store.receipt(command.id())?.is_some()
                 {
                     return Err(UNKNOWN.into());
                 }
-                let mut refusal = Self::refused(
-                    command.id().to_owned(),
+                self.retire_local_request(
+                    &mut state,
+                    command.id(),
+                    source,
                     "No opening was recorded. Review this session before trying again.",
-                );
-                refusal.session_id = Some(source.clone());
-                if !self.commit_transition(&mut state, vec![], Some(&refusal), true, None, None) {
-                    return Err(UNKNOWN.into());
-                }
-                state
-                    .store
-                    .as_ref()
-                    .ok_or(UNKNOWN)?
-                    .opening_receipt(command.id(), source)?
-                    .filter(|saved| *saved == refusal)
-                    .ok_or(UNKNOWN)?
+                )?
             }
         };
         let destination = receipt

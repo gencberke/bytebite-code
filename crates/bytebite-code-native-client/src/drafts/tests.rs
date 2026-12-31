@@ -25,6 +25,52 @@ fn receipt(command: &Command, accepted: bool) -> CommandReceipt {
 }
 
 #[test]
+fn large_edits_keep_trailing_whitespace_and_the_pending_command_across_reopen() {
+    let dir = tempdir().unwrap();
+    let key = session_key("one");
+    let original = send("old", "pending");
+    let store = DraftStore::open(dir.path()).unwrap();
+    store.save(LOCAL, &key, &draft("pending")).unwrap();
+    store.prepare(LOCAL, &key, original.clone()).unwrap();
+    drop(store);
+    for n in [1980, 2048, 2175, 32768, 2047, 1] {
+        let edit = draft(&format!("{}  \n  ", "ş".repeat(n)));
+        let store = DraftStore::open(dir.path()).unwrap();
+        store.save(LOCAL, &key, &edit).unwrap();
+        drop(store);
+        let store = DraftStore::open(dir.path()).unwrap();
+        assert_eq!(store.load(LOCAL, &key).unwrap(), edit);
+        assert_eq!(store.pending(LOCAL, &key).unwrap(), [original.clone()]);
+    }
+}
+
+#[test]
+fn a_late_receipt_preserves_indent_on_either_side_of_the_newline() {
+    for prefix in ["line", "line\n", "line\r\n"] {
+        let dir = tempdir().unwrap();
+        let key = session_key("one");
+        let store = DraftStore::open(dir.path()).unwrap();
+        store.save(LOCAL, &key, &draft(prefix)).unwrap();
+        let command = store.prepare(LOCAL, &key, send("first", prefix)).unwrap();
+        let text = if prefix.ends_with('\n') {
+            format!("{prefix}  code")
+        } else {
+            "line\n  code".into()
+        };
+        store.save(LOCAL, &key, &draft(&text)).unwrap();
+        store.settle(LOCAL, &key, &receipt(&command, true)).unwrap();
+        drop(store);
+        assert_eq!(
+            DraftStore::open(dir.path())
+                .unwrap()
+                .load(LOCAL, &key)
+                .unwrap(),
+            draft("  code")
+        );
+    }
+}
+
+#[test]
 fn local_retry_preserves_its_observation_and_legacy_attempts_only_recover_receipts() {
     let dir = tempdir().unwrap();
     let key = session_key("one");
@@ -271,6 +317,7 @@ fn later_context_without_new_files_follows_the_first_receipt() {
             draft: after,
             uncertain,
             keep_editor,
+            ..
         } = store.settle(LOCAL, &key, &receipt(&start, true)).unwrap();
         assert_eq!(matched_attempt, first);
         assert!(!keep_editor);
@@ -930,7 +977,12 @@ fn removing_a_chip_preserves_the_pending_host_receipt_after_restart() {
     assert!(retained.contains(&(Some("one".into()), "host".into())));
     let store = DraftStore::open(dir.path()).unwrap();
     assert!(store.retry_local(&key, Mode::Send, None).unwrap().is_none());
-    let original = store.pending_checks(&key).unwrap().remove(0);
+    let original = store
+        .pending_journal(&key)
+        .unwrap()
+        .commands(&key)
+        .unwrap()
+        .remove(0);
     assert_eq!(original.id(), "op");
     let result = store
         .settle(LOCAL, &key, &receipt(&original, true))
@@ -1055,6 +1107,48 @@ fn failed_admission_restores_older_actions_and_never_forgets_a_retry() {
 }
 
 #[test]
+fn a_removed_chip_is_released_only_when_its_last_delivery_retires() {
+    for rejected in [false, true] {
+        let dir = tempdir().unwrap();
+        let store = DraftStore::open(dir.path()).unwrap();
+        let key = draft_key("new");
+        let mut sent = draft("review");
+        sent.attachment_ids = vec!["removed".into(), "kept".into()];
+        let op = Command::SubmitAttachedMessage {
+            command_id: "pending".into(),
+            target: bytebite_code_contracts::AttachedMessageTarget::Draft {
+                expected_draft_revision: None,
+            },
+            text: sent.text.clone(),
+            attachment_ids: sent.attachment_ids.clone(),
+            skills: None,
+        };
+        store.save(LOCAL, &key, &sent).unwrap();
+        store
+            .prepare_local(&key, op.clone(), false, None, None)
+            .unwrap();
+        sent.attachment_ids.push("unrelated".into());
+        store.save(LOCAL, &key, &sent).unwrap();
+        let (next, unrelated) = store.remove_chip(&key, &sent, 2).unwrap();
+        assert_eq!(unrelated.as_deref(), Some("unrelated"));
+        assert!(store.remove_chip(&key, &sent, 0).is_err());
+        let (updated, held) = store.remove_chip(&key, &next, 0).unwrap();
+        assert!(held.is_none());
+        sent = updated;
+        let release = if rejected {
+            store
+                .settle(LOCAL, &key, &receipt(&op, false))
+                .unwrap()
+                .unclaimed
+        } else {
+            store.release_unclaimed(&key, op.id()).unwrap().1
+        };
+        assert_eq!(release, ["removed"]);
+        assert_eq!(store.load(LOCAL, &key).unwrap(), sent);
+    }
+}
+
+#[test]
 fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
     use bytebite_code_contracts::AttachedMessageTarget;
     for accepted in [true, false] {
@@ -1092,7 +1186,15 @@ fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
                 .prepare_local(&key, proposal.clone(), false, None, None)
                 .is_err()
         );
-        assert_eq!(store.pending_checks(&key).unwrap().remove(0), op);
+        assert_eq!(
+            store
+                .pending_journal(&key)
+                .unwrap()
+                .commands(&key)
+                .unwrap()
+                .remove(0),
+            op
+        );
         if accepted {
             let editor = store.settle(LOCAL, &key, &receipt(&op, true)).unwrap();
             corrected.attachment_ids.pop();
@@ -1100,7 +1202,7 @@ fn checking_a_corrected_first_message_never_replaces_the_active_draft() {
             assert_eq!(editor.draft, corrected);
         } else {
             assert!(store.release_unclaimed(&key, "wrong").is_err());
-            assert!(!store.release_unclaimed(&key, op.id()).unwrap());
+            assert!(!store.release_unclaimed(&key, op.id()).unwrap().0);
             assert_eq!(
                 store.composer(LOCAL, &key).unwrap(),
                 (corrected.clone(), false)
