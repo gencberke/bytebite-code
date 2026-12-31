@@ -167,7 +167,9 @@ impl Desktop {
             return;
         }
         if target.session.is_none() {
-            self.initial_provider.confirming_permissions = true;
+            self.launch.update(cx, |launch, _| {
+                launch.provider.confirming_permissions = true
+            });
         }
         let prompt = window.prompt(
             PromptLevel::Warning,
@@ -181,7 +183,9 @@ impl Desktop {
             let allowed = prompt.await == Ok(1);
             let _ = this.update_in(cx, |desktop, _, cx| {
                 if target.session.is_none() {
-                    desktop.initial_provider.confirming_permissions = false;
+                    desktop.launch.update(cx, |launch, _| {
+                        launch.provider.confirming_permissions = false
+                    });
                     desktop.resume_initial_provider(cx);
                 }
                 if allowed
@@ -208,7 +212,7 @@ impl Desktop {
         } else if sent == Some(true) && target.session.is_none() {
             // Switching accounts would replace the user's chosen permissions
             // with the other provider's defaults.
-            self.initial_provider.picked();
+            self.launch.update(cx, |launch, _| launch.provider.picked());
         }
         cx.notify();
     }

@@ -109,7 +109,9 @@ impl Desktop {
             }
             InitialProvider | WorkSettings => {
                 if purpose == InitialProvider
-                    && self.initial_provider.declined_initial(token, &result)
+                    && self.launch.update(cx, |launch, _| {
+                        launch.provider.declined_initial(token, &result)
+                    })
                 {
                     self.submissions
                         .update(cx, |sub, _| sub.configuration.cancel_initial(token));

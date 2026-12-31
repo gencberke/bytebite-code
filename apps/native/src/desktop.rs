@@ -245,10 +245,9 @@ pub struct Desktop {
     window_state: Entity<WindowState>,
     external: Option<external::Import>,
     responses: Entity<requests::Responses>,
-    initial_provider: choices::accounts::InitialProvider,
+    launch: Entity<choices::workspace::Launch>,
     focus_checks: choices::accounts::FocusChecks,
     model_picker: Option<Entity<choices::model::Picker>>,
-    projects: choices::workspace::Preferences,
 
     environment: choices::Environment,
     host: Arc<Host>,
@@ -497,6 +496,14 @@ impl Desktop {
             submissions: submissions.clone(),
             notices: notices.clone(),
         };
+        let launch = cx.new(|_| {
+            choices::workspace::Launch::new(services.clone(), host.workspace_preferences())
+        });
+        cx.observe(&launch, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&launch, window, |this, _, chosen, window, cx| {
+            this.choose_place(chosen, window, cx)
+        })
+        .detach();
         let sidebar_toggle = cx.focus_handle().tab_stop(true);
         let rail = cx.new(|cx| Sidebar {
             services,
@@ -527,10 +534,9 @@ impl Desktop {
         let mut this = Self {
             external: None,
             responses,
-            initial_provider: Default::default(),
+            launch,
             focus_checks: Default::default(),
             model_picker: None,
-            projects: choices::workspace::Preferences::new(host.workspace_preferences()),
             environment: Default::default(),
             branches,
             notifications,

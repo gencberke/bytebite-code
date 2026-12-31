@@ -32,7 +32,8 @@ impl Desktop {
             }
             AddProject => {
                 if self.dismiss(cx) {
-                    self.choose_folder(true, w, cx);
+                    self.launch
+                        .update(cx, |launch, cx| launch.choose_folder(true, w, cx));
                 }
             }
             Search => {
@@ -74,7 +75,9 @@ impl Desktop {
                     .tab(self.state(cx).active, cx)
                     .is_some_and(|t| t.session.is_none() && t.sending.is_none() && !t.intake.busy())
                 {
-                    self.configure_workspace(root, project.clone(), cx);
+                    self.launch.update(cx, |launch, cx| {
+                        launch.configure_workspace(root, project.clone(), cx)
+                    });
                 }
             }
             Select(session) => {

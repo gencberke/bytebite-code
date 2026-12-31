@@ -101,7 +101,9 @@ impl Desktop {
                     this.focus_editor(window, cx);
                 }
             }
-            PickerEvent::ProviderPicked => this.initial_provider.picked(),
+            PickerEvent::ProviderPicked => {
+                this.launch.update(cx, |launch, _| launch.provider.picked())
+            }
             PickerEvent::ManageProviders => this.show_settings(true, window, cx),
         })
         .detach();

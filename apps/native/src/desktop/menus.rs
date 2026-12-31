@@ -247,14 +247,20 @@ impl Desktop {
                 });
                 match which {
                     Popover::Model(_) => {
-                        let default = self.project_default(p, cx);
+                        let default = self
+                            .launch
+                            .update(cx, |launch, cx| launch.project_default(p, cx));
                         let escape = cx.listener(Self::dismiss_picker);
                         self.model_picker.clone()?.update(cx, |picker, cx| {
                             picker.contents(default, escape, p, window, cx)
                         })
                     }
                     Popover::Permissions(_) => self.permission_picker(*key, p, window, cx),
-                    _ => self.workspace_picker(p, cx),
+                    _ => {
+                        let escape = cx.listener(Self::dismiss_picker);
+                        self.launch
+                            .update(cx, |launch, cx| launch.workspace_picker(escape, p, cx))
+                    }
                 }
             }
         };

@@ -66,7 +66,9 @@ impl Desktop {
         match self.window_state.update(cx, |state, _| state.close_menu()) {
             Some(Popover::Detail) => self.details = None,
             Some(Popover::Model(_)) => self.model_picker = None,
-            Some(Popover::Workspace(_)) => self.close_workspace_picker(),
+            Some(Popover::Workspace(_)) => {
+                self.launch.update(cx, |launch, _| launch.close_picker())
+            }
             Some(Popover::Environment) => {
                 self.environment.dismiss();
             }
@@ -115,7 +117,9 @@ impl Desktop {
         match which {
             Popover::Detail => self.read_details(cx),
             Popover::Model(key) => self.open_model_picker(key, window, cx),
-            Popover::Workspace(_) => self.open_workspace_picker(window, cx),
+            Popover::Workspace(_) => self
+                .launch
+                .update(cx, |launch, cx| launch.open_picker(window, cx)),
             _ => {}
         }
         self.window_state.update(cx, |state, _| {

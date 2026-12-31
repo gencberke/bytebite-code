@@ -34,7 +34,7 @@ impl Desktop {
     }
 
     pub(super) fn resume_initial_provider(&self, cx: &mut Cx) {
-        if !self.initial_provider.deferred {
+        if !self.launch.read(cx).provider.deferred {
             return;
         }
         // Closing one menu can open another or apply a manual choice in the
@@ -42,7 +42,7 @@ impl Desktop {
         let desktop = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = desktop.update(cx, |this, cx| {
-                if this.initial_provider.deferred
+                if this.launch.read(cx).provider.deferred
                     && !this.state(cx).covered()
                     && this.state(cx).popover.is_none()
                 {
@@ -52,63 +52,18 @@ impl Desktop {
         });
     }
 
-    pub(super) fn sync_initial_provider(&mut self, cx: &mut Cx) {
-        if let Some(draft) = &self.model.read(cx).snapshot.draft
-            && self.projects.pinned(draft)
-        {
-            self.initial_provider.picked();
-        }
-        // Observe account removal and readiness even while a draft is
-        // protected or covered. Only a clean, visible new-session tab can
-        // change, and passive admission stays quiet on rejection.
-        self.initial_provider.deferred = self.state(cx).covered()
-            || self.state(cx).popover.is_some()
-            || self.initial_provider.confirming_permissions;
-        let can_select = self.submissions.read(cx).online
-            && !self.closing()
-            && !self.model.read(cx).storage_unavailable()
-            && self
-                .model
-                .read(cx)
-                .snapshot
-                .runtime_recovery_error
-                .is_none()
-            && self
-                .submissions
-                .read(cx)
-                .configuration
-                .blocked(None)
-                .is_none()
-            && !self.initial_provider.deferred
-            && self.tab(self.state(cx).active, cx).is_some_and(|tab| {
-                tab.session.is_none()
-                    && !tab.uncertain
-                    && tab.sending.is_none()
-                    && !tab.intake.busy()
-                    && !tab.saving.pending()
-                    && tab.pending_branch.is_none()
-                    && tab.empty_composer(cx)
-            });
-        let Some(selection) = self
-            .initial_provider
-            .observe(can_select, &self.model.read(cx).snapshot)
-        else {
-            return;
-        };
-        let token = id();
-        let command = Command::SelectProvider {
-            command_id: token.clone(),
-            provider_instance: selection.provider_instance.clone(),
-        };
-        if self
-            .submissions
-            .update(cx, |sub, _| sub.initial_provider(command))
-        {
-            self.initial_provider.submitted(token, selection);
-            cx.notify();
-        } else {
-            self.initial_provider.deferred = true;
-        }
+    pub(super) fn sync_initial_provider(&self, cx: &mut App) {
+        let clean = self.tab(self.state(cx).active, cx).is_some_and(|tab| {
+            tab.session.is_none()
+                && !tab.uncertain
+                && tab.sending.is_none()
+                && !tab.intake.busy()
+                && !tab.saving.pending()
+                && tab.pending_branch.is_none()
+                && tab.empty_composer(cx)
+        });
+        self.launch
+            .update(cx, |launch, cx| launch.sync_provider(clean, cx));
     }
 
     // Window surfaces ask about the tab they act on.
@@ -119,8 +74,53 @@ impl Desktop {
     pub(super) fn check<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a ProviderCheck> {
         self.tab(key, cx)?.check(cx)
     }
+}
 
-    pub(super) fn choose_folder(&mut self, project: bool, window: &Window, cx: &mut Cx) {
+impl workspace::Launch {
+    fn sync_provider(&mut self, clean: bool, cx: &mut Context<Self>) {
+        let Services {
+            model,
+            window_state,
+            submissions,
+            ..
+        } = self.services.clone();
+        let snapshot = &model.read(cx).snapshot;
+        if let Some(draft) = &snapshot.draft
+            && self.pinned(draft)
+        {
+            self.provider.picked();
+        }
+        // Observe account removal and readiness even while a draft is
+        // protected or covered. Only a clean, visible new-session tab can
+        // change, and passive admission stays quiet on rejection.
+        let state = window_state.read(cx);
+        self.provider.deferred =
+            state.covered() || state.popover.is_some() || self.provider.confirming_permissions;
+        let sub = submissions.read(cx);
+        let can_select = sub.online
+            && !sub.closing()
+            && !model.read(cx).storage_unavailable()
+            && snapshot.runtime_recovery_error.is_none()
+            && sub.configuration.blocked(None).is_none()
+            && !self.provider.deferred
+            && clean;
+        let Some(selection) = self.provider.observe(can_select, snapshot) else {
+            return;
+        };
+        let token = id();
+        let command = Command::SelectProvider {
+            command_id: token.clone(),
+            provider_instance: selection.provider_instance.clone(),
+        };
+        if submissions.update(cx, |sub, _| sub.initial_provider(command)) {
+            self.provider.submitted(token, selection);
+            cx.notify();
+        } else {
+            self.provider.deferred = true;
+        }
+    }
+
+    pub(super) fn choose_folder(&mut self, project: bool, window: &Window, cx: &mut Context<Self>) {
         let prompt = cx.prompt_for_paths(PathPromptOptions {
             directories: true,
             files: false,
@@ -141,7 +141,7 @@ impl Desktop {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.first().and_then(|p| p.to_str()) {
                             if project {
-                                this.submissions.send(
+                                this.services.submissions.send(
                                     Purpose::WorkSettings,
                                     Command::AddProject {
                                         command_id: id(),
@@ -156,6 +156,7 @@ impl Desktop {
                     }
                     Ok(Ok(None)) => {}
                     _ => this
+                        .services
                         .notices
                         .show("Could not open the folder picker.".into(), cx),
                 }

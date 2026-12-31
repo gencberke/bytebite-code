@@ -1,19 +1,29 @@
-//! Workspace selection, picker focus and project launch defaults.
+//! Where the next Session starts: its folder, project and launch defaults, and
+//! the popover that chooses them.
 use super::*;
 use bytebite_code_contracts::{DraftState, Project};
 use bytebite_code_native::submissions::configuration::{Step, Target};
 use bytebite_code_native_client::workspace::{LaunchChoice, WorkspacePreferences};
-use gpui_component::input::{Input, InputState, MoveDown, MoveUp};
+use gpui_component::input::{Escape, Input, InputState, MoveDown, MoveUp};
 
-pub(in crate::desktop) struct Preferences {
+pub(in crate::desktop) struct Launch {
+    pub(super) services: Services,
+    pub(in crate::desktop) provider: accounts::InitialProvider,
     saved: WorkspacePreferences,
     picker: Option<Picker>,
     target_generation: u64,
 }
 
-impl Preferences {
-    pub(in crate::desktop) fn new(saved: WorkspacePreferences) -> Self {
+/// A place was chosen. Only the window can close the popover first.
+pub(in crate::desktop) struct Chosen(Place);
+
+impl EventEmitter<Chosen> for Launch {}
+
+impl Launch {
+    pub(in crate::desktop) fn new(services: Services, saved: WorkspacePreferences) -> Self {
         Self {
+            services,
+            provider: Default::default(),
             saved,
             picker: None,
             target_generation: 0,
@@ -85,11 +95,11 @@ impl Desktop {
         window: &Window,
         cx: &mut Cx,
     ) {
-        let generation = self.projects.target_generation;
+        let generation = self.launch.read(cx).target_generation;
         cx.defer_in(window, move |this, _, cx| {
             if this.state(cx).active == key
                 && this.external.is_none()
-                && this.projects.target_generation == generation
+                && this.launch.read(cx).target_generation == generation
             {
                 this.restore_project(false, cx);
                 this.sync_initial_provider(cx);
@@ -97,140 +107,25 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn remember_session_project(&mut self, cx: &App) {
+    pub(in crate::desktop) fn remember_session_project(&self, cx: &mut App) {
         if let Some(project) = self
             .summary(self.state(cx).active, cx)
             .and_then(|s| s.project_id.clone())
         {
-            self.projects.saved.remember_session(&project);
+            self.launch
+                .update(cx, |launch, _| launch.saved.remember_session(&project));
         }
     }
 
-    pub(in crate::desktop) fn restore_project(&mut self, initial: bool, cx: &mut Cx) {
+    pub(in crate::desktop) fn restore_project(&self, initial: bool, cx: &mut Cx) {
         let Some(tab) = self.tab(self.state(cx).active, cx).filter(|t| {
             t.session.is_none() && t.sending.is_none() && !t.intake.busy() && !t.uncertain
         }) else {
             return;
         };
         let edited = tab.draft != Draft::default();
-        let Some(draft) = self.model.read(cx).snapshot.draft.as_ref() else {
-            return;
-        };
-        if self
-            .submissions
-            .read(cx)
-            .configuration
-            .blocked(None)
-            .is_some()
-            || (initial && !draft.workspace.is_empty())
-            || (edited && !initial)
-        {
-            return;
-        }
-        let saved = if edited {
-            self.projects.saved.draft_project()
-        } else {
-            self.projects.saved.last_project()
-        };
-        if let Some(project) = self
-            .model
-            .read(cx)
-            .snapshot
-            .projects
-            .iter()
-            .find(|p| Some(p.id.as_str()) == saved)
-            && draft.project_id.as_ref() != Some(&project.id)
-        {
-            self.configure_workspace(project.root.clone(), Some(project.id.clone()), cx);
-        }
-    }
-
-    pub(in crate::desktop) fn configure_workspace(
-        &mut self,
-        workspace: String,
-        project_id: Option<String>,
-        cx: &mut Cx,
-    ) {
-        self.projects.target_generation += 1;
-        let draft = self.model.read(cx).snapshot.draft.as_ref();
-        let same = draft.is_some_and(|d| d.workspace == workspace && d.project_id == project_id);
-        // A no-model Configure on the same target would force another CLI check.
-        // A default is a launch preference, not a command to edit the active draft.
-        if same
-            && self
-                .submissions
-                .read(cx)
-                .configuration
-                .blocked(None)
-                .is_none()
-            && draft.is_some_and(|d| d.error.is_none())
-        {
-            self.projects.saved.remember_draft(project_id.as_deref());
-            return;
-        }
-        let active = draft.map(|d| d.provider_instance.clone());
-        let mut choice = None;
-        if !same && let Some(project) = &project_id {
-            if let Some(pinned) = self.projects.saved.project_default(project) {
-                self.initial_provider.picked();
-                if self.model.read(cx).check(&pinned.instance).is_some() {
-                    choice = Some(pinned.clone());
-                } else {
-                    self.notices.show("Project provider unavailable. Clear the project default or choose another provider.".into(), cx);
-                }
-            } else if let Some(last) = latest(&self.model.read(cx).snapshot.sessions, project)
-                && self
-                    .model
-                    .read(cx)
-                    .check(&last.instance)
-                    .is_some_and(|check| usable(check, &last.model))
-            {
-                choice = Some(last);
-            }
-        }
-        let target = Target {
-            workspace,
-            project_id,
-            instance: choice
-                .as_ref()
-                .map(|c| c.instance.clone())
-                .or_else(|| active.clone()),
-            model: choice.map(|c| c.model),
-        };
-        if let Some(instance) = target.instance.clone()
-            && Some(&instance) != active.as_ref()
-        {
-            self.initial_provider.picked();
-            self.submissions
-                .update(cx, |sub, _| sub.configuration.stage(Step::Selected(target)));
-            self.submissions.send(
-                Purpose::WorkSettings,
-                Command::SelectProvider {
-                    command_id: id(),
-                    provider_instance: instance,
-                },
-                cx,
-            );
-        } else {
-            self.apply_workspace(target, cx);
-        }
-    }
-
-    fn apply_workspace(&mut self, target: Target, cx: &mut Cx) {
-        self.submissions.update(cx, |sub, _| {
-            sub.configuration.stage(Step::Configured(target.clone()))
-        });
-        self.submissions.send(
-            Purpose::WorkSettings,
-            Command::Configure {
-                command_id: id(),
-                workspace: target.workspace,
-                project_id: target.project_id,
-                model: target.model,
-                effort: None,
-            },
-            cx,
-        );
+        self.launch
+            .update(cx, |launch, cx| launch.restore_project(edited, initial, cx));
     }
 
     /// Both contiguous updates and a replacement snapshot can deliver the
@@ -277,23 +172,26 @@ impl Desktop {
             });
             sub.configuration.observe(snapshot.sequence, draft)
         });
-        let snapshot = &self.model.read(cx).snapshot;
         match step {
-            Some(Step::Added(target)) => {
-                self.configure_workspace(target.workspace, target.project_id, cx)
-            }
-            Some(Step::Selected(target)) => self.apply_workspace(target, cx),
-            Some(Step::Configured(target)) => self
-                .projects
-                .saved
-                .remember_draft(target.project_id.as_deref()),
+            Some(Step::Added(target)) => self.launch.update(cx, |launch, cx| {
+                launch.configure_workspace(target.workspace, target.project_id, cx)
+            }),
+            Some(Step::Selected(target)) => self
+                .launch
+                .update(cx, |launch, cx| launch.apply_workspace(target, cx)),
+            Some(Step::Configured(target)) => self.launch.update(cx, |launch, _| {
+                launch.saved.remember_draft(target.project_id.as_deref())
+            }),
             Some(Step::Branch {
                 key,
                 mut request,
                 checkout_revision,
             }) => {
                 if self.tab(key, cx).is_some_and(|tab| tab.session.is_none())
-                    && snapshot
+                    && self
+                        .model
+                        .read(cx)
+                        .snapshot
                         .draft
                         .as_ref()
                         .is_some_and(|d| Some(&d.work_mode_revision) == checkout_revision.as_ref())
@@ -307,8 +205,169 @@ impl Desktop {
         self.sync_initial_provider(cx);
     }
 
-    pub(in crate::desktop) fn project_default(&self, p: Palette, cx: &Cx) -> Option<Div> {
+    pub(in crate::desktop) fn choose_place(
+        &mut self,
+        Chosen(place): &Chosen,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(Popover::Workspace(key)) = self.state(cx).popover else {
+            return;
+        };
         if self
+            .tab(key, cx)
+            .is_none_or(|t| t.session.is_some() || t.sending.is_some() || t.intake.busy())
+            || !self.dismiss(cx)
+        {
+            return;
+        }
+        self.focus_editor(window, cx);
+        self.launch
+            .update(cx, |launch, cx| launch.start_in(place, window, cx));
+    }
+}
+
+impl Launch {
+    fn restore_project(&mut self, edited: bool, initial: bool, cx: &mut Context<Self>) {
+        let Some(draft) = self.services.model.read(cx).snapshot.draft.as_ref() else {
+            return;
+        };
+        if self
+            .services
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(None)
+            .is_some()
+            || (initial && !draft.workspace.is_empty())
+            || (edited && !initial)
+        {
+            return;
+        }
+        let saved = if edited {
+            self.saved.draft_project()
+        } else {
+            self.saved.last_project()
+        };
+        if let Some(project) = self
+            .services
+            .model
+            .read(cx)
+            .snapshot
+            .projects
+            .iter()
+            .find(|p| Some(p.id.as_str()) == saved)
+            && draft.project_id.as_ref() != Some(&project.id)
+        {
+            self.configure_workspace(project.root.clone(), Some(project.id.clone()), cx);
+        }
+    }
+
+    pub(in crate::desktop) fn configure_workspace(
+        &mut self,
+        workspace: String,
+        project_id: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        self.target_generation += 1;
+        let draft = self.services.model.read(cx).snapshot.draft.as_ref();
+        let same = draft.is_some_and(|d| d.workspace == workspace && d.project_id == project_id);
+        // A no-model Configure on the same target would force another CLI check.
+        // A default is a launch preference, not a command to edit the active draft.
+        if same
+            && self
+                .services
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(None)
+                .is_none()
+            && draft.is_some_and(|d| d.error.is_none())
+        {
+            self.saved.remember_draft(project_id.as_deref());
+            return;
+        }
+        let active = draft.map(|d| d.provider_instance.clone());
+        let mut choice = None;
+        if !same && let Some(project) = &project_id {
+            if let Some(pinned) = self.saved.project_default(project) {
+                self.provider.picked();
+                if self
+                    .services
+                    .model
+                    .read(cx)
+                    .check(&pinned.instance)
+                    .is_some()
+                {
+                    choice = Some(pinned.clone());
+                } else {
+                    self.services.notices.show("Project provider unavailable. Clear the project default or choose another provider.".into(), cx);
+                }
+            } else if let Some(last) =
+                latest(&self.services.model.read(cx).snapshot.sessions, project)
+                && self
+                    .services
+                    .model
+                    .read(cx)
+                    .check(&last.instance)
+                    .is_some_and(|check| usable(check, &last.model))
+            {
+                choice = Some(last);
+            }
+        }
+        let target = Target {
+            workspace,
+            project_id,
+            instance: choice
+                .as_ref()
+                .map(|c| c.instance.clone())
+                .or_else(|| active.clone()),
+            model: choice.map(|c| c.model),
+        };
+        if let Some(instance) = target.instance.clone()
+            && Some(&instance) != active.as_ref()
+        {
+            self.provider.picked();
+            self.services
+                .submissions
+                .update(cx, |sub, _| sub.configuration.stage(Step::Selected(target)));
+            self.services.submissions.send(
+                Purpose::WorkSettings,
+                Command::SelectProvider {
+                    command_id: id(),
+                    provider_instance: instance,
+                },
+                cx,
+            );
+        } else {
+            self.apply_workspace(target, cx);
+        }
+    }
+
+    fn apply_workspace(&mut self, target: Target, cx: &mut Context<Self>) {
+        self.services.submissions.update(cx, |sub, _| {
+            sub.configuration.stage(Step::Configured(target.clone()))
+        });
+        self.services.submissions.send(
+            Purpose::WorkSettings,
+            Command::Configure {
+                command_id: id(),
+                workspace: target.workspace,
+                project_id: target.project_id,
+                model: target.model,
+                effort: None,
+            },
+            cx,
+        );
+    }
+
+    pub(in crate::desktop) fn project_default(
+        &self,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Option<Div> {
+        if self
+            .services
             .submissions
             .read(cx)
             .configuration
@@ -317,9 +376,9 @@ impl Desktop {
         {
             return None;
         }
-        let draft = self.model.read(cx).snapshot.draft.as_ref()?;
+        let draft = self.services.model.read(cx).snapshot.draft.as_ref()?;
         let project = draft.project_id.as_ref()?;
-        let saved = self.projects.saved.project_default(project);
+        let saved = self.saved.project_default(project);
         let value = current(draft);
         if value.is_none() && saved.is_none() {
             return None;
@@ -347,20 +406,29 @@ impl Desktop {
             body = body.child(
                 action(label, label, p, cx, move |this, _, cx| {
                     if this
+                        .services
                         .submissions
                         .read(cx)
                         .configuration
                         .blocked(None)
                         .is_some()
-                        || this.projects.saved.project_default(&project) != previous.as_ref()
-                        || this.model.read(cx).snapshot.draft.as_ref().is_none_or(|d| {
-                            d.project_id.as_ref() != Some(&project) || current(d) != reviewed
-                        })
+                        || this.saved.project_default(&project) != previous.as_ref()
+                        || this
+                            .services
+                            .model
+                            .read(cx)
+                            .snapshot
+                            .draft
+                            .as_ref()
+                            .is_none_or(|d| {
+                                d.project_id.as_ref() != Some(&project) || current(d) != reviewed
+                            })
                     {
                         return;
                     }
-                    if !this.projects.saved.save_default(&project, choice.clone()) {
-                        this.notices
+                    if !this.saved.save_default(&project, choice.clone()) {
+                        this.services
+                            .notices
                             .show("Could not save the project default.".into(), cx);
                     }
                     cx.notify();
@@ -411,13 +479,12 @@ pub(in crate::desktop) fn managed() -> bool {
     !cfg!(feature = "acceptance") || std::env::var_os("BYTEBITE_CODE_WORKSPACE").is_none()
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn open_workspace_picker(&mut self, window: &mut Window, cx: &mut Cx) {
+impl Launch {
+    pub(in crate::desktop) fn open_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let input = cx.new(|cx| InputState::new(window, cx).placeholder("Search projects"));
         let listener =
-            cx.subscribe_in(&input, window, |this, source, event: &InputEvent, w, cx| {
-                let Some(picker) = this.projects.picker.as_mut().filter(|p| &p.input == source)
-                else {
+            cx.subscribe_in(&input, window, |this, source, event: &InputEvent, _, cx| {
+                let Some(picker) = this.picker.as_mut().filter(|p| &p.input == source) else {
                     return;
                 };
                 match event {
@@ -429,14 +496,14 @@ impl Desktop {
                     InputEvent::PressEnter { shift: false, .. } => {
                         let index = picker.cursor;
                         if let Some(place) = this.places(cx).get(index) {
-                            this.choose_place(place, w, cx);
+                            cx.emit(Chosen(place.clone()));
                         }
                     }
                     _ => {}
                 }
             });
         input.update(cx, |input, cx| input.focus(window, cx));
-        self.projects.picker = Some(Picker {
+        self.picker = Some(Picker {
             input,
             _listen: listener,
             cursor: 0,
@@ -444,16 +511,17 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn close_workspace_picker(&mut self) {
-        self.projects.picker = None;
+    pub(in crate::desktop) fn close_picker(&mut self) {
+        self.picker = None;
     }
 
-    fn places(&self, cx: &Cx) -> Vec<Place> {
-        let Some(picker) = &self.projects.picker else {
+    fn places(&self, cx: &App) -> Vec<Place> {
+        let Some(picker) = &self.picker else {
             return vec![];
         };
         let query = picker.input.read(cx).value().to_lowercase();
         let mut projects = self
+            .services
             .model
             .read(cx)
             .snapshot
@@ -469,6 +537,7 @@ impl Desktop {
             .collect::<Vec<_>>();
         if !managed() {
             let mut folders = self
+                .services
                 .model
                 .read(cx)
                 .snapshot
@@ -490,23 +559,13 @@ impl Desktop {
         places
     }
 
-    fn choose_place(&mut self, place: &Place, window: &mut Window, cx: &mut Cx) {
-        let Some(Popover::Workspace(key)) = self.state(cx).popover else {
-            return;
-        };
-        if self
-            .tab(key, cx)
-            .is_none_or(|t| t.session.is_some() || t.sending.is_some() || t.intake.busy())
-            || !self.dismiss(cx)
-        {
-            return;
-        }
-        self.focus_editor(window, cx);
+    fn start_in(&mut self, place: &Place, window: &Window, cx: &mut Context<Self>) {
         match place {
-            Place::Project(p) if self.model.read(cx).snapshot.projects.contains(p) => {
+            Place::Project(p) if self.services.model.read(cx).snapshot.projects.contains(p) => {
                 self.configure_workspace(p.root.clone(), Some(p.id.clone()), cx)
             }
             Place::Project(_) => self
+                .services
                 .notices
                 .show("The project changed. Choose the project again.".into(), cx),
             Place::Recent(path) => self.configure_workspace(path.clone(), None, cx),
@@ -516,8 +575,8 @@ impl Desktop {
         }
     }
 
-    fn move_place(&mut self, previous: bool, count: usize, cx: &mut Cx) {
-        let Some(picker) = &mut self.projects.picker else {
+    fn move_place(&mut self, previous: bool, count: usize, cx: &mut Context<Self>) {
+        let Some(picker) = &mut self.picker else {
             return;
         };
         if picker.input.read(cx).is_composing() {
@@ -531,9 +590,14 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(in crate::desktop) fn workspace_picker(&self, p: Palette, cx: &Cx) -> Div {
+    pub(in crate::desktop) fn workspace_picker(
+        &self,
+        escape: impl Fn(&Escape, &mut Window, &mut App) + 'static,
+        p: Palette,
+        cx: &Context<Self>,
+    ) -> Div {
         let menu = panel(p).w(px(288.)).p_0().gap_0().overflow_hidden();
-        let Some(picker) = &self.projects.picker else {
+        let Some(picker) = &self.picker else {
             return menu;
         };
         let places = self.places(cx);
@@ -550,7 +614,7 @@ impl Desktop {
             .capture_action(
                 cx.listener(move |this, _: &MoveDown, _, cx| this.move_place(false, count, cx)),
             )
-            .capture_action(cx.listener(Self::dismiss_picker))
+            .capture_action(escape)
             .on_action(|_: &gpui_component::input::Enter, _, cx| cx.stop_propagation())
             .child(mark("search", 16., p.muted))
             .child(
@@ -581,10 +645,11 @@ impl Desktop {
             );
         }
         let mut names = HashMap::new();
-        for project in &self.model.read(cx).snapshot.projects {
+        for project in &self.services.model.read(cx).snapshot.projects {
             *names.entry(&project.name).or_insert(0usize) += 1;
         }
         let current = self
+            .services
             .model
             .read(cx)
             .snapshot
@@ -645,20 +710,16 @@ impl Desktop {
                 Place::Project(project) => project.root.clone(),
                 _ => label.clone(),
             };
-            let item = action(
-                format!("place-{index}"),
-                label,
-                p,
-                cx,
-                move |this, w, cx| this.choose_place(&place, w, cx),
-            )
+            let item = action(format!("place-{index}"), label, p, cx, move |_, _, cx| {
+                cx.emit(Chosen(place.clone()))
+            })
             .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(title.clone()).build(w, cx))
             .when(tall, |row| row.h_auto().items_start().py(px(6.)))
             .px_2()
             .gap_2()
             .when(index == picker.cursor, |el| el.bg(p.hover))
             .on_mouse_move(cx.listener(move |this, _, _, cx| {
-                if let Some(picker) = &mut this.projects.picker
+                if let Some(picker) = &mut this.picker
                     && picker.cursor != index
                 {
                     picker.cursor = index;

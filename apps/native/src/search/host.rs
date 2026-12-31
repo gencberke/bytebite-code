@@ -297,10 +297,14 @@ impl Desktop {
                     .tab(self.state(cx).active, cx)
                     .is_some_and(|t| t.session.is_none() && t.sending.is_none() && !t.intake.busy())
                 {
-                    self.configure_workspace(root, Some(project.clone()), cx);
+                    self.launch.update(cx, |launch, cx| {
+                        launch.configure_workspace(root, Some(project.clone()), cx)
+                    });
                 }
             }
-            AddProject => self.choose_folder(true, window, cx),
+            AddProject => self
+                .launch
+                .update(cx, |launch, cx| launch.choose_folder(true, window, cx)),
             Settings(page) => {
                 self.show_settings(false, window, cx);
                 if self.state(cx).settings
