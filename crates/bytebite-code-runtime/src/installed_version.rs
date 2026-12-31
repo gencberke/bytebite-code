@@ -34,7 +34,7 @@ struct InFlight {
     id: u64,
     binary: &'static str,
     program: Program,
-    completion: watch::Sender<Option<Result<String, String>>>,
+    completion: watch::Sender<Option<String>>,
 }
 
 /// What this process has read. `forgotten` counts the calls that dropped a
@@ -76,10 +76,10 @@ fn versions() -> MutexGuard<'static, Versions> {
 }
 
 enum Claim {
-    Waiter(watch::Receiver<Option<Result<String, String>>>),
+    Waiter(watch::Receiver<Option<String>>),
     Leader {
         id: u64,
-        completion: watch::Sender<Option<Result<String, String>>>,
+        completion: watch::Sender<Option<String>>,
         forgotten: u64,
     },
 }
@@ -88,14 +88,16 @@ enum Claim {
 /// Dropping the sender wakes waiters with an error so they read again.
 struct FlightGuard {
     id: u64,
-    completion: Option<watch::Sender<Option<Result<String, String>>>>,
+    completion: Option<watch::Sender<Option<String>>>,
 }
 
 impl FlightGuard {
+    /// A failure belongs to this caller's folder and launch. The others wake
+    /// without an answer and read for themselves.
     fn finish(mut self, result: &Result<String, String>) {
         let completion = self.completion.take();
-        if let Some(completion) = &completion {
-            completion.send_replace(Some(result.clone()));
+        if let (Some(completion), Ok(version)) = (&completion, result) {
+            completion.send_replace(Some(version.clone()));
         }
         versions().flights.retain(|flight| flight.id != self.id);
     }
@@ -108,9 +110,7 @@ impl Drop for FlightGuard {
     }
 }
 
-async fn wait_for_flight(
-    mut completion: watch::Receiver<Option<Result<String, String>>>,
-) -> Option<Result<String, String>> {
+async fn wait_for_flight(mut completion: watch::Receiver<Option<String>>) -> Option<String> {
     loop {
         let result = completion.borrow_and_update().clone();
         if let Some(result) = result {
@@ -179,10 +179,10 @@ impl ProviderExecutable {
             };
             match claim {
                 Claim::Waiter(completion) => {
-                    if let Some(result) = wait_for_flight(completion).await {
-                        return result;
+                    if let Some(version) = wait_for_flight(completion).await {
+                        return Ok(version);
                     }
-                    // The leader was cancelled before it could answer; the
+                    // The leader failed or was cancelled before it could answer; the
                     // program may have changed, so read it again and retry.
                     program = self.program(path, home).await;
                 }
@@ -669,5 +669,32 @@ mod tests {
         ] {
             assert_eq!(is_product(binary, Path::new(path)), own, "{path}");
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_shared_read_leaves_the_waiting_send_its_own() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture-failed");
+        let cli = cli("fixture-failed");
+        write_program(&path, "1.0");
+        let started = tokio::sync::Notify::new();
+        let fail = tokio::sync::Notify::new();
+        let first = cli.known_version(&path, None, async {
+            started.notify_one();
+            fail.notified().await;
+            Err("this folder is gone".to_owned())
+        });
+        let second = async {
+            started.notified().await;
+            let read = cli.known_version(&path, None, async { Ok("1.0".to_owned()) });
+            let release = async {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                fail.notify_one();
+            };
+            tokio::join!(read, release).0
+        };
+        let (first, second) = tokio::join!(first, second);
+        assert_eq!(first.unwrap_err(), "this folder is gone");
+        assert_eq!(second.unwrap(), "1.0");
     }
 }

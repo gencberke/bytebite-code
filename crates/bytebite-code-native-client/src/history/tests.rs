@@ -1362,13 +1362,13 @@ fn hidden_tabs_share_one_page_budget() {
 }
 
 #[test]
-fn a_single_turn_can_release_older_items_and_report_the_true_residual() {
-    let mut h = view();
+fn a_released_page_keeps_the_readers_turn_whole_and_reports_what_is_left() {
+    let mut h = many_turns(3);
     for position in 2..=11 {
         let mut item = h.items["turn-1"][0].clone();
         item.id = format!("item-{position}");
+        item.turn_id = "turn-3".into();
         item.position = position;
-        item.created_at_ms = f64::from(position);
         h.apply(&EngineEvent {
             sequence: 100 + position,
             update: EngineUpdate::ItemChanged {
@@ -1377,38 +1377,16 @@ fn a_single_turn_can_release_older_items_and_report_the_true_residual() {
             },
         });
     }
-    let before = h.weight();
-    assert_eq!(h.turns.len(), 1);
-    assert!(h.items["turn-1"].len() > 5);
+    let held = h.weight();
+    let rows = h.items["turn-3"].len();
+    assert!(rows >= 10);
     let excess = Weight {
-        entries: 5,
+        entries: held.entries + 50,
         bytes: 0,
     };
-    let left = h.release_older(usize::MAX, excess);
-    assert!(left.is_zero());
+    let left = h.release_older(2, excess);
     assert_eq!(h.turns.len(), 1);
-    assert_eq!(h.turns[0].id, "turn-1");
-    let after = h.weight();
-    assert!(after.entries <= before.entries - 5);
-    let first = &h.items["turn-1"][0];
-    assert_eq!(
-        h.item_before.get("turn-1"),
-        Some(&Boundary::Anchor {
-            id: first.id.clone(),
-            position: first.position,
-        })
-    );
-
-    // Asking for more than this tab holds reports every unreleased entry,
-    // not only the quotient left after its one Turn.
-    let huge = Weight {
-        entries: before.entries + 50,
-        bytes: 0,
-    };
-    let residual = h.release_older(usize::MAX, huge);
-    let released = after.over(h.weight());
-    assert_eq!(residual, huge.over(released));
-    assert_eq!(residual.entries, huge.entries - released.entries);
-    assert_eq!(h.turns.len(), 1);
-    assert_eq!(h.turns[0].id, "turn-1");
+    assert_eq!(h.items["turn-3"].len(), rows);
+    // Other tabs give up what this one could not.
+    assert_eq!(left, excess.over(held.over(h.weight())));
 }

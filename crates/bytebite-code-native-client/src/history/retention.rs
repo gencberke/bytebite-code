@@ -153,61 +153,13 @@ impl History {
             // A page read before this point may join a boundary that is gone.
             self.unseen = self.unseen.max(self.through);
         }
-        if budget.entries > target.entries || budget.bytes > target.bytes {
-            // A single Turn or a large last Turn must still be able to shed
-            // older rows. The Turn stays so the live end and its anchor remain.
-            self.trim_oldest_turn_items(&mut budget, target);
-            self.unseen = self.unseen.max(self.through);
-        }
-        if start > 0 || budget.entries != held.entries || budget.bytes != held.bytes {
-            self.bytes = budget.bytes;
-        }
+        self.bytes = budget.bytes;
         let remaining = Weight {
             entries: budget.entries,
             bytes: budget.bytes,
         };
         let released = held.over(remaining);
         excess.over(released)
-    }
-
-    fn trim_oldest_turn_items(&mut self, budget: &mut Budget, target: Weight) {
-        let Some(id) = self.turns.first().map(|turn| turn.id.clone()) else {
-            return;
-        };
-        let over = |budget: &Budget| budget.entries > target.entries || budget.bytes > target.bytes;
-        let rows = &self.items[&id];
-        let mut count = 0;
-        while over(budget) && count < rows.len() {
-            self.release_item(budget, &rows[count]);
-            count += 1;
-        }
-        let edge = rows
-            .get(count)
-            .map_or(Boundary::Latest, |item| Boundary::Anchor {
-                id: item.id.clone(),
-                position: item.position,
-            });
-        if over(budget) {
-            let requests = self.requests.get_mut(&id).unwrap();
-            let mut dropped = 0;
-            while over(budget) && dropped < requests.len() {
-                budget.release(1, &requests[dropped]);
-                dropped += 1;
-            }
-            requests.drain(..dropped);
-        }
-        if count > 0 {
-            self.item_before.insert(id.clone(), edge);
-            let removed = self
-                .items
-                .get_mut(&id)
-                .unwrap()
-                .drain(..count)
-                .collect::<Vec<_>>();
-            for item in removed {
-                self.forget_item(item);
-            }
-        }
     }
 
     pub(super) fn trim(&mut self, following: bool) {

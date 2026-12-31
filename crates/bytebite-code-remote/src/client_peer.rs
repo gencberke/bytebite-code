@@ -76,9 +76,13 @@ impl Line {
                 let connected = line.active.load(Ordering::Relaxed);
                 drop(line);
                 let wait = monitor_wait(&monitor, connected);
+                // A relay that is already lost would end this wait at once, and
+                // its loss counts only when it lasts.
+                let linked = socket.home_relay_status().get();
+                let linked = linked.iter().any(|relay| relay.is_connected());
                 tokio::select! {
                     _=tokio::time::sleep(wait)=>{},
-                    _=peer::relay_lost(&socket)=>{},
+                    _=peer::relay_lost(&socket), if linked=>{},
                     _=socket.closed()=>{},
                 }
                 let Some(line) = weak.upgrade() else { break };

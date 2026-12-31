@@ -11,9 +11,10 @@ use std::{
 use tokio::time::{Instant, sleep_until};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
-const MAX_POLL_INTERVAL: Duration = Duration::from_secs(60);
-/// `POLL_INTERVAL * 2^5` reaches 64 s, capped at 60 s.
-const MAX_POLL_STEP: u8 = 5;
+/// The roster alone tells of a command that ended without an event, so its
+/// end must not go unnoticed for long.
+const MAX_POLL_INTERVAL: Duration = Duration::from_secs(8);
+const MAX_POLL_STEP: u8 = 2;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ROSTER_PAGES: usize = 64;
 // With no tracked terminal, a requested scan gives up after this many
@@ -673,7 +674,7 @@ mod tests {
         let mut frames = frames();
         frames.schedule_scan();
         assert_eq!(scan(&mut frames, &["server"]), POLL_INTERVAL);
-        for seconds in [4, 8, 16, 32, 60, 60] {
+        for seconds in [4, 8, 8] {
             assert_eq!(
                 scan(&mut frames, &["server"]),
                 Duration::from_secs(seconds),

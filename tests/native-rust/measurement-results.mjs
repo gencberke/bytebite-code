@@ -500,6 +500,8 @@ export function summarize(pairs) {
     compare(rows, oneSided, pair.number, tauri.metrics, gpui.metrics)
     compare(diagnosticRows, oneSided, pair.number, tauri.diagnostics ?? {}, gpui.diagnostics ?? {})
   }
+  // These routes rest on a conversation, where no scene moves.
+  const stillIdle = pairs.some(({ gpui }) => ['history', 'panes'].includes(gpui?.route?.name))
   return {
     matched,
     counts: { attempted: pairs.length, matched: matched.length },
@@ -508,8 +510,8 @@ export function summarize(pairs) {
     excluded,
     // A metric that one client did not produce must not vanish from the result.
     oneSided,
-    metrics: describe(rows),
-    diagnostics: describe(diagnosticRows)
+    metrics: describe(rows, stillIdle),
+    diagnostics: describe(diagnosticRows, stillIdle)
   }
 }
 
@@ -527,26 +529,26 @@ function compare(rows, oneSided, pair, betaValues, candidateValues) {
   }
 }
 
-function describe(rows) {
+function describe(rows, stillIdle) {
   const metrics = {}
   for (const [key, values] of Object.entries(rows)) {
     metrics[key] = { values }
     for (const field of ['beta', 'candidate', 'difference'])
       metrics[key][field] = distribution(values.map((v) => v[field]))
     // Frame rate is motion to match and not a cost.
-    if (!key.endsWith('framesPerSec')) metrics[key].verdict = verdict(values, rows, key)
+    if (!key.endsWith('framesPerSec')) metrics[key].verdict = verdict(values, rows, key, stillIdle)
   }
   return metrics
 }
 
 // A result must hold in every pair, by more than 5% of the beta's value.
 const margin = 0.05
-function verdict(values, rows, key) {
+function verdict(values, rows, key, stillIdle) {
   const [scope, phase] = key.split('.')
   // Memory and the scripted provider do not follow the frame rate.
   const drawn = !['scene', 'provider'].includes(scope) && !key.endsWith('MiB')
   const motion = rows['scene.' + phase + '.framesPerSec']
-  if (drawn && movingPhases.has(phase)) {
+  if (drawn && movingPhases.has(phase) && !(phase === 'idle' && stillIdle)) {
     const measured = new Map((motion ?? []).map((row) => [row.pair, row]))
     const missing = values.some(({ pair }) => {
       const row = measured.get(pair)
