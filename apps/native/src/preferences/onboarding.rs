@@ -2,6 +2,7 @@ use super::{
     controls::{actions, button},
     *,
 };
+use crate::scene::{Place, SceneBackdrop};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Step {
@@ -19,6 +20,44 @@ impl Step {
             Self::Account => "Account",
             Self::Basics => "Basics",
         }
+    }
+}
+
+/// The first-run column beside the scene. It is a view of its own, so that a tick of the scene
+/// repaints it instead of building it again. Whatever changes it notifies Preferences.
+struct SetupColumn {
+    preferences: Entity<Preferences>,
+    _changed: Subscription,
+}
+
+impl Render for SetupColumn {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.preferences
+            .update(cx, |preferences, cx| preferences.setup_column(cx))
+    }
+}
+
+/// Holds the column while first run is shown, without passing its notifications on.
+struct Mounted(Entity<SetupColumn>);
+
+#[derive(IntoElement)]
+struct SetupSide(Entity<Preferences>);
+
+impl RenderOnce for SetupSide {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mounted = window.use_keyed_state("setup-column", cx, |_, cx| {
+            Mounted(cx.new(|cx| SetupColumn {
+                _changed: cx.observe(&self.0, |_, _, cx| cx.notify()),
+                preferences: self.0,
+            }))
+        });
+        mounted.read(cx).0.clone().cached(
+            StyleRefinement::default()
+                .w_full()
+                .max_w(px(512.))
+                .h_full()
+                .flex_shrink_0(),
+        )
     }
 }
 
@@ -120,6 +159,23 @@ impl Preferences {
     }
 
     pub(super) fn first_run(&self, cx: &Context<Self>) -> Div {
+        div()
+            .size_full()
+            .flex()
+            .overflow_hidden()
+            .child(SetupSide(cx.entity()))
+            .child(
+                div()
+                    .min_w_0()
+                    .flex_1()
+                    .h_full()
+                    .overflow_hidden()
+                    // Nothing stands in front of the scene here, so it needs no quiet zone.
+                    .child(SceneBackdrop::new(&self.scene, Place::Open)),
+            )
+    }
+
+    fn setup_column(&self, cx: &Context<Self>) -> Div {
         use Step::*;
         let p = Palette::current(cx);
         let mut steps = actions().gap_4().px_8().flex_shrink_0();
@@ -199,29 +255,12 @@ impl Preferences {
         div()
             .size_full()
             .flex()
-            .overflow_hidden()
-            .child(
-                div()
-                    .w_full()
-                    .max_w(px(512.))
-                    .h_full()
-                    .flex_shrink_0()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .py_8()
-                    .child(steps)
-                    .child(page)
-                    .when_some(notice, |col, notice| col.child(notice))
-                    .when(self.step != Welcome, |col| col.child(self.footer(cx))),
-            )
-            .child(
-                div()
-                    .min_w_0()
-                    .flex_1()
-                    .h_full()
-                    .overflow_hidden()
-                    .child(self.scene.clone()),
-            )
+            .flex_col()
+            .gap_4()
+            .py_8()
+            .child(steps)
+            .child(page)
+            .when_some(notice, |col, notice| col.child(notice))
+            .when(self.step != Welcome, |col| col.child(self.footer(cx)))
     }
 }

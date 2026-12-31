@@ -2,6 +2,7 @@
 //! app-picture.tsx, scene-preview.tsx). These are inert illustrations of the
 //! active appearance choices. No session or transcript data is read.
 use super::*;
+use crate::scene::{Place, SceneBackdrop};
 fn glyph(name: &'static str, size: f32, color: Hsla) -> Svg {
     svg()
         .path(format!("icons/{name}.svg"))
@@ -559,7 +560,11 @@ impl Preferences {
                         .relative()
                         .flex_1()
                         .h_full()
-                        .child(self.scene.clone())
+                        // A still of the scene's first moment, at the picture's own size.
+                        .child(SceneBackdrop::new(
+                            &self.scene,
+                            Place::Picture { zoom: scale },
+                        ))
                         .child(self.preview_message(scale, false, true, cx)),
                 ),
         )
