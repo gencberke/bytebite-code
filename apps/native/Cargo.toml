@@ -13,9 +13,10 @@ driver = [
     "dep:keyring",
     "bytebite-code-native-client/driver",
 ]
-acceptance = ["bytebite-code-native-client/acceptance"]
+acceptance = ["bytebite-code-desktop-platform/acceptance", "bytebite-code-native-client/acceptance"]
 
 [dependencies]
+bytebite-code-desktop-platform = { path = "../../crates/bytebite-code-desktop-platform" }
 anyhow = "1"
 auto-launch = "0.6"
 base64 = "0.22"

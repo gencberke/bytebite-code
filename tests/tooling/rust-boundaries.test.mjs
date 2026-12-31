@@ -186,3 +186,17 @@ test('native client stays windowless across normal, build and target-specific de
     'bytebite-code-native-client -> bridge -> tauri-build'
   ])
 })
+
+test('desktop operations are shared by the hosts without pulling in a host or the engine', () => {
+  const platform = 'bytebite-code-desktop-platform'
+  const metadata = workspace([platform, 'bytebite-code-desktop'])
+  dependency(metadata, presentation, platform)
+  dependency(metadata, 'bytebite-code-desktop', platform)
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+  dependency(metadata, 'bytebite-code-engine', platform)
+  dependency(metadata, platform, 'bridge')
+  dependency(metadata, 'bridge', 'gpui', { path: null })
+  const violations = checkRustBoundaries(metadata)
+  assert.ok(violations.includes('bytebite-code-engine -> bytebite-code-desktop-platform'))
+  assert.ok(violations.includes('bytebite-code-desktop-platform -> bridge -> gpui'))
+})

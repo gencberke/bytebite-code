@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Duration};
 
 const FAILED: &str = "Could not open the folder.";
 
-pub(crate) async fn open(folder: PathBuf) -> Result<(), String> {
+pub async fn open(folder: PathBuf) -> Result<(), String> {
     tokio::time::timeout(Duration::from_secs(5), show(folder))
         .await
         .map_err(|_| "Opening the folder timed out.")?
@@ -37,10 +37,10 @@ async fn show(folder: PathBuf) -> Result<(), String> {
 async fn show(folder: PathBuf) -> Result<(), String> {
     use std::os::windows::ffi::OsStrExt;
     let address: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
-    crate::background_worker::run(FAILED, move || {
-        crate::external_link::shell::open(&address).map_err(|_| FAILED.to_string())
-    })
-    .await?
+    tokio::task::spawn_blocking(move || crate::external_link::shell::open(&address))
+        .await
+        .map_err(|_| FAILED)?
+        .map_err(|_| FAILED.to_string())
 }
 
 #[cfg(not(any(target_os = "macos", windows, target_os = "linux")))]

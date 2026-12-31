@@ -1,8 +1,7 @@
 //! Public sources for extensions, asked only when the user searches one. The
 //! request carries the typed text or repository and nothing about this computer.
-// Adapted from apps/desktop/src-tauri/src/extension_sources.rs at v0.4.1-beta.1.
 use bytebite_code_contracts::{RegistrySearch, RegistryServer, RepositorySkill, SkillRepository};
-use bytebite_code_native_client::workspace_access::NewSkillFile;
+use bytebite_code_provider::extensions::NewSkillFile;
 use bytebite_code_provider::extensions::valid_server;
 use serde::Deserialize;
 use std::time::Duration;
@@ -312,7 +311,7 @@ fn skill_files<'a>(tree: &'a Tree, path: &str) -> Result<Vec<(&'a Node, &'a str)
     Ok(files)
 }
 
-pub(super) async fn download(
+pub async fn download(
     repository: &str,
     commit: &str,
     path: &str,

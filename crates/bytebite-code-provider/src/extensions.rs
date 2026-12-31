@@ -1,6 +1,14 @@
 //! Adapters describe their local sources and decode bytes. The engine owns
 //! the file handles, budgets and profile/project binding.
 pub mod json;
+
+/// One downloaded file, relative to its Skill folder.
+pub struct NewSkillFile {
+    pub path: String,
+    pub bytes: Vec<u8>,
+    pub executable: bool,
+}
+
 pub use bytebite_code_contracts::ExtensionWriter as WriterKind;
 use bytebite_code_contracts::{ExtensionEdit, LocalExtension};
 

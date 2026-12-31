@@ -12,12 +12,7 @@ mod skills;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 mod visibility;
 
-/// One downloaded file, relative to its Skill folder.
-pub struct NewSkillFile {
-    pub path: String,
-    pub bytes: Vec<u8>,
-    pub executable: bool,
-}
+pub use bytebite_code_provider::extensions::NewSkillFile;
 
 static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 

@@ -142,11 +142,14 @@ export const SEAMS = [
     files: [
       'apps/desktop/src-tauri/src/private_data.rs',
       'crates/bytebite-code-engine/src/attachments.rs',
+      'crates/bytebite-code-engine/src/attachments/publication.rs',
+      'crates/bytebite-code-engine/src/attachments/removal.rs',
       'crates/bytebite-code-opencode/src/usage_limits.rs',
       'crates/bytebite-code-runtime/src/private_directory.rs',
       'crates/bytebite-code-native-client/src/drafts/attachments.rs',
       'crates/bytebite-code-native-client/src/drafts/database.rs',
       'crates/bytebite-code-native-client/src/host/store.rs',
+      'crates/bytebite-code-native-client/src/host/crash.rs',
       'crates/bytebite-code-engine/src/local_errors.rs',
       'crates/bytebite-code-engine/src/provider_log.rs',
       'crates/bytebite-code-engine/src/provider_log/directory.rs',
@@ -167,8 +170,8 @@ export const SEAMS = [
     files: [
       'crates/bytebite-code-runtime/src/editor.rs',
       'crates/bytebite-code-native-client/src/platform.rs',
-      'apps/desktop/src-tauri/src/external_link.rs',
-      'apps/desktop/src-tauri/src/folder_window.rs'
+      'crates/bytebite-code-desktop-platform/src/external_link.rs',
+      'crates/bytebite-code-desktop-platform/src/folder_window.rs'
     ]
   },
   {
@@ -238,6 +241,10 @@ export const CONFINED_LATER = [
  * Windows run does not cover; a file leaves when its tests run on both.
  */
 export const TESTS_OF_ONE_PLATFORM = [
+  {
+    reason: 'Skill ownership tests use the folder link implementation of the three supported desktop platforms',
+    files: ['crates/bytebite-code-engine/src/extension_proposals_tests.rs']
+  },
   {
     reason: 'Linux launch gates, reparenting, socket ownership and crash cleanup through the subreaper',
     files: ['crates/bytebite-code-runtime/tests/linux_owned_processes.rs']

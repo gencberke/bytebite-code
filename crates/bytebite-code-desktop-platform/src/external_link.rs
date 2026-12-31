@@ -1,8 +1,7 @@
 //! Web links open in the system browser (GEN-245). The webview has no new-window handler, so a
 //! link that asks for a new window (a sign-in page, a link in a reply) would otherwise do nothing.
 
-// Each host supplies the same url::Url type through its existing dependency.
-use super::Url;
+use reqwest::Url;
 
 /// Only web addresses leave the app; anything else is refused before a process starts.
 fn web_address(address: &str) -> Result<Url, String> {
@@ -13,7 +12,7 @@ fn web_address(address: &str) -> Result<Url, String> {
     }
 }
 
-pub(crate) async fn open(address: &str) -> Result<(), String> {
+pub async fn open(address: &str) -> Result<(), String> {
     let url = web_address(address)?;
     open_web_address(&url).await
 }

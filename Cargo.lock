@@ -1358,6 +1358,7 @@ dependencies = [
  "bytebite-code-claude",
  "bytebite-code-codex",
  "bytebite-code-contracts",
+ "bytebite-code-desktop-platform",
  "bytebite-code-engine",
  "bytebite-code-opencode",
  "bytebite-code-provider",
@@ -1389,6 +1390,19 @@ dependencies = [
  "wayland-client",
  "wayland-protocols",
  "windows 0.62.2",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "bytebite-code-desktop-platform"
+version = "0.4.1-beta.1"
+dependencies = [
+ "bytebite-code-contracts",
+ "bytebite-code-provider",
+ "reqwest 0.13.5",
+ "serde",
+ "serde_json",
+ "tokio",
  "windows-sys 0.61.2",
 ]
 
@@ -1467,6 +1481,7 @@ dependencies = [
  "base64 0.22.1",
  "block2 0.6.2",
  "bytebite-code-contracts",
+ "bytebite-code-desktop-platform",
  "bytebite-code-native-client",
  "bytebite-code-provider",
  "chrono",

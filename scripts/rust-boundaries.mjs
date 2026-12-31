@@ -92,7 +92,9 @@ export function checkRustBoundaries(metadata) {
   }
   const desktop = (name) => name === 'bytebite-code-desktop' || /^tauri(?:[-_]|$)/.test(name)
   const ui = (name) => name === presentation || desktop(name) || /^gpui(?:[-_]|$)/.test(name)
-  const hostLayer = (name) => name === client || adapters.has(name) || ui(name)
+  const platform = 'bytebite-code-desktop-platform'
+  const hostLayer = (name) => name === client || name === platform || adapters.has(name) || ui(name)
+  if (byName.has(platform)) traverse(platform, (name) => engineRoots.includes(name) || hostLayer(name))
   for (const root of engineRoots) traverse(root, hostLayer)
   for (const root of adapters) traverse(root, (name) => engineRoots.includes(name))
   // Only the actual workspace client can hide its implementation from presentation.

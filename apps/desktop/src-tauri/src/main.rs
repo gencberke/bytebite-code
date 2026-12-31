@@ -33,7 +33,7 @@ use std::{
     path::PathBuf,
     sync::{Arc, OnceLock},
 };
-use tauri::{Manager, State, Url, ipc::Channel};
+use tauri::{Manager, State, ipc::Channel};
 use tokio::sync::Mutex;
 
 /// Quit stops owned work within this limit. The longest owned cleanup is a
@@ -55,8 +55,7 @@ mod clipboard;
 mod clipboard;
 mod custom_scenes;
 mod extension_sources;
-mod external_link;
-mod folder_window;
+use bytebite_code_desktop_platform::{external_link, folder_window};
 mod keep_awake;
 mod launch_at_login;
 #[cfg(feature = "measure")]

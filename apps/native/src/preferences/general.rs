@@ -1,8 +1,7 @@
 //! Host-bound application preferences. No independent profile discovery or
 //! provider calls. The local engine owns the saved values and diagnostics.
 mod archive;
-#[cfg_attr(not(windows), path = "../../../desktop/src-tauri/src/folder_window.rs")]
-mod folder_window;
+use bytebite_code_desktop_platform::folder_window;
 mod releases;
 mod retention;
 mod saves;

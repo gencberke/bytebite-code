@@ -9,7 +9,7 @@ mod library;
 mod operations;
 mod render;
 mod setup;
-mod sources;
+use bytebite_code_desktop_platform::extension_sources as sources;
 
 use crate::{connection::Model, theme::Palette};
 use bytebite_code_contracts::{
