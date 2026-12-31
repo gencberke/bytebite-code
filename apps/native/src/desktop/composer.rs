@@ -159,10 +159,13 @@ impl Conversation {
         let p = Palette::current(cx);
         #[cfg(feature = "driver")]
         self.composer_renders.set(self.composer_renders.get() + 1);
+        // Each looks its Session and delivery journal up. One answer serves a frame.
+        let read_only = self.composer_read_only(cx);
+        let keys = self.delivery_keys(cx);
         let mut body = composer_frame(cx)
             .children(self.editor_notice(cx))
             .children(self.draft_tray(p, cx))
-            .child(self.message_field(p, cx));
+            .child(self.message_field(read_only, p, cx));
         // Keep Stop mounted, but leave the Session draft and all its controls
         // out of the edit. The queue field owns Enter until the edit ends.
         let mut tools = if self.editing_queue() {
@@ -171,17 +174,17 @@ impl Conversation {
                 .gap(px(6.))
                 .child(caption("Finish editing to add files or send your draft.", p).flex_1())
         } else {
-            self.message_settings(narrow, p, cx)
+            self.message_settings(narrow, read_only, p, cx)
         };
         if let Some(turn) = self.active_turn() {
             if self.controls.armed.as_ref() == Some(&turn.id) {
                 tools = tools.child(caption("Esc again to stop", p));
             }
-            tools = tools.child(self.stop_button(turn, p, cx));
+            tools = tools.child(self.stop_button(turn, &keys, read_only, p, cx));
         } else if !self.editing_queue() {
-            tools = tools.child(self.send_button(p, cx));
+            tools = tools.child(self.send_button(&keys, read_only, p, cx));
         }
-        let outer = self.delivery_status(p, cx);
+        let outer = self.delivery_status(&keys, p, cx);
         if self.editing_queue() {
             return outer.child(tools);
         }
@@ -297,8 +300,7 @@ impl Conversation {
         Some(tray)
     }
 
-    fn message_field(&self, p: Palette, cx: &ViewCx) -> Div {
-        let read_only = self.composer_read_only(cx);
+    fn message_field(&self, read_only: bool, p: Palette, cx: &ViewCx) -> Div {
         let weak = cx.weak_entity();
         let reading = p.chat_size + 1.;
         let line = reading * 1.4;
@@ -363,9 +365,8 @@ impl Conversation {
             )
     }
 
-    fn message_settings(&self, narrow: bool, p: Palette, cx: &ViewCx) -> Div {
+    fn message_settings(&self, narrow: bool, read_only: bool, p: Palette, cx: &ViewCx) -> Div {
         let key = self.key;
-        let read_only = self.composer_read_only(cx);
         let selected = self.selection(cx);
         let provider = self.check(cx);
         let model_name = self.model_name(narrow, cx);
@@ -476,9 +477,15 @@ impl Conversation {
             )
     }
 
-    fn stop_button(&self, turn: &TurnOverview, p: Palette, cx: &ViewCx) -> Stateful<Div> {
+    fn stop_button(
+        &self,
+        turn: &TurnOverview,
+        keys: &edits::Shortcuts,
+        read_only: bool,
+        p: Palette,
+        cx: &ViewCx,
+    ) -> Stateful<Div> {
         let key = self.key;
-        let keys = self.delivery_keys(cx);
         let blocked = self.send_block(cx);
         let disabled_ink = disabled_ink(p, cx);
         let stopping = self.stopping_turn(cx).is_some();
@@ -515,44 +522,46 @@ impl Conversation {
         });
         #[cfg(feature = "driver")]
         let stop = stop.relative().child(acceptance::stop_target(key));
-        stop.when(
-            !stopping && self.has_message() && !self.composer_read_only(cx),
-            |el| {
-                let hint = if let Some(reason) = blocked {
-                    reason.to_string()
-                } else {
-                    let verb = |action: edits::Action| match action {
-                        edits::Action { checking: true, .. } => "check delivery",
-                        edits::Action {
-                            mode: Mode::Send, ..
-                        } => "send",
-                        edits::Action {
-                            mode: Mode::Steer, ..
-                        } => "steer",
-                        edits::Action {
-                            mode: Mode::Queue, ..
-                        } => "queue",
-                    };
-                    let mut hint = format!("Enter to {}", verb(keys.primary));
-                    if let Some(alternate) = keys.alternate {
-                        hint.push_str(&format!(" · {} to {}", shortcut("Enter"), verb(alternate)));
-                    }
-                    hint
+        stop.when(!stopping && self.has_message() && !read_only, |el| {
+            let hint = if let Some(reason) = blocked {
+                reason.to_string()
+            } else {
+                let verb = |action: edits::Action| match action {
+                    edits::Action { checking: true, .. } => "check delivery",
+                    edits::Action {
+                        mode: Mode::Send, ..
+                    } => "send",
+                    edits::Action {
+                        mode: Mode::Steer, ..
+                    } => "steer",
+                    edits::Action {
+                        mode: Mode::Queue, ..
+                    } => "queue",
                 };
-                el.tooltip(move |window, cx| {
-                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
-                })
-            },
-        )
+                let mut hint = format!("Enter to {}", verb(keys.primary));
+                if let Some(alternate) = keys.alternate {
+                    hint.push_str(&format!(" · {} to {}", shortcut("Enter"), verb(alternate)));
+                }
+                hint
+            };
+            el.tooltip(move |window, cx| {
+                gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
+            })
+        })
     }
 
-    fn send_button(&self, p: Palette, cx: &ViewCx) -> Stateful<Div> {
+    fn send_button(
+        &self,
+        keys: &edits::Shortcuts,
+        read_only: bool,
+        p: Palette,
+        cx: &ViewCx,
+    ) -> Stateful<Div> {
         let key = self.key;
-        let keys = self.delivery_keys(cx);
         let primary_check = keys.primary.checking;
         let blocked = self.send_block(cx);
         let ready = self.services.submissions.read(cx).online
-            && !self.composer_read_only(cx)
+            && !read_only
             && !self.closing(cx)
             && blocked.is_none()
             && self.has_message()
@@ -606,9 +615,8 @@ impl Conversation {
     }
 
     /// What keeps this draft from being sent, and the last delivery's state.
-    fn delivery_status(&self, p: Palette, cx: &ViewCx) -> Div {
+    fn delivery_status(&self, keys: &edits::Shortcuts, p: Palette, cx: &ViewCx) -> Div {
         let key = self.key;
-        let keys = self.delivery_keys(cx);
         let primary_check = keys.primary.checking;
         let mut outer = column().w_full().gap(px(6.));
         if self.active_turn().is_some()
