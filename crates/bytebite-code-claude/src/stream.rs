@@ -1,7 +1,10 @@
 use bytebite_code_contracts::ItemKind;
 use bytebite_code_provider::protocol::ProviderEvent;
 use serde_json::Value;
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    hash::{DefaultHasher, Hash, Hasher},
+};
 use tokio::sync::mpsc;
 
 #[derive(Default)]
@@ -17,7 +20,24 @@ struct Message {
     blocks: HashMap<u64, String>,
     seen_blocks: HashSet<u64>,
     kinds: HashMap<u64, String>,
-    snapshots: HashMap<u64, Value>,
+    snapshots: HashMap<u64, Fingerprint>,
+}
+
+/// A completed block, to recognise it when Claude sends it again. A Turn keeps
+/// one per block to its end, so never the block: a file it wrote or its
+/// thinking can be large. 128 bits over every field, in any key order.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Fingerprint([u64; 2]);
+
+impl Fingerprint {
+    fn of(block: &Value) -> Self {
+        Self([0u8, 1].map(|half| {
+            let mut hasher = DefaultHasher::new();
+            half.hash(&mut hasher);
+            block.hash(&mut hasher);
+            hasher.finish()
+        }))
+    }
 }
 impl Streams {
     pub fn unfinished_root_text(&self) -> Option<&str> {
@@ -254,6 +274,7 @@ impl Streams {
                 result.push(String::new());
                 continue;
             }
+            let fingerprint = Fingerprint::of(block);
             let index = if full_snapshot {
                 position as u64
             } else {
@@ -269,7 +290,7 @@ impl Streams {
                     let matching: Vec<_> = message
                         .snapshots
                         .iter()
-                        .filter_map(|(i, previous)| (previous == block).then_some(*i))
+                        .filter_map(|(i, previous)| (*previous == fingerprint).then_some(*i))
                         .collect();
                     if matching.len() == 1 {
                         result.push(format!("{id}:{}", matching[0]));
@@ -294,9 +315,66 @@ impl Streams {
                     candidates[0]
                 }
             };
-            message.snapshots.insert(index, block.clone());
+            message.snapshots.insert(index, fingerprint);
             result.push(format!("{id}:{index}"));
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    /// Blocks of one kind in one message are told apart by all they carry,
+    /// and a repeat is recognised however its keys are ordered.
+    #[test]
+    fn a_repeated_block_keeps_its_reference_and_a_different_one_does_not() {
+        let (events, _received) = mpsc::unbounded_channel();
+        let mut streams = Streams::default();
+        let mut stream = |event: Value| {
+            streams
+                .ingest(&json!({"parent_tool_use_id":null,"event":event}), &events)
+                .unwrap();
+        };
+        stream(json!({"type":"message_start","message":{"id":"m"}}));
+        for index in 0..3 {
+            stream(json!({"type":"content_block_start","index":index,
+                "content_block":{"type":"thinking"}}));
+            stream(json!({"type":"content_block_stop","index":index}));
+        }
+        stream(json!({"type":"message_stop"}));
+        let mut references = |block: &str| {
+            let block: Value = serde_json::from_str(block).unwrap();
+            streams
+                .snapshot_references(&json!({"parent_tool_use_id":null,
+                    "message":{"id":"m","content":[block, {"type":"server_tool_use"}]}}))
+                .map(|references| references[0].clone())
+        };
+        // Three unmatched blocks are ambiguous; name two through a full snapshot.
+        assert!(references(r#"{"type":"thinking","thinking":"a"}"#).is_err());
+        streams
+            .snapshot_references(
+                &json!({"parent_tool_use_id":null,"message":{"id":"m","content":[
+                {"type":"thinking","thinking":"same","signature":"one"},
+                {"type":"thinking","thinking":"same","signature":"two"}]}}),
+            )
+            .unwrap();
+        let mut references = |block: &str| {
+            let block: Value = serde_json::from_str(block).unwrap();
+            streams
+                .snapshot_references(&json!({"parent_tool_use_id":null,
+                    "message":{"id":"m","content":[block]}}))
+                .unwrap()[0]
+                .clone()
+        };
+        let two = r#"{"signature":"two","type":"thinking","thinking":"same"}"#;
+        assert_eq!(references(two), "m:1");
+        // Another signature is another block: the one still without a snapshot.
+        let three = r#"{"type":"thinking","thinking":"same","signature":"three"}"#;
+        assert_eq!(references(three), "m:2");
+        assert_eq!(references(three), "m:2");
+        assert_eq!(references(two), "m:1");
     }
 }
