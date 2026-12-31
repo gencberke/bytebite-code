@@ -3642,6 +3642,34 @@ export const journeys = {
       { op: 'check_draft', text: '', recalled_files: true }
     ]
   },
+  // The model, then its effort, must reach the provider with the first message.
+  'launch-choices': {
+    secondModel: true,
+    reply: 'Completed',
+    steps: [
+      wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0 }),
+      { op: 'resize', width: 1280, height: 850 },
+      wait({ width: 1280, height: 850 }),
+      click(857, 438),
+      wait({ menu: 'workspace', editor: false }),
+      capture,
+      press('escape'),
+      wait({ menu: null, editor: true }),
+      click(999, 572),
+      wait({ menu: 'model', editor: false }),
+      click(1012, 533),
+      wait({ menu: 'model', target_blocked: false }),
+      press('right'),
+      wait({ menu: 'model', target_blocked: false }),
+      capture,
+      press('escape'),
+      wait({ menu: null, editor: true, sessions: 0 }),
+      { op: 'text', text: question },
+      wait({ draft_bytes: question.length, target_blocked: false }),
+      press('enter'),
+      wait({ sessions: 1, status: 'completed', draft_bytes: 0, fault: false })
+    ]
+  },
   'launch-menus': {
     steps: [
       wait({ online: true, model_ready: true, onboarding: false, editor: true, sessions: 0, permission: 'manual' }),
@@ -5943,6 +5971,9 @@ export function checkDelivery(name, trace, events, beforeRetry) {
     const hasSide = ['side-stop', 'side-stop-locked', 'side-undo'].includes(name)
     assert.equal(starts.length, hasSide ? 2 : 1, 'unexpected number of provider dispatches')
     assert.ok(ids.every(Boolean) && new Set(ids).size === ids.length, 'conversation reused')
+    if (name === 'launch-choices') {
+      assert.deepEqual([starts[0].model, starts[0].effort], ['alternate', 'high'])
+    }
     if (name === 'panic-recovery') {
       assert.equal(params('turn/steer').length + params('thread/inject_items').length, 0)
       assert.ok(!JSON.stringify(starts).includes(unsent))
