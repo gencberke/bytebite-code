@@ -29,30 +29,31 @@ impl Navigation {
     }
 }
 
-impl Desktop {
+impl Conversation {
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_question_retry(&self, cx: &App) -> Option<&str> {
-        let control = self.request_control(self.state(cx).active, cx)?;
+    pub(in crate::desktop) fn driver_question_retry<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
+        let control = self.request_control(cx)?;
         let [request] = control.pending_requests.as_slice() else {
             return None;
         };
-        let form = self.responses.forms.values().find(|form| {
+        let form = self.responses.read(cx).forms.values().find(|form| {
             form.target.driver_owner() == control.session_id && form.target.request.id == request.id
         })?;
         let original = form.submitted.as_ref()?.retry()?;
-        self.live_target(self.state(cx).active, &form.target, cx)
-            .then(|| original.id())
+        self.live_target(&form.target, cx).then(|| original.id())
     }
 
     pub(in crate::desktop::requests) fn question_card(
         &self,
-        key: TabId,
         target: &Arc<Target>,
         height: f32,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> Div {
-        let form = &self.responses.forms[&target.key];
+        let key = self.key;
+        let Some(form) = self.form(target, cx) else {
+            return div();
+        };
         let (Some(state), Some(group)) = (&form.question, &target.request.question) else {
             return div();
         };
@@ -66,15 +67,20 @@ impl Desktop {
         let q = &questions[i];
         // The same child request can also appear in an inactive parent pane.
         // Only one view may own the answer field and its keyboard route.
-        let active = self.active_conversation(key, cx);
+        let active = self.active_conversation(cx);
         let locked = form.submitted.is_some() || !actionable(&target.request);
         let retry = form
             .submitted
             .as_ref()
             .and_then(Submission::retry)
             .map(|c| c.id().to_owned());
+        // Keyed state needs the context below. Take what the card shows first.
+        let card_focus = state.focus.clone();
+        let editor = form.editors[i].clone();
+        let answered = form.answered(i, cx);
+        let missing = state.missing && !answered && !locked;
+        let selected_ids: HashSet<_> = form.selections[i].iter().cloned().collect();
         let prompt = Prompt {
-            tab: key,
             target: target.clone(),
             instance: form.instance.clone(),
             index: i,
@@ -83,7 +89,7 @@ impl Desktop {
         let card = column()
             .id(id.clone())
             .when(active, |v| {
-                v.tab_group().tab_stop(false).track_focus(&state.focus)
+                v.tab_group().tab_stop(false).track_focus(&card_focus)
             })
             .role(Role::Group)
             .aria_label("Question from the agent")
@@ -173,8 +179,8 @@ impl Desktop {
                     p,
                     cx,
                     move |d, w, cx| {
-                        if let Some(form) = pressed.displayed(d, w, cx) {
-                            form.show_step(j, w, cx);
+                        if pressed.displayed(d, w, cx) {
+                            pressed.show(j, d, w, cx);
                         }
                     },
                 )
@@ -185,9 +191,10 @@ impl Desktop {
                 .max_w_full()
                 .gap(px(4.))
                 .when(i == j, |v| v.bg(p.selected))
-                .when(form.answered(j, cx), |v| {
-                    v.child(mark("check-lg", 12., p.muted))
-                })
+                .when(
+                    self.form(target, cx).is_some_and(|f| f.answered(j, cx)),
+                    |v| v.child(mark("check-lg", 12., p.muted)),
+                )
                 .when(j > previous + 1, |s| s.child(caption("…", p)))
                 .child(caption(label, p).truncate());
                 previous = j;
@@ -202,15 +209,13 @@ impl Desktop {
                 .child(caption(format!("{}/{}", i + 1, questions.len()), p));
         }
         let mut card = card.child(header.vertical_scrollbar(&header_scroll));
-        let answered = form.answered(i, cx);
-        if state.missing && !answered && !locked {
+        if missing {
             card = card.child(
                 caption("Answer this question to continue.", p)
                     .text_color(color)
                     .px(px(16.)),
             );
         }
-        let selected_ids: HashSet<_> = form.selections[i].iter().collect();
         let navigation = window.use_keyed_state(format!("choice-focus-{id}"), cx, |_, cx| {
             let navigation = Navigation::new(q.options.len(), cx);
             if let Some(n) = q.options.iter().position(|o| selected_ids.contains(&o.id)) {
@@ -302,7 +307,7 @@ impl Desktop {
             card = card.child(options.vertical_scrollbar(scroll));
         }
         let mut bottom = row().flex_shrink_0().px(px(16.)).py(px(4.)).gap(px(12.));
-        if let Some(input) = &form.editors[i] {
+        if let Some(input) = &editor {
             let typed = input.read(cx).text().chars().any(|c| !c.is_whitespace());
             let field = input.clone();
             let submit = prompt.clone();
@@ -408,8 +413,7 @@ impl Desktop {
             card = card.child(caption("Delivery is unconfirmed.", p).px(px(16.)));
         }
         let scroll = scroll.clone();
-        let card_focus = state.focus.clone();
-        let answer_focus = form.editors[i].as_ref().map(|e| e.focus_handle(cx));
+        let answer_focus = editor.as_ref().map(|e| e.focus_handle(cx));
         let card = card.child(bottom.child(advance)).on_key_down(cx.listener(
             move |d, event: &KeyDownEvent, w, cx| {
                 if event.keystroke.modifiers.modified() {

@@ -171,6 +171,12 @@ impl Desktop {
             view.update(cx, |tab, cx| tab.dismiss_selection(cx));
         }
     }
+    pub(in crate::desktop) fn can_leave_edits(&self, key: TabId, cx: &mut Cx) -> bool {
+        self.tabs
+            .get(&key)
+            .is_none_or(|view| view.update(cx, |tab, cx| tab.can_leave_edits(cx)))
+    }
+
     pub(in crate::desktop) fn allow_passage_close(&mut self, key: TabId, cx: &mut Cx) -> bool {
         self.tabs
             .get(&key)

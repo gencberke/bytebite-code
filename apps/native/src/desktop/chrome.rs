@@ -1385,7 +1385,10 @@ impl Desktop {
             } else {
                 self.state(cx).active
             };
-        if key == "escape" && self.escape_queue_edit(target, window, cx) {
+        if key == "escape"
+            && let Some(view) = self.tabs.get(&target)
+            && view.update(cx, |tab, cx| tab.escape_queue_edit(window, cx))
+        {
             return;
         }
         if let Some(tab) = self.tab(target, cx)

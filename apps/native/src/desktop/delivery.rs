@@ -438,19 +438,27 @@ impl Desktop {
             }
             Queue => {
                 self.sync_configuration(cx);
-                return self.queue_receipt(token, &result, window, cx);
+                let mut tabs = self.tabs.values();
+                if let Some(view) = tabs.find(|view| view.read(cx).awaits_queue(token)) {
+                    view.update(cx, |tab, cx| tab.queue_receipt(token, &result, window, cx));
+                    return;
+                }
             }
             Answer => {
                 self.sync_configuration(cx);
                 // Only an actionable, unconfirmed question has its own retry.
-                if self.responses.receipt(token, &result) {
+                if self
+                    .responses
+                    .update(cx, |responses, _| responses.receipt(token, &result))
+                {
                     cx.notify();
                     return;
                 }
             }
             Restart => {
                 self.sync_configuration(cx);
-                self.restarts.receipt(token, &result);
+                self.submissions
+                    .update(cx, |s, _| s.restarts.receipt(token, &result));
             }
             Other => self.sync_configuration(cx),
         }

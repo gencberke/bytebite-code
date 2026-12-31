@@ -1,5 +1,6 @@
 //! Admission for the window's command lane. Receipt owners retain their own tokens.
 pub mod configuration;
+pub mod restarts;
 pub mod stops;
 mod tasks;
 
@@ -11,6 +12,7 @@ use crate::{
 use bytebite_code_contracts::Command;
 use configuration::Configuration;
 use gpui::{App, Context, Entity};
+use restarts::Restarts;
 use std::collections::HashSet;
 use stops::Stops;
 use tasks::TaskStops;
@@ -23,6 +25,7 @@ pub struct Submissions {
     closing: bool,
     pub configuration: Configuration,
     pub stops: Stops,
+    pub restarts: Restarts,
     pub task_stops: TaskStops,
 }
 
@@ -55,12 +58,17 @@ impl Submissions {
             archives: HashSet::new(),
             configuration: Configuration::default(),
             stops: Stops::default(),
+            restarts: Restarts::default(),
             task_stops: TaskStops::default(),
         }
     }
 
     pub fn closing(&self) -> bool {
         self.closing
+    }
+
+    pub fn can_recover(&self, target: &restarts::Target) -> bool {
+        self.online && !self.closing && !self.restarts.busy(target)
     }
 
     pub fn set_closing(&mut self, closing: bool) {

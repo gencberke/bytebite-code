@@ -8,6 +8,7 @@ use bytebite_code_contracts::{ApprovalRequest, RequestStatus, SessionControl};
 use bytebite_code_native::answers::{actionable, valid_local_answer};
 pub(super) use controls::Responses;
 use controls::Target;
+use conversation::ViewCx;
 use gpui_component::{
     Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -113,105 +114,111 @@ pub(in crate::desktop) struct ChildApproval<'a> {
     pub request: &'a ApprovalRequest,
 }
 
-impl Desktop {
-    fn request_control<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a SessionControl> {
-        let tab = self.tab(key, cx)?;
-        let control = tab.control()?;
-        (self.submissions.read(cx).online
-            && !self.closing()
-            && tab.archive.is_none()
-            && tab.opening.is_none()
-            && self.visible_conversation(key, cx)
+impl Conversation {
+    fn request_control(&self, cx: &App) -> Option<&SessionControl> {
+        let control = self.control()?;
+        (self.services.submissions.read(cx).online
+            && !self.closing(cx)
+            && self.archive.is_none()
+            && self.opening.is_none()
+            && self.visible_conversation(cx)
             && !self
+                .services
                 .model
                 .read(cx)
                 .snapshot
                 .storage
                 .as_ref()
                 .is_some_and(|s| s.error.is_some())
-            && tab.session.as_ref() == Some(&control.session_id)
+            && self.session.as_ref() == Some(&control.session_id)
             && control.session_id == control.summary.id
-            && self.model.read(cx).session(&control.session_id).is_some()
-            && control.epoch == self.model.read(cx).snapshot.epoch)
+            && self
+                .services
+                .model
+                .read(cx)
+                .session(&control.session_id)
+                .is_some()
+            && control.epoch == self.services.model.read(cx).snapshot.epoch)
             .then_some(control)
     }
 
-    fn current(&self, key: TabId, expected: &Target, cx: &App) -> bool {
-        self.responses
-            .forms
-            .get(&expected.key)
+    fn form<'a>(&self, target: &Target, cx: &'a App) -> Option<&'a Form> {
+        self.responses.read(cx).forms.get(&target.key)
+    }
+
+    fn unanswered(&self, expected: &Target, cx: &App) -> bool {
+        self.form(expected, cx)
             .is_some_and(|form| form.submitted.is_none())
-            && self.live_target(key, expected, cx)
+            && self.live_target(expected, cx)
     }
 
-    fn live_target(&self, key: TabId, expected: &Target, cx: &App) -> bool {
-        actionable(&expected.request) && self.displayed_target(key, expected, cx)
+    fn live_target(&self, expected: &Target, cx: &App) -> bool {
+        actionable(&expected.request) && self.displayed_target(expected, cx)
     }
 
-    fn displayed_target(&self, key: TabId, expected: &Target, cx: &App) -> bool {
-        self.responses
-            .forms
-            .get(&expected.key)
+    fn displayed_target(&self, expected: &Target, cx: &App) -> bool {
+        self.form(expected, cx)
             .is_some_and(|form| form.target.request == expected.request)
-            && self.request_control(key, cx).is_some_and(|control| {
-                self.responses
-                    .dock(control)
-                    .targets
-                    .iter()
-                    .any(|t| t.as_ref() == expected)
+            && self.request_control(cx).is_some_and(|control| {
+                let dock = self.responses.read(cx).dock(control);
+                dock.targets.iter().any(|t| t.as_ref() == expected)
             })
     }
 
-    fn answer(&mut self, key: TabId, expected: &Target, option: Option<String>, cx: &mut Cx) {
-        if !self.current(key, expected, cx) {
-            self.notices.show(
+    fn answer(&self, expected: &Target, option: Option<String>, cx: &mut ViewCx) {
+        if !self.unanswered(expected, cx) {
+            self.services.notices.show(
                 "This request changed. Review the current request before answering.".into(),
                 cx,
             );
-            cx.notify();
+            self.changed(cx);
             return;
         }
-        let answers = self.responses.forms[&expected.key].answers(cx);
+        let answers = self.form(expected, cx).and_then(|form| form.answers(cx));
         let Some(command) = expected.command(id(), option, answers) else {
-            self.notices.show("Review each required question. For single choice, pick one option or enter your own answer.".into(), cx);
-            cx.notify();
+            self.services.notices.show("Review each required question. For single choice, pick one option or enter your own answer.".into(), cx);
+            self.changed(cx);
             return;
         };
         self.submit_response(command, expected, cx);
     }
 
-    fn submit_response(&mut self, command: Command, expected: &Target, cx: &mut Cx) {
-        if self.submissions.send(Purpose::Answer, command.clone(), cx)
-            && let Some(form) = self.responses.forms.get_mut(&expected.key)
-        {
-            form.cancel_advance();
-            form.submitted = Some(Submission {
-                command: Box::new(command),
-                unconfirmed: false,
+    fn submit_response(&self, command: Command, expected: &Target, cx: &mut ViewCx) {
+        let submissions = &self.services.submissions;
+        if submissions.send(Purpose::Answer, command.clone(), cx) {
+            self.responses.update(cx, |responses, _| {
+                if let Some(form) = responses.forms.get_mut(&expected.key) {
+                    form.cancel_advance();
+                    form.submitted = Some(Submission {
+                        command: Box::new(command),
+                        unconfirmed: false,
+                    });
+                }
             });
         }
-        cx.notify();
+        self.changed(cx);
     }
 
-    pub(super) fn request_card(
-        &mut self,
-        key: TabId,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) -> Option<AnyElement> {
-        let control = self.request_control(key, cx)?;
-        let dock = self.responses.dock(control);
-        let root = self.tabs[&key].read(cx).control()?;
-        self.responses.reconcile(root);
-        let session = root.session_id.clone();
-        let sequence = root.sequence;
-        for target in &dock.targets {
-            self.responses
-                .prepare(target.clone(), &session, sequence, window, cx);
-        }
+    pub(super) fn request_card(&self, window: &mut Window, cx: &mut ViewCx) -> Option<AnyElement> {
+        let key = self.key;
+        let control = self.request_control(cx)?;
+        let dock = self.responses.update(cx, |responses, cx| {
+            let dock = responses.dock(control);
+            responses.reconcile(control);
+            for target in &dock.targets {
+                responses.prepare(
+                    target.clone(),
+                    &control.session_id,
+                    control.sequence,
+                    window,
+                    cx,
+                );
+            }
+            responses.read_children(&dock.missing, &self.workspace, &self.services.model, cx);
+            dock
+        });
         let p = Palette::current(cx);
         let waiting = dock.waiting || !dock.missing.is_empty();
-        self.read_children(dock.missing, cx);
         if dock.targets.is_empty() && !waiting && dock.failed.is_empty() {
             return None;
         }
@@ -223,13 +230,13 @@ impl Desktop {
             .w_full()
             .gap(px(8.));
         for (index, target) in dock.targets.iter().enumerate() {
-            if self.active_conversation(key, cx) && target.request.question.is_some() {
-                self.mount_question(key, target, index == 0, window, cx);
+            if self.active_conversation(cx) && target.request.question.is_some() {
+                self.mount_question(target, index == 0, window, cx);
             }
             let card = if target.request.question.is_some() {
-                self.question_card(key, target, height, window, cx)
+                self.question_card(target, height, window, cx)
             } else {
-                self.response_card(key, target, window, cx)
+                self.response_card(target, window, cx)
             };
             cards = cards.child(card);
         }
@@ -248,8 +255,9 @@ impl Desktop {
                         p,
                         cx,
                         move |this, _, cx| {
-                            this.responses.retry(&failed);
-                            cx.notify();
+                            this.responses
+                                .update(cx, |responses, _| responses.retry(&failed));
+                            this.changed(cx);
                         },
                     )),
             );
@@ -262,18 +270,18 @@ impl Desktop {
         &'a self,
         cx: &'a App,
     ) -> Option<(&'a str, &'a ApprovalRequest)> {
-        let root = self.request_control(self.state(cx).active, cx)?;
+        let root = self.request_control(cx)?;
         let [request] = root.pending_requests.as_slice() else {
             return None;
         };
         if !request.is_command || request.question.is_some() {
             return None;
         }
-        let dock = self.responses.dock(root);
+        let dock = self.responses.read(cx).dock(root);
         let [target] = dock.targets.as_slice() else {
             return None;
         };
-        let form = self.responses.forms.get(&target.key)?;
+        let form = self.form(target, cx)?;
         (target.request == *request && form.target == *target)
             .then_some((form.instance.as_str(), request))
     }
@@ -281,15 +289,15 @@ impl Desktop {
     // Match the rendered cards in dock order, including their actual action targets.
     // An incomplete read or pending submission is never an empty dock.
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_child_approvals(
-        &self,
-        cx: &App,
-    ) -> Option<Vec<ChildApproval<'_>>> {
-        let root = self.request_control(self.state(cx).active, cx)?;
+    pub(in crate::desktop) fn driver_child_approvals<'a>(
+        &'a self,
+        cx: &'a App,
+    ) -> Option<Vec<ChildApproval<'a>>> {
+        let root = self.request_control(cx)?;
         if !root.pending_requests.is_empty() {
             return None;
         }
-        let dock = self.responses.dock(root);
+        let dock = self.responses.read(cx).dock(root);
         let expected = root
             .summary
             .child_requests
@@ -307,7 +315,7 @@ impl Desktop {
         dock.targets
             .iter()
             .map(|target| {
-                let form = self.responses.forms.get(&target.key)?;
+                let form = self.form(target, cx)?;
                 let request = &form.target.request;
                 if form.target != *target
                     || form.submitted.is_some()
@@ -327,18 +335,17 @@ impl Desktop {
             .collect()
     }
 
-    fn response_card(
-        &self,
-        key: TabId,
-        target: &Arc<Target>,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) -> Div {
+    fn response_card(&self, target: &Arc<Target>, window: &mut Window, cx: &mut ViewCx) -> Div {
+        let key = self.key;
         let p = Palette::current(cx);
         let request = &target.request;
-        let form = &self.responses.forms[&target.key];
-        let slot = &form.instance;
+        let Some(form) = self.form(target, cx) else {
+            return div();
+        };
+        let slot = &form.instance.clone();
         let busy = form.submitted.is_some() || !actionable(request);
+        let choice = form.approval_choice().map(str::to_owned);
+        let uncertain = request.uncertain || form.submitted.as_ref().is_some_and(|s| s.unconfirmed);
         let mut card = column()
             .flex_shrink_0()
             .w_full()
@@ -359,7 +366,7 @@ impl Desktop {
         if let Some(child) = &request.child_title {
             card = card.child(caption(child.clone(), p));
         }
-        let code_font = theme::Fonts::from_settings(&self.model.read(cx).settings)
+        let code_font = theme::Fonts::from_settings(&self.services.model.read(cx).settings)
             .code
             .families[0];
         let code = |text: &str| {
@@ -397,9 +404,9 @@ impl Desktop {
             let state = window.use_keyed_state(id.clone(), cx, |_, _| false);
             let open = *state.read(cx);
             body = body.child(
-                action(id, "Details", p, cx, move |_, _, cx| {
+                action(id, "Details", p, cx, move |this, _, cx| {
                     state.update(cx, |open, _| *open = !*open);
-                    cx.notify();
+                    this.changed(cx);
                 })
                 .aria_expanded(open)
                 .child("Details")
@@ -424,11 +431,9 @@ impl Desktop {
             }
         }
         card = card.child(body);
-        let choice = form.approval_choice();
-        let uncertain = request.uncertain || form.submitted.as_ref().is_some_and(|s| s.unconfirmed);
         let mut options = row().w_full().flex_wrap().gap(px(8.));
         for (index, option) in request.options.iter().enumerate() {
-            let selected = choice == Some(option.id.as_str());
+            let selected = choice.as_deref() == Some(option.id.as_str());
             let name = format!("approval-{key}-{slot}-{index}");
             #[cfg(feature = "driver")]
             let probe = acceptance::action_target(&name, cx);
@@ -479,12 +484,10 @@ impl Desktop {
                         cx.stop_propagation();
                         if !this.modal_blocks_input(window, cx)
                             && this
-                                .responses
-                                .forms
-                                .get(&expected.key)
+                                .form(&expected, cx)
                                 .is_some_and(|form| form.instance == instance)
                         {
-                            this.answer(key, &expected, Some(option_id.clone()), cx);
+                            this.answer(&expected, Some(option_id.clone()), cx);
                         }
                     }))
                 });

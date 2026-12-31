@@ -83,7 +83,8 @@ impl Desktop {
                             this.submissions.update(cx, |sub, _| sub.online = false);
                             this.sidebar
                                 .update(cx, |s, _| s.sidebar_state.undo.disconnect());
-                            this.responses.cancel_question_advances();
+                            this.responses
+                                .update(cx, |responses, _| responses.cancel_question_advances());
                             let mut interrupted = false;
                             for view in this.tabs.values() {
                                 let mut tab = view.as_mut(cx);
@@ -170,7 +171,9 @@ impl Desktop {
             self.close_search(window, cx);
         }
         self.recovery.backoff.subscribed = Some(Instant::now());
-        self.responses.reconnect(&model.snapshot.epoch);
+        self.responses.update(cx, |responses, _| {
+            responses.reconnect(&model.snapshot.epoch)
+        });
 
         self.notifications.connected(&model);
         if self.model.read(cx).snapshot.epoch == model.snapshot.epoch

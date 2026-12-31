@@ -1692,12 +1692,12 @@ impl Plan {
                                     && d.state(cx).on_remote_tab()
                                     && peer_focus.as_ref().is_some_and(|f| f.is_focused(w)),
                                 InputTarget::Answer => {
-                                    d.driver_question(w, cx).is_some_and(|q| q.editing)
+                                    d.active_tab(cx).and_then(|t| t.driver_question(w, cx)).is_some_and(|q| q.editing)
                                 }
                                 InputTarget::Review => !*submit && d.inspector.read(cx).driver_review_focused(w,cx),
                                 InputTarget::ReplaceSavedReview => d.driver_saved_review_bytes(w, cx).is_some(),
                                 InputTarget::Side => d.driver_side_editor(w, cx),
-                                InputTarget::Queue => d.queue_edit_focused(d.state(cx).active, w, cx),
+                                InputTarget::Queue => d.active_tab(cx).is_some_and(|t| t.queue_edit_focused(w, cx)),
                                 InputTarget::Search => {
                                     d.search.as_ref().is_some_and(|s| s.read(cx).focused(w, cx))
                                 }
@@ -1755,7 +1755,7 @@ impl Plan {
                         frame(cx, deadline, false).await?;
                         cx.update(|w, cx| -> Result<()> {
                             let q = desktop
-                                .read_with(cx, |d, cx| d.driver_question(w, cx))?
+                                .read_with(cx, |d, cx| d.active_tab(cx).and_then(|t| t.driver_question(w, cx)))?
                                 .context("missing active question")?;
                             let card = q.focused_card.context("question lost focus")?;
                             ensure!(
@@ -2622,7 +2622,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "suggestions".into(),
                 json!(d.suggestions.read(cx).is_open()),
             ),
-            ("question".into(), json!(d.driver_question(w, cx))),
+            ("question".into(), json!(d.active_tab(cx).and_then(|t| t.driver_question(w, cx)))),
             (
                 "live_reply_bytes".into(),
                 json!(
@@ -2761,7 +2761,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ),
             (
                 "queue_editor".into(),
-                json!(d.queue_edit_focused(d.state(cx).active, w, cx)),
+                json!(d.active_tab(cx).is_some_and(|t| t.queue_edit_focused(w, cx))),
             ),
             ("editing_queue".into(), json!(d.tab(d.state(cx).active, cx).is_some_and(|t| t.editing_queue()))),
             ("stop_armed".into(), json!(d.escape.is_some())),
@@ -2957,7 +2957,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         state["sample_ids"] = json!(exchanges);
         state["sample_command_sha256"] = json!(d.export_command_digest(cx));
     }
-    if let Some(token) = d.driver_question_retry(cx) {
+    if let Some(token) = d.active_tab(cx).and_then(|t| t.driver_question_retry(cx)) {
         state["question_retry"] = json!(true);
         state["question_retry_token"] = json!(token);
     }
@@ -2988,7 +2988,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     }
     if state["working_children"] == 2
         && env::var("BYTEBITE_CODE_CODEX_SCENARIO").as_deref() == Ok("delegate-approvals")
-        && let Some(cards) = d.driver_child_approvals(cx)
+        && let Some(cards) = d.active_tab(cx).and_then(|t| t.driver_child_approvals(cx))
     {
         state["open_child_approvals"] = json!(cards.len());
         state["child_approvals"] = Value::Array(
@@ -3028,7 +3028,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         );
     }
     state["approval"] = Value::Null;
-    if let Some((_, request)) = d.driver_approval(cx) {
+    if let Some((_, request)) = d.active_tab(cx).and_then(|t| t.driver_approval(cx)) {
         state["approval_id"] = json!(request.id);
         state["approval"] = json!(if bytebite_code_native::answers::actionable(request) {
             "open"
@@ -3547,7 +3547,9 @@ impl Control {
                 use bytebite_code_contracts::ApprovalOptionKind::{AllowOnce, Deny};
                 let (slot, request) = match action {
                     ApprovalControl::ChildOnce | ApprovalControl::ChildDeny => {
-                        let cards = d.driver_child_approvals(cx)?;
+                        let cards = d
+                            .active_tab(cx)
+                            .and_then(|t| t.driver_child_approvals(cx))?;
                         let expected = if action == ApprovalControl::ChildOnce {
                             2
                         } else {
@@ -3559,7 +3561,7 @@ impl Control {
                         let card = cards.last()?;
                         (card.slot, card.request)
                     }
-                    _ => d.driver_approval(cx)?,
+                    _ => d.active_tab(cx).and_then(|t| t.driver_approval(cx))?,
                 };
                 let key = d.state(cx).active;
                 if action == ApprovalControl::Details {
@@ -4059,7 +4061,9 @@ impl Control {
             Self::Question(QuestionControl::Retry) => {
                 !d.state(cx).covered()
                     && d.state(cx).popover.is_none()
-                    && d.driver_question_retry(cx).is_some()
+                    && d.active_tab(cx)
+                        .and_then(|t| t.driver_question_retry(cx))
+                        .is_some()
             }
             Self::Question(_) => {
                 d.state(cx).popover.is_none()

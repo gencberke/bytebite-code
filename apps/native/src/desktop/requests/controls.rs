@@ -1,4 +1,5 @@
 use super::*;
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
 #[cfg(test)]
 #[path = "tests.rs"]
 mod tests;
@@ -79,7 +80,8 @@ enum Child {
     Failed,
 }
 
-/// Session-scoped, never tab-scoped. A tab can disappear during navigation.
+/// Session-scoped, never tab-scoped. A tab can disappear during navigation, and
+/// a delegated request can show in its parent's pane and its own.
 #[derive(Default)]
 pub(in crate::desktop) struct Responses {
     pub(super) forms: HashMap<Key, Form>,
@@ -321,36 +323,38 @@ impl Responses {
     }
 }
 
-impl Desktop {
-    pub(super) fn read_children(&mut self, missing: Vec<String>, cx: &mut Cx) {
+impl Responses {
+    // The read belongs to the Session, so it outlives the tab that asked.
+    pub(super) fn read_children(
+        &mut self,
+        missing: &[String],
+        engine: &LocalWorkspace,
+        model: &Entity<Model>,
+        cx: &mut Context<Self>,
+    ) {
         let active = self
-            .responses
             .children
             .values()
             .filter(|c| matches!(c, Child::Loading { .. }))
             .count();
-        for session in missing.into_iter().take(4usize.saturating_sub(active)) {
+        for session in missing.iter().take(4usize.saturating_sub(active)).cloned() {
             let token = id();
-            self.responses.children.insert(
+            self.children.insert(
                 session.clone(),
                 Child::Loading {
                     token: token.clone(),
-                    through: self.model.read(cx).snapshot.sequence,
+                    through: model.read(cx).snapshot.sequence,
                 },
             );
-            let engine = self.host.workspace.clone();
+            let engine = engine.clone();
+            let model = model.clone();
             let child = session.clone();
             let task =
                 tokio::task::spawn_blocking(move || engine.read_session_control(&child).ok());
             cx.spawn(async move |this, cx| {
                 let result = task.await.ok().flatten();
                 let _ = this.update(cx, |this, cx| {
-                    this.responses.finish(
-                        session,
-                        &token,
-                        &this.model.read(cx).snapshot.epoch,
-                        result,
-                    );
+                    this.finish(session, &token, &model.read(cx).snapshot.epoch, result);
                     cx.notify();
                 });
             })

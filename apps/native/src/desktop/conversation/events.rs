@@ -11,7 +11,6 @@ pub(in crate::desktop) enum Event {
     VisitFork(String, String, bytebite_code_contracts::ForkMarker),
     Retry(u64, std::rc::Rc<RetryTarget>),
     RetrySide(u64, String),
-    Recover(restart::Target, restart::Choice),
     YieldFind,
     Changed,
     // The composer edited its draft. Work that would steal the selection is stale.
@@ -44,6 +43,8 @@ pub(in crate::desktop) enum Event {
     Stop(String),
     CheckDelivery,
     FocusEditor,
+    FocusInput,
+    QueueFocused,
     CommentSaved,
     Open(String),
     Toggle(Popover),
@@ -92,7 +93,7 @@ impl Conversation {
         )
     }
     /// Something is in front of the page this conversation shows.
-    pub(super) fn page_covered(&self, w: &mut Window, cx: &mut App) -> bool {
+    pub(in crate::desktop) fn page_covered(&self, w: &mut Window, cx: &mut App) -> bool {
         use gpui_component::WindowExt;
         let state = self.state(cx);
         !w.is_visible()
@@ -157,7 +158,6 @@ impl Desktop {
                     self.retry_side_request(key, turn, cx);
                 }
             }
-            Recover(target, choice) => self.run_recovery(Some(key), target, *choice, cx),
             YieldFind => self.release_find(key, cx),
             Changed => cx.notify(),
             Edited => self.edit_in_place(key, cx),
@@ -265,6 +265,14 @@ impl Desktop {
             }
             CheckDelivery => self.check_delivery(key, w, cx),
             FocusEditor => self.focus_editor(w, cx),
+            FocusInput => self.focus_conversation(key, w, cx),
+            QueueFocused => {
+                if self.state(cx).other_tab(&self.tabs) == Some(key) {
+                    self.activate(key, w, cx);
+                }
+                self.suggestions.update(cx, |list, cx| list.hide(cx));
+                self.escape = None;
+            }
             CommentSaved => self.focus_main_after_quote(key, w, cx),
             Open(session) => self.open(Some(session.clone()), false, w, cx),
             Toggle(menu) => self.toggle(menu.clone(), w, cx),

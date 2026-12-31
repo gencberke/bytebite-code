@@ -183,6 +183,7 @@ impl Desktop {
             _listen: cx.subscribe_in(&input, window, Conversation::input_event),
             composers: self.composers.clone(),
             suggestions: self.suggestions.clone(),
+            responses: self.responses.clone(),
             #[cfg(feature = "driver")]
             composer_renders: self.composer_renders.clone(),
             pages: self.pages.clone(),

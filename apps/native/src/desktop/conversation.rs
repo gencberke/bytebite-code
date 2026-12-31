@@ -21,7 +21,7 @@ pub(super) mod quote;
 mod recall;
 pub(super) use recall::Recall;
 mod receipt;
-pub(super) mod restart;
+mod restart;
 mod retry;
 mod selection;
 mod sent;
@@ -292,7 +292,6 @@ pub(super) struct Controls {
     pub(super) side_retry: Option<String>,
     quotes: Vec<String>,
     retry: Option<std::rc::Rc<RetryTarget>>,
-    recovery: Option<(restart::Target, Vec<restart::Choice>)>,
     /// The Turn a second Escape would stop.
     pub(super) armed: Option<String>,
     pub(super) dropping: bool,
@@ -322,14 +321,6 @@ impl Desktop {
                     .collect()
             })
             .unwrap_or_default();
-        let recovery = self.recovery_target(key, cx).map(|target| {
-            use restart::Choice::*;
-            let enabled = [Resume, Schedule, Cancel]
-                .into_iter()
-                .filter(|choice| self.recovery_enabled(Some(key), &target, *choice, cx))
-                .collect();
-            (target, enabled)
-        });
         let hit = self
             .search
             .as_ref()
@@ -349,7 +340,6 @@ impl Desktop {
             side_retry: parent.and_then(|_| self.retryable_side_turn(key, cx)),
             quotes,
             retry: self.retry_target(key, cx).map(std::rc::Rc::new),
-            recovery,
             armed: self
                 .escape
                 .as_ref()
@@ -492,7 +482,7 @@ impl Desktop {
         if settled {
             self.prune_pages(key, cx);
         }
-        let request = self.request_card(key, window, cx);
+        let request = self.tabs[&key].update(cx, |tab, cx| tab.request_card(window, cx));
         self.tabs[&key].update(cx, |tab, cx| {
             if let Some(history) = tab.history.as_ref()
                 && let Some(session) = tab
@@ -620,7 +610,7 @@ impl Desktop {
             .gap(px(6.))
             .pb(px(12.))
             .flex_shrink_0();
-        if let Some(queue) = self.queue_view(key, cx) {
+        if let Some(queue) = self.tabs[&key].update(cx, |tab, cx| tab.queue_view(cx)) {
             foot = foot.child(queue);
         }
         if let Some(request) = request {

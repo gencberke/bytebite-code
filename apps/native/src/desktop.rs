@@ -106,6 +106,7 @@ struct RetainedStop {
 struct Conversation {
     composers: std::rc::Rc<Composers>,
     suggestions: Entity<Commands>,
+    responses: Entity<requests::Responses>,
     pages: Entity<pages::Cards>,
     controls: conversation::Controls,
     local_archive: Entity<LocalArchive>,
@@ -240,7 +241,7 @@ struct Batch {
 pub struct Desktop {
     window_state: Entity<WindowState>,
     external: Option<external::Import>,
-    responses: requests::Responses,
+    responses: Entity<requests::Responses>,
     initial_provider: choices::accounts::InitialProvider,
     focus_checks: choices::accounts::FocusChecks,
     model_picker: Option<choices::model::Picker>,
@@ -250,7 +251,6 @@ pub struct Desktop {
     host: Arc<Host>,
     composers: std::rc::Rc<Composers>,
     branches: branches::State,
-    restarts: conversation::restart::Restarts,
     notifications: bytebite_code_native::notifications::Notifications,
     model: Entity<Model>,
     _connection: Connection,
@@ -316,6 +316,11 @@ pub struct Desktop {
 impl Desktop {
     fn tab<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a Conversation> {
         self.tabs.get(&key).map(|view| view.read(cx))
+    }
+
+    #[cfg(feature = "driver")]
+    fn active_tab<'a>(&self, cx: &'a App) -> Option<&'a Conversation> {
+        self.tab(self.state(cx).active, cx)
     }
 
     pub(crate) fn prepare_for_quit(&mut self, cx: &mut App) {
@@ -485,6 +490,8 @@ impl Desktop {
         )
         .detach();
         cx.observe(&suggestions, |_, _, cx| cx.notify()).detach();
+        let responses = cx.new(|_| requests::Responses::default());
+        cx.observe(&responses, |_, _, cx| cx.notify()).detach();
         let status_requests =
             cx.new(|_| bytebite_code_native::dispatch::StatusRequests::new(dispatch.clone()));
         cx.observe(&status_requests, |this, _, cx| {
@@ -645,14 +652,13 @@ impl Desktop {
         .detach();
         let mut this = Self {
             external: None,
-            responses: Default::default(),
+            responses,
             initial_provider: Default::default(),
             focus_checks: Default::default(),
             model_picker: None,
             projects: choices::workspace::Preferences::new(host.workspace_preferences()),
             environment: Default::default(),
             branches,
-            restarts: Default::default(),
             notifications,
             usage_watch: usage_watch::State::new(
                 host.local_settings.watch_usage(),

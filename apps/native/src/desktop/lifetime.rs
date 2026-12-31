@@ -126,7 +126,7 @@ impl Desktop {
             && self.state(cx).layout
                 .keys()
                 .into_iter()
-                .all(|key| self.readers.contains(key) || self.allow_queue_close(key, cx))
+                .all(|key| self.readers.contains(key) || self.can_leave_edits(key, cx))
             // Hiding keeps the transfer alive. Quit asks before abandoning it.
             && self.mounted_readers().all(|v| v.read(cx).can_hide())
             && self
@@ -195,7 +195,8 @@ impl Desktop {
         if self.closing() || !self.can_finish_close(hide, cx) {
             return;
         }
-        self.responses.cancel_question_advances();
+        self.responses
+            .update(cx, |responses, _| responses.cancel_question_advances());
         for view in self.tabs.values() {
             let mut tab = view.as_mut(cx);
             tab.cancel_message_copies();

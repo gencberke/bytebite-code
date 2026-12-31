@@ -70,7 +70,7 @@ impl Form {
             )
     }
 
-    fn show_step(&mut self, step: usize, w: &mut Window, cx: &mut Cx) {
+    fn show_step(&mut self, step: usize, w: &mut Window, cx: &mut Context<Responses>) {
         let Some(state) = self.question.as_mut() else {
             return;
         };
@@ -93,142 +93,156 @@ impl Form {
 // Never let a key repeat or a delayed click answer a replacement prompt.
 #[derive(Clone)]
 struct Prompt {
-    tab: TabId,
     target: Arc<Target>,
     instance: String,
     index: usize,
 }
 
 impl Prompt {
-    fn current<'a>(&self, d: &'a mut Desktop, w: &mut Window, cx: &mut Cx) -> Option<&'a mut Form> {
-        if !actionable(&self.target.request) {
-            return None;
-        }
-        self.displayed(d, w, cx)
-            .filter(|form| form.submitted.is_none())
+    fn current(&self, view: &Conversation, w: &mut Window, cx: &mut App) -> bool {
+        actionable(&self.target.request)
+            && self.displayed(view, w, cx)
+            && view
+                .form(&self.target, cx)
+                .is_some_and(|form| form.submitted.is_none())
     }
 
-    fn displayed<'a>(
+    fn displayed(&self, view: &Conversation, w: &mut Window, cx: &mut App) -> bool {
+        self.reachable(view, w, cx)
+            && view.displayed_target(&self.target, cx)
+            && view.form(&self.target, cx).is_some_and(|form| {
+                form.instance == self.instance
+                    && form.question.as_ref().is_some_and(|q| q.step == self.index)
+            })
+    }
+
+    fn reachable(&self, view: &Conversation, w: &mut Window, cx: &mut App) -> bool {
+        view.active_conversation(cx)
+            && !view.page_covered(w, cx)
+            && !view.pages.read(cx).is_expanded()
+    }
+
+    /// Change the form this prompt was checked against.
+    fn edit(
         &self,
-        d: &'a mut Desktop,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) -> Option<&'a mut Form> {
-        if !d.active_conversation(self.tab, cx)
-            || !d.displayed_target(self.tab, &self.target, cx)
-            || d.pages_covered(w, cx)
-            || d.pages.read(cx).is_expanded()
-        {
-            return None;
-        }
-        let form = d.responses.forms.get_mut(&self.target.key)?;
-        (form.instance == self.instance && form.question.as_ref()?.step == self.index)
-            .then_some(form)
+        view: &Conversation,
+        cx: &mut ViewCx,
+        change: impl FnOnce(&mut Form, &mut Context<Responses>),
+    ) {
+        view.responses.update(cx, |responses, cx| {
+            if let Some(form) = responses.forms.get_mut(&self.target.key) {
+                change(form, cx);
+                cx.notify();
+            }
+        });
     }
 
-    fn pick(&self, d: &mut Desktop, n: usize, w: &mut Window, cx: &mut Cx) {
-        let Some(form) = self.current(d, w, cx) else {
+    fn show(&self, step: usize, view: &Conversation, w: &mut Window, cx: &mut ViewCx) {
+        self.edit(view, cx, |form, cx| form.show_step(step, w, cx));
+    }
+
+    fn pick(&self, view: &Conversation, n: usize, w: &mut Window, cx: &mut ViewCx) {
+        if !self.current(view, w, cx) {
+            return;
+        }
+        let Some(group) = &self.target.request.question else {
             return;
         };
-        let (Some(group), Some(state)) = (&form.target.request.question, &mut form.question) else {
-            return;
-        };
-        let questions = &group.questions;
-        let q = &questions[self.index];
+        let q = &group.questions[self.index];
         let Some(option) = q.options.get(n) else {
             return;
         };
-        state.advance = None;
-        let selected = &mut form.selections[self.index];
-        if q.multi_select {
-            if let Some(pos) = selected.iter().position(|o| o == &option.id) {
-                selected.remove(pos);
+        let advance = (!q.multi_select && self.index + 1 < group.questions.len()).then(|| {
+            let prompt = self.clone();
+            cx.spawn_in(w, async move |this, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(180))
+                    .await;
+                let _ = this.update_in(cx, |view, w, cx| {
+                    if prompt.current(view, w, cx) {
+                        prompt.show(prompt.index + 1, view, w, cx);
+                    }
+                });
+            })
+        });
+        self.edit(view, cx, |form, cx| {
+            let Some(state) = &mut form.question else {
+                return;
+            };
+            state.advance = advance;
+            let selected = &mut form.selections[self.index];
+            if q.multi_select {
+                if let Some(pos) = selected.iter().position(|o| o == &option.id) {
+                    selected.remove(pos);
+                } else {
+                    selected.push(option.id.clone());
+                }
             } else {
+                selected.clear();
                 selected.push(option.id.clone());
+                if let Some(input) = &form.editors[self.index] {
+                    input.update(cx, |field, cx| field.set_value("", w, cx));
+                }
             }
-        } else {
-            selected.clear();
-            selected.push(option.id.clone());
-            if let Some(input) = &form.editors[self.index] {
-                input.update(cx, |field, cx| field.set_value("", w, cx));
-            }
-            if self.index + 1 < questions.len() {
-                let prompt = self.clone();
-                state.advance = Some(cx.spawn_in(w, async move |this, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(180))
-                        .await;
-                    let _ = this.update_in(cx, |d, w, cx| {
-                        if let Some(form) = prompt.current(d, w, cx) {
-                            form.show_step(prompt.index + 1, w, cx);
-                        }
-                    });
-                }));
-            }
-        }
-        cx.notify();
+        });
     }
 
-    fn retry(&self, id: &str, d: &mut Desktop, w: &mut Window, cx: &mut Cx) {
-        if !d.active_conversation(self.tab, cx)
-            || d.pages_covered(w, cx)
-            || d.pages.read(cx).is_expanded()
-            || !d.live_target(self.tab, &self.target, cx)
-        {
+    fn retry(&self, id: &str, view: &Conversation, w: &mut Window, cx: &mut ViewCx) {
+        if !self.reachable(view, w, cx) || !view.live_target(&self.target, cx) {
             return;
         }
-        if let Some(form) = d.responses.forms.get(&self.target.key)
-            && form.instance == self.instance
-            && let Some(original) = form.submitted.as_ref().and_then(Submission::retry)
-            && original.id() == id
-        {
-            d.submit_response(original.clone(), &self.target, cx);
+        let original = view
+            .form(&self.target, cx)
+            .filter(|form| form.instance == self.instance)
+            .and_then(|form| form.submitted.as_ref()?.retry())
+            .filter(|original| original.id() == id)
+            .cloned();
+        if let Some(original) = original {
+            view.submit_response(original, &self.target, cx);
         }
     }
 
-    fn advance(&self, d: &mut Desktop, w: &mut Window, cx: &mut Cx) {
-        let Some(form) = self.current(d, w, cx) else {
+    fn advance(&self, view: &Conversation, w: &mut Window, cx: &mut ViewCx) {
+        if !self.current(view, w, cx) {
             return;
-        };
-        let Some(group) = &form.target.request.question else {
+        }
+        let (Some(form), Some(group)) =
+            (view.form(&self.target, cx), &self.target.request.question)
+        else {
             return;
         };
         let questions = &group.questions;
         let i = self.index;
-        if !questions[i].optional && !form.answered(i, cx) {
-            if let Some(state) = &mut form.question {
-                state.missing = true;
-                cx.notify();
+        let missing = |j: usize| !questions[j].optional && !form.answered(j, cx);
+        let step = if missing(i) {
+            Some((i, true))
+        } else if i + 1 < questions.len() {
+            Some((i + 1, false))
+        } else {
+            (0..questions.len())
+                .find(|j| missing(*j))
+                .map(|j| (j, true))
+        };
+        let Some((step, missing)) = step else {
+            let state = form.question.as_ref();
+            let owned_focus = state.is_some_and(|q| q.focus.contains_focused(w, cx));
+            view.answer(&self.target, None, cx);
+            let sent = view
+                .form(&self.target, cx)
+                .is_some_and(|f| f.submitted.is_some());
+            if owned_focus && sent && view.empty_composer(cx) {
+                cx.emit(conversation::Event::FocusInput);
             }
             return;
-        }
-        if i + 1 < questions.len() {
-            form.show_step(i + 1, w, cx);
-        } else if let Some(index) = questions
-            .iter()
-            .enumerate()
-            .position(|(j, q)| !q.optional && !form.answered(j, cx))
-        {
-            form.show_step(index, w, cx);
-            if let Some(state) = &mut form.question {
+        };
+        self.edit(view, cx, |form, cx| {
+            if step != i {
+                form.show_step(step, w, cx);
+            }
+            if missing && let Some(state) = &mut form.question {
                 state.missing = true;
             }
-        } else {
-            let owned_focus = form
-                .question
-                .as_ref()
-                .is_some_and(|q| q.focus.contains_focused(w, cx));
-            d.answer(self.tab, &self.target, None, cx);
-            if owned_focus
-                && d.responses
-                    .forms
-                    .get(&self.target.key)
-                    .is_some_and(|f| f.submitted.is_some())
-                && d.tab(self.tab, cx).is_some_and(|t| t.empty_composer(cx))
-            {
-                d.focus_conversation(self.tab, w, cx);
-            }
-        }
+        });
     }
 }
 
@@ -241,7 +255,9 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if let Some(retired) = self.responses.observe(event)
+        if let Some(retired) = self
+            .responses
+            .update(cx, |responses, _| responses.observe(event))
             && let Some(state) = retired.question
             && let Some(tab) = state.pane
             && self.active_conversation(tab, cx)
@@ -252,20 +268,22 @@ impl Desktop {
             self.focus_conversation(tab, w, cx);
         }
     }
+}
 
+impl Conversation {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_question(
         &self,
         w: &Window,
         cx: &App,
     ) -> Option<acceptance::QuestionState> {
-        let control = self.request_control(self.state(cx).active, cx)?;
-        let dock = self.responses.dock(control);
+        let control = self.request_control(cx)?;
+        let dock = self.responses.read(cx).dock(control);
         let target = dock.targets.first()?;
         if dock.targets.len() != 1 {
             return None;
         }
-        let form = self.responses.forms.get(&target.key)?;
+        let form = self.form(target, cx)?;
         if form.submitted.is_some() || form.target.request != target.request {
             return None;
         }
@@ -298,76 +316,80 @@ impl Desktop {
     }
 
     pub(super) fn mount_question(
-        &mut self,
-        key: TabId,
+        &self,
         target: &Arc<Target>,
         first_card: bool,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        let Some(form) = self.responses.forms.get_mut(&target.key) else {
+        let suggestions = self.suggestions.clone();
+        let first = self.responses.update(cx, |responses, cx| {
+            let form = responses.forms.get_mut(&target.key)?;
+            form.mount(self.key, target, first_card, suggestions, cx)
+        });
+        let Some(first) = first else {
             return;
         };
-        let Some(state) = &mut form.question else {
-            return;
-        };
-        state.pane = Some(key);
-        if form.submitted.is_some() || !actionable(&target.request) {
-            return;
+        cx.defer_in(w, move |this, w, cx| {
+            let leads = this.request_control(cx).is_some_and(|control| {
+                this.responses.read(cx).dock(control).targets.first() == Some(&first.target)
+            });
+            if leads
+                && this.input.focus_handle(cx).is_focused(w)
+                && this.empty_composer(cx)
+                && first.current(this, w, cx)
+                && let Some(state) = this
+                    .form(&first.target, cx)
+                    .and_then(|form| form.question.as_ref())
+            {
+                state.focus.clone().focus(w, cx);
+            }
+        });
+    }
+}
+
+impl Form {
+    /// Attach the shown step to its pane. The first mount asks for the focus.
+    fn mount(
+        &mut self,
+        pane: TabId,
+        target: &Arc<Target>,
+        first_card: bool,
+        suggestions: Entity<Commands>,
+        cx: &mut Context<Responses>,
+    ) -> Option<Prompt> {
+        let state = self.question.as_mut()?;
+        state.pane = Some(pane);
+        if self.submitted.is_some() || !actionable(&target.request) {
+            return None;
         }
         let index = state.step;
-        let Some(input) = form.editors.get(index) else {
-            return;
-        };
-        let Some(q) = target
-            .request
-            .question
-            .as_ref()
-            .filter(|g| g.questions.len() == form.editors.len())
-            .and_then(|g| g.questions.get(index))
-        else {
-            return;
-        };
-        if first_card && !state.mounted {
-            state.mounted = true;
-            let first = Prompt {
-                tab: key,
-                target: target.clone(),
-                instance: form.instance.clone(),
-                index,
-            };
-            cx.defer_in(w, move |this, w, cx| {
-                if !this.active_conversation(key, cx)
-                    || !this.request_control(key, cx).is_some_and(|control| {
-                        this.responses.dock(control).targets.first() == Some(&first.target)
-                    })
-                    || !this.tab(key, cx).is_some_and(|tab| {
-                        tab.input.focus_handle(cx).is_focused(w) && tab.empty_composer(cx)
-                    })
-                {
-                    return;
-                }
-                if let Some(state) = first
-                    .current(this, w, cx)
-                    .and_then(|form| form.question.as_ref())
-                {
-                    state.focus.focus(w, cx);
-                }
-            });
+        let input = self.editors.get(index)?;
+        let group = target.request.question.as_ref()?;
+        if group.questions.len() != self.editors.len() {
+            return None;
         }
+        let single = !group.questions.get(index)?.multi_select;
+        let first = (first_card && !state.mounted).then(|| {
+            state.mounted = true;
+            Prompt {
+                target: target.clone(),
+                instance: self.instance.clone(),
+                index,
+            }
+        });
         // The answer can outlive its tab. Listen to the field for edits, but
         // route submission through the currently mounted card.
         if let Some(input) = input
             && state.input.is_none()
         {
             let id = target.key.clone();
-            let single = !q.multi_select;
             state.input = Some(
                 cx.subscribe(input, move |this, field, event: &InputEvent, cx| {
                     if !matches!(event, InputEvent::Change | InputEvent::Focus) {
                         return;
                     }
-                    let Some(form) = this.responses.forms.get_mut(&id) else {
+                    let Some(form) = this.forms.get_mut(&id) else {
                         return;
                     };
                     let Some(state) = &mut form.question else {
@@ -381,7 +403,7 @@ impl Desktop {
                     }
                     state.advance = None;
                     if matches!(event, InputEvent::Focus) {
-                        this.suggestions.update(cx, |list, cx| list.hide(cx));
+                        suggestions.update(cx, |list, cx| list.hide(cx));
                     } else if single {
                         form.selections[index].clear();
                     }
@@ -389,5 +411,6 @@ impl Desktop {
                 }),
             );
         }
+        first
     }
 }
