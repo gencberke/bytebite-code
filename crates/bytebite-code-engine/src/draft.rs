@@ -2,7 +2,9 @@ use super::command_decision::{Decision, Refused};
 use super::folder_reads::FolderReads;
 use super::provider_registry::ProviderRegistry;
 use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
-use bytebite_code_contracts::{DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout};
+use bytebite_code_contracts::{
+    DraftState, EntityUpdate, ModelSelection, ProviderCheckFailure, WorkspaceCheckout,
+};
 use std::path::Path;
 
 pub(super) struct DraftTarget<'a> {
@@ -108,7 +110,7 @@ fn apply_cached_check(
         return true;
     }
     if let Some(error) = check.error {
-        if error.starts_with("Choose an existing workspace directory:") {
+        if check.failure == Some(ProviderCheckFailure::InvalidWorkspace) {
             return false;
         }
         draft.checking = false;
@@ -392,7 +394,7 @@ impl Engine {
             check.checking = false;
             check.availability = None;
             check.catalog_revision = None;
-            check.failure = Some(bytebite_code_contracts::ProviderCheckFailure::InvalidWorkspace);
+            check.failure = Some(ProviderCheckFailure::InvalidWorkspace);
             check.error = Some(error.clone());
             changes.push(EntityUpdate::ProviderCheckChanged { check });
         }
