@@ -18,12 +18,18 @@ pub(super) mod inherited;
 mod relatives;
 mod side;
 
+const MISMATCH: &str = "The created session does not match its source.";
+const UNVERIFIED: &str = "Could not verify the created session.";
+
 pub(super) struct State {
     lookup: Option<(String, String)>,
     pub(super) deleted_forks: HashSet<(String, String)>,
     client: Option<Branches>,
     origins: HashMap<String, fork::Origin>,
     verifying: HashSet<String>,
+    /// Problems already shown for a launch that is still open. Every sidebar
+    /// change checks such a launch again, and a dismissed notice stays closed.
+    reported: HashSet<(String, String)>,
     cards: side::Cards,
     closing: HashMap<String, close::Closing>,
 }
@@ -34,6 +40,7 @@ impl State {
             client: client.ok(),
             origins: HashMap::new(),
             verifying: HashSet::new(),
+            reported: HashSet::new(),
             lookup: None,
             deleted_forks: HashSet::new(),
             cards: Default::default(),
@@ -321,11 +328,22 @@ impl Desktop {
         for parent in waiting {
             self.mount_sent_side(&parent, window, cx);
         }
+        if !self.branches.reported.is_empty() {
+            let open: HashSet<_> = self
+                .branches
+                .launches()
+                .iter()
+                .map(|op| op.token().to_owned())
+                .collect();
+            let reported = &mut self.branches.reported;
+            reported.retain(|(token, _)| open.contains(token));
+        }
         for index in (0..self.branches.launches().len()).rev() {
             let op = &self.branches.launches()[index];
             let Some(dest) = op.destination() else {
                 continue;
             };
+            let token = op.token().to_owned();
             // A removed destination has no projected row. Its durable
             // opening can still be verified against the surviving source.
             if self
@@ -334,11 +352,9 @@ impl Desktop {
                 .session(dest)
                 .is_some_and(|row| !op.matches(row))
             {
-                self.notices
-                    .show("The created session does not match its source.".into(), cx);
+                self.report_launch(&token, MISMATCH.into(), cx);
                 continue;
             }
-            let token = op.token().to_owned();
             if self.branches.verifying.contains(&token) {
                 continue;
             }
@@ -349,7 +365,7 @@ impl Desktop {
             {
                 Ok(job) => job,
                 Err(error) => {
-                    self.notices.show(error, cx);
+                    self.report_launch(&token, error, cx);
                     continue;
                 }
             };
@@ -363,21 +379,25 @@ impl Desktop {
                             if checked.epoch() == this.model.read(cx).snapshot.epoch =>
                         {
                             this.open_verified_branch(&token, checked, window, cx);
+                            cx.notify();
                         }
                         // A later model update can retry verification. Never spin
                         // if the connection still reports an older epoch.
-                        Ok(Ok(_)) => this
-                            .notices
-                            .show("Could not verify the created session.".into(), cx),
-                        Ok(Err(error)) => this.notices.show(error, cx),
-                        Err(_) => this
-                            .notices
-                            .show("Could not verify the created session.".into(), cx),
+                        Ok(Ok(_)) | Err(_) => {
+                            this.report_launch(&token, UNVERIFIED.into(), cx);
+                        }
+                        Ok(Err(error)) => this.report_launch(&token, error, cx),
                     }
-                    cx.notify();
                 });
             })
             .detach();
+        }
+    }
+
+    fn report_launch(&mut self, token: &str, message: String, cx: &mut Cx) {
+        let problem = (token.to_owned(), message.clone());
+        if self.branches.reported.insert(problem) {
+            self.notices.show(message, cx);
         }
     }
 
@@ -402,13 +422,13 @@ impl Desktop {
                 .client_mut()
                 .and_then(|client| client.reconcile(checked));
             self.branches.origins.remove(token);
-            self.notices.show(
-                match result {
-                    Ok(_) => "The session was created but is no longer available.".into(),
-                    Err(error) => error,
-                },
-                cx,
-            );
+            match result {
+                Ok(_) => self.notices.show(
+                    "The session was created but is no longer available.".into(),
+                    cx,
+                ),
+                Err(error) => self.report_launch(token, error, cx),
+            }
             return;
         }
         let Some(row) = op
@@ -418,8 +438,7 @@ impl Desktop {
             return;
         };
         if !op.matches(row) {
-            self.notices
-                .show("The created session does not match its source.".into(), cx);
+            self.report_launch(token, MISMATCH.into(), cx);
             return;
         }
         let open = self
@@ -443,7 +462,7 @@ impl Desktop {
         {
             Ok(op) => op,
             Err(error) => {
-                self.notices.show(error, cx);
+                self.report_launch(token, error, cx);
                 return;
             }
         };
