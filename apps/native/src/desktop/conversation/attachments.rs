@@ -5,6 +5,7 @@ use bytebite_code_contracts::{MessageAttachment, MessageAttachmentKind as Kind};
 use gpui::StyledImage;
 use gpui_component::tooltip::Tooltip;
 mod content;
+mod playback;
 mod viewer;
 use content::{Content, Request, Sample};
 mod tile;

@@ -89,14 +89,20 @@ impl Conversation {
         let fit = ((viewport.width.as_f32() - 64.) / width)
             .min((viewport.height.as_f32() - 112.) / height)
             .max(0.);
-        let image = img(data)
-            .id(format!("attachment-image-{}", view.target.file.id))
+        let image = match &view.sample.read(cx).playback {
+            Some(playback) => playback.clone().into_any_element(),
+            None => img(data)
+                .size_full()
+                .object_fit(ObjectFit::Contain)
+                .into_any_element(),
+        };
+        let image = div()
             .absolute()
             .left(relative((1. - scale) / 2.))
             .top(relative((1. - scale) / 2.))
             .w(relative(scale))
             .h(relative(scale))
-            .object_fit(ObjectFit::Contain);
+            .child(image);
         div()
             .id("attachment-viewport")
             .role(Role::Button)

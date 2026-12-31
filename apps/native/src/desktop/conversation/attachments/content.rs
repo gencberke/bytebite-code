@@ -1,17 +1,25 @@
 //! Saved messages use the engine's immutable attachment identity. Neither the
 //! filename nor text supplied by the attachment is a local path or an instruction.
-use super::*;
+use super::{playback::Playback, *};
 use base64::Engine as _;
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use image::{AnimationDecoder, Frame, ImageDecoder, ImageFormat, ImageReader};
 use std::io::Cursor;
-use tokio::sync::Semaphore;
+use tokio::sync::{Semaphore, SemaphorePermit};
 
 // A cancelled task can leave one blocking decoder running. Keep its permit on
 // that thread, and reserve a separate lane for the explicitly opened picture.
 static TILES: Semaphore = Semaphore::const_new(1);
 static VIEWER: Semaphore = Semaphore::const_new(1);
-static TILE_BYTES: Semaphore = Semaphore::const_new(12 * 1024 * 1024);
+// All tiles together hold at most 12 MiB. A large tile that waits for room keeps
+// everyone behind it waiting, so small tiles also have a few bytes of their own.
+static TILE_BYTES: Semaphore = Semaphore::const_new(12 * 1024 * 1024 - SMALL_TILE_BYTES);
+static SMALL_TILES: Semaphore = Semaphore::const_new(SMALL_TILE_BYTES);
+const SMALL_TILE_BYTES: usize = 192 * 1024;
+// The largest thumbnail that `read` returns for each kind of tile.
+const DRAFT_SIDE: u32 = 112;
+const DETAIL_SIDE: u32 = 32;
+const MESSAGE_SIZE: (u32, u32) = (448, 288);
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const MAX_PIXELS: u64 = 4_000_000;
 const FRAME_BYTES: usize = 32 * 1024 * 1024;
@@ -21,6 +29,19 @@ pub(super) enum Request {
     Message(Target),
     Detail(Target),
     Draft { session: Option<String>, id: String },
+}
+
+impl Request {
+    /// The most decoded bytes a tile can hold. The viewer has no such budget.
+    fn tile_bytes(&self) -> Option<u32> {
+        let (width, height) = match self {
+            Self::Viewer(_) => return None,
+            Self::Message(_) => MESSAGE_SIZE,
+            Self::Detail(_) => (DETAIL_SIDE, DETAIL_SIDE),
+            Self::Draft { .. } => (DRAFT_SIDE, DRAFT_SIDE),
+        };
+        Some(width * height * 4)
+    }
 }
 
 pub(super) enum Content {
@@ -33,10 +54,11 @@ pub(super) enum Content {
 
 pub(super) struct Sample {
     pub content: Content,
+    pub playback: Option<Entity<Playback>>,
     load: Option<Task<()>>,
     _cleanup: Subscription,
     _visibility: Subscription,
-    bytes: Option<tokio::sync::SemaphorePermit<'static>>,
+    bytes: Option<SemaphorePermit<'static>>,
 }
 
 impl Sample {
@@ -50,6 +72,7 @@ impl Sample {
         });
         Self {
             content: Content::Empty,
+            playback: None,
             load: None,
             _cleanup: cleanup,
             _visibility: visibility,
@@ -68,10 +91,21 @@ impl Sample {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let budget = request.tile_bytes();
+        self.load(budget, move || read(engine, request), window, cx);
+    }
+
+    fn load(
+        &mut self,
+        budget: Option<u32>,
+        read: impl FnOnce() -> Option<Content> + Send + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if self.mounted() {
             return;
         }
-        let tile = !matches!(request, Request::Viewer(_));
+        let tile = budget.is_some();
         self.content = Content::Loading;
         self.load = Some(cx.spawn_in(window, async move |this, cx| {
             if tile {
@@ -79,13 +113,22 @@ impl Sample {
                     .timer(Duration::from_millis(90))
                     .await;
             }
+            // Wait for room before decoding. A tile that found none afterwards
+            // would drop its pixels and stay blank. Clearing it ends the wait.
+            let mut room = None;
+            if let Some(most) = budget {
+                room = reserve(most).await;
+                if room.is_none() {
+                    return;
+                }
+            }
             let lane = if tile { &TILES } else { &VIEWER };
             let Ok(permit) = lane.acquire().await else {
                 return;
             };
             let result = tokio::task::spawn_blocking(move || {
                 let _permit = permit;
-                read(engine, request)
+                read()
             })
             .await
             .ok()
@@ -95,14 +138,13 @@ impl Sample {
                 if w.visibility() != WindowVisibility::Visible {
                     return;
                 }
-                if tile && let Content::Picture(image, _) = &result {
-                    let Some(bytes) = image.as_bytes(0) else {
-                        return;
-                    };
-                    let Ok(permit) = TILE_BYTES.try_acquire_many(bytes.len() as u32) else {
-                        return;
-                    };
-                    sample.bytes = Some(permit);
+                if let Content::Picture(image, _) = &result {
+                    // Keep what the picture takes and return the rest.
+                    let used = image.as_bytes(0).map_or(0, <[u8]>::len);
+                    sample.bytes = room.as_mut().and_then(|room| room.split(used));
+                    if image.frame_count() > 1 {
+                        sample.playback = Some(cx.new(|_| Playback::new(image.clone())));
+                    }
                 }
                 sample.content = result;
                 cx.notify();
@@ -112,10 +154,23 @@ impl Sample {
 
     pub fn clear(&mut self, cx: &mut App) {
         self.load = None;
+        self.playback = None;
         if let Content::Picture(image, _) = std::mem::replace(&mut self.content, Content::Empty) {
             cx.drop_image(image, None);
         }
         self.bytes = None;
+    }
+}
+
+async fn reserve(most: u32) -> Option<SemaphorePermit<'static>> {
+    let shared = TILE_BYTES.acquire_many(most);
+    if most > DRAFT_SIDE * DRAFT_SIDE * 4 {
+        return shared.await.ok();
+    }
+    tokio::select! {
+        biased;
+        room = shared => room.ok(),
+        room = SMALL_TILES.acquire_many(most) => room.ok(),
     }
 }
 
@@ -253,13 +308,13 @@ fn read(engine: LocalWorkspace, request: Request) -> Option<Content> {
     if draft {
         let side = width.min(height);
         picture = picture.crop_imm((width - side) / 2, (height - side) / 2, side, side);
-        if side > 112 {
-            picture = picture.thumbnail(112, 112);
+        if side > DRAFT_SIDE {
+            picture = picture.thumbnail(DRAFT_SIDE, DRAFT_SIDE);
         }
-    } else if compact && width.max(height) > 32 {
-        picture = picture.thumbnail(32, 32);
-    } else if tile && (width > 448 || height > 288) {
-        picture = picture.thumbnail(448, 288);
+    } else if compact && width.max(height) > DETAIL_SIDE {
+        picture = picture.thumbnail(DETAIL_SIDE, DETAIL_SIDE);
+    } else if tile && (width > MESSAGE_SIZE.0 || height > MESSAGE_SIZE.1) {
+        picture = picture.thumbnail(MESSAGE_SIZE.0, MESSAGE_SIZE.1);
     }
     let frame = Frame::new(bgra(picture.into_rgba8()));
     Some(Content::Picture(
@@ -273,4 +328,72 @@ fn bgra(mut pixels: image::RgbaImage) -> image::RgbaImage {
         pixel.0.swap(0, 2);
     }
     pixels
+}
+
+#[cfg(all(test, feature = "driver"))]
+mod tests {
+    use super::*;
+    // `gpui::test` expands to this one, not to the glob import of itself.
+    use ::core::prelude::v1::test;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn wait_for(cx: &mut VisualTestContext, done: impl Fn(&mut VisualTestContext) -> bool) -> bool {
+        for _ in 0..200 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+            if done(cx) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        false
+    }
+
+    #[gpui::test]
+    fn a_waiting_tile_appears_later_and_does_not_block_small_ones(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The worker's answer arrives from another thread.
+        cx.executor().allow_parking();
+        let cx = cx.add_empty_window();
+        let picture = || {
+            let pixels = image::RgbaImage::new(DRAFT_SIDE, DRAFT_SIDE / 2);
+            let image = RenderImage::new(vec![Frame::new(pixels)]);
+            Some(Content::Picture(Arc::new(image), false))
+        };
+        let tile = |most, cx: &mut VisualTestContext| {
+            cx.update(|w, cx| {
+                cx.new(|cx| {
+                    let mut sample = Sample::empty(w, cx);
+                    sample.load(Some(most), picture, w, cx);
+                    sample
+                })
+            })
+        };
+        // Less is free than a message tile can need, as next to 24 others.
+        let all = TILE_BYTES.available_permits();
+        let shown = TILE_BYTES.try_acquire_many(all as u32 - 1024).unwrap();
+        let message = tile(MESSAGE_SIZE.0 * MESSAGE_SIZE.1 * 4, cx);
+        let loaded = |sample: &Entity<Sample>, cx: &mut VisualTestContext| {
+            sample.read_with(cx, |s, _| matches!(s.content, Content::Picture(..)))
+        };
+        for _ in 0..5 {
+            cx.executor().advance_clock(Duration::from_millis(100));
+            cx.run_until_parked();
+        }
+        let draft = tile(DRAFT_SIDE * DRAFT_SIDE * 4, cx);
+        assert!(wait_for(cx, |cx| loaded(&draft, cx)));
+        assert!(message.read_with(cx, |s, _| matches!(s.content, Content::Loading)));
+        drop(shown);
+        assert!(wait_for(cx, |cx| loaded(&message, cx)));
+        // Only what a picture takes stays reserved, until the tile goes.
+        let used = (DRAFT_SIDE * (DRAFT_SIDE / 2) * 4) as usize;
+        assert_eq!(TILE_BYTES.available_permits(), all - used);
+        assert_eq!(SMALL_TILES.available_permits(), SMALL_TILE_BYTES - used);
+        for sample in [message, draft] {
+            sample.update(cx, |sample, cx| sample.clear(cx));
+        }
+        assert_eq!(TILE_BYTES.available_permits(), all);
+        assert_eq!(SMALL_TILES.available_permits(), SMALL_TILE_BYTES);
+    }
 }

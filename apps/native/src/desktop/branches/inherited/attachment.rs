@@ -10,15 +10,17 @@ pub(super) struct Preview {
     item: String,
     file: String,
     content: Option<Content>,
+    /// Releases the texture with this preview, however the reader closes it.
+    cleanup: Option<Entity<()>>,
 }
 
 enum Content {
     Text(String),
-    Picture(Arc<Image>),
+    Picture(Arc<RenderImage>),
     Unavailable,
 }
 
-fn image_preview(data: &str, size: u32) -> Option<Arc<Image>> {
+fn image_preview(data: &str, size: u32) -> Option<Arc<RenderImage>> {
     if size > 8 * 1024 * 1024 || data.len() != (size as usize).div_ceil(3) * 4 {
         return None;
     }
@@ -48,13 +50,12 @@ fn image_preview(data: &str, size: u32) -> Option<Arc<Image>> {
     limits.max_alloc = Some(64 * 1024 * 1024);
     reader.limits(limits);
     // Render one bounded raster, including for animated input.
-    let picture = reader.decode().ok()?.thumbnail(960, 540);
-    let mut png = Cursor::new(Vec::new());
-    picture.write_to(&mut png, image::ImageFormat::Png).ok()?;
-    Some(Arc::new(Image::from_bytes(
-        ImageFormat::Png,
-        png.into_inner(),
-    )))
+    let mut picture = reader.decode().ok()?.thumbnail(960, 540).into_rgba8();
+    for pixel in picture.pixels_mut() {
+        // GPUI draws BGRA.
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(picture)])))
 }
 
 fn load(engine: &LocalWorkspace, session: &str, item: &str, file: &MessageAttachment) -> Content {
@@ -127,6 +128,7 @@ impl Conversation {
             item: item.clone(),
             file: file.clone(),
             content: None,
+            cleanup: None,
         });
         let owner = item.clone();
         let job = tokio::task::spawn_blocking(move || {
@@ -149,6 +151,13 @@ impl Conversation {
                     && open.item == item
                     && open.file == file
                 {
+                    if let Content::Picture(image) = &content {
+                        let image = image.clone();
+                        open.cleanup = Some(cx.new(|cx| {
+                            cx.on_release(move |_, cx| cx.drop_image(image, None))
+                                .detach();
+                        }));
+                    }
                     open.content = Some(content);
                     cx.notify();
                 }
