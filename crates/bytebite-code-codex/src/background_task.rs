@@ -11,6 +11,9 @@ use std::{
 use tokio::time::{Instant, sleep_until};
 
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
+const MAX_POLL_INTERVAL: Duration = Duration::from_secs(60);
+/// `POLL_INTERVAL * 2^5` reaches 64 s, capped at 60 s.
+const MAX_POLL_STEP: u8 = 5;
 const RESPONSE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ROSTER_PAGES: usize = 64;
 // With no tracked terminal, a requested scan gives up after this many
@@ -33,6 +36,11 @@ pub(crate) struct TaskFrames {
     stops: HashMap<String, (String, Instant)>,
     roster: Option<Roster>,
     poll_at: Option<Instant>,
+    /// Exponent of the unchanged-roster poll interval, reset when anything
+    /// about the tracked work changes.
+    poll_step: u8,
+    /// The next scan keeps the base interval even when its roster is unchanged.
+    reset_poll: bool,
     outbound: VecDeque<Value>,
     next_request: u64,
     membership_revision: u64,
@@ -78,9 +86,43 @@ impl Roster {
 }
 
 impl TaskFrames {
+    fn emit(&self, event: BackgroundEvent) {
+        if let Some(channel) = &self.channel {
+            channel.emit(event);
+        }
+    }
+
+    fn emit_output(&self, id: String, text: &str, replace: bool, provider_dropped: u64) {
+        if let Some(channel) = &self.channel {
+            channel.emit_output(id, text, replace, provider_dropped);
+        }
+    }
+
+    fn poll_interval(&self) -> Duration {
+        POLL_INTERVAL
+            .saturating_mul(1u32 << u32::from(self.poll_step))
+            .min(MAX_POLL_INTERVAL)
+    }
+
+    fn reset_backoff(&mut self) {
+        self.poll_step = 0;
+        self.reset_poll = true;
+        if self.poll_at.is_some() {
+            let soon = Instant::now() + POLL_INTERVAL;
+            if self.poll_at.is_some_and(|at| at > soon) {
+                self.poll_at = Some(soon);
+            }
+        }
+    }
+
+    fn membership_changed(&mut self) {
+        self.membership_revision += 1;
+        self.reset_backoff();
+    }
+
     pub fn set_in_turn(&mut self, active: bool) {
         self.in_turn = active;
-        self.membership_revision += 1;
+        self.membership_changed();
         if !active {
             self.active_turn = None;
             self.pending.clear();
@@ -88,12 +130,18 @@ impl TaskFrames {
     }
 
     fn confirm_commands(&mut self, turn: &str) {
-        let Some(channel) = &self.channel else { return };
-        for (id, command) in self.pending.extract_if(|_, command| command.turn == turn) {
-            channel.emit(BackgroundEvent::Observed(command.task));
+        if self.channel.is_none() {
+            return;
+        }
+        let confirmed: Vec<_> = self
+            .pending
+            .extract_if(|_, command| command.turn == turn)
+            .collect();
+        for (id, command) in confirmed {
+            self.emit(BackgroundEvent::Observed(command.task));
             let (output, _) = command.output.materialize();
             if !output.is_empty() {
-                channel.emit_output(id.clone(), &output, true, command.dropped);
+                self.emit_output(id.clone(), &output, true, command.dropped);
             }
             self.commands.insert(
                 id,
@@ -103,8 +151,9 @@ impl TaskFrames {
                     missing_since: None,
                 },
             );
-            self.membership_revision += 1;
-            self.poll_at.get_or_insert(Instant::now() + POLL_INTERVAL);
+            self.membership_changed();
+            let poll = Instant::now() + POLL_INTERVAL;
+            self.poll_at = Some(self.poll_at.map_or(poll, |at| at.min(poll)));
         }
     }
 
@@ -126,7 +175,8 @@ impl TaskFrames {
     pub fn schedule_scan(&mut self) {
         if self.channel.is_some() {
             self.scan_requested = true;
-            self.poll_at.get_or_insert(Instant::now());
+            self.reset_backoff();
+            self.poll_at = Some(Instant::now());
         }
     }
 
@@ -147,6 +197,7 @@ impl TaskFrames {
             "threadId":thread,"processId":terminal.process
         }});
         self.stops.insert(key, (id, now));
+        self.reset_backoff();
         Some(request)
     }
 
@@ -226,9 +277,9 @@ impl TaskFrames {
     /// Returns true for attachment RPC replies. Item frames also reach the Turn
     /// when they pass its independent thread and Turn checks.
     pub fn observe(&mut self, frame: &Value) -> bool {
-        let Some(channel) = &self.channel else {
+        if self.channel.is_none() {
             return false;
-        };
+        }
         if frame.get("method").is_none()
             && let Some(key) = frame["id"].as_str()
             && key.starts_with("bytebite-code:task:")
@@ -237,7 +288,8 @@ impl TaskFrames {
                 if frame["result"]["terminated"] == true {
                     let awaits_output = self.commands.contains_key(&id);
                     self.reported = None;
-                    channel.emit(BackgroundEvent::StopConfirmed { id, awaits_output });
+                    self.reset_backoff();
+                    self.emit(BackgroundEvent::StopConfirmed { id, awaits_output });
                 }
             } else if self
                 .roster
@@ -280,7 +332,7 @@ impl TaskFrames {
                                 output: Default::default(),
                                 dropped: 0,
                             });
-                        self.membership_revision += 1;
+                        self.membership_changed();
                     }
                 } else if matches!(item["type"].as_str(), Some("agentMessage" | "reasoning"))
                     && let Some(turn) = params["turnId"].as_str()
@@ -301,7 +353,7 @@ impl TaskFrames {
                     (params["itemId"].as_str(), params["delta"].as_str())
                 {
                     if self.owns_item(id, params["turnId"].as_str()) {
-                        channel.emit_output(id.into(), text, false, 0);
+                        self.emit_output(id.into(), text, false, 0);
                     } else if let Some(command) = self.pending.get_mut(id)
                         && Some(command.turn.as_str()) == params["turnId"].as_str()
                     {
@@ -318,7 +370,7 @@ impl TaskFrames {
                     })
                 {
                     self.pending.remove(id);
-                    self.membership_revision += 1;
+                    self.membership_changed();
                     return false;
                 }
                 if item["type"] == "commandExecution"
@@ -329,11 +381,11 @@ impl TaskFrames {
                 {
                     let awaited = self.ends_in_own_turn(id);
                     self.commands.remove(id);
-                    self.membership_revision += 1;
+                    self.membership_changed();
                     if let Some(text) = item["aggregatedOutput"].as_str() {
-                        channel.emit_output(id.into(), text, true, 0);
+                        self.emit_output(id.into(), text, true, 0);
                     }
-                    channel.emit(BackgroundEvent::Ended {
+                    self.emit(BackgroundEvent::Ended {
                         id: id.into(),
                         exit_code: item["exitCode"]
                             .as_i64()
@@ -345,7 +397,7 @@ impl TaskFrames {
                         // the process or already stopped it.
                         request_continuation: status != "declined" && !awaited,
                     });
-                    channel.emit(BackgroundEvent::FinalOutputSettled { id: id.into() });
+                    self.emit(BackgroundEvent::FinalOutputSettled { id: id.into() });
                 }
             }
             _ => {}
@@ -391,9 +443,12 @@ impl TaskFrames {
     }
 
     pub fn publish_origin(&mut self, origin: Option<DescribedTask>) {
-        if let (Some(channel), Some(origin)) = (&self.channel, origin) {
-            channel.emit(BackgroundEvent::Observed(origin));
+        if let Some(origin) = origin
+            && self.channel.is_some()
+        {
+            self.emit(BackgroundEvent::Observed(origin));
             self.reported = None;
+            self.reset_backoff();
         }
     }
 
@@ -410,6 +465,7 @@ impl TaskFrames {
             // The pages predate a newer lifecycle notification. Keep it and
             // request a fresh roster instead of reconciling a mixed view.
             self.scan_requested = true;
+            self.reset_backoff();
             self.poll_at = Some(Instant::now() + POLL_INTERVAL);
             return;
         }
@@ -485,16 +541,31 @@ impl TaskFrames {
                 .values()
                 .all(|command| command.missing_since.is_none());
         self.reported = reported;
-        if !unchanged && let Some(channel) = &self.channel {
-            channel.emit(BackgroundEvent::Roster(tasks));
+        if !unchanged {
+            self.emit(BackgroundEvent::Roster(tasks));
         }
-        self.end_scan();
+        self.end_scan_with(unchanged);
     }
 
     /// Settles the requested scan; only tracked terminals keep polling.
     fn end_scan(&mut self) {
+        self.end_scan_with(false);
+    }
+
+    fn end_scan_with(&mut self, unchanged: bool) {
         self.scan_requested = false;
-        self.poll_at = (!self.commands.is_empty()).then(|| Instant::now() + POLL_INTERVAL);
+        let reset = std::mem::take(&mut self.reset_poll);
+        if self.commands.is_empty() {
+            self.poll_step = 0;
+            self.poll_at = None;
+            return;
+        }
+        if unchanged && !reset {
+            self.poll_step = (self.poll_step + 1).min(MAX_POLL_STEP);
+        } else {
+            self.poll_step = 0;
+        }
+        self.poll_at = Some(Instant::now() + self.poll_interval());
     }
 }
 
@@ -585,5 +656,52 @@ mod tests {
         assert_ne!(next["id"], first["id"]);
         assert!(!next["id"].as_str().unwrap().contains(":retry:"), "{next}");
         assert!(next["params"].get("cursor").is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_unchanged_roster_backs_off_and_a_change_resets_it() {
+        fn scan(frames: &mut TaskFrames, listed: &[&str]) -> Duration {
+            let request = frames.poll().expect("a tracked terminal keeps its poll");
+            let data: Vec<_> = listed
+                .iter()
+                .map(|id| json!({"itemId":id,"processId":"1","command":"pnpm dev"}))
+                .collect();
+            assert!(frames.observe(&json!({"id":request["id"],"result":{"data":data}})));
+            frames.poll_at().expect("a poll is scheduled") - Instant::now()
+        }
+
+        let mut frames = frames();
+        frames.schedule_scan();
+        assert_eq!(scan(&mut frames, &["server"]), POLL_INTERVAL);
+        for seconds in [4, 8, 16, 32, 60, 60] {
+            assert_eq!(
+                scan(&mut frames, &["server"]),
+                Duration::from_secs(seconds),
+                "unchanged roster backs off to {seconds} s"
+            );
+        }
+        // A scheduled turn-end scan resets the wait to the base interval.
+        frames.schedule_scan();
+        assert_eq!(scan(&mut frames, &["server"]), POLL_INTERVAL);
+        // So does Stop, even while the previous wait was longer.
+        assert_eq!(scan(&mut frames, &["server"]), Duration::from_secs(4));
+        let stop = frames.stop(BackgroundControl::Stop("server".into()));
+        assert!(stop.is_some());
+        assert_eq!(
+            frames.poll_at().expect("a poll is scheduled") - Instant::now(),
+            POLL_INTERVAL
+        );
+        assert_eq!(scan(&mut frames, &["server"]), POLL_INTERVAL);
+        // A missing command also resets it, and stays at the base interval.
+        assert_eq!(scan(&mut frames, &["server"]), Duration::from_secs(4));
+        assert_eq!(scan(&mut frames, &["server"]), Duration::from_secs(8));
+        assert_eq!(scan(&mut frames, &[]), POLL_INTERVAL);
+        assert_eq!(scan(&mut frames, &[]), POLL_INTERVAL);
+        // Membership and tracked-task changes reset it too.
+        frames.set_in_turn(false);
+        assert_eq!(
+            frames.poll_at().expect("a poll is scheduled") - Instant::now(),
+            POLL_INTERVAL
+        );
     }
 }

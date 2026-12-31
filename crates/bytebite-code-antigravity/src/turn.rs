@@ -273,6 +273,8 @@ impl Turn<'_> {
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
         let root_exit = connection.root_exit();
+        let exit = root_exit.wait();
+        tokio::pin!(exit);
         let mut exit_deadline = None;
         loop {
             let push_deadline = self.pushed.as_ref().and_then(PushedPrompt::deadline);
@@ -284,7 +286,7 @@ impl Turn<'_> {
                 _ = at(stop_deadline), if stop_deadline.is_some() => Event::StopDeadline,
                 _ = at(push_deadline), if push_deadline.is_some() => Event::PushDeadline,
                 frame = connection.read() => Event::Frame(frame),
-                _ = root_exit.wait(), if exit_deadline.is_none() => Event::RootExited,
+                _ = &mut exit, if exit_deadline.is_none() => Event::RootExited,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
             };
             match event {

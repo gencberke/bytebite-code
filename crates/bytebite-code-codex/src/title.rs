@@ -7,7 +7,7 @@ impl CodexProvider {
         // The title runs in a disposable directory. Re-read the provider
         // configuration there so a change since Settings cannot enable tools.
         let availability = self
-            .inspect(
+            .inspect_with_known_version(
                 request.workspace.clone(),
                 Some(request.runtime_registry.clone()),
             )

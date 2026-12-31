@@ -241,6 +241,8 @@ impl Turn<'_> {
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
         let root_exit = connection.root_exit();
+        let exit = root_exit.wait();
+        tokio::pin!(exit);
         let mut exit_deadline = None;
         loop {
             let steer_deadline = self.pending_steer.as_ref().map(PendingSteer::deadline);
@@ -252,7 +254,7 @@ impl Turn<'_> {
                 _ = at(stop_deadline), if self.stopping && prompt_end.is_none() => Event::StopDeadline,
                 _ = at(steer_deadline), if steer_deadline.is_some() => Event::SteerDeadline,
                 frame = connection.read() => Event::Frame(frame),
-                _ = root_exit.wait(), if exit_deadline.is_none() => Event::RootExited,
+                _ = &mut exit, if exit_deadline.is_none() => Event::RootExited,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
             };
             match event {

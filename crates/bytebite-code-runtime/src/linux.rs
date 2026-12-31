@@ -121,83 +121,115 @@ impl Job {
         policy: ProcessPolicy,
     ) -> Result<(Self, Input, Output), String> {
         check_launch_values(home_environment, values)?;
-        let path = provider_path().await;
-        let current = std::env::current_exe().map_err(error)?;
-        let parent = current.parent().ok_or("Missing application directory")?;
-        let launcher = [
-            parent.join("bytebite-code-launcher"),
-            parent.join("../bytebite-code-launcher"),
-        ]
-        .into_iter()
-        .find(|p| p.is_file())
-        .ok_or("Provider runtime launcher is missing. Build the application runtime and retry.")?;
-        let mut random = [0; 8];
-        let mut recovery_key = [0; 32];
-        File::open("/dev/urandom")
-            .and_then(|mut f| {
-                f.read_exact(&mut random)?;
-                f.read_exact(&mut recovery_key)
-            })
-            .map_err(error)?;
-        let coalition = u64::from_ne_bytes(random).max(1);
+        let path_environment = provider_path().await;
+        let executable = executable.to_path_buf();
+        let workspace = workspace.to_path_buf();
+        let arguments: Vec<String> = arguments.iter().map(|a| (*a).to_owned()).collect();
+        let home_environment =
+            home_environment.map(|(key, home)| (key.to_owned(), home.to_path_buf()));
+        let values: Vec<(String, String)> = values
+            .iter()
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
+            .collect();
+        let protocol = matches!(mode, JobMode::Protocol);
+        let interactive = matches!(mode, JobMode::Protocol | JobMode::Request);
+        let capture_stderr = matches!(mode, JobMode::Protocol | JobMode::CapturedProbe);
+        let exit_grace = policy.exit_grace.map(|mut grace| {
+            if !interactive {
+                grace.after_input_closed = Duration::ZERO;
+            }
+            grace
+        });
         let (control, peer) = Socket::pair().map_err(error)?;
         control.set_nonblocking(true).map_err(error)?;
         let mut gate = UnixStream::from_std(control.try_clone().map_err(error)?).map_err(error)?;
-        let fd = peer.as_raw_fd();
         let (input, stdin) = channel().map_err(error)?;
         let (output, stdout) = channel().map_err(error)?;
-        let interactive = matches!(mode, JobMode::Protocol | JobMode::Request);
-        let mut command = Command::new(launcher);
-        command
-            .arg(fd.to_string())
-            .arg(coalition.to_string())
-            .arg(if matches!(mode, JobMode::Protocol) {
-                "protocol"
-            } else {
-                "probe"
-            })
-            .arg(executable)
-            .args(arguments)
-            .current_dir(workspace)
-            .stdin(if interactive { stdin } else { Stdio::null() })
-            .stdout(stdout);
-        let mut job = Self::released();
-        job.control = Some(control);
-        if matches!(mode, JobMode::Protocol | JobMode::CapturedProbe) {
+        let (stderr_capture, stderr_stdio) = if capture_stderr {
             let (capture, stderr) = channel().map_err(error)?;
-            command.stderr(stderr);
-            job.stderr = Some(StderrCapture::start(capture));
+            (Some(StderrCapture::start(capture)), Some(stderr))
         } else {
-            command.stderr(Stdio::null());
-        }
-        if let Some(withheld) = policy.withheld_environment {
-            for (key, _) in std::env::vars_os() {
-                if withheld(&key) {
-                    command.env_remove(key);
+            (None, None)
+        };
+        let launch_home = home_environment.clone();
+        // Process creation and durable ownership setup block; keep them off
+        // the async workers. The launcher waits for the authorization byte
+        // before the provider runs.
+        let (mut job, recovery_key, coalition) = launch_step(
+            move || -> Result<(Job, [u8; 32], u64), String> {
+                let current = std::env::current_exe().map_err(error)?;
+                let parent = current.parent().ok_or("Missing application directory")?;
+                let launcher = [
+                    parent.join("bytebite-code-launcher"),
+                    parent.join("../bytebite-code-launcher"),
+                ]
+                .into_iter()
+                .find(|p| p.is_file())
+                .ok_or("Provider runtime launcher is missing. Build the application runtime and retry.")?;
+                let mut random = [0; 8];
+                let mut recovery_key = [0; 32];
+                File::open("/dev/urandom")
+                    .and_then(|mut f| {
+                        f.read_exact(&mut random)?;
+                        f.read_exact(&mut recovery_key)
+                    })
+                    .map_err(error)?;
+                let coalition = u64::from_ne_bytes(random).max(1);
+                let fd = peer.as_raw_fd();
+                let mut command = Command::new(launcher);
+                command
+                    .arg(fd.to_string())
+                    .arg(coalition.to_string())
+                    .arg(if protocol { "protocol" } else { "probe" })
+                    .arg(&executable)
+                    .args(arguments.iter().map(String::as_str))
+                    .current_dir(&workspace)
+                    .stdin(if interactive { stdin } else { Stdio::null() })
+                    .stdout(stdout);
+                let mut job = Self::released();
+                job.control = Some(control);
+                if let Some(stderr) = stderr_stdio {
+                    command.stderr(stderr);
+                } else {
+                    command.stderr(Stdio::null());
                 }
-            }
-        }
-        if let Some(path) = path {
-            command.env("PATH", path);
-        }
-        if let Some((key, home)) = home_environment {
-            command.env(key, home);
-        }
-        command.envs(values.iter().copied());
-        // SAFETY: setsid isolates the supervisor from terminal signals.
-        // Only the forked child clears CLOEXEC on its own socket copy.
-        unsafe {
-            command.pre_exec(move || {
-                if libc::setsid() < 0 || libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
-                    return Err(io::Error::last_os_error());
+                if let Some(withheld) = policy.withheld_environment {
+                    for (key, _) in std::env::vars_os() {
+                        if withheld(&key) {
+                            command.env_remove(key);
+                        }
+                    }
                 }
-                Ok(())
-            });
-        }
-        job.supervisor = Some(command.spawn().map_err(error)?);
-        job.cleaned = false;
-        drop(command);
-        drop(peer);
+                if let Some(path) = path_environment {
+                    command.env("PATH", path);
+                }
+                if let Some((key, home)) = &launch_home {
+                    command.env(key.as_str(), home.as_os_str());
+                }
+                command.envs(
+                    values
+                        .iter()
+                        .map(|(key, value)| (key.as_str(), value.as_str())),
+                );
+                // SAFETY: setsid isolates the supervisor from terminal signals.
+                // Only the forked child clears CLOEXEC on its own socket copy.
+                unsafe {
+                    command.pre_exec(move || {
+                        if libc::setsid() < 0 || libc::fcntl(fd, libc::F_SETFD, 0) < 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        Ok(())
+                    });
+                }
+                job.supervisor = Some(command.spawn().map_err(error)?);
+                job.cleaned = false;
+                drop(command);
+                drop(peer);
+                Ok((job, recovery_key, coalition))
+            },
+        )
+        .await??;
+        job.stderr = stderr_capture;
         // Never expose the recovery capability in arguments or environment.
         let pid = tokio::time::timeout(Duration::from_secs(5), async {
             gate.write_all(&recovery_key).await?;
@@ -206,53 +238,59 @@ impl Job {
         .await
         .map_err(|_| "Provider launcher did not respond")?
         .map_err(error)?;
-        let mut owner = Process::open(job.supervisor.as_ref().unwrap().id())
-            .map_err(error)?
-            .id;
-        owner.coalition = coalition;
-        let child = Process::open(pid).map_err(error)?;
-        if child.parent != owner.pid {
-            return Err("Provider runtime has a different owner".into());
-        }
-        job.root = child.id;
-        job.root.coalition = coalition;
-        job.owner = Some(owner.clone());
-        OWNERS.lock().unwrap().insert(coalition, owner.clone());
-        if let Some(registry) = registry {
-            let token = Token {
-                supervisor: owner,
-                root: job.root.clone(),
-                boot: boot()?,
-                recovery_key,
-            };
-            registry.store(
-                &name(coalition),
-                &serde_json::to_string(&token).map_err(|e| e.to_string())?,
-            )?;
-            job.registry = Some(registry);
-        }
-        if let Some((_, home)) = home_environment
-            && !bytebite_code_contracts::path_spelling::canonical(home)
-                .is_ok_and(|resolved| resolved == home && resolved.is_dir())
-        {
-            return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());
-        }
-        gate.writable().await.map_err(error)?;
-        let mut start = || match gate.try_write(b"A").map_err(error)? {
-            1 => Ok(()),
-            _ => Err("Provider launch pipe closed before authorization".into()),
-        };
-        match &job.registry {
-            Some(registry) => registry.authorize_start(&mut start)?,
-            None => start()?,
-        }
-        job.exit_grace = policy.exit_grace.map(|mut grace| {
-            if !interactive {
-                grace.after_input_closed = Duration::ZERO;
+        let (mut job, gate) = launch_step(move || -> Result<(Job, UnixStream), String> {
+            let mut owner = Process::open(job.supervisor.as_ref().unwrap().id())
+                .map_err(error)?
+                .id;
+            owner.coalition = coalition;
+            let child = Process::open(pid).map_err(error)?;
+            if child.parent != owner.pid {
+                return Err("Provider runtime has a different owner".into());
             }
-            grace
-        });
-        if matches!(mode, JobMode::Protocol) {
+            job.root = child.id;
+            job.root.coalition = coalition;
+            job.owner = Some(owner.clone());
+            OWNERS.lock().unwrap().insert(coalition, owner.clone());
+            if let Some(registry) = registry {
+                let token = Token {
+                    supervisor: owner,
+                    root: job.root.clone(),
+                    boot: boot()?,
+                    recovery_key,
+                };
+                registry.store(
+                    &name(coalition),
+                    &serde_json::to_string(&token).map_err(|e| e.to_string())?,
+                )?;
+                job.registry = Some(registry);
+            }
+            if let Some((_, home)) = &home_environment
+                && !bytebite_code_contracts::path_spelling::canonical(home)
+                    .is_ok_and(|resolved| resolved == home.as_path() && resolved.is_dir())
+            {
+                return Err("The configured provider directory is missing or has changed. Restore it and retry.".into());
+            }
+            Ok((job, gate))
+        })
+        .await??;
+        gate.writable().await.map_err(error)?;
+        let (mut job, gate) = launch_step(move || -> Result<(Job, UnixStream), String> {
+            let mut gate = gate;
+            {
+                let mut start = || match gate.try_write(b"A").map_err(error)? {
+                    1 => Ok(()),
+                    _ => Err("Provider launch pipe closed before authorization".into()),
+                };
+                match &job.registry {
+                    Some(registry) => registry.authorize_start(&mut start)?,
+                    None => start()?,
+                }
+            }
+            Ok((job, gate))
+        })
+        .await??;
+        job.exit_grace = exit_grace;
+        if protocol {
             let errno = tokio::time::timeout(Duration::from_secs(5), gate.read_i32())
                 .await
                 .map_err(|_| "Provider executable did not start in time")?

@@ -1025,7 +1025,6 @@ impl ProviderRuntime for AttachedRuntime {
         let result = run_turn(self, &request, controls, events).await;
         self.runtime.task_origin_active = false;
         self.runtime.idle_without_task_owner().await;
-        self.prompted = true;
         result
     }
 
@@ -1260,7 +1259,7 @@ async fn run_turn(
             Ok(())
         },
     ).await? {
-        PromptReadiness::Ready => {}
+        PromptReadiness::Ready => attached.prompted = true,
         PromptReadiness::Stopped => return Ok(Some(Outcome::Interrupted.into())),
         // A stale attachment can still own pinned work. The engine closes it
         // when quiet and excludes it from admission for future prompts.
@@ -2527,5 +2526,102 @@ mod catalog_tests {
             {"value": "claude-haiku-4-5-20251001", "displayName": "Haiku 4.5"}
         ]});
         assert!(models(&init).is_err());
+    }
+}
+
+#[cfg(test)]
+mod prompt_tests {
+    use super::*;
+    use bytebite_code_provider::{
+        AttachmentStatus, Provider, RuntimeLaunch, TurnRequest,
+        execution::{PromptReadiness, RuntimeGeneration},
+        protocol::{Outcome, ProviderEvent},
+    };
+    use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use tokio::sync::mpsc;
+
+    /// A Stop before the first prompt must not mark the attachment prompted:
+    /// the next message is still its first and confirms the conversation.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stopped_first_prompt_keeps_the_attachment_fresh() {
+        let root = tempfile::tempdir().unwrap();
+        let workspace = root.path().join("workspace");
+        std::fs::create_dir_all(&workspace).unwrap();
+        let peer = scripted_peer("bytebite-code-scripted-claude");
+        let executable = StagedProvider::new(peer)
+            .variable("BYTEBITE_CODE_CLAUDE_SCENARIO", "text")
+            .variable("BYTEBITE_CODE_CLAUDE_CONTROL_DIR", root.path())
+            .stage(root.path(), "claude");
+        let provider = ClaudeProvider::new(executable);
+        let selection = ModelSelection {
+            provider: "claude".into(),
+            model: "scripted-model".into(),
+            effort: Some("medium".into()),
+        };
+        let launch = RuntimeLaunch {
+            fork: None,
+            reviewed_transcript: None,
+            provider_instance: "claude".into(),
+            generation: RuntimeGeneration::next(),
+            workspace,
+            runtime_registry: None,
+            conversation_reference: None,
+            model_selection: selection.clone(),
+            work_modes: None,
+            agent_endpoint: None,
+        };
+        let (events, mut received) = mpsc::unbounded_channel();
+        let (_controls, mut controls) = mpsc::unbounded_channel();
+        let mut runtime = provider.open_runtime(launch, &events).await.unwrap();
+        assert!(matches!(
+            runtime.attach(&mut controls, &events).await.unwrap(),
+            AttachmentStatus::Ready
+        ));
+        let stopped = Arc::new(AtomicBool::new(true));
+        let flag = stopped.clone();
+        runtime.set_prompt_guard(Arc::new(move || {
+            if flag.load(Ordering::SeqCst) {
+                PromptReadiness::Stopped
+            } else {
+                PromptReadiness::Ready
+            }
+        }));
+        let request = || TurnRequest {
+            text: "Hello".into(),
+            attachments: vec![],
+            skills: vec![],
+            model_selection: selection.clone(),
+            work_modes: None,
+            compaction: false,
+        };
+        let end = runtime
+            .send_turn(request(), &mut controls, &events)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(end.outcome, Outcome::Interrupted));
+        while received.try_recv().is_ok() {}
+        stopped.store(false, Ordering::SeqCst);
+        let end = runtime
+            .send_turn(request(), &mut controls, &events)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(matches!(end.outcome, Outcome::Completed));
+        let mut confirmed = false;
+        while let Ok(event) = received.try_recv() {
+            if matches!(event, ProviderEvent::ConversationConfirmed { .. }) {
+                confirmed = true;
+            }
+        }
+        let _ = runtime.close().await;
+        assert!(
+            confirmed,
+            "the first real prompt confirmed the conversation"
+        );
     }
 }

@@ -5,7 +5,7 @@ use super::{
     client_profile::Account,
     directory::DENIED,
     local_relay,
-    peer::{FEATURE_SESSION_CONTROLS, LEGACY_VERSION, RelayEndpoint, VERSION, relay},
+    peer::{self, FEATURE_SESSION_CONTROLS, LEGACY_VERSION, RelayEndpoint, VERSION, relay},
 };
 use bytebite_code_contracts::{
     RemoteClientConnection as Connected, RemoteDirectoryBinding as Binding,
@@ -23,7 +23,7 @@ use std::{
     collections::HashMap,
     sync::{
         Arc, OnceLock,
-        atomic::{AtomicU8, Ordering},
+        atomic::{AtomicU8, AtomicUsize, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -41,6 +41,7 @@ pub(super) struct Line {
     relay: RelayUrl,
     observed: Option<RelayUrl>,
     local: bool,
+    active: AtomicUsize,
 }
 
 impl Line {
@@ -67,7 +68,19 @@ impl Line {
             use iroh::Watcher;
             let mut monitor = local_relay::Monitor::default();
             loop {
-                tokio::time::sleep(Duration::from_secs(2)).await;
+                let Some(line) = weak.upgrade() else { break };
+                if line.closed() {
+                    break;
+                }
+                let socket = line.endpoint.socket.clone();
+                let connected = line.active.load(Ordering::Relaxed);
+                drop(line);
+                let wait = monitor_wait(&monitor, connected);
+                tokio::select! {
+                    _=tokio::time::sleep(wait)=>{},
+                    _=peer::relay_lost(&socket)=>{},
+                    _=socket.closed()=>{},
+                }
                 let Some(line) = weak.upgrade() else { break };
                 if line.closed() {
                     break;
@@ -88,6 +101,12 @@ impl Line {
             }
         });
     }
+}
+
+/// An idle line checks the registration less often; an active one keeps the
+/// route fresh while it is in use.
+fn monitor_wait(monitor: &local_relay::Monitor, active: usize) -> Duration {
+    monitor.wait(active > 0)
 }
 
 /// What a dial needs of the account, so it never holds the account's lock.
@@ -141,6 +160,7 @@ impl Dialer {
             relay,
             observed,
             local,
+            active: AtomicUsize::new(0),
         });
         line.monitor(&self.origin, &self.account);
         Ok(line)
@@ -172,6 +192,7 @@ impl Dialer {
                     version: AtomicU8::new(VERSION),
                     features: OnceLock::new(),
                 });
+                line.active.fetch_add(1, Ordering::Relaxed);
                 let response = peer.exchange(Op::Hello).await?;
                 let response = if let Some(next) = retry_version(VERSION, &response) {
                     peer.version.store(next, Ordering::Release);
@@ -217,6 +238,7 @@ pub(super) struct Peer {
 
 impl Drop for Peer {
     fn drop(&mut self) {
+        self.line.active.fetch_sub(1, Ordering::Relaxed);
         self.close();
     }
 }
@@ -642,6 +664,13 @@ mod tests {
             scopes: vec![Scope::Read],
         }
     }
+    #[test]
+    fn an_idle_client_line_waits_longer_between_route_checks() {
+        let monitor = local_relay::Monitor::default();
+        assert_eq!(monitor_wait(&monitor, 0), Duration::from_secs(15));
+        assert_eq!(monitor_wait(&monitor, 1), Duration::from_secs(2));
+    }
+
     fn snapshot(bindings: Vec<Binding>) -> Snapshot {
         Snapshot {
             username: "user".into(),

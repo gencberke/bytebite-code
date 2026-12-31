@@ -17,6 +17,7 @@ use bytebite_code_provider::{
 };
 use serde_json::Value;
 use std::{
+    future::Future,
     path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
@@ -154,6 +155,26 @@ pub(crate) fn prompt_text(text: &str, skills: &[SkillSelection]) -> String {
     }
 }
 
+/// `work`, cut off when the read is stopped and its remaining budget passes.
+/// `None` once cut off.
+async fn within_stop<T>(
+    cancel: &mut CatalogCancel,
+    stop_by: &mut Option<time::Instant>,
+    work: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::pin!(work);
+    if stop_by.is_none() {
+        tokio::select! {
+            biased;
+            output = &mut work => return Some(output),
+            () = cancel.cancelled() => *stop_by = Some(time::Instant::now() + STOPPING_LIMIT),
+        }
+    }
+    time::timeout_at(stop_by.expect("set once stopped"), work)
+        .await
+        .ok()
+}
+
 /// Read the list from a fresh conversation that is sent no prompt. Such a
 /// conversation does not appear in Antigravity's `session/list` (probed with
 /// agy 1.5.24); it is closed when the agent supports closing, also when the
@@ -164,25 +185,36 @@ pub(crate) async fn read(
     registry: Option<Arc<dyn RuntimeRegistry>>,
     mut cancel: CatalogCancel,
 ) -> Result<Vec<ProviderCommand>, String> {
-    let mut connection = Connection::spawn(
-        crate::AGENT,
-        executable,
-        workspace,
-        &["acp"],
-        registry,
-        None,
-    )
-    .await?;
+    // Stopped before it started, the read starts nothing; stopped while the
+    // agent starts, the launch is dropped and its job ended.
+    let mut connection = tokio::select! {
+        biased;
+        () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
+        connection = Connection::spawn(
+            crate::AGENT,
+            executable,
+            workspace,
+            &["acp"],
+            registry,
+            None,
+        ) => connection?,
+    };
+    let mut stop_by: Option<time::Instant> = None;
     let result: Result<Vec<ProviderCommand>, String> = async {
         let agent = tokio::select! {
+            biased;
+            () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
             agent = connection.initialize(
                 "bytebite-code",
                 "ByteBite Code",
                 env!("CARGO_PKG_VERSION"),
                 true,
             ) => agent.map_err(CallFailure::into_message)?,
-            () = cancel.cancelled() => return Err(CATALOG_READ_STOPPED.to_string()),
         };
+        // Nothing awaits between this check and the request being queued.
+        if cancel.is_cancelled() {
+            return Err(CATALOG_READ_STOPPED.to_string());
+        }
         // Antigravity sends the list before it answers `session/new`, so the
         // answer is awaited here, keeping the latest list of each conversation.
         let request = connection
@@ -195,23 +227,22 @@ pub(crate) async fn read(
         let mut latest: std::collections::HashMap<String, Value> = Default::default();
         let listed = time::timeout(LIST_LIMIT, async {
             // Stopped, the read waits only to learn its conversation, so it can close it.
-            let mut stopping: Option<time::Instant> = None;
             loop {
                 if let Some(id) = &session
                     && let Some(params) = latest.remove(id)
                 {
                     return Ok::<_, String>(params);
                 }
-                if stopping.is_some() && session.is_some() {
+                if stop_by.is_some() && session.is_some() {
                     return Err(CATALOG_READ_STOPPED.to_string());
                 }
                 let incoming = tokio::select! {
                     incoming = connection.read() => incoming?,
-                    () = cancel.cancelled(), if stopping.is_none() => {
-                        stopping = Some(time::Instant::now() + STOPPING_LIMIT);
+                    () = cancel.cancelled(), if stop_by.is_none() => {
+                        stop_by = Some(time::Instant::now() + STOPPING_LIMIT);
                         continue;
                     }
-                    () = time::sleep_until(stopping.unwrap_or_else(time::Instant::now)), if stopping.is_some() => {
+                    () = time::sleep_until(stop_by.unwrap_or_else(time::Instant::now)), if stop_by.is_some() => {
                         return Err(CATALOG_READ_STOPPED.to_string());
                     }
                 };
@@ -247,25 +278,22 @@ pub(crate) async fn read(
         if let Some(session) = &session
             && closes_sessions(&agent.capabilities)
         {
-            let limit = if cancel.is_cancelled() {
-                STOPPING_LIMIT
-            } else {
-                Duration::from_secs(5)
-            };
-            let _ = connection
-                .call(
-                    "session/close",
-                    serde_json::json!({"sessionId": session}),
-                    limit,
-                )
-                .await;
+            let call = connection.call(
+                "session/close",
+                serde_json::json!({"sessionId": session}),
+                Duration::from_secs(5),
+            );
+            let _ = within_stop(&mut cancel, &mut stop_by, call).await;
         }
         let listed = entries_of(listed?, workspace.to_owned()).await;
         Ok(listed)
     }
     .await;
     connection.close();
-    let _ = time::timeout(Duration::from_millis(700), connection.drain()).await;
+    // A stopped read's process is ended at once: nothing of it is kept.
+    if stop_by.is_none() && !cancel.is_cancelled() {
+        let _ = time::timeout(Duration::from_millis(700), connection.drain()).await;
+    }
     let cleanup = connection
         .cleanup()
         .await
@@ -346,6 +374,36 @@ mod tests {
         assert!(closes(serde_json::json!({})));
         assert!(!closes(Value::Bool(false)));
         assert!(!closes(Value::Null));
+    }
+
+    #[tokio::test]
+    async fn a_stopped_read_launches_nothing() {
+        let (stop, cancel) = CatalogCancel::new();
+        stop.stop();
+        let result = read(
+            Path::new("/does/not/exist"),
+            Path::new("/tmp"),
+            None,
+            cancel,
+        )
+        .await;
+        assert_eq!(result, Err(CATALOG_READ_STOPPED.to_string()));
+    }
+
+    #[tokio::test]
+    async fn a_close_past_its_stop_deadline_gives_up() {
+        let (stop, mut cancel) = CatalogCancel::new();
+        stop.stop();
+        // The read has already been stopped: work that never finishes is cut
+        // off at the stopping limit rather than waited on forever.
+        let mut stop_by = Some(time::Instant::now());
+        let result = within_stop(
+            &mut cancel,
+            &mut stop_by,
+            std::future::pending::<Result<(), String>>(),
+        )
+        .await;
+        assert!(result.is_none());
     }
 
     #[test]

@@ -149,6 +149,66 @@ mod linux;
 #[cfg(target_os = "linux")]
 pub use linux::{Input, Job, Output, launcher};
 
+/// Run `work`, which owns a job, on a blocking thread, so its waits,
+/// system calls and registry writes hold no async worker. Dropped before
+/// the work finishes, this still waits for it, and the job it returns is
+/// then cleaned up as any dropped one is.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+async fn off_worker<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    let mut working = Working(Some(tokio::task::spawn_blocking(work)));
+    let handle = working.0.as_mut().expect("the work just started");
+    let finished = handle.await;
+    working.0 = None;
+    finished.map_err(|error| match error.try_into_panic() {
+        Ok(panic) => std::panic::resume_unwind(panic),
+        Err(_) => "Provider runtime ownership ended with the app".into(),
+    })
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+struct Working<T>(Option<tokio::task::JoinHandle<T>>);
+
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+impl<T> Drop for Working<T> {
+    fn drop(&mut self) {
+        let Some(handle) = self.0.take() else { return };
+        // Finished, its job is dropped with the handle, as before.
+        if handle.is_finished() {
+            return;
+        }
+        match tokio::runtime::Handle::try_current() {
+            Ok(runtime)
+                if matches!(
+                    runtime.runtime_flavor(),
+                    tokio::runtime::RuntimeFlavor::MultiThread
+                ) =>
+            {
+                let _ = tokio::task::block_in_place(|| runtime.block_on(handle));
+            }
+            // A single-threaded runtime cannot wait here without stopping
+            // the tasks the work may need, such as the registry's; the
+            // work finishes on its own thread.
+            _ => {}
+        }
+    }
+}
+
+/// `off_worker` for a step of a launch. A single-threaded runtime, such as
+/// a provider admission's, has no shared worker to free, and a step it left
+/// on another thread would outlive a cancellation: the step runs in place,
+/// so its job is cleaned up before whoever cancelled the launch goes on.
+#[cfg(any(target_os = "macos", target_os = "linux", windows))]
+async fn launch_step<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    match tokio::runtime::Handle::current().runtime_flavor() {
+        tokio::runtime::RuntimeFlavor::CurrentThread => Ok(work()),
+        _ => off_worker(work).await,
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod unix {
     use super::*;
@@ -381,51 +441,11 @@ mod unix {
             }
         }
     }
-    /// Run `work`, which owns a job, on a blocking thread, so its waits,
-    /// system calls and registry writes hold no async worker. Dropped before
-    /// the work finishes, this still waits for it, and the job it returns is
-    /// then cleaned up as any dropped one is.
-    pub(super) async fn off_worker<T: Send + 'static>(
-        work: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, String> {
-        let mut working = Working(Some(tokio::task::spawn_blocking(work)));
-        let handle = working.0.as_mut().expect("the work just started");
-        let finished = handle.await;
-        working.0 = None;
-        finished.map_err(|error| match error.try_into_panic() {
-            Ok(panic) => std::panic::resume_unwind(panic),
-            Err(_) => "Provider runtime ownership ended with the app".into(),
-        })
-    }
-    struct Working<T>(Option<tokio::task::JoinHandle<T>>);
-    impl<T> Drop for Working<T> {
-        fn drop(&mut self) {
-            let Some(handle) = self.0.take() else { return };
-            // Finished, its job is dropped with the handle, as before.
-            if handle.is_finished() {
-                return;
-            }
-            match tokio::runtime::Handle::try_current() {
-                Ok(runtime)
-                    if matches!(
-                        runtime.runtime_flavor(),
-                        tokio::runtime::RuntimeFlavor::MultiThread
-                    ) =>
-                {
-                    let _ = tokio::task::block_in_place(|| runtime.block_on(handle));
-                }
-                // A single-threaded runtime cannot wait here without stopping
-                // the tasks the work may need, such as the registry's; the
-                // work finishes on its own thread.
-                _ => {}
-            }
-        }
-    }
 }
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::unix::{JobMode, check_launch_values, off_worker};
+    use super::unix::{JobMode, check_launch_values};
     use super::*;
     use crate::root_exit::platform::{Notice, mac::ExitQueue};
     use crate::stderr_tail::StderrCapture;
@@ -450,18 +470,6 @@ mod mac {
         net::{UnixListener, UnixStream},
         time,
     };
-    /// `off_worker` for a step of a launch. A single-threaded runtime, such as
-    /// a provider admission's, has no shared worker to free, and a step it left
-    /// on another thread would outlive a cancellation: the step runs in place,
-    /// so its job is cleaned up before whoever cancelled the launch goes on.
-    async fn launch_step<T: Send + 'static>(
-        work: impl FnOnce() -> T + Send + 'static,
-    ) -> Result<T, String> {
-        match tokio::runtime::Handle::current().runtime_flavor() {
-            tokio::runtime::RuntimeFlavor::CurrentThread => Ok(work()),
-            _ => off_worker(work).await,
-        }
-    }
     const LAUNCH_READY: u8 = b'R';
     const LAUNCH_AUTHORIZED: u8 = b'A';
     pub type Input = UnixStream;

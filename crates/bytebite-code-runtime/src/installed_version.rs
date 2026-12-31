@@ -12,6 +12,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{Mutex, MutexGuard, PoisonError},
 };
+use tokio::sync::watch;
 
 /// The program one version was read from, for one configuration folder.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,41 +28,196 @@ struct Known {
     version: String,
 }
 
-/// What this process has read. `forgotten` counts the calls that dropped
-/// entries, so a version read across one is not kept.
+/// One read of a program that concurrent admissions wait on instead of
+/// starting their own probe.
+struct InFlight {
+    id: u64,
+    binary: &'static str,
+    program: Program,
+    completion: watch::Sender<Option<Result<String, String>>>,
+}
+
+/// What this process has read. `forgotten` counts the calls that dropped a
+/// provider's entries, so a version read across one is not kept.
 struct Versions {
     known: Vec<Known>,
-    forgotten: u64,
+    flights: Vec<InFlight>,
+    next_flight: u64,
+    forgotten: Vec<(&'static str, u64)>,
 }
 
 static VERSIONS: Mutex<Versions> = Mutex::new(Versions {
     known: Vec::new(),
-    forgotten: 0,
+    flights: Vec::new(),
+    next_flight: 0,
+    forgotten: Vec::new(),
 });
+
+impl Versions {
+    fn forgotten_count(&self, binary: &'static str) -> u64 {
+        self.forgotten
+            .iter()
+            .find_map(|(name, count)| (*name == binary).then_some(*count))
+            .unwrap_or(0)
+    }
+
+    fn forget(&mut self, binary: &'static str) {
+        match self.forgotten.iter_mut().find(|(name, _)| *name == binary) {
+            Some((_, count)) => *count += 1,
+            None => self.forgotten.push((binary, 1)),
+        }
+        self.known.retain(|known| known.binary != binary);
+        self.flights.retain(|flight| flight.binary != binary);
+    }
+}
 
 fn versions() -> MutexGuard<'static, Versions> {
     VERSIONS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+enum Claim {
+    Waiter(watch::Receiver<Option<Result<String, String>>>),
+    Leader {
+        id: u64,
+        completion: watch::Sender<Option<Result<String, String>>>,
+        forgotten: u64,
+    },
+}
+
+/// Removes the in-flight entry when its leader finishes, fails or is dropped.
+/// Dropping the sender wakes waiters with an error so they read again.
+struct FlightGuard {
+    id: u64,
+    completion: Option<watch::Sender<Option<Result<String, String>>>>,
+}
+
+impl FlightGuard {
+    fn finish(mut self, result: &Result<String, String>) {
+        let completion = self.completion.take();
+        if let Some(completion) = &completion {
+            completion.send_replace(Some(result.clone()));
+        }
+        versions().flights.retain(|flight| flight.id != self.id);
+    }
+}
+
+impl Drop for FlightGuard {
+    fn drop(&mut self) {
+        versions().flights.retain(|flight| flight.id != self.id);
+        drop(self.completion.take());
+    }
+}
+
+async fn wait_for_flight(
+    mut completion: watch::Receiver<Option<Result<String, String>>>,
+) -> Option<Result<String, String>> {
+    loop {
+        let result = completion.borrow_and_update().clone();
+        if let Some(result) = result {
+            return Some(result);
+        }
+        if completion.changed().await.is_err() {
+            return None;
+        }
+    }
+}
+
 impl ProviderExecutable {
     /// The version of the program at `path`: the one it printed when it is
-    /// still the same file, otherwise what `probe` reads now.
+    /// still the same file, otherwise what `probe` reads now. Concurrent
+    /// calls for the same file share one read.
     pub async fn known_version(
         &self,
         path: &Path,
         home: Option<&Path>,
         probe: impl Future<Output = Result<String, String>>,
     ) -> Result<String, String> {
-        let program = self.program(path, home).await;
-        if let Some(program) = &program
-            && let Some(known) = versions()
-                .known
-                .iter()
-                .find(|known| known.binary == self.binary && known.program == *program)
-        {
-            return Ok(known.version.clone());
+        let mut probe = std::pin::pin!(probe);
+        let mut program = self.program(path, home).await;
+        loop {
+            let Some(current) = program.clone() else {
+                // A script or shim chooses what runs: read it every time.
+                return (&mut probe).await;
+            };
+            let claim = {
+                let mut versions = versions();
+                if let Some(known) = versions
+                    .known
+                    .iter()
+                    .find(|known| known.binary == self.binary && known.program == current)
+                {
+                    return Ok(known.version.clone());
+                }
+                if let Some(flight) = versions
+                    .flights
+                    .iter()
+                    .find(|flight| flight.binary == self.binary && flight.program == current)
+                {
+                    Claim::Waiter(flight.completion.subscribe())
+                } else {
+                    versions.next_flight += 1;
+                    let id = versions.next_flight;
+                    let (completion, _) = watch::channel(None);
+                    // A failed or cancelled read leaves nothing behind.
+                    versions.known.retain(|known| {
+                        known.binary != self.binary
+                            || known.program.path != current.path
+                            || known.program.home != current.home
+                    });
+                    versions.flights.push(InFlight {
+                        id,
+                        binary: self.binary,
+                        program: current.clone(),
+                        completion: completion.clone(),
+                    });
+                    Claim::Leader {
+                        id,
+                        completion,
+                        forgotten: versions.forgotten_count(self.binary),
+                    }
+                }
+            };
+            match claim {
+                Claim::Waiter(completion) => {
+                    if let Some(result) = wait_for_flight(completion).await {
+                        return result;
+                    }
+                    // The leader was cancelled before it could answer; the
+                    // program may have changed, so read it again and retry.
+                    program = self.program(path, home).await;
+                }
+                Claim::Leader {
+                    id,
+                    completion,
+                    forgotten,
+                } => {
+                    let guard = FlightGuard {
+                        id,
+                        completion: Some(completion),
+                    };
+                    let result = (&mut probe).await;
+                    // The file read is the file kept only if it stayed the
+                    // same meanwhile.
+                    if let Ok(version) = &result
+                        && self.program(path, home).await.as_ref() == Some(&current)
+                    {
+                        let mut versions = versions();
+                        if versions.forgotten_count(self.binary) == forgotten {
+                            versions.known.retain(|known| {
+                                !(known.binary == self.binary && known.program == current)
+                            });
+                            versions.known.push(Known {
+                                binary: self.binary,
+                                program: current,
+                                version: version.clone(),
+                            });
+                        }
+                    }
+                    guard.finish(&result);
+                    return result;
+                }
+            }
         }
-        self.read_version(program, path, home, probe).await
     }
 
     /// What `probe` reads now, whatever was known, and known from here on.
@@ -78,9 +234,7 @@ impl ProviderExecutable {
     /// Read this provider's version again next time, after a launch or a
     /// handshake failed or its installation may have changed.
     pub fn forget_versions(&self) {
-        let mut versions = versions();
-        versions.forgotten += 1;
-        versions.known.retain(|known| known.binary != self.binary);
+        versions().forget(self.binary);
     }
 
     async fn read_version(
@@ -100,7 +254,7 @@ impl ProviderExecutable {
                         || known.program.home != program.home
                 });
             }
-            versions.forgotten
+            versions.forgotten_count(self.binary)
         };
         let version = probe.await?;
         // The file read is the file kept only if it stayed the same meanwhile.
@@ -108,7 +262,10 @@ impl ProviderExecutable {
             && self.program(path, home).await.as_ref() == Some(&program)
         {
             let mut versions = versions();
-            if versions.forgotten == forgotten {
+            if versions.forgotten_count(self.binary) == forgotten {
+                versions
+                    .known
+                    .retain(|known| !(known.binary == self.binary && known.program == program));
                 versions.known.push(Known {
                     binary: self.binary,
                     program,
@@ -267,7 +424,14 @@ impl FileIdentity {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::cell::Cell;
+    use std::{
+        cell::Cell,
+        sync::{
+            Arc,
+            atomic::{AtomicU32, Ordering},
+        },
+        time::Duration,
+    };
 
     fn cli(binary: &'static str) -> ProviderExecutable {
         ProviderExecutable {
@@ -390,6 +554,94 @@ mod tests {
             }
             assert_eq!(probes.get(), 2, "{}", path.display());
         }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn concurrent_admissions_share_one_version_probe() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture-concurrent");
+        write_program(&path, "1.0");
+        let probes = Arc::new(AtomicU32::new(0));
+        let mut tasks = Vec::new();
+        for _ in 0..16 {
+            let path = path.clone();
+            let probes = probes.clone();
+            tasks.push(tokio::spawn(async move {
+                let cli = cli("fixture-concurrent");
+                let probe_path = path.clone();
+                cli.known_version(&path, None, async move {
+                    probes.fetch_add(1, Ordering::SeqCst);
+                    // Keep the read in flight while the other admissions join it.
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    let bytes = std::fs::read(&probe_path).unwrap();
+                    Ok(String::from_utf8_lossy(&bytes[4..]).into_owned())
+                })
+                .await
+            }));
+        }
+        for task in tasks {
+            assert_eq!(task.await.unwrap().unwrap(), "1.0");
+        }
+        assert_eq!(
+            probes.load(Ordering::SeqCst),
+            1,
+            "one probe for 16 admissions"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_cancelled_probe_is_cleaned_up_for_the_next_admission() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture-cancel");
+        write_program(&path, "1.0");
+        let (started, waiting) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn({
+            let path = path.clone();
+            async move {
+                let cli = cli("fixture-cancel");
+                cli.known_version(&path, None, async move {
+                    let _ = started.send(());
+                    std::future::pending::<Result<String, String>>().await
+                })
+                .await
+            }
+        });
+        waiting.await.unwrap();
+        task.abort();
+        let _ = task.await;
+        let cli = cli("fixture-cancel");
+        let result = tokio::time::timeout(
+            Duration::from_secs(2),
+            cli.known_version(&path, None, async { Ok("1.0".into()) }),
+        )
+        .await
+        .expect("the cancelled flight was cleaned up")
+        .unwrap();
+        assert_eq!(result, "1.0");
+    }
+
+    #[tokio::test]
+    async fn repeated_checks_keep_a_single_known_entry() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("fixture-dedup");
+        write_program(&path, "1.0");
+        let cli = cli("fixture-dedup");
+        for _ in 0..2 {
+            assert_eq!(
+                cli.check_version(&path, None, async { Ok("1.0".into()) })
+                    .await
+                    .unwrap(),
+                "1.0"
+            );
+        }
+        assert_eq!(
+            versions()
+                .known
+                .iter()
+                .filter(|known| known.binary == "fixture-dedup")
+                .count(),
+            1
+        );
     }
 
     #[test]

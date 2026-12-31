@@ -12,6 +12,176 @@ use std::{
     ptr,
 };
 
+/// Wait until the host closes the control socket or the shell exits.
+fn wait_for_host_or_child(child: &mut std::process::Child, input: libc::c_int) -> io::Result<()> {
+    if child.try_wait()?.is_some() {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        wait_with_kqueue(child.id(), input)
+    }
+    #[cfg(target_os = "linux")]
+    {
+        wait_with_pidfd(child, input)
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    {
+        wait_polling(child, input)
+    }
+}
+
+/// Event-driven wait on both descriptors: the kqueue reports host input/EOF
+/// and the shell's exit, whichever comes first.
+#[cfg(target_os = "macos")]
+fn wait_with_kqueue(pid: u32, input: libc::c_int) -> io::Result<()> {
+    use std::{
+        os::fd::{AsRawFd, FromRawFd, OwnedFd},
+        ptr::null_mut,
+    };
+    // SAFETY: kqueue returns a fresh descriptor or -1.
+    let raw = unsafe { libc::kqueue() };
+    if raw < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: `raw` is a fresh descriptor owned by this value.
+    let queue = unsafe { OwnedFd::from_raw_fd(raw) };
+    let changes = [
+        libc::kevent {
+            ident: input as usize,
+            filter: libc::EVFILT_READ,
+            flags: libc::EV_ADD | libc::EV_ENABLE,
+            fflags: 0,
+            data: 0,
+            udata: null_mut(),
+        },
+        libc::kevent {
+            ident: pid as usize,
+            filter: libc::EVFILT_PROC,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_EXIT,
+            data: 0,
+            udata: null_mut(),
+        },
+    ];
+    // SAFETY: initialized changes and no receive list.
+    let registered = unsafe {
+        libc::kevent(
+            queue.as_raw_fd(),
+            changes.as_ptr(),
+            changes.len() as libc::c_int,
+            null_mut(),
+            0,
+            std::ptr::null(),
+        )
+    };
+    if registered < 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            // The shell exited before its process event could be registered.
+            return Ok(());
+        }
+        return Err(error);
+    }
+    loop {
+        // SAFETY: an all-zero kevent is a valid output buffer.
+        let mut event: libc::kevent = unsafe { std::mem::zeroed() };
+        // SAFETY: no changes, room for one event and no timeout: wait for
+        // either the host's input/EOF or the shell's exit.
+        let ready = unsafe {
+            libc::kevent(
+                queue.as_raw_fd(),
+                std::ptr::null(),
+                0,
+                &mut event,
+                1,
+                std::ptr::null(),
+            )
+        };
+        if ready > 0 {
+            return Ok(());
+        }
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// Event-driven wait on the host descriptor and a pidfd for the shell. Older
+/// kernels or sandboxes without pidfds fall back to bounded polling.
+#[cfg(target_os = "linux")]
+fn wait_with_pidfd(child: &mut std::process::Child, input: libc::c_int) -> io::Result<()> {
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    // SAFETY: pidfd_open returns a fresh descriptor or -1.
+    let raw = unsafe { libc::syscall(libc::SYS_pidfd_open, child.id(), 0) };
+    if raw < 0 {
+        let error = io::Error::last_os_error();
+        if error.raw_os_error() == Some(libc::ESRCH) {
+            return Ok(());
+        }
+        if matches!(error.raw_os_error(), Some(libc::ENOSYS) | Some(libc::EPERM)) {
+            return wait_polling(child, input);
+        }
+        return Err(error);
+    }
+    // SAFETY: `raw` is a fresh pidfd owned by this value.
+    let pidfd = unsafe { OwnedFd::from_raw_fd(raw as libc::c_int) };
+    loop {
+        let mut fds = [
+            libc::pollfd {
+                fd: input,
+                events: libc::POLLIN,
+                revents: 0,
+            },
+            libc::pollfd {
+                fd: pidfd.as_raw_fd(),
+                events: libc::POLLIN,
+                revents: 0,
+            },
+        ];
+        // SAFETY: two initialized descriptors, no timeout.
+        let ready = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, -1) };
+        if ready > 0 {
+            return Ok(());
+        }
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
+
+/// Bounded polling for platforms without process event descriptors.
+#[cfg(not(target_os = "macos"))]
+fn wait_polling(child: &mut std::process::Child, input: libc::c_int) -> io::Result<()> {
+    loop {
+        if child.try_wait()?.is_some() {
+            return Ok(());
+        }
+        let mut event = libc::pollfd {
+            fd: input,
+            events: libc::POLLIN,
+            revents: 0,
+        };
+        // SAFETY: one initialized poll descriptor.
+        let ready = unsafe { libc::poll(&mut event, 1, 250) };
+        if ready > 0 {
+            return Ok(());
+        }
+        if ready < 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != io::ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+    }
+}
+
 fn send_master(master: &File) -> io::Result<()> {
     let mut ready = b'P';
     let mut vec = libc::iovec {
@@ -132,26 +302,52 @@ pub fn run() -> io::Result<()> {
     drop(master);
     if sent.is_ok() {
         // Monitor EOF even while a foreground program is blocked on PTY I/O.
-        loop {
-            if matches!(child.try_wait(), Ok(Some(_)) | Err(_)) {
-                break;
-            }
-            let mut event = libc::pollfd {
-                fd: 0,
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            // SAFETY: one initialized poll descriptor.
-            let rc = unsafe { libc::poll(&mut event, 1, 250) };
-            if rc > 0 || (rc < 0 && io::Error::last_os_error().kind() != io::ErrorKind::Interrupted)
-            {
-                break;
-            }
-        }
+        let _ = wait_for_host_or_child(&mut child, 0);
     }
     let _ = child.kill();
     let _ = child.wait();
     #[cfg(target_os = "macos")]
     cleanup();
     sent
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        os::{fd::AsRawFd, unix::net::UnixStream},
+        process::Command,
+        time::{Duration, Instant},
+    };
+
+    fn child(script: &str) -> std::process::Child {
+        Command::new("/bin/sh")
+            .arg("-c")
+            .arg(script)
+            .spawn()
+            .unwrap()
+    }
+
+    #[test]
+    fn exits_when_the_child_ends_with_host_input_open() {
+        let (_input, _peer) = UnixStream::pair().unwrap();
+        let mut child = child("sleep 0.1");
+        let started = Instant::now();
+        wait_for_host_or_child(&mut child, _input.as_raw_fd()).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+
+    #[test]
+    fn exits_when_the_host_closes_while_the_child_runs() {
+        let (input, peer) = UnixStream::pair().unwrap();
+        let mut child = child("sleep 30");
+        drop(peer);
+        let started = Instant::now();
+        wait_for_host_or_child(&mut child, input.as_raw_fd()).unwrap();
+        assert!(started.elapsed() < Duration::from_secs(2));
+        let _ = child.kill();
+        let _ = child.wait();
+    }
 }

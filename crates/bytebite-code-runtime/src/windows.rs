@@ -160,6 +160,7 @@ struct Token {
     root: Option<Identity>,
 }
 
+#[derive(Clone, Copy)]
 enum JobMode {
     Protocol,
     Probe,
@@ -427,34 +428,83 @@ impl Job {
     ) -> Result<(Self, Input, Output), String> {
         check_launch_values(home_environment, values)?;
         let path_environment = provider_path().await;
-        let (program, script) = program(executable, path_environment.as_deref())?;
-        check_executable(&program)?;
-        let arguments: Vec<&str> = script
+        let executable = executable.to_path_buf();
+        let workspace = workspace.to_path_buf();
+        let arguments: Vec<String> = arguments.iter().map(|a| (*a).to_owned()).collect();
+        let home_environment =
+            home_environment.map(|(key, home)| (key.to_owned(), home.to_path_buf()));
+        let values: Vec<(String, String)> = values
             .iter()
-            .map(String::as_str)
-            .chain(arguments.iter().copied())
+            .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
             .collect();
-        let command_line = command_line(&program, &arguments)?;
-        let directory = path_spelling::plain(workspace.to_path_buf());
-        check_path(&directory, "working folder")?;
-        let environment = environment_block(
-            policy.withheld_environment,
-            path_environment,
-            home_environment,
-            values,
-        )?;
+        // A probe's or installer's child reads no input, so closing ours
+        // asks it nothing: it is ended at once instead (GEN-298).
+        let exit_grace = policy.exit_grace.map(|grace| match mode {
+            JobMode::Protocol | JobMode::Request => grace,
+            JobMode::Probe | JobMode::JoinedProbe | JobMode::CapturedProbe => ExitGrace {
+                after_input_closed: Duration::ZERO,
+                ..grace
+            },
+        });
+        // Resolve the program, build its environment and create the private
+        // transport off the async worker.
         let transport = |e: io::Error| format!("Could not open private Provider transport: {e}");
-        // The pipes are connected before the provider exists, so nothing
-        // but this process and the provider can hold either end.
-        let input = matches!(mode, JobMode::Protocol | JobMode::Request)
-            .then(|| Pipe::create(Direction::ToProvider))
-            .transpose()
-            .map_err(transport)?;
-        let output = Pipe::create(Direction::FromProvider).map_err(transport)?;
-        let stderr = matches!(mode, JobMode::Protocol | JobMode::CapturedProbe)
-            .then(|| Pipe::create(Direction::FromProvider))
-            .transpose()
-            .map_err(transport)?;
+        type Prepared = (
+            PathBuf,
+            Vec<u16>,
+            Vec<u16>,
+            PathBuf,
+            Option<Pipe>,
+            Pipe,
+            Option<Pipe>,
+        );
+        let (program, command_line, environment, directory, input, output, stderr) =
+            launch_step(move || -> Result<Prepared, String> {
+                let (program, script) = program(&executable, path_environment.as_deref())?;
+                check_executable(&program)?;
+                let arguments: Vec<&str> = script
+                    .iter()
+                    .map(String::as_str)
+                    .chain(arguments.iter().map(String::as_str))
+                    .collect();
+                let command_line = command_line(&program, &arguments)?;
+                let directory = path_spelling::plain(workspace);
+                check_path(&directory, "working folder")?;
+                let home = home_environment
+                    .as_ref()
+                    .map(|(key, home)| (key.as_str(), home.as_path()));
+                let values: Vec<(&str, &str)> = values
+                    .iter()
+                    .map(|(key, value)| (key.as_str(), value.as_str()))
+                    .collect();
+                let environment = environment_block(
+                    policy.withheld_environment,
+                    path_environment,
+                    home,
+                    &values,
+                )?;
+                // The pipes are connected before the provider exists, so
+                // nothing but this process and the provider can hold either end.
+                let input = matches!(mode, JobMode::Protocol | JobMode::Request)
+                    .then(|| Pipe::create(Direction::ToProvider))
+                    .transpose()
+                    .map_err(transport)?;
+                let output = Pipe::create(Direction::FromProvider).map_err(transport)?;
+                let stderr = matches!(mode, JobMode::Protocol | JobMode::CapturedProbe)
+                    .then(|| Pipe::create(Direction::FromProvider))
+                    .transpose()
+                    .map_err(transport)?;
+                Ok((
+                    program,
+                    command_line,
+                    environment,
+                    directory,
+                    input,
+                    output,
+                    stderr,
+                ))
+            })
+            .await??;
         for pipe in input.iter().chain([&output]).chain(stderr.iter()) {
             pipe.server.connect().await.map_err(transport)?;
         }
@@ -472,67 +522,71 @@ impl Job {
             }
             None => (None, null_device(true).map_err(transport)?),
         };
-        let name = job_name();
-        let job_handle = create_job(&name)?;
-        // Suspended, inside its job from creation, inheriting exactly these
-        // three handles (platform seam 6).
-        let launch = start_suspended(Start {
-            application: &program,
-            command_line,
-            environment: &environment,
-            directory: &directory,
-            stdio: [&child_input, &child_output, &child_error],
-            job: &job_handle,
-        })
-        .map_err(|e| format!("Could not start {}: {e}", program.display()))?;
-        // The provider has its own copies; ours would keep its input open
-        // and its output from ending.
-        drop((child_input, child_output, child_error));
-        let created = creation_time(&launch.process);
-        let mut job = Self {
-            root: Identity {
-                pid: launch.pid,
-                ..no_identity()
-            },
-            name,
-            job: Some(Arc::new(job_handle)),
-            process: Some(launch.process),
-            cleaned: false,
-            registry,
-            stderr: None,
-            retry_off_worker: false,
-            // A probe's or installer's child reads no input, so closing ours
-            // asks it nothing: it is ended at once instead (GEN-298).
-            exit_grace: policy.exit_grace.map(|grace| match mode {
-                JobMode::Protocol | JobMode::Request => grace,
-                JobMode::Probe | JobMode::JoinedProbe | JobMode::CapturedProbe => ExitGrace {
-                    after_input_closed: Duration::ZERO,
-                    ..grace
+        // Process and job creation plus the durable ownership record block;
+        // keep them off the async worker.
+        let (mut job, thread) = launch_step(move || -> Result<(Job, PrimaryThread), String> {
+            let name = job_name();
+            let job_handle = create_job(&name)?;
+            // Suspended, inside its job from creation, inheriting exactly
+            // these three handles (platform seam 6).
+            let launch = start_suspended(Start {
+                application: &program,
+                command_line,
+                environment: &environment,
+                directory: &directory,
+                stdio: [&child_input, &child_output, &child_error],
+                job: &job_handle,
+            })
+            .map_err(|e| format!("Could not start {}: {e}", program.display()))?;
+            // The provider has its own copies; ours would keep its input open
+            // and its output from ending.
+            drop((child_input, child_output, child_error));
+            let created = creation_time(&launch.process);
+            let pid = launch.pid;
+            let process = launch.process;
+            let thread = launch.thread;
+            let mut job = Self {
+                root: Identity {
+                    pid,
+                    ..no_identity()
                 },
-            }),
-        };
-        // From here every early return drops `job`, which terminates the
-        // still suspended provider and removes its record.
-        let created =
-            created.map_err(|e| format!("Provider runtime kernel identity is unavailable: {e}"))?;
-        job.root = Identity {
-            pid: launch.pid,
-            unique_id: created,
-            pid_version: 0,
-            coalition: job_coalition(&job.name),
-        };
-        if let Some(handle) = &job.job {
-            register_owned_job(job.root.coalition, handle);
-        }
-        job.record()?;
+                name,
+                job: Some(Arc::new(job_handle)),
+                process: Some(process),
+                cleaned: false,
+                registry,
+                stderr: None,
+                retry_off_worker: false,
+                exit_grace,
+            };
+            // From here every early return drops `job`, which terminates the
+            // still suspended provider and removes its record.
+            let created = created
+                .map_err(|e| format!("Provider runtime kernel identity is unavailable: {e}"))?;
+            job.root = Identity {
+                pid,
+                unique_id: created,
+                pid_version: 0,
+                coalition: job_coalition(&job.name),
+            };
+            if let Some(handle) = &job.job {
+                register_owned_job(job.root.coalition, handle);
+            }
+            job.record()?;
+            Ok((job, thread))
+        })
+        .await??;
         job.stderr = stderr_server.map(StderrCapture::start);
-        let thread = launch.thread;
         // The irrevocable start decision, serialized with engine refusal.
-        let mut start = || resume(&thread);
-        match &job.registry {
-            Some(registry) => registry.authorize_start(&mut start)?,
-            None => start()?,
-        }
+        let job = launch_step(move || -> Result<Job, String> {
+            let mut start = || resume(&thread);
+            match &job.registry {
+                Some(registry) => registry.authorize_start(&mut start)?,
+                None => start()?,
+            }
+            Ok(job)
+        })
+        .await??;
         Ok((job, Input(input_server), output_server))
     }
     pub fn members(&self) -> Result<Vec<Identity>, String> {

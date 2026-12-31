@@ -397,6 +397,137 @@ async fn list_models(runtime: &mut Runtime, id_prefix: &str) -> Result<Vec<Model
     Ok(models)
 }
 
+impl CodexProvider {
+    /// Inspect for a title: reuse the turn's known native version when the
+    /// file is still the same; scripts, shims and failed reads still probe.
+    async fn inspect_with_known_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<ProviderAvailability, String> {
+        self.inspect_reading_version(workspace, registry, &mut None, true)
+            .await
+            .map_err(|error| error.message)
+    }
+
+    async fn inspect_reading_version(
+        &self,
+        workspace: PathBuf,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+        installed: &mut Option<String>,
+        reuse_known_version: bool,
+    ) -> Result<ProviderAvailability, InspectionError> {
+        let (generation, executable) = {
+            let mut selected = self.executable.lock().unwrap();
+            selected.generation = selected
+                .generation
+                .checked_add(1)
+                .ok_or("Codex setup generation exhausted")?;
+            // Invalidate before discovery: even a missing CLI supersedes older work.
+            if self.search.is_some() {
+                selected.path = None;
+            }
+            (selected.generation, selected.path.clone())
+        };
+        let executable = match &self.search {
+            Some(search) => search.resolve_for_check(&CODEX_EXECUTABLE).await?,
+            None => executable.filter(|path| path.is_file()).ok_or_else(|| InspectionError::missing("Codex is not available. Install Codex or correct the executable path and retry setup."))?,
+        };
+        let version = inspection_version(
+            reuse_known_version,
+            self.known_version(&executable, &workspace, registry.clone()),
+            self.check_version(&executable, &workspace, registry.clone()),
+        )
+        .await?;
+        *installed = Some(version.clone());
+        let compatibility = compatibility::classify(&version);
+        if compatibility.refusal().is_some() {
+            return Ok(ProviderAvailability {
+                executable: executable.to_string_lossy().into(),
+                title_unavailable_reason: None,
+                version,
+                compatibility,
+                models: Vec::new(),
+            });
+        }
+        let codex_home = self.configuration_directory(&workspace);
+        let cache_before = models_cache::snapshot(codex_home.as_deref()).await;
+        let spawned_at = std::time::SystemTime::now();
+        let mut runtime = Runtime::spawn(
+            &executable,
+            &workspace,
+            self.trace_output(),
+            registry,
+            ModePolicy::for_id("workspace-write")?,
+            self.home_environment(),
+        )
+        .await
+        .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
+        let result = async {
+            runtime
+                .initialize(false)
+                .await
+                .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
+            let account = runtime
+                .rpc(
+                    "bytebite-code:account",
+                    "account/read",
+                    json!({"refreshToken":false}),
+                )
+                .await?;
+            match account.get("account") {
+                Some(Value::Null) => return Err(InspectionError::signed_out(
+                    "Codex is not signed in. Sign in from Settings → Providers, then retry setup.")),
+                Some(Value::Object(_)) => {}
+                _ => return Err(InspectionError::from("Codex account status is invalid")),
+            }
+            let config = runtime
+                .rpc(
+                    "bytebite-code:config",
+                    "config/read",
+                    json!({"includeLayers":true}),
+                )
+                .await?;
+            ModePolicy::for_id("workspace-write")?.verify_config(&config)?;
+            let title_unavailable_reason =
+                title_configuration::unavailable_reason(&config).map(str::to_owned);
+            let mut models = list_models(&mut runtime, "bytebite-code:models").await?;
+            // App-server refreshes models_cache.json online at startup. Wait briefly
+            // when the cache belongs to an older CLI version or has aged, then list
+            // again so newly released models appear right after an update.
+            let cli_version = models_cache::normalized_cli_version(&version);
+            if let Some(cache_before) = &cache_before
+                && cache_before.wait_for_refresh(cli_version, spawned_at).await
+                && let Ok(refreshed) =
+                    list_models(&mut runtime, "bytebite-code:models-refreshed").await
+            {
+                models = refreshed;
+            }
+            Ok(ProviderAvailability {
+                executable: executable.to_string_lossy().into(),
+                title_unavailable_reason,
+                compatibility,
+                version,
+                models,
+            })
+        }
+        .await;
+        let cleanup = runtime.shutdown().await;
+        let availability = result.map_err(|mut error| {
+            error.message = runtime_job::with_cleanup_error(error.message, &cleanup);
+            error
+        })?;
+        cleanup?;
+        let mut selected = self.executable.lock().unwrap();
+        // Cleanup may finish after a newer inspection. Only its own generation
+        // can select an executable; an old success cannot undo a newer failure.
+        if selected.generation == generation {
+            selected.path = Some(executable);
+        }
+        Ok(availability)
+    }
+}
+
 #[async_trait]
 impl Provider for CodexProvider {
     fn extension_home(&self) -> Option<PathBuf> {
@@ -729,111 +860,8 @@ impl Provider for CodexProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
-        let (generation, executable) = {
-            let mut selected = self.executable.lock().unwrap();
-            selected.generation = selected
-                .generation
-                .checked_add(1)
-                .ok_or("Codex setup generation exhausted")?;
-            // Invalidate before discovery: even a missing CLI supersedes older work.
-            if self.search.is_some() {
-                selected.path = None;
-            }
-            (selected.generation, selected.path.clone())
-        };
-        let executable = match &self.search {
-            Some(search) => search.resolve_for_check(&CODEX_EXECUTABLE).await?,
-            None => executable.filter(|path| path.is_file()).ok_or_else(|| InspectionError::missing("Codex is not available. Install Codex or correct the executable path and retry setup."))?,
-        };
-        let version = self
-            .check_version(&executable, &workspace, registry.clone())
-            .await?;
-        *installed = Some(version.clone());
-        let compatibility = compatibility::classify(&version);
-        if compatibility.refusal().is_some() {
-            return Ok(ProviderAvailability {
-                executable: executable.to_string_lossy().into(),
-                title_unavailable_reason: None,
-                version,
-                compatibility,
-                models: Vec::new(),
-            });
-        }
-        let codex_home = self.configuration_directory(&workspace);
-        let cache_before = models_cache::snapshot(codex_home.as_deref()).await;
-        let spawned_at = std::time::SystemTime::now();
-        let mut runtime = Runtime::spawn(
-            &executable,
-            &workspace,
-            self.trace_output(),
-            registry,
-            ModePolicy::for_id("workspace-write")?,
-            self.home_environment(),
-        )
-        .await
-        .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
-        let result = async {
-            runtime
-                .initialize(false)
-                .await
-                .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
-            let account = runtime
-                .rpc(
-                    "bytebite-code:account",
-                    "account/read",
-                    json!({"refreshToken":false}),
-                )
-                .await?;
-            match account.get("account") {
-                Some(Value::Null) => return Err(InspectionError::signed_out(
-                    "Codex is not signed in. Sign in from Settings → Providers, then retry setup.")),
-                Some(Value::Object(_)) => {}
-                _ => return Err(InspectionError::from("Codex account status is invalid")),
-            }
-            let config = runtime
-                .rpc(
-                    "bytebite-code:config",
-                    "config/read",
-                    json!({"includeLayers":true}),
-                )
-                .await?;
-            ModePolicy::for_id("workspace-write")?.verify_config(&config)?;
-            let title_unavailable_reason =
-                title_configuration::unavailable_reason(&config).map(str::to_owned);
-            let mut models = list_models(&mut runtime, "bytebite-code:models").await?;
-            // App-server refreshes models_cache.json online at startup. Wait briefly
-            // when the cache belongs to an older CLI version or has aged, then list
-            // again so newly released models appear right after an update.
-            let cli_version = models_cache::normalized_cli_version(&version);
-            if let Some(cache_before) = &cache_before
-                && cache_before.wait_for_refresh(cli_version, spawned_at).await
-                && let Ok(refreshed) =
-                    list_models(&mut runtime, "bytebite-code:models-refreshed").await
-            {
-                models = refreshed;
-            }
-            Ok(ProviderAvailability {
-                executable: executable.to_string_lossy().into(),
-                title_unavailable_reason,
-                compatibility,
-                version,
-                models,
-            })
-        }
-        .await;
-        let cleanup = runtime.shutdown().await;
-        let availability = result.map_err(|mut error| {
-            error.message = runtime_job::with_cleanup_error(error.message, &cleanup);
-            error
-        })?;
-        cleanup?;
-        let mut selected = self.executable.lock().unwrap();
-        // Cleanup may finish after a newer inspection. Only its own generation
-        // can select an executable; an old success cannot undo a newer failure.
-        if selected.generation == generation {
-            selected.path = Some(executable);
-        }
-        Ok(availability)
+        self.inspect_reading_version(workspace, registry, installed, false)
+            .await
     }
     fn shares_runtime(&self) -> bool {
         true
@@ -924,6 +952,20 @@ impl Provider for CodexProvider {
             selected_policy,
         )))
     }
+}
+
+/// The version an inspection reports. A title inspection reuses the known
+/// version of the turn's native executable, probing when the file is a
+/// script/shim (which `known_version` never keeps) or when reading it fails.
+async fn inspection_version(
+    reuse_known: bool,
+    known: impl std::future::Future<Output = Result<String, String>>,
+    probe: impl std::future::Future<Output = Result<String, String>>,
+) -> Result<String, String> {
+    if reuse_known && let Ok(version) = known.await {
+        return Ok(version);
+    }
+    probe.await
 }
 
 struct AttachedRuntime {
@@ -1984,7 +2026,11 @@ enum CommandOutput {
     Live(CommandOutputTail),
     /// Completed and handed to the engine whole, so not kept here for the rest
     /// of the Turn. A later update that repeats less than that is skipped.
-    Settled { dropped_bytes: u32 },
+    Settled {
+        #[allow(dead_code)]
+        dropped_bytes: u32,
+        retained_bytes: usize,
+    },
 }
 
 impl RetainedItem {
@@ -2002,6 +2048,7 @@ impl RetainedItem {
                 output: if settled {
                     CommandOutput::Settled {
                         dropped_bytes: work.output_dropped_bytes,
+                        retained_bytes: work.output.len(),
                     }
                 } else {
                     CommandOutput::Live(CommandOutputTail::from_output(
@@ -2047,15 +2094,19 @@ fn command_output(aggregate: Option<&str>, prior: Option<&RetainedItem>) -> Opti
         Some(RetainedItem::Command { output, .. }) => Some(output),
         _ => None,
     };
-    let dropped_bytes = match previous {
-        Some(CommandOutput::Live(output)) => output.dropped_bytes(),
-        Some(CommandOutput::Settled { dropped_bytes }) => *dropped_bytes,
-        None => 0,
-    };
-    // A complete authoritative output replaces deltas. A short or absent
-    // aggregate must preserve a known truncated tail and its drop count.
+    // A complete authoritative output replaces deltas. Once a completion was
+    // handed on, a later aggregate replaces it only if it carries more: a
+    // terminal replay with a shorter or empty string never overwrites it.
     if let Some(full) = aggregate
-        && (full.len() > OUTPUT_LIMIT || dropped_bytes == 0)
+        && match previous {
+            Some(CommandOutput::Settled { retained_bytes, .. }) => {
+                full.len() > *retained_bytes || full.len() > OUTPUT_LIMIT
+            }
+            Some(CommandOutput::Live(output)) => {
+                full.len() > OUTPUT_LIMIT || output.dropped_bytes() == 0
+            }
+            None => true,
+        }
     {
         let cut = full.ceil_char_boundary(full.len().saturating_sub(OUTPUT_LIMIT));
         return Some((full[cut..].to_owned(), cut as u32));
@@ -2302,6 +2353,62 @@ fn codex_advertises_the_supported_operations_only() {
 }
 
 #[cfg(test)]
+mod inspection_version_tests {
+    use super::inspection_version;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[tokio::test]
+    async fn a_title_inspection_reuses_a_known_native_version_and_probes_on_failure() {
+        let known_calls = AtomicU32::new(0);
+        let probes = AtomicU32::new(0);
+        let result = inspection_version(
+            true,
+            async {
+                known_calls.fetch_add(1, Ordering::SeqCst);
+                Ok("0.167.0".into())
+            },
+            async {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Ok("probed".into())
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap(), "0.167.0");
+        assert_eq!(
+            (
+                known_calls.load(Ordering::SeqCst),
+                probes.load(Ordering::SeqCst)
+            ),
+            (1, 0)
+        );
+
+        let result = inspection_version(true, async { Err("not cached".into()) }, async {
+            probes.fetch_add(1, Ordering::SeqCst);
+            Ok("0.168.0".into())
+        })
+        .await;
+        assert_eq!(result.unwrap(), "0.168.0");
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+
+        let result = inspection_version(
+            false,
+            async {
+                known_calls.fetch_add(1, Ordering::SeqCst);
+                Ok("0.167.0".into())
+            },
+            async {
+                probes.fetch_add(1, Ordering::SeqCst);
+                Ok("fresh".into())
+            },
+        )
+        .await;
+        assert_eq!(result.unwrap(), "fresh");
+        assert_eq!(known_calls.load(Ordering::SeqCst), 1);
+        assert_eq!(probes.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
 mod file_change_tests {
     use super::*;
 
@@ -2403,8 +2510,23 @@ mod file_change_tests {
             .map(|(_, _, work)| work.unwrap())
         };
         assert!(repeat(Value::Null, &retained).is_none());
-        // A whole aggregate still replaces it.
-        assert_eq!(repeat(json!("all"), &retained).unwrap().output, "all");
+        // A replay with an empty or shorter aggregate never shortens it.
+        assert!(repeat(json!(""), &retained).is_none());
+        assert!(repeat(json!("all"), &retained).is_none());
+        // A longer whole aggregate still replaces it.
+        assert_eq!(
+            repeat(json!("streamed again"), &retained).unwrap().output,
+            "streamed again"
+        );
+        // A short completed output is protected from a shorter replay too.
+        let (work, retained) = settle(json!("short"), None);
+        assert_eq!(work.output, "short");
+        assert!(repeat(json!(""), &retained).is_none());
+        assert!(repeat(json!("th"), &retained).is_none());
+        assert_eq!(
+            repeat(json!("shorter"), &retained).unwrap().output,
+            "shorter"
+        );
         // Of a truncated output only another over the limit is as much.
         let long = "x".repeat(OUTPUT_LIMIT + 3);
         let (work, retained) = settle(json!(long), None);
@@ -2421,9 +2543,12 @@ mod file_change_tests {
         assert!(matches!(
             retained,
             RetainedItem::Command {
-                output: CommandOutput::Settled { dropped_bytes: 3 },
+                output: CommandOutput::Settled {
+                    dropped_bytes: 3,
+                    retained_bytes,
+                },
                 ..
-            }
+            } if retained_bytes == OUTPUT_LIMIT
         ));
     }
 
