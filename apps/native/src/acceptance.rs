@@ -35,10 +35,12 @@ use gpui_component::WindowExt;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    cell::RefCell,
     env,
     fs::{self, File},
     io::{Read, Write},
     path::PathBuf,
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -97,6 +99,13 @@ enum Step {
         x: u16,
         y: u16,
         delta: i16,
+    },
+    /// Input on a fixed schedule with one journal entry at its end, so a
+    /// measured phase holds the app's work and not the driver's.
+    Repeat {
+        count: u16,
+        every_ms: u64,
+        input: Paced,
     },
     Input {
         target: InputTarget,
@@ -397,6 +406,14 @@ enum Action {
     ToggleSidebar,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Paced {
+    ToggleSidebar,
+    Type,
+    Scroll { x: u16, y: u16, delta: i16 },
+}
+
 pub(crate) struct Plan {
     steps: Vec<Step>,
     directory: PathBuf,
@@ -556,7 +573,7 @@ impl Plan {
                 Err(error) => json!({"kind":"native_driver","result":"failed","error":format!("{error:#}")}),
             };
             eprintln!("{record}");
-            if let Err(error) = writeln!(self.log, "{record}") {
+            if let Err(error) = journal(&mut self.log, &record) {
                 eprintln!("native_driver: {error}");
             }
             // The application's normal quit observer owns provider cleanup.
@@ -677,6 +694,7 @@ impl Plan {
             let mut pending_id = None;
             let mut fork_attempt = None;
             let mut painted_output = None;
+            let mut repeated = None;
             match step {
                 Step::HoldReconnect | Step::ReleaseReconnect => {
                     cx.update(|window, cx| -> Result<()> {
@@ -1189,15 +1207,24 @@ impl Plan {
                 Step::Wait { state, timeout_ms } => {
                     ensure!(!state.is_empty(), "empty wait");
                     loop {
-                        let actual = cx.update(|w, cx| snapshot(desktop, w, cx))??;
-                        if state.iter().all(|(key, val)| actual.get(key) == Some(val)) {
-                            observed = Some(actual);
-                            break;
+                        // The full snapshot is for the journal. Building it 40 times
+                        // a second would show up in a scored stream.
+                        let near = desktop.read_with(cx, |d, cx| {
+                            state.iter().all(|(key, val)| {
+                                polled(d, key, cx).is_none_or(|actual| actual == *val)
+                            })
+                        })?;
+                        if near || Instant::now() >= deadline {
+                            let actual = cx.update(|w, cx| snapshot(desktop, w, cx))??;
+                            if state.iter().all(|(key, val)| actual.get(key) == Some(val)) {
+                                observed = Some(actual);
+                                break;
+                            }
+                            ensure!(
+                                Instant::now() < deadline,
+                                "step {index} timed out waiting for {state:?}, observed {actual}"
+                            );
                         }
-                        ensure!(
-                            Instant::now() < deadline,
-                            "step {index} timed out waiting for {state:?}, observed {actual}"
-                        );
                         if background {
                             frame(cx, deadline, false).await?;
                         } else if timeout_ms.is_some_and(|ms| ms > 15_000) {
@@ -1640,35 +1667,38 @@ impl Plan {
                         Ok(())
                     })??;
                 }
-                Step::Scroll { x, y, delta } => cx.update(|w, cx| -> Result<()> {
-                    let position = gpui::point(px(*x as f32), px(*y as f32));
-                    let viewport = w.viewport_size();
+                Step::Scroll { x, y, delta } => {
+                    cx.update(|w, cx| scroll(*x, *y, *delta, w, cx))??;
+                }
+                Step::Repeat {
+                    count,
+                    every_ms,
+                    input,
+                } => {
+                    let count = u32::from(*count);
                     ensure!(
-                        position.x < viewport.width
-                            && position.y < viewport.height
-                            && delta.unsigned_abs() <= 2048,
-                        "invalid scroll"
+                        (1..=128).contains(&count)
+                            && (16..=1000).contains(every_ms)
+                            && start.elapsed() + Duration::from_millis(*every_ms) * count
+                                <= Duration::from_secs(240),
+                        "repeated input outside limits"
                     );
-                    w.dispatch_event(
-                        PlatformInput::MouseMove(MouseMoveEvent {
-                            position,
-                            ..Default::default()
-                        }),
-                        cx,
-                    );
-                    w.dispatch_event(
-                        PlatformInput::Scroll(gpui::ScrollEvent {
-                            position,
-                            delta: gpui::ScrollDelta::Pixels(gpui::point(
-                                px(0.),
-                                px(f32::from(*delta)),
-                            )),
-                            ..Default::default()
-                        }),
-                        cx,
-                    );
-                    Ok(())
-                })??,
+                    let began = Instant::now();
+                    let latencies = Rc::new(RefCell::new(vec![None; count as usize]));
+                    let mut seen = Vec::with_capacity(count as usize);
+                    for turn in 0..count {
+                        cx.update(|w, cx| {
+                            input.perform(turn, desktop, latencies.clone(), w, cx)
+                        })??;
+                        // Absolute times: one late wake must not stretch the series.
+                        let due = Duration::from_millis(*every_ms) * (turn + 1);
+                        cx.background_executor()
+                            .timer(due.saturating_sub(began.elapsed()))
+                            .await;
+                        seen.push(desktop.read_with(cx, |d, cx| input.outcome(d, cx))?);
+                    }
+                    repeated = Some(json!({"seen": seen, "latency_ms": *latencies.borrow()}));
+                }
                 Step::Input {
                     target,
                     text,
@@ -1798,6 +1828,12 @@ impl Plan {
                         !text.is_empty() && text.len() <= 1024 && !text.contains(char::is_control),
                         "expected short printable text"
                     );
+                    if text == "x"
+                        && matches!(step, Step::Text { .. })
+                        && let Some(delay) = cx.update(|_, cx| render::phase(cx))?
+                    {
+                        cx.background_executor().timer(delay).await;
+                    }
                     cx.update(|window, cx| -> Result<()> {
                         if matches!(step, Step::BranchSearch { .. }) {
                             require_branch_search(desktop, window, cx)?;
@@ -2285,6 +2321,9 @@ impl Plan {
             if let Step::Sidebar { control } = step {
                 state["sidebar_action"] = json!(control);
             }
+            if let Some(repeated) = repeated {
+                state["repeated"] = repeated;
+            }
             if let Some(offset) = retry_offset {
                 state["wire_bytes_before_retry"] = json!(offset);
             }
@@ -2319,19 +2358,104 @@ impl Plan {
                     .spawn(async move { image.write_to(&mut file, image::ImageFormat::Png) })
                     .await?;
             }
-            writeln!(
-                self.log,
-                "{}",
-                json!({"kind":"native_driver","protocol":PROTOCOL,"index":index,"op":op,"state":state,"capture":capture,
+            journal(
+                &mut self.log,
+                &json!({"kind":"native_driver","protocol":PROTOCOL,"index":index,"op":op,"state":state,"capture":capture,
                     "at":at,
-                    "name":match step {Step::Mark{name}|Step::AwaitSignal{name}=>Some(name),_=>None}})
+                    "name":match step {Step::Mark{name}|Step::AwaitSignal{name}=>Some(name),_=>None}}),
             )?;
         }
         if let Some(probe) = cx.update(|_, cx| render::take(cx))? {
-            writeln!(self.log, "{probe}")?;
+            journal(&mut self.log, &probe)?;
         }
         Ok(())
     }
+}
+
+// One write per record. Formatting JSON straight into the file makes a system
+// call per token, which measured runs then count as work of the app.
+fn journal(log: &mut File, record: &Value) -> Result<()> {
+    let mut line = serde_json::to_vec(record)?;
+    line.push(b'\n');
+    Ok(log.write_all(&line)?)
+}
+
+impl Paced {
+    fn perform(
+        self,
+        turn: u32,
+        desktop: &WeakEntity<Desktop>,
+        latencies: Rc<RefCell<Vec<Option<f64>>>>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Result<()> {
+        match self {
+            Self::ToggleSidebar => w.dispatch_action(Box::new(crate::ToggleSidebar), cx),
+            Self::Scroll { x, y, delta } => scroll(x, y, delta, w, cx)?,
+            Self::Type => {
+                require_editor(desktop, w, cx)?;
+                // Words, so the text also wraps and breaks.
+                let (key, typed) = match turn % 6 {
+                    5 => ("space".to_owned(), ' '),
+                    _ => ("e".to_owned(), 'e'),
+                };
+                let stroke = Keystroke {
+                    key,
+                    key_char: Some(typed.to_string()),
+                    modifiers: Default::default(),
+                };
+                let sent = Instant::now();
+                ensure!(w.dispatch_keystroke(stroke, cx), "text was not handled");
+                // The first callback runs before the frame that draws the
+                // character, the second one after it.
+                w.on_next_frame(move |w, _| {
+                    w.on_next_frame(move |_, _| {
+                        latencies.borrow_mut()[turn as usize] =
+                            Some(sent.elapsed().as_secs_f64() * 1_000.);
+                    });
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn outcome(self, d: &Desktop, cx: &App) -> Value {
+        let tab = d.tab(d.state(cx).active, cx);
+        match self {
+            Self::ToggleSidebar => json!(d.state(cx).sidebar),
+            Self::Type => json!(tab.map(|t| t.input.read(cx).value().len())),
+            // The Turn, not its index: older pages arrive above it meanwhile.
+            Self::Scroll { .. } => json!(tab.and_then(|t| {
+                let top = t.list.logical_scroll_top().item_ix;
+                Some(&t.history.as_ref()?.turns.get(top)?.id)
+            })),
+        }
+    }
+}
+
+fn scroll(x: u16, y: u16, delta: i16, w: &mut Window, cx: &mut App) -> Result<()> {
+    let position = gpui::point(px(x.into()), px(y.into()));
+    let viewport = w.viewport_size();
+    ensure!(
+        position.x < viewport.width && position.y < viewport.height && delta.unsigned_abs() <= 2048,
+        "invalid scroll"
+    );
+    w.dispatch_event(
+        PlatformInput::MouseMove(MouseMoveEvent {
+            position,
+            ..Default::default()
+        }),
+        cx,
+    );
+    w.dispatch_event(
+        PlatformInput::Scroll(gpui::ScrollEvent {
+            position,
+            delta: gpui::ScrollDelta::Pixels(gpui::point(px(0.), px(f32::from(delta)))),
+            ..Default::default()
+        }),
+        cx,
+    );
+    Ok(())
 }
 
 // Fail a transcript read before the collection is touched. Engine control,
@@ -2507,29 +2631,48 @@ fn sibling_editors<'a>(d: &'a Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
     (panes.next().is_none() && ids[0] != ids[1]).then_some(ids)
 }
 
+/// The keys a scored stream polls for. They mean the same as in `inspect`.
+fn polled(d: &Desktop, key: &str, cx: &App) -> Option<Value> {
+    let tab = d.tab(d.state(cx).active, cx);
+    match key {
+        "status" => Some(json!(tab.and_then(latest_turn).map(|t| t.status))),
+        "reply_bytes" => Some(json!(reply_bytes(tab))),
+        "draft_bytes" => Some(json!(tab.map(|t| t.draft.text.len()))),
+        _ => None,
+    }
+}
+
+fn latest_turn(tab: &super::Conversation) -> Option<&bytebite_code_contracts::TurnOverview> {
+    let control = tab.control()?;
+    control.latest_turn.as_ref().filter(|turn| {
+        tab.session.as_ref() == Some(&control.session_id) && turn.session_id == control.session_id
+    })
+}
+
+fn reply_bytes(tab: Option<&super::Conversation>) -> usize {
+    tab.and_then(|t| t.history.as_ref())
+        .zip(tab.and_then(latest_turn))
+        .and_then(|(history, turn)| history.items.get(&turn.id))
+        .into_iter()
+        .flatten()
+        .filter(|item| item.kind == ItemKind::AssistantMessage)
+        .map(|item| item.text.preview.len())
+        .sum()
+}
+
 fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let tab = d.tab(d.state(cx).active, cx);
     let history = tab.and_then(|t| t.history.as_ref());
     let side = d
         .side_of(d.state(cx).active, cx)
         .and_then(|key| d.tab(key, cx));
-    let turn = tab.and_then(|t| {
-        let control = t.control()?;
-        control.latest_turn.as_ref().filter(|turn| {
-            t.session.as_ref() == Some(&control.session_id) && turn.session_id == control.session_id
-        })
-    });
+    let turn = tab.and_then(latest_turn);
     let session = turn.and_then(|t| d.model.read(cx).session(&t.session_id));
     let undo = &d.sidebar.read(cx).sidebar_state.undo;
     let offer = d.sidebar.read(cx).driver_offer();
     let active_peer = d.sidebar.read(cx).driver_activity_archive(None, cx);
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
-    let text_bytes: usize = replies
-        .into_iter()
-        .flatten()
-        .filter(|item| item.kind == ItemKind::AssistantMessage)
-        .map(|item| item.text.preview.len())
-        .sum();
+    let text_bytes = reply_bytes(tab);
     let viewport = w.viewport_size();
     let peer_group = d.sidebar.read(cx).driver_archive_group();
     let peer_edit = d

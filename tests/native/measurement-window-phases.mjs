@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { existsSync } from 'node:fs'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -34,8 +36,29 @@ async function focusWindow(browser, control, root, host, binary) {
 // AppKit may refuse foreground activation from a background terminal. Use
 // the temporary focus app only before a workload or after its last sample.
 export async function yieldMeasurementFocus(root, host, binary, startUs) {
+  const bundle = await buildFocusApp(root)
+  const args = [String(host), binary]
+  if (startUs !== undefined) args.push(String(startUs))
+  execFileSync('/usr/bin/open', ['-n', '-W', bundle, '--args', ...args], { timeout: 10000 })
+}
+
+/** Keep the temporary app in front for `ms`, then give the focus back. */
+export async function holdMeasurementFocus(root, host, binary, startUs, ms) {
+  const bundle = await buildFocusApp(root)
+  const args = [host, binary, startUs, ms].map(String)
+  const child = spawn('/usr/bin/open', ['-n', '-W', bundle, '--args', ...args], {
+    stdio: 'ignore',
+    timeout: ms + 10000
+  })
+  await once(child, 'spawn')
+  return once(child, 'close')
+}
+
+export async function buildFocusApp(root) {
   const bundle = join(root, 'MeasureFocus.app')
   const contents = join(bundle, 'Contents')
+  const executable = join(contents, 'MacOS', 'MeasureFocus')
+  if (existsSync(executable)) return bundle
   await mkdir(join(contents, 'MacOS'), { recursive: true })
   await writeFile(
     join(contents, 'Info.plist'),
@@ -53,11 +76,9 @@ export async function yieldMeasurementFocus(root, host, binary, startUs) {
     'CoreGraphics',
     fileURLToPath(new URL('./measurement-focus.m', import.meta.url)),
     '-o',
-    join(contents, 'MacOS', 'MeasureFocus')
+    executable
   ])
-  const args = [String(host), binary]
-  if (startUs !== undefined) args.push(String(startUs))
-  execFileSync('/usr/bin/open', ['-n', '-W', bundle, '--args', ...args], { timeout: 10000 })
+  return bundle
 }
 
 export async function watchFocus(browser) {

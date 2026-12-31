@@ -78,6 +78,13 @@ pub(super) fn install(window: &Window, cx: &mut App) {
     }
 }
 
+/// The driver resumes right after a display tick, a person types at any time.
+/// Spread the scored key over the frame so its latency is not always the worst.
+pub(super) fn phase(cx: &App) -> Option<Duration> {
+    let rounds = cx.try_global::<Probe>()?.rows.len() as u64 / 3;
+    Some(Duration::from_millis((rounds * 7 + 5) % 17))
+}
+
 pub(super) fn begin(
     kind: Input,
     desktop: &WeakEntity<Desktop>,

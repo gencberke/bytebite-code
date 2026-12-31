@@ -17,6 +17,7 @@ import { hiddenSummary } from './measurement-hidden.mjs'
 import { analyze, analyzeHidden, summarize } from './measurement-results.mjs'
 import { previewRoute, preparePreview } from './measurement-preview.mjs'
 import { paneRoute, preparePanes } from './measurement-panes.mjs'
+import { analyzeEveryday, everydayRoute, prepareEveryday } from './measurement-everyday.mjs'
 import { historyRoute, historySeed } from './measurement-history.mjs'
 import {
   denseStream,
@@ -37,6 +38,7 @@ const { values } = parseArgs({
     'with-frame-diagnostic': { type: 'boolean', default: false },
     'frame-diagnostic': { type: 'boolean', default: false },
     first: { ...text, default: 'tauri' },
+    everyday: { type: 'boolean', default: false },
     history: { type: 'boolean', default: false },
     preview: { type: 'boolean', default: false },
     hidden: { type: 'boolean', default: false },
@@ -49,7 +51,7 @@ const { values } = parseArgs({
   }
 })
 assert.ok(
-  [values.panes, values.history, values.preview, values.dense].filter(Boolean).length <= 1,
+  [values.everyday, values.panes, values.history, values.preview, values.dense].filter(Boolean).length <= 1,
   'choose only one optional route'
 )
 assert.ok(['tauri', 'gpui'].includes(values.first), 'expected --first tauri or --first gpui')
@@ -59,13 +61,16 @@ assert.match(values['beta-commit'] ?? '', /^[a-f0-9]{40}$/, 'supply the pinned b
 const stream = values.dense ? denseStream : normalStream
 const targetPairs = Number(values.pairs)
 const diagnostic = values['background-diagnostic']
+// Every optional route except --dense brings its own steps and evidence.
+const ownRoute = values.everyday || values.panes || values.history || values.preview
 const framesOnly = values['frame-diagnostic']
 const appendFrames = values['with-frame-diagnostic']
 assert.ok(!(appendFrames && framesOnly), 'choose one callback mode')
 assert.ok(
-  !(framesOnly || appendFrames) || (!diagnostic && !values.panes && !values.history && !values.preview),
+  !(framesOnly || appendFrames) || (!diagnostic && !ownRoute),
   'callback diagnostics require the foreground stream route'
 )
+assert.ok(!(values.everyday && diagnostic), '--everyday needs the foreground')
 assert.ok(!values.hidden || (values.preview && !diagnostic), '--hidden requires foreground --preview')
 const report = (pairs) => {
   const result = summarize(pairs)
@@ -74,7 +79,7 @@ const report = (pairs) => {
 }
 if (values.profile) {
   assert.ok(
-    !diagnostic && !framesOnly && !appendFrames && !values.history && !values.panes && !values.preview,
+    !diagnostic && !framesOnly && !appendFrames && !ownRoute,
     'Time Profiler requires a separate foreground stream run'
   )
 }
@@ -89,7 +94,7 @@ assert.equal(identity.frontend.VITE_BYTEBITE_CODE_ACCEPTANCE, '1')
 assert.ok(identity.features['bytebite-code-desktop'].includes('acceptance'))
 assert.equal(identity.platform, process.platform)
 assert.equal(identity.arch, arch())
-assert.equal(basename(dirname(candidate)), 'release')
+assert.ok(['release', 'native-release'].includes(basename(dirname(candidate))), 'candidate must be a release build')
 assert.equal(basename(candidate), 'bytebite-code-native')
 assert.equal(basename(generator), 'bytebite-code-measure-store')
 assert.equal(basename(dirname(generator)), 'release')
@@ -110,14 +115,24 @@ const workspace = join(root, 'workspace')
 const control = join(root, 'control')
 const pristine = join(scratch, 'seed')
 const command = (cmd, args) => execFileSync(cmd, args, { encoding: 'utf8', timeout: 60000 }).trim()
-const route = values.history ? historyRoute : values.panes ? paneRoute : values.preview ? previewRoute : baseline
-const spec = values.history ? STORES.stream2000 : STORES.sessions10x
+const route = values.everyday
+  ? everydayRoute
+  : values.history
+    ? historyRoute
+    : values.panes
+      ? paneRoute
+      : values.preview
+        ? previewRoute
+        : baseline
+const longConversation = values.history || values.everyday
+const spec = longConversation ? STORES.stream2000 : STORES.sessions10x
 
 async function prepare(client, digest) {
   await mkdir(join(workspace, '.codex'), { recursive: true })
   await writeFile(join(workspace, 'fixture.txt'), 'BYTEBITE_CODE fixture 42\n')
   await mkdir(control)
   if (values.preview) await preparePreview(control, workspace)
+  else if (values.everyday) await prepareEveryday(control)
   else if (!values.history) {
     if (values.panes) await preparePanes(control)
     else await writeFile(join(control, 'measure-stream.json'), JSON.stringify(stream))
@@ -180,7 +195,8 @@ async function run() {
   assert.equal(generated.sessions, spec.sessions)
   assert.equal(generated.turns, spec.sessions * spec.turns)
   assert.equal(generated.items, spec.sessions * spec.turns * spec.items)
-  const seed = values.history ? await historySeed(join(pristine, 'history.sqlite3')) : undefined
+  if (values.everyday) await counter.prepareHold()
+  const seed = longConversation ? await historySeed(join(pristine, 'history.sqlite3')) : undefined
   const digest = await fileSha256(join(pristine, 'history.sqlite3'))
   // Both routes use private clones of one immutable generated input.
   // Each writes its own manifest and summary. They share no app process.
@@ -258,7 +274,8 @@ async function measure({ machine, counter, service, generated, seed, digest }, f
         const workload = client === 'tauri' ? tauri : gpui
         await workload({ binary, root, scratch, service, counter, record })
         await verifyPeer(root, record)
-        analyze(record)
+        if (values.everyday) analyzeEveryday(record)
+        else analyze(record)
         if (values.hidden) analyzeHidden(record)
       } catch (error) {
         record.status = 'failed'
@@ -280,6 +297,11 @@ async function measure({ machine, counter, service, generated, seed, digest }, f
   }
   await save('summary.json', summary)
   console.log('Matched pairs', summary.counts.matched, 'of', targetPairs)
+  const losses = Object.entries(summary.metrics).filter(
+    ([key, { verdict }]) => key.startsWith('app.') && verdict && !['win', 'tie'].includes(verdict)
+  )
+  for (const [key, { verdict, beta, candidate }] of losses)
+    console.log(verdict.padEnd(15), key.padEnd(48), beta.median.toPrecision(3), candidate.median.toPrecision(3))
   if (frameDiagnostic) {
     assert.equal(summary.counts.matched, 0, 'diagnostic frames cannot score as resource runs')
     for (const pair of pairs) {

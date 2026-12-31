@@ -75,7 +75,7 @@ export function historyMarks(marks) {
   }))
 }
 
-function pageHistory() {
+export function pageHistory() {
   const panes = document.querySelectorAll('[data-slot="history-scroll"]')
   const h = window.__BYTEBITE_CODE_HISTORY_METRICS__?.()
   const pane = panes[0]

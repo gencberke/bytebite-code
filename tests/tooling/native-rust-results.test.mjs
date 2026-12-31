@@ -2,6 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { analyze, summarize } from '../native-rust/measurement-results.mjs'
 import { route, stream, verifyRounds } from '../native-rust/measurement-workload.mjs'
+import { analyzeEveryday, everydayRoute, everydaySteps } from '../native-rust/measurement-everyday.mjs'
+import { helperLaunches } from '../native-rust/measurement-counters.mjs'
+import { checkRedrawBudget } from '../native-rust/journeys.mjs'
 
 test('a checkpoint after the first app cannot exclude the completed pair later', () => {
   const pair = { number: 1, tauri: { status: 'measured', conditions: { ac: true }, metrics: { cpu: 6 } } }
@@ -294,4 +297,188 @@ test('an unsent stream edit must remain on its own Session through Stop', () => 
     analyze(run)
     assert.equal(run.status, 'excluded')
   }
+})
+
+test('the cost of reading a checkpoint is cut on either client while the uncut score stays', () => {
+  for (const client of ['gpui', 'tauri']) {
+    const run = replay()
+    run.client = client
+    if (client === 'tauri') {
+      run.renderer = { webContent: 40 }
+      for (const sample of run.samples) {
+        const helper = sample.rows[1]
+        const web = (role, pid) => ({ ...helper, role: 'com.apple.WebKit.' + role, pid, startUs: pid })
+        sample.rows.push(web('WebContent', 40), web('GPU', 41), web('Networking', 42))
+      }
+    }
+    const after30 = run.marks.find((m) => m.name === 'after30').at
+    for (const sample of run.samples) if (sample.at > after30) sample.rows[0].cpuMs += 600
+    const plain = replay()
+    analyze(plain)
+    analyze(run)
+    assert.equal(run.status, 'measured', run.reasons.join())
+    const processes = client === 'gpui' ? 1 : 2.5
+    const added = (key) => run.metrics[key] - plain.metrics[key] * processes
+    assert.ok(Math.abs(added('app.recovery.quiet.cpuPercent')) < 0.001)
+    assert.ok(Math.abs(added('app.recovery.cpuPercent') - 1) < 0.001, 'the 600 ms at the mark stay in the raw score')
+  }
+})
+
+test('a summary names losses, mixed pairs, unequal motion and metrics one client did not produce', () => {
+  const run = (metrics) => ({ status: 'measured', conditions: {}, metrics })
+  const pair = (number, beta, candidate) => ({ number, tauri: run(beta), gpui: run(candidate) })
+  const result = summarize([
+    pair(
+      1,
+      {
+        ...{ a: 10, b: 10, c: 10, d: 10, lost: 1, 'scene.idle.framesPerSec': 7.5 },
+        ...{ 'app.idle.cpuPercent': 4, 'app.idle.meanMiB': 470, 'provider.idle.cpuPercent': 1 }
+      },
+      {
+        ...{ a: 8, b: 12, c: 10.4, d: 8, 'scene.idle.framesPerSec': 6 },
+        ...{ 'app.idle.cpuPercent': 3, 'app.idle.meanMiB': 100, 'provider.idle.cpuPercent': 1 }
+      }
+    ),
+    pair(2, { a: 10, b: 10, c: 10, d: 10 }, { a: 9, b: 11, c: 9.8, d: 11 })
+  ])
+  const verdicts = Object.fromEntries(Object.entries(result.metrics).map(([key, m]) => [key, m.verdict]))
+  assert.deepEqual(verdicts, {
+    a: 'win',
+    b: 'loss',
+    c: 'tie',
+    d: 'mixed',
+    'app.idle.cpuPercent': 'unequal motion',
+    'app.idle.meanMiB': 'win',
+    'provider.idle.cpuPercent': 'tie',
+    'scene.idle.framesPerSec': undefined
+  })
+  assert.deepEqual(result.oneSided, [{ pair: 1, key: 'lost', beta: 1, candidate: null }])
+  assert.equal(result.balanced, false)
+})
+
+test('a helper that ends before its counters are read still counts as one launch', () => {
+  const host = { role: 'host', pid: 1, startUs: 1 }
+  const ended = { role: 'helper', pid: 7, name: 'launchctl', parent: 1, missing: true }
+  const lasting = { role: 'helper', pid: 8, name: 'worker', parent: 1, startUs: 5 }
+  const samples = [
+    { at: 1, rows: [host] },
+    { at: 2, rows: [host, lasting], retriedAfterExit: { at: 2, rows: [host, ended] } },
+    { at: 3, rows: [host, lasting] }
+  ]
+  assert.deepEqual(
+    helperLaunches(samples).map((h) => h.name),
+    ['launchctl', 'worker']
+  )
+})
+
+function everyday() {
+  const marks = []
+  const conversation = { session_id: 'long', status: 'completed', history_at_end: true }
+  const lengths = { newSession: 20000, settled: 10000, scroll: 5000, typing: 6280, away: 38000, background: 10000 }
+  let at = 0
+  let draft_bytes = 0
+  for (const { name } of everydaySteps.filter((s) => s.op === 'mark')) {
+    if (name === 'typed') draft_bytes = 40
+    const state = {
+      ...{ dark: true, reduce_motion: false, scale: 2, width: 1280, height: 850 },
+      ...{ visible: true, active_window: true, scene: { frames: Math.min(at, 32000) / 125 } }
+    }
+    const shown = !['usable', 'newSession', 'opening', 'finished'].includes(name)
+    marks.push({ name, at, state: { ...state, draft_bytes, ...(shown ? conversation : {}) } })
+    at += lengths[name] ?? 2000
+  }
+  const away = marks.find((m) => m.name === 'away').at
+  const record = {
+    client: 'gpui',
+    route: everydayRoute,
+    historySeed: { sessionId: 'long', turnIds: Array.from({ length: 200 }, (_, i) => 'turn-' + i) },
+    launchAt: -900,
+    marks,
+    away: [
+      { name: 'unfocused', from: away + 3000, to: away + 13000 },
+      { name: 'hidden', from: away + 20000, to: away + 30000 }
+    ],
+    streamEndedInSample: false,
+    // Up through older Turns and back to the end.
+    scrolls: [(i) => 199 - Math.floor(i / 2), (i) => 188 + Math.floor(i / 2)].map((turn) => ({
+      seen: Array.from({ length: 24 }, (_, i) => 'turn-' + turn(i))
+    })),
+    typing: { latency_ms: Array.from({ length: 40 }, (_, i) => 10 + i) },
+    samples: []
+  }
+  for (let t = 0; t < at; t += 500) {
+    const behind = t >= away + 1000 && t < away + 15000
+    const hidden = t >= away + 18000 && t < away + 31000
+    const row = { pid: 10, startUs: 10, role: 'host', footprintBytes: 90 * 1024 ** 2 }
+    const work = { cpuMs: t / 50, instructions: t * 1000, idleWakeups: t / 500, interruptWakeups: t / 500 }
+    record.samples.push({
+      ...{ at: t, unlocked: true, complete: true, power: 'AC', thermal: 0, active: !behind && !hidden, hidden },
+      rows: [{ ...row, ...work, energyNj: 1e6 * (t + 1) }]
+    })
+  }
+  return record
+}
+
+test('the everyday route scores each state in the window it needs', () => {
+  const run = everyday()
+  analyzeEveryday(run)
+  assert.equal(run.status, 'measured', run.reasons.join())
+  for (const phase of ['newSession', 'settled', 'scroll', 'typing', 'unfocused', 'hidden', 'background']) {
+    assert.ok(Math.abs(run.metrics['app.' + phase + '.quiet.cpuPercent'] - 2) < 0.001, phase)
+    assert.ok(Math.abs(run.metrics['app.' + phase + '.quiet.instructionsMPerSec'] - 1) < 0.001, phase)
+  }
+  assert.equal(run.metrics['scene.newSession.framesPerSec'], 8)
+  assert.equal(run.diagnostics.typedToFrameP95Ms, 47)
+
+  for (const corrupt of [
+    (r) => (r.samples.find((s) => s.at > r.away[0].from + 1000).active = true),
+    (r) => (r.samples.find((s) => s.at > r.away[1].from + 1000).hidden = false),
+    (r) => (r.samples.find((s) => s.at > r.marks.find((m) => m.name === 'settled').at + 1000).active = false),
+    (r) => (r.streamEndedInSample = true),
+    (r) => r.scrolls.forEach((leg) => leg.seen.fill('turn-199')),
+    (r) => r.scrolls[1].seen.fill('turn-188'),
+    (r) => r.scrolls[0].seen.pop(),
+    (r) => delete r.scrolls,
+    (r) => (r.typing.latency_ms[3] = null),
+    (r) => r.away.pop()
+  ]) {
+    const broken = everyday()
+    corrupt(broken)
+    analyzeEveryday(broken)
+    assert.equal(broken.status, 'excluded', String(corrupt))
+  }
+})
+
+test('the redraw budget rejects a returning redraw and a scene that lost its motion', () => {
+  const run = (change = {}) => {
+    const counts = { scene: [0, 0, 0, 31], stream: [32, 130, 21, 0], caret: [10, 0, 0, 0], still: [0, 0, 0, 0] }
+    Object.assign(counts, change)
+    const seconds = { scene: 4, stream: 5, caret: 5, still: 5 }
+    const total = [0, 0, 0, 0]
+    let at = 0
+    const mark = (name) => ({
+      op: 'mark',
+      name,
+      at,
+      state: {
+        ...{ visible: true, active_window: true, reduce_motion: false },
+        ...{ renders: total[0], transcript_renders: total[1], sidebar_list_renders: total[2] },
+        scene: { moving: name === 'scene', frames: total[3] }
+      }
+    })
+    return Object.entries(counts).flatMap(([name, added]) => {
+      const from = mark(name)
+      added.forEach((n, i) => (total[i] += n))
+      at += seconds[name] * 1000
+      return [from, mark(name + '-end')]
+    })
+  }
+  checkRedrawBudget(run())
+  // The counts of a build whose root view followed every scene frame and fragment.
+  assert.throws(() => checkRedrawBudget(run({ scene: [32, 0, 0, 32] })), /root view redrawn 32 times/)
+  assert.throws(() => checkRedrawBudget(run({ stream: [137, 132, 22, 0] })), /root view redrawn 137 times/)
+  assert.throws(() => checkRedrawBudget(run({ still: [6, 0, 0, 0] })), /root view redrawn 6 times/)
+  assert.throws(() => checkRedrawBudget(run({ caret: [10, 10, 0, 0] })), /transcript view redrawn/)
+  assert.throws(() => checkRedrawBudget(run({ stream: [32, 130, 64, 0] })), /sessionList view redrawn/)
+  assert.throws(() => checkRedrawBudget(run({ scene: [0, 0, 0, 24] })), /lost its motion/)
 })

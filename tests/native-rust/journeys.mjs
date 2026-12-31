@@ -1470,6 +1470,84 @@ function coveredStream(backgroundTab) {
   }
 }
 
+const budgetStream = { totalBytes: 448, fragments: 64, perTick: 1, intervalMs: 75 }
+const budgetMark = (name) => ({ op: 'mark', name })
+const redrawBudget = {
+  redrawBudget: true,
+  stream: budgetStream,
+  steps: [
+    ...typedQuestion().slice(0, -1),
+    // Past the resize, then only the scene moves.
+    { op: 'sleep', ms: 1500 },
+    budgetMark('scene'),
+    { op: 'sleep', ms: 4000 },
+    budgetMark('scene-end'),
+    { op: 'text', text: question },
+    press('enter'),
+    wait({ status: 'working', reply: true, draft_bytes: 0, editor: true }),
+    budgetMark('stream'),
+    wait({ status: 'working', reply_bytes: 'Codex peer is working.'.length + budgetStream.totalBytes }),
+    budgetMark('stream-end'),
+    { op: 'click_stop' },
+    wait({ status: 'interrupted', turns: 1 }),
+    { op: 'sleep', ms: 400 },
+    budgetMark('caret'),
+    { op: 'sleep', ms: 5000 },
+    budgetMark('caret-end'),
+    { op: 'sleep', ms: 2000 },
+    budgetMark('still'),
+    { op: 'sleep', ms: 5000 },
+    budgetMark('still-end')
+  ]
+}
+
+// Counts, not timings: a view that redraws without cause fails here on any
+// machine. Lower a limit when a change removes redraws. Never meet one by
+// drawing the scene, the text or the caret less often.
+export function checkRedrawBudget(events) {
+  const at = (name) => events.find((e) => e.op === 'mark' && e.name === name)
+  const between = (name) => {
+    const [from, to] = [at(name), at(name + '-end')]
+    const delta = (field) => to.state[field] - from.state[field]
+    return {
+      seconds: (to.at - from.at) / 1000,
+      root: delta('renders'),
+      transcript: delta('transcript_renders'),
+      sessionList: delta('sidebar_list_renders'),
+      sceneFrames: to.state.scene.frames - from.state.scene.frames
+    }
+  }
+  const within = (phase, name, limit) =>
+    assert.ok(phase[name] <= limit, name + ' view redrawn ' + phase[name] + ' times, limit ' + limit)
+  for (const { state } of ['scene', 'stream', 'caret', 'still'].map(at))
+    assert.ok(state.visible && state.active_window && !state.reduce_motion, 'needs a focused window with full motion')
+
+  const scene = between('scene')
+  assert.ok(at('scene').state.scene.moving && scene.sceneFrames / scene.seconds >= 7, 'the scene lost its motion')
+  // The scene draws itself. The view around it must not follow each frame.
+  within(scene, 'root', 4)
+  within(scene, 'sessionList', 1)
+
+  const stream = between('stream')
+  assert.ok(stream.transcript > 0, 'the reply did not appear while it streamed')
+  // The transcript shows a fragment in one frame and fades it in the next. The
+  // root view follows only status changes, about once per two fragments.
+  within(stream, 'root', budgetStream.fragments * 0.7)
+  within(stream, 'transcript', budgetStream.fragments * 2.2)
+  within(stream, 'sessionList', budgetStream.fragments * 0.5)
+
+  // Ten caret changes in five seconds, then the caret rests.
+  const caret = between('caret')
+  within(caret, 'root', 14)
+  within(caret, 'transcript', 2)
+  within(caret, 'sessionList', 2)
+  const still = between('still')
+  within(still, 'root', 2)
+  within(still, 'transcript', 1)
+  within(still, 'sessionList', 1)
+  for (const phase of [caret, still]) assert.equal(phase.sceneFrames, 0, 'a covered scene still draws')
+}
+
 function coveredQueue(saving) {
   return {
     steps: [
@@ -4462,6 +4540,7 @@ export const journeys = {
   },
   'covered-stream': coveredStream(false),
   'background-stream': coveredStream(true),
+  'redraw-budget': redrawBudget,
   'queue-documents': {
     steps: [
       ...typedQuestion(),
@@ -6319,6 +6398,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.equal(interrupts.length, 0)
       assert.equal(params('turn/steer').length, 0)
     }
+    if (name === 'redraw-budget') checkRedrawBudget(events)
     if (name === 'activity-idle') {
       const frames = events.filter((e) => e.capture)
       assert.equal(frames.length, 2)
@@ -6518,7 +6598,15 @@ export function checkDelivery(name, trace, events, beforeRetry) {
       assert.ok(!JSON.stringify(starts).includes(unsent), 'unsent draft reached the provider')
     }
     if (
-      ['mac-quit', 'main-stop', 'restore-stopped', 'escape-stop', 'queue-remove', 'queue-documents'].includes(name) ||
+      [
+        'mac-quit',
+        'main-stop',
+        'redraw-budget',
+        'restore-stopped',
+        'escape-stop',
+        'queue-remove',
+        'queue-documents'
+      ].includes(name) ||
       offlineStop
     ) {
       const delta = trace.find((e) => e.direction === 'in' && e.message.method === 'item/agentMessage/delta')
@@ -6537,6 +6625,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
           'side-stop',
           'side-stop-locked',
           'main-stop',
+          'redraw-budget',
           'restore-stopped',
           'mac-quit',
           'escape-stop',

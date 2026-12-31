@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { copyFile, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -17,6 +17,7 @@ test(
     const scratch = await mkdtemp(join(tmpdir(), 'native-counter-'))
     t.after(() => rm(scratch, { recursive: true, force: true }))
     const sample = await compileCounters(scratch)
+    await sample.prepareHold()
     // The sampler is a sibling of this disposable host, never a counted child.
     const binary = await realpath(process.execPath)
     const host = spawn(
@@ -43,6 +44,9 @@ test(
     const helper = rows.find((r) => r.pid === Number(pid))
     assert.equal(helper?.role, 'helper')
     assert.ok(helper.startUs > 0 && helper.footprintBytes > 0)
+    assert.equal(helper.name, 'cat')
+    const row = rows.find((r) => r.pid === host.pid)
+    assert.ok(row.instructions > 0 && row.cycles > 0 && row.logicalWriteBytes >= 0)
   }
 )
 
@@ -57,9 +61,14 @@ test(
     t.after(() => rm(scratch, { recursive: true, force: true }))
     const sample = await compileCounters(scratch)
     await mkdir(join(scratch, 'other'))
+    // macOS kills a copied system binary, so build one that waits for its input.
+    const waiting = join(scratch, 'waiting')
+    execFileSync('/usr/bin/xcrun', ['clang', '-x', 'c', '-', '-o', waiting], {
+      input: '#include <stdio.h>\nint main(void) { while (getchar() != EOF); }\n'
+    })
     async function disposable(name) {
       const binary = join(scratch, name)
-      await copyFile('/bin/cat', binary)
+      await copyFile(waiting, binary)
       const child = spawn(binary, [], { stdio: ['pipe', 'ignore', 'inherit'] })
       const exit = once(child, 'close')
       t.after(async () => {

@@ -85,7 +85,13 @@ static NSDictionary *samplePid(pid_t pid) {
         @"footprintBytes": @(usage.ri_phys_footprint),
         @"cpuMs": @(ticksToMs(usage.ri_user_time + usage.ri_system_time)),
         @"idleWakeups": @(usage.ri_pkg_idle_wkups),
-        @"interruptWakeups": @(usage.ri_interrupt_wkups)
+        @"interruptWakeups": @(usage.ri_interrupt_wkups),
+        // CPU time depends on clock speed and core type. These depend on the work.
+        @"instructions": @(usage.ri_instructions),
+        @"cycles": @(usage.ri_cycles),
+        @"diskReadBytes": @(usage.ri_diskio_bytesread),
+        @"diskWriteBytes": @(usage.ri_diskio_byteswritten),
+        @"logicalWriteBytes": @(usage.ri_logical_writes)
     } mutableCopy];
     // A zero counter throughout the run provides no energy measurement.
     if (usage.ri_energy_nj) process[@"energyNj"] = @(usage.ri_energy_nj);

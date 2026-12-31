@@ -14,6 +14,14 @@ import { monitor } from './measurement-counters.mjs'
 import { drivePaneGates, paneMarks, paneSteps, runBrowserPanes, verifyPanePeer } from './measurement-panes.mjs'
 import { previewMarks, previewSteps, readFrame, runBrowserPreview, verifyPreviewPeer } from './measurement-preview.mjs'
 import { historyMarks, historySteps, scrollHistory } from './measurement-history.mjs'
+import {
+  driveEverydayGates,
+  everydayMarks,
+  everydaySteps,
+  runBrowserEveryday,
+  verifyEverydayPeer
+} from './measurement-everyday.mjs'
+import { countSceneFrames, pacedOutcomes, startPaced } from './measurement-pacing.mjs'
 import { samplingMs } from './measurement-cadence.mjs'
 import { armRenderRound } from './measurement-paint.mjs'
 import { markScreens } from './measurement-results.mjs'
@@ -29,7 +37,11 @@ export const denseStream = { totalBytes: 300, fragments: 300, perTick: 3, interv
 const cycles = 6
 const toggleMs = 350
 const settleMs = 6000
-export const route = { prompts, warmupRounds: 1, cycles, toggleMs, settleMs, streamKey: 'x' }
+// Driver 2 schedules input inside both apps. Driver 1 journalled or sent a
+// command for every toggle, so its toggle figures hold more observer cost.
+export const route = { prompts, warmupRounds: 1, cycles, toggleMs, settleMs, streamKey: 'x', driver: 2 }
+const toggles = { kind: 'toggle_sidebar', count: cycles * 2, everyMs: toggleMs }
+const toggled = Array.from({ length: toggles.count }, (_, i) => i % 2 === 1)
 const mark = (name) => ({ op: 'mark', name })
 const pause = (ms) => ({ op: 'sleep', ms })
 const wait = (state) => ({ op: 'wait', state })
@@ -50,9 +62,8 @@ const baselineSteps = (stream) => [
         ]
       : []),
     mark('toggle'),
-    // The driver journals state after every step. Check each toggle at
-    // the end of its dwell, keeping the full route within 128 steps.
-    ...Array.from({ length: cycles * 2 }, () => [{ op: 'action', action: 'toggle_sidebar' }, pause(toggleMs)]).flat(),
+    // Each outcome is read at the end of its dwell and journalled once.
+    { op: 'repeat', count: toggles.count, every_ms: toggleMs, input: 'toggle_sidebar' },
     mark('toggled'),
     { op: 'text', text: prompt },
     mark('send'),
@@ -118,7 +129,8 @@ async function pageState(browser, checkReady) {
         ? root.dataset.motion === 'reduced'
         : matchMedia('(prefers-reduced-motion: reduce)').matches,
       material: root.dataset.windowMaterial ?? 'off',
-      sidebar_rows: document.querySelectorAll('[data-session-row-id]').length
+      sidebar_rows: document.querySelectorAll('[data-session-row-id]').length,
+      scene_frames: window.__sceneFrames ?? null
     }
   }, checkReady)
 }
@@ -188,6 +200,7 @@ export async function tauri({ binary, scratch, root, service, counter, record })
       await composerReady(browser)
       await browser.$('[data-session-row-id]').waitForExist({ timeout: 10000 })
       await watchFocus(browser)
+      await countSceneFrames(browser)
       await checkpoint('usable')
       await browser.setWindowSize(1280, 850)
       if (record.route.name === 'history') {
@@ -195,13 +208,20 @@ export async function tauri({ binary, scratch, root, service, counter, record })
         await stop()
         return
       }
-      await sleep(5000)
-      await checkpoint('idle')
-      await sleep(5000)
+      if (record.route.name !== 'everyday') {
+        await sleep(5000)
+        await checkpoint('idle')
+        await sleep(5000)
+      }
       if (record.route.name === 'preview') {
         await runBrowserPreview(app, checkpoint)
         await stop()
         if (record.measureHidden) await hiddenDwell(record, counter, host)
+        return
+      }
+      if (record.route.name === 'everyday') {
+        await runBrowserEveryday(app, checkpoint, { record, counter, host })
+        await stop()
         return
       }
       if (record.route.name === 'panes') {
@@ -216,14 +236,16 @@ export async function tauri({ binary, scratch, root, service, counter, record })
           await composerReady(browser)
         }
         await checkpoint('toggle')
-        for (let i = 0; i < cycles * 2; i++) {
-          const label = i % 2 === 0 ? 'Hide sidebar' : 'Show sidebar'
-          const next = i % 2 === 0 ? 'Show sidebar' : 'Hide sidebar'
-          await browser.$('button[aria-label="' + label + '"]').click()
-          await browser.$('button[aria-label="' + next + '"]').waitForDisplayed({ timeout: 5000 })
-          await sleep(toggleMs)
-        }
+        // The unscored warm-up also proves the real pointer path.
+        if (round < record.route.warmupRounds) await clickToggles(browser)
+        else await startPaced(browser, toggles)
         await checkpoint('toggled')
+        if (round >= record.route.warmupRounds)
+          assert.deepEqual(
+            (await pacedOutcomes(browser, toggles))[0].seen,
+            toggled,
+            'sidebar toggle did not take effect'
+          )
         const input = browser.$('textarea[aria-label="Message"]')
         assert.equal(await input.getValue(), '', 'fresh Session must have an empty draft')
         await input.setValue(prompt)
@@ -250,14 +272,15 @@ export async function tauri({ binary, scratch, root, service, counter, record })
         )
         await checkpoint('stream')
         await browser.keys(route.streamKey)
-        await until(async () => (await draft.getValue()) === route.streamKey, 'typed during stream')
+        // Watch the peer's file only. The stop checkpoint reads the edit, and
+        // everything that inspects the page waits until the phase is closed.
         await app.waitForPeer('measure-stream-emitted', round + 1, 15000)
+        await checkpoint('stop')
         const expected = await readFile(join(app.control, 'measure-stream-text.txt'), 'utf8')
         const compact = (s) => s.replace(/\s+/g, '')
         await until(async () => compact(await app.text()) === compact(prefix + expected), 'all fragments visible')
         const button = browser.$('button[aria-label="Stop the agent"]')
         await button.waitForEnabled({ timeout: 3000 })
-        await checkpoint('stop')
         // The embedded driver's plain element click calls el.click() and
         // skips mouseup. Click options select the W3C pointer action path.
         await button.click({ button: 'left' })
@@ -286,7 +309,18 @@ export async function tauri({ binary, scratch, root, service, counter, record })
   record.startup = app.events.filter((e) => e.event.startsWith('startup.') || e.event === 'renderer.connected')
 }
 
+async function clickToggles(browser) {
+  for (let i = 0; i < toggles.count; i++) {
+    const label = i % 2 === 0 ? 'Hide sidebar' : 'Show sidebar'
+    const next = i % 2 === 0 ? 'Show sidebar' : 'Hide sidebar'
+    await browser.$('button[aria-label="' + label + '"]').click()
+    await browser.$('button[aria-label="' + next + '"]').waitForDisplayed({ timeout: 5000 })
+    await sleep(toggleMs)
+  }
+}
+
 function annotate(route, marks) {
+  if (route.name === 'everyday') return everydayMarks(marks)
   if (route.name === 'preview') return previewMarks(marks)
   if (route.name === 'history') return historyMarks(marks)
   if (route.name === 'panes') return paneMarks(marks)
@@ -297,15 +331,18 @@ export async function gpui({ binary, root, counter, record, trace }) {
   const history = record.route.name === 'history'
   const panes = record.route.name === 'panes'
   const preview = record.route.name === 'preview'
-  const steps = record.measureHidden
-    ? withHiddenSlot(previewSteps)
-    : preview
-      ? previewSteps
-      : history
-        ? historySteps
-        : panes
-          ? paneSteps
-          : baselineSteps(record.stream)
+  const everyday = record.route.name === 'everyday'
+  const steps = everyday
+    ? everydaySteps
+    : record.measureHidden
+      ? withHiddenSlot(previewSteps)
+      : preview
+        ? previewSteps
+        : history
+          ? historySteps
+          : panes
+            ? paneSteps
+            : baselineSteps(record.stream)
   const program = join(root, 'steps.json')
   const control = join(root, 'control')
   assert.ok(steps.length <= 128, 'GPUI acceptance step budget exceeded')
@@ -315,7 +352,7 @@ export async function gpui({ binary, root, counter, record, trace }) {
     ...(record.diagnostic ? { BYTEBITE_CODE_NATIVE_OCCLUDED: '1' } : {}),
     ...(preview
       ? {}
-      : history
+      : history || everyday
         ? { BYTEBITE_CODE_NATIVE_MEASURE_HISTORY: '1' }
         : panes
           ? { BYTEBITE_CODE_NATIVE_MEASURE_PANES: '1' }
@@ -368,8 +405,8 @@ export async function gpui({ binary, root, counter, record, trace }) {
         return error
       })
     const gates =
-      panes &&
-      drivePaneGates(root).catch((error) => {
+      (panes || everyday) &&
+      (panes ? drivePaneGates(root) : driveEverydayGates({ child, record, root, counter })).catch((error) => {
         if (child.exitCode === null) child.kill('SIGTERM')
         return error
       })
@@ -392,16 +429,18 @@ export async function gpui({ binary, root, counter, record, trace }) {
       assert.equal(record.events.filter((e) => e.op === 'scroll').length, record.route.stepsPerLeg * 2)
       return
     }
-    if (panes || preview) return
+    if (everyday) {
+      const series = record.events.filter((e) => e.op === 'repeat').map((e) => e.state.repeated)
+      assert.equal(series.length, 3)
+      record.typing = series.pop()
+      record.scrolls = series
+    }
+    if (panes || preview || everyday) return
     const probes = record.events.filter((event) => event.op === 'render_probe')
     record.renderRows = probes.length === 1 && Array.isArray(probes[0].rows) ? probes[0].rows : []
-    let toggles = 0
-    for (const event of record.events) {
-      if (event.op === 'sleep' && steps[event.index - 1]?.action === 'toggle_sidebar') {
-        assert.equal(event.state.sidebar, toggles++ % 2 === 1, 'sidebar toggle did not take effect')
-      }
-    }
-    assert.equal(toggles, prompts.length * cycles * 2)
+    const series = record.events.filter((event) => event.op === 'repeat')
+    assert.equal(series.length, prompts.length)
+    for (const { state } of series) assert.deepEqual(state.repeated.seen, toggled, 'sidebar toggle did not take effect')
   } finally {
     clearTimeout(timeout)
     clearTimeout(hard)
@@ -424,7 +463,9 @@ export async function verifyPeer(root, record) {
       ? verifyPreviewPeer(events)
       : record.route.name === 'panes'
         ? verifyPanePeer(events)
-        : verifyRounds(events, record.stream)
+        : record.route.name === 'everyday'
+          ? verifyEverydayPeer(events)
+          : verifyRounds(events, record.stream)
   record.fragments = record.turns.reduce((n, turn) => n + turn.fragments, 0)
 }
 

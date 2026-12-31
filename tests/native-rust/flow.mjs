@@ -70,14 +70,27 @@ const multi = name === 'question-multi'
 const delegateWait = name === 'delegate-wait'
 const delegateParked = name === 'delegate-parked'
 const delegateApprovals = name === 'delegate-approvals'
-if (
+// These open a viewer, copy text or depend on the focused caret. A hidden or
+// inactive window fails them late, so refuse one before the launch.
+const needsFocus =
   generatedFiles ||
   name === 'saved-images' ||
   replyImages ||
   journey.taskDetails ||
-  ['idle-composer', 'side-recovery', 'session-preview', 'sidebar-peek'].includes(name)
-) {
+  journey.redrawBudget ||
+  [
+    'attachments',
+    'background-stream',
+    'composing-first-receipt',
+    'idle-composer',
+    'session-preview',
+    'side-recovery',
+    'sidebar-peek',
+    'stream-reply'
+  ].includes(name)
+if (needsFocus) {
   assert.ok(!values.background && !values.occluded, name + ' requires a focused window')
+  assert.ok(values.secondary !== 'passive', name + ' requires a focused window, use --secondary focused')
 }
 if (
   values.background &&
@@ -290,6 +303,7 @@ if (coveredStream) await writeFile(join(control, 'measure-hold'), '')
 if (journey.stream) await writeFile(join(control, 'measure-stream.json'), JSON.stringify(journey.stream))
 const writeReport = () => writeFile(join(workspace, 'report.html'), journey.html, { flag: 'wx' })
 if (journey.html && !retryPage) await writeReport()
+if (needsFocus && program[0].op === 'wait') Object.assign(program[0].state, { visible: true, active_window: true })
 await writeFile(steps, JSON.stringify(program))
 await writeFile(
   path('run.json'),
@@ -327,6 +341,13 @@ if (reply) {
   await writeFile(join(control, 'measure-stream.json'), JSON.stringify({ reply, fragments: 1, perTick: 1 }))
   if (!generatedFiles && name !== 'details-changes') await writeFile(join(control, 'continue'), '')
 }
+const focusFolder = path('focus')
+const takesFocus = needsFocus && process.platform === 'darwin'
+const focus = takesFocus && (await import('../native/measurement-window-phases.mjs'))
+if (takesFocus) {
+  await mkdir(focusFolder, { mode: 0o700 })
+  await focus.buildFocusApp(focusFolder)
+}
 const child = spawn(host, ['--acceptance-steps', steps], {
   cwd: root,
   env,
@@ -337,6 +358,7 @@ let stderr = ''
 child.stderr.setEncoding('utf8').on('data', (chunk) => {
   stderr = (stderr + chunk).slice(-16384)
 })
+let focusedAt
 const soft = setTimeout(() => child.kill('SIGTERM'), 245000)
 const hard = setTimeout(() => child.kill('SIGKILL'), 250000)
 const parseLines = (bytes) => bytes.toString('utf8').trim().split(/\r?\n/).filter(Boolean).map(JSON.parse)
@@ -416,6 +438,29 @@ function checkChildApprovals(trace, events, journal) {
   ])
 }
 
+// macOS may refuse activation to the child of a background terminal. The
+// program's first step waits for the active window, so this precedes all input.
+async function activated() {
+  const front = () => {
+    const app = execFileSync('/usr/bin/lsappinfo', ['front'], { encoding: 'utf8' }).trim()
+    const info = execFileSync('/usr/bin/lsappinfo', ['info', '-only', 'pid', app], { encoding: 'utf8' })
+    return Number(/\bpid"?\s*=\s*(\d+)/.exec(info)?.[1]) === child.pid
+  }
+  for (let i = 0; i < 12 && child.exitCode === null; i++) {
+    if (front()) return Date.now()
+    await delay(250)
+  }
+  if (child.exitCode === null) await focus.yieldMeasurementFocus(focusFolder, child.pid, host)
+  return Date.now()
+}
+
+// Real input during the run reaches the tested window or takes its focus.
+function inputSinceFocus() {
+  const registry = execFileSync('/usr/sbin/ioreg', ['-c', 'IOHIDSystem', '-d', '4', '-r'], { encoding: 'utf8' })
+  const idleNs = Number(/"HIDIdleTime" = (\d+)/.exec(registry)?.[1])
+  return Date.now() - idleNs / 1e6 > focusedAt
+}
+
 async function observed(file, marker, count = 1) {
   while (child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     const log = await readFile(file, 'utf8').catch((err) => {
@@ -428,6 +473,7 @@ async function observed(file, marker, count = 1) {
   return false
 }
 try {
+  if (takesFocus) focusedAt = await activated()
   if (remote) {
     const { connected } = await import('./remote.mjs')
     await connected(child, resolve(values.bin, binary('directory')), env, path('evidence')).catch(async (error) => {
@@ -709,6 +755,8 @@ try {
   }
   const [code, signal] = await exit
   await writeFile(path('stderr.log'), stderr)
+  if (focusedAt !== undefined && (signal || code) && inputSinceFocus())
+    stderr += '\nThe keyboard or pointer was used during this run, which can take its input or focus.'
   assert.equal(signal, null, stderr)
   const crash = name === 'panic-recovery'
   assert.equal(code, crash ? 101 : 0, stderr)

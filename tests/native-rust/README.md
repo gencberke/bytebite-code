@@ -5,7 +5,8 @@ desktop with stable power, a display large enough for a 1280 × 850 client area,
 Xcode command line tools and the repository's native test dependencies. Keep
 the measured window in front through both runs. Follow the repository's
 approval and serialized build rules. Each pair opens two real windows in
-sequence. Budget about four minutes for a baseline pair. No installed account is needed.
+sequence. Budget about four minutes for a baseline pair and five for an
+`--everyday` pair. No installed account is needed.
 
 ## Prepare the inputs
 
@@ -28,11 +29,16 @@ and GPUI test support. The workload does not request screenshots.
 
 ```sh
 node --input-type=module -e "import {sourceIdentity} from './scripts/source-identity.mjs'; console.log(sourceIdentity())"
-CARGO_TARGET_DIR=target/native-measure cargo build --release \
+CARGO_TARGET_DIR=target/native-measure cargo build --profile native-release \
   -p bytebite-code-native --features driver --bin bytebite-code-native
 node --input-type=module -e "import {sourceIdentity} from './scripts/source-identity.mjs'; console.log(sourceIdentity())"
-shasum -a 256 target/native-measure/release/bytebite-code-native
+shasum -a 256 target/native-measure/native-release/bytebite-code-native
 ```
+
+The `native-release` profile in Cargo.toml is the one that packages ship, so
+measure with it. The runner also accepts a plain `release` build. Set
+`CARGO_PROFILE_NATIVE_RELEASE_LTO=fat` for a comparison build and copy each
+executable to its own folder named `native-release` before the next build.
 
 Set BETA_STAGE, BETA_COMMIT (full source SHA) and BETA_CHECKOUT to the
 verified values. Only use trusted local artifacts from the builds above.
@@ -41,7 +47,7 @@ verified values. Only use trusted local artifacts from the builds above.
 node tests/native-rust/measurement.mjs \
   --stage "$BETA_STAGE" --beta-commit "$BETA_COMMIT" \
   --generator "$BETA_CHECKOUT/target/measure/release/bytebite-code-measure-store" \
-  --candidate "$PWD/target/native-measure/release/bytebite-code-native" --pairs 2
+  --candidate "$PWD/target/native-measure/native-release/bytebite-code-native" --pairs 2
 ```
 
 The command verifies the beta stage and release driver marker. It copies
@@ -67,6 +73,7 @@ receives a private database copy, using copy-on-write when available.
 | --- | --- | --- |
 | Default | Seed 200 Sessions with 10 Turns and 10 items each. Repeat in one process for one warm-up and two measured rounds. | Each round toggles the sidebar six times each way, sends into a new Session, types `x` during 64 scripted fragments, then interrupts the same Turn. Verify the retained draft and one provider send per round. |
 | `--dense` | Same foreground route with 300 one-byte fragments in bursts of three about every 50 ms. | Synthetic stress for about five seconds. Compare only like streams. Check elapsed time and peer counts separately from the initial partial reply. |
+| `--everyday` | One launch on a Session of 200 Turns: 20 seconds of the animated New session, ten of the settled conversation, scrolling, 40 keys at rest, the window behind another app, the hidden app, and a second Session streaming in the background. | Each phase proves the window state it needs. Verify the conversation, the Turns passed by each scroll leg, the typed draft, one provider send and a stream that outlasts its sample. |
 | `--history` | Open one generated Session of 200 Turns and 2,000 items. Scroll up and return to the tail. | Compare visible Turn IDs with the database, require older history and an observed return. This samples a prepend without reading every row. |
 | `--panes` | Open two Sessions and stream into both before stopping one. | Correlate both visible panes with the provider journal. Verify which Turn was interrupted and which completed. |
 | `--preview` | Send once, open a workspace HTML report, expand it, let the script collapse it and leave the tab. Repeat from the same link. | Verify three cycles, check child attachment and sampled WebKit presence, and inspect the five-second intervals with the preview hidden. A detached child can still occupy memory. |
@@ -80,6 +87,24 @@ interaction. On the stream route, `idle` measures the animated new session.
 a subset of `recovery`. Other routes use the same interval after their own
 final interaction. Compare like routes only. Keep the raw provider counts,
 missing metrics and excluded pairs alongside differences and ranges.
+
+Reading the state at a mark runs inside both measured apps. The `quiet`
+metrics leave out 100 ms before to 700 ms after every mark on both clients.
+The uncut metrics keep their old meaning and names. Read both. `steadyStream`
+covers 1.5 to 4.5 seconds after the stream mark, without the first render or
+a tail. Neither correction makes an app cheaper. Input runs on a schedule
+inside each app: the driver's `repeat` step and a page script on the beta. A
+run manifest with `driver: 2` marks this. Compare toggle and stream figures
+of earlier manifests only with each other.
+
+`summary.json` gives each metric a verdict that must hold in every pair by
+more than 5%. `unequal motion` means that the scene frame rates differ, so
+compare `scene.*.cpuMsPerFrame` instead. Memory and the provider keep their
+verdict. `oneSided` lists metrics that one
+client did not produce. `balanced` needs an even number of at least four
+pairs. `diagnostics` holds launch and input latency from the app clocks.
+In a GPUI record, `work` counts redraws of each view between marks and
+`helpers` lists every process the app started.
 
 Read the timestamped folder under artifacts/native-rust/. The run manifest
 records the beta stage, machine, staged hashes, generator output and runner
@@ -104,6 +129,14 @@ one or more comparisons were excluded. Other failures stop the run.
   process energy in joules when available. Process churn invalidates a
   group’s cumulative deltas for that phase. Check missing metrics before
   interpreting a comparison. Sampling can miss short-lived helpers.
+- CPU percent depends on clock speed and core type. Compare instructions and
+  cycles per second beside it, above all between separate series. Disk
+  figures are physical reads and writes and the logical writes behind them.
+- `gpuMsPerSec` sums the GPU time of the app's processes from the registry
+  entries of its Metal clients. The `device` rows cover the whole machine:
+  the compositor's CPU and GPU time and the busy time of all cores. They
+  include other apps and stay outside every app total. These private
+  registry keys can change, and a missing value stays missing.
 - Focus loss, occlusion at checkpoints, unstable power, serious thermal
   pressure, incomplete counters, unexpected GPUI WebKit processes, unavailable
   Tauri helper attribution and mismatched viewport, scale, theme or motion
@@ -115,8 +148,8 @@ one or more comparisons were excluded. Other failures stop the run.
   consecutive animation callbacks and a visible DOM range. GPUI checks
   visible paint and the next callback. Compare valid observations for the
   same round and Turn. Preserve rejected observations and their reasons.
-  Neither observer verifies physical display timing. Per-process GPU
-  duration, actual presentation cadence and missed frames remain unmeasured.
+  Neither observer verifies physical display timing. Actual presentation
+  cadence and missed frames remain unmeasured.
 
 ## Native Time Profiler
 
@@ -145,6 +178,19 @@ GPUI observes a clipped paint followed by a frame callback. WebKit observes
 a visible DOM range and the following animation callback. The sampler itself
 requests callbacks. Do not use its CPU, energy or memory as a baseline.
 Neither callback stream proves display cadence or missed frames.
+
+## Redraw budget
+
+`redraw-budget` counts redraws instead of timing them, so its result does not
+depend on the machine. It bounds the redraws of the root view, the transcript
+and the Session list while only the scene moves, during a 64-fragment reply,
+while the caret blinks and at rest. A scene frame does not redraw the root view.
+The case also fails when the scene draws fewer than seven frames a second. Lower
+a limit when a change removes redraws. Never meet one with less visible motion.
+
+```sh
+node tests/native-rust/flow.mjs --bin target/release --case redraw-budget
+```
 
 ## Recovery on the reference host
 
@@ -248,13 +294,16 @@ exercises the focus order and keyboard activation without taking the
 foreground. The driver paints a hidden window and starts the scripted peer
 after its first offscreen frame. It checks visibility and activation at
 every recorded step. Use a visible run for launch, presentation, timing
-and interactions that require visibility, including live questions.
+and interactions that require visibility, including live questions. The runner
+refuses `--background` for a journey that needs focus. On macOS it takes the
+foreground for such a journey once, before the first input, and names real
+keyboard or pointer use when the run then fails.
 
 On Windows, append `--secondary passive` to a single-window `flow.mjs`
 run to open on a non-primary display without requesting foreground focus.
 The driver refuses to start without a second display and checks the monitor
-during the run. For a journey that requires the keyboard foreground, use
-`--secondary focused` when the desktop is free.
+during the run. The runner refuses it for a journey that needs focus. Use
+`--secondary focused` for one when the desktop is free.
 
 Run `sidebar-peek` in a visible, active test window. The driver collapses
 the sidebar, opens Usage and Keep computer awake at different widths, and

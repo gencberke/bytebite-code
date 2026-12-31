@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
+import { attempts } from './measurement-counters.mjs'
 
 const prompt = 'Acceptance flow'
 const reply = 'Local chart\n\n[Report](report.html)'
@@ -222,6 +223,32 @@ export function verifyPreviewPeer(events) {
   return [{ pid, prompt, threadId, turnId, fragments: 1 }]
 }
 
+// WebKit keeps its GPU helper for about a minute after the last page closes.
+// That is a cost of the preview, so it stays in the app totals and is reported.
+// Only the exact helper that drew a preview qualifies, never a page process.
+export function keptGpuHelper(row, ranges, samples) {
+  return (
+    row.role === 'com.apple.WebKit.GPU' &&
+    row.at >= ranges[0].from &&
+    samples.some(
+      (s) =>
+        ranges.some(({ from, to }) => s.at >= from && s.at < to) &&
+        s.rows.some((r) => r.role === row.role && r.pid === row.pid && r.startUs === row.startUs)
+    )
+  )
+}
+
+function afterClose(kept, closedAt, samples) {
+  const rows = kept.filter((row) => row.at >= closedAt)
+  if (!rows.length) return null
+  return {
+    peakMiB: Math.max(...rows.map((row) => row.footprintBytes)) / 1024 ** 2,
+    lastSeenMs: rows.at(-1).at - closedAt,
+    // The sampling can end before the helper does.
+    aliveAtEnd: rows.at(-1).at === samples.at(-1).at
+  }
+}
+
 // Use the runner's existing exclusion collector. Attribution, foreground,
 // appearance, coverage and beta renderer requirements still apply.
 export function checkPreviewEvidence(record, require) {
@@ -286,15 +313,16 @@ export function checkPreviewEvidence(record, require) {
       before.every((s) => s.complete) &&
       !record.sampleErrors.some((e) => e.at < ranges[0].from), 'incomplete pre-preview attribution')
     const outside = samples
-      .flatMap((sample) => [sample, sample.retriedAfterExit].filter(Boolean))
+      .flatMap(attempts)
       .filter((s) => !ranges.some(({ from, to }) => s.at >= from && s.at < to))
       .flatMap((s) =>
         s.rows
           .filter((r) => r.role.startsWith('com.apple.WebKit.'))
-          .map(({ pid, startUs, role }) => ({ at: s.at, pid, startUs, role }))
+          .map(({ pid, startUs, role, footprintBytes }) => ({ at: s.at, pid, startUs, role, footprintBytes }))
       )
-    record.previewWeb = { ranges, outside }
-    require(!outside.length, 'WebKit before preview or after teardown')
+    const kept = outside.filter((row) => keptGpuHelper(row, ranges, samples))
+    record.previewWeb = { ranges, outside, afterClose: afterClose(kept, final, samples) }
+    require(kept.length === outside.length, 'WebKit before preview or after teardown')
   }
   return phases
 }

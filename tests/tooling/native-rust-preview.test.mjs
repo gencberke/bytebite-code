@@ -101,6 +101,21 @@ test('WebKit during expansion is required and a single helper after closing inva
   }
   checkPreviewEvidence(record, collect)
   assert.deepEqual(issues, [])
+  // WebKit's GPU helper outlives the last page. It is accepted only as the
+  // process that drew a preview, and its memory is reported.
+  const gpu = { ...helper, role: 'com.apple.WebKit.GPU', pid: 77, footprintBytes: 20 * 1024 ** 2 }
+  const closed = marks.findLast((m) => m.name === 'hidden').at
+  const lingering = samples.filter((s) => s.at < closed + 6000 && s.rows.length > 1)
+  lingering.push(...samples.filter((s) => s.at >= closed && s.at < closed + 6000))
+  for (const sample of lingering) sample.rows = [...sample.rows, gpu]
+  checkPreviewEvidence(record, collect)
+  assert.deepEqual(issues, [])
+  assert.deepEqual(record.previewWeb.afterClose, { peakMiB: 20, lastSeenMs: 5500, aliveAtEnd: false })
+  samples.at(-2).rows = [host, { ...gpu, pid: 78 }]
+  checkPreviewEvidence(record, collect)
+  assert.deepEqual(issues.splice(0), ['WebKit before preview or after teardown'])
+  for (const sample of samples) sample.rows = sample.rows.filter((r) => r.role !== gpu.role)
+
   samples.at(-2).retriedAfterExit = { at: samples.at(-2).at, rows: [host, helper] }
   samples.find((s) => s.at === marks.find((m) => m.name === 'expanded').at).rows = [host]
   checkPreviewEvidence(record, collect)
