@@ -49,8 +49,17 @@ impl Lease {
         }
     }
     pub fn valid(&self) -> bool {
+        !self.remaining().is_zero()
+    }
+    /// How long both clocks still allow it. Zero once either has ended it.
+    pub fn remaining(&self) -> Duration {
         let now = now_ms();
-        self.issued.elapsed() < Duration::from_secs(15) && now >= self.wall && now < self.expires
+        if now < self.wall {
+            return Duration::ZERO;
+        }
+        Duration::from_secs(15)
+            .saturating_sub(self.issued.elapsed())
+            .min(Duration::from_millis(self.expires.saturating_sub(now)))
     }
 }
 
@@ -93,4 +102,35 @@ pub(super) fn allowed(
         })
         .map(|g| (g.client_id.clone(), g.clone()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_shorter_clock_ends_a_lease_and_a_clock_set_back_ends_it_at_once() {
+        let lease = |expires_in: u64| Lease {
+            issued: Instant::now(),
+            wall: now_ms(),
+            expires: now_ms() + expires_in,
+        };
+        let short = lease(5_000);
+        assert!(short.valid() && short.remaining() <= Duration::from_secs(5));
+        // The monotonic limit holds even if the wall clock allows more.
+        let long = lease(60_000);
+        assert!(long.valid() && long.remaining() <= Duration::from_secs(15));
+        assert!(!lease(0).valid());
+        let mut moved = lease(5_000);
+        moved.wall += 60_000;
+        moved.expires += 60_000;
+        assert!(!moved.valid());
+        if let Some(issued) = Instant::now().checked_sub(Duration::from_secs(16)) {
+            let suspended = Lease {
+                issued,
+                ..lease(5_000)
+            };
+            assert!(!suspended.valid());
+        }
+    }
 }

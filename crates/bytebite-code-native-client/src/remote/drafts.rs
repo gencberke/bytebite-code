@@ -103,7 +103,10 @@ impl Drafts {
             )?;
             db.busy_timeout(Duration::ZERO)?;
             db.execute_batch(
-                "PRAGMA synchronous=FULL;
+                // The same durability as deleting the journal, without a new
+                // file for every edit.
+                "PRAGMA journal_mode=TRUNCATE;
+                PRAGMA synchronous=FULL;
                 PRAGMA secure_delete=ON;
                 CREATE TABLE IF NOT EXISTS remote_forks(
                     address TEXT NOT NULL,
@@ -232,9 +235,9 @@ impl Drafts {
         {
             return Err(STORAGE);
         }
-        let changed=db.execute("INSERT INTO drafts(address,body,template_revision,attachment_set) VALUES(?1,?2,?3,?4)
+        let changed=db.prepare_cached("INSERT INTO drafts(address,body,template_revision,attachment_set) VALUES(?1,?2,?3,?4)
             ON CONFLICT(address) DO UPDATE SET body=excluded.body,template_revision=excluded.template_revision,attachment_set=excluded.attachment_set
-            WHERE drafts.pending IS NULL",params![key.address(),draft.text,draft.template_revision,draft.attachment_set]).map_err(|_|STORAGE)?;
+            WHERE drafts.pending IS NULL").and_then(|mut edit|edit.execute(params![key.address(),draft.text,draft.template_revision,draft.attachment_set])).map_err(|_|STORAGE)?;
         if changed != 1 {
             return Err(STORAGE);
         }

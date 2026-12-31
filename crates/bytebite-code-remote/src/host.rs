@@ -32,6 +32,9 @@ const ALREADY_APPROVED: &str =
     "This request was already approved. Use Stop access in Your devices to disconnect it.";
 const UNAVAILABLE: &str = "Remote access cannot start without a private data directory.";
 const INTERVAL: Duration = Duration::from_secs(4);
+/// The longest time between two upkeep passes. Longer than the interval of the
+/// directory reads, which already wake the pass while the lease is healthy.
+const UPKEEP: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
 pub struct RemoteHost(Arc<Owner>);
@@ -934,8 +937,12 @@ impl RemoteHost {
     }
 
     async fn maintenance(&self, live: &Arc<Live>) {
+        let mut lease = live.lease.subscribe();
         loop {
-            tokio::time::sleep(Duration::from_secs(1)).await;
+            // Wait for the exact end of the lease, or for its renewal. The cap
+            // also bounds a suspended or changed clock and idle terminals.
+            let wait = live.hub.leased().map_or(UPKEEP, |left| left.min(UPKEEP));
+            tokio::select! {_=tokio::time::sleep(wait)=>{},_=lease.changed()=>{}}
             if !live.hub.valid() {
                 live.hub.disconnect();
                 if !self.0.requests.borrow().is_empty() {
@@ -977,10 +984,12 @@ impl RemoteHost {
                                     .await
                                     .is_ok();
                             self.set_bound(live, online);
-                            if online {
+                            if !online {
+                                self.problem(live, "Cannot reach the encrypted relay.".into());
+                            } else if local_relay::supported(origin) {
                                 tokio::time::sleep(Duration::from_secs(2)).await;
                             } else {
-                                self.problem(live, "Cannot reach the encrypted relay.".into());
+                                peer::relay_lost(&ep.socket).await;
                             }
                             let latest = local_relay::discover(origin, &live.account).await;
                             if monitor.rebind(&observed, &latest, local, online) {

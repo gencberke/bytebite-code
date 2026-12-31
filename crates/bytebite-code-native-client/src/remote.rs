@@ -97,6 +97,27 @@ impl Status {
         self.host.host_id.is_some() || self.client.client_id.is_some()
     }
 
+    /// Whether both say the same, apart from the times that every directory
+    /// read renews and nothing shows.
+    pub fn same_reading(&self, other: &Self) -> bool {
+        let read = |status: &Self| {
+            let Self {
+                mut host,
+                mut client,
+            } = status.clone();
+            let mut devices: Vec<_> = host.devices.iter_mut().collect();
+            if let Some(snapshot) = &mut client.snapshot {
+                snapshot.lease_until_ms = 0;
+                devices.extend(&mut snapshot.devices);
+            }
+            for device in devices {
+                device.last_seen_ms = 0;
+            }
+            serde_json::to_vec(&(host, client)).ok()
+        };
+        read(self).is_some_and(|reading| Some(reading) == read(other))
+    }
+
     pub fn access(&self, enable: bool) -> HostAction {
         if !enable {
             HostAction::Disable
@@ -368,6 +389,38 @@ mod fixtures {
 mod tests {
     use super::{fixtures::local_account, *};
     use std::fs;
+
+    #[test]
+    fn a_repeated_reading_ignores_only_what_every_directory_read_renews() {
+        let device = |label: &str, seen: u64| {
+            serde_json::json!({"endpointId":"phone","role":"client","label":label,
+                "online":true,"suspended":false,"lastSeenMs":seen})
+        };
+        let status = |label: &str, seen: u64, offset: u64| Status {
+            host: serde_json::from_value(serde_json::json!({
+                "mode":"online","grants":[],"connected":["phone"],"devices":[device(label, seen)],
+                "pending":[],"pendingRevocations":0,"activity":[{"device":"phone",
+                    "sessionId":"s","id":"t","label":"file","kind":"upload","attached":true,
+                    "offset":offset,"size":100}]
+            }))
+            .unwrap(),
+            client: serde_json::from_value(serde_json::json!({
+                "available":true,"connections":[],"snapshot":{
+                    "accountId":"account","username":"user","language":"en","theme":"system",
+                    "version":1,"leaseUntilMs":seen,"pending":[],"bindings":[],
+                    "devices":[device(label, seen)]
+                }
+            }))
+            .unwrap(),
+        };
+        let shown = status("Phone", 1, 10);
+        assert!(shown.same_reading(&status("Phone", 2, 10)));
+        assert!(!shown.same_reading(&status("Tablet", 2, 10)));
+        assert!(
+            !shown.same_reading(&status("Phone", 2, 11)),
+            "a transfer advances"
+        );
+    }
 
     #[tokio::test]
     async fn a_late_status_cannot_restore_access_after_sign_out() {

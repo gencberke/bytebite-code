@@ -103,6 +103,20 @@ pub(super) async fn bind(key: SecretKey, relay: RelayUrl) -> Result<RelayEndpoin
         .map_err(|_| "Could not start the encrypted connection.".into())
 }
 
+/// Waits until no home relay is connected, without polling.
+pub(super) async fn relay_lost(socket: &Endpoint) {
+    use iroh::Watcher;
+    let mut status = socket.home_relay_status();
+    let mut relays = status.get();
+    while relays.iter().any(|relay| relay.is_connected()) {
+        // The watcher ends only with the endpoint, whose owner stops this wait.
+        let Ok(next) = status.updated().await else {
+            return std::future::pending().await;
+        };
+        relays = next;
+    }
+}
+
 pub(super) fn relay(origin: &str, account: &str) -> Result<RelayUrl, String> {
     if account.len() != 64 || !account.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("Invalid account identity.".into());
@@ -347,6 +361,11 @@ impl Hub {
     }
     pub fn valid(&self) -> bool {
         self.access.lock().is_ok_and(|a| a.current())
+    }
+    /// How long the directory lease still allows access, or None without one.
+    pub fn leased(&self) -> Option<Duration> {
+        let access = self.access.lock().ok().filter(|a| a.current())?;
+        access.lease.as_ref().map(Lease::remaining)
     }
     pub fn revoke(&self, device: &str) {
         if let Ok(mut auth) = self.access.lock() {

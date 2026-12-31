@@ -399,8 +399,25 @@ impl Preferences {
                 let account = &mut this.account;
                 account.poll = None;
                 account.checking_reset = false;
+                // Most readings repeat the last one. A request on the page
+                // counts down, and an open step can wait for this reading.
+                let settled = reset.is_none()
+                    && account.error.is_none()
+                    && account.outgoing.is_none()
+                    && account.signing_out.is_none()
+                    && account.stage.is_none()
+                    && account.setup_name.is_none()
+                    && !account.pairing.refreshing;
+                let mut repeated = false;
                 match result {
                     Ok(Ok((status, unsaved))) => {
+                        repeated = settled
+                            && account.unsaved_access == unsaved
+                            && status.host.pending.is_empty()
+                            && account
+                                .status
+                                .as_ref()
+                                .is_some_and(|last| last.same_reading(&status));
                         account.unsaved_access = unsaved;
                         // Retry can also succeed during a directory refresh.
                         // The current host state now owns the warning.
@@ -469,7 +486,9 @@ impl Preferences {
                     };
                     this.schedule_status(Duration::from_millis(interval), None, cx);
                 }
-                cx.notify();
+                if !repeated || this.account.error.is_some() {
+                    cx.notify();
+                }
             });
         }));
     }
