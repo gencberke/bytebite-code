@@ -17,7 +17,7 @@ impl ClaudeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<UsageLimitsReport, String> {
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         // The same model-free runtime as setup: no prompt is ever written.
         let mut rt = Runtime::spawn(
             &path,

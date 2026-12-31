@@ -294,7 +294,7 @@ impl ClaudeProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         mut cancel: CatalogCancel,
     ) -> Result<Vec<ProviderCommand>, String> {
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         // No prompt is ever written, so no model runs. Unlike setup it keeps the
         // user's plugins and Skills, which the list is about.
         let mut rt = Runtime::spawn(

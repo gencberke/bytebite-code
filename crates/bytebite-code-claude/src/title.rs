@@ -4,7 +4,7 @@ use bytebite_code_provider::title::{OUTPUT_LIMIT, SCHEMA, TitleRequest, prompt};
 impl ClaudeProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
         let input = prompt(&request.first_message);
-        let mut executable = self.resolve_executable().await?;
+        let mut executable = self.executable.resolve().await?;
         let detected = version(
             &executable,
             &request.workspace,

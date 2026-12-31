@@ -36,7 +36,9 @@ use bytebite_code_provider::{
     is_agent_tool,
     protocol::{Outcome, ProviderEvent, SteerResult},
 };
-use bytebite_code_runtime::{Job, ProbeFailure, ProviderExecutable, with_cleanup_error};
+use bytebite_code_runtime::{
+    Job, ProbeFailure, ProviderExecutable, SelectedExecutable, with_cleanup_error,
+};
 use runtime::Runtime;
 use serde_json::{Value, json};
 use std::{
@@ -58,12 +60,6 @@ const CLAUDE_EXECUTABLE: ProviderExecutable = ProviderExecutable {
     home_folders: &[".local/bin", "bin"],
     names_searched_folders: true,
 };
-fn missing_at(path: &Path) -> String {
-    format!(
-        "Claude Code is not available at {}. Install Claude Code or correct the executable path and retry setup.",
-        path.display()
-    )
-}
 #[derive(Clone, Copy, Default)]
 pub enum Mode {
     #[default]
@@ -129,15 +125,9 @@ impl Mode {
 /// asks for the endpoint's tools even so; the Turn allows those itself.
 const AGENT_TOOLS_RULE: &str = "mcp__bytebite-code__*";
 
-#[derive(Clone, Default)]
-struct Selection {
-    generation: u64,
-    path: Option<PathBuf>,
-}
 #[derive(Clone)]
 pub struct ClaudeProvider {
-    selected: Arc<Mutex<Selection>>,
-    search: Option<ExecutableSearch>,
+    executable: SelectedExecutable,
     home: Option<PathBuf>,
     prepared: Arc<Mutex<Option<Result<String, String>>>>,
     mode: Mode,
@@ -146,8 +136,7 @@ pub struct ClaudeProvider {
 impl ClaudeProvider {
     pub fn installed(search: ExecutableSearch) -> Self {
         Self {
-            selected: Arc::new(Mutex::new(Selection::default())),
-            search: Some(search),
+            executable: SelectedExecutable::installed("Claude", &CLAUDE_EXECUTABLE, search),
             home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
@@ -156,11 +145,7 @@ impl ClaudeProvider {
     }
     pub fn new(executable: PathBuf) -> Self {
         Self {
-            selected: Arc::new(Mutex::new(Selection {
-                generation: 0,
-                path: Some(executable),
-            })),
-            search: None,
+            executable: SelectedExecutable::configured("Claude", &CLAUDE_EXECUTABLE, executable),
             home: None,
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
@@ -174,29 +159,13 @@ impl ClaudeProvider {
     /// Select a native Claude config directory for this instance. Pass an absolute, canonical path.
     pub fn with_home(mut self, home: PathBuf) -> Self {
         self.home = Some(home);
-        let selection = self.selected.lock().unwrap().clone();
-        self.selected = Arc::new(Mutex::new(selection));
+        self.executable = self.executable.detached();
         self.prepared = Arc::new(Mutex::new(None));
         self
     }
 
     fn home_environment(&self) -> Option<(&'static str, &Path)> {
         self.home.as_deref().map(|home| ("CLAUDE_CONFIG_DIR", home))
-    }
-
-    async fn resolve_executable(&self) -> Result<PathBuf, String> {
-        let path = self.selected.lock().unwrap().path.clone();
-        match path {
-            Some(path) if path.is_file() => Ok(path),
-            Some(path) if self.search.is_none() => Err(missing_at(&path)),
-            _ => {
-                self.search
-                    .as_ref()
-                    .ok_or("Claude Code executable is unavailable")?
-                    .resolve(&CLAUDE_EXECUTABLE)
-                    .await
-            }
-        }
     }
 }
 async fn probe(
@@ -231,14 +200,7 @@ async fn probe(
     .await
 }
 fn probe_failure(failure: ProbeFailure) -> String {
-    match failure {
-        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
-            error
-        }
-        ProbeFailure::Oversized => "Claude check output exceeds 64 KiB".into(),
-        ProbeFailure::Launch(error) => format!("Claude check failed: {error}"),
-        ProbeFailure::TimedOut => "Claude check timed out".into(),
-    }
+    failure.check_message("Claude", "64 KiB")
 }
 async fn version(
     executable: &Path,
@@ -366,7 +328,8 @@ impl Provider for ClaudeProvider {
             },
         };
         let executable = self
-            .resolve_executable()
+            .executable
+            .resolve()
             .await
             .map_err(|_| "The harness executable is unavailable.")?;
         let bytes = bytebite_code_runtime::plugin_command(
@@ -413,7 +376,8 @@ impl Provider for ClaudeProvider {
             Remove { name } => &["mcp", "remove", "--scope", "user", name],
         };
         let executable = self
-            .resolve_executable()
+            .executable
+            .resolve()
             .await
             .map_err(|_| "The harness executable is unavailable.")?;
         bytebite_code_runtime::plugin_command(
@@ -438,7 +402,8 @@ impl Provider for ClaudeProvider {
         request: bytebite_code_provider::sign_in::SignInRequest,
     ) -> Result<(), String> {
         let executable = self
-            .resolve_executable()
+            .executable
+            .resolve()
             .await
             .map_err(|_| "The harness executable is unavailable.")?;
         bytebite_code_runtime::server_sign_in(
@@ -482,7 +447,7 @@ impl Provider for ClaudeProvider {
     ) -> Option<bytebite_code_provider::execution::RuntimeReuseKey> {
         let mode = Mode::selected(launch.work_modes.as_ref(), self.mode).ok()?;
         Some(bytebite_code_provider::execution::RuntimeReuseKey {
-            executable: self.selected.lock().unwrap().path.clone(),
+            executable: self.executable.path(),
             workspace: Some(launch.workspace.clone()),
             config_home: self.configuration_directory(&launch.workspace),
             tool_restrictions: Some(mode.tool_restrictions()),
@@ -491,7 +456,7 @@ impl Provider for ClaudeProvider {
 
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut p = self.clone();
-        p.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
+        p.executable = self.executable.detached();
         p.prepared = Arc::new(Mutex::new(None));
         Arc::new(p)
     }
@@ -502,8 +467,8 @@ impl Provider for ClaudeProvider {
     ) -> Result<(), String> {
         use bytebite_code_runtime::provider_installation::{self, Cli};
         let search = self
-            .search
-            .as_ref()
+            .executable
+            .search()
             .ok_or("Correct the configured executable path instead.")?;
         provider_installation::install(Cli::Claude, search, &CLAUDE_EXECUTABLE, registry, cancel)
             .await
@@ -513,10 +478,7 @@ impl Provider for ClaudeProvider {
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<Arc<dyn bytebite_code_provider::maintenance::ProviderInstallation>> {
         use bytebite_code_runtime::provider_installation::{self, Cli};
-        let executable = match &self.search {
-            Some(search) => search.locate(&CLAUDE_EXECUTABLE).await.ok()?,
-            None => self.resolve_executable().await.ok()?,
-        };
+        let executable = self.executable.locate().await?;
         provider_installation::resolve_with_profile(
             Cli::Claude,
             &executable,
@@ -550,11 +512,7 @@ impl Provider for ClaudeProvider {
     }
 
     fn refresh_installation(&self) {
-        if self.search.is_some() {
-            let mut selected = self.selected.lock().unwrap();
-            selected.generation += 1;
-            selected.path = None;
-        }
+        self.executable.refresh();
     }
 
     /// `claude auth login` in this instance's CLAUDE_CONFIG_DIR, with the email pre-filled. It
@@ -564,7 +522,7 @@ impl Provider for ClaudeProvider {
         &self,
         request: bytebite_code_provider::sign_in::SignInRequest,
     ) -> Result<(), String> {
-        let executable = self.resolve_executable().await?;
+        let executable = self.executable.resolve().await?;
         let mut arguments = vec!["auth", "login"];
         let email = request
             .email
@@ -592,9 +550,9 @@ impl Provider for ClaudeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
-        let result = match self.resolve_executable().await {
+        let result = match self.executable.resolve().await {
             Ok(path) => {
-                self.selected.lock().unwrap().path = Some(path.clone());
+                self.executable.select(path.clone());
                 version(&path, &workspace, registry, self.home_environment()).await
             }
             Err(e) => Err(e),
@@ -727,25 +685,7 @@ impl Provider for ClaudeProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
-        let (generation, path) = {
-            let mut selected = self.selected.lock().unwrap();
-            selected.generation = selected
-                .generation
-                .checked_add(1)
-                .ok_or("Claude setup generation exhausted")?;
-            if self.search.is_some() {
-                selected.path = None;
-            }
-            (selected.generation, selected.path.clone())
-        };
-        let path = match &self.search {
-            Some(search) => search.resolve_for_check(&CLAUDE_EXECUTABLE).await?,
-            None => match path {
-                Some(path) if path.is_file() => path,
-                Some(path) => return Err(InspectionError::missing(missing_at(&path))),
-                None => return Err(InspectionError::missing("Claude executable unavailable")),
-            },
-        };
+        let (generation, path) = self.executable.check().await?;
         let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
         *installed = Some(v.clone());
         let compatibility = compatibility::classify(&v);
@@ -829,10 +769,7 @@ impl Provider for ClaudeProvider {
         let cleanup = rt.cleanup().await;
         let availability = result.map_err(|error| with_cleanup_error(error, &cleanup))?;
         cleanup?;
-        let mut selected = self.selected.lock().unwrap();
-        if selected.generation == generation {
-            selected.path = Some(path)
-        }
+        self.executable.confirm(generation, path);
         Ok(availability)
     }
     async fn open_runtime(
@@ -842,7 +779,7 @@ impl Provider for ClaudeProvider {
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
         let mode = Mode::selected(request.work_modes.as_ref(), self.mode)?;
         let prepared = self.prepared.lock().unwrap().clone();
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         let v = match prepared {
             Some(v) => v?,
             None => {

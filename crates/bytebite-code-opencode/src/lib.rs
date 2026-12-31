@@ -36,7 +36,7 @@ use bytebite_code_provider::{
     execution::{FollowupSettings, PromptGuard, RuntimeActivity, RuntimeReuseKey},
     protocol::{Outcome, ProviderEvent},
 };
-use bytebite_code_runtime::{Job, ProbeFailure, ProviderExecutable};
+use bytebite_code_runtime::{Job, ProbeFailure, ProviderExecutable, SelectedExecutable};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -54,23 +54,9 @@ const EXECUTABLE: ProviderExecutable = ProviderExecutable {
     names_searched_folders: true,
 };
 
-fn missing_at(path: &Path) -> String {
-    format!(
-        "OpenCode is not available at {}. Install OpenCode or correct the executable path and retry setup.",
-        path.display()
-    )
-}
-
-#[derive(Clone, Default)]
-struct Selection {
-    generation: u64,
-    path: Option<PathBuf>,
-}
-
 #[derive(Clone)]
 pub struct OpenCodeProvider {
-    selected: Arc<Mutex<Selection>>,
-    search: Option<ExecutableSearch>,
+    executable: SelectedExecutable,
     prepared: Arc<Mutex<Option<Result<String, String>>>>,
 }
 
@@ -78,8 +64,7 @@ impl OpenCodeProvider {
     /// Find `opencode` on the user's PATH and in its install folder.
     pub fn installed(search: ExecutableSearch) -> Self {
         Self {
-            selected: Arc::new(Mutex::new(Selection::default())),
-            search: Some(search),
+            executable: SelectedExecutable::installed(AGENT, &EXECUTABLE, search),
             prepared: Arc::new(Mutex::new(None)),
         }
     }
@@ -87,49 +72,20 @@ impl OpenCodeProvider {
     /// Use the executable at this path.
     pub fn new(executable: PathBuf) -> Self {
         Self {
-            selected: Arc::new(Mutex::new(Selection {
-                generation: 0,
-                path: Some(executable),
-            })),
-            search: None,
+            executable: SelectedExecutable::configured(AGENT, &EXECUTABLE, executable),
             prepared: Arc::new(Mutex::new(None)),
-        }
-    }
-
-    async fn resolve_executable(&self) -> Result<PathBuf, String> {
-        let path = self.selected.lock().unwrap().path.clone();
-        match path {
-            Some(path) if path.is_file() => Ok(path),
-            Some(path) if self.search.is_none() => Err(missing_at(&path)),
-            _ => {
-                self.search
-                    .as_ref()
-                    .ok_or("OpenCode executable is unavailable")?
-                    .resolve(&EXECUTABLE)
-                    .await
-            }
         }
     }
 }
 
 pub(crate) fn probe_failure(failure: ProbeFailure) -> String {
-    match failure {
-        ProbeFailure::Oversized => "OpenCode check output exceeds 64 KiB".into(),
-        failure => listing_failure(failure),
-    }
+    failure.check_message(AGENT, "64 KiB")
 }
 
 /// The failure of a probe that lists the user's models, read up to
 /// [`bytebite_code_runtime::LISTING_OUTPUT_LIMIT`].
 pub(crate) fn listing_failure(failure: ProbeFailure) -> String {
-    match failure {
-        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
-            error
-        }
-        ProbeFailure::Oversized => "OpenCode check output exceeds 2 MiB".into(),
-        ProbeFailure::Launch(error) => format!("OpenCode check failed: {error}"),
-        ProbeFailure::TimedOut => "OpenCode check timed out".into(),
-    }
+    failure.check_message(AGENT, "2 MiB")
 }
 
 /// `opencode --version` prints `opencode v2.4.2`.
@@ -216,7 +172,8 @@ impl Provider for OpenCodeProvider {
             _ => return Err(marketplace::STALE.into()),
         };
         let executable = self
-            .resolve_executable()
+            .executable
+            .resolve()
             .await
             .map_err(|_| "The harness executable is unavailable.")?;
         let _bytes = bytebite_code_runtime::plugin_command(
@@ -241,7 +198,8 @@ impl Provider for OpenCodeProvider {
         request: bytebite_code_provider::sign_in::SignInRequest,
     ) -> Result<(), String> {
         let executable = self
-            .resolve_executable()
+            .executable
+            .resolve()
             .await
             .map_err(|_| "The harness executable is unavailable.")?;
         bytebite_code_runtime::server_sign_in(
@@ -269,7 +227,7 @@ impl Provider for OpenCodeProvider {
     fn runtime_reuse_key(&self, launch: &RuntimeLaunch) -> Option<RuntimeReuseKey> {
         let level = permission_mode::selected(launch.work_modes.as_ref()).ok()?;
         Some(RuntimeReuseKey {
-            executable: self.selected.lock().unwrap().path.clone(),
+            executable: self.executable.path(),
             workspace: Some(launch.workspace.clone()),
             config_home: None,
             tool_restrictions: match level {
@@ -282,7 +240,7 @@ impl Provider for OpenCodeProvider {
 
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut provider = self.clone();
-        provider.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
+        provider.executable = self.executable.detached();
         provider.prepared = Arc::new(Mutex::new(None));
         Arc::new(provider)
     }
@@ -292,9 +250,9 @@ impl Provider for OpenCodeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
-        let result = match self.resolve_executable().await {
+        let result = match self.executable.resolve().await {
             Ok(path) => {
-                self.selected.lock().unwrap().path = Some(path.clone());
+                self.executable.select(path.clone());
                 version(&path, &workspace, registry).await
             }
             Err(error) => Err(error),
@@ -315,7 +273,7 @@ impl Provider for OpenCodeProvider {
     fn usage_databases(
         &self,
     ) -> Option<bytebite_code_provider::usage_history::UsageDatabaseSource> {
-        usage_history::source(self.search.is_some())
+        usage_history::source(self.executable.search().is_some())
     }
 
     fn reads_usage_limits(&self) -> bool {
@@ -332,7 +290,7 @@ impl Provider for OpenCodeProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<bytebite_code_contracts::UsageLimitsReport, String> {
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         usage_limits::read(&path, &workspace, registry).await
     }
 
@@ -346,7 +304,7 @@ impl Provider for OpenCodeProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         cancel: bytebite_code_provider::catalog_cancel::CatalogCancel,
     ) -> Result<Vec<bytebite_code_contracts::ProviderCommand>, String> {
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         command_catalog::read(&path, &workspace, registry, cancel).await
     }
 
@@ -357,8 +315,8 @@ impl Provider for OpenCodeProvider {
     ) -> Result<(), String> {
         use bytebite_code_runtime::provider_installation::{self, Cli};
         let search = self
-            .search
-            .as_ref()
+            .executable
+            .search()
             .ok_or("Correct the configured executable path instead.")?;
         provider_installation::install(Cli::OpenCode, search, &EXECUTABLE, registry, cancel).await
     }
@@ -367,10 +325,7 @@ impl Provider for OpenCodeProvider {
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<Arc<dyn bytebite_code_provider::maintenance::ProviderInstallation>> {
         use bytebite_code_runtime::provider_installation::{self, Cli};
-        let executable = match &self.search {
-            Some(search) => search.locate(&EXECUTABLE).await.ok()?,
-            None => self.resolve_executable().await.ok()?,
-        };
+        let executable = self.executable.locate().await?;
         provider_installation::resolve(Cli::OpenCode, &executable, registry).await
     }
 
@@ -388,11 +343,7 @@ impl Provider for OpenCodeProvider {
     }
 
     fn refresh_installation(&self) {
-        if self.search.is_some() {
-            let mut selected = self.selected.lock().unwrap();
-            selected.generation += 1;
-            selected.path = None;
-        }
+        self.executable.refresh();
     }
 
     fn work_mode_catalog(&self) -> Option<WorkModeCatalog> {
@@ -466,25 +417,7 @@ impl Provider for OpenCodeProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
-        let (generation, path) = {
-            let mut selected = self.selected.lock().unwrap();
-            selected.generation = selected
-                .generation
-                .checked_add(1)
-                .ok_or("OpenCode setup generation exhausted")?;
-            if self.search.is_some() {
-                selected.path = None;
-            }
-            (selected.generation, selected.path.clone())
-        };
-        let path = match &self.search {
-            Some(search) => search.resolve_for_check(&EXECUTABLE).await?,
-            None => match path {
-                Some(path) if path.is_file() => path,
-                Some(path) => return Err(InspectionError::missing(missing_at(&path))),
-                None => return Err(InspectionError::missing("OpenCode executable unavailable")),
-            },
-        };
+        let (generation, path) = self.executable.check().await?;
         let version = version(&path, &workspace, registry.clone()).await?;
         *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
@@ -500,10 +433,7 @@ impl Provider for OpenCodeProvider {
             compatibility,
             models,
         };
-        let mut selected = self.selected.lock().unwrap();
-        if selected.generation == generation {
-            selected.path = Some(path);
-        }
+        self.executable.confirm(generation, path);
         Ok(availability)
     }
 
@@ -514,7 +444,7 @@ impl Provider for OpenCodeProvider {
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
         let level = permission_mode::selected(launch.work_modes.as_ref())?;
         let prepared = self.prepared.lock().unwrap().clone();
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         let version = match prepared {
             Some(version) => version?,
             None => version(&path, &launch.workspace, launch.runtime_registry.clone()).await?,

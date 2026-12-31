@@ -26,7 +26,7 @@ use bytebite_code_provider::{
     execution::{FollowupSettings, PromptGuard, RuntimeReuseKey},
     protocol::{Outcome, ProviderEvent},
 };
-use bytebite_code_runtime::{Job, ProbeFailure, ProviderExecutable};
+use bytebite_code_runtime::{Job, ProbeFailure, ProviderExecutable, SelectedExecutable};
 use std::{
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
@@ -45,23 +45,9 @@ const EXECUTABLE: ProviderExecutable = ProviderExecutable {
     names_searched_folders: true,
 };
 
-fn missing_at(path: &Path) -> String {
-    format!(
-        "Antigravity is not available at {}. Install Antigravity or correct the executable path and retry setup.",
-        path.display()
-    )
-}
-
-#[derive(Clone, Default)]
-struct Selection {
-    generation: u64,
-    path: Option<PathBuf>,
-}
-
 #[derive(Clone)]
 pub struct AntigravityProvider {
-    selected: Arc<Mutex<Selection>>,
-    search: Option<ExecutableSearch>,
+    executable: SelectedExecutable,
     prepared: Arc<Mutex<Option<Result<String, String>>>>,
     mode: Mode,
 }
@@ -70,8 +56,7 @@ impl AntigravityProvider {
     /// Find `agy` on the user's PATH and in its install folder.
     pub fn installed(search: ExecutableSearch) -> Self {
         Self {
-            selected: Arc::new(Mutex::new(Selection::default())),
-            search: Some(search),
+            executable: SelectedExecutable::installed(AGENT, &EXECUTABLE, search),
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
         }
@@ -80,11 +65,7 @@ impl AntigravityProvider {
     /// Use the executable at this path.
     pub fn new(executable: PathBuf) -> Self {
         Self {
-            selected: Arc::new(Mutex::new(Selection {
-                generation: 0,
-                path: Some(executable),
-            })),
-            search: None,
+            executable: SelectedExecutable::configured(AGENT, &EXECUTABLE, executable),
             prepared: Arc::new(Mutex::new(None)),
             mode: Mode::Manual,
         }
@@ -94,32 +75,10 @@ impl AntigravityProvider {
         self.mode = mode;
         self
     }
-
-    async fn resolve_executable(&self) -> Result<PathBuf, String> {
-        let path = self.selected.lock().unwrap().path.clone();
-        match path {
-            Some(path) if path.is_file() => Ok(path),
-            Some(path) if self.search.is_none() => Err(missing_at(&path)),
-            _ => {
-                self.search
-                    .as_ref()
-                    .ok_or("Antigravity executable is unavailable")?
-                    .resolve(&EXECUTABLE)
-                    .await
-            }
-        }
-    }
 }
 
 fn probe_failure(failure: ProbeFailure) -> String {
-    match failure {
-        ProbeFailure::Start(error) | ProbeFailure::Read(error) | ProbeFailure::Cleanup(error) => {
-            error
-        }
-        ProbeFailure::Oversized => "Antigravity check output exceeds 64 KiB".into(),
-        ProbeFailure::Launch(error) => format!("Antigravity check failed: {error}"),
-        ProbeFailure::TimedOut => "Antigravity check timed out".into(),
-    }
+    failure.check_message(AGENT, "64 KiB")
 }
 
 /// `agy --version` prints the bare version.
@@ -221,7 +180,8 @@ impl Provider for AntigravityProvider {
             },
         };
         let executable = self
-            .resolve_executable()
+            .executable
+            .resolve()
             .await
             .map_err(|_| "The harness executable is unavailable.")?;
         let bytes = bytebite_code_runtime::plugin_command(
@@ -253,7 +213,7 @@ impl Provider for AntigravityProvider {
         // Model, thinking level and mode all change on a live runtime.
         Mode::selected(launch.work_modes.as_ref(), self.mode).ok()?;
         Some(RuntimeReuseKey {
-            executable: self.selected.lock().unwrap().path.clone(),
+            executable: self.executable.path(),
             workspace: Some(launch.workspace.clone()),
             config_home: None,
             tool_restrictions: None,
@@ -262,7 +222,7 @@ impl Provider for AntigravityProvider {
 
     fn for_turn(&self) -> Arc<dyn Provider> {
         let mut provider = self.clone();
-        provider.selected = Arc::new(Mutex::new(self.selected.lock().unwrap().clone()));
+        provider.executable = self.executable.detached();
         provider.prepared = Arc::new(Mutex::new(None));
         Arc::new(provider)
     }
@@ -274,8 +234,8 @@ impl Provider for AntigravityProvider {
     ) -> Result<(), String> {
         use bytebite_code_runtime::provider_installation::{self, Cli};
         let search = self
-            .search
-            .as_ref()
+            .executable
+            .search()
             .ok_or("Correct the configured executable path instead.")?;
         provider_installation::install(Cli::Antigravity, search, &EXECUTABLE, registry, cancel)
             .await
@@ -285,10 +245,7 @@ impl Provider for AntigravityProvider {
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<Arc<dyn bytebite_code_provider::maintenance::ProviderInstallation>> {
         use bytebite_code_runtime::provider_installation::{self, Cli};
-        let executable = match &self.search {
-            Some(search) => search.locate(&EXECUTABLE).await.ok()?,
-            None => self.resolve_executable().await.ok()?,
-        };
+        let executable = self.executable.locate().await?;
         provider_installation::resolve(Cli::Antigravity, &executable, registry).await
     }
 
@@ -306,11 +263,7 @@ impl Provider for AntigravityProvider {
     }
 
     fn refresh_installation(&self) {
-        if self.search.is_some() {
-            let mut selected = self.selected.lock().unwrap();
-            selected.generation += 1;
-            selected.path = None;
-        }
+        self.executable.refresh();
     }
 
     async fn prepare_version_owned(
@@ -318,9 +271,9 @@ impl Provider for AntigravityProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<Option<ProviderVersion>, String> {
-        let result = match self.resolve_executable().await {
+        let result = match self.executable.resolve().await {
             Ok(path) => {
-                self.selected.lock().unwrap().path = Some(path.clone());
+                self.executable.select(path.clone());
                 version(&path, &workspace, registry).await
             }
             Err(error) => Err(error),
@@ -337,7 +290,7 @@ impl Provider for AntigravityProvider {
     fn usage_databases(
         &self,
     ) -> Option<bytebite_code_provider::usage_history::UsageDatabaseSource> {
-        usage_history::source(self.search.is_some())
+        usage_history::source(self.executable.search().is_some())
     }
 
     fn reads_usage_limits(&self) -> bool {
@@ -348,7 +301,7 @@ impl Provider for AntigravityProvider {
         workspace: PathBuf,
         registry: Option<Arc<dyn RuntimeRegistry>>,
     ) -> Result<bytebite_code_contracts::UsageLimitsReport, String> {
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         usage_limits::read(&path, &workspace, registry).await
     }
 
@@ -365,7 +318,7 @@ impl Provider for AntigravityProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         cancel: bytebite_code_provider::catalog_cancel::CatalogCancel,
     ) -> Result<Vec<bytebite_code_contracts::ProviderCommand>, String> {
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         command_catalog::read(&path, &workspace, registry, cancel).await
     }
     fn caps_quiet_runtimes(&self) -> bool {
@@ -434,29 +387,7 @@ impl Provider for AntigravityProvider {
         registry: Option<Arc<dyn RuntimeRegistry>>,
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
-        let (generation, path) = {
-            let mut selected = self.selected.lock().unwrap();
-            selected.generation = selected
-                .generation
-                .checked_add(1)
-                .ok_or("Antigravity setup generation exhausted")?;
-            if self.search.is_some() {
-                selected.path = None;
-            }
-            (selected.generation, selected.path.clone())
-        };
-        let path = match &self.search {
-            Some(search) => search.resolve_for_check(&EXECUTABLE).await?,
-            None => match path {
-                Some(path) if path.is_file() => path,
-                Some(path) => return Err(InspectionError::missing(missing_at(&path))),
-                None => {
-                    return Err(InspectionError::missing(
-                        "Antigravity executable unavailable",
-                    ));
-                }
-            },
-        };
+        let (generation, path) = self.executable.check().await?;
         let version = version(&path, &workspace, registry.clone()).await?;
         *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
@@ -472,10 +403,7 @@ impl Provider for AntigravityProvider {
             compatibility,
             models,
         };
-        let mut selected = self.selected.lock().unwrap();
-        if selected.generation == generation {
-            selected.path = Some(path);
-        }
+        self.executable.confirm(generation, path);
         Ok(availability)
     }
 
@@ -486,7 +414,7 @@ impl Provider for AntigravityProvider {
     ) -> Result<Box<dyn ProviderRuntime + '_>, String> {
         Mode::selected(launch.work_modes.as_ref(), self.mode)?;
         let prepared = self.prepared.lock().unwrap().clone();
-        let path = self.resolve_executable().await?;
+        let path = self.executable.resolve().await?;
         let version = match prepared {
             Some(version) => version?,
             None => version(&path, &launch.workspace, launch.runtime_registry.clone()).await?,

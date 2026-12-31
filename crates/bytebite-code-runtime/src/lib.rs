@@ -16,6 +16,7 @@ mod process_policy;
 pub mod process_usage;
 mod provider_database;
 pub mod provider_installation;
+mod selected_executable;
 mod shell_path;
 mod sign_in;
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
@@ -36,6 +37,7 @@ pub use probe::{
 };
 pub use process_policy::{ExitGrace, ProcessPolicy};
 pub use provider_database::read_provider_database;
+pub use selected_executable::SelectedExecutable;
 pub use shell_path::{prepare_provider_path, provider_path};
 pub use sign_in::{SIGN_IN_LIMIT, TERMINAL_SIGN_IN, server_sign_in, sign_in, sign_in_url};
 
