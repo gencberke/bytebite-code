@@ -692,7 +692,7 @@ review. The owner moved the implementation to the reviewing agent on
 
 ### Slice 5, commit 3
 
-Done on 31 December in `d4d0cd8d..7f201398`. No separate reviewer has read it.
+Done on 31 December in `d4d0cd8d..7f201398`.
 
 - **Moved:** drafts, attachments, recall, comments, references, the composer
   and the new Session page. The window acts on typed events. It still sends,
@@ -714,3 +714,59 @@ Done on 31 December in `d4d0cd8d..7f201398`. No separate reviewer has read it.
 - **Not covered:** no journey opens a saved comment or quotes a passage into
   another conversation. Those paths were compared by reading. Windows and Linux
   were not built.
+
+### Slice 5, commits 4 to 6
+
+Done on 31 December in `acd4f724..b017ac92`.
+
+- **Review of commit 3:** one regression. "Could not save draft changes" stayed
+  on screen after its tab was replaced, because an event is lost when its sender
+  is removed in the same update. The notice now settles first.
+  (`draft-write-replaced` fails before the fix and passes after it.)
+- **Commit 4:** the queue belongs to `Conversation`, restart offers and
+  recovery to `Submissions`.
+- **False premise:** this plan split `Responses` by conversation. Typed answers
+  must survive their tab, and one delegated request can show in two panes with
+  one form. `Responses` is therefore one shared entity, keyed by Session.
+- **Commit 5:** a conversation sends its draft, checks an unconfirmed delivery,
+  waits for a fork and retries a failed Turn. `Submissions` owns Stop and its
+  deadline, so the hold ends even when the tab has closed. The window still
+  decides which tab keeps a first message.
+- **Commit 6:** the 500-line `composer` function is six named parts.
+- **Settled from the review list:** the repeated recovery button and notice,
+  and the failed Turn that `paint_controls` cloned on every paint.
+- **Journeys:** commit 4 passed 16 and commit 5 passed 33. `queue-remove`,
+  `question-*` and `live-card*` also need a focused window, on the old build too.
+
+### Slice 6
+
+Done on 31 December in `ac67ecd3..029f3501`. Two implementers wrote the
+popovers. The main agent wrote the rest and compared every moved condition.
+
+- **Popovers:** the model picker, Session details and the start of the next
+  Session (`Launch`: project, folder, defaults and automatic provider) are
+  entities. The first two live while their popover is open.
+- **Moved to `Conversation`:** history reads, paging, catch-up, fallback
+  control, task jumps, permissions and the attachment viewer.
+- **Kept in `render`, as one step:** `settle_frame` closes what the coming
+  frame may not show. Window width, visibility, a drag and a dialog change
+  without an event, so spreading these checks over events would recreate the
+  stale copies that rule 5 forbids. The picker syncs while drawn for the same
+  reason: a receipt and its summary can arrive separately before one frame.
+- **`sync_surface`:** still one function, now five named parts. It starts and
+  stops work that runs only while its view is shown.
+- **`sync_selection`:** still derives 12 answers. It is the only writer, it
+  runs on every window notify, and the fields are grouped under that rule.
+- **`Desktop::new`:** each watcher is its own function.
+- **Closing targets:** 64 fields, five of them driver-only (target 60);
+  61 files (55); 14,073 lines (14,000); 386 methods (360); 106 methods taking
+  a `TabId` (110). What remains places panels, Side chats and tabs beside each
+  other. The next owner to extract would be the side panel, which still uses
+  eight window fields.
+- **Test gap found:** `cargo test --lib` skips the tests under `desktop/`,
+  because they belong to the binary. Commit 4 had stopped them from compiling.
+  Use `--lib --bin bytebite-code-native`.
+- **New journey:** `launch-choices` checks that a chosen model and effort reach
+  the provider. It passes before and after the move.
+- **Not covered:** the project default row, the folder prompt, the provider
+  rail and the branch button in details have no journey.

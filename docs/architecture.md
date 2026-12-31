@@ -129,6 +129,10 @@ Any change to engine or host structure keeps these:
   and diff behavior are preserved.
 - Provider I/O stays outside decision and SQL work; Tauri and UI types stay out
   of the engine.
+- In the native window a child emits events and never holds the window. State
+  has one owner and is read, not copied. The
+  [window rules](reference/native-rust-ownership.md#inside-the-window) explain
+  why.
 
 Extract engine decisions one concrete command family at a time: give the
 decision only the inputs it needs and have it return proposed changes, receipt

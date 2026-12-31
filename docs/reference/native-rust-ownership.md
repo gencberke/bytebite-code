@@ -14,6 +14,37 @@ schema, storage or admission change.
 | `bytebite-code-contracts` | Command and projection vocabulary | Message targets include nested attachment destinations. `MessageAttachment::sends_as_image` classifies provider image blocks without a wire change. |
 | Provider adapters and platform implementations, including `bytebite-code-runtime` | Provider protocol, child processes, OS services and preview lifetime | Keep provider work and OS calls outside rendering. Platform projections do not grant storage or engine access. |
 
+## Inside the window
+
+The desktop window is one GPUI entity that creates the others. Put new state
+with the owner of the fact, not with the code that draws it.
+
+| Owner | Holds | Learns from others by |
+| --- | --- | --- |
+| `Desktop` | Tabs, panes, focus, which computer is shown, Side chat and fork placement, the frame | Typed events from its children |
+| `Conversation` | One tab: draft, attachments, history and its reads, queue, requests, delivery, failed-Turn retry, attachment viewer | Shared handles and the window's direct calls |
+| `Sidebar` | Rows, folds, selection reveal, Session menu, Activity | Shared handles, `SidebarEvent` |
+| `Submissions` | Commands in flight, Stop holds, settings and task-stop locks, the closing gate | Results that the window forwards |
+| `WindowState`, `Model`, `Notices` | The open surface and visible tabs, the engine projection, notices | Nothing. They call no other entity |
+| `Responses`, `LocalArchive`, `Cards` | Typed answers, archive lists, page cards that several tabs show | Direct calls from the views that share them |
+
+Six rules keep updates from panicking or going stale:
+
+1. Updates go down and events go up. A child never holds `Desktop`.
+2. `Model`, `WindowState` and `Notices` update no other entity, so reading
+   them is always safe.
+3. `Submissions` calls only those three.
+4. The window delivers engine changes in a fixed order through direct calls.
+   Children do not subscribe to `Model`.
+5. Answers are read where they are needed. `Desktop::sync_selection` is the
+   one place that writes what tabs and panels show into `WindowState`.
+6. Whoever changes what a cached view draws notifies it. A conversation whose
+   change shows in the window's own tree emits `Event::Changed`.
+
+An event is lost when its sender is removed in the same update. Settle such
+work before removing the tab. `settle_frame` runs before each frame because
+window width, visibility, a drag and a dialog change without an event.
+
 ## Follow a send
 
 1. `Host` opens the engine and the local composer store. `Connection`
