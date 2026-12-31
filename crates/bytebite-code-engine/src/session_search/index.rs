@@ -1,6 +1,6 @@
 //! Lazily index completed messages. Only search workers acquire this mutex.
 //! The history writer publishes changed ids and never waits for tokenization.
-use super::{Engine, IndexChanges, SearchState, displays_text, matching, readable};
+use super::{Engine, IndexChanges, SearchState, displays_text, matching, proceed, readable};
 use crate::history_store::MESSAGE_ITEMS;
 use bytebite_code_contracts::{HistoryItem, HistoryTextWindow};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -29,8 +29,11 @@ impl MessageIndex {
         &self,
         engine: &Engine,
         terms: &matching::Terms,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<(u32, Vec<IndexedMessage>), String> {
         let mut cache = self.0.lock().map_err(|_| INDEX_ERROR)?;
+        // The query can have been replaced while another search held the index.
+        proceed(cancelled)?;
         // Take ownership until every pending change has been applied. On any
         // error the next query builds a fresh index, never a partial one.
         let index = cache.take();
@@ -85,11 +88,20 @@ impl MessageIndex {
                 index.replace(engine, row, &id, &session)?;
             }
         }
-        for session in sessions.difference(&index.sessions) {
+        index.sessions.retain(|session| sessions.contains(session));
+        let missing: Vec<_> = sessions.difference(&index.sessions).cloned().collect();
+        let mut stopped = Ok(());
+        for session in missing {
+            // Stop only between Sessions. The finished ones are complete, so
+            // the next query continues from here instead of starting over.
+            stopped = proceed(cancelled);
+            if stopped.is_err() {
+                break;
+            }
             let mut after = -1;
             loop {
                 let (rows_len, last_position, revision, headers) =
-                    engine.search_message_header_page(session, after)?;
+                    engine.search_message_header_page(&session, after)?;
                 let Some(last) = last_position else {
                     break;
                 };
@@ -98,15 +110,19 @@ impl MessageIndex {
                 // lock so peak memory stays bounded to a single message.
                 for (row, id, item) in headers {
                     let resolved = engine.resolve_search_item(item, revision)?;
-                    index.apply_resolved(row, &id, session, resolved)?;
+                    index.apply_resolved(row, &id, &session, resolved)?;
                 }
                 if rows_len < BATCH_SIZE {
                     break;
                 }
             }
+            index.sessions.insert(session);
         }
         tx.commit().map_err(|_| INDEX_ERROR)?;
-        index.sessions = sessions;
+        if let Err(error) = stopped {
+            *cache = Some(index);
+            return Err(error);
+        }
         let candidates = index.lookup(&terms.trigrams()).map_err(|_| INDEX_ERROR)?;
         *cache = Some(index);
         Ok((revision, candidates))

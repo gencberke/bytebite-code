@@ -10,7 +10,8 @@
 //! `find_in_session` for an open Session. Blocking engine calls run on
 //! `tokio::task::spawn_blocking`; each request carries a generation ticket and
 //! holds a GPUI `Task` that is dropped when a newer request supersedes it, so a
-//! stale answer can never overwrite newer state.
+//! stale answer can never overwrite newer state. Dropping it also stops the
+//! engine call at its next check.
 //!
 //! `SearchView::new` takes `session: None` for the palette (Sessions, messages
 //! and actions) and `Some(id)` for the in-Session Find bar. The host wraps the
@@ -18,6 +19,7 @@
 
 use std::{
     ops::Range,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -36,6 +38,7 @@ use gpui_component::{
     Sizable as _, Size,
     input::{Input, InputEvent, InputState},
 };
+use tokio::sync::Semaphore;
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 use crate::theme::Palette;
@@ -477,7 +480,10 @@ impl SearchView {
             if !current {
                 return;
             }
-            let result = run_blocking(move || engine.search_sessions(input)).await;
+            let result = run_replaceable(&PALETTE_READ, move |cancelled| {
+                engine.search_sessions_until_cancelled(input, cancelled)
+            })
+            .await;
             let _ = this.update_in(cx, |view, _, cx| {
                 if view.generation != ticket {
                     return;
@@ -536,7 +542,7 @@ impl SearchView {
 
         let engine = self.engine.clone();
         let task = cx.spawn_in(window, async move |this, cx| {
-            let result = run_blocking(move || -> Result<OpenOutcome, String> {
+            let result = run_replaceable(&FIND_READ, move |cancelled| {
                 let session_id = message.session_id.clone();
                 let input = SessionFindQuery {
                     session_id: session_id.clone(),
@@ -548,7 +554,7 @@ impl SearchView {
                     expected_text: Some(message.text_ref.clone()),
                     offset: 0,
                 };
-                match engine.find_in_session(input) {
+                match engine.find_in_session_until_cancelled(input, cancelled) {
                     Ok(found) => {
                         let Some(target) = confirmed_message(&message, &found, &epoch) else {
                             return Ok(OpenOutcome::Missing);
@@ -771,7 +777,7 @@ impl SearchView {
                 return;
             }
             let session_for_task = session_id.clone();
-            let result = run_blocking(move || {
+            let result = run_replaceable(&FIND_READ, move |cancelled| {
                 let input = SessionFindQuery {
                     session_id: session_for_task.clone(),
                     query,
@@ -779,7 +785,7 @@ impl SearchView {
                     expected_text: None,
                     offset,
                 };
-                let found = engine.find_in_session(input)?;
+                let found = engine.find_in_session_until_cancelled(input, cancelled)?;
                 let position = match found.target.as_ref() {
                     Some(target) => {
                         turn_position(&engine, &session_for_task, &target.turn_id, &found.epoch)?
@@ -1782,6 +1788,32 @@ fn highlighted_text(text: &str, ranges: &[Range<usize>], palette: Palette) -> St
 }
 
 // MARK: LocalWorkspace helpers
+
+// The engine answers one message search and one Find at a time. Replaced ones
+// wait here, where dropping them costs nothing, instead of on blocking threads.
+static PALETTE_READ: Semaphore = Semaphore::const_new(1);
+static FIND_READ: Semaphore = Semaphore::const_new(1);
+
+/// Run a search that stops when its GPUI `Task` is dropped. A blocking thread
+/// cannot be aborted, so the closure asks whether anyone still waits for it.
+async fn run_replaceable<T: Send + 'static>(
+    lane: &'static Semaphore,
+    work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let permit = lane
+        .acquire()
+        .await
+        .map_err(|_| "Search task did not finish.".to_string())?;
+    let waiting = Arc::new(());
+    let waiter = Arc::downgrade(&waiting);
+    let result = run_blocking(move || {
+        let _permit = permit;
+        work(&|| waiter.strong_count() == 0)
+    })
+    .await;
+    drop(waiting);
+    result
+}
 
 async fn run_blocking<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, String> + Send + 'static,

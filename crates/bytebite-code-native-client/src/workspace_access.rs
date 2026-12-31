@@ -35,6 +35,16 @@ impl LocalWorkspace {
     pub(crate) fn new(engine: Engine) -> Self {
         Self { engine }
     }
+
+    /// An engine of its own in `folder`, for views that need one to open.
+    #[cfg(feature = "test-support")]
+    pub fn fixture(folder: &Path) -> Self {
+        let provider = bytebite_code_codex::CodexProvider::new(folder.join("unused"));
+        Self::new(Engine::new(
+            folder.to_owned(),
+            std::sync::Arc::new(provider),
+        ))
+    }
 }
 
 // Session activity and history
@@ -198,15 +208,22 @@ impl LocalWorkspace {
         self.engine.search_session_titles(input)
     }
 
-    pub fn search_sessions(
+    pub fn search_sessions_until_cancelled(
         &self,
         input: SessionSearchQuery,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<SessionSearchResults, String> {
-        self.engine.search_sessions(input)
+        self.engine
+            .search_sessions_until_cancelled(input, cancelled)
     }
 
-    pub fn find_in_session(&self, input: SessionFindQuery) -> Result<SessionFindResults, String> {
-        self.engine.find_in_session(input)
+    pub fn find_in_session_until_cancelled(
+        &self,
+        input: SessionFindQuery,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SessionFindResults, String> {
+        self.engine
+            .find_in_session_until_cancelled(input, cancelled)
     }
 
     pub fn read_archived_sessions(

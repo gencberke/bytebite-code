@@ -1,6 +1,8 @@
 //! Find visits the open Session in history order. Keep one count per Item,
 //! never one result per occurrence or a second copy of the conversation.
-use super::{DISPLAYED_TEXT, Engine, SearchState, State, displays_text, matching, readable};
+use super::{
+    DISPLAYED_TEXT, Engine, SearchState, State, displays_text, matching, proceed, readable,
+};
 use bytebite_code_contracts::{
     HistoryTextRef, ItemKind, SessionFindPosition, SessionFindQuery, SessionFindResults,
     SessionFindTarget,
@@ -61,7 +63,17 @@ impl Engine {
     /// Resolve an occurrence relative to a reading position or previous hit.
     /// The cache mutex is never taken by the writer or the event path.
     pub fn find_in_session(&self, input: SessionFindQuery) -> Result<SessionFindResults, String> {
-        let result = self.find_once(&input);
+        self.find_in_session_until_cancelled(input, &|| false)
+    }
+
+    /// A cancelled search returns an error. Counts it has already read stay
+    /// valid for their text revision.
+    pub fn find_in_session_until_cancelled(
+        &self,
+        input: SessionFindQuery,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SessionFindResults, String> {
+        let result = self.find_once(&input, cancelled);
         if result.is_err() && input.expected_text.is_some() {
             // A row can disappear after the snapshot was captured, including
             // while reading another Item. Report the missing palette hit
@@ -72,11 +84,16 @@ impl Engine {
         result
     }
 
-    fn find_once(&self, input: &SessionFindQuery) -> Result<SessionFindResults, String> {
+    fn find_once(
+        &self,
+        input: &SessionFindQuery,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SessionFindResults, String> {
         let query: String = input.query.trim().chars().take(200).collect();
         let query = query.split_whitespace().collect::<Vec<_>>().join(" ");
         let needle = literal(&query);
         let mut counts = self.0.find_counts.0.lock().map_err(|_| READ_ERROR)?;
+        proceed(cancelled)?;
         let session = &input.session_id;
         let snapshot = self.find_snapshot(input, needle.is_empty())?;
         if counts.session_id != *session || counts.query != needle || snapshot.changed.is_none() {
@@ -99,6 +116,7 @@ impl Engine {
             let count = match counts.by_item.get(&entry.id) {
                 Some((version, count)) if *version == entry.text => *count,
                 _ => {
+                    proceed(cancelled)?;
                     let visible = if let Some(text) = entry.live.take() {
                         matching::visible(&text)
                     } else {

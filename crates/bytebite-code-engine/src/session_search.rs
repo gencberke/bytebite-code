@@ -146,6 +146,16 @@ fn readable(state: &State) -> Result<&HistoryStore, String> {
         .ok_or_else(|| "History is unavailable".into())
 }
 
+/// The caller has already replaced this query, so nobody reads this message.
+const CANCELLED: &str = "The search was replaced";
+
+fn proceed(cancelled: &dyn Fn() -> bool) -> Result<(), String> {
+    if cancelled() {
+        return Err(CANCELLED.into());
+    }
+    Ok(())
+}
+
 struct SearchSession {
     title: String,
     recent: f64,
@@ -166,7 +176,17 @@ impl Engine {
         &self,
         input: SessionSearchQuery,
     ) -> Result<SessionSearchResults, String> {
-        self.search_saved(input, true)
+        self.search_sessions_until_cancelled(input, &|| false)
+    }
+
+    /// A cancelled search returns an error, never partial results. Sessions it
+    /// has already indexed stay indexed for the next query.
+    pub fn search_sessions_until_cancelled(
+        &self,
+        input: SessionSearchQuery,
+        cancelled: &dyn Fn() -> bool,
+    ) -> Result<SessionSearchResults, String> {
+        self.search_saved(input, true, cancelled)
     }
 
     /// Rank the same bounded titles without waiting on a cold message index.
@@ -175,21 +195,23 @@ impl Engine {
         &self,
         input: SessionSearchQuery,
     ) -> Result<SessionSearchResults, String> {
-        self.search_saved(input, false)
+        self.search_saved(input, false, &|| false)
     }
 
     fn search_saved(
         &self,
         input: SessionSearchQuery,
         include_messages: bool,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<SessionSearchResults, String> {
         let query: String = input.query.trim().chars().take(200).collect();
         let terms = Terms::new(&query);
         // One retry if a message settles or a Session changes visibility while
         // searching. Never claim that mixed results belong to a newer sequence.
         for _ in 0..2 {
+            proceed(cancelled)?;
             let revision = self.0.lock_state()?.search.revision;
-            match self.search_once(&input, &query, &terms, include_messages) {
+            match self.search_once(&input, &query, &terms, include_messages, cancelled) {
                 Ok(Some(results)) => return Ok(results),
                 Ok(None) => {}
                 Err(error) => {
@@ -208,9 +230,10 @@ impl Engine {
         query: &str,
         terms: &Terms,
         include_messages: bool,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Option<SessionSearchResults>, String> {
         let (indexed, candidates) = if include_messages && terms.searches_messages() {
-            let (rev, rows) = self.0.search_index.candidates(self, terms)?;
+            let (rev, rows) = self.0.search_index.candidates(self, terms, cancelled)?;
             (Some(rev), rows)
         } else {
             (None, Vec::new())
@@ -231,7 +254,7 @@ impl Engine {
             )
         };
         let (titles, matched) = title_matches(&sessions, terms, query.is_empty());
-        let messages = self.message_matches(candidates, &sessions, &matched, terms)?;
+        let messages = self.message_matches(candidates, &sessions, &matched, terms, cancelled)?;
         if self.0.lock_state()?.search.revision != revision {
             return Ok(None);
         }
@@ -250,6 +273,7 @@ impl Engine {
         sessions: &HashMap<String, SearchSession>,
         matched: &HashSet<&String>,
         terms: &Terms,
+        cancelled: &dyn Fn() -> bool,
     ) -> Result<Vec<SessionMessageMatch>, String> {
         let mut best: HashMap<String, Ranked> = HashMap::new();
         let mut hits = 0;
@@ -268,6 +292,7 @@ impl Engine {
             let (revision, headers) = self.search_message_headers_batch(&keys)?;
             // Resolve and score one body at a time so peak memory stays bounded.
             for header in headers.into_iter().flatten() {
+                proceed(cancelled)?;
                 let Some((item, text)) = self.resolve_search_item(header, revision)? else {
                     continue;
                 };
