@@ -2812,7 +2812,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ),
             ("read_only".into(), json!(d.tab(d.state(cx).active, cx).is_none_or(|t| t.composer_read_only(cx)))),
             ("file_drag".into(), json!(d.file_drag_over(d.state(cx).active))),
-            ("details_files".into(), json!(d.details_files(cx))),
+            ("details_files".into(), json!(d.driver_details(cx).and_then(|v| v.driver_files(cx)))),
             (
                 "workspace_ready".into(),
                 json!(
@@ -2853,7 +2853,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                         })
                 ),
             ),
-            ("export".into(), json!(d.export_state(cx))),
+            ("export".into(), json!(d.driver_details(cx).and_then(|v| v.export_state(cx)))),
             ("attachment_content".into(), json!(d.attachment_content(cx))),
             ("reply_thumbnail".into(), json!(tab.is_some_and(|t| t.media.read(cx).driver_thumbnail.get().is_some()))),
             ("thumbnail_focus".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverReplyImage")))),
@@ -2872,7 +2872,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("panel_kind".into(), panel["kind"].clone()),
             ("panel_loaded".into(), panel["loaded"].clone()),
             ("panel_changes".into(), panel["changes"].clone()),
-            ("detail_changes".into(), json!(d.detail_changes(cx))),
+            (
+                "detail_changes".into(),
+                json!(d.driver_details(cx).and_then(|v| v.changes(cx))),
+            ),
             ("panel_review".into(), panel["review"].clone()),
             ("panel_error".into(), panel["error"].clone()),
             ("child_detail".into(), panel["child"].clone()),
@@ -2922,7 +2925,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "side_input_bytes": side.map(|t| t.input.read(cx).value().len()),
         "side_history":side.is_some_and(|t|t.history.is_some()),
         "side_status":side.and_then(|t|t.control()?.latest_turn.as_ref().map(|turn|turn.status)),
-        "details_ready":d.details_ready(cx), "attachment_open":d.attachment_open(cx),
+        "details_ready":d.driver_details(cx).is_some_and(|v| v.ready(cx)), "attachment_open":d.attachment_open(cx),
         "side_confirm":d.side_confirming(cx), "side_undo":d.side_undo_available(cx),
         "composing":composing,
         "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),
@@ -2955,7 +2958,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let Some(exchanges) = history.and_then(|h| files::sample_exchanges(h)) {
         state["sample_exchanges"] = json!(exchanges.len());
         state["sample_ids"] = json!(exchanges);
-        state["sample_command_sha256"] = json!(d.export_command_digest(cx));
+        state["sample_command_sha256"] = json!(
+            d.driver_details(cx)
+                .and_then(|v| v.export_command_digest(cx))
+        );
     }
     if let Some(token) = d.active_tab(cx).and_then(|t| t.driver_question_retry(cx)) {
         state["question_retry"] = json!(true);
@@ -3470,10 +3476,10 @@ pub(super) enum TaskControl {
 // The scripted peer names its jobs. The task IDs and their display order
 // are assigned at runtime. Reject missing or ambiguous origins.
 fn task_pair<'a>(
-    d: &'a Desktop,
-    cx: &App,
+    d: &Desktop,
+    cx: &'a App,
 ) -> Option<[&'a bytebite_code_contracts::BackgroundTask; 2]> {
-    let tasks = d.driver_detail_tasks(cx)?;
+    let tasks = d.driver_details(cx)?.driver_tasks(cx)?;
     if tasks.len() != 2 {
         return None;
     }
@@ -4141,14 +4147,16 @@ impl Control {
             }
             Self::DetailImage => {
                 d.state(cx).popover == Some(super::Popover::Detail)
-                    && d.details_ready(cx)
+                    && d.driver_details(cx).is_some_and(|v| v.ready(cx))
                     && self.action_id(d, cx).is_some()
             }
             Self::ExportCommand | Self::HistoryCheck => {
                 d.state(cx).popover == Some(super::Popover::Detail)
-                    && d.export_state(cx).is_some_and(|(can_refresh, _, _)| {
-                        self == Self::ExportCommand || can_refresh
-                    })
+                    && d.driver_details(cx)
+                        .and_then(|v| v.export_state(cx))
+                        .is_some_and(|(can_refresh, _, _)| {
+                            self == Self::ExportCommand || can_refresh
+                        })
             }
         }
     }

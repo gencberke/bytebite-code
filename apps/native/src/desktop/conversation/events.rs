@@ -212,7 +212,13 @@ impl Desktop {
                 }
             }
             Focus => self.focus.focus(w, cx),
-            HistoryRead => self.resume_detail_tasks(key, cx),
+            HistoryRead => {
+                if self.usage_watch.visible
+                    && let Some(details) = &self.details
+                {
+                    details.update(cx, |view, cx| view.resume_tasks(key, cx));
+                }
+            }
             SideControlRead => self.sync_close(w, cx),
             Prune => self.prune_pages(key, cx),
             ShowTask(session, task) => {

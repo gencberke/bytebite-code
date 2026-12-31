@@ -115,7 +115,7 @@ impl Desktop {
         self.pages.update(cx, |pages, _| pages.cover());
         self.suggestions.update(cx, |v, cx| v.hide(cx));
         match which {
-            Popover::Detail => self.read_details(cx),
+            Popover::Detail => self.open_details(window, cx),
             Popover::Model(key) => self.open_model_picker(key, window, cx),
             Popover::Workspace(_) => self
                 .launch

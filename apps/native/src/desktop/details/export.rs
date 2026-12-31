@@ -4,7 +4,6 @@ use bytebite_code_contracts::SessionControl;
 
 #[derive(Clone, PartialEq)]
 struct Export {
-    panel: Uuid,
     session: String,
     instance: String,
     project: Option<String>,
@@ -31,7 +30,7 @@ fn simple_path(path: &str) -> bool {
             .all(|c| " _./@+-".contains(c) || allowed.contains(categories.get(c)))
 }
 
-fn handoff(control: &SessionControl, mac: bool, panel: Uuid) -> Option<Export> {
+fn handoff(control: &SessionControl, mac: bool) -> Option<Export> {
     let s = &control.summary;
     if s.id != control.session_id
         || s.remote_fork.is_some()
@@ -77,7 +76,6 @@ fn handoff(control: &SessionControl, mac: bool, panel: Uuid) -> Option<Export> {
         command = format!("(cd -P '{folder}' && test -d '{path}' && {profile}='{path}' {command})");
     }
     Some(Export {
-        panel,
         session: s.id.clone(),
         instance: s.provider_instance.clone(),
         project: s.project_id.clone(),
@@ -111,51 +109,45 @@ pub(super) struct Feedback {
     result: Option<(Export, Result<u32, String>)>,
 }
 
-impl Desktop {
+impl Details {
     fn export_target(&self, cx: &App) -> Option<Export> {
-        let state = self.valid_details(cx)?;
-        let tab = self.tab(state.key, cx)?;
+        let summary = self.summary(cx)?;
+        let tab = self.tab(cx)?;
         let control = tab.control()?;
-        if !self.submissions.read(cx).online
+        let submissions = self.services.submissions.read(cx);
+        if !submissions.online
             || self.state(cx).covered()
-            || self.closing()
+            || submissions.closing()
             || self.state(cx).switching_peer
-            || self.model.read(cx).storage_unavailable()
+            || self.services.model.read(cx).storage_unavailable()
             || tab.sending.is_some()
             || tab.uncertain
             || tab.opening.is_some()
             || tab.loading.behind
             || tab.archive.is_some()
-            || control.epoch != state.epoch
-            || &control.summary != self.summary(state.key, cx)?
-            || !state.agents_idle
-            || !state.tasks.ready()
-            || state.tasks.failed()
-            || state
-                .tasks
-                .headers()
-                .iter()
-                .any(|task| task.state.is_live())
+            || control.epoch != self.epoch
+            || &control.summary != summary
+            || !self.agents_idle
+            || !self.tasks.ready()
+            || self.tasks.failed()
+            || self.tasks.headers().iter().any(|task| task.state.is_live())
         {
             return None;
         }
-        handoff(control, cfg!(target_os = "macos"), state.panel)
+        handoff(control, cfg!(target_os = "macos"))
     }
 
-    fn check_messages(&mut self, target: &Export, cx: &mut Cx) {
+    fn check_messages(&mut self, target: &Export, cx: &mut ViewCx) {
         if !target.refresh || self.export_target(cx).as_ref() != Some(target) {
             return;
         }
-        let Some(state) = self.details.as_mut() else {
-            return;
-        };
-        if state.export.checking.is_some() {
+        if self.export.checking.is_some() {
             return;
         }
-        state.export.result = None;
+        self.export.result = None;
         let target = target.clone();
-        let engine = self.host.workspace.clone();
-        state.export.checking = Some(cx.spawn(async move |this, cx| {
+        let engine = self.engine.clone();
+        self.export.checking = Some(cx.spawn(async move |this, cx| {
             let session = target.session.clone();
             let result = external::update_history(
                 || {
@@ -169,23 +161,18 @@ impl Desktop {
             )
             .await;
             let _ = this.update(cx, |s, cx| {
-                if let Some(state) = s.details.as_mut().filter(|v| v.panel == target.panel) {
-                    state.export.checking = None;
-                    state.export.result = Some((target, result));
-                    cx.notify();
-                }
+                s.export.checking = None;
+                s.export.result = Some((target, result));
+                cx.notify();
             });
         }));
         cx.notify();
     }
 
-    fn copy_export(&mut self, expected: &Export, label: &'static str, text: &str, cx: &mut Cx) {
+    fn copy_export(&mut self, expected: &Export, label: &'static str, text: &str, cx: &mut ViewCx) {
         if self.export_target(cx).as_ref() != Some(expected) {
             return;
         }
-        let Some(state) = self.details.as_mut() else {
-            return;
-        };
         // GPUI writes have no result. Verify just this explicit copy. The
         // isolated driver must never read or replace the system clipboard.
         let read = if cfg!(feature = "driver") {
@@ -196,17 +183,15 @@ impl Desktop {
         };
         let target = expected.clone();
         let text = text.to_owned();
-        state.export.copied = None;
-        state.export.copying = Some(cx.spawn(async move |this, cx| {
+        self.export.copied = None;
+        self.export.copying = Some(cx.spawn(async move |this, cx| {
             let outcome = match tokio::time::timeout(Duration::from_secs(2), read).await {
                 Ok(Ok(Some(item))) if matches!(item.entries(), [ClipboardEntry::String(value)] if value.text() == &text) => CopyNotice::Copied(label),
                 _ => CopyNotice::Manual(text),
             };
             let _ = this.update(cx, |s, cx| {
-                if let Some(state) = s.details.as_mut().filter(|v| v.panel == target.panel) {
-                    state.export.copied = Some((target, outcome));
-                    cx.notify();
-                }
+                s.export.copied = Some((target, outcome));
+                cx.notify();
             });
         }));
         cx.notify();
@@ -215,7 +200,7 @@ impl Desktop {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn export_state(&self, cx: &App) -> Option<(bool, bool, Option<u32>)> {
         let target = self.export_target(cx)?;
-        let feedback = &self.details.as_ref()?.export;
+        let feedback = &self.export;
         let manual =
             matches!(&feedback.copied, Some((last, CopyNotice::Manual(_))) if *last == target);
         let added = feedback
@@ -229,16 +214,15 @@ impl Desktop {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn export_command_digest(&self, cx: &App) -> Option<String> {
         use sha2::{Digest, Sha256};
-        let (last, CopyNotice::Manual(text)) = self.details.as_ref()?.export.copied.as_ref()?
-        else {
+        let (last, CopyNotice::Manual(text)) = self.export.copied.as_ref()? else {
             return None;
         };
         (last == &self.export_target(cx)?).then(|| format!("{:x}", Sha256::digest(text.as_bytes())))
     }
 
-    pub(super) fn detail_export(&self, state: &State, p: Palette, cx: &Cx) -> Option<Div> {
+    pub(super) fn export_section(&self, p: Palette, cx: &ViewCx) -> Option<Div> {
         let target = self.export_target(cx)?;
-        let feedback = &state.export;
+        let feedback = &self.export;
         let copy = |label: &'static str, text: &str| {
             let expected = target.clone();
             let text = text.to_owned();
@@ -257,7 +241,7 @@ impl Desktop {
         let command = copy("resume command", &target.command);
         #[cfg(feature = "driver")]
         let command = command.relative().child(acceptance::control_target(
-            state.key,
+            self.key,
             acceptance::Control::ExportCommand,
         ));
         let mut view = column()
@@ -314,7 +298,7 @@ impl Desktop {
                 .child(label);
                 #[cfg(feature = "driver")]
                 let check = check.relative().child(acceptance::control_target(
-                    state.key,
+                    self.key,
                     acceptance::Control::HistoryCheck,
                 ));
                 view = view.child(check);
@@ -336,10 +320,7 @@ impl Desktop {
 
 #[cfg(test)]
 mod tests {
-    use super::{SessionControl, Uuid};
-    fn handoff(control: &SessionControl, mac: bool) -> Option<super::Export> {
-        super::handoff(control, mac, Uuid::nil())
-    }
+    use super::{SessionControl, handoff};
     use serde_json::json;
 
     const ID: &str = "ABCD0123-4567-89AB-CDEF-0123456789ab";

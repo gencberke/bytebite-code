@@ -295,7 +295,7 @@ pub struct Desktop {
     transcript_renders: std::rc::Rc<std::cell::Cell<u64>>,
     #[cfg(feature = "driver")]
     composer_renders: std::rc::Rc<std::cell::Cell<u64>>,
-    details: Option<details::State>,
+    details: Option<Entity<details::Details>>,
     sidebar_toggle: FocusHandle,
     escape_press: chrome::EscapePress,
     _stop_keys: gpui::Subscription,
@@ -777,7 +777,9 @@ impl Desktop {
                 }
             }
             if window.is_window_active() {
-                this.refresh_detail_changes(true, cx);
+                if let Some(details) = &this.details {
+                    details.update(cx, |view, cx| view.refresh_changes(true, cx));
+                }
                 this.check_accounts_on_focus(cx);
                 this.sidebar
                     .update(cx, |rail, cx| rail.refresh_activity_checkouts(cx));
@@ -1050,7 +1052,9 @@ impl Desktop {
         if text_only && !self.state(cx).settings {
             self.notify_transcripts(&events, cx);
         }
-        self.update_detail_agents(&events, cx);
+        if let Some(details) = &self.details {
+            details.update(cx, |view, cx| view.update_agents(&events, cx));
+        }
         self.inspector
             .update(cx, |view, cx| view.child_updates(&events, window, cx));
         if let Some(other) = &self.other_panel {
@@ -1069,8 +1073,10 @@ impl Desktop {
                 CheckoutSwitched { .. } => self.before_checkout(cx),
                 DraftChanged { draft: Some(next) } => self.reconcile_branch(next, cx),
                 BackgroundTaskChanged { session_id, task } => {
-                    if let Some(details) = &mut self.details {
-                        details.task_changed(session_id, task, event.sequence);
+                    if let Some(details) = &self.details {
+                        details.update(cx, |view, _| {
+                            view.task_changed(session_id, task, event.sequence)
+                        });
                     }
                     self.inspector.update(cx, |view, cx| {
                         view.task_changed(session_id, task, window, cx)
@@ -1343,8 +1349,8 @@ impl Desktop {
                 view.refresh_changes_if(&affected, window, cx)
             });
         }
-        if self.detail_workspace(cx).is_some_and(affected) {
-            self.refresh_detail_changes(false, cx);
+        if let Some(details) = &self.details {
+            details.update(cx, |view, cx| view.refresh_changes_if(affected, cx));
         }
     }
 

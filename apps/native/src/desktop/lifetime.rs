@@ -49,7 +49,10 @@ impl Desktop {
             peer.update(cx, |view, cx| view.set_window_visible(visible, cx));
         }
         if visible {
-            self.resume_detail_tasks(self.state(cx).active, cx);
+            if let Some(details) = &self.details {
+                let active = self.state(cx).active;
+                details.update(cx, |view, cx| view.resume_tasks(active, cx));
+            }
             cx.notify();
         } else {
             self.sidebar.update(cx, |s, _| s.sidebar_clock = None);

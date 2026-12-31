@@ -162,11 +162,9 @@ impl Conversation {
             cx,
         ))
     }
-}
-impl Desktop {
+
     pub(in crate::desktop) fn detail_tile(
         &self,
-        key: TabId,
         session: &str,
         item: &str,
         file: &MessageAttachment,
@@ -175,17 +173,15 @@ impl Desktop {
     ) -> Div {
         let frame = div().size(px(16.)).flex_none();
         let fallback = div().child(mark("image-square", 16., p.muted));
-        if self.state(cx).active != key
-            || !self.tabs[&key]
-                .read(cx)
-                .local_attachment_session(session, cx)
-            || self.attachment_open(cx)
+        if self.state(cx).active != self.key
+            || !self.local_attachment_session(session, cx)
+            || self.state(cx).attachment
             || item.is_empty()
             || file.id.is_empty()
         {
             return frame.child(fallback);
         }
-        frame.child(self.tabs[&key].read(cx).image_tile(
+        frame.child(self.image_tile(
             Request::Detail(Target {
                 session: session.into(),
                 item: item.into(),

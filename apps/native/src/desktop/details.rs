@@ -8,6 +8,9 @@ use bytebite_code_contracts::{
     BackgroundTask, MessageAttachment, MessageAttachmentKind, SessionAttachmentPage,
     TurnContextUsage,
 };
+use bytebite_code_native_client::workspace_access::LocalWorkspace;
+
+type ViewCx<'a> = Context<'a, Details>;
 
 pub(super) fn trigger_label(tasks: usize, children: usize) -> String {
     let mut label = "Session details".to_owned();
@@ -70,8 +73,14 @@ impl Files {
     }
 }
 
-pub(super) struct State {
-    panel: Uuid,
+/// One opening of the popover. Dropping it drops its reads, so a late result
+/// cannot reach the next one.
+pub(super) struct Details {
+    services: Services,
+    engine: LocalWorkspace,
+    // A closed tab must not stay alive behind its popover.
+    conversation: WeakEntity<Conversation>,
+    inspector: Entity<Inspector>,
     key: TabId,
     epoch: String,
     session: String,
@@ -93,22 +102,15 @@ pub(super) struct State {
     _attachments: Option<Task<()>>,
 }
 
-impl State {
-    pub(super) fn task_changed(&mut self, session: &str, task: &BackgroundTask, sequence: u32) {
-        // While awaiting a replacement transcript, that read already owns
-        // event replay. A hidden menu must not collect a second backlog.
-        if self.session == session && (self.tasks.ready() || self.status.is_some()) {
-            self.tasks.change(task, sequence);
-        }
-    }
-    fn matches(&self, desktop: &Desktop, cx: &App) -> bool {
-        desktop.state(cx).active == self.key
-            && desktop.model.read(cx).snapshot.epoch == self.epoch
-            && desktop
-                .summary(self.key, cx)
-                .is_some_and(|s| s.id == self.session && s.workspace == self.workspace)
-    }
+/// What leads out of the popover. The window decides where it goes.
+pub(super) enum Event {
+    Changes,
+    Agents,
+    Task(BackgroundTask),
+    Attachment(String, MessageAttachment),
+    Branch,
 }
+impl EventEmitter<Event> for Details {}
 
 fn heading(label: &'static str, p: Palette) -> Div {
     caption(label, p)
@@ -162,283 +164,80 @@ fn context_row(usage: Option<&TurnContextUsage>, p: Palette) -> Div {
     view
 }
 
-enum Destination {
-    Changes,
-    Agents,
-}
-
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(super) fn details_ready(&self, cx: &App) -> bool {
-        self.valid_details(cx).is_some_and(|s| {
-            self.detail_changes(cx).is_some()
-                && s.tasks.ready()
-                && s.agent_read.is_none()
-                && !s.files.busy
-        })
+    pub(super) fn driver_details<'a>(&self, cx: &'a App) -> Option<&'a Details> {
+        self.details.as_ref().map(|view| view.read(cx))
     }
 
-    pub(super) fn detail_changes<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
-        let state = self.valid_details(cx)?;
-        self.inspector
-            .read(cx)
-            .changes_summary(self.summary(state.key, cx)?)
-            .or(state.changes.as_deref())
-    }
-
-    #[cfg(feature = "driver")]
-    pub(super) fn details_files(&self, cx: &App) -> Option<usize> {
-        self.valid_details(cx).map(|s| s.files.entries.len())
-    }
-
-    fn valid_details(&self, cx: &App) -> Option<&State> {
-        self.details
-            .as_ref()
-            .filter(|details| details.matches(self, cx))
-    }
-
-    pub(super) fn read_details(&mut self, cx: &mut Cx) {
+    pub(super) fn open_details(&mut self, w: &mut Window, cx: &mut Cx) {
         let key = self.state(cx).active;
-        let Some(summary) = self.summary(key, cx) else {
+        let Some(summary) = self.summary(key, cx).cloned() else {
             return;
         };
-        let session = summary.id.clone();
-        let workspace = summary.workspace.clone();
-        let panel = Uuid::new_v4();
-        self.details = Some(State {
-            panel,
-            key,
-            session,
-            workspace,
-            epoch: self.model.read(cx).snapshot.epoch.clone(),
-            changes: None,
-            agents: String::new(),
-            agent_items: None,
-            agent_changes: Default::default(),
-            agents_idle: false,
-            export: Default::default(),
-            agent_read: None,
-            agents_changed: false,
-            tasks: TaskRoster::default(),
-            files: Files::default(),
-            counts: None,
-            counts_changed: false,
-            counts_read: None,
-            status: None,
-            _attachments: None,
-        });
-        self.load_detail_tasks(key, cx);
-        self.refresh_detail_changes(false, cx);
-        self.read_detail_agents(cx);
-        self.read_detail_files(cx);
+        let view =
+            cx.new(|cx| Details::new(&self.tabs[&key], &summary, self.inspector.clone(), cx));
+        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        cx.subscribe_in(&view, w, Self::handle_details).detach();
+        self.details = Some(view);
     }
 
-    // A changed subscription can omit the last task event. Retire a pre-gap
-    // read, but keep this popover's files, export and focus intact.
-    pub(super) fn invalidate_detail_tasks(&mut self, cx: &App) {
-        if self.state(cx).popover != Some(Popover::Detail) || self.valid_details(cx).is_none() {
-            return;
-        }
-        if let Some(state) = &mut self.details {
-            state.status = None;
-            state.tasks = TaskRoster::default();
-            state.agent_read = None;
-            state.agent_items = None;
-            state.agents.clear();
-            state.agents_idle = false;
-        }
-    }
-
-    pub(super) fn resume_detail_tasks(&mut self, key: TabId, cx: &mut Cx) {
-        if self.usage_watch.visible
-            && self.state(cx).popover == Some(Popover::Detail)
-            && self.valid_details(cx).is_some_and(|state| {
-                state.key == key && state.status.is_none() && !state.tasks.ready()
-            })
-            && self.tab(key, cx).is_some_and(|tab| tab.opening.is_none())
-        {
-            self.load_detail_tasks(key, cx);
-            self.read_detail_agents(cx);
-        }
-    }
-
-    // On recovery, reuse the replacement transcript's event-fenced headers.
-    // The initial open and a failed transcript can still read independently.
-    fn load_detail_tasks(&mut self, key: TabId, cx: &mut Cx) {
-        let Some(state) = self.details.as_mut() else {
-            return;
-        };
-        if let Some(history) = self
-            .tabs
-            .get(&key)
-            .map(|v| v.read(cx))
-            .filter(|tab| !tab.loading.behind)
-            .and_then(|tab| tab.history.as_ref())
-            .filter(|h| {
-                h.control.session_id == state.session
-                    && h.control.epoch == state.epoch
-                    && h.tasks.ready()
-                    && !h.tasks.failed()
-            })
-        {
-            state.tasks.clone_from(&history.tasks);
-            return;
-        }
-        let engine = self.host.workspace.clone();
-        let id = state.session.clone();
-        let panel = state.panel;
-        let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
-        state.status = Some(cx.spawn(async move |this, cx| {
-            let tasks = job.await.unwrap_or_default();
-            let _ = this.update(cx, |this, cx| {
-                if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
-                    state.tasks.accept(
-                        tasks.filter(|s| s.epoch == state.epoch && s.session_id == state.session),
-                    );
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    pub(super) fn refresh_detail_changes(&mut self, focus: bool, cx: &mut Cx) {
-        let Some(state) = self.valid_details(cx) else {
-            return;
-        };
-        if self
-            .summary(state.key, cx)
-            .is_some_and(|s| self.inspector.read(cx).changes_summary(s).is_some())
-        {
-            // The visible inspector already owns this read.
-            return;
-        }
-        let Some(state) = &mut self.details else {
-            return;
-        };
-        if state.counts.is_some() {
-            state.counts_changed |= !focus;
-            return;
-        }
-        if focus
-            && state
-                .counts_read
-                .is_some_and(|at| at.elapsed() < Inspector::CHANGES_FRESH_FOR)
-        {
-            return;
-        }
-        state.counts_changed = false;
-        let panel = state.panel;
-        let read = Inspector::workspace_summary(
-            self.host.workspace.clone(),
-            state.session.clone(),
-            state.workspace.clone(),
-        );
-        state.counts = Some(cx.spawn(async move |this, cx| {
-            let result = read.await;
-            let _ = this.update(cx, |this, cx| {
-                let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) else {
-                    return;
-                };
-                state.counts = None;
-                if state.counts_changed {
-                    this.refresh_detail_changes(false, cx);
+    fn handle_details(
+        &mut self,
+        view: &Entity<Details>,
+        event: &Event,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let details = view.read(cx);
+        let key = details.key;
+        let session = details.session.clone();
+        match event {
+            Event::Changes | Event::Agents => {
+                if !self.reveal_details(key, &session, w, cx) {
                     return;
                 }
-                state.counts_read = result.is_ok().then(Instant::now);
-                state.changes = Some(result.unwrap_or_else(|_| "Changes unavailable".into()));
-                cx.notify();
-            });
-        }));
-    }
-
-    pub(super) fn detail_workspace(&self, cx: &App) -> Option<&str> {
-        self.valid_details(cx).map(|s| s.workspace.as_str())
-    }
-
-    pub(super) fn update_detail_agents(&mut self, events: &[EngineEvent], cx: &mut Cx) {
-        if self.valid_details(cx).is_some()
-            && let Some(state) = &mut self.details
-            && state.agent_changes.changed(&state.session, events)
-        {
-            self.read_detail_agents(cx);
-        }
-    }
-
-    fn read_detail_agents(&mut self, cx: &mut Cx) {
-        let Some(state) = &mut self.details else {
-            return;
-        };
-        state.agents_idle = false;
-        if state.agent_read.is_some() {
-            state.agents_changed = true;
-            return;
-        }
-        state.agents_changed = false;
-        let id = state.session.clone();
-        let panel = state.panel;
-        let engine = self.host.workspace.clone();
-        state.agent_read = Some(cx.spawn(async move |this, cx| {
-            let agents = Inspector::agent_summary(engine, id).await;
-            let _ = this.update(cx, |this, cx| {
-                if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
-                    state.agent_read = None;
-                    if state.agents_changed {
-                        this.read_detail_agents(cx);
-                        return;
-                    }
-                    if let Ok(agents) = agents {
-                        state.agents = agents.label;
-                        state.agent_changes = agents.changes;
-                        state.agents_idle = !agents.active;
-                        state.agent_items = Some(agents.items);
-                    } else {
-                        state.agents = "Subagents unavailable".into();
-                        state.agents_idle = false;
-                        state.agent_items = None;
-                    }
-                    cx.notify();
-                }
-            });
-        }));
-    }
-
-    fn read_detail_files(&mut self, cx: &mut Cx) {
-        let Some(state) = self.valid_details(cx).filter(|s| !s.files.busy) else {
-            return;
-        };
-        let id = state.session.clone();
-        let panel = state.panel;
-        let offset = state.files.next;
-        let engine = self.host.workspace.clone();
-        let job = tokio::task::spawn_blocking(move || engine.session_attachments(&id, offset));
-        if let Some(state) = &mut self.details {
-            state.files.busy = true;
-            state._attachments = Some(cx.spawn(async move |this, cx| {
-                let files = job.await.ok().and_then(Result::ok);
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(state) = this.details.as_mut().filter(|v| v.panel == panel) {
-                        state.files.accept(files);
-                        cx.notify();
-                    }
+                self.inspector.update(cx, |view, cx| match event {
+                    Event::Changes => view.show_changes(w, cx),
+                    _ => view.show_subagents(w, cx),
                 });
-            }));
-            cx.notify();
+            }
+            Event::Task(task) => self.jump_to_task(key, task, w, cx),
+            Event::Attachment(item, file) => {
+                self.inspect_attachment(key, &session, item, file, w, cx)
+            }
+            Event::Branch => self.branch(key, false, w, cx),
         }
     }
 
-    fn detail_target(&mut self, target: Destination, w: &mut Window, cx: &mut Cx) {
-        let Some(state) = self.valid_details(cx) else {
-            return;
-        };
-        let key = state.key;
-        let id = state.session.clone();
-        if !self.reveal_details(key, &id, w, cx) {
-            return;
+    pub(super) fn detail_menu(
+        &self,
+        p: Palette,
+        width: f32,
+        height: f32,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Div {
+        let menu = panel(p)
+            .w(px((width - 16.).clamp(96., 288.)))
+            .gap_0()
+            .bg(p.background);
+        let sections = self
+            .details
+            .as_ref()
+            .filter(|view| view.read(cx).valid(cx))
+            .and_then(|view| {
+                let key = view.read(cx).key;
+                let side = self.side_detail(key, p, cx);
+                let branches = self.branch_actions(key, p, cx);
+                view.update(cx, |view, cx| {
+                    view.sections(side, branches, p, height, window, cx)
+                })
+            });
+        match sections {
+            Some(sections) => menu.child(sections),
+            None => menu.child(caption("Session unavailable", p).p(px(8.))),
         }
-        self.inspector.update(cx, |view, cx| match target {
-            Destination::Changes => view.show_changes(w, cx),
-            Destination::Agents => view.show_subagents(w, cx),
-        });
     }
 
     pub(super) fn view_subagent(
@@ -484,13 +283,283 @@ impl Desktop {
         self.sync_surface(w, cx);
         true
     }
+}
 
-    fn detail_attachments(&self, state: &State, p: Palette, cx: &Cx) -> Option<Div> {
-        let files = &state.files;
+impl Details {
+    fn new(
+        conversation: &Entity<Conversation>,
+        summary: &SessionSummary,
+        inspector: Entity<Inspector>,
+        cx: &mut ViewCx,
+    ) -> Self {
+        let tab = conversation.read(cx);
+        let services = tab.services.clone();
+        let mut view = Self {
+            engine: tab.workspace.clone(),
+            conversation: conversation.downgrade(),
+            inspector,
+            key: tab.key,
+            epoch: services.model.read(cx).snapshot.epoch.clone(),
+            services,
+            session: summary.id.clone(),
+            workspace: summary.workspace.clone(),
+            changes: None,
+            agents: String::new(),
+            agent_items: None,
+            agent_changes: Default::default(),
+            agents_idle: false,
+            export: Default::default(),
+            agent_read: None,
+            agents_changed: false,
+            tasks: TaskRoster::default(),
+            files: Files::default(),
+            counts: None,
+            counts_changed: false,
+            counts_read: None,
+            status: None,
+            _attachments: None,
+        };
+        view.load_tasks(cx);
+        view.refresh_changes(false, cx);
+        view.read_agents(cx);
+        view.read_files(cx);
+        view
+    }
+
+    fn state<'a>(&self, cx: &'a App) -> &'a WindowState {
+        self.services.window_state.read(cx)
+    }
+
+    fn tab<'a>(&self, cx: &'a App) -> Option<&'a Conversation> {
+        Some(self.conversation.upgrade()?.read(cx))
+    }
+
+    // The Session this popover opened for, while its tab still shows it.
+    fn summary<'a>(&self, cx: &'a App) -> Option<&'a SessionSummary> {
+        if self.state(cx).active != self.key
+            || self.services.model.read(cx).snapshot.epoch != self.epoch
+        {
+            return None;
+        }
+        self.tab(cx)?
+            .summary(cx)
+            .filter(|s| s.id == self.session && s.workspace == self.workspace)
+    }
+
+    fn valid(&self, cx: &App) -> bool {
+        self.summary(cx).is_some()
+    }
+
+    fn open(&self, cx: &App) -> bool {
+        self.state(cx).popover == Some(Popover::Detail)
+    }
+
+    #[cfg(feature = "driver")]
+    pub(super) fn ready(&self, cx: &App) -> bool {
+        self.changes(cx).is_some()
+            && self.tasks.ready()
+            && self.agent_read.is_none()
+            && !self.files.busy
+    }
+
+    pub(super) fn changes<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
+        let summary = self.summary(cx)?;
+        self.inspector
+            .read(cx)
+            .changes_summary(summary)
+            .or(self.changes.as_deref())
+    }
+
+    #[cfg(feature = "driver")]
+    pub(super) fn driver_files(&self, cx: &App) -> Option<usize> {
+        self.valid(cx).then_some(self.files.entries.len())
+    }
+
+    pub(super) fn task_changed(&mut self, session: &str, task: &BackgroundTask, sequence: u32) {
+        // While awaiting a replacement transcript, that read already owns
+        // event replay. A hidden menu must not collect a second backlog.
+        if self.session == session && (self.tasks.ready() || self.status.is_some()) {
+            self.tasks.change(task, sequence);
+        }
+    }
+
+    // A changed subscription can omit the last task event. Retire a pre-gap
+    // read, but keep this popover's files, export and focus intact.
+    pub(super) fn invalidate_tasks(&mut self, cx: &App) {
+        if !self.open(cx) || !self.valid(cx) {
+            return;
+        }
+        self.status = None;
+        self.tasks = TaskRoster::default();
+        self.agent_read = None;
+        self.agent_items = None;
+        self.agents.clear();
+        self.agents_idle = false;
+    }
+
+    /// Read again after a gap, once the transcript of `loaded` has settled.
+    pub(super) fn resume_tasks(&mut self, loaded: TabId, cx: &mut ViewCx) {
+        if self.open(cx)
+            && self.valid(cx)
+            && self.key == loaded
+            && self.status.is_none()
+            && !self.tasks.ready()
+            && self.tab(cx).is_some_and(|tab| tab.opening.is_none())
+        {
+            self.load_tasks(cx);
+            self.read_agents(cx);
+        }
+    }
+
+    // On recovery, reuse the replacement transcript's event-fenced headers.
+    // The initial open and a failed transcript can still read independently.
+    fn load_tasks(&mut self, cx: &mut ViewCx) {
+        if let Some(history) = self
+            .tab(cx)
+            .filter(|tab| !tab.loading.behind)
+            .and_then(|tab| tab.history.as_ref())
+            .filter(|h| {
+                h.control.session_id == self.session
+                    && h.control.epoch == self.epoch
+                    && h.tasks.ready()
+                    && !h.tasks.failed()
+            })
+        {
+            self.tasks.clone_from(&history.tasks);
+            return;
+        }
+        let engine = self.engine.clone();
+        let id = self.session.clone();
+        let job = tokio::task::spawn_blocking(move || engine.read_background_tasks(&id).ok());
+        self.status = Some(cx.spawn(async move |this, cx| {
+            let tasks = job.await.unwrap_or_default();
+            let _ = this.update(cx, |this, cx| {
+                this.tasks.accept(
+                    tasks.filter(|s| s.epoch == this.epoch && s.session_id == this.session),
+                );
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn refresh_changes(&mut self, focus: bool, cx: &mut ViewCx) {
+        let Some(summary) = self.summary(cx) else {
+            return;
+        };
+        if self.inspector.read(cx).changes_summary(summary).is_some() {
+            // The visible inspector already owns this read.
+            return;
+        }
+        if self.counts.is_some() {
+            self.counts_changed |= !focus;
+            return;
+        }
+        if focus
+            && self
+                .counts_read
+                .is_some_and(|at| at.elapsed() < Inspector::CHANGES_FRESH_FOR)
+        {
+            return;
+        }
+        self.counts_changed = false;
+        let read = Inspector::workspace_summary(
+            self.engine.clone(),
+            self.session.clone(),
+            self.workspace.clone(),
+        );
+        self.counts = Some(cx.spawn(async move |this, cx| {
+            let result = read.await;
+            let _ = this.update(cx, |this, cx| {
+                this.counts = None;
+                if this.counts_changed {
+                    this.refresh_changes(false, cx);
+                    return;
+                }
+                this.counts_read = result.is_ok().then(Instant::now);
+                this.changes = Some(result.unwrap_or_else(|_| "Changes unavailable".into()));
+                cx.notify();
+            });
+        }));
+    }
+
+    pub(super) fn refresh_changes_if(
+        &mut self,
+        affected: impl FnOnce(&str) -> bool,
+        cx: &mut ViewCx,
+    ) {
+        if self.valid(cx) && affected(&self.workspace) {
+            self.refresh_changes(false, cx);
+        }
+    }
+
+    pub(super) fn update_agents(&mut self, events: &[EngineEvent], cx: &mut ViewCx) {
+        if self.valid(cx) && self.agent_changes.changed(&self.session, events) {
+            self.read_agents(cx);
+        }
+    }
+
+    fn read_agents(&mut self, cx: &mut ViewCx) {
+        self.agents_idle = false;
+        if self.agent_read.is_some() {
+            self.agents_changed = true;
+            return;
+        }
+        self.agents_changed = false;
+        let id = self.session.clone();
+        let engine = self.engine.clone();
+        self.agent_read = Some(cx.spawn(async move |this, cx| {
+            let agents = Inspector::agent_summary(engine, id).await;
+            let _ = this.update(cx, |this, cx| {
+                this.agent_read = None;
+                if this.agents_changed {
+                    this.read_agents(cx);
+                    return;
+                }
+                if let Ok(agents) = agents {
+                    this.agents = agents.label;
+                    this.agent_changes = agents.changes;
+                    this.agents_idle = !agents.active;
+                    this.agent_items = Some(agents.items);
+                } else {
+                    this.agents = "Subagents unavailable".into();
+                    this.agents_idle = false;
+                    this.agent_items = None;
+                }
+                cx.notify();
+            });
+        }));
+    }
+
+    fn read_files(&mut self, cx: &mut ViewCx) {
+        if !self.valid(cx) || self.files.busy {
+            return;
+        }
+        let id = self.session.clone();
+        let offset = self.files.next;
+        let engine = self.engine.clone();
+        let job = tokio::task::spawn_blocking(move || engine.session_attachments(&id, offset));
+        self.files.busy = true;
+        self._attachments = Some(cx.spawn(async move |this, cx| {
+            let files = job.await.ok().and_then(Result::ok);
+            let _ = this.update(cx, |this, cx| {
+                this.files.accept(files);
+                cx.notify();
+            });
+        }));
+        cx.notify();
+    }
+
+    fn show(&self, event: Event, cx: &mut ViewCx) {
+        if self.valid(cx) {
+            cx.emit(event);
+        }
+    }
+
+    fn attachments(&self, tab: &Conversation, p: Palette, cx: &ViewCx) -> Option<Div> {
+        let files = &self.files;
         if files.total == 0 && !files.failed {
             return None;
         }
-        let key = state.key;
         let mut list = column()
             .id("details-files")
             .max_h(px(144.))
@@ -498,12 +567,11 @@ impl Desktop {
         for (item, file) in &files.entries {
             let name = file.name.clone();
             let preview = if file.kind == MessageAttachmentKind::Image {
-                self.detail_tile(key, &state.session, item, file, p, cx)
+                tab.detail_tile(&self.session, item, file, p, cx)
             } else {
                 div().flex_none().child(mark("file-document", 16., p.muted))
             };
             let label = conversation::size_label(file.size_bytes);
-            let id = state.session.clone();
             let item = item.clone();
             let file = file.clone();
             list = list.child(
@@ -512,7 +580,7 @@ impl Desktop {
                     format!("Inspect {name}"),
                     p,
                     cx,
-                    move |s, w, cx| s.inspect_attachment(key, &id, &item, &file, w, cx),
+                    move |_, _, cx| cx.emit(Event::Attachment(item.clone(), file.clone())),
                 )
                 .w_full()
                 .px(px(8.))
@@ -550,35 +618,28 @@ impl Desktop {
                     },
                     p,
                     cx,
-                    |s, _, cx| s.read_detail_files(cx),
+                    |s, _, cx| s.read_files(cx),
                 ));
             }
         }
         Some(section)
     }
 
-    pub(super) fn detail_menu(
+    /// The window draws what belongs to Side chat and forks.
+    fn sections(
         &self,
+        side: Option<Stateful<Div>>,
+        branches: Div,
         p: Palette,
-        width: f32,
         height: f32,
         window: &mut Window,
-        cx: &mut Cx,
-    ) -> Div {
-        let menu = panel(p)
-            .w(px((width - 16.).clamp(96., 288.)))
-            .gap_0()
-            .bg(p.background);
-        let Some(state) = self.valid_details(cx) else {
-            return menu.child(caption("Session unavailable", p).p(px(8.)));
-        };
-        let key = state.key;
-        let Some(session) = self.summary(key, cx) else {
-            return menu;
-        };
-        let control = self.tabs[&key].read(cx).control();
+        cx: &mut ViewCx,
+    ) -> Option<Stateful<Div>> {
+        let session = self.summary(cx)?;
+        let tab = self.tab(cx)?;
+        let control = tab.control();
         let checkout = control.and_then(|c| c.checkout.as_ref());
-        let change = self.detail_changes(cx).unwrap_or("Reading changes…");
+        let change = self.changes(cx).unwrap_or("Reading changes…");
         let git = change != "No Git";
         let mut location = line()
             .min_h(px(32.))
@@ -591,7 +652,7 @@ impl Desktop {
                 16.,
                 p.muted,
             ))
-            .child(div().min_w_0().truncate().child(folder(&state.workspace)));
+            .child(div().min_w_0().truncate().child(folder(&self.workspace)));
         if git {
             let branch = checkout
                 .map(|b| b.label.as_str())
@@ -603,7 +664,7 @@ impl Desktop {
                     format!("Choose branch, {branch}"),
                     p,
                     cx,
-                    move |s, w, cx| s.branch(key, false, w, cx),
+                    |_, _, cx| cx.emit(Event::Branch),
                 )
                 .min_w_0()
                 .flex_shrink(1.)
@@ -621,8 +682,8 @@ impl Desktop {
             .child(location);
         if git {
             workspace = workspace.child(
-                action("details-changes", "View changes", p, cx, |s, w, cx| {
-                    s.detail_target(Destination::Changes, w, cx)
+                action("details-changes", "View changes", p, cx, |s, _, cx| {
+                    s.show(Event::Changes, cx)
                 })
                 .w_full()
                 .px(px(8.))
@@ -648,8 +709,8 @@ impl Desktop {
                             .child("This computer"),
                     ),
             )
-            .children(self.detail_attachments(state, p, cx));
-        if let Some(detail) = self.side_detail(key, p, cx) {
+            .children(self.attachments(tab, p, cx));
+        if let Some(detail) = side {
             list = list.child(
                 column()
                     .flex_shrink_0()
@@ -657,24 +718,24 @@ impl Desktop {
                     .child(detail),
             );
         }
-        if !state.agents.is_empty() {
+        if !self.agents.is_empty() {
             list = list.child(
                 column()
                     .flex_shrink_0()
                     .child(heading("Subagents", p))
                     .child(
-                        action("details-agents", "View subagents", p, cx, |s, w, cx| {
-                            s.detail_target(Destination::Agents, w, cx)
+                        action("details-agents", "View subagents", p, cx, |s, _, cx| {
+                            s.show(Event::Agents, cx)
                         })
                         .px(px(8.))
                         .gap(px(8.))
                         .child(mark("chats", 16., p.muted))
-                        .child(fill().truncate().child(state.agents.clone()))
+                        .child(fill().truncate().child(self.agents.clone()))
                         .child(mark("chevron-right", 14., p.muted)),
                     ),
             );
         }
-        let model = self.tabs[&key].read(cx).model_name(false, cx);
+        let model = tab.model_name(false, cx);
         let usage = control
             .and_then(|c| c.latest_turn.as_ref())
             .and_then(|t| t.progress.as_ref())
@@ -693,10 +754,10 @@ impl Desktop {
                     .child(div().min_w_0().flex_1().child(name)),
             )
             .child(context_row(usage, p));
-        menu.child(
-            list.children(self.detail_activity(state, p, window, cx))
-                .child(model.child(self.branch_actions(key, p, cx)))
-                .children(self.detail_export(state, p, cx)),
+        Some(
+            list.children(self.activity(p, window, cx))
+                .child(model.child(branches))
+                .children(self.export_section(p, cx)),
         )
     }
 }
