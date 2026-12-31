@@ -3,7 +3,6 @@
 #[cfg(feature = "driver")]
 #[path = "acceptance.rs"]
 pub(crate) mod acceptance;
-use bytebite_code_native_client::dispatch::Purpose;
 mod app_updates;
 mod appearance;
 mod branches;
@@ -60,6 +59,7 @@ use bytebite_code_native::archive::LocalArchive;
 use bytebite_code_native_client::delivery::{
     self as edits, Composers, Draft, Editor, LocalMessages,
 };
+use bytebite_code_native_client::{connection::Changes, dispatch::Purpose};
 use gpui::{prelude::*, *};
 use gpui_component::{
     Theme, ThemeMode,
@@ -195,6 +195,16 @@ enum Popover {
     Awake,
     Checkout,
     Environment,
+}
+
+#[derive(Default)]
+struct Batch {
+    changes: Changes,
+    new_activity_workspace: bool,
+    restored_tab: bool,
+    retry: HashSet<TabId>,
+    controls: HashSet<TabId>,
+    archived_while_loading: HashSet<TabId>,
 }
 
 pub struct Desktop {
@@ -900,30 +910,14 @@ impl Desktop {
                 .view
                 .update(cx, |view, cx| view.child_updates(&events, window, cx));
         }
-        let mut refresh_checkouts = false;
-        let mut changed_workspaces = HashSet::new();
-        let mut sidebar = false;
-        let mut refresh = false;
-        let mut archive_changed = false;
-        let mut sessions_changed = false;
-        let mut queue_changed = false;
-        let mut retry = HashSet::new();
-        let mut controls = HashSet::new();
-        let mut archived_while_loading = HashSet::new();
+        let mut batch = Batch::default();
         for event in events {
+            let change = self.model.change(&event);
             self.observe_request_change(&event, window, cx);
             self.sidebar_state.undo.observe(&event);
             use EngineUpdate::*;
             match &event.update {
-                CheckoutSwitched { session_ids } => {
-                    for id in session_ids {
-                        if let Some(session) = self.model.session(id) {
-                            changed_workspaces.insert(session.workspace.clone());
-                        }
-                    }
-                    refresh_checkouts = true;
-                    self.before_checkout(cx);
-                }
+                CheckoutSwitched { .. } => self.before_checkout(cx),
                 DraftChanged { draft: Some(next) } => self.reconcile_branch(next),
                 BackgroundTaskChanged { session_id, task } => {
                     if let Some(details) = &mut self.details {
@@ -946,10 +940,6 @@ impl Desktop {
                     ));
                 }
                 TurnChanged { session_id, turn } => {
-                    refresh_checkouts |= matches!(
-                        turn.status,
-                        TurnStatus::Completed | TurnStatus::Failed | TurnStatus::Interrupted
-                    );
                     self.stops.observe(session_id, turn);
                 }
                 SessionArchived { session_id } => {
@@ -968,43 +958,9 @@ impl Desktop {
                     view.proposal_changed(session_id, proposal.as_deref(), cx)
                 });
             }
-            refresh |= matches!(
-                event.update,
-                DraftChanged { .. } | CommandCatalogChanged { .. } | CommandCatalogRemoved { .. }
-            );
-            sessions_changed |= matches!(
-                &event.update,
-                SessionArchived { .. } | SessionRemoved { .. }
-            );
-            queue_changed |= matches!(
-                &event.update,
-                SessionChanged { .. } | StorageChanged { .. } | RuntimeRecoveryChanged { .. }
-            );
-            archive_changed |= matches!(
-                &event.update,
-                SessionArchived { .. } | SessionRemoved { .. }
-            );
-            if let SessionChanged { session } = &event.update
-                && session.archive.is_none()
-            {
-                let previous = self.model.session(&session.id);
-                sessions_changed |= previous.is_none_or(|old| {
-                    old.provider_instance != session.provider_instance
-                        || old.archive.is_some()
-                        || old.side_chat_parent_id.is_some()
-                            != session.side_chat_parent_id.is_some()
-                });
-                // Refresh once on settlement. Later checkpoint and usage
-                // updates can repeat the final Turn status.
-                if previous.is_some_and(|old| old.latest_turn_status.is_active())
-                    && !session.latest_turn_status.is_active()
-                {
-                    changed_workspaces.insert(session.workspace.clone());
-                }
-                if previous
-                    .is_none_or(|old| old.workspace != session.workspace || old.archive.is_some())
-                {
-                    refresh_checkouts |= self.new_activity_workspace(&session.workspace);
+            if let Some(session) = change.active_summary {
+                if change.appeared || change.restored || change.moved {
+                    batch.new_activity_workspace |= self.new_activity_workspace(&session.workspace);
                 }
                 if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
                     t.archive
@@ -1015,10 +971,10 @@ impl Desktop {
                     tab.archive_restore = None;
                     tab.history = None;
                     tab.list.reset(0);
-                    retry.insert(key);
-                    refresh = true;
+                    batch.retry.insert(key);
+                    batch.restored_tab = true;
                 }
-                if previous.is_none() {
+                if change.appeared {
                     // If closing was deferred while a draft was being saved,
                     // a later Restore must also restart the first transcript.
                     for (&key, tab) in &self.tabs {
@@ -1027,58 +983,39 @@ impl Desktop {
                             && tab.archive.is_none()
                             && tab.opening.is_none()
                         {
-                            retry.insert(key);
+                            batch.retry.insert(key);
                         }
                     }
-                    archive_changed = true;
                 }
             }
-            if let SessionChanged { session } = &event.update
-                && self
-                    .model
-                    .session(&session.id)
-                    .is_some_and(|old| old.workspace != session.workspace)
+            if change.moved
+                && let SessionChanged { session } = &event.update
             {
                 self.panel_store.bind(&session.id, &session.workspace);
                 self.save_panels(cx);
-                refresh = true;
             }
             if let SessionRemoved { session_id } = &event.update {
                 self.remove_if_confirmed(session_id, window, cx);
             }
-            let relevant = match &event.update {
-                SessionChanged { session } => Some(&session.id),
-                TurnChanged { session_id, .. }
-                | BackgroundTaskChanged { session_id, .. }
-                | ItemChanged { session_id, .. }
-                | RequestChanged { session_id, .. }
-                | ContentAppended { session_id, .. }
-                | SessionControlChanged { session_id, .. }
-                | RestartContinuationChanged { session_id, .. }
-                | ExtensionProposalChanged { session_id, .. }
-                | SessionRemoved { session_id }
-                | SessionArchived { session_id } => Some(session_id),
-                _ => None,
-            };
-            if let Some(session) = relevant {
+            if let Some(session) = change.session {
                 for (&key, tab) in &mut self.tabs {
-                    if tab.session.as_ref() != Some(session) {
+                    if tab.session.as_deref() != Some(session) {
                         continue;
                     }
-                    if matches!(event.update, SessionArchived { .. }) && tab.archive.is_none() {
+                    if change.archived && tab.archive.is_none() {
                         // A first read has no History yet. Only an explicit archive
                         // can retire that tab before the first transcript arrives.
                         // The same event can mark an already open archive as read.
                         if tab.history.is_none() {
-                            archived_while_loading.insert(key);
-                            retry.remove(&key);
+                            batch.archived_while_loading.insert(key);
+                            batch.retry.remove(&key);
                         }
                         tab.cancel_loading();
                         tab.loading.behind = false;
                     }
                     tab.loading.record(&event);
                     if tab.observe_fallback(&event, &self.model) {
-                        controls.insert(key);
+                        batch.controls.insert(key);
                     }
                     if tab.loading.behind {
                         if let Some(history) = &mut tab.history {
@@ -1090,43 +1027,15 @@ impl Desktop {
                     }
                 }
             }
-            sidebar |= matches!(
-                &event.update,
-                SessionChanged { .. }
-                    | SessionArchived { .. }
-                    | SessionRemoved { .. }
-                    | ProjectChanged { .. }
-                    | ProjectRemoved { .. }
-                    | SessionControlChanged { .. }
-                    | SettingChanged { .. }
-                    | SettingRemoved { .. }
-            );
-            refresh |= matches!(
-                &event.update,
-                SettingChanged { .. }
-                    | SettingRemoved { .. }
-                    | StorageChanged { .. }
-                    | ProviderCheckChanged { .. }
-                    | ProviderCheckRemoved { .. }
-                    | ProviderProfilesChanged { .. }
-                    | ProviderUpdatesChanged { .. }
-                    | RemovedProvidersChanged { .. }
-                    | UsageLimitsChanged { .. }
-                    | UsageLimitsRemoved { .. }
-                    | CheckoutSwitched { .. }
-            );
             if self.notifications.event(&event, &self.model.settings) {
                 if self.preferences.read(cx).showing_notifications() {
                     self.preferences.update(cx, |_, cx| cx.notify());
                 }
                 cx.notify();
             }
-            let panels = match &event.update {
-                SettingChanged { setting } => setting.key == crate::inspector::PANEL_SETTING,
-                SettingRemoved { key } => key == crate::inspector::PANEL_SETTING,
-                _ => false,
-            };
-            let updates_changed = matches!(&event.update, ProviderUpdatesChanged { .. });
+            let panels = change.setting == Some(crate::inspector::PANEL_SETTING);
+            let updates_changed = change.provider_updates;
+            batch.changes.record(change);
             self.model.apply(event);
             if updates_changed {
                 // Updating and Updated for the same version can arrive in a
@@ -1139,7 +1048,20 @@ impl Desktop {
                 self.reset_panels(cx);
             }
         }
-        if queue_changed {
+        self.finish_batch(batch, text_only, window, cx);
+    }
+
+    fn finish_batch(&mut self, batch: Batch, text_only: bool, window: &mut Window, cx: &mut Cx) {
+        let Batch {
+            changes,
+            new_activity_workspace,
+            restored_tab,
+            retry,
+            controls,
+            archived_while_loading,
+        } = batch;
+        let changed_workspaces = changes.workspaces;
+        if changes.queue_inputs {
             self.reconcile_queue_edits(window, cx);
         }
         if !changed_workspaces.is_empty() {
@@ -1157,8 +1079,8 @@ impl Desktop {
                 cx,
             );
         }
-        sidebar |= self.observe_sidebar_choices(false, cx);
-        if archive_changed {
+        let sidebar = self.observe_sidebar_choices(false, cx) || changes.summaries;
+        if changes.archive {
             self.archive.update(cx, |archive, cx| archive.refresh(cx));
         }
         self.observe_app_channel(window, cx);
@@ -1200,13 +1122,14 @@ impl Desktop {
         }
         let stop_changed = self.task_stops.observed(self.model.snapshot.sequence);
         self.observe_status_requests(false, cx);
-        if refresh_checkouts {
+        if changes.checkout_or_terminal_turn || new_activity_workspace {
             self.refresh_activity_checkouts(cx);
         }
         if sidebar {
             self.sync_branches(window, cx);
         }
-        let sync = refresh
+        let sync = changes.configuration
+            || restored_tab
             || ((self.settings || self.onboarding())
                 && self
                     .preferences
@@ -1214,7 +1137,7 @@ impl Desktop {
                     .receipt_observed(self.model.snapshot.sequence));
         if sync {
             self.sync_surface(window, cx);
-        } else if sessions_changed && (self.settings || self.onboarding()) {
+        } else if changes.membership && (self.settings || self.onboarding()) {
             self.preferences
                 .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
         }

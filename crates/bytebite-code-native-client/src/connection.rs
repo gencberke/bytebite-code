@@ -6,6 +6,9 @@ use bytebite_code_engine::{Engine, LocalForkOpening, LocalTarget, Subscription};
 use std::{collections::HashMap, time::Duration};
 use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
 
+mod changes;
+pub use changes::{Change, Changes};
+
 pub const NOTIFICATION_SETTING_KEY: &str = "notifications";
 pub const STABLE_CONNECTION: Duration = Duration::from_secs(30);
 
