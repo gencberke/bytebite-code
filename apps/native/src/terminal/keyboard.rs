@@ -122,6 +122,9 @@ impl Terminal {
         let Some(p) = self.pane.as_mut().filter(|p| p.interactive()) else {
             return;
         };
+        if p.control {
+            cx.notify();
+        }
         if let Some(byte) = control_key(&mut p.control, bytes) {
             self.enqueue(&[byte], cx);
         } else {
@@ -271,6 +274,7 @@ impl Terminal {
         p.cancel_paste();
         self.error = None;
         self.focus.focus(window, cx);
+        cx.notify();
         self.enqueue(data.as_bytes(), cx);
     }
 }

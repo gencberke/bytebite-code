@@ -200,7 +200,10 @@ impl Terminal {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.palette = p;
+        if self.palette != p {
+            self.palette = p;
+            cx.notify();
+        }
         let next = session_id
             .filter(|id| online && !id.is_empty() && self.peer.permits(RemoteScope::Terminal));
         if self.session.as_deref() != next {
@@ -479,12 +482,15 @@ impl Terminal {
             self.fail("Terminal input limit reached.".into(), cx);
             return;
         }
-        pane.selection = None;
+        // The echo repaints the grid. Input itself only shows when it leaves
+        // a selection or the scrollback.
+        if pane.selection.take().is_some() || pane.parser.screen().scrollback() > 0 {
+            cx.notify();
+        }
         pane.wheel = 0.;
         pane.parser.screen_mut().set_scrollback(0);
         pane.pending.extend(bytes);
         self.flush(cx);
-        cx.notify();
     }
 
     fn flush(&mut self, cx: &mut Context<Self>) {
