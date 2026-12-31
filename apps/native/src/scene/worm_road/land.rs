@@ -1,7 +1,14 @@
 use super::*;
 pub struct Land {
-    pub(super) base: Canvas,
+    pub(super) canvas: Canvas,
     pub(super) lanes: Vec<Lane>,
+    mask: Option<Mask>,
+    /// The grid's shape and the quiet zone `marks` were listed for.
+    settled: Option<(f32, Option<SceneQuiet>)>,
+    /// The land without its figures as it is drawn, and how many of these marks come before each
+    /// 64 cells of the canvas.
+    marks: Vec<Mark>,
+    before: Vec<u32>,
 }
 
 struct Dune {
@@ -331,13 +338,7 @@ impl Canvas {
 }
 impl Land {
     pub(super) fn new(cols: usize, rows: usize) -> Self {
-        let mut base = Canvas {
-            cols,
-            rows,
-            depth: 0,
-            cells: vec![Cell::default(); cols * rows],
-            near: vec![0; cols * rows],
-        };
+        let mut base = Canvas::new(cols, rows);
         let w = cols as f64;
         let size = |h: f64| (h * (rows as f64 / 107.).clamp(0.75, 1.5)).round();
         base.moon(size(8.));
@@ -366,7 +367,90 @@ impl Land {
             l.rides = rides::routes(&l, i, w);
             lanes.push(l);
         }
-        Self { base, lanes }
+        base.keep();
+        Self {
+            canvas: base,
+            lanes,
+            mask: None,
+            settled: None,
+            marks: Vec::new(),
+            before: Vec::new(),
+        }
+    }
+
+    /// Lists the still land when it is new or the quiet zone has moved.
+    pub(super) fn settle(&mut self, metrics: &CellMetrics, quiet: Option<&SceneQuiet>) {
+        let wanted = Some((metrics.aspect(), quiet.copied()));
+        if self.settled == wanted {
+            return;
+        }
+        self.settled = wanted;
+        let cols = self.canvas.cols;
+        self.mask = quiet.map(|zone| {
+            let dx = metrics.aspect() / cols as f32;
+            let xs: Vec<_> = (0..cols).map(|col| (col as f32 + 0.5) * dx).collect();
+            Mask::new(*zone, &xs, self.canvas.rows)
+        });
+        let mut marks = Vec::new();
+        self.before = (0..self.canvas.written.len())
+            .map(|word| {
+                let before = marks.len() as u32;
+                let end = (word * 64 + 64).min(self.canvas.cells.len());
+                marks.extend((word * 64..end).filter_map(|index| self.mark(index)));
+                before
+            })
+            .collect();
+        self.before.push(marks.len() as u32);
+        self.marks = marks;
+    }
+
+    fn mark(&self, index: usize) -> Option<Mark> {
+        let Cell {
+            glyph,
+            mut ink,
+            tone,
+        } = self.canvas.cells[index];
+        if glyph == 0 {
+            return None;
+        }
+        if let Some(mask) = &self.mask {
+            ink *= mask.share(index);
+        }
+        (ink > 0.).then(|| Mark {
+            col: (index % self.canvas.cols) as u16,
+            row: (index / self.canvas.cols) as u16,
+            glyph,
+            ink,
+            tone,
+        })
+    }
+
+    /// Lists the canvas: the land's own marks, and anew each cell a figure wrote.
+    pub(super) fn list(&self, marks: &mut Vec<Mark>) {
+        marks.clear();
+        let mut copied = 0;
+        for (word, &written) in self.canvas.written.iter().enumerate() {
+            if written == 0 {
+                continue;
+            }
+            let own = |word: usize| self.before[word] as usize;
+            marks.extend_from_slice(&self.marks[copied..own(word)]);
+            copied = own(word + 1);
+            let mut still = self.marks[own(word)..copied].iter().peekable();
+            let mut written = written;
+            while written != 0 {
+                let index = word * 64 + written.trailing_zeros() as usize;
+                written &= written - 1;
+                let at = |mark: &Mark| mark.row as usize * self.canvas.cols + mark.col as usize;
+                while let Some(mark) = still.next_if(|mark| at(mark) < index) {
+                    marks.push(*mark);
+                }
+                still.next_if(|mark| at(mark) == index);
+                marks.extend(self.mark(index));
+            }
+            marks.extend(still);
+        }
+        marks.extend_from_slice(&self.marks[copied..]);
     }
 }
 

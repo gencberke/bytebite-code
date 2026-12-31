@@ -248,7 +248,7 @@ pub(super) fn shadow(c: &mut Canvas, lanes: &[Lane], t: f64) {
                 0.86
             };
         for i in (from.round() as i32).max(0)..=(to.round() as i32).min(c.cols as i32 - 1) {
-            let cell = &mut c.cells[r * c.cols + i as usize];
+            let cell = c.cell(r * c.cols + i as usize);
             let edge = i as f64 - from < 2. || to - (i as f64) < 2.;
             cell.ink *= 0.45;
             if edge || (cell.glyph == 0 || cell.ink <= 30. / 255.) && (i as usize + r) % 2 == 0 {

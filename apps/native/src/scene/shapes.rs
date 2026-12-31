@@ -5,7 +5,9 @@
 //! body) and blue (across it), and the tone in alpha. The cell renderer samples this sheet exactly
 //! as the WebGL renderer's `texture(uShapes, ...)` does.
 
-use super::definition::{Part, PartShape};
+use std::sync::OnceLock;
+
+use super::definition::{Part, PartShape, SceneId, scene_definition};
 
 /// A picture covers the body from `ORIGIN_S` along it and `ORIGIN_N` across it, over `EXTENT`, in
 /// `SIZE` pixels on each side.
@@ -30,48 +32,48 @@ pub struct ShapeSheet {
 }
 
 impl ShapeSheet {
-    /// Skip blocks whose entire support is outside the outline and its halo.
-    /// Bilinear sample with clamp-to-edge, matching `LINEAR` filtering on the WebGL texture.
-    /// `u` covers the picture slots `[0, 1)` across the whole sheet; `v` runs top to bottom.
+    /// The four pixels around a point, with clamp-to-edge, matching `LINEAR` filtering on the WebGL
+    /// texture, and the largest red byte near them: `x` and `y` are the pixel at or before it. A
+    /// pixel's lowest byte is its red.
     #[inline]
-    pub fn sample_near(&self, u: f32, v: f32, cutoff: u8) -> Option<[f32; 4]> {
-        let width = self.width as i32;
-        let height = SIZE as i32;
-        let x = u * self.width as f32 - 0.5;
-        let y = v * SIZE as f32 - 0.5;
-        let x0 = x.floor();
-        let y0 = y.floor();
-        let fx = x - x0;
-        let fy = y - y0;
-        let max_x = width - 1;
-        let max_y = height - 1;
-        let ix0 = (x0 as i32).clamp(0, max_x) as usize;
-        let ix1 = (x0 as i32 + 1).clamp(0, max_x) as usize;
-        let iy0 = (y0 as i32).clamp(0, max_y) as usize;
-        let iy1 = (y0 as i32 + 1).clamp(0, max_y) as usize;
-        if self.red_ceiling[(iy0 / BLOCK) * (self.width / BLOCK) + ix0 / BLOCK] <= cutoff {
-            return None;
+    pub fn corners(&self, x: i32, y: i32) -> ([u32; 4], u8) {
+        let max_x = self.width as i32 - 1;
+        let max_y = SIZE as i32 - 1;
+        let ix0 = x.clamp(0, max_x) as usize;
+        let iy0 = y.clamp(0, max_y) as usize;
+        let ix1 = (x + 1).clamp(0, max_x) as usize;
+        let iy1 = (y + 1).clamp(0, max_y) as usize;
+        let pixels = self.pixels.as_chunks::<4>().0;
+        let (above, below) = (iy0 * self.width, iy1 * self.width);
+        let near = [
+            pixels[above + ix0],
+            pixels[above + ix1],
+            pixels[below + ix0],
+            pixels[below + ix1],
+        ];
+        let ceiling = self.red_ceiling[(iy0 / BLOCK) * (self.width / BLOCK) + ix0 / BLOCK];
+        (near.map(u32::from_le_bytes), ceiling)
+    }
+
+    /// The pixels of one picture, as left, top, right and bottom, whose blocks reach above
+    /// `cutoff`. `None` when none does.
+    pub(super) fn drawn(&self, picture: usize, cutoff: u8) -> Option<[usize; 4]> {
+        const SIDE: usize = SIZE / BLOCK;
+        let across = self.width / BLOCK;
+        let mut found: Option<[usize; 4]> = None;
+        // Half a pixel along the left edge filters into the picture before this one.
+        for from in (picture * SIDE).saturating_sub(1)..(picture + 1) * SIDE {
+            for y in 0..SIDE {
+                if self.red_ceiling[y * across + from] > cutoff {
+                    let x = from.saturating_sub(picture * SIDE);
+                    let [left, top, right, bottom] = found.unwrap_or([x, y, x, y]);
+                    found = Some([left.min(x), top.min(y), right.max(x), bottom.max(y)]);
+                }
+            }
         }
-        let texel = |ix: usize, iy: usize| -> [f32; 4] {
-            let at = (iy * self.width + ix) * 4;
-            [
-                self.pixels[at] as f32 / 255.0,
-                self.pixels[at + 1] as f32 / 255.0,
-                self.pixels[at + 2] as f32 / 255.0,
-                self.pixels[at + 3] as f32 / 255.0,
-            ]
-        };
-        let c00 = texel(ix0, iy0);
-        let c10 = texel(ix1, iy0);
-        let c01 = texel(ix0, iy1);
-        let c11 = texel(ix1, iy1);
-        let mut out = [0.0f32; 4];
-        for channel in 0..4 {
-            let top = c00[channel] + (c10[channel] - c00[channel]) * fx;
-            let bottom = c01[channel] + (c11[channel] - c01[channel]) * fx;
-            out[channel] = top + (bottom - top) * fy;
-        }
-        Some(out)
+        found.map(|[left, top, right, bottom]| {
+            [left, top, right + 1, bottom + 1].map(|block| block * BLOCK)
+        })
     }
 }
 
@@ -80,44 +82,64 @@ fn js_round(value: f64) -> f64 {
     (value + 0.5).floor()
 }
 
-fn inside_polygon(points: &[[f64; 2]], x: f64, y: f64) -> bool {
-    let mut hit = false;
-    let mut j = points.len().saturating_sub(1);
-    for i in 0..points.len() {
-        let [xi, yi] = points[i];
-        let [xj, yj] = points[j];
-        if (yi > y) != (yj > y) && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi {
-            hit = !hit;
-        }
-        j = i;
-    }
-    hit
+/// One part of a shape along one row of pixels, so a pixel only meets the edges near its row.
+enum Row<'a> {
+    /// Where the outline crosses the row. A point is inside with an odd number of these after it.
+    Polygon(Vec<f64>),
+    Line {
+        segments: Vec<[[f64; 2]; 2]>,
+        reach: f64,
+    },
+    Ellipse(&'a [f64; 2], &'a [f64; 2]),
 }
 
-fn near_line(points: &[[f64; 2]], reach: f64, x: f64, y: f64) -> bool {
-    for pair in points.windows(2) {
-        let [ax, ay] = pair[0];
-        let [bx, by] = pair[1];
-        let dx = bx - ax;
-        let dy = by - ay;
-        let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
-        let nx = x - ax - t * dx;
-        let ny = y - ay - t * dy;
-        if nx * nx + ny * ny < reach * reach {
-            return true;
+impl<'a> Row<'a> {
+    fn new(shape: &'a PartShape, y: f64) -> Self {
+        match shape {
+            PartShape::Polygon(points) => {
+                let mut crossings = Vec::new();
+                let mut before = points.last();
+                for point in points {
+                    let ([xi, yi], [xj, yj]) = (*point, *before.unwrap_or(point));
+                    if (yi > y) != (yj > y) {
+                        crossings.push(((xj - xi) * (y - yi)) / (yj - yi) + xi);
+                    }
+                    before = Some(point);
+                }
+                Self::Polygon(crossings)
+            }
+            PartShape::Line { points, width } => {
+                let reach = width / 2.0;
+                let near = reach + 1e-9;
+                let segments = points
+                    .windows(2)
+                    .map(|pair| [pair[0], pair[1]])
+                    .filter(|[a, b]| y >= a[1].min(b[1]) - near && y <= a[1].max(b[1]) + near)
+                    .collect();
+                Self::Line { segments, reach }
+            }
+            PartShape::Ellipse { center, radius } => Self::Ellipse(center, radius),
         }
     }
-    false
-}
 
-fn covers(part: &Part, x: f64, y: f64) -> bool {
-    match &part.shape {
-        PartShape::Polygon(points) => inside_polygon(points, x, y),
-        PartShape::Line { points, width } => near_line(points, width / 2.0, x, y),
-        PartShape::Ellipse { center, radius } => {
-            let dx = (x - center[0]) / radius[0];
-            let dy = (y - center[1]) / radius[1];
-            dx * dx + dy * dy < 1.0
+    fn covers(&self, x: f64, y: f64) -> bool {
+        match self {
+            Self::Polygon(crossings) => {
+                crossings.iter().filter(|crossing| x < **crossing).count() % 2 == 1
+            }
+            Self::Line { segments, reach } => segments.iter().any(|[[ax, ay], [bx, by]]| {
+                let dx = bx - ax;
+                let dy = by - ay;
+                let t = (((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0);
+                let nx = x - ax - t * dx;
+                let ny = y - ay - t * dy;
+                nx * nx + ny * ny < reach * reach
+            }),
+            Self::Ellipse(center, radius) => {
+                let dx = (x - center[0]) / radius[0];
+                let dy = (y - center[1]) / radius[1];
+                dx * dx + dy * dy < 1.0
+            }
         }
     }
 }
@@ -165,12 +187,9 @@ fn paint(parts: &[Part]) -> (Vec<u8>, Vec<u8>) {
         let (top, bottom) = span(part, 1);
         for y in top..=bottom {
             let n = ORIGIN_N + ((y as f64 + 0.5) / SIZE as f64) * EXTENT;
+            let row = Row::new(&part.shape, n);
             for x in left..=right {
-                if !covers(
-                    part,
-                    ORIGIN_S + ((x as f64 + 0.5) / SIZE as f64) * EXTENT,
-                    n,
-                ) {
+                if !row.covers(ORIGIN_S + ((x as f64 + 0.5) / SIZE as f64) * EXTENT, n) {
                     continue;
                 }
                 let to = y * SIZE + x;
@@ -337,19 +356,16 @@ pub fn draw_shapes(shapes: &[Vec<Part>]) -> ShapeSheet {
 }
 
 /// Shapes for a scene are drawn once for the app's life.
-pub fn shapes_for(id: super::definition::SceneId) -> &'static ShapeSheet {
-    use std::sync::OnceLock;
-    static OCEAN: OnceLock<ShapeSheet> = OnceLock::new();
-    static ORBIT: OnceLock<ShapeSheet> = OnceLock::new();
-    static KOI_POND: OnceLock<ShapeSheet> = OnceLock::new();
-    static MEADOW: OnceLock<ShapeSheet> = OnceLock::new();
-    static MIGRATION: OnceLock<ShapeSheet> = OnceLock::new();
-    let build = |id| draw_shapes(&super::definition::scene_definition(id).shapes);
-    match id {
-        super::definition::SceneId::Ocean => OCEAN.get_or_init(|| build(id)),
-        super::definition::SceneId::Orbit => ORBIT.get_or_init(|| build(id)),
-        super::definition::SceneId::KoiPond => KOI_POND.get_or_init(|| build(id)),
-        super::definition::SceneId::Meadow => MEADOW.get_or_init(|| build(id)),
-        super::definition::SceneId::Migration => MIGRATION.get_or_init(|| build(id)),
-    }
+pub fn shapes_for(id: SceneId) -> &'static ShapeSheet {
+    sheet(id).get_or_init(|| draw_shapes(&scene_definition(id).shapes))
+}
+
+/// Whether `shapes_for` returns at once.
+pub fn drawn(id: SceneId) -> bool {
+    sheet(id).get().is_some()
+}
+
+fn sheet(id: SceneId) -> &'static OnceLock<ShapeSheet> {
+    static SHEETS: [OnceLock<ShapeSheet>; 5] = [const { OnceLock::new() }; 5];
+    &SHEETS[id as usize]
 }

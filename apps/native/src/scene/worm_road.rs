@@ -1,6 +1,7 @@
 //! Worm Road's character canvas. Static sand and routes live for a grid size.
-//! Moving figures are stamped in depth order, then the launch quiet zone is applied.
-use super::frame::{Cell, CellMetrics, SceneQuiet, quiet_factor};
+//! Moving figures are stamped over them in depth order. A frame lists the still land as it was
+//! listed before, except where a figure stands, then takes the figures off again.
+use super::frame::{CellMetrics, Mark, Mask, SceneQuiet};
 use figures::*;
 use std::f64::consts::TAU;
 mod figures;
@@ -37,15 +38,56 @@ fn animate(frames: &[Sprite], at: f64) -> Sprite {
     frames[at.floor().rem_euclid(frames.len() as f64) as usize]
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy, Default)]
+struct Cell {
+    glyph: u8,
+    ink: f32,
+    tone: f32,
+}
+
 struct Canvas {
     cols: usize,
     rows: usize,
     depth: u8,
     near: Vec<u8>,
     cells: Vec<Cell>,
+    /// One bit for each cell a frame has written, and what those cells held before it.
+    written: Vec<u64>,
+    replaced: Vec<(u32, Cell)>,
 }
 impl Canvas {
+    fn new(cols: usize, rows: usize) -> Self {
+        Self {
+            cols,
+            rows,
+            depth: 0,
+            near: vec![0; cols * rows],
+            cells: vec![Cell::default(); cols * rows],
+            written: vec![0; (cols * rows).div_ceil(64)],
+            replaced: Vec::new(),
+        }
+    }
+    /// A cell to write, remembered so that `take_off` can undo it.
+    fn cell(&mut self, index: usize) -> &mut Cell {
+        let bit = 1 << (index % 64);
+        if self.written[index / 64] & bit == 0 {
+            self.written[index / 64] |= bit;
+            self.replaced.push((index as u32, self.cells[index]));
+        }
+        &mut self.cells[index]
+    }
+    /// Restores every cell written since `keep` or the last frame.
+    fn take_off(&mut self) {
+        for (index, cell) in self.replaced.drain(..) {
+            self.cells[index as usize] = cell;
+            self.written[index as usize / 64] = 0;
+        }
+    }
+    /// Makes what has been written part of the land.
+    fn keep(&mut self) {
+        self.written.fill(0);
+        self.replaced = Vec::new();
+    }
     fn put(&mut self, x: f64, y: f64, c: u8, ink: f64, tone: f64) {
         let (x, y) = (x.round() as i32, y.round() as i32);
         if x < 0 || y < 0 || x as usize >= self.cols || y as usize >= self.rows || c == b' ' {
@@ -55,7 +97,7 @@ impl Canvas {
         if self.depth < self.near[index] {
             return;
         }
-        self.cells[index] = Cell {
+        *self.cell(index) = Cell {
             glyph: if c == b'$' { 0 } else { c - 32 },
             ink: ink.clamp(0., 1.) as f32,
             tone: tone as f32,
@@ -94,21 +136,23 @@ impl Canvas {
     }
 }
 
-pub fn render(
+pub(super) fn render(
     slot: &mut Option<Land>,
     time: f64,
     metrics: &CellMetrics,
     quiet: Option<&SceneQuiet>,
-) -> Vec<Cell> {
+    marks: &mut Vec<Mark>,
+) {
     let (cols, rows) = (metrics.cols, metrics.rows);
     if slot
         .as_ref()
-        .is_none_or(|land| land.base.cols != cols || land.base.rows != rows)
+        .is_some_and(|land| land.canvas.cols != cols || land.canvas.rows != rows)
     {
-        *slot = Some(Land::new(cols, rows));
+        *slot = None;
     }
-    let land = slot.as_ref().unwrap();
-    let mut c = land.base.clone();
+    let land = slot.get_or_insert_with(|| Land::new(cols, rows));
+    land.settle(metrics, quiet);
+    let c = &mut land.canvas;
     c.depth = 0;
     let w = cols as f64;
     let t = time.rem_euclid(470.);
@@ -121,7 +165,7 @@ pub fn render(
                 .max(during(t, 180., 200., 6.))
                 .max(0.5 * during(t, 266., 284., 5.))
                 .max(force);
-    visitors::shadow(&mut c, &land.lanes, alarm);
+    visitors::shadow(c, &land.lanes, alarm);
     for n in 0..cols.div_ceil(5) {
         let i = n as f64;
         c.put(
@@ -143,8 +187,8 @@ pub fn render(
     }
     for (lane, l) in land.lanes.iter().enumerate() {
         c.depth = lane as u8;
-        villagers(&mut c, l, time, alarm, wind);
-        visitors::draw(&mut c, l, t, alarm);
+        villagers(c, l, time, alarm, wind);
+        visitors::draw(c, l, t, alarm);
         if force > 0. && lane >= 3 {
             for n in 0..cols.div_ceil(7) {
                 let i = n as f64;
@@ -160,23 +204,12 @@ pub fn render(
             }
         }
         for ride in &l.rides {
-            ride.draw(&mut c, t, l.ink);
+            ride.draw(c, t, l.ink);
         }
-        l.dust(&mut c, time, wind);
+        l.dust(c, time, wind);
     }
-    if quiet.is_some() {
-        let dx = metrics.aspect() / cols as f32;
-        for (i, cell) in c.cells.iter_mut().enumerate() {
-            if cell.glyph > 0 {
-                cell.ink *= quiet_factor(
-                    quiet,
-                    ((i % cols) as f32 + 0.5) * dx,
-                    ((i / cols) as f32 + 0.5) / rows as f32,
-                );
-            }
-        }
-    }
-    c.cells
+    land.list(marks);
+    land.canvas.take_off();
 }
 
 fn villagers(c: &mut Canvas, l: &land::Lane, t: f64, alarm: f64, wind: f64) {
@@ -399,25 +432,37 @@ fn villagers(c: &mut Canvas, l: &land::Lane, t: f64, alarm: f64, wind: f64) {
 mod tests {
     use super::*;
 
+    /// Every cell a reader can see, by its place on the canvas.
+    fn drawn(
+        slot: &mut Option<Land>,
+        time: f64,
+        metrics: &CellMetrics,
+        quiet: Option<&SceneQuiet>,
+    ) -> std::collections::BTreeMap<(u16, u16), (u8, u32, u32)> {
+        let mut marks = Vec::new();
+        render(slot, time, metrics, quiet, &mut marks);
+        assert!(marks.is_sorted_by_key(|mark| (mark.row, mark.col)));
+        assert!(marks.iter().all(|mark| {
+            (mark.col as usize) < metrics.cols
+                && (mark.row as usize) < metrics.rows
+                && (mark.glyph as usize) < GLYPHS.len()
+                && mark.ink > 0.
+                && mark.ink <= 1.
+        }));
+        marks
+            .into_iter()
+            .map(|m| ((m.row, m.col), (m.glyph, m.ink.to_bits(), m.tone.to_bits())))
+            .collect()
+    }
+
     #[test]
-    fn draws_different_moments_and_clears_the_measured_text_column() {
+    fn a_reused_canvas_draws_every_moment_like_a_new_one() {
         let metrics = CellMetrics {
             cols: 220,
             rows: 94,
             cell_w: 3.,
             cell_h: 6.,
         };
-        let mut slot = None;
-        let first = render(&mut slot, MOMENTS[0], &metrics, None);
-        assert!(first.iter().any(|c| c.glyph > 0 && c.ink > 0.));
-        for time in [106., 156., 226., 310., 366., 397., 439.] {
-            let next = render(&mut slot, time, &metrics, None);
-            assert!(
-                next.iter()
-                    .all(|c| (c.glyph as usize) < GLYPHS.len() && (0.0..=1.0).contains(&c.ink))
-            );
-            assert!(next.iter().zip(&first).any(|(a, b)| a.glyph != b.glyph));
-        }
         let quiet = SceneQuiet {
             x: metrics.aspect() * 0.5,
             y: 0.5,
@@ -425,19 +470,21 @@ mod tests {
             height: 0.5,
             kept: 0.,
         };
-        let same = render(&mut slot, MOMENTS[0], &metrics, Some(&quiet));
-        let mut muted = 0;
-        for (i, (a, b)) in same.iter().zip(&first).enumerate() {
-            assert_eq!(a.glyph, b.glyph);
-            if (i % metrics.cols).abs_diff(110) < 10
-                && (i / metrics.cols).abs_diff(47) < 30
-                && b.glyph != 0
-            {
-                assert_eq!(a.ink, 0.);
-                muted += 1;
+        let mut slot = None;
+        let first = drawn(&mut slot, MOMENTS[0], &metrics, None);
+        assert!(!first.is_empty());
+        for time in [106., 156., 226., 310., 366., 397., 439.] {
+            for zone in [None, Some(&quiet)] {
+                let next = drawn(&mut slot, time, &metrics, zone);
+                assert_eq!(next, drawn(&mut None, time, &metrics, zone), "{time}");
+                assert_ne!(next, first);
             }
         }
-        assert!(muted > 0);
+        let same = drawn(&mut slot, MOMENTS[0], &metrics, Some(&quiet));
+        assert!(same.iter().all(|(place, mark)| first[place].0 == mark.0));
+        let middle = |(row, col): &(u16, u16)| col.abs_diff(110) < 10 && row.abs_diff(47) < 30;
+        assert!(first.keys().any(middle));
+        assert!(!same.keys().any(middle));
     }
 
     #[test]
@@ -450,11 +497,8 @@ mod tests {
                 cell_w: 0.75,
                 cell_h: 1.5,
             };
-            let cells = render(&mut slot, 396., &metrics, None);
-            assert_eq!(cells.len(), cols * rows);
-            if cols > 1 {
-                assert!(cells.iter().any(|c| c.glyph != 0));
-            }
+            let marks = drawn(&mut slot, 396., &metrics, None);
+            assert!(cols == 1 || !marks.is_empty());
         }
     }
 }

@@ -1,15 +1,15 @@
 //! CPU port of the two-pass scene shader in `apps/desktop/src/components/brand/scene-renderer.ts`.
 //!
 //! Resolve each row front to back, sampling the background only where it can show. The result
-//! is the same `(glyph, ink, figure)` picture the WebGL scene texture holds, ready for GPUI to paint
-//! as ordinary text glyphs (no DOM, no per-cell layout elements).
+//! is the same `(glyph, ink, figure)` picture the WebGL scene texture holds, listed without its
+//! empty cells: most of a scene is empty, and nothing after this needs to look at it.
 
-use super::cast::{FIGURE_FLOATS, place_figures};
 use super::definition::{Field, SceneDefinition};
-use super::fields::{WaterColumn, WaterRow, field_sample};
-use super::shapes::{EXTENT, ORIGIN_N, ORIGIN_S, PLAIN_TONE, REACH, ShapeSheet};
+use super::fields::Ground;
+use super::figures::Figures;
+use super::shapes::ShapeSheet;
 
-/// Every glyph a computed scene cell can hold, indexed by the `glyph` field of [`Cell`].
+/// Every glyph a computed scene cell can hold, indexed by the `glyph` field of [`Mark`].
 pub const GLYPHS: &str = " .,:-=+*#%@_|/\\";
 const RAMP_LEN: f32 = 11.0;
 
@@ -19,11 +19,13 @@ pub const FONT_SIZE: f32 = 6.0;
 pub const LINE_HEIGHT: f32 = 1.22;
 pub const FRAMES_PER_SECOND: u32 = 8;
 
-const STROKE: f32 = 11.0;
-const DASH: f32 = 4.0;
-const UPRIGHT: f32 = 12.0;
-const RISING: f32 = 13.0;
-const FALLING: f32 = 14.0;
+pub(super) const STROKE: u32 = 11;
+pub(super) const DASH: u32 = 4;
+pub(super) const UPRIGHT: u32 = 12;
+pub(super) const RISING: u32 = 13;
+pub(super) const FALLING: u32 = 14;
+/// Set on the glyph of a cell a figure covers, even when it leaves the cell empty.
+pub(super) const COVERED: u8 = 0x80;
 
 /// A quiet zone in logical pixels relative to the scene's top-left corner. Half sizes already
 /// include the 52 px margin the desktop app leaves around the greeting and composer.
@@ -62,10 +64,13 @@ impl CellMetrics {
     }
 }
 
-/// One character cell of a drawn frame: a glyph index into [`GLYPHS`], how strongly it is inked
-/// before strength scaling, and whether it belongs to a figure (text ink) or the field (water ink).
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Cell {
+/// One visible character of a drawn frame: where it stands, a glyph index into the scene's
+/// alphabet, how strongly it is inked before strength scaling, and how much of its color is the
+/// figures' (text ink) rather than the field's (water ink).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Mark {
+    pub col: u16,
+    pub row: u16,
     pub glyph: u8,
     pub ink: f32,
     pub tone: f32,
@@ -133,8 +138,8 @@ pub fn scene_quiet(
 }
 
 /// The default quiet zone of the New session launch column: the `max-w-4xl` (56rem) column's
-/// greeting and composer, centered in the column below the 10rem art row. Used until a caller
-/// supplies the measured quiet bounds with `Scene::set_quiet_rect`.
+/// greeting and composer, centered in the column below the 10rem art row. An estimate: nothing
+/// measures the real column yet.
 pub fn default_quiet_rect(width: f32, height: f32) -> QuietRect {
     const PAGE_PADDING: f32 = 12.0; // px-3 on each side
     const MAX_COLUMN: f32 = 896.0; // max-w-4xl = 56rem
@@ -164,83 +169,100 @@ fn smoothstep(edge0: f32, edge1: f32, value: f32) -> f32 {
 }
 
 #[inline]
-fn mix(from: f32, to: f32, share: f32) -> f32 {
+pub(super) fn mix(from: f32, to: f32, share: f32) -> f32 {
     from + (to - from) * share
 }
 
-/// The outline stroke for an outward normal, in scene units with y downward.
+/// The glyph for a density on the ink ramp.
 #[inline]
-fn stroke(normal_x: f32, normal_y: f32, cell_aspect: f32) -> u8 {
-    let along_x = -normal_y / cell_aspect;
-    let along_y = normal_x;
-    let slope = along_y.abs().atan2(along_x.abs());
-    let glyph = if slope < 0.4 {
-        if normal_y > 0.0 { STROKE } else { DASH }
-    } else if slope > 1.17 {
-        UPRIGHT
-    } else if along_x * along_y < 0.0 {
-        RISING
-    } else {
-        FALLING
-    };
-    glyph as u8
+pub(super) fn ramp(density: f32) -> u32 {
+    (density.clamp(0.0, 1.0) * (RAMP_LEN - 1.0) + 0.5) as i32 as u32
 }
 
-#[inline]
-fn ramp(density: f32) -> f32 {
-    (density.clamp(0.0, 1.0) * (RAMP_LEN - 1.0) + 0.5).floor()
+/// The share of ink the quiet zone leaves in each cell, by row.
+pub(super) struct Mask {
+    zone: SceneQuiet,
+    shares: Vec<f32>,
+    /// The columns of each row where nothing is left. The zone is convex, so they are one run.
+    bare: Vec<std::ops::Range<usize>>,
 }
 
-#[inline]
-fn cell(glyph: f32, ink: f32, tone: f32) -> Cell {
-    let glyph = glyph.clamp(0.0, 14.0) as u8;
-    if glyph == 0 || ink <= 0.0 {
-        Cell::default()
-    } else {
-        Cell { glyph, ink, tone }
+impl Mask {
+    /// `y` is the middle of a row, computed as the caller's cells are.
+    pub(super) fn new(zone: SceneQuiet, xs: &[f32], rows: usize) -> Self {
+        let mut shares = Vec::with_capacity(rows * xs.len());
+        let mut bare = Vec::with_capacity(rows);
+        for row in 0..rows {
+            let y = (row as f32 + 0.5) / rows as f32;
+            let start = shares.len();
+            shares.extend(xs.iter().map(|&x| quiet_factor(&zone, x, y)));
+            let line = &shares[start..];
+            let first = line.iter().position(|share| *share == 0.0);
+            let last = line.iter().rposition(|share| *share == 0.0);
+            bare.push(match (first, last) {
+                (Some(first), Some(last)) => first..last + 1,
+                _ => xs.len()..xs.len(),
+            });
+        }
+        Self { zone, shares, bare }
+    }
+
+    pub(super) fn zone(&self) -> SceneQuiet {
+        self.zone
+    }
+
+    pub(super) fn share(&self, index: usize) -> f32 {
+        self.shares[index]
     }
 }
 
-/// One layout per backdrop. A tick changes the cast and field, never the
-/// pixel grid or the fade around the editor. Drop the old mask on resize.
+/// What one placement of a scene keeps between frames. A tick changes the cast and the field,
+/// never the character grid or the fade around the editor.
 pub(super) struct Grid {
     metrics: CellMetrics,
-    zone: Option<SceneQuiet>,
-    xs: Vec<f32>,
-    quiet: Option<Vec<f32>>,
+    field: Field,
+    ground: Ground,
+    mask: Option<Mask>,
+    glyphs: Vec<u8>,
+    inks: Vec<f32>,
 }
 
 impl Grid {
-    fn for_frame(slot: &mut Option<Self>, metrics: CellMetrics, zone: Option<SceneQuiet>) -> &Self {
+    fn for_frame(
+        slot: &mut Option<Self>,
+        metrics: CellMetrics,
+        zone: Option<SceneQuiet>,
+        field: Field,
+    ) -> &mut Self {
         if slot
             .as_ref()
-            .is_some_and(|g| g.metrics == metrics && g.zone == zone)
+            .is_some_and(|grid| grid.metrics != metrics || grid.field != field)
         {
-            return slot.as_ref().unwrap();
+            *slot = None;
         }
-        let rows = metrics.rows as f32;
-        let aspect = metrics.cell_w / metrics.cell_h;
-        let xs: Vec<_> = (0..metrics.cols)
-            .map(|col| (col as f32 + 0.5) * aspect / rows)
-            .collect();
-        let quiet = zone.map(|zone| {
-            let mut mask = Vec::with_capacity(metrics.rows * metrics.cols);
-            for row in 0..metrics.rows {
-                let y = (row as f32 + 0.5) / rows;
-                mask.extend(xs.iter().map(|&x| quiet_factor(Some(&zone), x, y)));
+        let grid = slot.get_or_insert_with(|| {
+            let rows = metrics.rows as f32;
+            let cell_aspect = metrics.cell_w / metrics.cell_h;
+            let xs: Vec<_> = (0..metrics.cols)
+                .map(|col| (col as f32 + 0.5) * cell_aspect / rows)
+                .collect();
+            Self {
+                metrics,
+                field,
+                ground: Ground::new(field, xs, metrics.rows, metrics.aspect()),
+                mask: None,
+                glyphs: vec![0; metrics.cols],
+                inks: vec![1.0; metrics.cols],
             }
-            mask
         });
-        slot.insert(Self {
-            metrics,
-            zone,
-            xs,
-            quiet,
-        })
+        if grid.mask.as_ref().map(Mask::zone) != zone {
+            grid.mask = zone.map(|zone| Mask::new(zone, grid.ground.xs(), metrics.rows));
+        }
+        grid
     }
 }
 
-/// Draws one frame of a computed scene into `cols * rows` character cells.
+/// Draws one frame of a computed scene: every visible cell, row by row from the left.
 pub(super) fn render_cells(
     grid: &mut Option<Grid>,
     definition: &SceneDefinition,
@@ -248,203 +270,66 @@ pub(super) fn render_cells(
     time: f64,
     metrics: &CellMetrics,
     quiet: Option<&SceneQuiet>,
-) -> Vec<Cell> {
+    marks: &mut Vec<Mark>,
+) {
+    marks.clear();
+    let figures = Figures::place(definition, sheet, time, metrics);
+    let time = time as f32;
+    let grid = Grid::for_frame(grid, *metrics, quiet.copied(), definition.field);
+    grid.ground.begin(time);
     let cols = metrics.cols;
-    let rows = metrics.rows;
-    let mut cells = vec![Cell::default(); cols * rows];
-    let cell_aspect = metrics.cell_w / metrics.cell_h;
-    let aspect = metrics.aspect();
-    let rows_f = rows as f32;
-    let cell_size_x = cell_aspect / rows_f;
-    let cell_size_y = 1.0 / rows_f;
-    let time_f = time as f32;
-    let drops = (definition.field == Field::Ripples).then(|| super::fields::drops(aspect, time_f));
-    let figures = place_figures(&definition.cast, time, aspect);
-    let grid = Grid::for_frame(grid, *metrics, quiet.copied());
-    let xs = &grid.xs;
-    let water = (definition.field == Field::Water).then(|| {
-        xs.iter()
-            .map(|&x| WaterColumn::new(x, aspect, time_f))
-            .collect::<Vec<_>>()
-    });
-    // The original pre-deformation square fits in a circle of radius
-    // 0.56 * sqrt(2) < 0.8 body lengths. Compare the actual rounded dx values
-    // rather than rounding a projected bound back to a column index.
-    let spans: Vec<_> = figures
-        .as_chunks::<FIGURE_FLOATS>()
-        .0
-        .iter()
-        .rev()
-        .filter_map(|placement| {
-            let radius = 0.8 * placement[4];
-            let start = xs.partition_point(|&x| x - placement[0] < -radius);
-            let end = xs.partition_point(|&x| x - placement[0] <= radius);
-            // With no wing compression depth = signed distance * length, and a
-            // unit normal bounds three half-bands by 1.5 times the cell sum.
-            // Keep an extra byte for rounding. Bytes 0..=2 always decode below -0.98.
-            let cutoff = if placement[10] == 1.0 && placement[4] > 0.0 {
-                (126.5 - 127.5 * 1.5 * (cell_size_x + cell_size_y) / (placement[4] * REACH as f32))
-                    .max(2.) as u8
-            } else {
-                2
-            };
-            (start < end).then_some((placement, radius, start..end, cutoff))
-        })
-        .collect();
-    let mut remaining = vec![1.0; cols];
-    let shape_count = definition.shapes.len();
-    let deepest: Vec<f32> = sheet
-        .deepest
-        .iter()
-        .map(|value| (*value).max(0.001) as f32)
-        .collect();
-    let shapes_len = deepest.len().max(1) as f32;
-
-    for row in 0..rows {
-        let py = (row as f32 + 0.5) / rows_f;
-        let line = &mut cells[row * cols..(row + 1) * cols];
-        if let Some(mask) = &grid.quiet {
-            remaining.copy_from_slice(&mask[row * cols..(row + 1) * cols]);
-        } else {
-            remaining.fill(1.0);
+    for row in 0..metrics.rows {
+        grid.glyphs.fill(0);
+        let bare = match &grid.mask {
+            Some(mask) => {
+                grid.inks
+                    .copy_from_slice(&mask.shares[row * cols..(row + 1) * cols]);
+                mask.bare[row].clone()
+            }
+            None => {
+                grid.inks.fill(1.0);
+                cols..cols
+            }
+        };
+        let py = (row as f32 + 0.5) / metrics.rows as f32;
+        figures.draw(py, grid.ground.xs(), &mut grid.glyphs, &mut grid.inks);
+        for range in [0..bare.start, bare.end..cols] {
+            grid.ground
+                .draw(row, range, time, &mut grid.glyphs, &mut grid.inks);
         }
-        // A hit replaces the entire previous glyph, including an empty outline
-        // halo. In reverse cast order the first hit therefore decides the cell.
-        for &(placement, radius, ref span, cutoff) in &spans {
-            let dy = py - placement[1];
-            if dy.abs() > radius {
-                continue;
-            }
-            let cos = placement[2];
-            let sin = placement[3];
-            let length = placement[4];
-            let picture = (placement[5] as i32).clamp(0, shape_count as i32 - 1) as usize;
-            let figure_ink = placement[6];
-            let bend = placement[7];
-            let wiggle = placement[8];
-            let beat = placement[9];
-            let wing = placement[10];
-            let soft = placement[11] > 0.5;
+        list_row(row, &grid.glyphs, &grid.inks, marks);
+    }
+}
 
-            for col in span.clone() {
-                let quiet_factor = remaining[col];
-                if quiet_factor <= 0.0 {
-                    continue;
-                }
-                let dx = xs[col] - placement[0];
-                // Along the body from the tail (0) to the head (1), and across it, in body lengths.
-                let body_x = (dx * cos + dy * sin) / length + 0.5;
-                let mut body_y = (dy * cos - dx * sin) / length;
-                if body_y.abs() > 0.56 || body_x < -0.06 || body_x > 1.06 {
-                    continue;
-                }
-                if wiggle != 0.0 {
-                    let tail = 1.0 - body_x.clamp(0.0, 1.0);
-                    body_y += wiggle * tail * tail * (body_x * 5.0 - beat).sin();
-                }
-                // A body on a turn bows toward the turn's middle; the picture is of a straight body.
-                body_y -= bend * (body_x - 0.5) * (body_x - 0.5);
-                // A wing beat narrows the body across.
-                body_y /= wing;
-                let ux = (body_x - ORIGIN_S as f32) / EXTENT as f32;
-                let uy = (body_y - ORIGIN_N as f32) / EXTENT as f32;
-                if !(0.0..=1.0).contains(&ux) || !(0.0..=1.0).contains(&uy) {
-                    continue;
-                }
-                let Some(texel) = sheet.sample_near((picture as f32 + ux) / shapes_len, uy, cutoff)
-                else {
-                    continue;
-                };
-                let decoded_x = (texel[0] * 255.0 - 127.5) / 127.5;
-                if decoded_x < -0.98 {
-                    continue;
-                }
-                let decoded_y = (texel[1] * 255.0 - 127.5) / 127.5;
-                let decoded_z = (texel[2] * 255.0 - 127.5) / 127.5;
-                // How far inside the outline the cell's middle lies, in scene heights.
-                let mut depth = decoded_x * REACH as f32 * length;
-                let out_y = decoded_z / wing;
-                // Without a wing beat both lengths are identical. Keep the
-                // original division for a degenerate zero vector.
-                let inward_sq = (decoded_y + 1e-6).powi(2) + (decoded_z + 1e-6).powi(2);
-                if wing != 1.0 || inward_sq == 0.0 {
-                    let outward_len = ((decoded_y + 1e-6).powi(2) + (out_y + 1e-6).powi(2)).sqrt();
-                    depth *= inward_sq.sqrt() / outward_len;
-                }
-                // Out of the body, turned from the picture's axes to the scene's.
-                let normal_x_raw = decoded_y * cos + out_y * (-sin) + 1e-6;
-                let normal_y_raw = decoded_y * sin + out_y * cos + 1e-6;
-                let normal_len = (normal_x_raw * normal_x_raw + normal_y_raw * normal_y_raw).sqrt();
-                let normal_x = normal_x_raw / normal_len;
-                let normal_y = normal_y_raw / normal_len;
-                // The outline is the band of cells it passes through.
-                let band = 0.5 * (normal_x.abs() * cell_size_x + normal_y.abs() * cell_size_y);
-                if depth <= -3.0 * band {
-                    continue;
-                }
-                if soft && depth <= 0.0 {
-                    continue;
-                }
-                remaining[col] = 0.0;
-                if depth <= -band {
-                    continue;
-                }
-                let (glyph, ink);
-                if depth < band && !soft {
-                    glyph = stroke(normal_x, normal_y, cell_aspect) as f32;
-                    ink = mix(0.62, 1.0, figure_ink) * quiet_factor;
-                } else {
-                    // The hammerhead's shading: light near the edge, dense where the body is thick.
-                    let base = if soft { 0.05 } else { 0.18 };
-                    let reach = deepest[picture].max(0.001) * length;
-                    let fill = (base + 0.82 * (depth / reach).max(0.0).powf(0.6))
-                        * mix(0.45, 1.0, figure_ink);
-                    let fill = fill * texel[3] * (255.0 / PLAIN_TONE as f32);
-                    glyph = ramp(fill);
-                    ink = mix(0.5, 1.0, figure_ink) * quiet_factor;
-                }
-                line[col] = cell(glyph, ink, 1.0);
-            }
+/// Appends the visible cells of a row, stepping over empty ones eight at a time.
+fn list_row(row: usize, glyphs: &[u8], inks: &[f32], marks: &mut Vec<Mark>) {
+    const LOW: u64 = 0x7f7f_7f7f_7f7f_7f7f;
+    let mut list = |col: usize, glyph: u8| {
+        if inks[col] > 0.0 {
+            marks.push(Mark {
+                col: col as u16,
+                row: row as u16,
+                glyph: glyph & !COVERED,
+                ink: inks[col],
+                tone: if glyph & COVERED == 0 { 0.0 } else { 1.0 },
+            });
         }
-
-        if let Some(columns) = &water {
-            let water_row = WaterRow::new(py, time_f);
-            for ((out, &column), &factor) in line.iter_mut().zip(columns).zip(&remaining) {
-                if factor <= 0.0 {
-                    continue;
-                }
-                let ridge = water_row.ridge(column);
-                // Even in full light, 0.36 * 0.8^16 + 0.085 * 0.8^4 < 0.045.
-                // The first visible glyph needs 0.05. This only applies to
-                // plain water: ripples add other light before quantization.
-                if ridge <= 0.8 {
-                    continue;
-                }
-                *out = cell(ramp(water_row.density(column, ridge)), factor, 0.0);
-            }
-        } else {
-            for (col, &factor) in remaining.iter().enumerate() {
-                if factor <= 0.0 {
-                    continue;
-                }
-                let sample = field_sample(
-                    definition.field,
-                    [xs[col], py],
-                    [col as f32, row as f32],
-                    aspect,
-                    time_f,
-                    drops.as_ref().map_or(&[], |all| all.as_slice()),
-                );
-                let glyph = if sample.mark >= 0.0 {
-                    sample.mark
-                } else {
-                    ramp(sample.density)
-                };
-                line[col] = cell(glyph, sample.ink * factor, 0.0);
-            }
+    };
+    let (eights, rest) = glyphs.as_chunks::<8>();
+    for (at, eight) in eights.iter().enumerate() {
+        // The top bit of each byte that holds a glyph besides `COVERED`.
+        let mut drawn = ((u64::from_le_bytes(*eight) & LOW) + LOW) & !LOW;
+        while drawn != 0 {
+            let byte = drawn.trailing_zeros() as usize / 8;
+            list(at * 8 + byte, eight[byte]);
+            drawn &= drawn - 1;
         }
     }
-    cells
+    for (at, &glyph) in rest.iter().enumerate() {
+        if glyph & !COVERED != 0 {
+            list(eights.len() * 8 + at, glyph);
+        }
+    }
 }
 
 /// True when the quiet zone with its margin covers the whole view and no ink is kept behind the
@@ -465,24 +350,21 @@ pub fn start_time(definition: &SceneDefinition, moment: Option<usize>) -> f64 {
     definition.moments.get(index).copied().unwrap_or(0.0)
 }
 
-pub fn quiet_factor(quiet: Option<&SceneQuiet>, px: f32, py: f32) -> f32 {
-    // 0 inside the quiet zone, 1 outside it. The zone is a superellipse, nearly a rounded
-    // rectangle, the shape of the column in front, and gives way gradually.
-    let mut quiet_factor = 1.0f32;
-    if let Some(zone) = quiet
-        && zone.width > 0.0
-        && zone.height > 0.0
-    {
-        let qx = (px - zone.x) / zone.width;
-        let qy = (py - zone.y) / zone.height;
-        let qx2 = qx * qx;
-        let qy2 = qy * qy;
-        let distance = qx2 * qx2 + qy2 * qy2;
-        quiet_factor = mix(
-            zone.kept,
-            1.0,
-            smoothstep(0.9, 1.35, distance.sqrt().sqrt()),
-        );
+/// How much ink the quiet zone leaves at a point: `kept` inside it, 1 outside. The zone is a
+/// superellipse, nearly a rounded rectangle, the shape of the column in front, and gives way
+/// gradually.
+fn quiet_factor(zone: &SceneQuiet, px: f32, py: f32) -> f32 {
+    if zone.width <= 0.0 || zone.height <= 0.0 {
+        return 1.0;
     }
-    quiet_factor
+    let qx = (px - zone.x) / zone.width;
+    let qy = (py - zone.y) / zone.height;
+    let qx2 = qx * qx;
+    let qy2 = qy * qy;
+    let distance = qx2 * qx2 + qy2 * qy2;
+    mix(
+        zone.kept,
+        1.0,
+        smoothstep(0.9, 1.35, distance.sqrt().sqrt()),
+    )
 }

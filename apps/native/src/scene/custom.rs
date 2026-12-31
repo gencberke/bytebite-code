@@ -94,6 +94,18 @@ fn read(folder: &Path, name: &str) -> io::Result<String> {
 }
 
 impl Catalog {
+    /// Whether both list the same scenes and problems. `load` keeps the drawing of an unchanged
+    /// file.
+    pub fn same(&self, other: &Self) -> bool {
+        self.names == other.names
+            && self.problems == other.problems
+            && self
+                .drawings
+                .values()
+                .zip(other.drawings.values())
+                .all(|(a, b)| Arc::ptr_eq(a, b))
+    }
+
     pub fn load(&self, folder: &Path) -> Self {
         let mut next = Self::default();
         let Ok(files) = names(folder) else {
@@ -163,6 +175,7 @@ mod tests {
         assert_eq!(catalog.names.len(), 1);
         assert_eq!(catalog.problems.len(), 2);
         let again = catalog.load(folder);
+        assert!(again.same(&catalog));
         assert!(Arc::ptr_eq(
             &catalog.drawings["good.json"],
             &again.drawings["good.json"]
@@ -170,7 +183,8 @@ mod tests {
         let mut scene: serde_json::Value = serde_json::from_str(OCEAN).unwrap();
         scene["cast"][0]["course"]["period"] = serde_json::json!(0);
         fs::write(folder.join("good.json"), scene.to_string()).unwrap();
-        assert!(again.load(folder).drawings.is_empty());
+        let broken = again.load(folder);
+        assert!(broken.drawings.is_empty() && !broken.same(&again));
     }
 
     #[cfg(unix)]
