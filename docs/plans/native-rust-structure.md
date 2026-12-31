@@ -333,6 +333,11 @@ One commit each, in this order. All are mechanical apart from the last.
    fewer checks today. Route them through it with the difference kept as a
    named method. Do not give them the full gate.
 
+Submissions verifies the purpose of configuration and task stop commands.
+Exercise StopAllTasks, WorkSettings, Status, TranscriptRestore, Restart, Other,
+and SidebarSetting from Preferences, plus a real refusal on the shared notice
+path. Explain any line overrun without compressing code.
+
 **Keep.** A refused command leaves no pending stop or configuration behind.
 Stop works while the event stream is offline. Nothing is submitted once the
 window is closing.
@@ -626,11 +631,11 @@ weakened to make a number fit.
 
 ## Next step
 
-Review slice 1 against the original chain at `d706b08e` and the comparison
-run recorded on GEN-410 before starting slice 2.
+Apply slices 2 and 3. Stop for independent review after Submissions.
 
 ## Implementation review
 
-- **State:** not reviewed
-- **Last review:** none
-- **Open findings:** not assessed
+- **State:** slice 1 passed
+- **Last review:** `b9b3caf5`, reported by the owner on 2026-12-31
+- **Open findings:** no blocking findings. By the end of slice 3, verify the
+  seven missing submission paths and a shared refusal notice in the app.
