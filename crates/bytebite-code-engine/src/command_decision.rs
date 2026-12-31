@@ -17,6 +17,9 @@ pub(super) struct Decision {
     /// Delegated tasks the same transaction cancels or disposes.
     pub tasks: Vec<DelegatedTask>,
     pub effect: Option<Effect>,
+    /// What a new Side chat's provider reads before its first message, saved
+    /// with it until a provider thread holds it.
+    pub opening: Option<String>,
     pub after: AfterCommit,
 }
 
@@ -25,6 +28,8 @@ pub(super) struct Decision {
 pub(super) struct AfterCommit {
     /// The Session marked unread by hand.
     pub marked_unread: Option<String>,
+    /// The Side chat this command closed.
+    pub expire_side_chat: Option<String>,
     pub selection: Option<Option<String>>,
     /// The Session this command archived; one already archived is not named.
     pub archived: Option<String>,
@@ -114,6 +119,13 @@ impl Engine {
             && let Some(session) = state.sessions.get_mut(session_id)
         {
             session.unread_generation = session.unread_generation.wrapping_add(1);
+        }
+        if let Some(session) = after
+            .expire_side_chat
+            .as_ref()
+            .and_then(|session_id| state.sessions.get(session_id))
+        {
+            self.expire_side_chat(&session.summary);
         }
         if let Some(selected) = after.selection {
             if selected != state.selected_session

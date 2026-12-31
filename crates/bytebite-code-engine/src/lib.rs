@@ -2575,6 +2575,7 @@ impl Engine {
         let mut changes = vec![];
         let mut effect = None;
         let mut tasks = vec![];
+        let mut opening = None;
         let mut after = AfterCommit::default();
         // A new worktree a first message or a retry waits for (GEN-74).
         let mut provision: Option<session_worktrees::ProvisionPlan> = None;
@@ -2825,16 +2826,10 @@ impl Engine {
                     session_id,
                     turn_id,
                     ..
-                } => match state.create_fork(&session_id, turn_id.as_deref(), &mut changes) {
-                    Ok(fork) => {
-                        receipt.accepted = true;
-                        receipt.session_id = Some(fork.clone());
-                        if !inputs.keep_selection {
-                            after.selection = Some(Some(fork));
-                        }
-                    }
-                    Err(error) => receipt.error = Some(error),
-                },
+                } => {
+                    let turn_id = turn_id.as_deref();
+                    decided = Some(state.create_fork(&session_id, turn_id, inputs.keep_selection));
+                }
                 Command::RenameSession {
                     session_id, title, ..
                 } => {
@@ -3132,27 +3127,12 @@ impl Engine {
                 Command::StartSideChat {
                     session_id, text, ..
                 } => {
-                    match self.start_side_chat(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        &session_id,
-                        text,
-                        prepared.is_some(),
-                    ) {
-                        Ok(start) => effect = Some(start),
-                        Err(error) => receipt.error = Some(error),
-                    }
+                    let checked = prepared.is_some();
+                    decided = Some(self.start_side_chat(&state, &session_id, text, checked));
                 }
                 Command::SetSideChatClosed {
                     session_id, closed, ..
-                } => match state.set_side_chat_closed(&session_id, closed) {
-                    Ok(session) => {
-                        changes.push(EntityUpdate::SessionChanged { session });
-                        receipt.accepted = true;
-                    }
-                    Err(error) => receipt.error = Some(error),
-                },
+                } => decided = Some(state.set_side_chat_closed(&session_id, closed)),
                 Command::StartSession {
                     text,
                     expected_draft_revision,
@@ -3514,6 +3494,7 @@ impl Engine {
                 changes = decision.changes;
                 tasks = decision.tasks;
                 effect = decision.effect;
+                opening = decision.opening;
                 after = decision.after;
             }
             Some(Err(Refused::Recorded {
@@ -3736,6 +3717,7 @@ impl Engine {
             if let Some(error) = refusal {
                 changes.clear();
                 effect = None;
+                opening = None;
                 after = AfterCommit::default();
                 receipt.accepted = false;
                 receipt.turn_id = None;
@@ -3809,17 +3791,7 @@ impl Engine {
         });
         // The new chat has no delegated children. Save its original context
         // atomically with the first Send until a provider thread takes over.
-        let committed = if let Command::StartSideChat { text, .. } = operation.as_ref()
-            && let Some(Effect::Start {
-                session_id,
-                request,
-                ..
-            }) = &effect
-        {
-            let prefix = request
-                .text
-                .strip_suffix(text)
-                .expect("side request keeps user text");
+        let committed = if let (Some(prefix), Some(session_id)) = (&opening, &receipt.session_id) {
             self.commit_transition(
                 &mut state,
                 changes,
@@ -3856,16 +3828,6 @@ impl Engine {
             && let Some(workspace) = managed_workspace.take()
         {
             workspace.keep();
-        }
-        if receipt.accepted
-            && let Command::SetSideChatClosed {
-                session_id,
-                closed: true,
-                ..
-            } = operation.as_ref()
-            && let Some(session) = state.sessions.get(session_id)
-        {
-            self.expire_side_chat(&session.summary);
         }
         self.after_commit(&mut state, after, &settings);
         if let Command::ContinueInterruptedTurn { session_id, .. } = &command {

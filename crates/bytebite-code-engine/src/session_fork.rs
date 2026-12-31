@@ -1,4 +1,5 @@
 //! A fork owns no history until Send. The source owns the inherited rows.
+use super::command_decision::{AfterCommit, Decision, Refused};
 use super::{Engine, State, id, now};
 use bytebite_code_contracts::{
     EntityUpdate, ForkMarker, SessionFork, SessionWorktreeState, TurnStatus, WorktreeProvenance,
@@ -50,8 +51,8 @@ impl State {
         &self,
         source_id: &str,
         turn_id: Option<&str>,
-        changes: &mut Vec<EntityUpdate>,
-    ) -> Result<String, String> {
+        keep_selection: bool,
+    ) -> Result<Decision, Refused> {
         let unavailable = "This response cannot be forked.";
         let session = self.sessions.get(source_id).ok_or("Session not found")?;
         let source = &session.summary;
@@ -135,11 +136,19 @@ impl State {
                 fork_id: fork_id.clone(),
                 after_position: latest.position,
             });
-        changes.extend([
+        let changes = vec![
             EntityUpdate::SessionChanged { session: marked },
             EntityUpdate::SessionChanged { session: fork },
-        ]);
-        Ok(fork_id)
+        ];
+        Ok(Decision {
+            session_id: Some(fork_id.clone()),
+            changes,
+            after: AfterCommit {
+                selection: (!keep_selection).then_some(Some(fork_id)),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 
     pub(super) fn validate_fork(&self, fork: &SessionFork, instance: &str) -> Result<(), String> {
