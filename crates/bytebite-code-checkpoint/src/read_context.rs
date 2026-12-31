@@ -81,6 +81,9 @@ pub(crate) struct ReadContext<'a> {
     /// Filter drivers with a command, defined only where the read may leave
     /// them defined while no listed path requests them.
     filters: BTreeSet<String>,
+    /// Git composes the names it lists from disk before matching ignore rules.
+    #[cfg(target_os = "macos")]
+    pub(crate) composes_names: bool,
 }
 
 impl ReadContext<'_> {
@@ -291,6 +294,10 @@ fn private_context<'a>(
     #[cfg(windows)]
     let (common, held) = windows::private_directory(PRIVATE_PREFIX)
         .map_err(|source| io("create private Git directory", source))?;
+    #[cfg(target_os = "macos")]
+    let composes_names = settings
+        .get("core.precomposeunicode")
+        .is_some_and(|value| value.as_deref().is_none_or(is_true));
     std::fs::write(
         common.path().join("config"),
         private_config(format, settings),
@@ -332,6 +339,8 @@ fn private_context<'a>(
         _held: held,
         common,
         filters,
+        #[cfg(target_os = "macos")]
+        composes_names,
     };
     // Refuse rather than trust the environment: a Git that still loads a
     // global or system file would not be isolated.
@@ -351,6 +360,15 @@ fn private_context<'a>(
         return Ok(Prepared::Unsupported(ISOLATION));
     }
     Ok(Prepared::Ready(context))
+}
+
+/// Git's reading of a boolean setting.
+#[cfg(target_os = "macos")]
+fn is_true(value: &str) -> bool {
+    ["true", "yes", "on"]
+        .iter()
+        .any(|word| value.eq_ignore_ascii_case(word))
+        || value.parse::<i64>().is_ok_and(|number| number != 0)
 }
 
 fn invalid(message: &str) -> CheckpointError {

@@ -1326,6 +1326,18 @@ mod background_stop {
             .read_background_task_output(&session, &task.id)
             .unwrap();
         assert_eq!(saved.tail, expected);
+        // A poll that has seen this revision reads no output, even damaged.
+        let after =
+            |seen: &str| engine.read_background_task_output_after(&session, &task.id, Some(seen));
+        assert_eq!(after("older").unwrap().unwrap().tail, expected);
+        let edit = |sql: &str| {
+            let state = engine.0.lock_state().unwrap();
+            let store = state.store.as_ref().unwrap();
+            store.connection.execute(sql, []).unwrap();
+        };
+        edit("UPDATE background_tasks SET output='damaged'||output");
+        assert!(after(&saved.revision).unwrap().is_none());
+        edit("UPDATE background_tasks SET output=substr(output,8)");
         let commits = std::iter::from_fn(|| events.try_recv().ok()).count();
         assert_eq!(commits, 10, "one for each batch of 32 lines");
         engine.shutdown().await;

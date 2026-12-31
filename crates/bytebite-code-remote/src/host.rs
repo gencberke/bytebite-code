@@ -32,8 +32,9 @@ const ALREADY_APPROVED: &str =
     "This request was already approved. Use Stop access in Your devices to disconnect it.";
 const UNAVAILABLE: &str = "Remote access cannot start without a private data directory.";
 const INTERVAL: Duration = Duration::from_secs(4);
-/// The longest time between two upkeep passes. Longer than the interval of the
-/// directory reads, which already wake the pass while the lease is healthy.
+/// The longest time between two upkeep passes under a lease. Longer than the
+/// interval of the directory reads, which already wake the pass while the
+/// lease is healthy.
 const UPKEEP: Duration = Duration::from_secs(5);
 
 #[derive(Clone)]
@@ -939,17 +940,38 @@ impl RemoteHost {
     async fn maintenance(&self, live: &Arc<Live>) {
         let mut lease = live.lease.subscribe();
         loop {
-            // Wait for the exact end of the lease, or for its renewal. The cap
-            // also bounds a suspended or changed clock and idle terminals.
-            let wait = live.hub.leased().map_or(UPKEEP, |left| left.min(UPKEEP));
-            tokio::select! {_=tokio::time::sleep(wait)=>{},_=lease.changed()=>{}}
-            if !live.hub.valid() {
+            let leased = live.hub.leased();
+            if leased.is_none() {
                 live.hub.disconnect();
                 if !self.0.requests.borrow().is_empty() {
                     self.pairings_changed();
                 }
             }
             live.hub.io.expire();
+            // Wait for the exact end of the lease, or for its renewal. The cap
+            // also bounds a suspended or changed clock and idle terminals.
+            // Without a lease nobody is connected: only a renewal, or the end
+            // of something left open, needs another pass. Windows terminals
+            // are also asked there whether their shell exited.
+            let wait = match leased {
+                Some(left) => Some(left.min(UPKEEP)),
+                None => live.hub.io.next_expiry().map(|left| {
+                    if cfg!(windows) {
+                        left.min(UPKEEP)
+                    } else {
+                        left
+                    }
+                }),
+            };
+            tokio::select! {
+                _=async {
+                    match wait {
+                        Some(wait) => tokio::time::sleep(wait).await,
+                        None => std::future::pending().await,
+                    }
+                }=>{},
+                _=lease.changed()=>{}
+            }
         }
     }
     async fn transport(&self, live: &Arc<Live>) {
@@ -987,7 +1009,11 @@ impl RemoteHost {
                             if !online {
                                 self.problem(live, "Cannot reach the encrypted relay.".into());
                             } else if local_relay::supported(origin) {
-                                tokio::time::sleep(Duration::from_secs(2)).await;
+                                let wait = monitor.wait(!live.hub.connected().is_empty());
+                                tokio::select! {
+                                    _=tokio::time::sleep(wait)=>{},
+                                    _=peer::relay_lost(&ep.socket)=>{}
+                                }
                             } else {
                                 peer::relay_lost(&ep.socket).await;
                             }

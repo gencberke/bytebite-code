@@ -478,6 +478,34 @@ fn a_growing_transcript_reads_only_what_was_appended() {
     assert!(transcript.resume.is_none());
 }
 
+#[tokio::test(start_paused = true)]
+async fn parsed_transcripts_are_released_some_minutes_after_the_last_read() {
+    let root = tempfile::tempdir().unwrap();
+    let now = DAY_START + HOUR_MS;
+    write(
+        &root.path().join("a.jsonl"),
+        &[record(DAY_START, "m", "s", 5, 0)],
+        now,
+    );
+    let cache = TranscriptCache::default();
+    let read = || {
+        cache.used(&mut cache.0.lock().unwrap());
+        read_week(vec![source("one", "Test", root.path(), false)], &cache, now)
+    };
+    let kept = || !cache.0.lock().unwrap().files.is_empty();
+    let first = read();
+    tokio::time::sleep(KEPT - Duration::from_secs(1)).await;
+    read();
+    tokio::time::sleep(KEPT - Duration::from_secs(1)).await;
+    assert!(kept(), "a later read keeps it");
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert!(!kept());
+    let again = read();
+    assert_eq!(again.totals.tokens, first.totals.tokens);
+    tokio::time::sleep(KEPT + Duration::from_secs(1)).await;
+    assert!(!kept(), "and it is released again");
+}
+
 #[test]
 fn files_last_written_before_the_period_are_not_read() {
     let root = tempfile::tempdir().unwrap();

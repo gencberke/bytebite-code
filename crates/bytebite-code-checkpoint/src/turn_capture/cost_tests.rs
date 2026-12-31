@@ -203,6 +203,38 @@ fn a_damaged_record_costs_a_read_and_changes_nothing() {
     assert_eq!(second.tree_oid(), first.tree_oid());
 }
 
+#[test]
+fn one_edited_file_extends_the_record_and_does_not_rewrite_it() {
+    use std::os::unix::fs::MetadataExt;
+    let fixture = Repository::new(400, 100);
+    let repository = fixture.discover();
+    settle();
+    let _first = fixture.capture(&repository);
+    let records = fixture
+        .temp
+        .path()
+        .join("state/turn-checkpoints/verified-files");
+    let record = fs::read_dir(records)
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    let before = fs::metadata(&record).unwrap();
+    // Other metadata, the same bytes: this file alone is read again.
+    let file = fixture.root.join("a/b0/c0/d/file-1.txt");
+    fs::write(&file, fs::read(&file).unwrap()).unwrap();
+    settle();
+    let _second = fixture.capture(&repository);
+    let after = fs::metadata(&record).unwrap();
+    assert_eq!(after.ino(), before.ino(), "written in place");
+    let written = after.len() - before.len();
+    assert!((1..2000).contains(&written), "{written}");
+    let index = fs::metadata(fixture.root.join(".git/index")).unwrap().len() as usize;
+    let (_, cost, _) = measured(|| fixture.capture(&repository));
+    assert_eq!(cost.content_bytes, index, "the appended file is known");
+}
+
 /// More tracked bytes than one capture may read: the first fails, but what it
 /// compared is kept, so the next one finishes instead of failing forever.
 #[test]
@@ -247,6 +279,12 @@ fn a_third_operation_waits_for_a_worker_until_its_deadline() {
         let cancelled = cancelled.clone();
         move || cancelled.worker().err().map(|error| error.to_string())
     });
+    // A prompt does not wait behind the captures that ended other Turns.
+    drop(
+        TurnCheckpointBudget::new(Instant::now() + Duration::from_millis(200))
+            .prompt_worker()
+            .unwrap(),
+    );
     cancelled.cancel();
     assert!(waiting.join().unwrap().unwrap().contains("cancelled"));
     drop(TurnCheckpointBudget::default().worker().unwrap());

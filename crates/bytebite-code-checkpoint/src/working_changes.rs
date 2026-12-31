@@ -241,8 +241,24 @@ pub(crate) fn tree_ignored(
 ) -> Result<Option<std::collections::HashSet<String>>> {
     let mut input = Vec::new();
     const IGNORE_BYTES: usize = 32 * 1024 * 1024;
-    for path in names {
-        let path = path.as_ref();
+    // Git matches composed names on macOS, but takes the paths given to
+    // check-ignore as they are. Answers are given under the names on disk.
+    let mut on_disk = std::collections::HashMap::new();
+    #[cfg(target_os = "macos")]
+    let mut composer = crate::workspace_scan::precomposed::Composer::default();
+    for name in names {
+        let name = name.as_ref();
+        #[cfg(target_os = "macos")]
+        let composed = if git.composes_names {
+            composer
+                .path(name.as_bytes())?
+                .and_then(|path| String::from_utf8(path).ok())
+        } else {
+            None
+        };
+        #[cfg(not(target_os = "macos"))]
+        let composed = None::<String>;
+        let path = composed.as_deref().unwrap_or(name);
         if input.len() + path.len() + 3 > IGNORE_BYTES {
             return Err(invalid("Directory ignore input exceeds its budget"));
         }
@@ -254,6 +270,9 @@ pub(crate) fn tree_ignored(
         input.extend_from_slice(b"./");
         input.extend_from_slice(path.as_bytes());
         input.push(0);
+        if let Some(composed) = composed {
+            on_disk.insert(composed, name.to_owned());
+        }
     }
     let ignored = if input.is_empty() {
         Some(Default::default())
@@ -279,7 +298,8 @@ pub(crate) fn tree_ignored(
                 std::str::from_utf8(&out.stdout)
                     .ok()?
                     .split_terminator('\0')
-                    .map(|path| path.strip_prefix("./").unwrap_or(path).to_owned())
+                    .map(|path| path.strip_prefix("./").unwrap_or(path))
+                    .map(|path| on_disk.remove(path).unwrap_or_else(|| path.to_owned()))
                     .collect(),
             )
         })

@@ -437,7 +437,7 @@ impl Engine {
             let (weak, turn, attempt) = worker_scope;
             // Waited for before the read is registered, which a branch switch
             // waits for, and kept from discovery to the end of the capture.
-            let _worker = worker_budget.worker().map_err(capture_reason)?;
+            let _worker = worker_budget.prompt_worker().map_err(capture_reason)?;
             let _read = weak
                 .upgrade()
                 .map(Self)

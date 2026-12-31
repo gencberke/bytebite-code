@@ -1,6 +1,7 @@
 //! Optional same-user relay on a Linux gateway. Only the encrypted Iroh
 //! transport may use this route; the directory always uses its HTTPS origin.
 use iroh::RelayUrl;
+use std::time::Duration;
 
 pub(super) fn supported(origin: &str) -> bool {
     cfg!(target_os = "linux") && origin.starts_with("https://")
@@ -43,6 +44,14 @@ pub(super) struct Monitor {
 }
 
 impl Monitor {
+    /// The time to the next look at the registration. Nobody gains from a
+    /// quicker route while no device is connected, but a loss that has begun
+    /// is still confirmed at once.
+    pub fn wait(&self, connected: bool) -> Duration {
+        let settled = !self.missing && self.offline == 0;
+        Duration::from_secs(if settled && !connected { 15 } else { 2 })
+    }
+
     pub fn rebind(
         &mut self,
         observed: &Option<RelayUrl>,
@@ -223,7 +232,10 @@ mod tests {
         let new = Some("http://127.0.0.1:23456/".parse().unwrap());
         assert!(monitor.rebind(&None, &old, false, true));
         assert!(monitor.rebind(&old, &new, true, true));
+        assert_eq!(monitor.wait(true), Duration::from_secs(2));
+        assert_eq!(monitor.wait(false), Duration::from_secs(15));
         assert!(!monitor.rebind(&old, &None, true, false));
+        assert_eq!(monitor.wait(false), Duration::from_secs(2));
         assert!(!monitor.rebind(&old, &old, true, true));
         assert!(!monitor.rebind(&old, &None, true, true));
         assert!(monitor.rebind(&old, &None, true, true));

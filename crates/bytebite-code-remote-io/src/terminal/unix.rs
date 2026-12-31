@@ -1,5 +1,5 @@
 use super::*;
-use bytebite_code_runtime::Job;
+use bytebite_code_runtime::{Job, RootExit};
 use rustix::event::{FdSetElement, fd_set_insert, fd_set_num_elements, select};
 use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
 use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
@@ -107,8 +107,8 @@ impl Process {
         // SAFETY: the PTY is live and the winsize remains valid across ioctl.
         unsafe { libc::ioctl(self.master.as_raw_fd(), libc::TIOCSWINSZ, &size) == 0 }
     }
-    pub(super) fn exited(&self) -> bool {
-        self.job.root_exited()
+    pub(super) fn root_exit(&self) -> RootExit {
+        self.job.root_exit()
     }
 }
 

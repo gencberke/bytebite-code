@@ -89,21 +89,22 @@ impl Drop for Converter {
     }
 }
 
-/// Ask about each candidate under the name Git would match. Git's setting is
-/// read only when a name differs, which most workspaces never have.
-pub(super) fn compose(repository: &GitRepository, candidates: &mut [Candidate]) -> Result<()> {
-    let mut converter = None;
-    let mut composed = Vec::new();
-    for (position, candidate) in candidates.iter().enumerate() {
-        if candidate.tracked || candidate.query.is_ascii() {
-            continue;
+/// Composes paths name by name. The converter is opened by the first path that
+/// is not ASCII, which most workspaces never have.
+#[derive(Default)]
+pub(crate) struct Composer(Option<Converter>);
+
+impl Composer {
+    /// `path` as Git would match it, where that differs from the name on disk.
+    pub(crate) fn path(&mut self, path: &[u8]) -> Result<Option<Vec<u8>>> {
+        if path.is_ascii() {
+            return Ok(None);
         }
-        let converter = match &converter {
+        let converter = match &self.0 {
             Some(converter) => converter,
-            None => converter.insert(Converter::open()?),
+            None => self.0.insert(Converter::open()?),
         };
-        let query = candidate
-            .query
+        let composed = path
             .split(|byte| *byte == b'/')
             .map(|name| {
                 (!name.is_ascii())
@@ -113,7 +114,20 @@ pub(super) fn compose(repository: &GitRepository, candidates: &mut [Candidate]) 
             })
             .collect::<Vec<_>>()
             .join(&b'/');
-        if query != candidate.query {
+        Ok((composed != path).then_some(composed))
+    }
+}
+
+/// Ask about each candidate under the name Git would match. Git's setting is
+/// read only when a name differs, which most workspaces never have.
+pub(super) fn compose(repository: &GitRepository, candidates: &mut [Candidate]) -> Result<()> {
+    let mut composer = Composer::default();
+    let mut composed = Vec::new();
+    for (position, candidate) in candidates.iter().enumerate() {
+        if candidate.tracked {
+            continue;
+        }
+        if let Some(query) = composer.path(&candidate.query)? {
             composed.push((position, query));
         }
     }

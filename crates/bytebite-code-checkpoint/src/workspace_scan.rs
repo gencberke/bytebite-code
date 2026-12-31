@@ -20,7 +20,7 @@ use std::{
 };
 
 #[cfg(target_os = "macos")]
-mod precomposed;
+pub(crate) mod precomposed;
 
 /// The deepest folder entered within a Turn's budget.
 const DEPTH: usize = 64;

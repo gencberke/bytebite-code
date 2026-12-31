@@ -12,6 +12,9 @@
 //!
 //! The record lives beside the checkpoint store, not in memory. Losing it
 //! costs one full read; a damaged one or one of another repository is ignored.
+//! It is a row of blocks. A capture appends a block of the files it newly
+//! read, and the whole record is written again only once most of it is out of
+//! date, so one edited file does not cost a large worktree megabytes.
 use crate::{GitRepository, working_file::Stamp};
 use sha2::{Digest, Sha256};
 use std::{
@@ -25,12 +28,14 @@ use std::{
 };
 
 const FOLDER: &str = "verified-files";
-const EXTENSION: &str = "v1";
+const EXTENSION: &str = "v2";
 /// Worktrees whose record is kept, the latest used first.
 const RECORDS: usize = 48;
 /// Coarser than the timestamps of every file system in [`keeps_change_time`].
 const SETTLED_SECONDS: i64 = 2;
 const DIGEST: usize = 32;
+/// Outdated files a record may hold besides one for each current file.
+const SPARE: usize = 256;
 
 pub(crate) struct VerifiedFiles {
     record: PathBuf,
@@ -40,13 +45,17 @@ pub(crate) struct VerifiedFiles {
     settled: Option<i64>,
     device: i64,
     files: HashMap<Vec<u8>, Verified>,
-    changed: bool,
+    /// The files in the record on disk, outdated ones included; `None` when
+    /// there is no record that can be extended.
+    recorded: Option<usize>,
 }
 
 struct Verified {
     stamp: Stamp,
     oid: String,
     seen: bool,
+    /// Not yet in the record on disk.
+    new: bool,
 }
 
 impl VerifiedFiles {
@@ -71,12 +80,14 @@ impl VerifiedFiles {
             settled: settled.filter(|_| device.is_ok()),
             device: device.map_or(0, |device| device.dev() as i64),
             files: HashMap::new(),
-            changed: false,
+            recorded: None,
         };
         if result.settled.is_some()
             && let Ok(bytes) = fs::read(&result.record)
         {
-            result.files = decode(&bytes, &result.identity).unwrap_or_default();
+            let (files, recorded) = decode(&bytes, &result.identity);
+            result.files = files;
+            result.recorded = recorded;
         }
         result
     }
@@ -101,13 +112,13 @@ impl VerifiedFiles {
         {
             return;
         }
-        self.changed = true;
         self.files.insert(
             path.to_vec(),
             Verified {
                 stamp: stamp.clone(),
                 oid: oid.to_owned(),
                 seen: true,
+                new: true,
             },
         );
     }
@@ -117,23 +128,36 @@ impl VerifiedFiles {
     /// one capture's limits is finished by the following ones.
     pub(crate) fn save(mut self, complete: bool) {
         if complete {
-            let before = self.files.len();
             self.files.retain(|_, file| file.seen);
-            self.changed |= self.files.len() != before;
         }
-        if self.changed {
-            // Without the record the next capture reads the files again.
-            let _ = self.write();
-        }
+        let new = self.files.values().filter(|file| file.new).count();
+        let extended = self
+            .recorded
+            .is_some_and(|recorded| recorded + new <= self.files.len() * 2 + SPARE);
+        // Without the record the next capture reads the files again.
+        let _ = match self.recorded {
+            Some(_) if extended && new > 0 => self.append(),
+            Some(_) if !extended => self.write(),
+            None if !self.files.is_empty() => self.write(),
+            _ => Ok(()),
+        };
+    }
+
+    /// In one write, so a capture of the same worktree that ends at the same
+    /// time leaves whole blocks. A torn block fails its digest.
+    fn append(&self) -> io::Result<()> {
+        let new = self.files.iter().filter(|(_, file)| file.new);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&self.record)?
+            .write_all(&block(new, &self.identity))
     }
 
     fn write(&self) -> io::Result<()> {
         let folder = self.record.parent().expect("a record has a folder");
         fs::create_dir_all(folder)?;
         let mut file = tempfile::NamedTempFile::new_in(folder)?;
-        let body = encode(&self.files, &self.identity);
-        file.write_all(&Sha256::digest(&body))?;
-        file.write_all(&body)?;
+        file.write_all(&block(self.files.iter(), &self.identity))?;
         file.persist(&self.record)?;
         Ok(())
     }
@@ -209,8 +233,10 @@ fn put(bytes: &mut Vec<u8>, part: &[u8]) {
     bytes.extend_from_slice(part);
 }
 
-fn encode(files: &HashMap<Vec<u8>, Verified>, identity: &[u8]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(files.len() * 192);
+/// The length and digest of a body, then the body: the identity and `files`.
+fn block<'a>(files: impl Iterator<Item = (&'a Vec<u8>, &'a Verified)>, identity: &[u8]) -> Vec<u8> {
+    const HEADER: usize = size_of::<u64>() + DIGEST;
+    let mut bytes = vec![0; HEADER];
     put(&mut bytes, identity);
     for (path, file) in files {
         put(&mut bytes, path);
@@ -219,6 +245,10 @@ fn encode(files: &HashMap<Vec<u8>, Verified>, identity: &[u8]) -> Vec<u8> {
             bytes.extend_from_slice(&field.to_le_bytes());
         }
     }
+    let (header, body) = bytes.split_at_mut(HEADER);
+    let (length, digest) = header.split_at_mut(size_of::<u64>());
+    length.copy_from_slice(&(body.len() as u64).to_le_bytes());
+    digest.copy_from_slice(&Sha256::digest(&*body));
     bytes
 }
 
@@ -229,29 +259,54 @@ fn take<'a>(bytes: &mut &'a [u8]) -> Option<&'a [u8]> {
     Some(part)
 }
 
-fn decode(bytes: &[u8], identity: &[u8]) -> Option<HashMap<Vec<u8>, Verified>> {
-    let (digest, mut bytes) = bytes.split_first_chunk::<DIGEST>()?;
-    if Sha256::digest(bytes).as_slice() != digest || take(&mut bytes)? != identity {
+/// The files of every whole block, a later one replacing an earlier one, and
+/// how many the blocks hold together. After a damaged block or one of another
+/// repository nothing more is read, and the record is not to be extended.
+fn decode(mut bytes: &[u8], identity: &[u8]) -> (HashMap<Vec<u8>, Verified>, Option<usize>) {
+    let mut files = HashMap::new();
+    let mut recorded = 0;
+    while !bytes.is_empty() {
+        let Some(count) = decode_block(&mut bytes, identity, &mut files) else {
+            return (files, None);
+        };
+        recorded += count;
+    }
+    (files, Some(recorded))
+}
+
+fn decode_block(
+    bytes: &mut &[u8],
+    identity: &[u8],
+    files: &mut HashMap<Vec<u8>, Verified>,
+) -> Option<usize> {
+    let (length, rest) = bytes.split_first_chunk::<8>()?;
+    let (digest, rest) = rest.split_first_chunk::<DIGEST>()?;
+    let length = usize::try_from(u64::from_le_bytes(*length)).ok()?;
+    let (mut body, rest) = rest.split_at_checked(length)?;
+    if Sha256::digest(body).as_slice() != digest || take(&mut body)? != identity {
         return None;
     }
-    let mut files = HashMap::new();
-    while !bytes.is_empty() {
-        let path = take(&mut bytes)?.to_vec();
-        let oid = std::str::from_utf8(take(&mut bytes)?).ok()?.to_owned();
+    *bytes = rest;
+    let mut count = 0;
+    while !body.is_empty() {
+        let path = take(&mut body)?.to_vec();
+        let oid = std::str::from_utf8(take(&mut body)?).ok()?.to_owned();
         let mut fields = [0; 8];
         for field in &mut fields {
-            let (value, rest) = bytes.split_first_chunk::<8>()?;
+            let (value, rest) = body.split_first_chunk::<8>()?;
             *field = i64::from_le_bytes(*value);
-            bytes = rest;
+            body = rest;
         }
+        count += 1;
         files.insert(
             path,
             Verified {
                 stamp: Stamp::from_fields(fields),
                 oid,
                 seen: false,
+                new: false,
             },
         );
     }
-    Some(files)
+    Some(count)
 }

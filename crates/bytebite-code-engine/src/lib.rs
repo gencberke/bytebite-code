@@ -700,7 +700,13 @@ impl AdmissionResult {
         }
     }
 }
-type AdmissionWorker = std::thread::JoinHandle<AdmissionResult>;
+/// Where a version check runs while its caller waits for it.
+enum AdmissionWorker {
+    /// On the caller's runtime.
+    Task(std::sync::mpsc::Receiver<AdmissionResult>),
+    /// On a thread and runtime of its own.
+    Thread(std::thread::JoinHandle<AdmissionResult>),
+}
 /// The race fences admission captures before the provider version probe and
 /// checks after it, once the lock is held again.
 #[derive(Clone)]
@@ -2172,51 +2178,69 @@ impl Engine {
             };
             Some(AdmissionResult::SavedTargetUnavailable(message))
         });
-        let worker = std::thread::Builder::new()
-            .name("provider-admission".into())
-            .spawn(move || {
-                let runtime = match tokio::runtime::Builder::new_current_thread()
-                    .enable_all()
-                    .build()
-                {
-                    Ok(runtime) => runtime,
-                    Err(error) => {
-                        return AdmissionResult::Unavailable(format!(
-                            "Could not start provider version check: {error}"
-                        ));
+        let checked = move || {
+            let check = check_target.clone();
+            async move {
+                tokio::task::spawn_blocking(move || check())
+                    .await
+                    .unwrap_or_else(|_| {
+                        Some(AdmissionResult::Unavailable(
+                            "Provider version check failed unexpectedly".into(),
+                        ))
+                    })
+            }
+        };
+        let admit = async move {
+            tokio::select! {
+                biased;
+                _ = cancellation.changed() => AdmissionResult::Cancelled,
+                result = async {
+                    if let Some(obstacle) = checked().await {
+                        return obstacle;
                     }
-                };
-                let checked = || {
-                    let check = check_target.clone();
-                    async move {
-                        tokio::task::spawn_blocking(move || check())
-                            .await
-                            .unwrap_or_else(|_| {
-                                Some(AdmissionResult::Unavailable(
-                                    "Provider version check failed unexpectedly".into(),
-                                ))
-                            })
-                    }
-                };
-                let result = runtime.block_on(async {
-                    tokio::select! {
-                        biased;
-                        _ = cancellation.changed() => AdmissionResult::Cancelled,
-                        result = async {
-                            if let Some(obstacle) = checked().await {
-                                return obstacle;
-                            }
-                            let result = provider.clone().prepare_version_owned(workspace.clone(), registry).await;
-                            checked().await.unwrap_or(AdmissionResult::Completed(result))
-                        } => result,
-                    }
-                });
-                // The default compatibility check can be a blocking, non-process
-                // callback. It must not retain the store or delay shutdown.
-                runtime.shutdown_background();
-                result
-            })
-            .map_err(|error| format!("Could not start provider version check: {error}"))?;
+                    let result = provider.clone().prepare_version_owned(workspace.clone(), registry).await;
+                    checked().await.unwrap_or(AdmissionResult::Completed(result))
+                } => result,
+            }
+        };
+        // The version is usually known already, which is not worth a thread
+        // and a runtime for each message. The caller blocks until the check
+        // ends, so a runtime with a single thread, or none, cannot run it.
+        let shared = tokio::runtime::Handle::try_current()
+            .ok()
+            .filter(|runtime| {
+                runtime.runtime_flavor() == tokio::runtime::RuntimeFlavor::MultiThread
+            });
+        let worker = if let Some(runtime) = shared {
+            let (result, receiver) = std::sync::mpsc::sync_channel(1);
+            runtime.spawn(async move {
+                let _ = result.send(admit.await);
+            });
+            AdmissionWorker::Task(receiver)
+        } else {
+            let thread = std::thread::Builder::new()
+                .name("provider-admission".into())
+                .spawn(move || {
+                    let runtime = match tokio::runtime::Builder::new_current_thread()
+                        .enable_all()
+                        .build()
+                    {
+                        Ok(runtime) => runtime,
+                        Err(error) => {
+                            return AdmissionResult::Unavailable(format!(
+                                "Could not start provider version check: {error}"
+                            ));
+                        }
+                    };
+                    let result = runtime.block_on(admit);
+                    // The default compatibility check can be a blocking, non-process
+                    // callback. It must not retain the store or delay shutdown.
+                    runtime.shutdown_background();
+                    result
+                })
+                .map_err(|error| format!("Could not start provider version check: {error}"))?;
+            AdmissionWorker::Thread(thread)
+        };
         state.admissions.insert(
             id.clone(),
             Admission {
@@ -2236,7 +2260,15 @@ impl Engine {
         ))
     }
     fn finish_admission(worker: AdmissionWorker) -> AdmissionResult {
-        worker.join().unwrap_or_else(|_| {
+        match worker {
+            // The check needs this runtime, so a caller on one of its workers
+            // gives up its place while it waits.
+            AdmissionWorker::Task(result) => {
+                tokio::task::block_in_place(|| result.recv().map_err(drop))
+            }
+            AdmissionWorker::Thread(thread) => thread.join().map_err(drop),
+        }
+        .unwrap_or_else(|()| {
             AdmissionResult::Unavailable("Provider version check failed unexpectedly".into())
         })
     }

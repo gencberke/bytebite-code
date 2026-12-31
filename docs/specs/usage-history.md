@@ -249,8 +249,8 @@ Settings reads history when Cost or Tokens is first shown on a visit. Opening Li
 - Only transcripts whose modification time is no earlier than one hour before
   the window start are opened; a file not written since cannot hold a later
   record.
-- Parsed files are kept in memory for the application run, keyed by path and
-  reused while size and modification time are unchanged. A file that only grew
+- Parsed files are kept in memory until five minutes after the last read, keyed
+  by path and reused while size and modification time are unchanged. A file that only grew
   continues after its last complete line with the parser's state there, as long
   as the 4 KiB before that point are unchanged. A rewritten or shorter file, or
   one that ended in the middle of a line, is parsed again from the start.
@@ -290,7 +290,7 @@ read the engine's own store fails the query so earlier totals stay visible.
 - An unpriced model contributes tokens and no cost. Each provider's bucket
   reports a null cost if none of its usage was priced in that hour or day.
   The time table shows a dash for such cells, even if other days had a price.
-- An unchanged transcript is not parsed twice in one application run.
+- An unchanged transcript is not parsed again while parsed files are kept.
 
 ## Out of scope
 

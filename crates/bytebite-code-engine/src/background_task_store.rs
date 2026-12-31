@@ -322,6 +322,13 @@ macro_rules! select_header {
     };
 }
 
+/// A task without its output, and where its runtime knows it.
+pub(super) struct NativeTask {
+    pub task: BackgroundTask,
+    pub generation: String,
+    pub provider_id: String,
+}
+
 fn decode_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<BackgroundTask> {
     let mut task: BackgroundTask = decode_json(row, 0)?;
     if let Some(revision) = row.get(1)? {
@@ -385,6 +392,34 @@ impl HistoryStore {
                 .collect::<Result<Vec<_>, _>>()?,
         );
         Ok(tasks)
+    }
+
+    /// The task's header and native address when its output still has
+    /// `revision`, without reading that output.
+    pub(super) fn background_task_with_output(
+        &self,
+        session_id: &str,
+        task_id: &str,
+        revision: &str,
+    ) -> rusqlite::Result<Option<NativeTask>> {
+        self.connection
+            .query_row_prepared(
+                "SELECT t.header,(SELECT p.revision FROM background_task_output_parts p
+                   WHERE p.session_id=t.session_id AND p.task_id=t.id
+                     AND p.base_revision=json_extract(t.header,'$.outputRevision')
+                   ORDER BY p.position DESC LIMIT 1),t.generation,t.provider_id
+                 FROM background_tasks t WHERE t.session_id=?1 AND t.id=?2",
+                params![session_id, task_id],
+                |row| {
+                    Ok(NativeTask {
+                        task: decode_header(row)?,
+                        generation: row.get(2)?,
+                        provider_id: row.get(3)?,
+                    })
+                },
+            )
+            .optional()
+            .map(|found| found.filter(|found| found.task.output_revision == revision))
     }
 
     pub(super) fn background_task_record(

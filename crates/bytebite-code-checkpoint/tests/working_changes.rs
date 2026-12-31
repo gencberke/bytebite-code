@@ -951,6 +951,32 @@ fn a_folder_with_only_its_contents_ignored_is_not_ignored_itself() {
     );
 }
 
+/// Git lists composed names on macOS and matches its rules against those; the
+/// marks are given under the names on disk.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_decomposed_name_is_marked_ignored_by_a_composed_rule() {
+    let temp = repo();
+    let root = temp.path().canonicalize().unwrap();
+    let on_disk = "cafe\u{301}";
+    fs::write(root.join(on_disk), "").unwrap();
+    fs::write(root.join(".gitignore"), "caf\u{e9}\n").unwrap();
+    for (setting, expected) in [("true", 1), ("false", 0)] {
+        git(&root, &["config", "core.precomposeunicode", setting]);
+        let marks = bytebite_code_checkpoint::workspace_tree::OpenWorkspace::open(&root)
+            .unwrap()
+            .git_marks(
+                "",
+                [on_disk.to_string()].into_iter(),
+                std::time::Instant::now() + std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+        let ignored = marks.ignored.unwrap();
+        assert_eq!(ignored.len(), expected, "{setting}");
+        assert_eq!(ignored.contains(on_disk), expected == 1, "{setting}");
+    }
+}
+
 #[test]
 fn oversized_status_keeps_complete_rows_and_marks_the_list_partial() {
     let temp = repo();

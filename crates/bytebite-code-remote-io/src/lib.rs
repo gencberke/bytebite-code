@@ -22,6 +22,8 @@ use uuid::Uuid;
 
 type Result<T> = std::result::Result<T, String>;
 const EXPIRE: Duration = Duration::from_secs(15 * 60);
+/// How long an attached terminal may go unused before it is detached.
+const DETACH: Duration = Duration::from_secs(90);
 const STALE: &str = "Remote operation ended";
 const MISSING: &str = "Resource unavailable";
 
@@ -351,15 +353,30 @@ impl RemoteIo {
     }
     pub fn expire(&self) {
         lock(&self.state).active.retain(|_, e| {
-            if let Resource::Terminal(t) = &mut e.resource {
+            if let Resource::Terminal(t) = &e.resource {
                 if t.finished() {
                     return e.touched.elapsed() < EXPIRE;
                 }
-                if e.connection.is_some() && e.touched.elapsed() >= Duration::from_secs(90) {
+                if e.connection.is_some() && e.touched.elapsed() >= DETACH {
                     e.detach()
                 }
             }
             e.touched.elapsed() < EXPIRE
         });
+    }
+    /// The time until [`Self::expire`] next has something to end, or None
+    /// while nothing is open.
+    pub fn next_expiry(&self) -> Option<Duration> {
+        lock(&self.state)
+            .active
+            .values()
+            .map(|e| {
+                let unused = match &e.resource {
+                    Resource::Terminal(t) if e.connection.is_some() && !t.finished() => DETACH,
+                    _ => EXPIRE,
+                };
+                unused.saturating_sub(e.touched.elapsed())
+            })
+            .min()
     }
 }

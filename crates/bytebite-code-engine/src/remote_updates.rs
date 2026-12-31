@@ -105,7 +105,8 @@ impl RemoteUpdates {
             sequence,
             update: historical(update),
         };
-        let size = serde_json::to_vec(&event).map_or(MAX_BYTES + 1, |bytes| bytes.len());
+        // Counted without building the bytes: this runs for each fragment.
+        let size = crate::history_read::encoded_json_size(&event).unwrap_or(MAX_BYTES + 1);
         if size > MAX_BATCH {
             self.drop_session(id);
             return;

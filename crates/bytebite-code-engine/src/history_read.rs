@@ -47,7 +47,7 @@ const PAGE_CURSOR_RESERVE: usize = 48 * 1024;
 const CHUNK_BYTES: usize = 64 * 1024;
 const MAX_CURSOR: usize = 4096;
 
-fn encoded_json_size(value: &impl Serialize) -> serde_json::Result<usize> {
+pub(super) fn encoded_json_size(value: &impl Serialize) -> serde_json::Result<usize> {
     struct Counter(usize);
 
     impl io::Write for Counter {

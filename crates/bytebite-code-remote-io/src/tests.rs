@@ -889,6 +889,28 @@ mod terminal_wait {
             Reply::Output{exited:true,next_offset,..} if next_offset==offset));
     }
 
+    /// Nothing asks about the shell here: its exit alone releases the job.
+    #[tokio::test]
+    async fn an_exited_shell_is_released_without_an_upkeep_pass() {
+        let host = Host::new();
+        let (id, _) = quiet(&host).await;
+        let finished = || match &lock(&host.io.state).active[&id].resource {
+            Resource::Terminal(terminal) => terminal.finished(),
+            _ => panic!(),
+        };
+        assert!(!finished());
+        assert!(host.io.next_expiry().unwrap() <= DETACH);
+        host.run(input(&id, b"\x04")).await.unwrap();
+        timeout(Duration::from_secs(5), async {
+            while !finished() {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("the exit released nothing");
+        assert!(host.io.next_expiry().unwrap() > DETACH);
+    }
+
     #[tokio::test]
     async fn detach_and_revoke_end_waits_without_lending_the_new_lease() {
         let host = Host::new();

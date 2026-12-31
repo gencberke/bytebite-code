@@ -25,6 +25,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// How long the parsed transcripts outlive the last read of them.
+const KEPT: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 const HOUR_MS: i64 = 60 * 60 * 1000;
 /// A file last written before the period starts holds no usage in it; this
 /// margin covers clock and write-order skew between a record and its file.
@@ -46,7 +48,8 @@ struct ResumePoint {
 }
 
 /// Parsed transcripts by path, reused while size and modification time are
-/// unchanged and continued when the file only grew. Lives for the application run.
+/// unchanged and continued when the file only grew. Released [`KEPT`] after the
+/// last read: a long history holds tens of megabytes that no page shows then.
 #[derive(Clone, Default)]
 pub(super) struct TranscriptCache(Arc<Mutex<ScanCache>>);
 
@@ -55,6 +58,50 @@ struct ScanCache {
     files: HashMap<PathBuf, CachedTranscript>,
     databases: HashMap<PathBuf, databases::Cached>,
     last: Vec<(UsagePeriod, Window, Vec<ScannedSource>, UsageHistory)>,
+    /// When the last read began, while a release waits.
+    used: Option<tokio::time::Instant>,
+}
+
+impl TranscriptCache {
+    /// Note a read under its own lock, and have one task release the cache
+    /// once no read has followed for [`KEPT`].
+    fn used(&self, scan: &mut ScanCache) {
+        use std::sync::TryLockError;
+        use tokio::time::Instant;
+        let Ok(runtime) = tokio::runtime::Handle::try_current() else {
+            return;
+        };
+        if scan.used.replace(Instant::now()).is_some() {
+            return;
+        }
+        let cache = Arc::downgrade(&self.0);
+        runtime.spawn(async move {
+            let mut due = Instant::now() + KEPT;
+            loop {
+                tokio::time::sleep_until(due).await;
+                let Some(cache) = cache.upgrade() else {
+                    return;
+                };
+                let unused = {
+                    let scan = match cache.try_lock() {
+                        Ok(scan) => Some(scan),
+                        Err(TryLockError::Poisoned(scan)) => Some(scan.into_inner()),
+                        // Being read now.
+                        Err(TryLockError::WouldBlock) => None,
+                    };
+                    let now = Instant::now();
+                    due = scan.as_ref().and_then(|scan| scan.used).unwrap_or(now) + KEPT;
+                    scan.filter(|_| due <= now)
+                        .map(|mut scan| std::mem::take(&mut *scan))
+                };
+                if let Some(unused) = unused {
+                    // Many small allocations, so not on an async worker.
+                    let _ = tokio::task::spawn_blocking(move || drop(unused)).await;
+                    return;
+                }
+            }
+        });
+    }
 }
 
 /// One provider instance's history source, as its adapter reports it.
@@ -89,6 +136,7 @@ impl Engine {
             .0
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.used(&mut scan);
         let window = Window::new(query.period, now() as i64, &chrono::Local);
         let mut local: Vec<ScannedSource> = Vec::new();
         let mut covered = HashSet::new();

@@ -29,8 +29,18 @@ const OUTPUT_BYTES: usize = 16 * 1024 * 1024;
 /// is read, which leaves a quarter for folders and untracked entries.
 const VISITS: usize = 96_000;
 const MAX_WORKERS: usize = 2;
-static WORKERS: Mutex<usize> = Mutex::new(0);
+static WORKERS: Mutex<Workers> = Mutex::new(Workers {
+    prompts: 0,
+    others: 0,
+});
 static WORKER_FREED: Condvar = Condvar::new();
+
+/// The worker places taken.
+struct Workers {
+    /// By operations that a prompt waits for.
+    prompts: usize,
+    others: usize,
+}
 
 /// A deadline set before scheduling work, with a cancellation signal that can
 /// be cloned and triggered by the caller while its worker is running.
@@ -59,13 +69,31 @@ impl TurnCheckpointBudget {
     /// until the result drops, waiting for one until the deadline. Operations
     /// on a thread without a place take one each.
     pub fn worker(&self) -> Result<TurnWorker> {
+        self.place(false)
+    }
+
+    /// A place for an operation that holds up a prompt. It waits only for
+    /// others of its kind: a prompt is not held by Turns that already ended.
+    pub fn prompt_worker(&self) -> Result<TurnWorker> {
+        self.place(true)
+    }
+
+    fn place(&self, prompt: bool) -> Result<TurnWorker> {
         let mut taken = workers();
         loop {
             self.check()?;
-            if *taken < MAX_WORKERS {
-                *taken += 1;
+            let ahead = taken.prompts + if prompt { 0 } else { taken.others };
+            if ahead < MAX_WORKERS {
+                if prompt {
+                    taken.prompts += 1;
+                } else {
+                    taken.others += 1;
+                }
                 HELD.set(true);
-                return Ok(TurnWorker(PhantomData));
+                return Ok(TurnWorker {
+                    prompt,
+                    _thread: PhantomData,
+                });
             }
             let left = self.deadline.saturating_duration_since(Instant::now());
             taken = WORKER_FREED
@@ -98,17 +126,25 @@ impl Default for TurnCheckpointBudget {
 
 /// A worker place, released on the thread that took it.
 #[must_use]
-pub struct TurnWorker(PhantomData<*const ()>);
+pub struct TurnWorker {
+    prompt: bool,
+    _thread: PhantomData<*const ()>,
+}
 
 impl Drop for TurnWorker {
     fn drop(&mut self) {
         HELD.set(false);
-        *workers() -= 1;
+        let mut taken = workers();
+        if self.prompt {
+            taken.prompts -= 1;
+        } else {
+            taken.others -= 1;
+        }
         WORKER_FREED.notify_all();
     }
 }
 
-fn workers() -> MutexGuard<'static, usize> {
+fn workers() -> MutexGuard<'static, Workers> {
     WORKERS.lock().unwrap_or_else(PoisonError::into_inner)
 }
 

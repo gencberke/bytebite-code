@@ -1,5 +1,5 @@
 //! Durable task records are independent of the history page and provider Turn.
-use super::background_task_store::{finish, live_records, native_record};
+use super::background_task_store::{NativeTask, finish, live_records, native_record};
 use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, EngineUpdate, State, history_store::HistoryStore, id, now};
 use bytebite_code_contracts::{
@@ -159,10 +159,30 @@ impl Engine {
         session_id: &str,
         task_id: &str,
     ) -> Result<BackgroundTaskOutput, HistoryReadError> {
-        let record = self.history_read(session_id, |_, store| {
-            store
+        self.read_background_task_output_after(session_id, task_id, None)
+            .map(|output| output.expect("output read without a revision"))
+    }
+
+    /// The output unless it still has the revision in `seen`. A poll of a
+    /// quiet task then reads its header, not up to 256 KiB of saved output.
+    pub fn read_background_task_output_after(
+        &self,
+        session_id: &str,
+        task_id: &str,
+        seen: Option<&str>,
+    ) -> Result<Option<BackgroundTaskOutput>, HistoryReadError> {
+        let (record, output) = self.history_read(session_id, |_, store| {
+            let storage_error = |_| HistoryStore::storage_error(session_id, None);
+            if let Some(seen) = seen
+                && let Some(unchanged) = store
+                    .background_task_with_output(session_id, task_id, seen)
+                    .map_err(storage_error)?
+            {
+                return Ok((unchanged, None));
+            }
+            let record = store
                 .background_task_record(session_id, task_id)
-                .map_err(|_| HistoryStore::storage_error(session_id, None))?
+                .map_err(storage_error)?
                 .ok_or_else(|| {
                     HistoryStore::read_error(
                         session_id,
@@ -170,7 +190,15 @@ impl Engine {
                         HistoryReadErrorCode::EntityNotFound,
                         "Background task not found",
                     )
-                })
+                })?;
+            Ok((
+                NativeTask {
+                    task: record.task,
+                    generation: record.generation,
+                    provider_id: record.provider_id,
+                },
+                Some(record.output),
+            ))
         })?;
         if record.task.output_while_running
             && record.task.state.is_live()
@@ -198,7 +226,7 @@ impl Engine {
                     .send(BackgroundControl::ReadOutput(record.provider_id));
             }
         }
-        Ok(record.output)
+        Ok(output)
     }
 
     pub(super) fn ingest_background_task(

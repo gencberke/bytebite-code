@@ -61,7 +61,8 @@ impl Output {
 }
 
 pub(super) struct Terminal {
-    process: Option<Process>,
+    /// None once the shell has exited and its job was released.
+    process: Arc<Mutex<Option<Process>>>,
     output: Arc<Mutex<Output>>,
     changed: Arc<Notify>,
     input: SyncSender<(Weak<()>, Vec<u8>)>,
@@ -184,8 +185,27 @@ impl Terminal {
                 }
             })
             .map_err(|_| FAILED)?;
+        #[cfg(unix)]
+        let exit = process.root_exit();
+        let process = Arc::new(Mutex::new(Some(process)));
+        #[cfg(unix)]
+        {
+            let ended = Arc::downgrade(&process);
+            tokio::spawn(async move {
+                // A job left by the shell may still be printing.
+                exit.wait_drained().await;
+                if let Some(process) = ended.upgrade() {
+                    // Releasing the job waits for the processes it ends.
+                    let _ = tokio::task::spawn_blocking(move || {
+                        let ended = lock(&process).take();
+                        drop(ended);
+                    })
+                    .await;
+                }
+            });
+        }
         Ok(Self {
-            process: Some(process),
+            process,
             output,
             changed,
             input,
@@ -200,11 +220,15 @@ impl Terminal {
         self.lease = Arc::new(());
         self.changed.notify_waiters();
     }
-    pub(super) fn finished(&mut self) -> bool {
-        if self.process.as_ref().is_some_and(Process::exited) {
-            self.process = None
+    pub(super) fn finished(&self) -> bool {
+        #[cfg(windows)]
+        {
+            let mut process = lock(&self.process);
+            if process.as_ref().is_some_and(Process::exited) {
+                *process = None
+            }
         }
-        self.process.is_none()
+        lock(&self.process).is_none()
     }
 }
 impl Drop for Terminal {
@@ -373,7 +397,10 @@ impl RemoteIo {
             }
             Call::TerminalResize { cols, rows, .. } => {
                 dimensions(cols, rows)?;
-                if !t.process.as_ref().is_some_and(|p| p.resize(cols, rows)) {
+                if !lock(&t.process)
+                    .as_ref()
+                    .is_some_and(|p| p.resize(cols, rows))
+                {
                     return Err("Terminal resize failed".into());
                 }
             }
