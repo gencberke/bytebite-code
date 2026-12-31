@@ -71,6 +71,8 @@ impl Receipts {
 
 type CheckResult = Result<Option<CommandOutcome>, String>;
 
+// One short-lived result per delivery check.
+#[allow(clippy::large_enum_variant)]
 pub(crate) enum Evidence {
     Missing,
     Received(CommandOutcome),
@@ -141,6 +143,8 @@ impl HeldReceipt {
     }
 }
 
+// Moved once through a bounded queue. Boxing would allocate per command.
+#[allow(clippy::large_enum_variant)]
 enum Submission {
     #[cfg(feature = "driver")]
     LoseFollowup(Sender<serde_json::Value>),

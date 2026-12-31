@@ -778,16 +778,16 @@ fn update_entry(index: usize, entry: &UpdateEntry, p: Palette, colors: bool) -> 
                 .child(entry_status(entry, p)),
         );
 
-    if entry.state == ProviderUpdateState::Updating {
-        if let Some(output) = entry.output.as_deref() {
-            item = item.child(
-                div()
-                    .truncate()
-                    .font_family(MONO_FONT)
-                    .text_color(p.muted)
-                    .child(output.to_owned()),
-            );
-        }
+    if entry.state == ProviderUpdateState::Updating
+        && let Some(output) = entry.output.as_deref()
+    {
+        item = item.child(
+            div()
+                .truncate()
+                .font_family(MONO_FONT)
+                .text_color(p.muted)
+                .child(output.to_owned()),
+        );
     }
     if entry.state == ProviderUpdateState::Failed {
         if let Some(output) = entry.output.as_deref() {
@@ -801,78 +801,76 @@ fn update_entry(index: usize, entry: &UpdateEntry, p: Palette, colors: bool) -> 
             );
         }
     }
-    if entry.state == ProviderUpdateState::Outdated {
-        if let Some(current) = &entry.current_version {
-            item = item.child(div().text_color(p.muted).child(format!(
-                "{} still reports {current} after updating.",
-                entry.provider_name
-            )));
-        }
+    if entry.state == ProviderUpdateState::Outdated
+        && let Some(current) = &entry.current_version
+    {
+        item = item.child(div().text_color(p.muted).child(format!(
+            "{} still reports {current} after updating.",
+            entry.provider_name
+        )));
     }
     if matches!(
         entry.state,
         ProviderUpdateState::Updated | ProviderUpdateState::Outdated
-    ) {
-        if let Some(output) = entry.output.as_deref() {
-            item = item.child(installer_output(output, p));
-        }
+    ) && let Some(output) = entry.output.as_deref()
+    {
+        item = item.child(installer_output(output, p));
     }
     if !matches!(
         entry.state,
         ProviderUpdateState::Updating | ProviderUpdateState::Updated
-    ) {
-        if let Some(command) = entry.command() {
-            let fallback = entry.state == ProviderUpdateState::Failed
-                || (entry.state == ProviderUpdateState::Outdated && entry.manual_command.is_none());
-            let hint = if fallback {
-                "Update it with its installer:"
-            } else {
-                "ByteBite Code cannot update this install. Run:"
-            };
-            let command_text = command.to_owned();
-            let copy_text = command.to_owned();
-            let copy_label = format!("Copy the {} update command", entry.provider_name);
-            let copy = icon_button(
-                ("updates-copy", index),
-                IconName::Copy,
-                copy_label,
-                p.muted,
-                false,
-                p,
-                move |_, _, cx| {
-                    crate::clipboard::write(copy_text.clone(), cx);
-                },
-            );
-            item = item.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(4.))
-                    .child(div().text_color(p.muted).child(hint.to_owned()))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_row()
-                            .items_center()
-                            .gap(px(4.))
-                            .py(px(2.))
-                            .pr(px(2.))
-                            .pl(px(12.))
-                            .rounded_xl()
-                            .bg(p.code)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .py(px(4.))
-                                    .font_family(MONO_FONT)
-                                    .text_color(p.foreground)
-                                    .child(command_text),
-                            )
-                            .child(copy),
-                    ),
-            );
-        }
+    ) && let Some(command) = entry.command()
+    {
+        let fallback = entry.state == ProviderUpdateState::Failed
+            || (entry.state == ProviderUpdateState::Outdated && entry.manual_command.is_none());
+        let hint = if fallback {
+            "Update it with its installer:"
+        } else {
+            "ByteBite Code cannot update this install. Run:"
+        };
+        let command_text = command.to_owned();
+        let copy_text = command.to_owned();
+        let copy_label = format!("Copy the {} update command", entry.provider_name);
+        let copy = icon_button(
+            ("updates-copy", index),
+            IconName::Copy,
+            copy_label,
+            p.muted,
+            false,
+            p,
+            move |_, _, cx| {
+                crate::clipboard::write(copy_text.clone(), cx);
+            },
+        );
+        item = item.child(
+            div()
+                .flex()
+                .flex_col()
+                .gap(px(4.))
+                .child(div().text_color(p.muted).child(hint.to_owned()))
+                .child(
+                    div()
+                        .flex()
+                        .flex_row()
+                        .items_center()
+                        .gap(px(4.))
+                        .py(px(2.))
+                        .pr(px(2.))
+                        .pl(px(12.))
+                        .rounded_xl()
+                        .bg(p.code)
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w(px(0.))
+                                .py(px(4.))
+                                .font_family(MONO_FONT)
+                                .text_color(p.foreground)
+                                .child(command_text),
+                        )
+                        .child(copy),
+                ),
+        );
     }
     item
 }
@@ -972,14 +970,14 @@ pub(crate) fn resources_panel(
                 .text_color(p.muted)
                 .child("Resources".to_owned()),
         );
-    if let Some(view) = &view {
-        if view.read_error.is_none() {
-            let summary = match &view.cpu_label {
-                Some(cpu) => format!("CPU {cpu} · {}", view.memory_label),
-                None => view.memory_label.clone(),
-            };
-            header = header.child(div().text_color(p.muted).child(summary));
-        }
+    if let Some(view) = &view
+        && view.read_error.is_none()
+    {
+        let summary = match &view.cpu_label {
+            Some(cpu) => format!("CPU {cpu} · {}", view.memory_label),
+            None => view.memory_label.clone(),
+        };
+        header = header.child(div().text_color(p.muted).child(summary));
     }
     let mut root = div()
         .flex()

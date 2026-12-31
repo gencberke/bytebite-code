@@ -68,7 +68,7 @@ impl Conversation {
         };
 
         let history = self.history.as_ref()?;
-        if child_task(&history, task) {
+        if child_task(history, task) {
             return None;
         }
         let p = transcript(Palette::current(cx));

@@ -88,10 +88,12 @@ pub fn assistant(
     markdown(id, text, mode, palette, Interactions::default(), window, cx)
 }
 
+type OpenFile = Box<dyn Fn(crate::links::FileReference, &mut Window, &mut App) + Send + Sync>;
+
 /// Only a local, completed assistant message can attach a file handler.
 pub struct FileLinks {
     pub workspace: String,
-    pub open: Box<dyn Fn(crate::links::FileReference, &mut Window, &mut App) + Send + Sync>,
+    pub open: OpenFile,
 }
 
 #[derive(Default)]
@@ -474,6 +476,7 @@ fn copy_key(message_id: &str, kind: &str, value: &str) -> u64 {
     hasher.finish()
 }
 
+#[allow(clippy::too_many_arguments)]
 fn copy_button(
     message_id: &str,
     kind: &'static str,

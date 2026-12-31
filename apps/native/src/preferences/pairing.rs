@@ -197,47 +197,43 @@ impl Preferences {
         let mut controls = actions();
         if let Some(host_id) = device.host_id.clone()
             && device.accepting
+            && let Some(grant) = device.binding.as_ref().filter(|b| b.active)
         {
-            if let Some(grant) = device.binding.as_ref().filter(|b| b.active) {
-                if let Some(peer) = device.peer.clone() {
-                    let label = device.label.clone();
-                    controls = controls.child(
-                        button(
-                            format!("open-{}", device.id),
-                            "Open",
-                            cx,
-                            move |this, _, cx| {
-                                if this.can_close() {
-                                    cx.emit(PreferencesEvent::OpenPeer(
-                                        peer.clone(),
-                                        label.clone(),
-                                    ));
-                                }
-                            },
-                        )
-                        .disabled(busy)
-                        .primary(),
-                    );
-                } else {
-                    let grant_id = grant.request_id.clone();
-                    controls = controls.child(
-                        button(
-                            format!("connect-{}", device.id),
-                            "Connect",
-                            cx,
-                            move |this, _, cx| {
-                                this.run_remote(
-                                    Request::Outgoing(Client::Connect {
-                                        host_id: host_id.clone(),
-                                        grant_id: grant_id.clone(),
-                                    }),
-                                    cx,
-                                );
-                            },
-                        )
-                        .disabled(busy),
-                    );
-                }
+            if let Some(peer) = device.peer.clone() {
+                let label = device.label.clone();
+                controls = controls.child(
+                    button(
+                        format!("open-{}", device.id),
+                        "Open",
+                        cx,
+                        move |this, _, cx| {
+                            if this.can_close() {
+                                cx.emit(PreferencesEvent::OpenPeer(peer.clone(), label.clone()));
+                            }
+                        },
+                    )
+                    .disabled(busy)
+                    .primary(),
+                );
+            } else {
+                let grant_id = grant.request_id.clone();
+                controls = controls.child(
+                    button(
+                        format!("connect-{}", device.id),
+                        "Connect",
+                        cx,
+                        move |this, _, cx| {
+                            this.run_remote(
+                                Request::Outgoing(Client::Connect {
+                                    host_id: host_id.clone(),
+                                    grant_id: grant_id.clone(),
+                                }),
+                                cx,
+                            );
+                        },
+                    )
+                    .disabled(busy),
+                );
             }
         }
         let mut card = self.card(cx);

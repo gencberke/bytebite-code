@@ -243,6 +243,22 @@ impl Status {
     }
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub(super) fn test_peer() -> Peer {
+    Peer {
+        origin: None,
+        account_id: "account".into(),
+        client_id: "client".into(),
+        scopes: vec![RemoteScope::Read, RemoteScope::Operate],
+        session_controls: false,
+        catalog: false,
+        launch_providers: false,
+        history_updates: false,
+        host_id: "host".into(),
+        grant_id: "grant".into(),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -450,21 +466,5 @@ mod tests {
             .push(RemoteScope::Operate);
         state.client.connections[0].ended = true;
         assert_eq!(state.reader_route(&peer), Err(AccessChange::Grant));
-    }
-}
-
-#[cfg(any(test, feature = "test-support"))]
-pub(super) fn test_peer() -> Peer {
-    Peer {
-        origin: None,
-        account_id: "account".into(),
-        client_id: "client".into(),
-        scopes: vec![RemoteScope::Read, RemoteScope::Operate],
-        session_controls: false,
-        catalog: false,
-        launch_providers: false,
-        history_updates: false,
-        host_id: "host".into(),
-        grant_id: "grant".into(),
     }
 }

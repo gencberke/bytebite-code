@@ -693,12 +693,18 @@ fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
     let filtered = |filters: ActivityFilters| groups_with_filters(&snap, &grouping, now, &filters);
     let members = |filters: ActivityFilters| ids(&filtered(filters));
 
-    let mut date_week = ActivityFilters::default();
-    date_week.date = vec!["week".into()];
-    let mut date_today = ActivityFilters::default();
-    date_today.date = vec!["today".into()];
-    let mut date_month = ActivityFilters::default();
-    date_month.date = vec!["month".into()];
+    let date_week = ActivityFilters {
+        date: vec!["week".into()],
+        ..Default::default()
+    };
+    let date_today = ActivityFilters {
+        date: vec!["today".into()],
+        ..Default::default()
+    };
+    let date_month = ActivityFilters {
+        date: vec!["month".into()],
+        ..Default::default()
+    };
     let today_ids = vec![
         "working",
         "done-unread",
@@ -707,42 +713,62 @@ fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
         "read-done-old",
     ];
 
-    let mut f = ActivityFilters::default();
-    f.status = vec!["attention".into()];
+    let f = ActivityFilters {
+        status: vec!["attention".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["attention"]);
-    let mut f = ActivityFilters::default();
-    f.status = vec!["working".into()];
+    let f = ActivityFilters {
+        status: vec!["working".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["working"]);
-    let mut f = ActivityFilters::default();
-    f.status = vec!["done".into()];
+    let f = ActivityFilters {
+        status: vec!["done".into()],
+        ..Default::default()
+    };
     assert_eq!(
         pairs(&filtered(f)),
         vec![("Done", vec!["done-unread", "read-done-fresh"])],
         "a read Done mark past its 30 seconds is Idle, not Done"
     );
-    let mut f = ActivityFilters::default();
-    f.status = vec!["idle".into()];
+    let f = ActivityFilters {
+        status: vec!["idle".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["read-done-old", "worked"]);
-    let mut f = ActivityFilters::default();
-    f.project = vec!["none".into()];
+    let f = ActivityFilters {
+        project: vec!["none".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["done-unread"]);
-    let mut f = ActivityFilters::default();
-    f.project = vec!["app".into()];
+    let mut f = ActivityFilters {
+        project: vec!["app".into()],
+        ..Default::default()
+    };
     let app_ids = vec!["working", "read-done-fresh", "attention", "read-done-old"];
     assert_eq!(members(f.clone()), app_ids);
     f.project = vec![r#"["local","app"]"#.into()];
     assert_eq!(members(f), app_ids);
-    let mut f = ActivityFilters::default();
-    f.provider = vec!["Claude".into()];
+    let f = ActivityFilters {
+        provider: vec!["Claude".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["working"]);
-    let mut f = ActivityFilters::default();
-    f.read = vec!["unread".into()];
+    let f = ActivityFilters {
+        read: vec!["unread".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["done-unread"]);
-    let mut f = ActivityFilters::default();
-    f.worktree = vec!["linked".into()];
+    let f = ActivityFilters {
+        worktree: vec!["linked".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), vec!["worked"]);
-    let mut f = ActivityFilters::default();
-    f.worktree = vec!["plain".into()];
+    let f = ActivityFilters {
+        worktree: vec!["plain".into()],
+        ..Default::default()
+    };
     assert_eq!(members(f), today_ids);
     assert_eq!(
         members(date_week),
@@ -753,13 +779,17 @@ fn filters_apply_to_membership_and_periods_start_at_local_midnight() {
     let mut month_ids = today_ids.clone();
     month_ids.push("worked");
     assert_eq!(members(date_month), month_ids);
-    let mut combined = ActivityFilters::default();
-    combined.provider = vec!["Codex".into()];
-    combined.read = vec!["unread".into()];
-    combined.project = vec!["none".into()];
+    let combined = ActivityFilters {
+        provider: vec!["Codex".into()],
+        read: vec!["unread".into()],
+        project: vec!["none".into()],
+        ..Default::default()
+    };
     assert_eq!(members(combined), vec!["done-unread"]);
-    let mut none = ActivityFilters::default();
-    none.provider = vec!["Antigravity".into()];
+    let none = ActivityFilters {
+        provider: vec!["Antigravity".into()],
+        ..Default::default()
+    };
     assert!(filtered(none).is_empty());
 
     assert_eq!(

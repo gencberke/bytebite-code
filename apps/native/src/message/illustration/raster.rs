@@ -149,10 +149,10 @@ pub(super) fn rasterize(svg: &str) -> Option<Picture> {
         &mut canvas.as_mut(),
     );
     let mut pixels = canvas.take();
-    if !pixels.chunks_exact(4).any(|px| px[3] != 0) {
+    if !pixels.as_chunks::<4>().0.iter().any(|px| px[3] != 0) {
         return None;
     }
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         // GPUI expects BGRA with straight alpha. tiny-skia premultiplies.
         let alpha = u32::from(pixel[3]);
         if (1..255).contains(&alpha) {

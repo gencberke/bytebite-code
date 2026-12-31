@@ -662,7 +662,7 @@ mod tests {
         let other = &zeta.windows[3];
         assert_eq!(other.left, -0.5);
         assert_eq!(percent(other.left), 0);
-        assert_eq!(other.meters[0].awaiting_refresh, false);
+        assert!(!other.meters[0].awaiting_refresh);
         assert_eq!(other.meters[0].elapsed, None);
         assert_eq!(other.meters[0].reset_label, None);
 

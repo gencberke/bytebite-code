@@ -372,54 +372,52 @@ fn recording_target(href: &str) -> Option<String> {
 
 fn classify_paragraph(tokens: &[Tok], ws: &Workspace) -> Option<Block> {
     let link = lone_link(tokens);
-    if let Some((href, label)) = &link {
-        if let Some(path) = parse_file_path(href) {
-            if has_extension(&path, &["html", "htm"]) {
-                let label = label_or(label, &path);
-                return Some(Block::Page {
-                    label,
-                    path: ws.relative(&path)?,
-                });
-            }
-        }
+    if let Some((href, label)) = &link
+        && let Some(path) = parse_file_path(href)
+        && has_extension(&path, &["html", "htm"])
+    {
+        let label = label_or(label, &path);
+        return Some(Block::Page {
+            label,
+            path: ws.relative(&path)?,
+        });
     }
-    if let Some((label, path)) = linked_recording(tokens) {
-        if let Some(path) = ws.relative(&path) {
+    if let Some((label, path)) = linked_recording(tokens)
+        && let Some(path) = ws.relative(&path)
+    {
+        let name = file_name_of(&path);
+        let label = if name.is_empty() {
+            label_or(&label, &path)
+        } else {
+            name
+        };
+        return Some(Block::Audio { label, path });
+    }
+    if let Some((src, alt)) = lone_image(tokens)
+        && let Some(path) = image_path(&src).and_then(|p| ws.relative(&p))
+    {
+        let alt = alt.trim();
+        let label = if alt.is_empty() {
             let name = file_name_of(&path);
-            let label = if name.is_empty() {
-                label_or(&label, &path)
+            if name.is_empty() {
+                "Image".into()
             } else {
                 name
-            };
-            return Some(Block::Audio { label, path });
-        }
-    }
-    if let Some((src, alt)) = lone_image(tokens) {
-        if let Some(path) = image_path(&src).and_then(|p| ws.relative(&p)) {
-            let alt = alt.trim();
-            let label = if alt.is_empty() {
-                let name = file_name_of(&path);
-                if name.is_empty() {
-                    "Image".into()
-                } else {
-                    name
-                }
-            } else {
-                alt.to_owned()
-            };
-            return Some(Block::Image { label, path });
-        }
-    }
-    if let Some((href, label)) = link {
-        if let Some(path) = parse_file_path(&href) {
-            if !has_extension(&path, &["html", "htm"]) {
-                let label = label_or(&label, &path);
-                return Some(Block::File {
-                    label,
-                    path: ws.relative(&path)?,
-                });
             }
-        }
+        } else {
+            alt.to_owned()
+        };
+        return Some(Block::Image { label, path });
+    }
+    if let Some((href, label)) = link
+        && let Some(path) = parse_file_path(&href)
+        && !has_extension(&path, &["html", "htm"])
+    {
+        let label = label_or(&label, &path);
+        return Some(Block::File {
+            label,
+            path: ws.relative(&path)?,
+        });
     }
     None
 }
@@ -678,8 +676,7 @@ fn file_name_of(path: &str) -> String {
     let windows = root > 0 || path.starts_with("\\\\");
     path[root..]
         .split(|c| c == '/' || (windows && c == '\\'))
-        .filter(|p| !p.is_empty())
-        .next_back()
+        .rfind(|p| !p.is_empty())
         .unwrap_or("")
         .to_owned()
 }
@@ -766,7 +763,7 @@ impl Workspace {
 }
 
 fn split_parts(path: &str) -> Vec<&str> {
-    path.split(|c| c == '/' || c == '\\')
+    path.split(['/', '\\'])
         .filter(|p| !p.is_empty() && *p != ".")
         .collect()
 }

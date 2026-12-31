@@ -603,8 +603,10 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn restore_targets_an_archive_event_not_a_row_position_or_reused_session_id() {
-        let mut archive = Archive::default();
-        archive.rows = vec![entry(0), entry(1)];
+        let mut archive = Archive {
+            rows: vec![entry(0), entry(1)],
+            ..Default::default()
+        };
         let stamp = Stamp::of(&archive.rows[1]);
         archive.rows.reverse();
         assert!(archive.current("1", &stamp));

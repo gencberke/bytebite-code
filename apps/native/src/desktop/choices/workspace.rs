@@ -186,21 +186,19 @@ impl Desktop {
                 key,
                 mut request,
                 checkout_revision,
-            }) => {
-                if self.tab(key, cx).is_some_and(|tab| tab.session.is_none())
-                    && self
-                        .model
-                        .read(cx)
-                        .snapshot
-                        .draft
-                        .as_ref()
-                        .is_some_and(|d| Some(&d.work_mode_revision) == checkout_revision.as_ref())
-                {
-                    request.expected_draft_revision = checkout_revision;
-                    self.tabs[&key].as_mut(cx).pending_branch = Some(request);
-                }
+            }) if self.tab(key, cx).is_some_and(|tab| tab.session.is_none())
+                && self
+                    .model
+                    .read(cx)
+                    .snapshot
+                    .draft
+                    .as_ref()
+                    .is_some_and(|d| Some(&d.work_mode_revision) == checkout_revision.as_ref()) =>
+            {
+                request.expected_draft_revision = checkout_revision;
+                self.tabs[&key].as_mut(cx).pending_branch = Some(request);
             }
-            None => {}
+            Some(Step::Branch { .. }) | None => {}
         }
         self.sync_initial_provider(cx);
     }

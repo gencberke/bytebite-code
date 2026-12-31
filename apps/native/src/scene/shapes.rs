@@ -216,13 +216,13 @@ fn transform_line(f: &[f64], out: &mut [f64]) {
         z[k as usize + 1] = FAR;
     }
     k = 0;
-    for q in 0..SIZE {
+    for (q, out) in out.iter_mut().enumerate() {
         while z[k as usize + 1] < q as f64 {
             k += 1;
         }
         let nearest = v[k as usize] as usize;
         let distance = q as f64 - nearest as f64;
-        out[q] = distance * distance + f[nearest];
+        *out = distance * distance + f[nearest];
     }
 }
 

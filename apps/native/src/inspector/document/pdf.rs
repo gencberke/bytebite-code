@@ -135,7 +135,7 @@ impl Document {
         if bgra.len() != (width * height * 4) as usize {
             return None;
         }
-        for pixel in bgra.chunks_exact_mut(4) {
+        for pixel in bgra.as_chunks_mut::<4>().0 {
             pixel.swap(0, 2);
         }
         Some(Page {

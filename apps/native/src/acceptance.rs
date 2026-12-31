@@ -2955,7 +2955,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         base.extend(rest);
     }
     state["delivery_deferred"] = json!(tab.is_some_and(|t| t.deferred_delivery.is_some()));
-    if let Some(exchanges) = history.and_then(|h| files::sample_exchanges(h)) {
+    if let Some(exchanges) = history.and_then(files::sample_exchanges) {
         state["sample_exchanges"] = json!(exchanges.len());
         state["sample_ids"] = json!(exchanges);
         state["sample_command_sha256"] = json!(

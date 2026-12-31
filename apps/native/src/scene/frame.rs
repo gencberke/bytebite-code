@@ -271,7 +271,9 @@ pub(super) fn render_cells(
     // 0.56 * sqrt(2) < 0.8 body lengths. Compare the actual rounded dx values
     // rather than rounding a projected bound back to a column index.
     let spans: Vec<_> = figures
-        .chunks_exact(FIGURE_FLOATS)
+        .as_chunks::<FIGURE_FLOATS>()
+        .0
+        .iter()
         .rev()
         .filter_map(|placement| {
             let radius = 0.8 * placement[4];

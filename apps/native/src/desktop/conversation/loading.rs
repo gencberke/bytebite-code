@@ -586,8 +586,10 @@ mod tests {
     #[::core::prelude::v1::test]
     fn streaming_overflow_preserves_stop_and_control_catchup() {
         use bytebite_code_contracts::{ContentField, HistoryTextRef, HistoryTextValue};
-        let mut loading = Loading::default();
-        loading.pending = Some(request(1));
+        let mut loading = Loading {
+            pending: Some(request(1)),
+            ..Default::default()
+        };
         loading.start().unwrap();
         let mut stopped = event(10);
         if let EngineUpdate::SessionControlChanged {
@@ -661,8 +663,10 @@ mod tests {
 
     #[::core::prelude::v1::test]
     fn newest_jump_waits_for_the_running_read_and_cancellation_drops_the_queue() {
-        let mut loading = Loading::default();
-        loading.pending = Some(request(1));
+        let mut loading = Loading {
+            pending: Some(request(1)),
+            ..Default::default()
+        };
         loading.start().unwrap();
         for generation in 2..=100 {
             loading.pending = Some(request(generation));

@@ -214,7 +214,7 @@ impl Conversation {
             turn: self
                 .control()
                 .and_then(|c| c.latest_turn.as_ref())
-                .map(|t| (t.id.clone(), t.status.clone())),
+                .map(|t| (t.id.clone(), t.status)),
             // Even within the same Turn a removal, edit or pause invalidates
             // the queue seen on Enter. Reuse the model's cached observation.
             queue: self

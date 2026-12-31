@@ -1370,14 +1370,11 @@ impl RunState {
             }
             return Err("Codex event belongs to another Turn".into());
         }
-        if method == "turn/completed"
+        let ends_another = method == "turn/completed"
             && params["turn"]["id"]
                 .as_str()
-                .is_some_and(|turn| turn != self.turn_id)
-        {
-            return Ok(false);
-        }
-        Ok(true)
+                .is_some_and(|turn| turn != self.turn_id);
+        Ok(!ends_another)
     }
 
     /// A message on a linked child's thread: its Items, Requests and own Turn's end, reported

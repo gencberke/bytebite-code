@@ -658,14 +658,9 @@ fn line(
         if cell.inverse() {
             std::mem::swap(&mut fg, &mut bg);
         }
-        if selection.is_some_and(|s| s.contains((row, col))) {
-            fg = p.accent_text;
-            bg = p.accent;
-        } else if focused
-            && !screen.hide_cursor()
-            && screen.scrollback() == 0
-            && cursor == (row, col)
-        {
+        let at_cursor =
+            focused && !screen.hide_cursor() && screen.scrollback() == 0 && cursor == (row, col);
+        if at_cursor || selection.is_some_and(|s| s.contains((row, col))) {
             fg = p.accent_text;
             bg = p.accent;
         }

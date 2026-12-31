@@ -237,16 +237,15 @@ impl Desktop {
                 {
                     self.settle_archive_undo(window, cx);
                 }
-                if purpose == SessionAction {
-                    if let Some(dismiss) = self
+                if purpose == SessionAction
+                    && let Some(dismiss) = self
                         .sidebar
                         .update(cx, |s, cx| s.session_action_receipt(token, &result, cx))
-                    {
-                        if dismiss && self.dismiss(cx) && self.focus.is_focused(window) {
-                            self.focus_editor(window, cx);
-                        }
-                        return;
+                {
+                    if dismiss && self.dismiss(cx) && self.focus.is_focused(window) {
+                        self.focus_editor(window, cx);
                     }
+                    return;
                 }
             }
             Queue => {

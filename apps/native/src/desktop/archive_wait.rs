@@ -6,7 +6,6 @@ use sidebar::sessions::waiting;
 impl Conversation {
     /// Only a pending request follows the end of a partial timeline. Its
     /// outcome belongs to the original Turn, even after newer work starts.
-
     pub(in crate::desktop) fn archive_wait_line(
         &self,
         index: Option<usize>,

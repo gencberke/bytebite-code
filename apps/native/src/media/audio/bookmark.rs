@@ -67,8 +67,10 @@ pub(super) struct Bookmark {
     pub link: String,
 }
 
+type Entries = VecDeque<(Arc<Bookmark>, Duration)>;
+
 #[derive(Clone, Default)]
-pub(in crate::media) struct Bookmarks(Arc<Mutex<VecDeque<(Arc<Bookmark>, Duration)>>>);
+pub(in crate::media) struct Bookmarks(Arc<Mutex<Entries>>);
 
 impl Bookmarks {
     pub(in crate::media) fn resume(&self, recording: &Recording) -> Duration {

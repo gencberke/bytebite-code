@@ -587,7 +587,7 @@ impl Inspector {
             self.visible = true;
             self.resume_panel(window, cx);
         } else if self.sync_side(saved, window, cx) {
-            return;
+            // It already refreshed what it shows.
         } else if read_only_changed && self.task_id().is_some() {
             self.tasks.leave();
             self.reload(window, cx);

@@ -155,6 +155,8 @@ impl PendingRead {
     }
 }
 
+// One short-lived result per delivery check.
+#[allow(clippy::large_enum_variant)]
 pub enum CheckStatus {
     Received(CommandOutcome),
     Unclaimed { remaining: bool },

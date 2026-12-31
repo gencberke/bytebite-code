@@ -377,7 +377,7 @@ fn main() -> anyhow::Result<()> {
             }
             Err(error) => {
                 eprintln!("Could not open {APP_NAME}. {error}");
-                let _ = cx.update(|cx| finish_quit(cx));
+                cx.update(|cx| finish_quit(cx));
             }
         })
         .detach();

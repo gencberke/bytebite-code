@@ -234,7 +234,7 @@ impl Desktop {
             &view,
             window,
             move |this, view, event: &conversation::Event, w, cx| {
-                if this.tabs.get(&key) == Some(&view) {
+                if this.tabs.get(&key) == Some(view) {
                     this.handle_conversation(key, event, w, cx);
                 }
             },

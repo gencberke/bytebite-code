@@ -99,14 +99,13 @@ impl PeerView {
         }
         // The new route is seeded and authorized before the old pane can
         // lose its editor. Returning a sibling merges only the same visit.
-        if let Some((old, parked)) = replacing {
-            if old.entity_id() == cx.entity_id()
+        if let Some((old, parked)) = replacing
+            && (old.entity_id() == cx.entity_id()
                 || old == owner
                 || old.read(cx).peer.same_draft_owner(&self.peer) != linked
-                || !old.update(cx, |v, cx| v.park_into(parked, linked.then_some(owner), cx))
-            {
-                return false;
-            }
+                || !old.update(cx, |v, cx| v.park_into(parked, linked.then_some(owner), cx)))
+        {
+            return false;
         }
         // No fallible steps after parking. Move existing local work only.
         // The new reader still requires a live grant to fetch any host data.

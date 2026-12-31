@@ -657,8 +657,7 @@ weakened to make a number fit.
 
 All nine slices are implemented and reviewed. The owner decides what happens to
 rule 4, then [step 7](native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance)
-can start. Before it, compile Windows and Linux and clear the older Clippy
-findings that keep the full check red.
+can start. Before it, compile Windows and Linux and run the full check.
 
 ## Implementation review
 
@@ -839,7 +838,6 @@ Measured from `d706b08e` to `0c434e6e`.
   Antigravity, and `agent_endpoint` for Codex and Claude. The other targets
   passed on the identical engine and adapter sources before the merge. No
   native, client, engine or adapter test name was removed in the phase.
-- **Full check:** not run. Its Clippy step fails on findings older than this
-  phase: 102 in the native app and client, and `needless_bool` in the contracts
-  and Codex crates.
+- **Full check:** not run. Its Clippy step failed on findings older than this
+  phase. They were cleared right after it, and that step now passes on macOS.
 - **Not covered:** Windows and Linux were not built.

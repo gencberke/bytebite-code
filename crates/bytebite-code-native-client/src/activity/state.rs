@@ -137,17 +137,17 @@ pub fn session_state(session: &SessionSummary, has_background_task: bool) -> Ses
             SessionState::NeedsAnswer
         };
     }
-    if let Some(children) = &session.child_requests {
-        if !children.is_empty() {
-            return if children
-                .iter()
-                .any(|child| child.requests > child.questions)
-            {
-                SessionState::NeedsApproval
-            } else {
-                SessionState::NeedsAnswer
-            };
-        }
+    if let Some(children) = &session.child_requests
+        && !children.is_empty()
+    {
+        return if children
+            .iter()
+            .any(|child| child.requests > child.questions)
+        {
+            SessionState::NeedsApproval
+        } else {
+            SessionState::NeedsAnswer
+        };
     }
     let status = shell_turn_status(session);
     if matches!(status, TurnStatus::Working | TurnStatus::Stopping) {
@@ -172,10 +172,11 @@ pub fn session_state(session: &SessionSummary, has_background_task: bool) -> Ses
     {
         return SessionState::Working;
     }
-    if let Some(unavailable) = session.continuation_unavailable_reason.as_deref() {
-        if unavailable != PROVIDER_REMOVED_REASON && unavailable != PROFILE_RETIRED_REASON {
-            return SessionState::Error;
-        }
+    if let Some(unavailable) = session.continuation_unavailable_reason.as_deref()
+        && unavailable != PROVIDER_REMOVED_REASON
+        && unavailable != PROFILE_RETIRED_REASON
+    {
+        return SessionState::Error;
     }
     if status == TurnStatus::Completed {
         SessionState::Done

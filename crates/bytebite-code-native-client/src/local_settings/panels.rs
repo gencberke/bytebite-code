@@ -256,12 +256,12 @@ impl SavedPanel {
         true
     }
     fn show_side(&mut self) {
-        if self.active_tab_id == "new" {
-            if let Some(i) = self.tabs.iter().position(|t| t.kind == "new") {
-                self.tabs.remove(i);
-                if !self.tabs.iter().any(|t| t.kind == SIDE) {
-                    self.tabs.insert(i, Entry::tool(SIDE));
-                }
+        if self.active_tab_id == "new"
+            && let Some(i) = self.tabs.iter().position(|t| t.kind == "new")
+        {
+            self.tabs.remove(i);
+            if !self.tabs.iter().any(|t| t.kind == SIDE) {
+                self.tabs.insert(i, Entry::tool(SIDE));
             }
         }
         if !self.tabs.iter().any(|t| t.kind == SIDE) {

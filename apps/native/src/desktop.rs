@@ -867,7 +867,7 @@ impl Desktop {
                     this.panel_changed(source, id, workspace, panel, window, cx);
                     return;
                 }
-                if !this.focus_inspector_source(&source, window, cx) {
+                if !this.focus_inspector_source(source, window, cx) {
                     return;
                 }
                 match event {

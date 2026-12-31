@@ -261,6 +261,7 @@ impl Desktop {
     // groups keep just one sibling's nested collection mounted at a time.
 }
 impl Conversation {
+    #[allow(clippy::too_many_arguments)]
     fn receipt_children(
         &self,
         scope: &Scope,

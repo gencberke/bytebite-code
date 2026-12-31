@@ -89,9 +89,11 @@ pub struct HtmlFrame {
     pub error: Option<String>,
 }
 
+type DrawFrame = Box<dyn Fn(&App) -> Option<HtmlFrame>>;
+
 pub(super) struct Preview {
     id: String,
-    frame: Box<dyn Fn(&App) -> Option<HtmlFrame>>,
+    frame: DrawFrame,
     playback: Option<crate::media::VideoPlayback>,
 }
 

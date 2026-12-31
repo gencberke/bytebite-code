@@ -133,6 +133,7 @@ impl Conversation {
         format!("output-{field:?}")
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn output_slice(
         &self,
         item: &HistoryItem,
@@ -193,6 +194,7 @@ impl Conversation {
         body
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn large_field(
         &self,
         item: &HistoryItem,

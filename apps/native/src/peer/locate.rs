@@ -128,11 +128,9 @@ fn locate(
                 | TagEnd::Item
                 | TagEnd::CodeBlock
                 | TagEnd::TableCell,
-            ) => {
-                if !visible.ends_with(' ') {
-                    visible.push(' ');
-                    spans.push(source);
-                }
+            ) if !visible.ends_with(' ') => {
+                visible.push(' ');
+                spans.push(source);
             }
             _ => {}
         }

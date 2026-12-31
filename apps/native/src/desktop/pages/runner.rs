@@ -145,7 +145,7 @@ impl Desktop {
                 cx.notify();
                 false
             };
-            if !matches!(this.update_in(cx, &valid), Ok(true)) {
+            if !matches!(this.update_in(cx, valid), Ok(true)) {
                 return;
             }
             let host = preview::PageHost::open(cx, Some(failure), move || {

@@ -332,7 +332,7 @@ impl Desktop {
             &editor,
             window,
             move |this, source, event: &CheckoutEvent, window, cx| {
-                if this.checkout.as_ref() != Some(&source) {
+                if this.checkout.as_ref() != Some(source) {
                     return;
                 }
                 if matches!(event, CheckoutEvent::Switching) {

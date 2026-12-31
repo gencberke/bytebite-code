@@ -624,19 +624,19 @@ impl Desktop {
             self.tabs[&key].update(cx, |tab, cx| tab.composer(width < 470., cx))
         });
         let tab = self.tabs[&key].read(cx);
-        if let Some(control) = tab.history.as_ref().map(|h| &h.control) {
-            if control.extension_proposal.is_some() {
-                foot = foot.child(button(
-                    format!("extension-request-{key}"),
-                    "Review in Extensions",
-                    p,
-                    cx,
-                    move |this, w, cx| {
-                        this.activate(key, w, cx);
-                        this.show_extensions(None, w, cx);
-                    },
-                ));
-            }
+        if let Some(control) = tab.history.as_ref().map(|h| &h.control)
+            && control.extension_proposal.is_some()
+        {
+            foot = foot.child(button(
+                format!("extension-request-{key}"),
+                "Review in Extensions",
+                p,
+                cx,
+                move |this, w, cx| {
+                    this.activate(key, w, cx);
+                    this.show_extensions(None, w, cx);
+                },
+            ));
         }
         if let Some(reason) = self.tab(key, cx).and_then(|t| t.continuation_block(cx)) {
             foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
@@ -1292,7 +1292,7 @@ impl Conversation {
                             Block::Page { label, path } => self.page_link(
                                 pages::Page {
                                     tab: key,
-                                    generation: generation,
+                                    generation,
                                     origin: pages::Origin::Reply {
                                         turn: item.turn_id.clone(),
                                         item: item.id.clone(),

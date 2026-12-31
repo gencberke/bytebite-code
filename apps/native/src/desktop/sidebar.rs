@@ -1017,6 +1017,7 @@ impl Sidebar {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sidebar_session(
         &self,
         s: &SessionSummary,

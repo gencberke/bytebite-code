@@ -127,7 +127,7 @@ impl Conversation {
                         if let Some(last) = p.drag.replace(e.position) {
                             p.moved = true;
                             if p.scale > 1. {
-                                p.offset = p.offset + (e.position - last);
+                                p.offset += e.position - last;
                             }
                         }
                     });
@@ -158,7 +158,7 @@ impl Conversation {
                     if e.modifiers.control {
                         p.scale((delta.y.as_f32() * 0.01).exp());
                     } else {
-                        p.offset = p.offset + delta;
+                        p.offset += delta;
                     }
                 });
             }))

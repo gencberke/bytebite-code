@@ -51,6 +51,8 @@ use uuid::Uuid;
 
 use crate::remote::owned_read;
 
+// Emitted once per click, never stored.
+#[allow(clippy::large_enum_variant)]
 pub enum PeerEvent {
     Edited,
     Archived(crate::remote::archive::ArchiveCandidate),

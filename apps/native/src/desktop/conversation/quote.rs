@@ -331,6 +331,49 @@ impl Conversation {
         )
     }
 }
+
+impl Desktop {
+    pub(super) fn quote_into_main(
+        &mut self,
+        parent: &str,
+        text: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let Some(target) = self
+            .model
+            .read(cx)
+            .session(parent)
+            .filter(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
+        else {
+            return;
+        };
+        let Some(main) = self
+            .tabs
+            .iter()
+            .find_map(|(&id, t)| (t.read(cx).session.as_ref() == Some(&target.id)).then_some(id))
+        else {
+            self.notices
+                .show("Open the main session before adding a quote.".into(), cx);
+            cx.notify();
+            return;
+        };
+        if self.tabs[&main].read(cx).opening.is_some() {
+            self.notices
+                .show("Wait for the main session to finish opening.".into(), cx);
+            cx.notify();
+            return;
+        }
+        if let Err(error) = self.tabs[&main].update(cx, |tab, cx| tab.save_quote(text, "", cx)) {
+            self.notices.show(error, cx);
+            cx.notify();
+            return;
+        }
+        self.focus_main_after_quote(main, w, cx);
+        cx.notify();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Draft, ReviewComment, Saved, add, append};
@@ -418,46 +461,5 @@ mod tests {
         assert_eq!(draft.outgoing_text(), "> why?\n\nfirst");
         assert_eq!(add(&mut draft, "why?", "second"), Ok(true));
         assert_eq!(draft.comments.len(), 2);
-    }
-}
-impl Desktop {
-    pub(super) fn quote_into_main(
-        &mut self,
-        parent: &str,
-        text: &str,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) {
-        let Some(target) = self
-            .model
-            .read(cx)
-            .session(parent)
-            .filter(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
-        else {
-            return;
-        };
-        let Some(main) = self
-            .tabs
-            .iter()
-            .find_map(|(&id, t)| (t.read(cx).session.as_ref() == Some(&target.id)).then_some(id))
-        else {
-            self.notices
-                .show("Open the main session before adding a quote.".into(), cx);
-            cx.notify();
-            return;
-        };
-        if self.tabs[&main].read(cx).opening.is_some() {
-            self.notices
-                .show("Wait for the main session to finish opening.".into(), cx);
-            cx.notify();
-            return;
-        }
-        if let Err(error) = self.tabs[&main].update(cx, |tab, cx| tab.save_quote(text, "", cx)) {
-            self.notices.show(error, cx);
-            cx.notify();
-            return;
-        }
-        self.focus_main_after_quote(main, w, cx);
-        cx.notify();
     }
 }

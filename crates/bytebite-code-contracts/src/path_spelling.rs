@@ -66,16 +66,13 @@ pub fn shown(path: &str, folder: &Path) -> String {
 /// verbatim prefix unless a component ends in a dot or space (which Win32
 /// alters in the plain spelling).
 pub fn same_path(left: &Path, right: &Path) -> bool {
-    if left == right {
-        return true;
-    }
     #[cfg(windows)]
     {
-        windows::same_path(left, right)
+        left == right || windows::same_path(left, right)
     }
     #[cfg(not(windows))]
     {
-        false
+        left == right
     }
 }
 

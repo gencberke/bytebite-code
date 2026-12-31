@@ -245,9 +245,7 @@ impl Sidebar {
         result: &Result<CommandReceipt, String>,
         cx: &mut Cx,
     ) -> Option<bool> {
-        let Some(edit) = self.sidebar_state.session_edit.as_mut() else {
-            return None;
-        };
+        let edit = self.sidebar_state.session_edit.as_mut()?;
         if !edit.resolve(token, result) {
             return None;
         }

@@ -98,10 +98,7 @@ impl ActivityFilters {
                 return false;
             }
         }
-        if !self.date.is_empty() && session.last_activity_at_ms < since_ms {
-            return false;
-        }
-        true
+        self.date.is_empty() || session.last_activity_at_ms >= since_ms
     }
 
     fn matches_project(&self, computer: &str, session: &SessionSummary) -> bool {

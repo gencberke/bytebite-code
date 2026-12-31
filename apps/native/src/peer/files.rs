@@ -175,6 +175,8 @@ impl PeerView {
     }
 }
 
+// One value per open panel.
+#[allow(clippy::large_enum_variant)]
 enum View {
     Browse,
     Upload {

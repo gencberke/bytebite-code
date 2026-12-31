@@ -9,6 +9,9 @@ mod runner;
 use gpui_component::WindowExt;
 use recovery::{Pending, Recovery};
 
+#[cfg(feature = "driver")]
+type Observation = Box<dyn Fn() -> Option<bool>>;
+
 pub(super) struct Cards {
     recovery: Entity<Recovery>,
     entries: HashMap<String, Card>,
@@ -16,7 +19,7 @@ pub(super) struct Cards {
     #[cfg(feature = "driver")]
     pub(super) driver_starts: usize,
     #[cfg(feature = "driver")]
-    observations: std::cell::RefCell<Vec<Box<dyn Fn() -> Option<bool>>>>,
+    observations: std::cell::RefCell<Vec<Observation>>,
 }
 
 #[derive(Clone)]

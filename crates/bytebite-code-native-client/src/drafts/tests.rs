@@ -40,7 +40,10 @@ fn large_edits_keep_trailing_whitespace_and_the_pending_command_across_reopen() 
         drop(store);
         let store = DraftStore::open(dir.path()).unwrap();
         assert_eq!(store.load(LOCAL, &key).unwrap(), edit);
-        assert_eq!(store.pending(LOCAL, &key).unwrap(), [original.clone()]);
+        assert_eq!(
+            store.pending(LOCAL, &key).unwrap(),
+            std::slice::from_ref(&original)
+        );
     }
 }
 
@@ -157,7 +160,10 @@ fn only_an_unconfirmed_side_message_can_be_recovered_after_restart() {
                 .prepare_side(&key, &draft("new"), send("other", "new"))
                 .is_err()
         );
-        assert_eq!(store.pending(LOCAL, &key).unwrap(), [command.clone()]);
+        assert_eq!(
+            store.pending(LOCAL, &key).unwrap(),
+            std::slice::from_ref(&command)
+        );
         assert_eq!(
             store
                 .settle_side(&key, &receipt(&command, accepted))
@@ -1064,7 +1070,10 @@ fn interrupted_sqlite_write_recovers_the_last_committed_composer_before_cleanup(
         );
         let store = DraftStore::open(dir.path()).unwrap();
         assert_eq!(store.load(LOCAL, &key).unwrap(), saved);
-        assert_eq!(store.pending(LOCAL, &session).unwrap(), [op.clone()]);
+        assert_eq!(
+            store.pending(LOCAL, &session).unwrap(),
+            std::slice::from_ref(&op)
+        );
     }
 }
 
@@ -1086,7 +1095,10 @@ fn failed_admission_restores_older_actions_and_never_forgets_a_retry() {
     store.save(LOCAL, &key, &draft("B")).unwrap();
     let next = prepare(send("next", "B"));
     assert!(store.not_dispatched(&key, "next", next.admission).unwrap());
-    assert_eq!(store.pending(LOCAL, &key).unwrap(), [prior.command.clone()]);
+    assert_eq!(
+        store.pending(LOCAL, &key).unwrap(),
+        std::slice::from_ref(&prior.command)
+    );
     assert_eq!(store.load(LOCAL, &key).unwrap(), draft("B"));
     store.save(LOCAL, &key, &draft("A")).unwrap();
     let retry = prepare(send("retry", "A"));
@@ -1243,7 +1255,10 @@ fn correcting_an_unconfirmed_message_preserves_both_receipts_after_restart() {
     let late = store.settle(LOCAL, &key, &receipt(&first, true)).unwrap();
     assert!(late.matched_attempt && late.uncertain);
     assert_eq!(late.draft, draft("corrected"));
-    assert_eq!(store.pending(LOCAL, &key).unwrap(), [corrected.clone()]);
+    assert_eq!(
+        store.pending(LOCAL, &key).unwrap(),
+        std::slice::from_ref(&corrected)
+    );
     let settled = store
         .settle(LOCAL, &key, &receipt(&corrected, true))
         .unwrap();
@@ -1306,7 +1321,10 @@ fn a_late_alternate_receipt_cannot_consume_the_same_text_typed_again() {
     store.save(LOCAL, &key, &edited).unwrap();
     drop(store);
     let store = DraftStore::open(dir.path()).unwrap();
-    assert_eq!(store.pending(LOCAL, &key).unwrap(), [queue.clone()]);
+    assert_eq!(
+        store.pending(LOCAL, &key).unwrap(),
+        std::slice::from_ref(&queue)
+    );
     assert!(store.retry(LOCAL, &key, true).unwrap().is_none());
     let late = store.settle(LOCAL, &key, &receipt(&queue, true)).unwrap();
     assert!(late.matched_attempt && !late.uncertain);

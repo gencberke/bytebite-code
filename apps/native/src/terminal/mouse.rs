@@ -80,7 +80,7 @@ impl Tracking {
         };
         let (x, y) = cell;
         if mode != Mode::Press {
-            code |= u8::from(modifiers.alt) * 8 | u8::from(modifiers.control) * 16;
+            code |= (u8::from(modifiers.alt) * 8) | (u8::from(modifiers.control) * 16);
         }
         let release = matches!(action, Action::Up(_));
         if matches!(action, Action::Move(_)) && self.last == Some((x, y, code)) {

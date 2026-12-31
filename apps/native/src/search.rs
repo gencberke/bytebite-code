@@ -231,6 +231,8 @@ impl BuiltRow {
     }
 }
 
+// One short-lived result per opened row.
+#[allow(clippy::large_enum_variant)]
 enum OpenOutcome {
     Opened {
         session_id: String,
@@ -1299,12 +1301,11 @@ impl SearchView {
             }
         }
 
-        if selection_changed {
-            if let Some((section, row)) = self.selected {
-                if let Some(flat) = self.flat_index_for(section, row) {
-                    self.scroll_handle.scroll_to_item(flat);
-                }
-            }
+        if selection_changed
+            && let Some((section, row)) = self.selected
+            && let Some(flat) = self.flat_index_for(section, row)
+        {
+            self.scroll_handle.scroll_to_item(flat);
         }
 
         let list = div()
@@ -1340,6 +1341,7 @@ impl SearchView {
         panel_shell(palette, children, cx)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_row(
         &self,
         row: &BuiltRow,

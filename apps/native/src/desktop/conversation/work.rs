@@ -311,26 +311,6 @@ impl Conversation {
         any.then_some(row)
     }
 }
-#[cfg(test)]
-mod tests {
-    use super::{Command, Read, describe, segments};
-    #[test]
-    fn large_output_segments_keep_every_utf8_byte() {
-        let text = format!("a{}\n{}", "🦈".repeat(3100), "é".repeat(40000));
-        let mut edges = segments(&text);
-        edges.push(text.len());
-        assert!(edges.len() > 3);
-        for pair in edges.windows(2) {
-            assert!(text.is_char_boundary(pair[0]) && pair[1] - pair[0] <= 16384);
-        }
-    }
-    #[test]
-    fn tool_headings_distinguish_live_work_from_past_work() {
-        assert_eq!(describe(Command, true, 1), "Running a command");
-        assert_eq!(describe(Command, false, 2), "Ran 2 commands");
-        assert_eq!(describe(Read, true, 1), "Reading 1 file");
-    }
-}
 
 // A mounted disclosure owns its pending read. Unmounting drops the GPUI
 // task, and a blocking worker checks its weak lease between text chunks.
@@ -856,7 +836,6 @@ fn verb(kind: ToolActionKind, status: WorkStatus) -> String {
 impl Conversation {
     /// A multi-megabyte reply or diff must not create millions of native
     /// text layouts. The pager is local to the mounted, expanded field.
-
     pub(super) fn tool_text(
         &self,
         id: String,
@@ -1351,4 +1330,25 @@ pub(super) fn segments(text: &str) -> Vec<usize> {
         start = end;
     }
     starts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Command, Read, describe, segments};
+    #[test]
+    fn large_output_segments_keep_every_utf8_byte() {
+        let text = format!("a{}\n{}", "🦈".repeat(3100), "é".repeat(40000));
+        let mut edges = segments(&text);
+        edges.push(text.len());
+        assert!(edges.len() > 3);
+        for pair in edges.windows(2) {
+            assert!(text.is_char_boundary(pair[0]) && pair[1] - pair[0] <= 16384);
+        }
+    }
+    #[test]
+    fn tool_headings_distinguish_live_work_from_past_work() {
+        assert_eq!(describe(Command, true, 1), "Running a command");
+        assert_eq!(describe(Command, false, 2), "Ran 2 commands");
+        assert_eq!(describe(Read, true, 1), "Reading 1 file");
+    }
 }

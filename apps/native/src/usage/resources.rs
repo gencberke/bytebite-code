@@ -44,17 +44,17 @@ pub(crate) fn view(sample: &ResourceUsageSample) -> ResourceView {
     for row in &sample.rows {
         let provider = display_name(&row.provider);
         let (cpu_label, memory_label) = figures(&row.figures);
-        if row.sessions.len() == 1 {
-            if let Some(only) = row.sessions.first() {
-                sessions.push(ResourceSessionRow {
-                    id: only.session_id.clone(),
-                    title: only.title.clone(),
-                    provider,
-                    cpu_label,
-                    memory_label,
-                });
-                continue;
-            }
+        if row.sessions.len() == 1
+            && let Some(only) = row.sessions.first()
+        {
+            sessions.push(ResourceSessionRow {
+                id: only.session_id.clone(),
+                title: only.title.clone(),
+                provider,
+                cpu_label,
+                memory_label,
+            });
+            continue;
         }
         runtimes.push(ResourceRuntimeRow {
             provider,

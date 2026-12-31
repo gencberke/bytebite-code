@@ -194,6 +194,7 @@ impl Preferences {
         tiles
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn area<T: Copy + PartialEq + 'static>(
         &self,
         title: &'static str,

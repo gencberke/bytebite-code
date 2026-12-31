@@ -1094,8 +1094,7 @@ impl Desktop {
                 rail.sync_activity_computers(observe && !this.closing(), cx)
             });
             if !listing {
-                this.sidebar
-                    .update(cx, |s, cx| activity::preview::dismiss(s, cx));
+                this.sidebar.update(cx, activity::preview::dismiss);
             }
             let deadline = refresh
                 .get()
@@ -1408,12 +1407,14 @@ impl Desktop {
         if self.return_from_page(window, cx) {
             cx.stop_propagation();
             return;
-        } else if target == self.state(cx).active
+        }
+        if target == self.state(cx).active
             && view.is_some_and(|view| view.update(cx, |tab, cx| tab.escape_passage(cx)))
         {
             cx.stop_propagation();
             return;
-        } else if let Some(tab) = self.tab(target, cx)
+        }
+        if let Some(tab) = self.tab(target, cx)
             && tab.input.focus_handle(cx).is_focused(window)
             && let Some(turn) = (if tab.is_side(cx) {
                 tab.side_stop_turn(cx)

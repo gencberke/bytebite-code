@@ -554,6 +554,7 @@ impl Scope {
         body
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn collection<T: Send + Sync + 'static>(
         &self,
         conversation: &Conversation,

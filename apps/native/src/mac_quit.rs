@@ -60,7 +60,10 @@ pub(super) fn install() -> anyhow::Result<()> {
             ffi::class_addMethod(
                 std::ptr::from_ref(class).cast_mut(),
                 selector,
-                std::mem::transmute::<_, objc2::runtime::Imp>(method),
+                std::mem::transmute::<
+                    extern "C-unwind" fn(&AnyObject, Sel, &NSApplication) -> Reply,
+                    objc2::runtime::Imp,
+                >(method),
                 c"Q@:@".as_ptr(),
             )
             .as_bool()

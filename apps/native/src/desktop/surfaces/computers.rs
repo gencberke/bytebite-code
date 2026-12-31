@@ -428,6 +428,7 @@ impl Desktop {
         self.reader_focused(key, window, cx);
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::desktop) fn mount_reader(
         &mut self,
         key: TabId,
@@ -502,12 +503,12 @@ impl Desktop {
                     PeerEvent::Archived(row) => this.sidebar.update(cx, |rail, cx| {
                         rail.confirm_peer_archive(row.clone(), window, cx)
                     }),
-                    _ if this.state(cx).focused_tab() != key => return,
+                    _ if this.state(cx).focused_tab() != key => (),
                     PeerEvent::Edited => {
                         this.moved(cx);
                         this.supersede_traversal();
                     }
-                    _ if !this.leave_peer(window, cx) => return,
+                    _ if !this.leave_peer(window, cx) => (),
                     PeerEvent::Close => {
                         this.sync_surface(window, cx);
                         if archive {

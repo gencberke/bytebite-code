@@ -2,11 +2,14 @@
 use gpui::{Context, Task};
 use std::time::Duration;
 
+/// The deadline a view sleeps until.
+pub type Wake = Option<(i64, Task<()>)>;
+
 /// Keep the existing task across renders while its deadline is unchanged.
 /// Dropping the slot cancels the timer on hide, replacement or teardown.
 pub fn sync_clock<T: 'static>(
     owner: &mut T,
-    slot: fn(&mut T) -> &mut Option<(i64, Task<()>)>,
+    slot: fn(&mut T) -> &mut Wake,
     visible: bool,
     deadline: i64,
     cx: &mut Context<T>,

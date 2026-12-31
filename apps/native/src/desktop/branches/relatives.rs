@@ -132,51 +132,6 @@ impl Conversation {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{ForkMarker, SessionSummary, archive_entry, linked};
-    use bytebite_code_contracts::{ArchiveReason, SessionArchive, SessionFork};
-    use serde_json::json;
-
-    #[test]
-    fn archived_fork_requires_the_original_source_and_matching_marker() {
-        let source: SessionSummary = serde_json::from_value(json!({
-            "id":"source","title":"Original","workspace":"/test","provider":"test","providerInstance":"instance",
-            "providerConversationReference":"native",
-            "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"completed",
-            "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
-        })).unwrap();
-        let marker = ForkMarker {
-            fork_id: "child".into(),
-            after_position: 5,
-        };
-        let mut child = source.clone();
-        child.id = marker.fork_id.clone();
-        child.provider_conversation_reference = None;
-        child.fork = Some(Box::new(SessionFork {
-            source_id: source.id.clone(),
-            source_reference: "native".into(),
-            turn_id: "reply".into(),
-            position: 2,
-            boundary: Some("boundary".into()),
-        }));
-        assert!(linked(&source, &marker, &child));
-        assert!(archive_entry(&child, None).is_none());
-        child.archive = Some(SessionArchive {
-            archived_at_ms: 17.,
-            reason: ArchiveReason::Manual,
-        });
-        let entry = archive_entry(&child, None).unwrap();
-        assert_eq!(entry.session_id, marker.fork_id);
-        assert_eq!(entry.archived_at_ms, 17.);
-        assert!(linked(&source, &marker, &child));
-        child.fork.as_mut().unwrap().source_reference.clear();
-        assert!(!linked(&source, &marker, &child));
-        child.fork.as_mut().unwrap().source_reference = "native".into();
-        child.provider_instance = "other".into();
-        assert!(!linked(&source, &marker, &child));
-    }
-}
 impl Desktop {
     pub(in crate::desktop) fn visit_fork(
         &mut self,
@@ -227,5 +182,51 @@ impl Desktop {
                 s.notices.show("Could not verify this fork.".into(), cx);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ForkMarker, SessionSummary, archive_entry, linked};
+    use bytebite_code_contracts::{ArchiveReason, SessionArchive, SessionFork};
+    use serde_json::json;
+
+    #[test]
+    fn archived_fork_requires_the_original_source_and_matching_marker() {
+        let source: SessionSummary = serde_json::from_value(json!({
+            "id":"source","title":"Original","workspace":"/test","provider":"test","providerInstance":"instance",
+            "providerConversationReference":"native",
+            "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":"completed",
+            "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
+        })).unwrap();
+        let marker = ForkMarker {
+            fork_id: "child".into(),
+            after_position: 5,
+        };
+        let mut child = source.clone();
+        child.id = marker.fork_id.clone();
+        child.provider_conversation_reference = None;
+        child.fork = Some(Box::new(SessionFork {
+            source_id: source.id.clone(),
+            source_reference: "native".into(),
+            turn_id: "reply".into(),
+            position: 2,
+            boundary: Some("boundary".into()),
+        }));
+        assert!(linked(&source, &marker, &child));
+        assert!(archive_entry(&child, None).is_none());
+        child.archive = Some(SessionArchive {
+            archived_at_ms: 17.,
+            reason: ArchiveReason::Manual,
+        });
+        let entry = archive_entry(&child, None).unwrap();
+        assert_eq!(entry.session_id, marker.fork_id);
+        assert_eq!(entry.archived_at_ms, 17.);
+        assert!(linked(&source, &marker, &child));
+        child.fork.as_mut().unwrap().source_reference.clear();
+        assert!(!linked(&source, &marker, &child));
+        child.fork.as_mut().unwrap().source_reference = "native".into();
+        child.provider_instance = "other".into();
+        assert!(!linked(&source, &marker, &child));
     }
 }
