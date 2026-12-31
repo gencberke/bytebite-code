@@ -207,7 +207,9 @@ impl Desktop {
         {
             return;
         }
-        if self.tabs[&key].read(cx).saving.pending() && !self.persist(key, cx) {
+        if self.tabs[&key].read(cx).saving.pending()
+            && !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx))
+        {
             cx.notify();
             return;
         }

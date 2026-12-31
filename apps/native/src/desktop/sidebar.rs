@@ -11,7 +11,7 @@ pub(super) use activity::Indicator;
 use activity::preview as tip;
 use bytebite_code_native_client::session_preview::Request as PreviewRequest;
 mod peek;
-pub(super) use peek::StatusPosition;
+pub(super) use peek::{Peek, StatusPosition};
 mod projects;
 pub(super) mod sessions;
 use super::*;
@@ -142,7 +142,6 @@ impl Render for SessionRows {
 #[derive(Default)]
 pub(super) struct State {
     pub(super) undo: archive_undo::Undo,
-    peek: peek::Peek,
     preview: Option<tip::Preview>,
     #[cfg(feature = "driver")]
     pub(super) peek_visible: std::cell::Cell<bool>,
@@ -1608,7 +1607,7 @@ impl tip::List for Sidebar {
             || self.sidebar_state.session_edit.is_some()
             || self.state(cx).attachment
             || self.state(cx).expanded
-            || (!self.state(cx).sidebar && self.sidebar_state.peek != peek::Peek::Open)
+            || (!self.state(cx).sidebar && self.state(cx).peek != Peek::Open)
             || window_state::modal_blocks_input(
                 &self.services.window_state,
                 self.state(cx).expanded,
@@ -1739,10 +1738,5 @@ mod tests {
                 ..
             })
         ));
-    }
-}
-impl Sidebar {
-    pub(super) fn reset_peek(&mut self) {
-        self.sidebar_state.peek = Default::default();
     }
 }

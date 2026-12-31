@@ -5,25 +5,6 @@ use bytebite_code_native_client::workspace_access::LocalTarget;
 mod attachments;
 pub(super) use attachments::receipt_hints;
 
-const SAVE_FAILURE: &str = "Could not save draft changes. ";
-
-/// A completed debounce timer does not imply a successful write.
-#[derive(Default)]
-pub(super) enum DraftSave {
-    #[default]
-    Saved,
-    Scheduled {
-        _timer: Task<()>,
-    },
-    Failed,
-}
-
-impl DraftSave {
-    pub(super) fn pending(&self) -> bool {
-        !matches!(self, Self::Saved)
-    }
-}
-
 pub(super) use edits::Mode;
 
 /// Only a proven acceptance can replace editor text. Leave the original
@@ -37,87 +18,6 @@ pub(super) struct Deferred {
 }
 
 impl Desktop {
-    pub(super) fn schedule_save(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        let timer = cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(110))
-                .await;
-            let _ = this.update_in(cx, |this, _, cx| {
-                let warned = this
-                    .notices
-                    .read(cx)
-                    .text
-                    .as_deref()
-                    .is_some_and(|s| s.starts_with(SAVE_FAILURE));
-                if this.tabs.contains_key(&key) && (!this.persist(key, cx) || warned) {
-                    cx.notify();
-                }
-                if key == this.state(cx).active
-                    && this.tab(key, cx).is_some_and(|tab| {
-                        tab.session.is_none()
-                            && tab.draft == Draft::default()
-                            && !tab.saving.pending()
-                    })
-                {
-                    this.sync_initial_provider(cx);
-                }
-            });
-        });
-        if let Some(mut tab) = self.tabs.get(&key).map(|view| view.as_mut(cx)) {
-            tab.saving = DraftSave::Scheduled { _timer: timer };
-        }
-    }
-
-    pub(super) fn persist(&mut self, key: TabId, cx: &mut App) -> bool {
-        if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
-            return true;
-        }
-        let Some(tab) = self.tab(key, cx) else {
-            return false;
-        };
-        if tab.archive.is_some() {
-            return true;
-        }
-        // A controls-only tab has no edit to flush. In particular a late
-        // first receipt must merge against the stored destination, not this
-        // placeholder. The client also rejects writes through this handle.
-        if !tab.editor.loaded() {
-            return !tab.saving.pending() && tab.draft == Draft::default();
-        }
-        if let Err(error) = self.composers.edit(&tab.editor, &tab.draft) {
-            self.tabs[&key].as_mut(cx).saving = DraftSave::Failed;
-            self.notices.show(format!("{SAVE_FAILURE}{error}"), cx);
-            return false;
-        }
-        self.tabs[&key].as_mut(cx).saving = DraftSave::Saved;
-        if self
-            .notices
-            .read(cx)
-            .text
-            .as_deref()
-            .is_some_and(|s| s.starts_with(SAVE_FAILURE))
-            && !self
-                .tabs
-                .values()
-                .map(|view| view.read(cx))
-                .any(|tab| tab.saving.pending())
-        {
-            self.notices.clear(cx);
-        }
-        true
-    }
-
-    pub(super) fn flush_drafts(&mut self, cx: &mut App) -> bool {
-        let mut saved = true;
-        for key in self.state(cx).layout.keys() {
-            // Try every modified tab even if another write failed.
-            if self.tab(key, cx).is_some_and(|tab| tab.saving.pending()) {
-                saved &= self.persist(key, cx);
-            }
-        }
-        saved
-    }
-
     fn proposal(&self, key: TabId, mode: Mode, cx: &App) -> Result<Command, String> {
         let tab = self.tabs[&key].read(cx);
         let destination = if let Some(session) = tab.session.as_deref() {
@@ -182,10 +82,10 @@ impl Desktop {
         }
         self.edit_in_place(key, cx);
         if self.tabs[&key].read(cx).intake.busy() {
-            self.wait_for_intake(key, alternate, cx);
+            self.tabs[&key].update(cx, |tab, cx| tab.wait_for_intake(alternate, cx));
             return;
         }
-        if !self.persist(key, cx) {
+        if !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
             cx.notify();
             return;
         }
@@ -194,7 +94,7 @@ impl Desktop {
             // A failed hint read must not offer a fresh action in place of a
             // receipt check. Refresh and let the user see the current choice.
             self.tabs[&key].update(cx, |tab, _| {
-                tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                tab.set_uncertain(self.composers.has_pending(&editor));
                 tab.fault = Some("Check the previous delivery before sending.".into());
             });
             cx.notify();
@@ -210,7 +110,7 @@ impl Desktop {
                 Ok(retry) if retry.is_some() == action.checking => retry,
                 Ok(_) => {
                     self.tabs[&key].update(cx, |tab, _| {
-                        tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                        tab.set_uncertain(self.composers.has_pending(&editor));
                         tab.fault =
                             Some("Delivery changed. Review the draft and try again.".into());
                     });
@@ -311,7 +211,7 @@ impl Desktop {
             }
             Err(error) => {
                 view.update(cx, |tab, _| {
-                    tab.set_uncertain(self.composers.has_pending(&editor), &self.composers);
+                    tab.set_uncertain(self.composers.has_pending(&editor));
                     tab.fault = Some(error);
                 });
             }
@@ -691,12 +591,12 @@ impl Desktop {
             {
                 return Err("Could not verify the message receipt.".into());
             }
-            if !self.persist(key, cx) {
+            if !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
                 return Err("Save the draft before retrying delivery.".into());
             }
             if let Some(other) = other
                 && self.composers.first_destination_available(&outcome)?
-                && !self.persist(other, cx)
+                && !self.tabs[&other].update(cx, |tab, cx| tab.persist(cx))
             {
                 return Err("Could not save the destination draft.".into());
             }
@@ -706,7 +606,7 @@ impl Desktop {
         match resolved {
             Err(error) => {
                 self.tabs[&key].update(cx, |tab, _| {
-                    tab.set_uncertain(true, &self.composers);
+                    tab.set_uncertain(true);
                     tab.fault = Some(error);
                 });
             }
@@ -732,7 +632,7 @@ impl Desktop {
                     .is_some_and(|sent| self.finish_side_request(dest, &receipt, sent, cx));
                 self.tabs[&dest].update(cx, |tab, cx| {
                     tab.editor = editor;
-                    tab.set_uncertain(uncertain, &self.composers);
+                    tab.set_uncertain(uncertain);
                     if receipt.accepted && preserve_side {
                         tab.fault = None;
                     } else if receipt.accepted {

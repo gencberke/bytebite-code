@@ -191,7 +191,7 @@ impl Desktop {
                         });
                     });
 
-                    self.persist(self.state(cx).active, cx);
+                    self.tabs[&self.state(cx).active].update(cx, |tab, cx| tab.persist(cx));
                 }
             }
         }
@@ -272,7 +272,7 @@ impl Desktop {
                     });
                 });
 
-                self.persist(self.state(cx).active, cx);
+                self.tabs[&self.state(cx).active].update(cx, |tab, cx| tab.persist(cx));
             }
             CommandsEvent::Manage {
                 instance,

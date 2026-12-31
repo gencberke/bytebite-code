@@ -19,8 +19,9 @@ impl Desktop {
     fn stopped_message<'a>(&self, key: TabId, cx: &'a Cx) -> Option<&'a HistoryItem> {
         if !self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
             return self
-                .recall_candidate(key, Recall::Stopped, cx)
-                .filter(|_| !self.tabs[&key].read(cx).recalling());
+                .tab(key, cx)
+                .filter(|tab| !tab.recalling())?
+                .recall_candidate(Recall::Stopped, cx);
         }
         let tab = self.tab(key, cx)?;
         let turn = tab.history.as_ref()?.control.latest_turn.as_ref()?;
@@ -72,21 +73,13 @@ impl Desktop {
         if !self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
             self.activate(key, window, cx);
             self.focus_conversation(key, window, cx);
-            self.recall_from(key, Recall::Stopped, window, cx);
+            self.tabs[&key].update(cx, |tab, cx| tab.recall(Recall::Stopped, window, cx));
             return;
         }
         let Some(draft) = self.stopped_side_request(key, &item.turn_id, cx).cloned() else {
             return;
         };
-        self.tabs[&key].update(cx, |tab, cx| {
-            tab.draft = draft;
-            tab.input.update(cx, |input, cx| {
-                let visible = navigation::editor_text(&tab.draft.text);
-                let end = visible.len();
-                input.set_value(visible, window, cx);
-                input.set_selected_range(end..end, cx);
-            });
-        });
+        self.tabs[&key].update(cx, |tab, cx| tab.set_draft(draft, window, cx));
         self.focus_conversation(key, window, cx);
         cx.notify();
     }

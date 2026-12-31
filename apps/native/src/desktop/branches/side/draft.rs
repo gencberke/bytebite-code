@@ -116,7 +116,7 @@ impl Desktop {
             else {
                 return false;
             };
-            self.save_quote(target, text, "", cx)
+            self.tabs[&target].update(cx, |tab, cx| tab.save_quote(text, "", cx))
         } else {
             let Some(editor) = self.branches.cards.drafts.get_mut(&parent) else {
                 return false;

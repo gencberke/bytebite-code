@@ -411,12 +411,17 @@ impl Desktop {
             .is_some_and(|chat| chat.pending_requests > 0)
     }
 
-    pub(in crate::desktop) fn side_focused(&self, w: &Window, cx: &gpui::App) -> bool {
-        self.side_shown(self.state(cx).active, cx)
-            && self
-                .summary(self.state(cx).active, cx)
-                .and_then(|s| self.branches.cards.focus.get(&s.id))
-                .is_some_and(|focus| focus.contains_focused(w, cx))
+    /// Focus of the Side chat beside the active Session, if it is shown.
+    pub(in crate::desktop) fn side_focus(&self, cx: &App) -> Option<&FocusHandle> {
+        let main = self.state(cx).active;
+        self.summary(main, cx)
+            .filter(|_| self.side_shown(main, cx))
+            .and_then(|s| self.branches.cards.focus.get(&s.id))
+    }
+
+    pub(in crate::desktop) fn side_focused(&self, w: &Window, cx: &App) -> bool {
+        self.side_focus(cx)
+            .is_some_and(|focus| focus.contains_focused(w, cx))
     }
 
     pub(in crate::desktop) fn focus_conversation(&self, key: TabId, w: &mut Window, cx: &mut Cx) {

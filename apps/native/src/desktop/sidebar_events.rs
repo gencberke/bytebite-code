@@ -138,7 +138,8 @@ impl Desktop {
         }
     }
     pub(super) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Cx) {
-        self.sidebar.update(cx, |s, _| s.reset_peek());
+        self.window_state
+            .update(cx, |state, _| state.peek = Default::default());
         let shown = self.window_state.update(cx, |s, _| {
             s.sidebar = !s.sidebar;
             s.sidebar
@@ -193,6 +194,7 @@ impl Desktop {
             .copied()
             .filter(|key| self.active_conversation(*key, cx))
             .collect();
+        let side_focus = self.side_focus(cx).cloned();
         let session = tab.and_then(|t| t.session.clone());
         let draft = tab.is_some_and(|t| t.session.is_none());
         let archive =
@@ -209,6 +211,7 @@ impl Desktop {
 
             s.peer_selection = peer_selection;
             s.reader = reader;
+            s.side_focus = side_focus;
             s.find = find;
             s.visible = visible;
             s.active_views = active_views;

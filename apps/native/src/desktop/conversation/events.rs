@@ -14,6 +14,18 @@ pub(in crate::desktop) enum Event {
     Recover(restart::Target, restart::Choice),
     YieldFind,
     Changed,
+    // The composer edited its draft. Work that would steal the selection is stale.
+    Edited,
+    Typed,
+    Enter(bool),
+    Blurred,
+    Focused,
+    // A saved, empty new Session can follow the default provider again.
+    Emptied,
+    // A notice that spans tabs may have lost its last cause.
+    Settled,
+    // Prepared files joined the draft. Send it if the waiting Enter still holds.
+    FilesReady(Option<bool>),
     Focus,
     Reload,
     Older,
@@ -34,10 +46,10 @@ impl Conversation {
     pub(in crate::desktop) fn visible_conversation(&self, cx: &App) -> bool {
         self.state(cx).visible.contains(&self.key)
     }
-    pub(super) fn active_conversation(&self, cx: &App) -> bool {
+    pub(in crate::desktop) fn active_conversation(&self, cx: &App) -> bool {
         self.state(cx).active_views.contains(&self.key)
     }
-    pub(super) fn closing(&self, cx: &App) -> bool {
+    pub(in crate::desktop) fn closing(&self, cx: &App) -> bool {
         self.services.submissions.read(cx).closing()
     }
     pub(super) fn can_copy_conversation(&self, cx: &App) -> bool {
@@ -48,7 +60,7 @@ impl Conversation {
             && (!state.searching || state.find)
             && self.visible_conversation(cx)
     }
-    pub(super) fn modal_blocks_input(&self, w: &mut Window, cx: &mut App) -> bool {
+    pub(in crate::desktop) fn modal_blocks_input(&self, w: &mut Window, cx: &mut App) -> bool {
         window_state::modal_blocks_input(
             &self.services.window_state,
             self.state(cx).expanded,
@@ -56,6 +68,20 @@ impl Conversation {
             w,
             cx,
         )
+    }
+    /// Something is in front of the page this conversation shows.
+    pub(super) fn page_covered(&self, w: &mut Window, cx: &mut App) -> bool {
+        use gpui_component::WindowExt;
+        let state = self.state(cx);
+        !w.is_visible()
+            || self.closing(cx)
+            || state.covered()
+            || state.peeking()
+            || state.expanded
+            || state.attachment
+            || state.popover.is_some()
+            || state.gallery
+            || w.has_active_dialog(cx)
     }
     pub(super) fn copy_cancelled(&mut self, cx: &mut ViewCx) {
         self.services
@@ -118,6 +144,57 @@ impl Desktop {
             Recover(target, choice) => self.run_recovery(Some(key), target, *choice, cx),
             YieldFind => self.release_find(key, cx),
             Changed => cx.notify(),
+            Edited => self.edit_in_place(key, cx),
+            Typed => {
+                self.edit_in_place(key, cx);
+                if self.state(cx).active == key {
+                    self.suggest(w, cx);
+                }
+                self.escape = None;
+                cx.notify();
+            }
+            Enter(alternate) => {
+                if self.active_conversation(key, cx)
+                    && !self.state(cx).covered()
+                    && !self.pages.is_expanded()
+                    && self.state(cx).popover.is_none()
+                    && !self.suggestions.read(cx).is_open()
+                {
+                    self.submit(key, *alternate, w, cx);
+                }
+            }
+            Blurred => {
+                if self.escape.as_ref().is_some_and(|armed| armed.tab == key) {
+                    self.escape = None;
+                    cx.notify();
+                }
+            }
+            Focused => {
+                if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
+                    self.suggestions.update(cx, |list, cx| list.hide(cx))
+                } else if self.state(cx).focused_tab() != key
+                    && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key)
+                {
+                    self.activate(key, w, cx)
+                }
+            }
+            Emptied => {
+                if self.state(cx).active == key {
+                    self.sync_initial_provider(cx);
+                }
+            }
+            Settled => self.settle_draft_notices(cx),
+            FilesReady(send) => {
+                if let Some(alternate) = send {
+                    self.submit(key, *alternate, w, cx);
+                }
+                if self.tabs[&key]
+                    .update(cx, |tab, cx| tab.intake_target(w, cx))
+                    .is_some()
+                {
+                    self.focus_editor(w, cx);
+                }
+            }
             Focus => self.focus.focus(w, cx),
             Reload => self.load(key, None, w, cx),
             Older => self.older(key, w, cx),

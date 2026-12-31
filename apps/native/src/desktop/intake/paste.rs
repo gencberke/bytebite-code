@@ -32,13 +32,12 @@ fn pasted_text(item: &ClipboardItem, inline: bool) -> Option<String> {
     item.text().filter(|text| text.len() >= LARGE_TEXT)
 }
 
-impl Desktop {
+impl Conversation {
     pub(in crate::desktop) fn paste_attachments(
         &mut self,
-        key: TabId,
         item: &ClipboardItem,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> bool {
         let text = pasted_text(item, window.modifiers().shift);
         if text.is_none()
@@ -49,21 +48,16 @@ impl Desktop {
         {
             return false;
         }
-        let Some(target) = self.intake_target(key, window, cx) else {
-            if let Some(_) = self
-                .tab(key, cx)
-                .filter(|t| t.sending.is_some() || t.intake.busy() || t.uncertain)
-            {
-                self.tabs[&key].as_mut(cx).fault =
-                    Some("Wait for this message to finish before attaching files.".into());
-                cx.notify();
+        let Some(target) = self.intake_target(window, cx) else {
+            if self.sending.is_some() || self.intake.busy() || self.uncertain {
+                self.fail(
+                    "Wait for this message to finish before attaching files.",
+                    cx,
+                );
             }
             return true;
         };
-        let Some(tab) = self.tab(key, cx) else {
-            return true;
-        };
-        let mut names = tab
+        let mut names = self
             .draft_files
             .values()
             .map(|file| file.name.to_ascii_lowercase())
@@ -79,13 +73,7 @@ impl Desktop {
                 match entry {
                     ClipboardEntry::Image(image) => {
                         if image.bytes.len() > MAX_BYTES || sources.len() >= 100 {
-                            self.tabs[&key].update(cx, |tab, _| {
-                                tab.fault = Some(
-                                    "Paste up to 100 files, each no larger than 50 MiB.".into(),
-                                );
-                            });
-
-                            cx.notify();
+                            self.fail("Paste up to 100 files, each no larger than 50 MiB.", cx);
                             return true;
                         }
                         let name =
@@ -97,7 +85,7 @@ impl Desktop {
                         // a drop, it may be written by an unrelated application.
                         // Obtain a one-time selection before opening those files.
                         if !paths.paths().is_empty() {
-                            self.pick_attachments(key, window, cx);
+                            self.pick_attachments(window, cx);
                             return true;
                         }
                     }

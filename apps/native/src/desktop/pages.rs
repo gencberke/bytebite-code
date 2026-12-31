@@ -234,7 +234,7 @@ impl Desktop {
         !window.is_visible()
             || self.closing()
             || self.state(cx).covered()
-            || self.sidebar.read(cx).sidebar_peeking()
+            || self.state(cx).peeking()
             || self.expanded_preview(cx)
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()

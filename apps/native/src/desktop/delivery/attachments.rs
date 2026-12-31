@@ -23,10 +23,10 @@ impl Conversation {
             .then_some(turn.id.as_str())
     }
 
-    pub(in crate::desktop) fn set_uncertain(&mut self, uncertain: bool, composers: &Composers) {
+    pub(in crate::desktop) fn set_uncertain(&mut self, uncertain: bool) {
         self.uncertain = uncertain;
         self.checking_delivery = false;
-        self.receipts = receipt_hints(uncertain, &self.editor, composers);
+        self.receipts = receipt_hints(uncertain, &self.editor, &self.composers);
     }
 }
 
@@ -55,7 +55,7 @@ impl Desktop {
         {
             return;
         }
-        if !self.persist(key, cx) {
+        if !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
             cx.notify();
             return;
         }
@@ -100,7 +100,7 @@ impl Desktop {
                     Ok(edits::CheckStatus::Unclaimed { remaining }) => {
                         this.tabs[&key].update(cx, |tab, _| {
                             tab.sending = None;
-                            tab.set_uncertain(remaining, &this.composers);
+                            tab.set_uncertain(remaining);
                         });
 
                         this.notices.show(

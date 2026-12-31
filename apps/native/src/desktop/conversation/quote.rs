@@ -63,19 +63,16 @@ impl Saved {
         self.index < self.entries.len() && draft.comments.starts_with(&self.entries)
     }
 
-    pub(super) fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
-        desktop.tab(key, cx).is_some_and(|tab| {
-            tab.generation == self.generation
-                && tab.session == self.session
-                && tab.archive.is_none()
-                && self.session.as_ref().is_none_or(|id| {
-                    desktop.summary(key, cx).is_some_and(|row| {
-                        &row.id == id && row.archive.is_none() && row.side_chat_parent_id.is_none()
-                    })
-                })
-                && tab.opening.is_none()
-                && self.matches(&tab.draft)
-        })
+    pub(super) fn current(&self, tab: &Conversation, cx: &App) -> bool {
+        tab.generation == self.generation
+            && tab.session == self.session
+            && tab.archive.is_none()
+            && (self.session.is_none()
+                || tab
+                    .summary(cx)
+                    .is_some_and(|row| row.archive.is_none() && row.side_chat_parent_id.is_none()))
+            && tab.opening.is_none()
+            && self.matches(&tab.draft)
     }
 
     pub(super) fn is_diff(&self) -> bool {
@@ -204,55 +201,51 @@ impl Desktop {
         }
         controls
     }
-
+}
+impl Conversation {
     // Opening history is asynchronous, but make_tab restores the input and
     // draft synchronously. A newly opened target may still be loading.
     pub(in crate::desktop) fn save_quote(
         &mut self,
-        key: TabId,
         text: &str,
         comment: &str,
-        cx: &mut Cx,
+        cx: &App,
     ) -> Result<(), String> {
-        self.edit_comments(key, cx, |draft| add(draft, text, comment))
+        self.edit_comments(cx, |draft| add(draft, text, comment))
     }
 
     pub(in crate::desktop) fn edit_comments(
         &mut self,
-        key: TabId,
-        cx: &mut Cx,
+        cx: &App,
         edit: impl FnOnce(&mut Draft) -> Result<bool, &'static str>,
     ) -> Result<(), String> {
-        let tab = self.tabs[&key].read(cx);
-        if !tab.editor.loaded()
-            || tab.archive.is_some()
-            || self.tab(key, cx).is_some_and(|t| t.editing_queue())
-            || tab.sending.is_some()
-            || !self.tabs[&key].read(cx).can_change_context(cx)
-            || tab.intake.busy()
-            || tab.pending_branch.is_some()
-            || tab.input.read(cx).is_composing()
-            || tab.conversation.queue.busy()
-            || tab.input.read(cx).value().as_ref()
-                != crate::commands::split_session_references(&tab.draft.text).0
+        let input = self.input.read(cx);
+        if !self.editor.loaded()
+            || self.archive.is_some()
+            || self.editing_queue()
+            || self.sending.is_some()
+            || !self.can_change_context(cx)
+            || self.intake.busy()
+            || self.pending_branch.is_some()
+            || input.is_composing()
+            || self.conversation.queue.busy()
+            || input.value().as_ref() != navigation::editor_text(&self.draft.text)
         {
             return Err("Could not add to the draft. Finish sending or editing first.".into());
         }
-        let mut next = tab.draft.clone();
+        let mut next = self.draft.clone();
         if edit(&mut next)? {
-            if !self.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
+            if !self.is_side(cx) {
                 self.composers
-                    .edit(&tab.editor, &next)
+                    .edit(&self.editor, &next)
                     .map_err(|err| format!("Could not save the draft. {err}"))?;
             }
-            let mut tab = self.tabs[&key].as_mut(cx);
-            tab.saving = Default::default();
-            tab.draft = next;
+            self.saving = Default::default();
+            self.draft = next;
         }
         Ok(())
     }
-}
-impl Conversation {
+
     pub(super) fn quote_reply(&self, item: &HistoryItem, cx: &ViewCx) -> Option<Stateful<Div>> {
         let key = self.key;
         let chat = self.summary(cx)?;
@@ -460,7 +453,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if let Err(error) = self.save_quote(main, text, "", cx) {
+        if let Err(error) = self.tabs[&main].update(cx, |tab, cx| tab.save_quote(text, "", cx)) {
             self.notices.show(error, cx);
             cx.notify();
             return;

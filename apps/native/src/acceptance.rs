@@ -1275,7 +1275,7 @@ impl Plan {
                     require_editor(desktop, w, cx)?;
                     desktop.update(cx, |d, cx| -> Result<()> {
                         let key = d.state(cx).active;
-                        d.save_quote(key, "A local passage", "Keep this comment", cx)
+                        d.tabs[&key].update(cx, |tab, cx| tab.save_quote("A local passage", "Keep this comment", cx))
                             .map_err(anyhow::Error::msg)?;
                         let draft = &d.tabs[&key].read(cx).draft;
                         ensure!(draft.text.is_empty() && draft.attachment_ids.is_empty()
@@ -1855,7 +1855,7 @@ impl Plan {
                     let sample =
                         gpui::ClipboardItem::new_string("Local acceptance sample.\n".repeat(4800));
                     let handled = desktop
-                        .update(cx, |d, cx| d.paste_attachments(d.state(cx).active, &sample, w, cx))?;
+                        .update(cx, |d, cx| d.tabs[&d.state(cx).active].update(cx, |tab, cx| tab.paste_attachments(&sample, w, cx)))?;
                     ensure!(handled, "large paste was not handled");
                     Ok(())
                 })??,
@@ -3213,9 +3213,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let saved = crate::activity::sidebar_grouping(&d.model.read(cx).settings);
     state["activity_groups"] = json!([shown.attention, shown.last_activity]);
     state["dragging"] = json!(cx.has_active_drag());
-    state["sidebar_peek"] = json!(
-        d.sidebar.read(cx).sidebar_peeking() && d.sidebar.read(cx).sidebar_state.peek_visible.get()
-    );
+    state["sidebar_peek"] =
+        json!(d.state(cx).peeking() && d.sidebar.read(cx).sidebar_state.peek_visible.get());
     state["saved_activity"] = json!(super::sidebar::activity_view(d.model.read(cx)));
     state["saved_groups"] = json!([saved.attention, saved.last_activity]);
     state["activity_worktree"] = json!(

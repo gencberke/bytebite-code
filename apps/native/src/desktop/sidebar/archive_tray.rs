@@ -559,7 +559,7 @@ impl Sidebar {
     ) -> Option<&'a LocalArchiveEntry> {
         let archive = self.archive.read(cx);
         let page = archive.tray()?;
-        if !(self.state(cx).sidebar || self.sidebar_peeking())
+        if !(self.state(cx).sidebar || self.state(cx).peeking())
             || self.services.submissions.read(cx).closing()
             || self.services.model.read(cx).session(session).is_some()
             || page.loading

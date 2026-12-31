@@ -32,7 +32,7 @@ impl StatusPosition {
 }
 
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Peek {
+pub(in crate::desktop) enum Peek {
     #[default]
     Closed,
     // Escape under a stationary pointer must not immediately reopen the card.
@@ -43,8 +43,10 @@ pub(super) enum Peek {
 }
 
 impl Sidebar {
-    pub(in crate::desktop) fn sidebar_peeking(&self) -> bool {
-        matches!(self.sidebar_state.peek, Peek::Open | Peek::Withdrawn)
+    fn set_peek(&self, peek: Peek, cx: &mut App) {
+        self.services
+            .window_state
+            .update(cx, |state, _| state.peek = peek);
     }
 
     pub(in crate::desktop) fn can_peek(&self, w: &mut Window, cx: &mut Cx) -> bool {
@@ -70,16 +72,16 @@ impl Sidebar {
     // Cover transitions can be discovered during layout. Only change the
     // projection there. Release the hidden tray after the frame commits.
     pub(in crate::desktop) fn retire_sidebar_peek(&mut self, w: &mut Window, cx: &mut Cx) {
-        self.sidebar_state.peek = Peek::Closed;
+        self.set_peek(Peek::Closed, cx);
         cx.defer_in(w, |this, _, cx| {
-            if !this.state(cx).sidebar && !this.sidebar_peeking() {
+            if !this.state(cx).sidebar && !this.state(cx).peeking() {
                 this.archive.update(cx, |v, cx| v.set_tray(false, cx));
             }
         });
     }
 
     pub(in crate::desktop) fn close_sidebar_peek(&mut self, w: &mut Window, cx: &mut Cx) {
-        if !self.sidebar_peeking() {
+        if !self.state(cx).peeking() {
             return;
         }
         if self.peek_focus.contains_focused(w, cx)
@@ -88,7 +90,7 @@ impl Sidebar {
         {
             self.sidebar_toggle.focus(w, cx);
         }
-        self.sidebar_state.peek = if w.mouse_position().x >= px(0.)
+        let peek = if w.mouse_position().x >= px(0.)
             && w.mouse_position().x.as_f32() < EDGE
             && w.mouse_position().y.as_f32()
                 >= if self.services.submissions.read(cx).online {
@@ -103,13 +105,14 @@ impl Sidebar {
         } else {
             Peek::Closed
         };
+        self.set_peek(peek, cx);
         self.archive.update(cx, |v, cx| v.set_tray(false, cx));
         cx.notify();
     }
 
     fn leave_peek(&mut self, pressed: bool, w: &mut Window, cx: &mut Cx) {
-        if self.sidebar_state.peek == Peek::WaitForExit {
-            self.sidebar_state.peek = Peek::Closed;
+        if self.state(cx).peek == Peek::WaitForExit {
+            self.set_peek(Peek::Closed, cx);
             cx.notify();
             return;
         }
@@ -121,8 +124,8 @@ impl Sidebar {
             return;
         }
         if pressed {
-            if self.sidebar_state.peek == Peek::Open {
-                self.sidebar_state.peek = Peek::Withdrawn;
+            if self.state(cx).peek == Peek::Open {
+                self.set_peek(Peek::Withdrawn, cx);
                 cx.notify();
             }
         } else {
@@ -144,8 +147,8 @@ impl Sidebar {
                     if phase == DispatchPhase::Capture {
                         let _ = exited.update(cx, |this, cx| {
                             this.leave_peek(e.pressed_button.is_some(), w, cx);
-                            if this.sidebar_state.peek == Peek::WaitForExit {
-                                this.sidebar_state.peek = Peek::Closed;
+                            if this.state(cx).peek == Peek::WaitForExit {
+                                this.set_peek(Peek::Closed, cx);
                             }
                         });
                     }
@@ -166,7 +169,7 @@ impl Sidebar {
                 w.on_mouse_event(move |_: &MouseUpEvent, phase, w, cx| {
                     if phase == DispatchPhase::Capture {
                         let _ = weak.update(cx, |this, cx| {
-                            if this.sidebar_state.peek == Peek::Withdrawn {
+                            if this.state(cx).peek == Peek::Withdrawn {
                                 this.close_sidebar_peek(w, cx);
                             }
                         });
@@ -195,7 +198,7 @@ impl Sidebar {
         } else {
             2. * chrome::BAR
         };
-        let open = self.sidebar_state.peek == Peek::Open;
+        let open = self.state(cx).peek == Peek::Open;
         let travel = open
             && !theme::motion_reduced(
                 cx.global::<Appearance>().preferences.motion,
@@ -212,12 +215,12 @@ impl Sidebar {
         self.sidebar_state
             .peek_visible
             .set(open && offset.abs() < px(0.5));
-        let area = match self.sidebar_state.peek {
+        let area = match self.state(cx).peek {
             Peek::Closed => area,
             Peek::WaitForExit => area.child(self.peek_events(EDGE, top, cx)),
             Peek::Open | Peek::Withdrawn => area.child(self.peek_events(width, top, cx)),
         };
-        if !self.sidebar_peeking() {
+        if !self.state(cx).peeking() {
             let p = Palette::current(cx);
             return area.child(
                 column()
@@ -237,7 +240,7 @@ impl Sidebar {
                             .bg(p.foreground.opacity(0.22)),
                     )
                     .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, w, cx| {
-                        if this.sidebar_state.peek == Peek::Closed
+                        if this.state(cx).peek == Peek::Closed
                             && event.pressed_button.is_none()
                             && !w.last_input_was_touch()
                             && !cx.has_active_drag()
@@ -245,7 +248,7 @@ impl Sidebar {
                             && this.can_peek(w, cx)
                         {
                             cx.emit(SidebarEvent::CoverPages);
-                            this.sidebar_state.peek = Peek::Open;
+                            this.set_peek(Peek::Open, cx);
                             cx.notify();
                         }
                     })),

@@ -368,7 +368,7 @@ impl Sidebar {
 impl Sidebar {
     pub(in crate::desktop) fn listed_archive(&self, row: &Archived, cx: &App) -> bool {
         !self.services.submissions.read(cx).closing()
-            && (self.state(cx).sidebar || self.sidebar_peeking())
+            && (self.state(cx).sidebar || self.state(cx).peeking())
             && self.archive.read(cx).tray().is_some()
             && self.remote.readable(&row.peer)
             && self

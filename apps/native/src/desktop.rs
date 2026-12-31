@@ -12,6 +12,7 @@ mod composer;
 mod conversation;
 mod delivery;
 mod details;
+mod draft;
 mod editor;
 mod external;
 mod intake;
@@ -103,6 +104,7 @@ struct RetainedStop {
 }
 
 struct Conversation {
+    composers: std::rc::Rc<Composers>,
     pages: pages::ReplyPages,
     controls: conversation::Controls,
     local_archive: Entity<LocalArchive>,
@@ -125,7 +127,7 @@ struct Conversation {
     conversation: conversation::ConversationState,
     sending: Option<String>,
     deferred_delivery: Option<Box<delivery::Deferred>>,
-    saving: delivery::DraftSave,
+    saving: draft::DraftSave,
     intake: intake::Intake,
     draft_files: HashMap<String, edits::DraftFile>,
     uncertain: bool,
@@ -243,7 +245,7 @@ pub struct Desktop {
 
     environment: choices::Environment,
     host: Arc<Host>,
-    composers: Composers,
+    composers: std::rc::Rc<Composers>,
     branches: branches::State,
     restarts: conversation::restart::Restarts,
     notifications: bytebite_code_native::notifications::Notifications,
@@ -662,7 +664,7 @@ impl Desktop {
             ),
             upgrade_notice: host.show_upgrade_notice(),
             host,
-            composers,
+            composers: std::rc::Rc::new(composers),
             model,
             _connection: connection,
             _receive: receive,
@@ -870,9 +872,11 @@ impl Desktop {
                                 && session.archive.is_none()
                         });
                         let result = if matches {
-                            this.edit_comments(key, cx, |draft| {
-                                draft.comments.push(comment.clone());
-                                Ok(true)
+                            this.tabs[&key].update(cx, |tab, cx| {
+                                tab.edit_comments(cx, |draft| {
+                                    draft.comments.push(comment.clone());
+                                    Ok(true)
+                                })
                             })
                         } else {
                             Err("The review no longer belongs to the selected workspace.".into())

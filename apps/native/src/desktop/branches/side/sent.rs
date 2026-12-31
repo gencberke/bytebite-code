@@ -275,7 +275,7 @@ impl Desktop {
                 tab.list.scroll_to_end();
             }
             Err(error) => {
-                tab.set_uncertain(self.composers.has_pending(&tab.editor), &self.composers);
+                tab.set_uncertain(self.composers.has_pending(&tab.editor));
                 tab.fault = Some(error);
             }
         });

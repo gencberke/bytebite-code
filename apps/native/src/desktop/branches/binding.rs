@@ -137,7 +137,7 @@ impl Desktop {
         failed: Restoration,
         cx: &mut Cx,
     ) -> Result<(), String> {
-        if !self.persist(key, cx) {
+        if !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
             return Err(RESTORE.into());
         }
         let tab = self.tabs[&key].read(cx);
@@ -150,7 +150,7 @@ impl Desktop {
                 .extend(restored.files.into_iter().map(edits::DraftFile::prepared));
             tab.draft = restored.draft;
             tab.sending = None;
-            tab.set_uncertain(restored.uncertain, &self.composers);
+            tab.set_uncertain(restored.uncertain);
             tab.fault = Some(
                 "This message did not connect to the fork. Review the draft before sending again."
                     .into(),

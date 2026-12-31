@@ -77,7 +77,7 @@ impl Desktop {
         };
         if let Some(text) = text {
             self.tabs[&key].as_mut(cx).draft.text = text;
-            self.persist(key, cx);
+            self.tabs[&key].update(cx, |tab, cx| tab.persist(cx));
             cx.notify();
         }
     }

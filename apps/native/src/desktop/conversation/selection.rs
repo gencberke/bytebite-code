@@ -70,18 +70,13 @@ enum Origin {
 }
 
 impl Origin {
-    fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
+    fn current(&self, tab: &Conversation, cx: &App) -> bool {
         match self {
-            Self::Selection(source, _) => desktop
-                .tab(key, cx)
-                .is_some_and(|tab| source.current(tab, cx)),
+            Self::Selection(source, _) => source.current(tab, cx),
             Self::Saved(saved) => {
-                saved.current(desktop, key, cx)
-                    && !desktop.model.read(cx).storage_unavailable()
-                    && desktop
-                        .tab(key, cx)
-                        .and_then(|t| t.continuation_block(cx))
-                        .is_none()
+                saved.current(tab, cx)
+                    && !tab.services.model.read(cx).storage_unavailable()
+                    && tab.continuation_block(cx).is_none()
             }
         }
     }
@@ -276,7 +271,7 @@ impl Desktop {
             return None;
         }
         let s = self.tab(key, cx)?.conversation.passage.as_ref()?;
-        let current = s.source.current(self, key, cx);
+        let current = s.source.current(self.tabs[&key].read(cx), cx);
         if s.editor.is_none()
             && (!current
                 || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
@@ -393,12 +388,14 @@ impl Desktop {
         if !self.passage_ready(key, cx)
             || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
             || self.tab(key, cx).is_some_and(|t| t.editing_passage())
-            || !saved.current(self, key, cx)
+            || !saved.current(self.tabs[&key].read(cx), cx)
         {
             return;
         }
         if remove {
-            match self.edit_comments(key, cx, |draft| saved.apply(draft, None)) {
+            match self.tabs[&key].update(cx, |tab, cx| {
+                tab.edit_comments(cx, |draft| saved.apply(draft, None))
+            }) {
                 Ok(()) => self.focus_editor(w, cx),
                 Err(error) => self.notices.show(error, cx),
             }
@@ -476,7 +473,7 @@ impl Desktop {
             return;
         }
         if !self.passage_ready(key, cx)
-            || !s.source.current(self, key, cx)
+            || !s.source.current(self.tabs[&key].read(cx), cx)
             || (matches!(&s.source, Origin::Selection(..))
                 && (self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
                     || self.tab(key, cx).is_some_and(|t| t.editing_queue())))
@@ -507,12 +504,14 @@ impl Desktop {
                 }
                 let comment = editor.input.read(cx).value().to_string();
                 match &s.source {
-                    Origin::Selection(..) => {
-                        self.edit_comments(key, cx, |draft| quote::append(draft, &text, &comment))
-                    }
+                    Origin::Selection(..) => self.tabs[&key].update(cx, |tab, cx| {
+                        tab.edit_comments(cx, |draft| quote::append(draft, &text, &comment))
+                    }),
                     Origin::Saved(saved) => {
                         let saved = saved.clone();
-                        self.edit_comments(key, cx, |draft| saved.apply(draft, Some(&comment)))
+                        self.tabs[&key].update(cx, |tab, cx| {
+                            tab.edit_comments(cx, |draft| saved.apply(draft, Some(&comment)))
+                        })
                     }
                 }
             }
@@ -556,7 +555,7 @@ impl Desktop {
                     }
                     target = self.state(cx).active;
                 }
-                self.save_quote(target, &text, "", cx)
+                self.tabs[&target].update(cx, |tab, cx| tab.save_quote(&text, "", cx))
             }
             _ => return,
         };

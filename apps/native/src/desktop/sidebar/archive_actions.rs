@@ -181,7 +181,7 @@ impl Sidebar {
             let offer = offers.remove(index);
             if offer.focus.is_focused(window)
                 && !self.state(cx).on_remote_tab()
-                && (self.state(cx).sidebar || self.sidebar_peeking())
+                && (self.state(cx).sidebar || self.state(cx).peeking())
             {
                 self.archive_heading.focus(window, cx);
             }

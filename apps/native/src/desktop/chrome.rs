@@ -918,7 +918,7 @@ impl Desktop {
         let stacked = split && self.state(cx).layout.vertical;
         let sidebar = self.sidebar_extent(total, sessions, split, cx);
         let collapsed = sidebar == 0.;
-        let listing = sidebar > 0. || self.sidebar.read(cx).sidebar_peeking();
+        let listing = sidebar > 0. || self.state(cx).peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);
         if !listing {
@@ -1342,10 +1342,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if key == "escape"
-            && self.sidebar.read(cx).sidebar_peeking()
-            && self.state(cx).popover.is_none()
-        {
+        if key == "escape" && self.state(cx).peeking() && self.state(cx).popover.is_none() {
             self.sidebar
                 .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
             window.prevent_default();
@@ -1595,7 +1592,7 @@ impl Render for Desktop {
         self.sync_file_drag(window, cx);
         self.settle_side_width(window, cx);
         self.sync_selection(cx);
-        if self.sidebar.read(cx).sidebar_peeking()
+        if self.state(cx).peeking()
             && !self
                 .sidebar
                 .update(cx, |rail, cx| rail.can_peek(window, cx))

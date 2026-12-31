@@ -130,7 +130,7 @@ impl Desktop {
                 "Retry",
                 p,
                 cx,
-                move |this, w, cx| this.reopen_draft(key, w, cx),
+                move |this, w, cx| this.tabs[&key].update(cx, |tab, cx| tab.reopen_draft(w, cx)),
             ))
     }
 
@@ -227,7 +227,10 @@ impl Desktop {
                                         "x",
                                         p,
                                         cx,
-                                        move |this, w, cx| this.detach_file(key, &file, w, cx),
+                                        move |this, w, cx| {
+                                            this.tabs[&key]
+                                                .update(cx, |tab, cx| tab.detach_file(&file, w, cx))
+                                        },
                                     )
                                     .size(px(20.))
                                     .rounded_full(),
@@ -256,7 +259,7 @@ impl Desktop {
                                     && index < tab.draft.skills.len()
                                 {
                                     this.tabs[&key].as_mut(cx).draft.skills.remove(index);
-                                    this.persist(key, cx);
+                                    this.tabs[&key].update(cx, |tab, cx| tab.persist(cx));
                                     cx.notify();
                                 }
                             },
@@ -294,7 +297,9 @@ impl Desktop {
                 .capture_action(cx.listener(move |this, _: &MoveUp, w, cx| {
                     if this.suggestions.read(cx).is_open() {
                         this.suggestion_key(key, "up", w, cx);
-                    } else if this.recall_message(key, w, cx) {
+                    } else if this.tabs[&key]
+                        .update(cx, |tab, cx| tab.recall(conversation::Recall::Up, w, cx))
+                    {
                         cx.stop_propagation();
                     }
                 }))
@@ -316,7 +321,10 @@ impl Desktop {
                         .readonly(read_only)
                         .on_paste(move |item, w, cx| {
                             desktop
-                                .update(cx, |this, cx| this.paste_attachments(key, item, w, cx))
+                                .update(cx, |this, cx| {
+                                    this.tabs[&key]
+                                        .update(cx, |tab, cx| tab.paste_attachments(item, w, cx))
+                                })
                                 .unwrap_or(true)
                         })
                         .small()
@@ -384,7 +392,9 @@ impl Desktop {
                     "Attach file",
                     p,
                     cx,
-                    move |this, w, cx| this.pick_attachments(key, w, cx),
+                    move |this, w, cx| {
+                        this.tabs[&key].update(cx, |tab, cx| tab.pick_attachments(w, cx))
+                    },
                 )
                 .size(px(36.))
                 .rounded_full()
@@ -677,7 +687,7 @@ impl Desktop {
                         "Cancel send",
                         p,
                         cx,
-                        move |s, _, cx| s.cancel_file_send(key, cx),
+                        move |s, _, cx| s.tabs[&key].update(cx, |tab, cx| tab.cancel_file_send(cx)),
                     )),
             );
         } else if tab.intake.preparing() {

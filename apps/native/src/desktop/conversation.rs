@@ -18,6 +18,7 @@ mod outcome;
 mod queue;
 pub(super) mod quote;
 mod recall;
+pub(super) use recall::Recall;
 mod receipt;
 pub(super) mod restart;
 mod retry;

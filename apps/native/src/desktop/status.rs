@@ -162,7 +162,7 @@ impl Desktop {
             .min_h_0()
             .items_stretch()
             .overflow_hidden();
-        let show = !self.sidebar.read(cx).sidebar_peeking();
+        let show = !self.state(cx).peeking();
         if position == StatusPosition::Rail {
             body = body.child(
                 column()

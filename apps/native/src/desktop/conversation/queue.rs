@@ -620,7 +620,7 @@ impl Desktop {
             });
         });
 
-        if self.persist(key, cx) {
+        if self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
             self.notices.show(if edit.save == EditSave::Unconfirmed {
                     "Save unconfirmed. Your edit is in the draft. Check whether it already ran before sending."
                 } else if edit.save == EditSave::Accepted {

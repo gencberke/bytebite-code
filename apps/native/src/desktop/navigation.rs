@@ -166,87 +166,6 @@ impl Desktop {
                 })
                 .default_value(editor_text(&draft.text))
         });
-        let listen = cx.subscribe_in(
-            &input,
-            window,
-            move |this, input, event: &InputEvent, window, cx| {
-                if this
-                    .tab(key, cx)
-                    .is_none_or(|tab| tab.archive.is_some() || !tab.editor.loaded())
-                {
-                    return;
-                }
-                if matches!(event, InputEvent::Blur | InputEvent::Change)
-                    && this.tabs[&key].read(cx).recalling()
-                {
-                    this.tabs[&key].as_mut(cx).cancel_recall();
-                    cx.notify();
-                }
-                match event {
-                    InputEvent::Change => {
-                        let value = input.read(cx).text().to_string();
-                        let tab = this.tabs[&key].read(cx);
-                        if crate::commands::split_session_references(&tab.draft.text).0 != value {
-                            this.tabs[&key].update(cx, |tab, cx| {
-                                tab.draft.text = edited_text(&tab.draft.text, value.clone());
-                                let visible =
-                                    crate::commands::split_session_references(&tab.draft.text).0;
-                                if visible != value {
-                                    input.update(cx, |editor, cx| {
-                                        editor.set_value(visible.to_owned(), window, cx)
-                                    });
-                                }
-                            });
-
-                            this.edit_in_place(key, cx);
-                            if !this.tab(key, cx).is_some_and(|t| t.is_side(cx)) {
-                                this.schedule_save(key, window, cx);
-                            }
-                            if this.state(cx).active == key {
-                                this.suggest(window, cx);
-                            }
-                            this.escape = None;
-                            cx.notify();
-                        }
-                    }
-                    InputEvent::PressEnter { secondary, shift }
-                        if !shift && this.active_conversation(key, cx) =>
-                    {
-                        if !this.state(cx).covered()
-                            && !this.pages.is_expanded()
-                            && this.state(cx).popover.is_none()
-                            && !this.suggestions.read(cx).is_open()
-                        {
-                            this.submit(
-                                key,
-                                *secondary && !this.tab(key, cx).is_some_and(|t| t.is_side(cx)),
-                                window,
-                                cx,
-                            );
-                        }
-                    }
-                    InputEvent::Blur
-                        if this.escape.as_ref().is_some_and(|armed| armed.tab == key) =>
-                    {
-                        this.escape = None;
-                        cx.notify();
-                    }
-                    InputEvent::Focus if this.tab(key, cx).is_some_and(|t| t.is_side(cx)) => {
-                        this.suggestions.update(cx, |list, cx| list.hide(cx))
-                    }
-                    InputEvent::Focus
-                        if this.state(cx).focused_tab() != key
-                            && this
-                                .state(cx)
-                                .visible_tabs(&this.tabs)
-                                .any(|visible| visible == key) =>
-                    {
-                        this.activate(key, window, cx)
-                    }
-                    _ => {}
-                }
-            },
-        );
         let media = cx.new(|cx| crate::media::Media::new(self.host.workspace.clone(), cx));
         cx.observe(&media, |_, _, cx| cx.notify()).detach();
         cx.subscribe_in(
@@ -261,6 +180,8 @@ impl Desktop {
         )
         .detach();
         let view = cx.new(|cx| Conversation {
+            _listen: cx.subscribe_in(&input, window, Conversation::input_event),
+            composers: self.composers.clone(),
             pages: self.pages.replies(key),
             controls: Default::default(),
             local_archive: self.archive.clone(),
@@ -282,7 +203,6 @@ impl Desktop {
             conversation: Default::default(),
             session,
             input,
-            _listen: listen,
             draft,
             sending: None,
             deferred_delivery: None,
@@ -317,41 +237,9 @@ impl Desktop {
             },
         )
         .detach();
+        view.update(cx, |tab, cx| tab.restore_draft_files(cx));
         self.tabs.insert(key, view);
-        self.restore_draft_files(key, cx);
         Some(key)
-    }
-
-    pub(super) fn reopen_draft(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        let Some(tab) = self
-            .tab(key, cx)
-            .filter(|tab| !tab.editor.loaded() && tab.archive.is_none())
-        else {
-            return;
-        };
-        let state = match self
-            .composers
-            .open_editor(tab.session.as_deref(), self.model.read(cx))
-        {
-            Ok(state) => state,
-            Err(error) => {
-                self.notices
-                    .show(format!("Could not open the saved draft. {error}"), cx);
-                cx.notify();
-                return;
-            }
-        };
-        self.tabs[&key].update(cx, |tab, cx| {
-            tab.editor = state.editor;
-            tab.draft = state.draft;
-            tab.set_uncertain(state.uncertain, &self.composers);
-            tab.input.update(cx, |input, cx| {
-                input.set_value(editor_text(&tab.draft.text), window, cx)
-            });
-        });
-
-        self.restore_draft_files(key, cx);
-        cx.notify();
     }
 
     pub(super) fn focus_editor(&self, window: &mut Window, cx: &mut Cx) {
@@ -978,7 +866,8 @@ impl Desktop {
     }
 
     fn can_remove_tab(&mut self, key: TabId, cx: &mut Cx) -> bool {
-        self.ready_to_remove(key, cx) && (self.readers.contains(key) || self.persist(key, cx))
+        self.ready_to_remove(key, cx)
+            && (self.readers.contains(key) || self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)))
     }
 
     pub(super) fn remove_tab(&mut self, key: TabId, cx: &mut App) -> Option<Entity<Conversation>> {

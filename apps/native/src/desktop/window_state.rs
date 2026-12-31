@@ -7,6 +7,9 @@ pub(super) struct WindowState {
     pub active: TabId,
     pub sidebar: bool,
     pub sidebar_width: f32,
+    pub peek: sidebar::Peek,
+    // The shown Side chat, wherever it is mounted.
+    pub side_focus: Option<FocusHandle>,
     pub switching_peer: bool,
     pub session: Option<String>,
     pub draft: bool,
@@ -87,6 +90,16 @@ impl WindowState {
 
     pub fn onboarding(&self) -> bool {
         self.setup_pending
+    }
+
+    /// The hover reveal covers panes without changing the saved sidebar.
+    pub fn peeking(&self) -> bool {
+        matches!(self.peek, sidebar::Peek::Open | sidebar::Peek::Withdrawn)
+    }
+
+    pub fn side_focused(&self, window: &Window, cx: &App) -> bool {
+        let focus = self.side_focus.as_ref();
+        focus.is_some_and(|focus| focus.contains_focused(window, cx))
     }
 
     pub fn workspace_covered(&self) -> bool {

@@ -1,7 +1,7 @@
 //! Up needs an empty draft. Edit stopped message keeps the current Skills
 //! and review comments. Neither action restores sent Skills or sends work.
 use super::*;
-pub(super) use bytebite_code_native_client::workspace_access::retry::Recall;
+pub(in crate::desktop) use bytebite_code_native_client::workspace_access::retry::Recall;
 use sent::Prepared;
 use stopped::review_comments;
 
@@ -21,87 +21,70 @@ impl Conversation {
     }
 }
 
-impl Desktop {
-    pub(super) fn recall_candidate<'a>(
-        &self,
-        key: TabId,
-        via: Recall,
-        cx: &'a Cx,
-    ) -> Option<&'a HistoryItem> {
-        let tab = self.tab(key, cx)?;
-        let row = self.summary(key, cx)?;
-        let control = &tab.history.as_ref()?.control;
-        if !self.submissions.read(cx).online
-            || self.closing()
+impl Conversation {
+    pub(super) fn recall_candidate(&self, via: Recall, cx: &App) -> Option<&HistoryItem> {
+        let row = self.summary(cx)?;
+        let control = &self.history.as_ref()?.control;
+        let input = self.input.read(cx);
+        if !self.services.submissions.read(cx).online
+            || self.closing(cx)
             || !via.accepts(row)
-            || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
-            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
+            || self.is_side(cx)
+            || self.composer_read_only(cx)
             || self.state(cx).checkout
-            || tab.archive.is_some()
-            || tab.opening.is_some()
-            || tab.pending_branch.is_some()
-            || tab.sending.is_some()
-            || tab.uncertain
-            || tab.intake.busy()
-            || tab.conversation.queue.busy()
-            || tab.input.read(cx).is_composing()
-            || tab.input.read(cx).text().len() != 0
-            || !tab.draft.text.is_empty()
-            || !tab.draft.attachment_ids.is_empty()
+            || self.archive.is_some()
+            || self.opening.is_some()
+            || self.pending_branch.is_some()
+            || self.sending.is_some()
+            || self.uncertain
+            || self.intake.busy()
+            || self.conversation.queue.busy()
+            || input.is_composing()
+            || input.text().len() != 0
+            || !self.draft.text.is_empty()
+            || !self.draft.attachment_ids.is_empty()
             || (via == Recall::Up
-                && (!tab.draft.skills.is_empty() || !tab.draft.comments.is_empty()))
-            || tab.session.as_ref() != Some(&row.id)
-            || !branches::matches_control(control, row, &self.model.read(cx).snapshot.epoch, None)
+                && (!self.draft.skills.is_empty() || !self.draft.comments.is_empty()))
+            || self.session.as_ref() != Some(&row.id)
+            || !branches::matches_control(
+                control,
+                row,
+                &self.services.model.read(cx).snapshot.epoch,
+                None,
+            )
         {
             return None;
         }
         sent::original(control).filter(|item| {
-            !tab.conversation.retry.blocks_recall(&item.turn_id)
+            !self.conversation.retry.blocks_recall(&item.turn_id)
                 && (!item.text.preview.is_empty()
                     || item.attachments.as_ref().is_some_and(|v| !v.is_empty()))
                 && !review_comments(&item.text.preview)
         })
     }
 
-    fn recall_source<'a>(
-        &self,
-        key: TabId,
-        via: Recall,
-        w: &mut Window,
-        cx: &'a mut Cx,
-    ) -> Option<&'a HistoryItem> {
-        if !self.active_conversation(key, cx)
-            || self.pages.is_expanded()
-            || self.pages_covered(w, cx)
-            || !self.tab(key, cx)?.input.focus_handle(cx).is_focused(w)
+    fn recall_source(&self, via: Recall, w: &mut Window, cx: &mut App) -> Option<&HistoryItem> {
+        if !self.active_conversation(cx)
+            || self.state(cx).page_expanded
+            || self.page_covered(w, cx)
+            || !self.input.focus_handle(cx).is_focused(w)
         {
             return None;
         }
-        self.recall_candidate(key, via, cx)
+        self.recall_candidate(via, cx)
     }
 
-    pub(in crate::desktop) fn recall_message(
+    pub(in crate::desktop) fn recall(
         &mut self,
-        key: TabId,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) -> bool {
-        self.recall_from(key, Recall::Up, w, cx)
-    }
-
-    pub(super) fn recall_from(
-        &mut self,
-        key: TabId,
         via: Recall,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) -> bool {
-        let Some(item) = self.recall_source(key, via, w, cx).cloned() else {
+        let Some(item) = self.recall_source(via, w, cx).cloned() else {
             return false;
         };
-        let tab = self.tabs[&key].read(cx);
-        let generation = tab.generation;
-        if tab
+        let generation = self.generation;
+        if self
             .conversation
             .recall
             .as_ref()
@@ -109,14 +92,14 @@ impl Desktop {
         {
             return true;
         }
-        let source = Arc::new(item.clone());
-        self.tabs[&key].as_mut(cx).cancel_recall();
-        self.edit_in_place(key, cx);
+        let source = Arc::new(item);
+        self.cancel_recall();
+        cx.emit(Event::Edited);
         let item = source.clone();
-        let epoch = self.model.read(cx).snapshot.epoch.clone();
-        let engine = self.host.workspace.clone();
+        let epoch = self.services.model.read(cx).snapshot.epoch.clone();
+        let engine = self.workspace.clone();
         if item.text.complete && item.attachments.as_ref().is_none_or(Vec::is_empty) {
-            self.install_recall(key, via.prepare(engine, &epoch, &item, || false), w, cx);
+            self.install_recall(via.prepare(engine, &epoch, &item, || false), w, cx);
             return true;
         }
         let read_epoch = epoch.clone();
@@ -125,25 +108,16 @@ impl Desktop {
             w,
             cx,
             move |cancelled| via.prepare(engine, &read_epoch, &read, cancelled),
-            move |this, result, w, cx| {
-                let Some(view) = this.tabs.get(&key) else {
-                    return;
-                };
-                view.update(cx, |tab, _| {
-                    tab.cancel_recall();
-                });
-                cx.notify();
-                let tab = view.read(cx);
-
-                if tab.generation == generation
-                    && this.model.read(cx).snapshot.epoch == epoch
-                    && this.recall_source(key, via, w, cx) == Some(item.as_ref())
+            move |this: &mut Self, result, w, cx| {
+                this.cancel_recall();
+                this.changed(cx);
+                if this.generation == generation
+                    && this.services.model.read(cx).snapshot.epoch == epoch
+                    && this.recall_source(via, w, cx) == Some(item.as_ref())
                 {
-                    this.install_recall(key, result, w, cx);
-                } else if this.active_conversation(key, cx)
-                    && this.tabs[&key].read(cx).draft == Draft::default()
-                {
-                    this.notices.show(
+                    this.install_recall(result, w, cx);
+                } else if this.active_conversation(cx) && this.draft == Draft::default() {
+                    this.services.notices.show(
                         "The session changed. Review the latest message before trying again."
                             .into(),
                         cx,
@@ -151,71 +125,74 @@ impl Desktop {
                 }
             },
         );
-        self.tabs[&key].as_mut(cx).conversation.recall = Some(Copying {
+        self.conversation.recall = Some(Copying {
             generation,
             source,
             _job: job,
         });
-        cx.notify();
+        self.changed(cx);
         true
     }
 
     fn install_recall(
         &mut self,
-        key: TabId,
         result: Result<Prepared, String>,
         w: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        cx.notify();
+        self.changed(cx);
         let mut copies = match result {
             Ok(copies) => copies,
             Err(error) => {
-                self.notices.show(error, cx);
+                self.services.notices.show(error, cx);
                 return;
             }
         };
         if review_comments(&copies.text) {
-            self.notices.show(
+            self.services.notices.show(
                 "A message with review comments cannot be edited again.".into(),
                 cx,
             );
             return;
         }
-        self.tabs[&key].update(cx, |tab, cx| {
-            let draft = Draft {
-                text: std::mem::take(&mut copies.text),
-                attachment_ids: copies
-                    .files
-                    .metadata()
-                    .iter()
-                    .map(|f| f.id.clone())
-                    .collect(),
-                // Only local chips survive. Never import the sent Skill selection.
-                skills: tab.draft.skills.clone(),
-                comments: tab.draft.comments.clone(),
-            };
-            // Transfer every handle together, only after the draft is durable.
-            if let Err(error) = self.composers.edit(&tab.editor, &draft) {
-                self.notices
-                    .show(format!("Draft could not be saved. {error}"), cx);
-                return;
-            }
-            tab.draft_files.extend(
-                copies
-                    .files
-                    .adopt()
-                    .into_iter()
-                    .map(edits::DraftFile::prepared),
-            );
-            tab.saving = Default::default();
-            tab.draft = draft;
-            let visible = navigation::editor_text(&tab.draft.text);
-            let end = visible.len();
-            tab.input.update(cx, |editor, cx| {
-                editor.set_value(visible, w, cx);
-                editor.set_selected_range(end..end, cx);
-            });
+        let draft = Draft {
+            text: std::mem::take(&mut copies.text),
+            attachment_ids: copies
+                .files
+                .metadata()
+                .iter()
+                .map(|f| f.id.clone())
+                .collect(),
+            // Only local chips survive. Never import the sent Skill selection.
+            skills: self.draft.skills.clone(),
+            comments: self.draft.comments.clone(),
+        };
+        // Transfer every handle together, only after the draft is durable.
+        if let Err(error) = self.composers.edit(&self.editor, &draft) {
+            self.services
+                .notices
+                .show(format!("Draft could not be saved. {error}"), cx);
+            return;
+        }
+        self.draft_files.extend(
+            copies
+                .files
+                .adopt()
+                .into_iter()
+                .map(edits::DraftFile::prepared),
+        );
+        self.saving = Default::default();
+        self.set_draft(draft, w, cx);
+    }
+
+    /// Show another draft with the cursor at its end.
+    pub(super) fn set_draft(&mut self, draft: Draft, w: &mut Window, cx: &mut ViewCx) {
+        self.draft = draft;
+        let visible = navigation::editor_text(&self.draft.text);
+        let end = visible.len();
+        self.input.update(cx, |input, cx| {
+            input.set_value(visible, w, cx);
+            input.set_selected_range(end..end, cx);
         });
     }
 }
