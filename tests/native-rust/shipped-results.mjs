@@ -159,24 +159,63 @@ export function phaseMetrics(record, phase) {
   return { metrics, missing, lowerBounds, otherWorkPercent: background(samples, span) }
 }
 
-/** Replies differ in length and speed, so also price each second and 1,000 characters. */
+const scenePhases = new Set(['launch', 'newSession', 'typing'])
+const sceneDrawingMetrics = new Set([
+  'cpuPercent',
+  'megacyclesPerSec',
+  'megainstructionsPerSec',
+  'energyJ',
+  'powerMw',
+  'gpuMsPerSec',
+  'idleWakeupsPerSec',
+  'interruptWakeupsPerSec',
+  'compositorCpuPercent',
+  'compositorGpuMsPerSec',
+  'wholeMacCpuPercent',
+  'wholeMacGpuPercent',
+  'wholeMacWatts'
+])
+const liveRawTotalMetrics = new Set(['energyJ', 'diskReadKiB', 'diskWriteKiB', 'logicalWriteKiB'])
+
+/**
+ * Replies differ in length and thinking time, so price streaming strictly from
+ * samples between firstOutputAt and settledAt, and price pre-output waiting
+ * separately from samples between phase.from and firstOutputAt.
+ */
 export function replyCosts(record, phase) {
   const { turn } = phase
-  const seconds = (turn.settledAt - turn.firstOutputAt) / 1000
   const samples = within(record, phase)
   const metrics = {}
-  if (!(seconds > 0) || !(turn.characters > 0) || samples.length < 2) return metrics
-  for (const [group, accept] of Object.entries(groups)) {
-    for (const [field, name, scale] of [
-      ['cpuMs', 'cpuMs', 1],
-      ['cycles', 'megacycles', 1e-6],
-      ['energyNj', 'millijoules', 1e-6],
-      ['gpuNs', 'gpuMs', 1e-6]
-    ]) {
-      const { value } = used(samples, accept, field)
-      if (value === null) continue
-      metrics['reply.' + group + '.' + name + 'PerStreamingSec'] = (value * scale) / seconds
-      metrics['reply.' + group + '.' + name + 'Per1000Chars'] = (1000 * value * scale) / turn.characters
+  if (!turn?.firstOutputAt || !turn?.settledAt || samples.length < 2) return metrics
+  const fields = [
+    ['cpuMs', 'cpuMs', 1],
+    ['cycles', 'megacycles', 1e-6],
+    ['energyNj', 'millijoules', 1e-6],
+    ['gpuNs', 'gpuMs', 1e-6]
+  ]
+  const streamSamples = samples.filter((s) => s.at >= turn.firstOutputAt && s.at <= turn.settledAt)
+  const streamSeconds = streamSamples.length >= 2 ? (streamSamples.at(-1).at - streamSamples[0].at) / 1000 : 0
+  if (streamSeconds > 0 && turn.characters > 0) {
+    const fullStreamingSec = (turn.settledAt - turn.firstOutputAt) / 1000
+    const coverage = fullStreamingSec > 0 ? fullStreamingSec / streamSeconds : 1
+    for (const [group, accept] of Object.entries(groups)) {
+      for (const [field, name, scale] of fields) {
+        const { value } = used(streamSamples, accept, field)
+        if (value === null) continue
+        metrics['reply.' + group + '.' + name + 'PerStreamingSec'] = (value * scale) / streamSeconds
+        metrics['reply.' + group + '.' + name + 'Per1000Chars'] = (1000 * value * scale * coverage) / turn.characters
+      }
+    }
+  }
+  const waitSamples = samples.filter((s) => s.at >= phase.from && s.at <= turn.firstOutputAt)
+  const waitSeconds = waitSamples.length >= 2 ? (waitSamples.at(-1).at - waitSamples[0].at) / 1000 : 0
+  if (waitSeconds > 0) {
+    for (const [group, accept] of Object.entries(groups)) {
+      for (const [field, name, scale] of fields) {
+        const { value } = used(waitSamples, accept, field)
+        if (value === null) continue
+        metrics['reply.' + group + '.' + name + 'PerWaitSec'] = (value * scale) / waitSeconds
+      }
     }
   }
   return metrics
@@ -204,8 +243,26 @@ export function verdict(values) {
   return sides.size === 1 ? [...sides][0] : 'mixed'
 }
 
+function metricScope(key, mode) {
+  if (key === 'launch.windowOnScreenMs') return 'info'
+  if (key.startsWith('size.')) return 'scored'
+  const [phase, group, metric] = key.split('.')
+  if (group === 'host' || group === 'helpers' || group === 'device') return 'breakdown'
+  if (metric === 'processesMedian' || metric === 'processesPeak') return 'breakdown'
+  if (group === 'provider') {
+    if (mode === 'live' && (phase === 'reply' || phase === 'stoppedReply') && liveRawTotalMetrics.has(metric))
+      return 'live-raw-total'
+    return 'provider'
+  }
+  if (scenePhases.has(phase) && sceneDrawingMetrics.has(metric)) return 'motion-unverified'
+  if (mode === 'live' && (phase === 'reply' || phase === 'stoppedReply') && liveRawTotalMetrics.has(metric))
+    return 'live-raw-total'
+  return 'scored'
+}
+
 /** `fixed` holds size figures, which do not change between runs. */
-export function summarizeShipped(pairs, fixed = {}) {
+export function summarizeShipped(pairs, fixed = {}, options = {}) {
+  const mode = options.mode ?? pairs.find((p) => p.tauri?.mode || p.gpui?.mode)?.tauri?.mode ?? 'scripted'
   const rows = {}
   const add = (key, pair, beta, candidate) => {
     if (Number.isFinite(beta) && Number.isFinite(candidate)) (rows[key] ??= []).push({ pair, beta, candidate })
@@ -236,23 +293,48 @@ export function summarizeShipped(pairs, fixed = {}) {
     }
   }
   for (const [key, { beta, candidate }] of Object.entries(fixed)) add(key, 0, beta, candidate)
+  const scopes = {}
   const metrics = Object.fromEntries(
-    Object.entries(rows).map(([key, values]) => [
-      key,
-      {
-        beta: distribution(values.map((v) => v.beta)),
-        candidate: distribution(values.map((v) => v.candidate)),
-        verdict: verdict(values),
-        values
-      }
-    ])
+    Object.entries(rows).map(([key, values]) => {
+      const scope = (scopes[key] = metricScope(key, mode))
+      const result =
+        scope === 'scored' || scope === 'provider'
+          ? verdict(values)
+          : scope === 'motion-unverified'
+            ? 'motion not verified'
+            : scope === 'live-raw-total'
+              ? 'live length varies'
+              : scope
+      return [
+        key,
+        {
+          beta: distribution(values.map((v) => v.beta)),
+          candidate: distribution(values.map((v) => v.candidate)),
+          verdict: result,
+          values
+        }
+      ]
+    })
   )
-  const named = (wanted) => Object.keys(metrics).filter((key) => metrics[key].verdict === wanted)
+  const named = (scope, wanted) =>
+    Object.keys(metrics).filter((key) => scopes[key] === scope && metrics[key].verdict === wanted)
   return {
     pairs: pairs.length,
+    mode,
     // An odd or single order favours whichever app went first.
     balanced: pairs.length >= 2 && pairs.length % 2 === 0 && !excluded.length,
-    verdicts: { win: named('win'), loss: named('loss'), tie: named('tie'), mixed: named('mixed') },
+    verdicts: {
+      win: named('scored', 'win'),
+      loss: named('scored', 'loss'),
+      tie: named('scored', 'tie'),
+      mixed: named('scored', 'mixed')
+    },
+    providerVerdicts: {
+      win: named('provider', 'win'),
+      loss: named('provider', 'loss'),
+      tie: named('provider', 'tie'),
+      mixed: named('provider', 'mixed')
+    },
     excluded,
     oneSided,
     metrics
@@ -262,15 +344,22 @@ export function summarizeShipped(pairs, fixed = {}) {
 const show = (n) => (Math.abs(n) >= 100 ? n.toFixed(0) : Math.abs(n) >= 10 ? n.toFixed(1) : n.toFixed(2))
 
 export function table(summary, { labels, turns }) {
-  const { verdicts, metrics } = summary
+  const { verdicts, providerVerdicts, metrics } = summary
   const lines = [
     '# Shipped apps compared',
     '',
     'Lower is better in every row. Win and loss are from the Rust app’s side and hold in every pair by more than 5%.',
-    'Device rows cover the whole Mac and are not part of an app.',
+    'Only `app`, `total` and bundle size rows enter the headline verdicts; `provider` rows are tallied separately, and `host`, `helpers`, process counts and `device` rows are unscored breakdowns.',
+    'Scene phases (`launch`, `newSession`, `typing`) cannot verify scene frame rate without a driver and mark drawing costs as `motion not verified`.',
+    '`launch.windowOnScreenMs` measures the first visible window (which may still be blank), not time until usable.',
     '',
     `${summary.pairs} pairs, ${summary.balanced ? 'balanced and complete' : 'exploratory: see the excluded phases'}.`,
     `Wins ${verdicts.win.length}, losses ${verdicts.loss.length}, ties ${verdicts.tie.length}, mixed ${verdicts.mixed.length}.`,
+    ...(providerVerdicts
+      ? [
+          `Provider: wins ${providerVerdicts.win.length}, losses ${providerVerdicts.loss.length}, ties ${providerVerdicts.tie.length}, mixed ${providerVerdicts.mixed.length}.`
+        ]
+      : []),
     '',
     '## Losses',
     '',

@@ -4,7 +4,7 @@ import test from 'node:test'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { programDigest, touchesPersonalData } from './shipped-host.mjs'
-import { analyzeRun, groups, summarizeShipped, table, used } from './shipped-results.mjs'
+import { analyzeRun, groups, replyCosts, summarizeShipped, table, used } from './shipped-results.mjs'
 
 const mib = 1024 ** 2
 const row = (pid, role, cpuMs, extra = {}) => ({
@@ -91,4 +91,90 @@ test('a new signature keeps the program digest and a changed program does not', 
   }
   assert.equal(programDigest(image('first', 'code')), programDigest(image('another one', 'code')))
   assert.notEqual(programDigest(image('first', 'code')), programDigest(image('first', 'edit')))
+})
+
+test('identical app totals split across host and helpers produce no wins or losses', () => {
+  const split = (hostCpu, helperCpu) => {
+    const samples = Array.from({ length: 21 }, (_, i) => {
+      const rows = [row(1, 'host', i * hostCpu, { footprintBytes: 50 * mib, threads: 4 })]
+      if (helperCpu > 0)
+        rows.push(row(2, 'com.apple.WebKit.WebContent', i * helperCpu, { footprintBytes: 50 * mib, threads: 4 }))
+      else rows[0] = row(1, 'host', i * hostCpu, { footprintBytes: 100 * mib, threads: 8 })
+      return sample(10000 + i * 500, rows)
+    })
+    const record = {
+      samples,
+      sampleErrors: [],
+      phases: [{ name: 'idle', from: 10000, to: 20000, expect: 'front' }],
+      conditions: { scale: 2 }
+    }
+    analyzeRun(record, { backgroundPercent: 100 })
+    return record
+  }
+  const summary = summarizeShipped([{ number: 1, tauri: split(2, 3), gpui: split(5, 0) }])
+  assert.deepEqual(summary.verdicts.win, [])
+  assert.deepEqual(summary.verdicts.loss, [])
+  assert.equal(summary.metrics['idle.host.cpuPercent'].verdict, 'breakdown')
+  assert.equal(summary.metrics['idle.helpers.cpuPercent'].verdict, 'breakdown')
+  assert.equal(summary.metrics['idle.app.processesMedian'].verdict, 'breakdown')
+  assert.equal(summary.metrics['idle.app.cpuPercent'].verdict, 'tie')
+})
+
+test('reply streaming cost ignores pre-output thinking time and reports wait separately', () => {
+  const make = (waitSec) => {
+    const start = 10000
+    const firstOutputAt = start + waitSec * 1000
+    const settledAt = firstOutputAt + 10000
+    const end = settledAt + 500
+    const samples = []
+    for (let t = start, i = 0; t <= end; t += 500, i++) {
+      // Constant 10% CPU = 50 ms per 500 ms sample.
+      samples.push(sample(t, [row(1, 'host', i * 50)]))
+    }
+    const phase = {
+      name: 'reply',
+      from: start,
+      to: end,
+      expect: 'front',
+      turn: { startedAt: start, firstOutputAt, settledAt, characters: 1000 }
+    }
+    return replyCosts({ samples }, phase)
+  }
+  const shortWait = make(2)
+  const longWait = make(20)
+  assert.equal(shortWait['reply.app.cpuMsPerStreamingSec'], 100)
+  assert.equal(longWait['reply.app.cpuMsPerStreamingSec'], 100)
+  assert.equal(shortWait['reply.app.cpuMsPer1000Chars'], 1000)
+  assert.equal(longWait['reply.app.cpuMsPer1000Chars'], 1000)
+  assert.equal(shortWait['reply.app.cpuMsPerWaitSec'], 100)
+  assert.equal(longWait['reply.app.cpuMsPerWaitSec'], 100)
+})
+
+test('scene drawing costs, launch window time and live raw reply totals are not given win/loss verdicts', () => {
+  const make = (perSample, phaseName, mode) => {
+    const samples = Array.from({ length: 21 }, (_, i) => sample(10000 + i * 500, [row(1, 'host', i * perSample)]))
+    const record = {
+      mode,
+      windowMs: perSample * 10,
+      samples,
+      sampleErrors: [],
+      phases: [{ name: phaseName, from: 10000, to: 20000, expect: 'front' }],
+      conditions: { scale: 2 }
+    }
+    analyzeRun(record, { backgroundPercent: 100 })
+    return record
+  }
+  const launchSummary = summarizeShipped([
+    { number: 1, tauri: make(10, 'launch', 'scripted'), gpui: make(5, 'launch', 'scripted') }
+  ])
+  assert.equal(launchSummary.metrics['launch.windowOnScreenMs'].verdict, 'info')
+  assert.equal(launchSummary.metrics['launch.app.cpuPercent'].verdict, 'motion not verified')
+  assert.ok(!launchSummary.verdicts.win.includes('launch.app.cpuPercent'))
+  assert.ok(!launchSummary.verdicts.win.includes('launch.windowOnScreenMs'))
+
+  const liveSummary = summarizeShipped([
+    { number: 1, tauri: make(10, 'reply', 'live'), gpui: make(5, 'reply', 'live') }
+  ])
+  assert.equal(liveSummary.metrics['reply.app.energyJ'].verdict, 'live length varies')
+  assert.ok(!liveSummary.verdicts.win.includes('reply.app.energyJ'))
 })

@@ -60,10 +60,11 @@ const measured = join(stage.root, 'run')
 const trial = join(measured, 'trial')
 let active
 let interrupted = false
-process.on('SIGINT', () => {
-  interrupted = true
+const onSignal = (signal) => {
+  interrupted = signal
   active?.kill('SIGTERM')
-})
+}
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, onSignal)
 
 function refusals(now) {
   const why = []
@@ -89,11 +90,15 @@ const comparable = (now) => Object.fromEntries(fixedConditions.map((name) => [na
 async function quietMac(tool) {
   const until = Date.now() + 600000
   for (;;) {
+    assert.ok(!interrupted, 'the run was interrupted')
     const now = host.conditions(tool)
     const [load] = loadavg()
     if (now.thermal === 0 && load <= maxLoad) return { ...now, load }
     assert.ok(Date.now() < until, `the Mac stayed busy or hot: load ${load.toFixed(1)}, thermal ${now.thermal}`)
-    await sleep(10000)
+    for (let waited = 0; waited < 10000; waited += 500) {
+      assert.ok(!interrupted, 'the run was interrupted')
+      await sleep(500)
+    }
   }
 }
 
@@ -173,7 +178,10 @@ function turnReader(database, DatabaseSync) {
           effort: turn.modelEffort?.preview,
           resolvedModel: turn.resolvedModel ?? null,
           tokens: counts(turn),
-          otherItems: rows.filter((row) => !['assistantMessage', 'userMessage'].includes(row.kind)).map((r) => r.kind),
+          reasoningCount: rows.filter((row) => row.kind === 'reasoning').length,
+          otherItems: rows
+            .filter((row) => !['assistantMessage', 'userMessage', 'reasoning'].includes(row.kind))
+            .map((r) => r.kind),
           error: turn.error?.preview ?? null
         }
       })
@@ -200,6 +208,7 @@ async function measureApp({ app, record, setup, output }) {
     ...{ app, root: trial, pristine, agent, codexHome, control },
     scenario: 'measure-stream'
   })
+  assert.ok(!interrupted, 'the run was interrupted')
   const started = await host.launch({ tool, app, profile, root: trial })
   const { child, launchAt } = started
   active = child
@@ -276,6 +285,7 @@ async function measureApp({ app, record, setup, output }) {
       // Stop before another turn is spent on the wrong model or a failure.
       assert.deepEqual([model, effort], [route.live.model, route.live.effort], 'the app chose another model')
       assert.notEqual(status, 'failed', 'the live turn failed; it is not retried')
+      if (row.problems.length) record.liveStopped = row.problems.join('; ')
     }
     return row
   }
@@ -325,13 +335,21 @@ async function measureApp({ app, record, setup, output }) {
     }
     await show('restore')
     await sleep(2000)
+    let hidden = false
     try {
       await show('hide')
+      hidden = true
       await phase('hidden', { settle: route.settleMs, expect: 'hidden' })
-    } finally {
+      alive()
+      const returned = { name: 'returned', from: Date.now(), expect: 'front', arrivesMs: 2500 }
       await show('restore')
+      hidden = false
+      await sleep(Math.max(0, returned.from + route.lengths.returned - Date.now()))
+      returned.to = Date.now()
+      record.phases.push(returned)
+    } finally {
+      if (hidden) await show('restore').catch(() => {})
     }
-    await phase('returned', { arrivesMs: 2500 })
     await picture('returned')
 
     const reply = await send('reply', route.prompts.finished, async ({ wait, latest, row }) => {
@@ -352,6 +370,7 @@ async function measureApp({ app, record, setup, output }) {
       if (control) await rm(join(control, 'continue'))
     })
     await picture('reply')
+    if (record.liveStopped) return
     await phase('afterReply', { settle: route.settleMs })
     await phase('after60', { settle: Math.max(0, reply.to + 55000 - Date.now()) })
     await send('stoppedReply', route.prompts.stopped, async ({ wait, latest, row }) => {
@@ -362,6 +381,7 @@ async function measureApp({ app, record, setup, output }) {
       if (latest().status !== 'interrupted') row.problems.push('the reply ended as ' + latest().status)
     })
     await picture('stopped')
+    if (record.liveStopped) return
     await phase('afterStop', { settle: route.settleMs })
   } finally {
     await stopSampling()
@@ -369,17 +389,19 @@ async function measureApp({ app, record, setup, output }) {
     record.ended = await host.quit({ tool, app, child, exit: started.exit, startUs: startUs() })
     active = undefined
     await sleep(1000)
-    record.leftovers = host.endLeftovers(measured)
+    record.leftovers = await host.cleanupLeftovers(measured)
   }
   record.helpers = helperLaunches(record.samples)
 }
 
 /** One unscored start each, so neither app pays for a first read from disk. */
 async function warmUp(app, { tool, pristine, agent }) {
+  assert.ok(!interrupted, 'the run was interrupted')
   await mkdir(trial, { recursive: true })
   const codexHome = join(trial, 'codex-home')
   await mkdir(codexHome, { mode: 0o700 })
   const profile = await host.prepareProfile({ app, root: trial, pristine, agent, codexHome })
+  assert.ok(!interrupted, 'the run was interrupted')
   const started = await host.launch({ tool, app, profile, root: trial })
   active = started.child
   let startUs
@@ -393,7 +415,7 @@ async function warmUp(app, { tool, pristine, agent }) {
   } finally {
     await host.quit({ tool, app, ...started, startUs })
     active = undefined
-    host.endLeftovers(measured)
+    await host.cleanupLeftovers(measured)
     await rm(trial, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
   }
 }
@@ -492,7 +514,7 @@ async function main() {
   )
   const pairs = []
   const report = async () => {
-    const summary = summarizeShipped(pairs, fixed)
+    const summary = summarizeShipped(pairs, fixed, { mode: plan.mode })
     const turns = pairs.flatMap((pair) =>
       ['tauri', 'gpui'].flatMap((client) =>
         (pair[client]?.phases ?? [])
@@ -509,10 +531,12 @@ async function main() {
   }
   const [a, b] = [await warmUp(apps.tauri, setup), await warmUp(apps.gpui, setup)]
   assert.deepEqual([a.width, a.height], [b.width, b.height], 'the apps opened at different sizes')
-  for (let number = 1; number <= pairCount; number++) {
+  let liveAborted = false
+  for (let number = 1; number <= pairCount && !liveAborted; number++) {
     const pair = { number, order: orderOf(number) }
     pairs.push(pair)
     for (const client of pair.order) {
+      assert.ok(!interrupted, 'the run was interrupted')
       const quiet = await quietMac(tool)
       const why = refusals(quiet)
       assert.deepEqual(why, [], 'the Mac is not ready')
@@ -529,6 +553,11 @@ async function main() {
         await report()
       }
       await rm(trial, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+      if (record.liveStopped) {
+        console.log('Stopped live run after excluded reply:', record.liveStopped)
+        liveAborted = true
+        break
+      }
     }
   }
   const { verdicts, excluded } = await report()
@@ -549,7 +578,7 @@ try {
   await main()
 } finally {
   if (active) active.kill('SIGKILL')
-  host.endLeftovers(measured)
+  await host.cleanupLeftovers(measured)
   if (!values['dry-run']) host.removeMeasuredDefaults()
   await cleanupStage(stage)
 }

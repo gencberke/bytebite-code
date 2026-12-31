@@ -48,8 +48,33 @@ static NSDictionary *mainWindow(pid_t pid) {
 }
 
 static BOOL inFront(pid_t pid) {
-    NSDictionary *first = windows().firstObject;
-    return first && [first[(id)kCGWindowOwnerPID] intValue] == pid;
+    if (NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier != pid) return NO;
+    NSArray *all = CFBridgingRelease(CGWindowListCopyWindowInfo(
+        kCGWindowListOptionOnScreenOnly | kCGWindowListExcludeDesktopElements, kCGNullWindowID));
+    NSDictionary *firstNormal = nil;
+    CGRect targetBounds = CGRectZero;
+    for (NSDictionary *window in all) {
+        if ([window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        if ([window[(id)kCGWindowLayer] intValue] != 0) continue;
+        firstNormal = window;
+        break;
+    }
+    if (!firstNormal || [firstNormal[(id)kCGWindowOwnerPID] intValue] != pid) return NO;
+    if (!CGRectMakeWithDictionaryRepresentation(
+            (__bridge CFDictionaryRef)firstNormal[(id)kCGWindowBounds], &targetBounds)) return NO;
+    for (NSDictionary *window in all) {
+        if ([window[(id)kCGWindowAlpha] doubleValue] <= 0) continue;
+        const int layer = [window[(id)kCGWindowLayer] intValue];
+        if (layer <= 0) continue;
+        // Skip standard Dock (20) and menu/status bar (24, 25) layers.
+        if (layer == 20 || layer == 24 || layer == 25) continue;
+        if ([window[(id)kCGWindowOwnerPID] intValue] == pid) continue;
+        CGRect bounds = CGRectZero;
+        if (!CGRectMakeWithDictionaryRepresentation(
+                (__bridge CFDictionaryRef)window[(id)kCGWindowBounds], &bounds)) continue;
+        if (CGRectIntersectsRect(bounds, targetBounds)) return NO;
+    }
+    return YES;
 }
 
 static int conditions(void) {
@@ -226,8 +251,10 @@ static CGPoint pointer(void) {
     return at;
 }
 
-// Ordinary system input at fixed times. Every event first confirms that the
-// measured app is in front, so nothing can reach another application.
+// Ordinary system input at fixed times. Before each event, confirm the
+// measured app is frontmost, holds the top layer-0 window and has no
+// overlapping higher-layer window from another process outside Dock/menu bar
+// layers. Stop input otherwise.
 static int play(pid_t pid, const char *executable) {
     char path[PROC_PIDPATHINFO_MAXSIZE] = {0};
     if (pid < 2 || !proc_pidpath(pid, path, sizeof(path)) || strcmp(path, executable)) return 3;

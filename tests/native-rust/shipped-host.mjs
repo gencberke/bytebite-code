@@ -264,19 +264,35 @@ export async function quit({ tool, app, child, exit, startUs }) {
 }
 
 /** End agents left behind in this run's private folder, and nothing else. */
-export function endLeftovers(root) {
+export function endLeftovers(root, signal = 'SIGTERM') {
   const left = text('/bin/ps', ['-axo', 'pid=,comm='])
     .split('\n')
     .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
     .filter((match) => match && match[2].startsWith(root + '/'))
   for (const [, pid] of left) {
     try {
-      process.kill(Number(pid), 'SIGTERM')
+      process.kill(Number(pid), signal)
     } catch {
       // It ended in the meantime.
     }
   }
   return left.map(([, pid, path]) => ({ pid: Number(pid), name: basename(path) }))
+}
+
+/** Terminate leftovers in the private folder, then wait and SIGKILL any that stay. */
+export async function cleanupLeftovers(root) {
+  const ended = endLeftovers(root, 'SIGTERM')
+  if (!ended.length) return ended
+  for (const deadline = Date.now() + 2000; Date.now() < deadline; await sleep(100)) {
+    const remaining = text('/bin/ps', ['-axo', 'pid=,comm='])
+      .split('\n')
+      .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+      .filter((match) => match && match[2].startsWith(root + '/'))
+    if (!remaining.length) return ended
+  }
+  endLeftovers(root, 'SIGKILL')
+  await sleep(200)
+  return ended
 }
 
 /** Put the agent in the private folder, where its processes can be recognised. */
