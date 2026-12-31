@@ -591,10 +591,7 @@ impl Inspector {
             self.reload(window, cx);
         } else if settled
             && !self.side_selected()
-            && matches!(
-                self.screen.location,
-                Location::Root(Tab::Session) | Location::File { .. }
-            )
+            && matches!(self.screen.location, Location::Root(Tab::Session))
         {
             self.refresh_visible(window, cx);
         } else if changed || read_only_changed {
@@ -893,7 +890,7 @@ impl Inspector {
 
     pub const CHANGES_FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
-    /// Git summaries and tree marks follow overlapping workspaces. A sibling
+    /// Git summaries, tree marks and source text follow overlapping workspaces. A sibling
     /// Session must not restart the user's document or media preview.
     pub fn refresh_changes_if(
         &mut self,
@@ -903,10 +900,18 @@ impl Inspector {
     ) {
         if self.visible
             && !self.side_selected()
-            && matches!(
-                self.screen.location,
-                Location::Root(Tab::New | Tab::Changes | Tab::Files) | Location::Diff(_)
-            )
+            && match self.screen.location {
+                Location::Root(Tab::New | Tab::Changes | Tab::Files) | Location::Diff(_) => true,
+                Location::File { .. } => {
+                    let page = &self.screen.page;
+                    !page.audio
+                        && page.video.is_none()
+                        && page.document.is_none()
+                        && self.html.is_none()
+                        && page.image.is_none()
+                }
+                _ => false,
+            }
             && self
                 .session
                 .as_ref()

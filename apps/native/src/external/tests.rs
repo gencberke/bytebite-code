@@ -95,7 +95,11 @@ fn a_slow_profile_cannot_overlap_confirmation_or_discard_completed_results() {
     assert_eq!(view.apply(Action::Confirm(choice.clone()), true), None);
     assert_eq!(view.apply(Action::Close, true), Some(Effect::Close));
 
-    view.finish_incomplete_scan(3);
+    view.timed_out(&source("slow"));
+    assert_eq!(view.checked, 2);
+    assert_eq!(view.apply(Action::Preview, true), None);
+    view.append(&source("last"), scan(2));
+    assert_eq!(view.items.len(), 2);
     assert_eq!(view.checked, 3);
     assert!(view.notices.iter().any(|n| n.contains("timed out")));
     assert_eq!(view.apply(Action::Preview, false), Some(Effect::Redraw));

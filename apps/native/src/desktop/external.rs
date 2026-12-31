@@ -249,7 +249,7 @@ impl Desktop {
                         };
                         match result {
                             Ok(result) => state.dialog.append(&source, result),
-                            Err(_) => state.dialog.finish_incomplete_scan(),
+                            Err(_) => state.dialog.timed_out(&source),
                         }
                         cx.notify();
                         state.dialog.next_source().is_some()

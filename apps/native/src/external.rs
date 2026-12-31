@@ -109,12 +109,10 @@ impl Review {
             .sort_by_key(|i| std::cmp::Reverse(i.entry.modified_ms));
     }
 
-    fn finish_incomplete_scan(&mut self, total: usize) {
-        if self.phase == Phase::List && self.checked < total {
-            self.checked = total;
-            self.notices
-                .push("History check timed out. Refresh to check the remaining profiles.".into());
-        }
+    fn timed_out(&mut self, source: &Source) {
+        self.checked += 1;
+        self.notices
+            .push(format!("History check timed out for {}.", source.label));
     }
 
     fn selected(&self) -> Option<&Item> {
@@ -193,8 +191,10 @@ impl Dialog {
         }
     }
 
-    pub fn finish_incomplete_scan(&mut self) {
-        self.review.finish_incomplete_scan(self.sources.len());
+    pub fn timed_out(&mut self, source: &Source) {
+        if self.next_source() == Some(source) {
+            self.review.timed_out(source);
+        }
     }
 
     pub fn busy(&self) -> bool {

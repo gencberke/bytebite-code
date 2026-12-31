@@ -214,8 +214,17 @@ fn release_notes_omit_installation_sections_but_keep_fenced_examples() {
 #[test]
 fn reopening_the_same_profile_does_not_repeat_an_upgrade_or_overwrite_corruption() {
     let dir = tempfile::tempdir().unwrap();
-    let check = |version| upgrade_notice(dir.path(), version, false);
+    let check = |version| {
+        let Some(notice) = upgrade_notice(dir.path(), version, false)? else {
+            return Ok(false);
+        };
+        let show = notice.show;
+        notice.window_ready()?;
+        Ok(show)
+    };
     assert_eq!(check("1.0.0"), Ok(false));
+    // The profile opened but the window failed. Leave this upgrade pending.
+    drop(upgrade_notice(dir.path(), "1.1.0", false).unwrap());
     assert_eq!(check("1.1.0"), Ok(true));
     assert_eq!(check("1.0.0"), Ok(false));
     assert_eq!(check("1.1.0"), Ok(false));

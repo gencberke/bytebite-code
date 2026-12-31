@@ -28,7 +28,7 @@ pub struct Host {
     pub local_settings: crate::local_settings::LocalSettings,
     pub(crate) directory: PathBuf,
     pub(crate) remote: RemoteHost,
-    pub upgraded: bool,
+    upgrade: std::sync::Mutex<Option<crate::app_updates::UpgradeNotice>>,
     pub imported_channel: Option<crate::app_updates::Channel>,
     pub diagnostics: Diagnostics,
     pub reopen: Option<async_channel::Receiver<()>>,
@@ -189,17 +189,18 @@ impl Host {
         } else {
             None
         };
-        let upgraded = folder.is_some_and(|path| {
+        let upgrade = folder.and_then(|path| {
             crate::app_updates::upgrade_notice(
                 path,
                 env!("CARGO_PKG_VERSION"),
                 imported_channel.is_some(),
             )
-            .unwrap_or(false)
+            .ok()
+            .flatten()
         });
         let host = Self {
             reopen,
-            upgraded,
+            upgrade: std::sync::Mutex::new(upgrade),
             imported_channel,
             workspace: crate::workspace_access::LocalWorkspace::new(engine.clone()),
             local_settings: crate::local_settings::LocalSettings::new(engine.clone()),
@@ -216,10 +217,22 @@ impl Host {
         Ok(Some((host, messages)))
     }
 
+    pub fn show_upgrade_notice(&self) -> bool {
+        self.upgrade
+            .lock()
+            .is_ok_and(|n| n.as_ref().is_some_and(|n| n.show))
+    }
+
     /// Startup checks arm the engine's automatic resume timers. The first
     /// usable frame, including its Cancel controls, must precede that clock.
     pub fn window_ready(&self) {
         self.started.call_once(|| {
+            if let Ok(mut notice) = self.upgrade.lock()
+                && let Some(pending) = notice.take()
+            {
+                // The file is already synced. Only the atomic rename remains.
+                let _ = pending.window_ready();
+            }
             let restoring = self.remote.clone();
             tokio::spawn(async move {
                 restoring.restore().await;

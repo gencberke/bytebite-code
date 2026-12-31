@@ -319,13 +319,28 @@ fn update_notes(body: &str) -> &str {
     body.trim_matches(whitespace)
 }
 
+/// Prepared off the UI thread. Dropping this before the first usable
+/// window leaves the previous installation marker intact.
+pub(crate) struct UpgradeNotice {
+    pub show: bool,
+    marker: tempfile::NamedTempFile,
+}
+
+impl UpgradeNotice {
+    pub fn window_ready(self) -> Result<(), Error> {
+        let path = self.marker.path().with_file_name("installed-version");
+        self.marker.persist(path).map_err(|_| Error::Storage)?;
+        Ok(())
+    }
+}
+
 /// Run under the host's exclusive profile lock. A corrupt marker is never
 /// interpreted as a fresh install or overwritten. A failed write is retryable.
 pub(crate) fn upgrade_notice(
     directory: &std::path::Path,
     installed: &str,
     legacy_install: bool,
-) -> Result<bool, Error> {
+) -> Result<Option<UpgradeNotice>, Error> {
     let installed = Version::parse(installed).map_err(|_| Error::Storage)?;
     let path = directory.join("installed-version");
     let mut highest = match std::fs::symlink_metadata(&path) {
@@ -340,14 +355,13 @@ pub(crate) fn upgrade_notice(
         .as_ref()
         .is_some_and(|version| version >= &installed)
     {
-        return Ok(false);
+        return Ok(None);
     }
     let show = record_upgrade(&mut highest, &installed, legacy_install);
     let mut marker = tempfile::NamedTempFile::new_in(directory).map_err(|_| Error::Storage)?;
     writeln!(marker, "{installed}").map_err(|_| Error::Storage)?;
     marker.as_file().sync_all().map_err(|_| Error::Storage)?;
-    marker.persist(path).map_err(|_| Error::Storage)?;
-    Ok(show)
+    Ok(Some(UpgradeNotice { show, marker }))
 }
 
 /// The caller stores the highest installed version. A prior saved channel

@@ -557,7 +557,7 @@ impl Desktop {
                     model.setting(bytebite_code_native_client::app_updates::CHANNEL),
                 ),
             ),
-            upgrade_notice: host.upgraded,
+            upgrade_notice: host.show_upgrade_notice(),
             host,
             composers,
             model,
