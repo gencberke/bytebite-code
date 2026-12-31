@@ -17,7 +17,10 @@ use gpui_component::{
 use gpui_kit_assets::IconName;
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Duration,
 };
 
@@ -40,23 +43,94 @@ pub(super) fn serve() -> bool {
     worker::serve().is_some()
 }
 
-static RESIDENT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(32 * 1024 * 1024);
+const RESIDENT_BYTES: usize = 32 * 1024 * 1024;
+static RESIDENT: Budget = Budget::new(RESIDENT_BYTES);
+
+/// Bytes of pixels that mounted drawings may hold together. A drawing that
+/// waits reserves nothing, so a smaller one still takes the space it needs.
+struct Budget {
+    free: AtomicUsize,
+    returned: tokio::sync::Notify,
+}
+
+struct Share {
+    budget: &'static Budget,
+    bytes: usize,
+}
+
+impl Budget {
+    const fn new(bytes: usize) -> Self {
+        Self {
+            free: AtomicUsize::new(bytes),
+            returned: tokio::sync::Notify::const_new(),
+        }
+    }
+
+    fn take(&'static self, bytes: usize) -> Option<Share> {
+        self.free
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |free| {
+                free.checked_sub(bytes)
+            })
+            .ok()?;
+        Some(Share {
+            budget: self,
+            bytes,
+        })
+    }
+
+    async fn wait(&'static self, bytes: usize) -> Share {
+        loop {
+            // Listen before looking, so space returned in between is seen.
+            let returned = self.returned.notified();
+            if let Some(share) = self.take(bytes) {
+                return share;
+            }
+            returned.await;
+        }
+    }
+}
+
+impl Drop for Share {
+    fn drop(&mut self) {
+        self.budget.free.fetch_add(self.bytes, Ordering::AcqRel);
+        self.budget.returned.notify_waiters();
+    }
+}
+
 struct Drawing {
     pixels: Arc<RenderImage>,
     width: f32,
     height: f32,
-    _limit: tokio::sync::SemaphorePermit<'static>,
+    _share: Share,
 }
 impl Drawing {
-    fn new(raster: raster::Picture) -> Option<Self> {
-        let limit = RESIDENT.try_acquire_many(raster.pixels.len() as u32).ok()?;
+    /// A full budget is not a failed drawing. Wait for another one to leave
+    /// without holding these pixels, then draw again.
+    async fn load<F: Future<Output = Option<raster::Picture>>>(
+        budget: &'static Budget,
+        draw: impl Fn() -> F,
+    ) -> Option<Self> {
+        let raster = draw().await?;
+        let bytes = raster.pixels.len();
+        if let Some(share) = budget.take(bytes) {
+            return Self::new(raster, share);
+        }
+        if bytes > RESIDENT_BYTES {
+            return None;
+        }
+        drop(raster);
+        let share = budget.wait(bytes).await;
+        Self::new(draw().await?, share)
+    }
+
+    fn new(raster: raster::Picture, share: Share) -> Option<Self> {
         let rgba = image::RgbaImage::from_raw(raster.width, raster.height, raster.pixels)?;
         let data = RenderImage::new(vec![image::Frame::new(rgba)]);
         Some(Self {
             pixels: Arc::new(data),
             width: raster.width as f32 / 2.,
             height: raster.height as f32 / 2.,
-            _limit: limit,
+            _share: share,
         })
     }
 }
@@ -88,9 +162,8 @@ impl State {
             cx.background_executor()
                 .timer(Duration::from_millis(80))
                 .await;
-            let picture = worker::draw(kind, source, dark)
-                .await
-                .and_then(Drawing::new);
+            let draw = || worker::draw(kind, source.clone(), dark);
+            let picture = Drawing::load(&RESIDENT, draw).await;
             _ = this.update_in(cx, |state, _, cx| {
                 state.preview = picture.map_or(Preview::Unavailable, Preview::Ready);
                 cx.notify();
@@ -280,4 +353,49 @@ pub(super) fn render(
             );
     }
     Preview::Ready(card.into_any_element())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Budget, Drawing, raster::Picture};
+    use std::{
+        future::Future,
+        pin::pin,
+        sync::atomic::Ordering,
+        task::{Context, Poll, Waker},
+    };
+
+    async fn picture(width: u32) -> Option<Picture> {
+        Some(Picture {
+            width,
+            height: 1,
+            pixels: vec![0; width as usize * 4],
+        })
+    }
+
+    #[test]
+    fn a_full_budget_delays_a_large_drawing_and_not_a_small_one() {
+        static BUDGET: Budget = Budget::new(16);
+        let free = || BUDGET.free.load(Ordering::Relaxed);
+        let mut cx = Context::from_waker(Waker::noop());
+        let other = BUDGET.take(12).unwrap();
+        let mut large = pin!(Drawing::load(&BUDGET, || picture(2)));
+        assert!(large.as_mut().poll(&mut cx).is_pending());
+
+        let Poll::Ready(Some(small)) = pin!(Drawing::load(&BUDGET, || picture(1))).poll(&mut cx)
+        else {
+            panic!("the waiting drawing took the space of a small one");
+        };
+        assert_eq!(free(), 0);
+        drop(small);
+        assert!(large.as_mut().poll(&mut cx).is_pending());
+
+        drop(other);
+        let Poll::Ready(Some(large)) = large.as_mut().poll(&mut cx) else {
+            panic!("the drawing stayed unavailable");
+        };
+        assert_eq!(free(), 8);
+        drop(large);
+        assert_eq!(free(), 16);
+    }
 }
