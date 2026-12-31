@@ -1,4 +1,5 @@
-use super::{Engine, State, id};
+use super::command_decision::{Decision, Refused};
+use super::{Effect, Engine, State, id};
 use bytebite_code_contracts::{Command, CommandReceipt, EntityUpdate, Project};
 
 pub(super) enum ProjectChange {
@@ -119,19 +120,14 @@ impl Engine {
     pub(super) fn add_project(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         folder: String,
         promote: bool,
         reads: &super::folder_reads::FolderReads,
-    ) {
-        let root = match reads.directory(&folder) {
-            Some(path) => path,
-            None => {
-                receipt.error = Some(format!("Choose an existing folder: {folder}"));
-                return;
-            }
-        };
+    ) -> Result<Decision, Refused> {
+        let root = reads
+            .directory(&folder)
+            .ok_or_else(|| format!("Choose an existing folder: {folder}"))?;
+        let mut changes = vec![];
         let root = root.to_string_lossy().into_owned();
         let existing = state.projects.values().find(|p| p.root == root);
         let project = existing.cloned().unwrap_or_else(|| Project {
@@ -163,28 +159,29 @@ impl Engine {
                 }
             }
         }
-        receipt.accepted = true;
-        receipt.project_id = Some(project.id);
+        Ok(Decision {
+            project_id: Some(project.id),
+            changes,
+            ..Default::default()
+        })
     }
 
     pub(super) fn change_project(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         project_id: String,
         change: ProjectChange,
-    ) {
-        let Some(project) = state.projects.get(&project_id) else {
-            receipt.error = Some("Project not found".into());
-            return;
-        };
-        let mut project = project.clone();
+    ) -> Result<Decision, Refused> {
+        let mut project = state
+            .projects
+            .get(&project_id)
+            .ok_or("Project not found")?
+            .clone();
+        let mut changes = vec![];
         match change {
             ProjectChange::Rename(name) => {
                 if name.trim().is_empty() {
-                    receipt.error = Some("Enter a Project name".into());
-                    return;
+                    return Err("Enter a Project name".into());
                 }
                 project.name = name;
                 changes.push(EntityUpdate::ProjectChanged { project });
@@ -197,12 +194,10 @@ impl Engine {
                 let mut all: Vec<_> = state.projects.values().cloned().collect();
                 all.sort_by(|a, b| (a.position, &a.id).cmp(&(b.position, &b.id)));
                 if position as usize >= all.len() {
-                    receipt.error = Some("Project position is out of range".into());
-                    return;
+                    return Err("Project position is out of range".into());
                 }
                 let Some(old) = all.iter().position(|p| p.id == project_id) else {
-                    receipt.error = Some("Project not found".into());
-                    return;
+                    return Err("Project not found".into());
                 };
                 let moved = all.remove(old);
                 all.insert(position as usize, moved);
@@ -214,21 +209,20 @@ impl Engine {
                 }
             }
         }
-        receipt.accepted = true;
-        receipt.project_id = Some(project_id);
+        Ok(Decision {
+            project_id: Some(project_id),
+            changes,
+            ..Default::default()
+        })
     }
 
     pub(super) fn remove_project(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         project_id: String,
-    ) {
-        let Some(removed) = state.projects.get(&project_id) else {
-            receipt.error = Some("Project not found".into());
-            return;
-        };
+    ) -> Result<Decision, Refused> {
+        let removed = state.projects.get(&project_id).ok_or("Project not found")?;
+        let mut changes = vec![];
         for session in state.order.iter().filter_map(|id| state.sessions.get(id)) {
             let mut session = session.summary.clone();
             if session.project_id.as_ref() == Some(&project_id) {
@@ -248,8 +242,31 @@ impl Engine {
         changes.push(EntityUpdate::ProjectRemoved {
             project_id: project_id.clone(),
         });
-        receipt.accepted = true;
-        receipt.project_id = Some(project_id);
+        let mut effect = None;
+        if let Some(mut draft) = state.draft.clone()
+            && draft.project_id.as_ref() == Some(&project_id)
+        {
+            draft.project_id = None;
+            if self.0.managed_workspace_root.is_some() {
+                draft.workspace.clear();
+            }
+            // The removed Project's checkout and worktree choice go with it.
+            draft.workspace_choice = None;
+            draft.launch_workspace = None;
+            draft.checkout = None;
+            draft.work_mode_revision = id();
+            draft.checking = false;
+            draft.selection = None;
+            draft.availability = None;
+            draft.error = Some("Project removed; choose a new target".into());
+            changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+            effect = Some(Effect::InvalidateTarget);
+        }
+        Ok(Decision {
+            project_id: Some(project_id),
+            changes,
+            effect,
+        })
     }
 
     pub(super) fn change_session(

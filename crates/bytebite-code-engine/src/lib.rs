@@ -16,6 +16,7 @@ mod background_tasks;
 mod branches;
 mod child_request_notices;
 mod command_catalog;
+mod command_decision;
 mod compaction;
 mod continuation;
 mod default_runtime_mode;
@@ -101,6 +102,7 @@ use bytebite_code_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeGeneration, RuntimeLaunch,
     RuntimeRegistry, TurnRequest,
 };
+use command_decision::{Decision, Refused};
 use history_store::HistoryStore;
 pub use local_branch::{LocalBranchReceipt, LocalForkOpening, LocalForkProgress};
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
@@ -2629,6 +2631,7 @@ impl Engine {
         let was_inactivity_archive = state.inactivity_archive_days();
         let was_retention = state.archive_retention_days();
         let was_output = state.output_days();
+        let mut decided: Option<Result<Decision, Refused>> = None;
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
             // Checked again after any provider check, so a Send that raced an
@@ -3000,62 +3003,33 @@ impl Engine {
                     }
                 }
                 Command::AddProject { folder, .. } => {
-                    self.add_project(&state, &mut receipt, &mut changes, folder, false, reads)
+                    decided = Some(self.add_project(&state, folder, false, reads));
                 }
                 Command::PromoteFolder { folder, .. } => {
-                    self.add_project(&state, &mut receipt, &mut changes, folder, true, reads)
+                    decided = Some(self.add_project(&state, folder, true, reads));
                 }
                 Command::RenameProject {
                     project_id, name, ..
-                } => self.change_project(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    project_id,
-                    organization::ProjectChange::Rename(name),
-                ),
+                } => {
+                    let change = organization::ProjectChange::Rename(name);
+                    decided = Some(self.change_project(&state, project_id, change));
+                }
                 Command::PinProject {
                     project_id, pinned, ..
-                } => self.change_project(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    project_id,
-                    organization::ProjectChange::Pin(pinned),
-                ),
+                } => {
+                    let change = organization::ProjectChange::Pin(pinned);
+                    decided = Some(self.change_project(&state, project_id, change));
+                }
                 Command::MoveProject {
                     project_id,
                     position,
                     ..
-                } => self.change_project(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    project_id,
-                    organization::ProjectChange::Move(position),
-                ),
+                } => {
+                    let change = organization::ProjectChange::Move(position);
+                    decided = Some(self.change_project(&state, project_id, change));
+                }
                 Command::RemoveProject { project_id, .. } => {
-                    self.remove_project(&state, &mut receipt, &mut changes, project_id.clone());
-                    if receipt.accepted
-                        && let Some(mut draft) = state.draft.clone()
-                        && draft.project_id.as_ref() == Some(&project_id)
-                    {
-                        draft.project_id = None;
-                        if self.0.managed_workspace_root.is_some() {
-                            draft.workspace.clear();
-                        }
-                        // The removed Project's checkout and worktree choice go with it.
-                        draft.workspace_choice = None;
-                        draft.launch_workspace = None;
-                        draft.checkout = None;
-                        draft.work_mode_revision = id();
-                        draft.checking = false;
-                        draft.selection = None;
-                        draft.availability = None;
-                        draft.error = Some("Project removed; choose a new target".into());
-                        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-                        effect = Some(Effect::InvalidateTarget);
-                    }
+                    decided = Some(self.remove_project(&state, project_id));
                 }
                 Command::CreateFork {
                     session_id,
@@ -3809,6 +3783,16 @@ impl Engine {
                     }
                 }
             },
+        }
+        match decided {
+            None => {}
+            Some(Ok(decision)) => {
+                receipt.accepted = true;
+                receipt.project_id = decision.project_id;
+                changes = decision.changes;
+                effect = decision.effect;
+            }
+            Some(Err(Refused::Recorded { error })) => receipt.error = Some(error),
         }
         let start = match &effect {
             Some(Effect::Start {
