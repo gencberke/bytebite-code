@@ -324,7 +324,8 @@ fn main() -> anyhow::Result<()> {
                     std::process::exit(2);
                 };
                 let id = Some(display.id());
-                let bounds = gpui::WindowBounds::centered(id, size(px(1280.), px(850.)), cx);
+                // Keep the restored size so a relaunch still proves it.
+                let bounds = gpui::WindowBounds::centered(id, bounds.get_bounds().size, cx);
                 eprintln!(
                     "native_driver: secondary {:?}, {mode}",
                     display.visible_bounds()

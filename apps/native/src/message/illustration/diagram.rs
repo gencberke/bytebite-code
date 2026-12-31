@@ -38,6 +38,9 @@ pub(super) fn svg(source: &str, dark: bool) -> Option<String> {
             return None;
         }
         let drawing = render_svg(&layout, &theme, &config);
+        // The first rectangle paints the whole page. Let the card show through.
+        let page = format!("fill=\"{}\"/>", theme.background);
+        let drawing = drawing.replacen(&page, "fill=\"none\"/>", 1);
         (drawing.len() <= MAX_SVG).then_some(drawing)
     })
     .ok()
@@ -319,6 +322,9 @@ mod tests {
                 assert!(drawing.starts_with("<svg ") && drawing.ends_with("</svg>"));
                 assert!(drawing.contains(label), "{input}");
                 assert!(!drawing.contains("href="));
+                let (_, page) = drawing.split_once("<rect ").unwrap();
+                let (page, _) = page.split_once("/>").unwrap();
+                assert!(page.ends_with("fill=\"none\""), "{input}: {page}");
             }
         }
     }

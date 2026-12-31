@@ -111,6 +111,21 @@ function completedSession(withSkill = false) {
   ]
 }
 
+// One reply exercises every block the transcript renders itself. The image
+// target is absent on purpose: a missing picture must not hide the prose.
+const replyFormats = [
+  '## Release notes',
+  'Read **bold**, _emphasis_, `inline code` and [the guide](https://example.com/guide).',
+  '- First point\n- Second point\n  1. Nested step',
+  '```rust\nfn total(items: &[u32]) -> u32 {\n    items.iter().sum()\n}\n```',
+  '| Target | State |\n| :-- | --: |\n| Windows | 21 |\n| Debian | 110 |',
+  '```math\n\\frac{a+b}{c} = \\sqrt{x}\n```',
+  '```mermaid\nflowchart LR\n  Draft --> Review\n  Review --> Release\n```',
+  '```mermaid\nflowchart LR\n  Draft --> [\n```',
+  '![Missing](missing.png)',
+  'End of the reply.'
+].join('\n\n')
+
 function replyTable() {
   // Each row must move as a whole. Keep both 10s stable, even when descending.
   const headers = ['Score', 'Report', 'Note', 'Branch', 'Build identifier', 'Environment', 'Owner', 'Artifact']
@@ -1610,6 +1625,52 @@ const discardedComment = 'Discard this'
 
 export const journeys = {
   'reply-table': replyTable(),
+  'reply-formats': {
+    reply: replyFormats,
+    steps: [
+      { op: 'resize', width: 1280, height: 1000 },
+      ...completedSession().slice(0, -1),
+      wait({ reply: true, editor: true, fault: false }),
+      // Diagrams and formulas are drawn by a worker after the text settles.
+      { op: 'sleep', ms: 2000 },
+      capture,
+      { op: 'scroll', x: 780, y: 400, delta: 2048 },
+      { op: 'sleep', ms: 500 },
+      capture
+    ]
+  },
+  'pane-layout': {
+    reply: 'Completed',
+    steps: [
+      ...completedSession(),
+      { op: 'action', action: 'split' },
+      wait({ panes: 2, tabs: 2, session: false, editor: true }),
+      { op: 'text', text: 'keep' },
+      wait({ draft_bytes: 4 }),
+      capture,
+      // Panes keep equal halves. Only a pane's own side panel is resizable.
+      { op: 'action', action: 'toggle_sidebar' },
+      wait({ sidebar: false }),
+      { op: 'action', action: 'previous_tab' },
+      wait({ session: true, turns: 1, panes: 2 }),
+      { op: 'action', action: 'toggle_panel' },
+      wait({ inspector: true, panel_loaded: true }),
+      capture,
+      pointer('move', 384, 500),
+      pointer('press', 384, 500),
+      pointer('drag', 300, 500),
+      pointer('release', 300, 500),
+      { op: 'sleep', ms: 400 },
+      capture,
+      { op: 'action', action: 'toggle_panel' },
+      wait({ inspector: false }),
+      { op: 'action', action: 'next_tab' },
+      wait({ session: false, draft_bytes: 4 }),
+      { op: 'action', action: 'close_tab' },
+      wait({ panes: 1, tabs: 1, session: true, turns: 1 }),
+      capture
+    ]
+  },
   'details-changes': {
     reply: 'Note ready.',
     steps: [
@@ -5088,6 +5149,7 @@ export const journeys = {
 // across captures and match the terminal event to the provider stream.
 const singleTurnCaptures = new Map([
   ['reply-table', 4],
+  ['reply-formats', 2],
   ['panel-deleted', 3],
   ['stop-before-receipt', 3],
   ['intake-queue-race', 3],
@@ -5922,7 +5984,7 @@ export function checkDelivery(name, trace, events, beforeRetry) {
         assert.equal(after.turn_id, original.turn_id)
       }
     }
-    if (name === 'activity-archive' || name === 'archive-undo' || name === 'reply-table') {
+    if (name === 'activity-archive' || name === 'archive-undo' || name === 'reply-table' || name === 'reply-formats') {
       assert.equal(starts[0].input.length, 1)
       const replies = trace
         .filter((e) => e.direction === 'in' && e.message.method === 'item/completed')
