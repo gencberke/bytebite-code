@@ -42,7 +42,7 @@ fn control(
     glyph: &'static str,
     command: &'static str,
     p: Palette,
-    cx: &Cx,
+    cx: &ViewCx,
 ) -> Stateful<Div> {
     icon(
         format!("attachment-{command}"),
@@ -54,24 +54,24 @@ fn control(
     )
 }
 
-impl Desktop {
+impl Conversation {
     pub(super) fn adjust_picture(
         &mut self,
         w: &Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
         adjust: impl FnOnce(&mut Picture),
     ) {
-        let Some((key, view)) = self.viewing(cx) else {
+        let Some(view) = &self.conversation.attachment else {
             return;
         };
-        if !self.current_attachment(key, view, cx) || view.target.file.kind != Kind::Image {
+        if !self.current_attachment(view, cx) || view.target.file.kind != Kind::Image {
             return;
         }
-        if let Some(view) = self.tabs[&key].as_mut(cx).conversation.attachment.as_mut() {
+        if let Some(view) = &mut self.conversation.attachment {
             adjust(&mut view.picture);
             view.picture.offset = view.picture.clamp(w);
         }
-        cx.notify();
+        self.changed(cx);
     }
 
     fn attachment_image(
@@ -79,7 +79,7 @@ impl Desktop {
         data: Arc<RenderImage>,
         view: &Viewer,
         w: &Window,
-        cx: &Cx,
+        cx: &ViewCx,
     ) -> AnyElement {
         let offset = view.picture.clamp(w);
         let scale = view.picture.scale;
@@ -173,9 +173,9 @@ impl Desktop {
             .into_any_element()
     }
 
-    pub(in crate::desktop) fn attachment_overlay(&self, w: &Window, cx: &Cx) -> Option<AnyElement> {
-        let (key, view) = self.viewing(cx)?;
-        if !self.current_attachment(key, view, cx) || w.visibility() != WindowVisibility::Visible {
+    pub(super) fn attachment_overlay(&self, w: &Window, cx: &ViewCx) -> Option<AnyElement> {
+        let view = self.conversation.attachment.as_ref()?;
+        if !self.current_attachment(view, cx) || w.visibility() != WindowVisibility::Visible {
             return None;
         }
         let file = &view.target.file;
@@ -215,8 +215,7 @@ impl Desktop {
             .text_color(p.foreground);
         if image {
             let mut toolbar = row().flex_none().gap(px(4.)).justify_center();
-            if self.tabs[&key]
-                .read(cx)
+            if self
                 .history
                 .as_ref()
                 .and_then(|h| adjacent(h, &view.target, true))
@@ -335,7 +334,7 @@ impl Desktop {
     }
 }
 
-fn message(content: &Content, p: Palette, cx: &Cx) -> AnyElement {
+fn message(content: &Content, p: Palette, cx: &ViewCx) -> AnyElement {
     match content {
         Content::Loading => caption("Preparing attachment…", p).into_any_element(),
         Content::Failed => column()

@@ -200,6 +200,121 @@ impl Conversation {
         }
         Some(group)
     }
+
+    fn load_attachment(&mut self, target: Target, w: &mut Window, cx: &mut ViewCx) {
+        let (previous, focus) = match self.conversation.attachment.take() {
+            Some(view) => (view.previous, view.focus),
+            None => (w.focused(cx), cx.focus_handle()),
+        };
+        let engine = self.workspace.clone();
+        let sample = cx.new(|cx| {
+            let mut sample = Sample::empty(w, cx);
+            sample.mount(engine, Request::Viewer(target.clone()), w, cx);
+            sample
+        });
+        let observe = cx.observe(&sample, |this, _, cx| this.changed(cx));
+        focus.focus(w, cx);
+        self.conversation.attachment = Some(Viewer {
+            epoch: self.services.model.read(cx).snapshot.epoch.clone(),
+            generation: self.generation,
+            target,
+            sample,
+            _observe: observe,
+            focus,
+            previous,
+            picture: Default::default(),
+            copied: false,
+        });
+        self.changed(cx);
+    }
+
+    fn current_attachment(&self, view: &Viewer, cx: &App) -> bool {
+        self.state(cx).popover.is_none()
+            && self.active_conversation(cx)
+            && self.services.model.read(cx).snapshot.epoch == view.epoch
+            && self.generation == view.generation
+            && self.local_attachment_session(&view.target.session, cx)
+    }
+
+    fn dismiss_attachment(&mut self, cx: &mut ViewCx) {
+        if self.conversation.attachment.take().is_some() {
+            self.changed(cx);
+        }
+    }
+
+    fn attachment_command(&mut self, key: &str, w: &mut Window, cx: &mut ViewCx) {
+        let Some(view) = &self.conversation.attachment else {
+            return;
+        };
+        if !self.current_attachment(view, cx) || w.visibility() != WindowVisibility::Visible {
+            self.dismiss_attachment(cx);
+            return;
+        }
+        match key {
+            "escape" => {
+                let previous = view.previous.clone();
+                self.dismiss_attachment(cx);
+                if let Some(previous) = previous.filter(|focus| focus.is_rendered(w)) {
+                    previous.focus(w, cx)
+                } else {
+                    cx.emit(Event::FocusEditor)
+                }
+            }
+            "left" | "right" => {
+                if let Some(next) = self
+                    .history
+                    .as_ref()
+                    .and_then(|h| adjacent(h, &view.target, key == "right"))
+                {
+                    self.load_attachment(next, w, cx);
+                }
+            }
+            "retry" => self.load_attachment(view.target.clone(), w, cx),
+            "copy" => {
+                if let Content::Text(text) = &view.sample.read(cx).content {
+                    let text = text.to_string();
+                    crate::clipboard::write(text, cx);
+                    if let Some(view) = &mut self.conversation.attachment {
+                        view.copied = true;
+                    }
+                    self.changed(cx);
+                }
+            }
+            "+" | "=" | "-" | "0" => {
+                let factor = match key {
+                    "-" => 0.8,
+                    "0" => 0.,
+                    _ => 1.25,
+                };
+                self.adjust_picture(w, cx, |pic| pic.scale(factor));
+            }
+            _ => {}
+        }
+    }
+
+    fn attachment_key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut ViewCx) -> bool {
+        let Some(view) = &self.conversation.attachment else {
+            return false;
+        };
+        let mods = &event.keystroke.modifiers;
+        let key = event.keystroke.key.as_str();
+        if !mods.platform && !mods.control && !mods.alt {
+            if matches!(key, "enter" | "space")
+                && view.focus.contains_focused(w, cx)
+                && !view.focus.is_focused(w)
+            {
+                return true;
+            }
+            self.attachment_command(key, w, cx);
+        } else if (mods.platform || mods.control) && key == "c" {
+            self.attachment_command("copy", w, cx);
+        } else if (mods.platform || mods.control) && key == "w" {
+            self.attachment_command("escape", w, cx);
+        }
+        cx.stop_propagation();
+        w.prevent_default();
+        true
+    }
 }
 impl Desktop {
     pub(in crate::desktop) fn inspect_attachment(
@@ -246,49 +361,16 @@ impl Desktop {
             item: item.into(),
             file: file.clone(),
         };
-        self.load_attachment(key, target, w, cx);
+        self.tabs[&key].update(cx, |tab, cx| tab.load_attachment(target, w, cx));
     }
 
-    fn load_attachment(&mut self, key: TabId, target: Target, w: &mut Window, cx: &mut Cx) {
-        let Some(view) = self.tabs.get(&key) else {
-            return;
-        };
-        let (previous, focus) = match view.update(cx, |tab, _| tab.conversation.attachment.take()) {
-            Some(view) => (view.previous, view.focus),
-            None => (w.focused(cx), cx.focus_handle()),
-        };
-        let engine = self.host.workspace.clone();
-        let sample = cx.new(|cx| {
-            let mut sample = Sample::empty(w, cx);
-            sample.mount(engine, Request::Viewer(target.clone()), w, cx);
-            sample
-        });
-        let observe = cx.observe(&sample, |_, _, cx| cx.notify());
-        focus.focus(w, cx);
-        view.update(cx, |tab, cx| {
-            tab.conversation.attachment = Some(Viewer {
-                epoch: self.model.read(cx).snapshot.epoch.clone(),
-                generation: tab.generation,
-                target,
-                sample,
-                _observe: observe,
-                focus,
-                previous,
-                picture: Default::default(),
-                copied: false,
-            });
-        });
-
-        cx.notify();
-    }
-
-    fn viewing<'a>(&self, cx: &'a App) -> Option<(TabId, &'a Viewer)> {
-        let main = self.tab(self.state(cx).active, cx)?;
-        if let Some(view) = main.conversation.attachment.as_ref() {
-            return Some((self.state(cx).active, view));
-        }
-        let side = self.side_of(self.state(cx).active, cx)?;
-        Some((side, self.tab(side, cx)?.conversation.attachment.as_ref()?))
+    fn viewing(&self, cx: &App) -> Option<&Entity<Conversation>> {
+        let active = self.state(cx).active;
+        [Some(active), self.side_of(active, cx)]
+            .into_iter()
+            .flatten()
+            .filter_map(|key| self.tabs.get(&key))
+            .find(|view| view.read(cx).conversation.attachment.is_some())
     }
 
     pub(in crate::desktop) fn attachment_open(&self, cx: &App) -> bool {
@@ -297,8 +379,9 @@ impl Desktop {
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn attachment_content(&self, cx: &App) -> Option<&'static str> {
-        let (_, v) = self.viewing(cx)?;
-        Some(match &v.sample.read(cx).content {
+        let view = self.viewing(cx)?.read(cx);
+        let view = view.conversation.attachment.as_ref()?;
+        Some(match &view.sample.read(cx).content {
             Content::Loading => "loading",
             Content::Picture(..) => "image",
             Content::Text(_) => "text",
@@ -309,19 +392,21 @@ impl Desktop {
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_saved_image(&self, cx: &App, state: &mut serde_json::Value) {
-        let Some((key, view)) = self.viewing(cx) else {
+        let Some(tab) = self.viewing(cx).map(|view| view.read(cx)) else {
             return;
         };
-        let Some(item) = self
-            .tab(key, cx)
-            .and_then(|t| t.control())
+        let Some(view) = &tab.conversation.attachment else {
+            return;
+        };
+        let Some(item) = tab
+            .control()
             .and_then(|c| c.latest_turn.as_ref())
             .and_then(|t| t.user_message.as_ref())
         else {
             return;
         };
         let target = &view.target;
-        if !self.current_attachment(key, view, cx)
+        if !tab.current_attachment(view, cx)
             || item.id != target.item
             || item.session_id != target.session
             || target.file.name != "Chart.png"
@@ -342,30 +427,13 @@ impl Desktop {
         }
     }
 
-    fn current_attachment(&self, key: TabId, view: &Viewer, cx: &App) -> bool {
-        self.state(cx).popover.is_none()
-            && self.active_conversation(key, cx)
-            && self.model.read(cx).snapshot.epoch == view.epoch
-            && self
-                .tab(key, cx)
-                .is_some_and(|tab| tab.generation == view.generation)
-            && self
-                .tab(key, cx)
-                .is_some_and(|t| t.local_attachment_session(&view.target.session, cx))
-    }
-
     pub(in crate::desktop) fn sync_attachments(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self
-            .tabs
-            .iter()
-            .map(|(key, view)| (key, view.read(cx)))
-            .any(|(&key, tab)| {
-                tab.conversation.attachment.as_ref().is_some_and(|view| {
-                    w.visibility() != WindowVisibility::Visible
-                        || !self.current_attachment(key, view, cx)
-                })
+        if self.tabs.values().any(|view| {
+            let tab = view.read(cx);
+            tab.conversation.attachment.as_ref().is_some_and(|view| {
+                w.visibility() != WindowVisibility::Visible || !tab.current_attachment(view, cx)
             })
-        {
+        }) {
             self.dismiss_attachment(cx);
         }
     }
@@ -382,83 +450,23 @@ impl Desktop {
         closed
     }
 
-    fn attachment_command(&mut self, key: &str, w: &mut Window, cx: &mut Cx) {
-        let Some((tab, view)) = self.viewing(cx) else {
-            return;
-        };
-        if !self.current_attachment(tab, view, cx) || w.visibility() != WindowVisibility::Visible {
-            self.dismiss_attachment(cx);
-            return;
-        }
-        match key {
-            "escape" => {
-                let previous = view.previous.clone();
-                self.dismiss_attachment(cx);
-                if let Some(previous) = previous.filter(|focus| focus.is_rendered(w)) {
-                    previous.focus(w, cx)
-                } else {
-                    self.focus_editor(w, cx)
-                }
-            }
-            "left" | "right" => {
-                if let Some(next) = self.tabs[&tab]
-                    .read(cx)
-                    .history
-                    .as_ref()
-                    .and_then(|h| adjacent(h, &view.target, key == "right"))
-                {
-                    self.load_attachment(tab, next, w, cx);
-                }
-            }
-            "retry" => self.load_attachment(tab, view.target.clone(), w, cx),
-            "copy" => {
-                if let Content::Text(text) = &view.sample.read(cx).content {
-                    crate::clipboard::write(text.to_string(), cx);
-                    if let Some(view) = self.tabs[&tab].as_mut(cx).conversation.attachment.as_mut()
-                    {
-                        view.copied = true;
-                    }
-                    cx.notify();
-                }
-            }
-            "+" | "=" | "-" | "0" => {
-                let factor = match key {
-                    "-" => 0.8,
-                    "0" => 0.,
-                    _ => 1.25,
-                };
-                self.adjust_picture(w, cx, |pic| pic.scale(factor));
-            }
-            _ => {}
-        }
-    }
-
     pub(in crate::desktop) fn attachment_key(
         &mut self,
         event: &KeyDownEvent,
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        let Some((_, view)) = self.viewing(cx) else {
-            return false;
-        };
-        let mods = &event.keystroke.modifiers;
-        let key = event.keystroke.key.as_str();
-        if !mods.platform && !mods.control && !mods.alt {
-            if matches!(key, "enter" | "space")
-                && view.focus.contains_focused(w, cx)
-                && !view.focus.is_focused(w)
-            {
-                return true;
-            }
-            self.attachment_command(key, w, cx);
-        } else if (mods.platform || mods.control) && key == "c" {
-            self.attachment_command("copy", w, cx);
-        } else if (mods.platform || mods.control) && key == "w" {
-            self.attachment_command("escape", w, cx);
-        }
-        cx.stop_propagation();
-        w.prevent_default();
-        true
+        self.viewing(cx)
+            .cloned()
+            .is_some_and(|view| view.update(cx, |tab, cx| tab.attachment_key(event, w, cx)))
+    }
+
+    pub(in crate::desktop) fn attachment_overlay(
+        &self,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<AnyElement> {
+        let view = self.viewing(cx)?.clone();
+        view.update(cx, |tab, cx| tab.attachment_overlay(w, cx))
     }
 }
