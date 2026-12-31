@@ -156,96 +156,149 @@ impl Conversation {
     }
 
     pub(super) fn composer(&self, narrow: bool, cx: &ViewCx) -> Div {
-        let key = self.key;
         let p = Palette::current(cx);
         #[cfg(feature = "driver")]
         self.composer_renders.set(self.composer_renders.get() + 1);
-        let mut body = composer_frame(cx).children(self.editor_notice(cx));
-        if !self.draft.comments.is_empty()
-            || !self.draft.attachment_ids.is_empty()
-            || !self.draft.skills.is_empty()
-        {
-            let mut tray = row()
-                .id(format!("draft-tray-{key}-{}", self.generation))
+        let mut body = composer_frame(cx)
+            .children(self.editor_notice(cx))
+            .children(self.draft_tray(p, cx))
+            .child(self.message_field(p, cx));
+        // Keep Stop mounted, but leave the Session draft and all its controls
+        // out of the edit. The queue field owns Enter until the edit ends.
+        let mut tools = if self.editing_queue() {
+            row()
                 .w_full()
-                .max_h(px(184.))
-                .overflow_y_scroll()
-                .flex_wrap()
-                .gap(px(8.))
-                .py(px(6.))
-                .px(px(4.));
-            for (index, file) in self.draft.attachment_ids.iter().enumerate() {
-                let label = self
-                    .draft_files
-                    .get(file)
-                    .map(|entry| entry.name.clone())
-                    .unwrap_or_else(|| format!("Attachment {}", index + 1));
-                let file = file.clone();
-                let remove = format!("Remove {label}");
-                let tile = self.draft_tile(&file, label.clone(), index + 1, p, cx);
-                tray = tray.child(
-                    div()
-                        .relative()
-                        .flex_none()
-                        .child(
-                            tile.id(format!("draft-file-{key}-{file}"))
-                                .aria_label(label.clone())
-                                .tooltip(move |w, cx| {
-                                    gpui_component::tooltip::Tooltip::new(label.clone())
-                                        .build(w, cx)
-                                }),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .top(px(-5.))
-                                .right(px(-4.))
-                                .size(px(20.))
-                                .rounded_full()
-                                .bg(p.popover)
-                                .child(
-                                    icon(
-                                        format!("detach-{file}"),
-                                        remove,
-                                        "x",
-                                        p,
-                                        cx,
-                                        move |this, w, cx| this.detach_file(&file, w, cx),
-                                    )
-                                    .size(px(20.))
-                                    .rounded_full(),
-                                ),
-                        ),
-                );
+                .gap(px(6.))
+                .child(caption("Finish editing to add files or send your draft.", p).flex_1())
+        } else {
+            self.message_settings(narrow, p, cx)
+        };
+        if let Some(turn) = self.active_turn() {
+            if self.controls.armed.as_ref() == Some(&turn.id) {
+                tools = tools.child(caption("Esc again to stop", p));
             }
-            if !self.draft.comments.is_empty() {
-                tray = tray.children(self.review_controls(cx));
-            }
-            for (index, skill) in self.draft.skills.iter().enumerate() {
-                tray = tray.child(
-                    row()
-                        .pl(px(8.))
-                        .rounded(px(8.))
-                        .bg(p.code)
-                        .child(caption(skill.name.clone(), p))
-                        .child(icon(
-                            format!("remove-skill-{key}-{index}"),
-                            "Remove skill",
-                            "x",
-                            p,
-                            cx,
-                            move |this, _, cx| {
-                                if index < this.draft.skills.len() {
-                                    this.draft.skills.remove(index);
-                                    this.persist(cx);
-                                    this.changed(cx);
-                                }
-                            },
-                        )),
-                );
-            }
-            body = body.child(tray);
+            tools = tools.child(self.stop_button(turn, p, cx));
+        } else if !self.editing_queue() {
+            tools = tools.child(self.send_button(p, cx));
         }
+        let mut outer = self.delivery_status(p, cx);
+        if self.editing_queue() {
+            return outer.child(tools);
+        }
+        if self.controls.dropping {
+            body = body.border_color(p.accent).child(
+                caption("Drop files to attach", p)
+                    .text_color(p.accent)
+                    .px(px(8.)),
+            );
+        }
+        self.reference_target(outer.child(body.child(tools)), cx)
+    }
+
+    fn has_message(&self) -> bool {
+        self.intake.preparing()
+            || !self.draft.text.trim().is_empty()
+            || !self.draft.attachment_ids.is_empty()
+            || !self.draft.comments.is_empty()
+            || !self.draft.skills.is_empty()
+    }
+
+    fn send_block(&self, cx: &App) -> Option<&'static str> {
+        let submissions = self.services.submissions.read(cx);
+        submissions.configuration.blocked(self.session.as_deref())
+    }
+
+    fn draft_tray(&self, p: Palette, cx: &ViewCx) -> Option<Stateful<Div>> {
+        let key = self.key;
+        if self.draft.comments.is_empty()
+            && self.draft.attachment_ids.is_empty()
+            && self.draft.skills.is_empty()
+        {
+            return None;
+        }
+        let mut tray = row()
+            .id(format!("draft-tray-{key}-{}", self.generation))
+            .w_full()
+            .max_h(px(184.))
+            .overflow_y_scroll()
+            .flex_wrap()
+            .gap(px(8.))
+            .py(px(6.))
+            .px(px(4.));
+        for (index, file) in self.draft.attachment_ids.iter().enumerate() {
+            let label = self
+                .draft_files
+                .get(file)
+                .map(|entry| entry.name.clone())
+                .unwrap_or_else(|| format!("Attachment {}", index + 1));
+            let file = file.clone();
+            let remove = format!("Remove {label}");
+            let tile = self.draft_tile(&file, label.clone(), index + 1, p, cx);
+            tray = tray.child(
+                div()
+                    .relative()
+                    .flex_none()
+                    .child(
+                        tile.id(format!("draft-file-{key}-{file}"))
+                            .aria_label(label.clone())
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                            }),
+                    )
+                    .child(
+                        div()
+                            .absolute()
+                            .top(px(-5.))
+                            .right(px(-4.))
+                            .size(px(20.))
+                            .rounded_full()
+                            .bg(p.popover)
+                            .child(
+                                icon(
+                                    format!("detach-{file}"),
+                                    remove,
+                                    "x",
+                                    p,
+                                    cx,
+                                    move |this, w, cx| this.detach_file(&file, w, cx),
+                                )
+                                .size(px(20.))
+                                .rounded_full(),
+                            ),
+                    ),
+            );
+        }
+        if !self.draft.comments.is_empty() {
+            tray = tray.children(self.review_controls(cx));
+        }
+        for (index, skill) in self.draft.skills.iter().enumerate() {
+            tray = tray.child(
+                row()
+                    .pl(px(8.))
+                    .rounded(px(8.))
+                    .bg(p.code)
+                    .child(caption(skill.name.clone(), p))
+                    .child(icon(
+                        format!("remove-skill-{key}-{index}"),
+                        "Remove skill",
+                        "x",
+                        p,
+                        cx,
+                        move |this, _, cx| {
+                            if index < this.draft.skills.len() {
+                                this.draft.skills.remove(index);
+                                this.persist(cx);
+                                this.changed(cx);
+                            }
+                        },
+                    )),
+            );
+        }
+        Some(tray)
+    }
+
+    fn message_field(&self, p: Palette, cx: &ViewCx) -> Div {
+        let key = self.key;
         let read_only = self.composer_read_only(cx);
         let weak = cx.weak_entity();
         let reading = p.chat_size + 1.;
@@ -253,64 +306,67 @@ impl Conversation {
         // The small editor supplies 8px horizontal and 2px vertical padding.
         // Center the first line on the 36px track and reserve a second line.
         let inset = ((36. - line) / 2. - 2.).max(0.);
-        body = body.child(
-            div()
-                .w_full()
-                .pt(px(4. + inset))
-                .pb(px(inset))
-                .min_h(px(40. + line))
-                .map(|body| {
-                    #[cfg(feature = "driver")]
-                    let body = body
-                        .relative()
-                        .child(acceptance::control_target(
-                            key,
-                            acceptance::Control::Archive(acceptance::ArchiveControl::Composer),
-                        ))
-                        .children(acceptance::render::editor(self, cx));
-                    body
-                })
-                .text_size(px(reading))
-                // Bound input actions run before the raw keyboard listener.
-                .capture_action(cx.listener(move |this, _: &MoveUp, w, cx| {
-                    if this.suggestions.read(cx).is_open() {
-                        this.suggestion_key("up", w, cx);
-                    } else if this.recall(conversation::Recall::Up, w, cx) {
-                        cx.stop_propagation();
-                    }
-                }))
-                .capture_action(cx.listener(move |this, _: &MoveDown, w, cx| {
-                    this.suggestion_key("down", w, cx);
-                }))
-                .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| {
-                    this.suggestion_key("tab", w, cx);
-                }))
-                .capture_action(cx.listener(move |this, action: &Enter, w, cx| {
-                    if !action.shift && !action.secondary {
-                        this.suggestion_key("enter", w, cx);
-                    }
-                }))
-                // The input already emitted PressEnter. Don't insert a second newline.
-                .on_action(|_: &Enter, _, cx| cx.stop_propagation())
-                .child(
-                    Textarea::new(&self.input)
-                        .readonly(read_only)
-                        .on_paste(move |item, w, cx| {
-                            weak.update(cx, |this, cx| this.paste_attachments(item, w, cx))
-                                .unwrap_or(true)
-                        })
-                        .small()
-                        .aria_label("Message")
-                        .appearance(false)
-                        .bordered(false)
-                        .text_size(px(reading))
-                        .font_family(cx.global::<Appearance>().conversation.clone())
-                        .line_height(px(line))
-                        .when(p.dark && self.draft.text.is_empty(), |input| {
-                            input.opacity(0.83)
-                        }),
-                ),
-        );
+        div()
+            .w_full()
+            .pt(px(4. + inset))
+            .pb(px(inset))
+            .min_h(px(40. + line))
+            .map(|body| {
+                #[cfg(feature = "driver")]
+                let body = body
+                    .relative()
+                    .child(acceptance::control_target(
+                        key,
+                        acceptance::Control::Archive(acceptance::ArchiveControl::Composer),
+                    ))
+                    .children(acceptance::render::editor(self, cx));
+                body
+            })
+            .text_size(px(reading))
+            // Bound input actions run before the raw keyboard listener.
+            .capture_action(cx.listener(move |this, _: &MoveUp, w, cx| {
+                if this.suggestions.read(cx).is_open() {
+                    this.suggestion_key("up", w, cx);
+                } else if this.recall(conversation::Recall::Up, w, cx) {
+                    cx.stop_propagation();
+                }
+            }))
+            .capture_action(cx.listener(move |this, _: &MoveDown, w, cx| {
+                this.suggestion_key("down", w, cx);
+            }))
+            .capture_action(cx.listener(move |this, _: &IndentInline, w, cx| {
+                this.suggestion_key("tab", w, cx);
+            }))
+            .capture_action(cx.listener(move |this, action: &Enter, w, cx| {
+                if !action.shift && !action.secondary {
+                    this.suggestion_key("enter", w, cx);
+                }
+            }))
+            // The input already emitted PressEnter. Don't insert a second newline.
+            .on_action(|_: &Enter, _, cx| cx.stop_propagation())
+            .child(
+                Textarea::new(&self.input)
+                    .readonly(read_only)
+                    .on_paste(move |item, w, cx| {
+                        weak.update(cx, |this, cx| this.paste_attachments(item, w, cx))
+                            .unwrap_or(true)
+                    })
+                    .small()
+                    .aria_label("Message")
+                    .appearance(false)
+                    .bordered(false)
+                    .text_size(px(reading))
+                    .font_family(cx.global::<Appearance>().conversation.clone())
+                    .line_height(px(line))
+                    .when(p.dark && self.draft.text.is_empty(), |input| {
+                        input.opacity(0.83)
+                    }),
+            )
+    }
+
+    fn message_settings(&self, narrow: bool, p: Palette, cx: &ViewCx) -> Div {
+        let key = self.key;
+        let read_only = self.composer_read_only(cx);
         let selected = self.selection(cx);
         let provider = self.check(cx);
         let model_name = self.model_name(narrow, cx);
@@ -348,7 +404,7 @@ impl Conversation {
             .map(|check| check.provider.as_str())
             .or_else(|| selected.map(|s| s.provider.as_str()))
             .unwrap_or("");
-        let mut tools = row()
+        row()
             .gap(px(4.))
             .w_full()
             .h(px(36.))
@@ -418,73 +474,51 @@ impl Conversation {
                     p,
                 ))
                 .child(div().truncate().min_w_0().child(model_name)),
-            );
-        let has_message = self.intake.preparing()
-            || !self.draft.text.trim().is_empty()
-            || !self.draft.attachment_ids.is_empty()
-            || !self.draft.comments.is_empty()
-            || !self.draft.skills.is_empty();
-        let keys = self.delivery_keys(cx);
-        let primary_check = keys.primary.checking;
-        let blocked = self
-            .services
-            .submissions
-            .read(cx)
-            .configuration
-            .blocked(self.session.as_deref());
-        let primary = |enabled| Palette {
-            hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
-            ..p
-        };
-        let disabled_ink = composer_surface(cx).blend(p.accent_text.opacity(0.5));
-        // Keep Stop mounted, but leave the Session draft and all its controls
-        // out of the edit. The queue field owns Enter until the edit ends.
-        let editing_queue = self.editing_queue();
-        if editing_queue {
-            tools = row()
-                .w_full()
-                .gap(px(6.))
-                .child(caption("Finish editing to add files or send your draft.", p).flex_1());
-        }
-        if let Some(turn) = self.active_turn() {
-            let stopping = self.stopping_turn(cx).is_some();
-            let turn_id = turn.id.clone();
-            if self.controls.armed.as_ref() == Some(&turn_id) {
-                tools = tools.child(caption("Esc again to stop", p));
-            }
-            let stop = action(
-                format!("stop-{key}"),
-                if stopping {
-                    "Stopping…"
-                } else {
-                    "Stop the agent"
-                },
-                primary(!stopping),
-                cx,
-                move |this, _, cx| {
-                    if !stopping {
-                        this.interrupt(&turn_id, cx);
-                        cx.emit(Event::Stopped);
-                    }
-                },
             )
-            .rounded_full()
-            .size(px(36.))
-            .justify_center()
-            .bg(p.accent)
-            .child(if stopping {
-                mark("clock", 16., disabled_ink)
+    }
+
+    fn stop_button(&self, turn: &TurnOverview, p: Palette, cx: &ViewCx) -> Stateful<Div> {
+        let key = self.key;
+        let keys = self.delivery_keys(cx);
+        let blocked = self.send_block(cx);
+        let disabled_ink = disabled_ink(p, cx);
+        let stopping = self.stopping_turn(cx).is_some();
+        let turn_id = turn.id.clone();
+        let stop = action(
+            format!("stop-{key}"),
+            if stopping {
+                "Stopping…"
             } else {
-                mark("stop", 20., p.accent_text)
-            })
-            .when(stopping, |el| {
-                el.bg(p.accent.opacity(0.5))
-                    .cursor_default()
-                    .tab_stop(false)
-            });
-            #[cfg(feature = "driver")]
-            let stop = stop.relative().child(acceptance::stop_target(key));
-            let stop = stop.when(!stopping && has_message && !read_only, |el| {
+                "Stop the agent"
+            },
+            primary(p, !stopping),
+            cx,
+            move |this, _, cx| {
+                if !stopping {
+                    this.interrupt(&turn_id, cx);
+                    cx.emit(Event::Stopped);
+                }
+            },
+        )
+        .rounded_full()
+        .size(px(36.))
+        .justify_center()
+        .bg(p.accent)
+        .child(if stopping {
+            mark("clock", 16., disabled_ink)
+        } else {
+            mark("stop", 20., p.accent_text)
+        })
+        .when(stopping, |el| {
+            el.bg(p.accent.opacity(0.5))
+                .cursor_default()
+                .tab_stop(false)
+        });
+        #[cfg(feature = "driver")]
+        let stop = stop.relative().child(acceptance::stop_target(key));
+        let stop = stop.when(
+            !stopping && self.has_message() && !self.composer_read_only(cx),
+            |el| {
                 let hint = if let Some(reason) = blocked {
                     reason.to_string()
                 } else {
@@ -509,66 +543,83 @@ impl Conversation {
                 el.tooltip(move |window, cx| {
                     gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
                 })
-            });
-            tools = tools.child(stop);
-        } else if !editing_queue {
-            let ready = self.services.submissions.read(cx).online
-                && !read_only
-                && !self.closing(cx)
-                && blocked.is_none()
-                && has_message
-                && self.sending.is_none()
-                && !self.intake.waiting()
-                && (!self.intake.busy() || self.intake.preparing())
-                && self.opening.is_none();
-            let label = if self.checking_delivery {
-                "Checking…"
-            } else if self.sending.is_some() {
-                "Sending…"
-            } else if primary_check {
-                "Check earlier delivery"
-            } else {
-                match keys.primary.mode {
-                    Mode::Send => "Send",
-                    Mode::Steer => "Steer",
-                    Mode::Queue => "Queue",
+            },
+        );
+        stop
+    }
+
+    fn send_button(&self, p: Palette, cx: &ViewCx) -> Stateful<Div> {
+        let key = self.key;
+        let keys = self.delivery_keys(cx);
+        let primary_check = keys.primary.checking;
+        let blocked = self.send_block(cx);
+        let ready = self.services.submissions.read(cx).online
+            && !self.composer_read_only(cx)
+            && !self.closing(cx)
+            && blocked.is_none()
+            && self.has_message()
+            && self.sending.is_none()
+            && !self.intake.waiting()
+            && (!self.intake.busy() || self.intake.preparing())
+            && self.opening.is_none();
+        let label = if self.checking_delivery {
+            "Checking…"
+        } else if self.sending.is_some() {
+            "Sending…"
+        } else if primary_check {
+            "Check earlier delivery"
+        } else {
+            match keys.primary.mode {
+                Mode::Send => "Send",
+                Mode::Steer => "Steer",
+                Mode::Queue => "Queue",
+            }
+        };
+        let ink = if ready {
+            p.accent_text
+        } else {
+            disabled_ink(p, cx)
+        };
+        let send = action(
+            format!("send-{key}"),
+            label,
+            primary(p, ready),
+            cx,
+            move |_, _, cx| {
+                if ready {
+                    cx.emit(Event::Submit);
                 }
-            };
-            let ink = if ready { p.accent_text } else { disabled_ink };
-            let send = action(
-                format!("send-{key}"),
-                label,
-                primary(ready),
-                cx,
-                move |_, _, cx| {
-                    if ready {
-                        cx.emit(Event::Submit);
-                    }
-                },
-            )
-            .size(px(36.))
-            .rounded_full()
-            .bg(p.accent)
-            .justify_center()
-            .child(if self.sending.is_some() {
-                mark("clock", 16., ink)
-            } else {
-                mark(if primary_check { "clock" } else { "arrow-up" }, 20., ink)
-            })
-            .when(!ready, |el| {
-                el.bg(p.accent.opacity(0.5))
-                    .cursor_default()
-                    .tab_stop(false)
-            });
-            tools = tools.child(send);
-        }
+            },
+        )
+        .size(px(36.))
+        .rounded_full()
+        .bg(p.accent)
+        .justify_center()
+        .child(if self.sending.is_some() {
+            mark("clock", 16., ink)
+        } else {
+            mark(if primary_check { "clock" } else { "arrow-up" }, 20., ink)
+        })
+        .when(!ready, |el| {
+            el.bg(p.accent.opacity(0.5))
+                .cursor_default()
+                .tab_stop(false)
+        });
+        send
+    }
+
+    /// What keeps this draft from being sent, and the last delivery's state.
+    fn delivery_status(&self, p: Palette, cx: &ViewCx) -> Div {
+        let key = self.key;
+        let keys = self.delivery_keys(cx);
+        let primary_check = keys.primary.checking;
         let mut outer = column().w_full().gap(px(6.));
         if self.active_turn().is_some()
             && let Some(hint) = self.offline_stop_hint(p, cx)
         {
             outer = outer.child(hint.px(px(8.)));
         }
-        if let Some(status) = blocked {
+        if let Some(status) = self.send_block(cx) {
             outer = outer.child(caption(status, p).px(px(8.)));
         }
         if !self.editor.loaded() {
@@ -655,17 +706,7 @@ impl Conversation {
         } else if self.retry_preparing() {
             outer = outer.child(caption("Preparing message…", p).px(px(8.)));
         }
-        if editing_queue {
-            return outer.child(tools);
-        }
-        if self.controls.dropping {
-            body = body.border_color(p.accent).child(
-                caption("Drop files to attach", p)
-                    .text_color(p.accent)
-                    .px(px(8.)),
-            );
-        }
-        self.reference_target(outer.child(body.child(tools)), cx)
+        outer
     }
 
     pub(super) fn welcome_content(&self, width: f32, window: &Window, cx: &ViewCx) -> Div {
@@ -886,4 +927,15 @@ impl Conversation {
             .font_weight(FontWeight::MEDIUM),
         )
     }
+}
+
+fn primary(p: Palette, enabled: bool) -> Palette {
+    Palette {
+        hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
+        ..p
+    }
+}
+
+fn disabled_ink(p: Palette, cx: &App) -> Hsla {
+    composer_surface(cx).blend(p.accent_text.opacity(0.5))
 }
