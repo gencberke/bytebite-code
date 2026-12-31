@@ -1328,10 +1328,11 @@ impl Conversation {
                         );
                     }
                     let document = self.document(&id, &item.turn_id, text, cx);
+                    let run = self.history.as_ref().and_then(|h| h.text_run(item));
                     body = body.child(message::owned(
                         &id,
                         &document,
-                        text,
+                        message::Text::growing(text, run),
                         item.completed,
                         p,
                         window,

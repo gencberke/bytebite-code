@@ -1404,7 +1404,7 @@ impl Desktop {
         }
         self.retain_inherited(cx);
         self.drop_stale_branches(cx);
-        let hidden = self.workspace_hidden(cx);
+        let hidden = self.workspace_replaced(cx);
         let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
             || self
                 .state(cx)
@@ -1521,7 +1521,7 @@ impl Desktop {
     fn sync_media(&mut self, cx: &mut Cx) {
         // Find and the palette leave the transcript in sight. Pictures stay
         // and a recording plays on, without reading either again.
-        let hidden = self.workspace_hidden(cx);
+        let hidden = self.workspace_replaced(cx);
         for (&key, view) in &self.tabs {
             let tab = view.read(cx);
             let session = if !hidden && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
@@ -1544,7 +1544,7 @@ impl Desktop {
 
     /// Find and the palette block input to a panel that stays in sight.
     fn panels_shown(&self, cx: &App) -> bool {
-        !self.workspace_hidden(cx) && !self.state(cx).on_remote_tab()
+        !self.workspace_replaced(cx) && !self.state(cx).on_remote_tab()
     }
 
     fn sync_inspector(&mut self, session: Option<&str>, window: &mut Window, cx: &mut Cx) {

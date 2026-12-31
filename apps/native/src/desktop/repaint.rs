@@ -99,11 +99,14 @@ impl Desktop {
     /// The page in front takes the whole workspace. A dialog, the palette and
     /// another computer's tab leave the local panes in sight.
     pub(super) fn workspace_hidden(&self, cx: &App) -> bool {
+        self.workspace_replaced(cx) || self.pages.read(cx).shows_expanded()
+    }
+
+    /// The same without an expanded page, which belongs to the transcript or
+    /// the panel it came from. Those keep what they hold until it returns.
+    pub(super) fn workspace_replaced(&self, cx: &App) -> bool {
         let state = self.state(cx);
-        state.settings
-            || state.library
-            || state.onboarding()
-            || self.pages.read(cx).shows_expanded()
+        state.settings || state.library || state.onboarding()
     }
 
     pub(super) fn draw_changes(&self, drawn: Drawn, cx: &mut Cx) {

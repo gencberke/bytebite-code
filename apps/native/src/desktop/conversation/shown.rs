@@ -258,11 +258,7 @@ impl Conversation {
             if self.session.as_ref() != Some(&arrival.session) {
                 continue;
             }
-            let Some(item) = history
-                .items
-                .values()
-                .find_map(|items| items.iter().rev().find(|item| item.id == arrival.item))
-            else {
+            let Some(item) = history.item(&arrival.item) else {
                 // A subagent's text, or an item outside the loaded page.
                 continue;
             };
@@ -276,7 +272,7 @@ impl Conversation {
                 Effect::Quiet => {}
                 Effect::Draw => draw = true,
                 Effect::Reveal(document) => {
-                    let text = &item.text.preview;
+                    let text = message::Text::growing(&item.text.preview, history.text_run(item));
                     let motion = Palette::current(cx).motion;
                     let reduced = crate::theme::motion_reduced(motion, cx.reduce_motion());
                     document.update(cx, |document, cx| {
