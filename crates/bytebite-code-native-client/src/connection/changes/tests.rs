@@ -174,3 +174,25 @@ async fn history_reaches_its_own_session_and_an_unknown_kind_the_window() {
         .window
     );
 }
+
+#[tokio::test]
+async fn a_repeated_lookup_finds_its_session_after_the_list_moved() {
+    let mut model = model();
+    for (sequence, id) in [(1, "one"), (2, "two"), (3, "three")] {
+        let mut session = row();
+        session.id = id.into();
+        model.apply(summary(sequence, session));
+    }
+    for id in ["three", "three", "two"] {
+        assert_eq!(model.session(id).unwrap().id, id);
+    }
+    model.apply(EngineEvent {
+        sequence: 4,
+        update: EngineUpdate::SessionRemoved {
+            session_id: "one".into(),
+        },
+    });
+    assert_eq!(model.session("two").unwrap().id, "two");
+    assert_eq!(model.session("three").unwrap().id, "three");
+    assert!(model.session("one").is_none());
+}

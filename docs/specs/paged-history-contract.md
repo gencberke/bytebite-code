@@ -246,7 +246,8 @@ entry limit, whichever is reached first. Evict complete offscreen ranges and
 content chunks, not the anchor or visible rows; render a bounded viewport with
 overscan. In the native app, the tabs out of view share one such budget and give
 up Turns above the reader's place, or above the last screen of a tab that follows
-its end. The global list, live control state and active-work storage are measured
+its end. They also keep at most 256 KiB of message text parsed together, the tabs
+left last first. The global list, live control state and active-work storage are measured
 separately. Record retained encoded bytes, entry/node counts and actual RSS;
 serialized-byte budgets are not exact heap-size guarantees. Tuning these constants
 requires updated contract tests/evidence, not a new user-facing setting.

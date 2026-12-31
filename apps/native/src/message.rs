@@ -10,7 +10,7 @@
 //! parsed incrementally and an unchanged message is not parsed again.
 
 mod document;
-pub use document::Document;
+pub use document::{Document, Text};
 mod fences;
 mod find;
 pub use find::Find;
@@ -76,14 +76,15 @@ pub fn assistant(
     } else {
         Mode::Streaming
     };
-    markdown(id, text, mode, palette, Interactions::default(), window, cx)
+    let actions = Interactions::default();
+    markdown(id, text.into(), mode, palette, actions, window, cx)
 }
 
 /// The same for a caller that owns the document and reveals its new text.
-pub fn owned(
+pub fn owned<'a>(
     id: &str,
     document: &Entity<Document>,
-    text: &str,
+    text: impl Into<Text<'a>>,
     completed: bool,
     palette: crate::theme::Palette,
     window: &mut Window,
@@ -98,7 +99,7 @@ pub fn owned(
         document: Some(document),
         ..Default::default()
     };
-    markdown(id, text, mode, palette, actions, window, cx)
+    markdown(id, text.into(), mode, palette, actions, window, cx)
 }
 
 type OpenFile = Box<dyn Fn(crate::links::FileReference, &mut Window, &mut App) + Send + Sync>;
@@ -126,7 +127,7 @@ pub fn reply(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    markdown(id, text, Mode::Reply, palette, actions, window, cx)
+    markdown(id, text.into(), Mode::Reply, palette, actions, window, cx)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -151,7 +152,7 @@ pub fn found(
     };
     markdown(
         id,
-        &item.text.preview,
+        (&item.text.preview).into(),
         mode,
         palette,
         Interactions {
@@ -165,7 +166,7 @@ pub fn found(
 
 fn markdown(
     id: &str,
-    text: &str,
+    text: Text<'_>,
     mode: Mode,
     palette: crate::theme::Palette,
     actions: Interactions<'_>,
@@ -186,8 +187,8 @@ fn markdown(
     let code_id = id.to_string();
     let (view, shared_text) = match find {
         Some(hit) => (
-            hit.view(text, palette, window, cx),
-            cached_text(id, text, window, cx),
+            hit.view(text.as_str(), palette, window, cx),
+            cached_text(id, text.as_str(), window, cx),
         ),
         None => {
             let keyed;
@@ -197,7 +198,7 @@ fn markdown(
                     keyed = window.use_keyed_state(
                         SharedString::from(format!("sphyrna.assistant/{id}")),
                         cx,
-                        |window, cx| Document::watching(text, window, cx),
+                        |window, cx| Document::watching(text.as_str(), window, cx),
                     );
                     &keyed
                 }
@@ -208,7 +209,7 @@ fn markdown(
             let paced = owner.is_none()
                 && !unseen
                 && !crate::theme::motion_reduced(palette.motion, cx.reduce_motion());
-            if completed || unseen || text != document.read(cx).text() {
+            if completed || unseen || !document.read(cx).holds(text) {
                 let visible = window.is_visible();
                 document.update(cx, |document, cx| {
                     document.unseen &= !visible;
@@ -216,6 +217,9 @@ fn markdown(
                         document.show(text, cx);
                     } else {
                         document.reveal(text, cx);
+                    }
+                    if completed {
+                        document.settle();
                     }
                 });
             }

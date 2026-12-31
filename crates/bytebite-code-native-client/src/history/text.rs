@@ -254,7 +254,8 @@ pub(super) fn preserve(next: &mut HistoryTextValue, old: &HistoryTextValue) {
     }
 }
 
-// Report the encoded bytes displaced and added. A preview replaces the
+// Report the encoded bytes displaced and added, and whether a complete text
+// only got longer. A preview replaces the
 // previous value outright. For a growing complete body, only the metadata,
 // trimmed prefix and new fragment can change the budget.
 pub(super) fn append(
@@ -264,7 +265,7 @@ pub(super) fn append(
     fragment: &str,
     trim: usize,
     field: ContentField,
-) -> (usize, usize) {
+) -> (usize, usize, bool) {
     if !value.complete
         && old.complete
         && (field != ContentField::Output || History::tool_pages(value).is_none())
@@ -286,13 +287,17 @@ pub(super) fn append(
             old.preview.drain(..trim);
             old.text_ref.clone_from(&value.text_ref);
             old.byte_length.clone_from(&value.byte_length);
-            return (removed, added);
+            return (removed, added, trim == 0);
         }
         old.preview.truncate(original);
     }
     let removed = encoded(old);
+    let grew = old.complete
+        && value.complete
+        && old.text_ref.id == value.text_ref.id
+        && value.preview.starts_with(&old.preview);
     *old = value.clone();
-    (removed, encoded(value))
+    (removed, encoded(value), grew)
 }
 
 /// Only an explicitly requested, verified original may bypass the

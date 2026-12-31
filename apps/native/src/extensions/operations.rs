@@ -210,6 +210,7 @@ impl Extensions {
         let Some(review) = self.review.take() else {
             return;
         };
+        cx.notify();
         if self.writing || !self.visible || self.waiting.is_some() {
             return;
         }

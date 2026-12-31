@@ -13,6 +13,37 @@ const CATCH_UP_STEPS: usize = 3;
 /// A shorter arrival is not worth splitting over several steps.
 const SHORT_ARRIVAL: usize = 32;
 
+/// The text of a message as its holder has it now.
+#[derive(Clone, Copy)]
+pub struct Text<'a> {
+    text: &'a str,
+    run: Option<u64>,
+}
+
+impl<'a> Text<'a> {
+    /// `run` names a series of appends, see `History::text_run`. In one run a
+    /// text begins with every earlier one, so the lengths tell what is new.
+    pub fn growing(text: &'a str, run: Option<u64>) -> Self {
+        Self { text, run }
+    }
+
+    pub(super) fn as_str(&self) -> &'a str {
+        self.text
+    }
+}
+
+impl<'a> From<&'a str> for Text<'a> {
+    fn from(text: &'a str) -> Self {
+        Self::growing(text, None)
+    }
+}
+
+impl<'a> From<&'a String> for Text<'a> {
+    fn from(text: &'a String) -> Self {
+        Self::growing(text, None)
+    }
+}
+
 /// A reply that still grows is extended in place.
 enum Source {
     Growing(String),
@@ -30,11 +61,25 @@ impl Source {
             Self::Whole(text) => text,
         }
     }
+
+    /// `text` begins with the known part.
+    fn extend(&mut self, text: &str) {
+        let known = self.as_str().len();
+        if known == text.len() {
+            return;
+        }
+        match self {
+            Self::Growing(held) => held.push_str(&text[known..]),
+            held => *held = Self::Growing(text.to_owned()),
+        }
+    }
 }
 
 pub struct Document {
     pub(super) view: Entity<TextViewState>,
     text: Source,
+    run: Option<u64>,
+    /// The view holds exactly this much of the text.
     shown: usize,
     stepped: Option<Instant>,
     next: Option<Task<()>>,
@@ -49,6 +94,7 @@ impl Document {
         Self {
             view: cx.new(|cx| TextViewState::markdown(text, cx)),
             text: Source::whole(text),
+            run: None,
             shown: text.len(),
             stepped: None,
             next: None,
@@ -97,33 +143,72 @@ impl Document {
         self.view.update(cx, |view, cx| view.clear_selection(cx));
     }
 
+    /// Whether `new` begins with the known text. Reads it only when the run of
+    /// appends does not tell.
+    fn continues(&self, new: Text<'_>) -> bool {
+        let known = self.text();
+        let told = new.run.is_some() && new.run == self.run;
+        (told && new.text.is_char_boundary(known.len())) || new.text.starts_with(known)
+    }
+
+    pub(super) fn holds(&self, new: Text<'_>) -> bool {
+        new.text.len() == self.text().len() && self.continues(new)
+    }
+
     /// Show the whole text now.
-    pub fn show(&mut self, text: &str, cx: &mut Context<Self>) {
-        let same = self.text() == text;
-        if !same || matches!(self.text, Source::Growing(_)) {
-            self.text = Source::whole(text);
+    pub fn show<'a>(&mut self, text: impl Into<Text<'a>>, cx: &mut Context<Self>) {
+        let new = text.into();
+        let continues = self.continues(new);
+        self.run = new.run;
+        if continues {
+            self.text.extend(new.text);
+        } else {
+            self.text = Source::whole(new.text);
         }
-        if same && self.shown == text.len() {
+        if continues && self.shown == new.text.len() {
             return;
         }
         self.next = None;
-        self.shown = text.len();
-        self.view.update(cx, |view, cx| view.set_text(text, cx));
+        if continues {
+            self.reveal_to(new.text.len(), cx);
+        } else {
+            self.shown = new.text.len();
+            self.view.update(cx, |view, cx| view.set_text(new.text, cx));
+        }
+    }
+
+    /// The message is finished. Give its text one allocation to share.
+    pub(super) fn settle(&mut self) {
+        if let Source::Growing(text) = &mut self.text {
+            self.text = Source::Whole(std::mem::take(text).into());
+        }
     }
 
     /// Show an unfinished reply at a steady pace instead of in the bursts it
     /// arrives in. Text that does not continue what is shown replaces it.
-    pub fn reveal(&mut self, text: &str, cx: &mut Context<Self>) {
-        let Some(arrived) = text.strip_prefix(self.text()) else {
-            return self.show(text, cx);
-        };
-        match &mut self.text {
-            Source::Growing(known) => known.push_str(arrived),
-            known => *known = Source::Growing(text.to_owned()),
+    pub fn reveal<'a>(&mut self, text: impl Into<Text<'a>>, cx: &mut Context<Self>) {
+        let new = text.into();
+        if !self.continues(new) {
+            return self.show(new, cx);
         }
+        self.run = new.run;
+        self.text.extend(new.text);
         if self.next.is_none() {
             self.advance(cx);
         }
+    }
+
+    /// Hand over only the new part. `set_text` would compare what it holds.
+    fn reveal_to(&mut self, end: usize, cx: &mut Context<Self>) {
+        let (text, shown) = (self.text.as_str(), self.shown);
+        self.view.update(cx, |view, cx| {
+            if shown == 0 {
+                view.set_text(&text[..end], cx);
+            } else {
+                view.push_str(&text[shown..end], cx);
+            }
+        });
+        self.shown = end;
     }
 
     fn advance(&mut self, cx: &mut Context<Self>) {
@@ -137,12 +222,10 @@ impl Document {
         });
         if wait.is_zero() {
             self.stepped = Some(now);
-            self.shown = step_end(text, self.shown);
-            let shown = &text[..self.shown];
-            self.view.update(cx, |view, cx| view.set_text(shown, cx));
+            self.reveal_to(step_end(text, self.shown), cx);
             wait = STEP;
         }
-        if self.shown < text.len() {
+        if self.shown < self.text().len() {
             self.next = Some(cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(wait).await;
                 let _ = this.update(cx, |document, cx| {
@@ -354,6 +437,28 @@ mod tests {
 
         grow(cx);
         assert!(steps(cx) > settled + 3, "the pace did not come back");
+    }
+
+    #[gpui::test]
+    fn a_replaced_reply_of_the_same_length_is_shown(cx: &mut TestAppContext) {
+        let (row, cx) = row("", cx);
+        let mut reveal = |text: &str, run| {
+            row.update(cx, |row, cx| {
+                row.text = text.into();
+                row.document.update(cx, |document, cx| {
+                    document.reveal(Text::growing(text, run), cx)
+                });
+            });
+            cx.run_until_parked();
+            cx.executor().advance_clock(STEP);
+            cx.run_until_parked();
+            state(&row, cx).2.trim().to_owned()
+        };
+        assert_eq!(reveal("One", Some(1)), "One");
+        assert_eq!(reveal("One two", Some(1)), "One two");
+        assert_eq!(reveal("Ten six", Some(2)), "Ten six");
+        assert_eq!(reveal("Ten six!", Some(2)), "Ten six!");
+        assert_eq!(reveal("New six!", None), "New six!");
     }
 
     #[gpui::test]

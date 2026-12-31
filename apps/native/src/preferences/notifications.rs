@@ -7,6 +7,16 @@ pub(super) struct State {
     read: u64,
     enabling: bool,
     permission: Option<Permission>,
+    seen: Option<Choices>,
+}
+
+/// What the page reads from the notification host. A reconnect settles or drops
+/// edits there without an event for this page.
+#[derive(PartialEq)]
+struct Choices {
+    options: Options,
+    unconfirmed: bool,
+    refusal: Option<String>,
 }
 
 impl Preferences {
@@ -14,6 +24,20 @@ impl Preferences {
         if self.showing_notifications() && !self.notification_state.enabling {
             self.read_permission(false, cx);
         }
+    }
+
+    /// Whether the host has other choices than at the last call.
+    pub(super) fn choices_moved(&mut self, cx: &App) -> bool {
+        let seen = self.showing_notifications().then(|| Choices {
+            options: self.notification_options(cx),
+            unconfirmed: cx
+                .try_global::<Notifications>()
+                .is_some_and(Notifications::unconfirmed),
+            refusal: self.notification_refusal(cx),
+        });
+        let moved = seen.is_some() && seen != self.notification_state.seen;
+        self.notification_state.seen = seen;
+        moved
     }
 
     fn read_permission(&mut self, enable: bool, cx: &mut Context<Self>) {

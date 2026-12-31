@@ -4,6 +4,7 @@ use async_channel::{Receiver, SendError, Sender, TrySendError};
 use bytebite_code_contracts::*;
 use bytebite_code_engine::{Engine, LocalForkOpening, LocalTarget, Subscription};
 use std::{
+    cell::Cell,
     collections::{HashMap, VecDeque},
     time::Duration,
 };
@@ -27,6 +28,8 @@ pub struct Model {
     // A button press belongs to one occurrence of the wait. Unrelated
     // progress must not invalidate it, even in a busy Session.
     archive_waits: HashMap<String, u32>,
+    /// Where the last lookup found its Session. Most ask for the same one.
+    found: Cell<usize>,
 }
 
 pub enum Delivery {
@@ -114,6 +117,7 @@ fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
             snapshot,
             settings,
             resources: None,
+            found: Cell::default(),
         },
         events,
     ))
@@ -349,10 +353,15 @@ fn replace<T>(items: &mut Vec<T>, value: T, same: impl Fn(&T, &T) -> bool) {
 
 impl Model {
     pub fn session(&self, id: &str) -> Option<&SessionSummary> {
-        self.snapshot
-            .sessions
-            .iter()
-            .find(|session| session.id == id)
+        let sessions = &self.snapshot.sessions;
+        if let Some(session) = sessions.get(self.found.get())
+            && session.id == id
+        {
+            return Some(session);
+        }
+        let index = sessions.iter().position(|session| session.id == id)?;
+        self.found.set(index);
+        Some(&sessions[index])
     }
 
     /// Capture at render time. A click may arrive after the row has changed.

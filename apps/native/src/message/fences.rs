@@ -100,7 +100,7 @@ pub(super) fn extensions(id: &str, text: SharedString, palette: Palette) -> Mark
             let literal = literal_code(language, source);
             let code = markdown(
                 &key,
-                &literal,
+                (&literal).into(),
                 Mode::Plain,
                 palette,
                 Default::default(),

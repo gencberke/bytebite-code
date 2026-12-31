@@ -198,6 +198,22 @@ fn configure_text_rendering() {
     unsafe { defaults.setVolatileDomain_forName(&arguments, domain) };
 }
 
+/// glibc opens another memory arena for nearly every busy thread and seldom
+/// returns what one has held. This limits only the running process. An
+/// environment variable would also reach agents, terminals and editors.
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn limit_memory_arenas() {
+    // A limit that the user launched the app with stays.
+    if ["MALLOC_ARENA_MAX", "GLIBC_TUNABLES"]
+        .iter()
+        .any(|name| std::env::var_os(name).is_some())
+    {
+        return;
+    }
+    // SAFETY: mallopt only stores the limit.
+    unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
+}
+
 fn main() -> anyhow::Result<()> {
     // Keep the package identity in executable data through LTO and symbol stripping.
     #[cfg(not(debug_assertions))]
@@ -209,6 +225,8 @@ fn main() -> anyhow::Result<()> {
         env!("CARGO_PKG_VERSION"),
         "\0"
     ));
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    limit_memory_arenas();
     bytebite_code_native::render_process::run_if_requested();
     #[cfg(target_os = "macos")]
     mac_quit::install()?;

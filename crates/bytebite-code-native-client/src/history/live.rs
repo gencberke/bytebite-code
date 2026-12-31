@@ -1,8 +1,12 @@
-use super::{BYTE_LIMIT, ENTRY_LIMIT, Fences, History, encoded, text};
+use super::{BYTE_LIMIT, ENTRY_LIMIT, Fences, Growing, History, encoded, place, text};
 use bytebite_code_contracts::{
     ContentField, EngineEvent, EngineUpdate, HistoryItem, ItemKind, RequestStatus, SessionControl,
     TurnOverview,
 };
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Never repeated, also not by another History of the same Session.
+static RUNS: AtomicU64 = AtomicU64::new(0);
 
 pub fn control_event(control: &mut SessionControl, event: &EngineEvent) {
     if event.sequence <= control.sequence {
@@ -166,23 +170,8 @@ impl History {
                 trim_start_bytes,
                 output_dropped_bytes,
             } if session_id == id => {
-                // Streaming text belongs to the last Turn. Only text of older
-                // or unloaded Items has to look through the whole page.
-                let last = self.turns.last().map(|turn| turn.id.as_str());
-                let last = last.filter(|turn| {
-                    let rows = self.items.get(*turn);
-                    rows.is_some_and(|rows| rows.iter().rev().any(|i| i.id == *item_id))
-                });
-                let item = match last {
-                    Some(turn) => self
-                        .items
-                        .get_mut(turn)
-                        .and_then(|rows| rows.iter_mut().rev().find(|i| i.id == *item_id)),
-                    None => self
-                        .items
-                        .values_mut()
-                        .find_map(|rows| rows.iter_mut().rev().find(|i| i.id == *item_id)),
-                };
+                let item = place(&self.turns, &self.items, item_id)
+                    .and_then(|(turn, index)| self.items.get_mut(turn)?.get_mut(index));
                 let Some(item) = item else {
                     self.mark_unseen(item_id, seq);
                     return;
@@ -242,7 +231,8 @@ impl History {
                 {
                     self.item_reads.insert(item_id.clone(), seq);
                 }
-                let (removed, added) = text::append(
+                let length = old.preview.len();
+                let (removed, added, grew) = text::append(
                     old,
                     previous_revision,
                     value,
@@ -250,6 +240,21 @@ impl History {
                     *trim_start_bytes as usize,
                     *field,
                 );
+                if *field == ContentField::Text {
+                    self.growing = grew.then(|| Growing {
+                        run: self
+                            .growing
+                            .as_ref()
+                            .filter(|last| {
+                                last.text.id == old.text_ref.id
+                                    && last.text.revision == *previous_revision
+                                    && last.length == length
+                            })
+                            .map_or_else(|| RUNS.fetch_add(1, Ordering::Relaxed), |last| last.run),
+                        text: old.text_ref.clone(),
+                        length: old.preview.len(),
+                    });
+                }
                 self.bytes = self.bytes.saturating_add(added).saturating_sub(removed);
                 if self.bytes > BYTE_LIMIT {
                     self.trim(following)

@@ -8,14 +8,14 @@ mod setup;
 use crate::remote::Status;
 use bytebite_code_contracts::{
     RemoteClientAction as Client, RemoteClientResult as Reply, RemoteClientStatus,
-    RemoteHostAction as Host, RemoteHostMode as Mode, RemotePairRequest,
+    RemoteHostAction as Host, RemoteHostMode as Mode, RemoteHostStatus, RemotePairRequest,
 };
 pub(super) use bytebite_code_native_client::remote_access::Request;
 use bytebite_code_native_client::remote_access::UNSAVED_ACCESS;
 use gpui_component::input::InputEvent;
 use setup::Stage;
 pub(super) use setup::{computer_name, name_change};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Busy {
@@ -88,6 +88,8 @@ pub(super) struct Account {
     busy: Option<Busy>,
     window_visible: bool,
     poll: Option<Task<()>>,
+    /// When the account was last read over the network.
+    client_read: Option<Instant>,
     checking_reset: bool,
     revision: u64,
     signing_out: Option<SignOutTarget>,
@@ -144,6 +146,7 @@ impl Account {
             busy: None,
             window_visible: window.visibility() == WindowVisibility::Visible,
             poll: None,
+            client_read: None,
             checking_reset: false,
             revision: 0,
             signing_out: None,
@@ -229,6 +232,33 @@ impl Account {
                 "Create an account to connect from your phone or another computer. You can skip this and work locally.",
             )
         }
+    }
+}
+
+/// This computer answers without the network, so what it says stays fresh.
+const HOST_READING: Duration = Duration::from_millis(2500);
+/// Reads the directory and renews the leases of this account.
+const CLIENT_READING: Duration = Duration::from_millis(4000);
+/// A comparison code waits for the answer of another computer.
+const PENDING_READING: Duration = Duration::from_millis(1400);
+
+/// The wait before the next reading, and whether it includes the account.
+fn next_reading(host: &RemoteHostStatus, pending: bool, client_age: Duration) -> (Duration, bool) {
+    let interval = if pending {
+        PENDING_READING
+    } else {
+        CLIENT_READING
+    };
+    let client = interval.saturating_sub(client_age);
+    let host_reads = match host.mode {
+        Mode::Off => false,
+        Mode::Connecting => true,
+        _ => host.host_id.is_some(),
+    };
+    if host_reads && HOST_READING < client {
+        (HOST_READING, false)
+    } else {
+        (client, true)
     }
 }
 
@@ -346,13 +376,13 @@ impl Preferences {
         account.window_visible = visible;
         if !visible {
             account.pairing = super::pairing::Pairing::waiting(account.pairing.refreshing);
+        } else if showing {
+            // Also while a request runs: what hiding closed is still drawn.
+            cx.notify();
         }
         if account.poll.is_some()
             && needs_background_status(account.checking_reset, account.outgoing.as_ref())
         {
-            if showing {
-                cx.notify();
-            }
             return;
         }
         if !visible {
@@ -367,13 +397,14 @@ impl Preferences {
     }
 
     pub(super) fn refresh_account_if_visible(&mut self, cx: &mut Context<Self>) {
-        self.schedule_status(Duration::ZERO, None, cx);
+        self.schedule_status(Duration::ZERO, None, true, cx);
     }
 
     fn schedule_status(
         &mut self,
         delay: Duration,
         reset: Option<SignOutTarget>,
+        client: bool,
         cx: &mut Context<Self>,
     ) {
         if !self.account_visible()
@@ -386,12 +417,21 @@ impl Preferences {
         self.account.checking_reset = reset.is_some();
         let remote = self.account.remote.clone();
         let revision = self.account.revision;
+        let known = (!client)
+            .then(|| Some(self.account.status.as_ref()?.client.clone()))
+            .flatten();
         self.account.poll = Some(cx.spawn(async move |this, cx| {
             if !delay.is_zero() {
                 cx.background_executor().timer(delay).await;
             }
-            let result =
-                crate::remote::owned_read(async move { remote.settings_status().await }).await;
+            let client = known.is_none();
+            let result = crate::remote::owned_read(async move {
+                match known {
+                    Some(known) => remote.settings_host_status(known).await,
+                    None => remote.settings_status().await,
+                }
+            })
+            .await;
             let _ = this.update(cx, |this, cx| {
                 if !this.account_visible() || this.account.revision != revision {
                     return;
@@ -399,6 +439,10 @@ impl Preferences {
                 let account = &mut this.account;
                 account.poll = None;
                 account.checking_reset = false;
+                let now = cx.background_executor().now();
+                if client {
+                    account.client_read = Some(now);
+                }
                 // Most readings repeat the last one. A request on the page
                 // counts down, and an open step can wait for this reading.
                 let settled = reset.is_none()
@@ -479,12 +523,17 @@ impl Preferences {
                     account.signing_out = None;
                 }
                 if account.signed_in() {
-                    let interval = if account.outgoing.is_some() {
-                        1400
-                    } else {
-                        2500
-                    };
-                    this.schedule_status(Duration::from_millis(interval), None, cx);
+                    let age = account
+                        .client_read
+                        .map_or(Duration::MAX, |read| now.saturating_duration_since(read));
+                    let pending = account.outgoing.is_some();
+                    let next = account
+                        .status
+                        .as_ref()
+                        .map(|status| next_reading(&status.host, pending, age));
+                    if let Some((wait, client)) = next {
+                        this.schedule_status(wait, None, client, cx);
+                    }
                 }
                 if !repeated || this.account.error.is_some() {
                     cx.notify();
@@ -958,7 +1007,7 @@ impl Preferences {
                         if blocked {
                             this.account.status = None;
                             this.account.error = None;
-                            this.schedule_status(Duration::ZERO, Some(target.clone()), cx);
+                            this.schedule_status(Duration::ZERO, Some(target.clone()), true, cx);
                             cx.notify();
                         } else {
                             this.run_remote(Request::SignOut, cx);
@@ -1157,6 +1206,21 @@ mod tests {
                 pending_revocations: 0,
             },
         }
+    }
+
+    #[::core::prelude::v1::test]
+    fn the_account_is_read_less_often_than_this_computer() {
+        let mut host = signed_out().host;
+        host.mode = Mode::Online;
+        host.host_id = Some("host".into());
+        let ms = Duration::from_millis;
+        assert_eq!(next_reading(&host, false, ms(0)), (ms(2500), false));
+        assert_eq!(next_reading(&host, false, ms(2500)), (ms(1500), true));
+        assert_eq!(next_reading(&host, true, ms(0)), (ms(1400), true));
+        assert_eq!(next_reading(&host, false, Duration::MAX), (ms(0), true));
+        // Without incoming access this computer has nothing new to say.
+        host.mode = Mode::Off;
+        assert_eq!(next_reading(&host, false, ms(0)), (ms(4000), true));
     }
 
     #[::core::prelude::v1::test]

@@ -61,6 +61,13 @@ struct ClientRead {
 
 const CHANGED: &str = "The account on this computer changed. Refresh to reconnect.";
 
+fn client_failed(message: String) -> Result<RemoteClientStatus, String> {
+    Ok(RemoteClientStatus {
+        message: Some(message),
+        ..Default::default()
+    })
+}
+
 struct SigningOut<'a>(&'a StatusOrder);
 
 impl StatusOrder {
@@ -155,13 +162,8 @@ impl Remote {
     /// local host last so a slow refresh cannot hide an intervening Disable.
     pub async fn status(&self) -> Result<Status, String> {
         // Settings must still expose local revocation when the client fails.
-        self.status_with_client(self.client_status().await, |message| {
-            Ok(RemoteClientStatus {
-                message: Some(message),
-                ..Default::default()
-            })
-        })
-        .await
+        self.status_with_client(self.client_status().await, client_failed)
+            .await
     }
 
     async fn reader_status(&self) -> Result<Status, String> {
@@ -171,6 +173,25 @@ impl Remote {
 
     pub async fn settings_status(&self) -> Result<(Status, bool), String> {
         Ok((self.status().await?, self.host.has_unsaved_access()?))
+    }
+
+    /// The same for this computer alone, next to the last account reading. It
+    /// asks nothing of the network.
+    pub async fn settings_host_status(
+        &self,
+        client: RemoteClientStatus,
+    ) -> Result<(Status, bool), String> {
+        let ticket = self.status_order.sign_outs.subscribe();
+        let read = if *ticket.borrow() == 0 {
+            Ok(ClientRead {
+                status: client,
+                ticket,
+            })
+        } else {
+            Err(CHANGED.into())
+        };
+        let status = self.status_with_client(read, client_failed).await?;
+        Ok((status, self.host.has_unsaved_access()?))
     }
 
     pub(crate) fn retry_access_save(&self) -> Result<(), String> {

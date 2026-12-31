@@ -1,7 +1,6 @@
 use super::*;
 use bytebite_code_contracts::{
-    ContentField, EngineEvent, EngineUpdate, HistoryTextRef, HistoryTextValue, RequestStatus,
-    TurnStatus,
+    ContentField, EngineEvent, EngineUpdate, HistoryTextValue, RequestStatus, TurnStatus,
 };
 use serde_json::json;
 
@@ -404,6 +403,62 @@ fn newer_requests_remain_reachable_when_the_turn_overview_lags_one_page() {
     });
     assert_eq!(view.requests["turn-0"].len(), 100);
     assert!(view.request_count(&view.turns[0]) > view.requests["turn-0"].len());
+}
+
+#[test]
+fn a_run_of_appends_ends_with_a_replaced_or_trimmed_reply() {
+    fn append(
+        h: &mut History,
+        previous: &str,
+        next: HistoryTextValue,
+        fragment: &str,
+        trim: u32,
+    ) -> Option<u64> {
+        h.apply(&EngineEvent {
+            sequence: h.through.max(h.control.sequence) + 1,
+            update: EngineUpdate::ContentAppended {
+                session_id: "s".into(),
+                item_id: "reply".into(),
+                field: ContentField::Text,
+                previous_revision: previous.into(),
+                value: next,
+                fragment: fragment.into(),
+                trim_start_bytes: trim,
+                output_dropped_bytes: None,
+            },
+        });
+        h.text_run(h.item("reply").unwrap())
+    }
+    fn replace(h: &mut History, text: HistoryTextValue) -> Option<u64> {
+        let mut item = h.item("reply").unwrap().clone();
+        item.text = text;
+        h.apply(&EngineEvent {
+            sequence: h.through.max(h.control.sequence) + 1,
+            update: EngineUpdate::ItemChanged {
+                session_id: "s".into(),
+                item: Box::new(item),
+            },
+        });
+        h.text_run(h.item("reply").unwrap())
+    }
+
+    let mut h = view();
+    assert_eq!(replace(&mut h, value("One", "a")), None);
+    let first = append(&mut h, "a", value("One two", "b"), " two", 0);
+    assert!(first.is_some());
+    // Past the preview the text goes on in place.
+    let rest = "é".repeat(400);
+    let whole = format!("One two{rest}");
+    assert_eq!(append(&mut h, "b", value(&whole, "c"), &rest, 0), first);
+    let item = h.item("reply").unwrap();
+    assert_eq!(item.text.preview, whole);
+
+    // Another text of the same length must be compared again.
+    assert_eq!(replace(&mut h, value("Ten six", "d")), None);
+    let second = append(&mut h, "d", value("Ten six!", "e"), "!", 0);
+    assert!(second.is_some() && second != first);
+    // A text that lost its start does not begin with the earlier one.
+    assert_eq!(append(&mut h, "e", value("n six!?", "f"), "?", 2), None);
 }
 
 #[test]

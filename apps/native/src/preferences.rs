@@ -365,6 +365,7 @@ impl Preferences {
             self.configure_scene(cx);
         }
         self.sync_archive(cx);
+        redraw |= self.choices_moved(cx);
         if redraw {
             self.sync_limits(source.read(cx));
             cx.notify();

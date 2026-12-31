@@ -16,8 +16,8 @@ pub mod tools;
 
 use crate::workspace_access::LocalWorkspace;
 use bytebite_code_contracts::{
-    HistoryItem, HistoryItemCollection, HistoryPage, HistoryRequest, HistoryWindow, SessionControl,
-    TurnOverview,
+    HistoryItem, HistoryItemCollection, HistoryPage, HistoryRequest, HistoryTextRef, HistoryWindow,
+    SessionControl, TurnOverview,
 };
 use std::collections::HashMap;
 
@@ -58,7 +58,16 @@ pub struct History {
     // sequence per ID so a live stream cannot starve unrelated older reads.
     unseen: u32,
     unseen_ids: HashMap<String, u32>,
+    growing: Option<Growing>,
     bytes: usize,
+}
+
+/// The message text that grew last. It stands for its Item only as long as
+/// the revision and the length still match, so other changes need not end it.
+struct Growing {
+    text: HistoryTextRef,
+    length: usize,
+    run: u64,
 }
 
 struct Fences {
@@ -92,6 +101,18 @@ pub struct Older {
 pub struct OlderItems {
     cursor: Boundary,
     page: HistoryPage<HistoryItem>,
+}
+
+/// The Turn and row of a loaded Item, newest first.
+fn place<'a>(
+    turns: &'a [TurnOverview],
+    items: &HashMap<String, Vec<HistoryItem>>,
+    id: &str,
+) -> Option<(&'a str, usize)> {
+    turns.iter().rev().find_map(|turn| {
+        let index = items.get(&turn.id)?.iter().rposition(|i| i.id == id)?;
+        Some((turn.id.as_str(), index))
+    })
 }
 
 fn previous<T>(page: &HistoryPage<T>) -> Option<Boundary> {
@@ -282,6 +303,42 @@ impl History {
         Ok(history)
     }
 
+    /// A Session with one Turn and one item, for tests of what draws it.
+    #[cfg(feature = "test-support")]
+    pub fn fixture(control: SessionControl, turn: TurnOverview, item: HistoryItem) -> Self {
+        fn page<T>(
+            control: &SessionControl,
+            parent: Option<&str>,
+            entries: Vec<T>,
+        ) -> HistoryPage<T> {
+            HistoryPage {
+                epoch: control.epoch.clone(),
+                sequence: control.sequence,
+                session_id: control.session_id.clone(),
+                parent_id: parent.map(str::to_owned),
+                collection_revision: None,
+                entries,
+                before_cursor: None,
+                after_cursor: None,
+                has_older: false,
+                has_newer: false,
+            }
+        }
+        let children = vec![(
+            page(&control, Some(&turn.id), vec![item]),
+            page(&control, Some(&turn.id), Vec::new()),
+        )];
+        let turns = page(&control, None, vec![turn]);
+        Self::from_page(
+            control,
+            Older {
+                cursor: None,
+                turns,
+                children,
+            },
+        )
+    }
+
     fn from_page(control: SessionControl, page: Older) -> Self {
         // An anchored Item read returns a single Turn. Keep the same detached
         // edge as a back eviction so live events cannot append across the gap.
@@ -310,10 +367,29 @@ impl History {
             through: 0,
             unseen: 0,
             unseen_ids: HashMap::new(),
+            growing: None,
             bytes: 0,
         };
         history.install(page);
         history
+    }
+
+    /// A loaded Item. New text belongs to the last Turn, so that one is
+    /// searched first.
+    pub fn item(&self, id: &str) -> Option<&HistoryItem> {
+        let (turn, index) = place(&self.turns, &self.items, id)?;
+        Some(&self.items[turn][index])
+    }
+
+    /// Names a run of appends to a message. The text read in one run begins
+    /// with every text read earlier in the same run, without comparing them.
+    pub fn text_run(&self, item: &HistoryItem) -> Option<u64> {
+        self.growing
+            .as_ref()
+            .filter(|growing| {
+                growing.text == item.text.text_ref && growing.length == item.text.preview.len()
+            })
+            .map(|growing| growing.run)
     }
 
     /// A control read can see a newer turn than the transcript. While online,

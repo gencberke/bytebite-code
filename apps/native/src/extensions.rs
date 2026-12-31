@@ -735,6 +735,32 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_confirmation_that_can_no_longer_run_is_taken_off_the_screen(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The worker's answer arrives from another thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), cx);
+        view.update(cx, |view, _| {
+            view.review = Some(Review {
+                title: "Link".into(),
+                note: String::new(),
+                operation: Operation::Folder(folder.path().join("missing")),
+            });
+            view.waiting = Some("Waiting for sign-in…");
+        });
+        cx.run_until_parked();
+        let told = std::rc::Rc::new(std::cell::Cell::new(0));
+        let count = told.clone();
+        let _told = cx.update(|_, cx| cx.observe(&view, move |_, _| count.set(count.get() + 1)));
+        view.update_in(cx, |view, window, cx| view.confirm(window, cx));
+        cx.run_until_parked();
+        assert!(view.read_with(cx, |view, _| view.review.is_none() && !view.writing));
+        assert_eq!(told.get(), 1);
+    }
+
+    #[gpui::test]
     fn a_failed_write_is_reported_after_the_page_changed(cx: &mut TestAppContext) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _guard = runtime.enter();
