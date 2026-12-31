@@ -103,7 +103,7 @@ impl State {
         }
     }
     fn matches(&self, desktop: &Desktop, cx: &App) -> bool {
-        desktop.active == self.key
+        desktop.state(cx).active == self.key
             && desktop.model.read(cx).snapshot.epoch == self.epoch
             && desktop
                 .summary(self.key, cx)
@@ -199,7 +199,7 @@ impl Desktop {
     }
 
     pub(super) fn read_details(&mut self, cx: &mut Cx) {
-        let key = self.active;
+        let key = self.state(cx).active;
         let Some(summary) = self.summary(key, cx) else {
             return;
         };
@@ -237,7 +237,7 @@ impl Desktop {
     // A changed subscription can omit the last task event. Retire a pre-gap
     // read, but keep this popover's files, export and focus intact.
     pub(super) fn invalidate_detail_tasks(&mut self, cx: &App) {
-        if self.popover != Some(Popover::Detail) || self.valid_details(cx).is_none() {
+        if self.state(cx).popover != Some(Popover::Detail) || self.valid_details(cx).is_none() {
             return;
         }
         if let Some(state) = &mut self.details {
@@ -252,7 +252,7 @@ impl Desktop {
 
     pub(super) fn resume_detail_tasks(&mut self, key: TabId, cx: &mut Cx) {
         if self.usage_watch.visible
-            && self.popover == Some(Popover::Detail)
+            && self.state(cx).popover == Some(Popover::Detail)
             && self.valid_details(cx).is_some_and(|state| {
                 state.key == key && state.status.is_none() && !state.tasks.ready()
             })
@@ -449,10 +449,10 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.active != key {
+        if self.state(cx).active != key {
             self.activate(key, w, cx);
         }
-        if self.active != key || !self.reveal_details(key, session, w, cx) {
+        if self.state(cx).active != key || !self.reveal_details(key, session, w, cx) {
             return;
         }
         let Some(history) = self.tabs[&key]
@@ -473,7 +473,7 @@ impl Desktop {
         if self.side_shown(key, cx) {
             self.hide_side(key, w, cx);
         }
-        if self.active != key
+        if self.state(cx).active != key
             || self.side_shown(key, cx)
             || self.summary(key, cx).is_none_or(|s| s.id != id)
         {

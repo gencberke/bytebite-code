@@ -100,7 +100,7 @@ impl Desktop {
                     cx,
                     move |this, w, cx| {
                         if !this.visible_conversation(key, cx)
-                            || this.covered()
+                            || this.state(cx).covered()
                             || this.modal_blocks_input(w, cx)
                             || !this.tabs.get(&key).is_some_and(|tab| {
                                 tab.generation == generation
@@ -198,7 +198,7 @@ impl Desktop {
                     cx,
                     move |this, w, cx| {
                         if this.model.read(cx).snapshot.epoch != epoch
-                            || this.covered()
+                            || this.state(cx).covered()
                             || this.modal_blocks_input(w, cx)
                             || this.attachment_open(cx)
                             || this.pages.is_expanded()

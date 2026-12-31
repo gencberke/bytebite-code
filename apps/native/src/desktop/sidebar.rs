@@ -373,8 +373,8 @@ impl Desktop {
             .map(|s| s.title.as_str())
     }
 
-    fn selected_sidebar_entry(&self) -> Option<(usize, &str)> {
-        if let Some((peer, target)) = self.readers.selected() {
+    fn selected_sidebar_entry(&self, cx: &App) -> Option<(usize, &str)> {
+        if let Some((peer, target)) = self.readers.selected(self.state(cx).remote) {
             if target.starting || target.archived {
                 return None;
             }
@@ -383,7 +383,10 @@ impl Desktop {
             })?;
             return Some((index + 1, target.session.as_deref()?));
         }
-        Some((0, self.tabs.get(&self.active)?.ordinary_session()?))
+        Some((
+            0,
+            self.tabs.get(&self.state(cx).active)?.ordinary_session()?,
+        ))
     }
 
     pub(super) fn rebuild_sidebar(&mut self, cx: &App) {
@@ -408,7 +411,7 @@ impl Desktop {
             "compact"
         };
         let selected = self
-            .selected_sidebar_entry()
+            .selected_sidebar_entry(cx)
             .map(|(source, id)| (source, id.to_owned()));
         let selected = selected.as_ref().map(|(source, id)| (*source, id.as_str()));
         let sections = self.sidebar_state.grouped(
@@ -461,7 +464,10 @@ impl Desktop {
     }
 
     pub(super) fn reveal_sidebar_selection(&mut self, window: &Window, cx: &mut Cx) {
-        let selected = self.tabs.get(&self.active).and_then(|t| t.session.clone());
+        let selected = self
+            .tabs
+            .get(&self.state(cx).active)
+            .and_then(|t| t.session.clone());
         if let Some(id) = selected.as_deref() {
             self.unfold_session(id, window, cx);
         }
@@ -507,7 +513,7 @@ impl Desktop {
         local_only: bool,
         cx: &App,
     ) -> Option<(usize, String)> {
-        let selected = self.selected_sidebar_entry().map(|(source, id)| {
+        let selected = self.selected_sidebar_entry(cx).map(|(source, id)| {
             let session = if source == 0 {
                 self.selection_target(Some(id.to_owned()), cx)
                     .unwrap_or_else(|| id.to_owned())
@@ -792,7 +798,7 @@ impl Desktop {
                                     return;
                                 };
                                 this.open(None, false, w, cx);
-                                if this.tabs.get(&this.active).is_some_and(|t| {
+                                if this.tabs.get(&this.state(cx).active).is_some_and(|t| {
                                     t.session.is_none() && t.sending.is_none() && !t.intake.busy()
                                 }) {
                                     this.configure_workspace(root, Some(project.clone()), cx);
@@ -837,7 +843,7 @@ impl Desktop {
                                     return;
                                 }
                                 this.open(None, false, w, cx);
-                                if this.tabs.get(&this.active).is_some_and(|t| {
+                                if this.tabs.get(&this.state(cx).active).is_some_and(|t| {
                                     t.session.is_none() && t.sending.is_none() && !t.intake.busy()
                                 }) {
                                     this.configure_workspace(String::new(), None, cx);
@@ -974,15 +980,15 @@ impl Desktop {
     ) -> Div {
         let touch = window.last_input_was_touch();
         let p = sidebar_palette(Palette::current(cx));
-        let selected = !self.library
+        let selected = !self.state(cx).library
             && match owner {
-                Some(computer) => self.focused_peer().is_some_and(|v| {
+                Some(computer) => self.focused_peer(cx).is_some_and(|v| {
                     v.read(cx)
                         .showing(&computer.peer, &computer.snapshot.epoch, &s.id)
                 }),
                 None => {
                     self.tabs
-                        .get(&self.focused_tab())
+                        .get(&self.state(cx).focused_tab())
                         .and_then(|t| t.session.as_ref())
                         == Some(&s.id)
                 }
@@ -1042,13 +1048,14 @@ impl Desktop {
         }
         let menu_open = match owner {
             Some(o) => {
-                matches!(&self.popover, Some(Popover::PeerSession(row)) if row.matches(&o.peer, &snapshot.epoch, &s.id))
+                matches!(&self.state(cx).popover, Some(Popover::PeerSession(row)) if row.matches(&o.peer, &snapshot.epoch, &s.id))
             }
             None => {
-                self.menu_trigger
+                self.state(cx)
+                    .menu_trigger
                     .as_ref()
                     .is_none_or(|id| id.starts_with("session-menu-"))
-                    && matches!(&self.popover,Some(Popover::Session(id)) if id==&s.id)
+                    && matches!(&self.state(cx).popover,Some(Popover::Session(id)) if id==&s.id)
             }
         };
         let mut title = row().w_full().gap_1().child(
@@ -1302,7 +1309,7 @@ impl Desktop {
                     if (w.last_input_was_touch() && !touch)
                         || !this.activity
                         || this.closing()
-                        || this.popover.is_some()
+                        || this.state(cx).popover.is_some()
                         || this.model.read(cx).snapshot.epoch != epoch
                         || !this
                             .model
@@ -1437,14 +1444,15 @@ impl Desktop {
                     }
                 })
                 .size(px(24.))
-                .when(highlight || self.popover.as_ref() == Some(&popup), |d| {
-                    d.bg(p.selected)
-                }),
+                .when(
+                    highlight || self.state(cx).popover.as_ref() == Some(&popup),
+                    |d| d.bg(p.selected),
+                ),
             );
         }
         let awake = self.awake.status();
         let label = format!("Keep computer awake, {}", menus::awake_status(&awake));
-        let open = self.popover == Some(Popover::Awake);
+        let open = self.state(cx).popover == Some(Popover::Awake);
         let ink = if open || awake.state == KeepAwakeState::Held {
             p.foreground
         } else {
@@ -1494,11 +1502,11 @@ impl Desktop {
 
     pub(super) fn sidebar_view(&self, window: &mut Window, cx: &mut Cx) -> Div {
         let p = sidebar_palette(Palette::current(cx));
-        let new_session = !self.library
-            && !self.on_remote_tab()
+        let new_session = !self.state(cx).library
+            && !self.state(cx).on_remote_tab()
             && self
                 .tabs
-                .get(&self.active)
+                .get(&self.state(cx).active)
                 .is_some_and(|t| t.session.is_none());
         let title = row()
             .h(px(36.))
@@ -1561,7 +1569,7 @@ impl Desktop {
                 .gap(px(8.))
                 .h(px(32.))
                 .rounded(px(8.))
-                .when(self.library, |d| d.bg(p.selected))
+                .when(self.state(cx).library, |d| d.bg(p.selected))
                 .child(mark("blocks", 16., p.sidebar_secondary))
                 .child("Extensions"),
             );
@@ -1594,10 +1602,12 @@ impl Desktop {
                         MouseButton::Right,
                         cx.listener(|this, _, w, cx| {
                             cx.stop_propagation();
-                            if this.activity && this.popover.is_none() {
+                            if this.activity && this.state(cx).popover.is_none() {
                                 this.toggle(Popover::Activity, w, cx);
-                                if this.popover == Some(Popover::Activity) {
-                                    this.menu_trigger = Some("activity-options".into());
+                                if this.state(cx).popover == Some(Popover::Activity) {
+                                    this.window_state.update(cx, |state, _| {
+                                        state.menu_trigger = Some("activity-options".into())
+                                    });
                                 }
                             }
                         }),
@@ -1702,16 +1712,16 @@ impl tip::List for Desktop {
 
     fn row<'a>(&'a self, key: &tip::Key, w: &mut Window, cx: &'a mut Cx) -> Option<tip::Row<'a>> {
         if self.activity != key.activity
-            || (self.covered() && !self.on_remote_tab())
+            || (self.state(cx).covered() && !self.state(cx).on_remote_tab())
             || self.search.is_some()
             || self.closing()
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || self.sidebar_state.session_edit.is_some()
             || self.attachment_open(cx)
             || self.expanded_preview(cx)
             || (!self.sidebar && self.sidebar_state.peek != peek::Peek::Open)
             || self.modal_blocks_input(w, cx)
-            || self.visible_tabs().any(|id| {
+            || self.state(cx).visible_tabs(&self.tabs).any(|id| {
                 self.tabs
                     .get(&id)
                     .is_some_and(|t| t.media.read(cx).gallery_open())

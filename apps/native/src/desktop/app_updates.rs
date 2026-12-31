@@ -79,7 +79,7 @@ impl Desktop {
                     p,
                     cx,
                     |this, window, cx| {
-                        if this.popover != Some(Popover::Updates) || this.closing() {
+                        if this.state(cx).popover != Some(Popover::Updates) || this.closing() {
                             return;
                         }
                         if let Some(job) = this.app_updates.check() {
@@ -123,7 +123,7 @@ impl Desktop {
                         p,
                         cx,
                         move |this, window, cx| {
-                            if this.popover != Some(Popover::Updates) || this.closing() {
+                            if this.state(cx).popover != Some(Popover::Updates) || this.closing() {
                                 return;
                             }
                             let busy = this.restart_blocked(cx);

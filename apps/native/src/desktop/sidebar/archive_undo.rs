@@ -286,8 +286,8 @@ impl Desktop {
     }
 
     pub(super) fn send_archive(&mut self, command: Command, title: String, cx: &mut Cx) -> bool {
-        let selected = (!self.covered() || self.visible_find(cx))
-            && self.tabs.get(&self.active).is_some_and(|t| {
+        let selected = (!self.state(cx).covered() || self.visible_find(cx))
+            && self.tabs.get(&self.state(cx).active).is_some_and(|t| {
                 t.session.is_some() && t.session.as_deref() == command.session_id()
             });
         let Some(target) = self.sidebar_state.undo.begin_archive(
@@ -295,7 +295,7 @@ impl Desktop {
             &self.model.read(cx).snapshot.epoch,
             self.model.read(cx).snapshot.sequence,
             title,
-            selected.then_some((self.active, self.navigation.revision)),
+            selected.then_some((self.state(cx).active, self.navigation.revision)),
         ) else {
             self.notices.show(BUSY.into(), cx);
             cx.notify();
@@ -313,7 +313,7 @@ impl Desktop {
         if let Some(focus) = self.sidebar_state.undo.focus.take()
             && focus.is_focused(window)
             && (self.sidebar || self.sidebar_peeking())
-            && !self.on_remote_tab()
+            && !self.state(cx).on_remote_tab()
         {
             self.archive_heading.focus(window, cx);
         }
@@ -348,8 +348,8 @@ impl Desktop {
         if let Some(session) = undo.reopen(self.navigation.revision)
             && self.online
             && !self.closing()
-            && !self.covered()
-            && self.popover.is_none()
+            && !self.state(cx).covered()
+            && self.state(cx).popover.is_none()
             && !self.pages.is_expanded()
             && self.can_select_tab(cx)
             && self
@@ -364,7 +364,7 @@ impl Desktop {
     }
 
     fn undo_archive(&mut self, expected: &str, window: &mut Window, cx: &mut Cx) {
-        if self.closing() || self.popover.is_some() || self.on_remote_tab() {
+        if self.closing() || self.state(cx).popover.is_some() || self.state(cx).on_remote_tab() {
             return;
         }
         let Some(offer) = self.latest_archive().filter(|p| p.token == expected) else {

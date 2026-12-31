@@ -88,8 +88,8 @@ impl Desktop {
         let tab = self.tabs.get(&key)?;
         if self.closing()
             || self.composer_read_only(key, cx)
-            || self.covered()
-            || self.popover.is_some()
+            || self.state(cx).covered()
+            || self.state(cx).popover.is_some()
             || self.pages.is_expanded()
             || self.modal_blocks_input(w, cx)
             || self.attachment_open(cx)
@@ -117,27 +117,28 @@ impl Desktop {
     }
 
     fn drop_destination(&self, w: &mut Window, cx: &mut Cx) -> Option<Destination> {
-        if let Some(peer) = self.focused_peer() {
+        if let Some(peer) = self.focused_peer(cx) {
             if self.closing() || self.switching_peer || self.modal_blocks_input(w, cx) {
                 return None;
             }
             let (editor, revision) = peer.read(cx).file_destination()?;
             return Some(Destination::Peer { editor, revision });
         }
-        if self.on_remote_tab() {
+        if self.state(cx).on_remote_tab() {
             return None;
         }
-        if self.layout.split()
+        if self.state(cx).layout.split()
             && !self
+                .state(cx)
                 .layout
-                .pane(self.active)?
+                .pane(self.state(cx).active)?
                 .body
                 .bounds()
                 .contains(&w.mouse_position())
         {
             return None;
         }
-        self.intake_target(self.active, w, cx)
+        self.intake_target(self.state(cx).active, w, cx)
             .map(Destination::Local)
     }
 
@@ -228,7 +229,7 @@ impl Desktop {
                                     cx,
                                 ),
                                 Destination::Peer { .. } => {
-                                    if let Some(view) = s.focused_peer() {
+                                    if let Some(view) = s.focused_peer(cx) {
                                         view.update(cx, |v, cx| {
                                             v.drop_files(e.position, drag.paths, cx)
                                         });

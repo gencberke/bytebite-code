@@ -82,18 +82,18 @@ impl Desktop {
         self.usage_watch.updated_timer = None;
     }
 
-    fn update_visible(&self, window: &Window) -> bool {
+    fn update_visible(&self, window: &Window, cx: &App) -> bool {
         self.online
             && !self.closing()
-            && !self.onboarding()
+            && !self.state(cx).onboarding()
             && !self.pages.is_expanded()
-            && self.popover != Some(Popover::Updates)
+            && self.state(cx).popover != Some(Popover::Updates)
             && window.is_visible()
             && window.is_window_active()
     }
 
     pub(super) fn sync_updated_notice(&mut self, window: &Window, cx: &mut Cx) {
-        let visible = self.update_visible(window);
+        let visible = self.update_visible(window, cx);
         let now = Instant::now();
         let state = &mut self.usage_watch;
         let deadline = state
@@ -111,7 +111,7 @@ impl Desktop {
                     // Re-read the current projection before dismissing anything.
                     this.usage_watch.updated_timer = None;
                     let now = Instant::now();
-                    let visible = this.update_visible(window);
+                    let visible = this.update_visible(window, cx);
                     let snapshot = &this.model.read(cx).snapshot;
                     let notice = &mut this.usage_watch.updated;
                     notice.observe(snapshot, visible, now);
@@ -143,13 +143,13 @@ impl Desktop {
         if !self.usage_watch.visible
             || !self.online
             || self.closing()
-            || self.popover == Some(Popover::Updates)
+            || self.state(cx).popover == Some(Popover::Updates)
         {
             self.pause_updated_notice();
         }
-        let resources =
-            self.popover == Some(Popover::Resources) || self.usage_watch.resource_tip.is_some();
-        let view = match (self.popover == Some(Popover::Usage), resources) {
+        let resources = self.state(cx).popover == Some(Popover::Resources)
+            || self.usage_watch.resource_tip.is_some();
+        let view = match (self.state(cx).popover == Some(Popover::Usage), resources) {
             (true, true) => Some(UsageView::Both),
             (true, false) => Some(UsageView::Limits),
             (false, true) => Some(UsageView::Resources),
@@ -166,22 +166,22 @@ impl Desktop {
             self.usage_watch.visible,
             online,
             view,
-            self.settings && self.preferences.read(cx).showing_limits(),
+            self.state(cx).settings && self.preferences.read(cx).showing_limits(),
         );
         self.sync_usage_clock(false, cx);
     }
 
     // A display deadline never opens a provider or changes the watch.
     fn sync_usage_clock(&mut self, tick: bool, cx: &mut Cx) {
-        if !self.usage_watch.visible || self.closing() || self.onboarding() {
+        if !self.usage_watch.visible || self.closing() || self.state(cx).onboarding() {
             self.usage_watch.clock = None;
             self.usage_watch.settings_limits = false;
             return;
         }
-        let settings = self.settings && self.preferences.read(cx).showing_limits();
+        let settings = self.state(cx).settings && self.preferences.read(cx).showing_limits();
         let entered = settings && !self.usage_watch.settings_limits;
         self.usage_watch.settings_limits = settings;
-        let popup = self.popover == Some(Popover::Usage);
+        let popup = self.state(cx).popover == Some(Popover::Usage);
         let cards = settings || popup;
         if !cards && self.model.read(cx).snapshot.usage_limits.is_empty() {
             if self.usage_watch.closest.take().is_some() {

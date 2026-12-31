@@ -141,14 +141,16 @@ impl Desktop {
         if !self.preferences.read(cx).can_close() {
             return;
         }
-        self.layout.settings_slot = None;
+        self.window_state
+            .update(cx, |state, _| state.layout.settings_slot = None);
         self.hide_settings(w, cx);
     }
 
     fn hide_settings(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self.settings {
+        if self.state(cx).settings {
             self.supersede_traversal();
-            self.settings = false;
+            self.window_state
+                .update(cx, |state, _| state.settings = false);
             self.sync_surface(w, cx);
             self.focus_editor(w, cx);
         }
@@ -156,10 +158,10 @@ impl Desktop {
     }
 
     fn focus_tab(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if self.settings && !self.preferences.read(cx).can_close() || !self.dismiss(cx) {
+        if self.state(cx).settings && !self.preferences.read(cx).can_close() || !self.dismiss(cx) {
             return;
         }
-        self.reveal_tab();
+        self.reveal_tab(cx);
         self.activate(key, w, cx);
         self.focus_editor(w, cx);
     }
@@ -230,7 +232,9 @@ impl Desktop {
         let p = Palette::current(cx);
         let slot = pane.slot;
         let current = pane.current;
-        let session_tools = !self.library && !self.settings && self.summary(current, cx).is_some();
+        let session_tools = !self.state(cx).library
+            && !self.state(cx).settings
+            && self.summary(current, cx).is_some();
         let (tasks, children) = self
             .tabs
             .get(&current)
@@ -244,7 +248,7 @@ impl Desktop {
         } else {
             38. + (running.ilog10() + 1) as f32 * 9.
         };
-        let settings_tab = self.layout.settings_slot == Some(slot);
+        let settings_tab = self.state(cx).layout.settings_slot == Some(slot);
         let slots = (pane.tabs.len() + usize::from(settings_tab)).max(1) as f32;
         let limit = (width
             - if session_tools {
@@ -256,6 +260,7 @@ impl Desktop {
         .max(48.);
         let tab_width = (limit / slots - 4.).clamp(96., 224.);
         let marker = self
+            .state(cx)
             .layout
             .preview
             .filter(|(s, _)| *s == slot)
@@ -269,7 +274,7 @@ impl Desktop {
             .max_w(px(limit));
         let now = chrono::Utc::now().timestamp_millis();
         for &key in &pane.tabs {
-            let selected = key == current && !self.library && !self.settings;
+            let selected = key == current && !self.state(cx).library && !self.state(cx).settings;
             let session = self.summary(key, cx);
             let title = self
                 .reader_title(key, cx)
@@ -297,8 +302,8 @@ impl Desktop {
                 refresh.set(refresh.get().min(at));
             }
             let trigger = format!("tab-actions-{key}");
-            let menu_open = self.menu_trigger.as_deref() == Some(trigger.as_str())
-                && matches!(&self.popover, Some(Popover::Session(id)) if session.is_some_and(|s| &s.id == id));
+            let menu_open = self.state(cx).menu_trigger.as_deref() == Some(trigger.as_str())
+                && matches!(&self.state(cx).popover, Some(Popover::Session(id)) if session.is_some_and(|s| &s.id == id));
             let mut tab = action(
                 format!("tab-{key}"),
                 title.clone(),
@@ -387,7 +392,7 @@ impl Desktop {
                         )
                         .map(|button| {
                             #[cfg(feature = "driver")]
-                            let button = button.when(self.focused_tab() == key, |b| {
+                            let button = button.when(self.state(cx).focused_tab() == key, |b| {
                                 b.key_context("DriverCurrentClose")
                             });
                             button
@@ -418,7 +423,7 @@ impl Desktop {
                 .pr(px(4.))
                 .gap(px(8.))
                 .text_size(px(p.ui_size))
-                .when(self.settings, |el| el.bg(p.selected))
+                .when(self.state(cx).settings, |el| el.bg(p.selected))
                 .child(mark("settings", 15., p.foreground))
                 .child(div().flex_1().truncate().child("Settings"))
                 .child(
@@ -457,7 +462,7 @@ impl Desktop {
                     let Some(id) = this.drag_key(event.drag(cx), cx) else {
                         return;
                     };
-                    let Some(pane) = this.layout.shown(slot, current) else {
+                    let Some(pane) = this.state(cx).layout.shown(slot, current) else {
                         return;
                     };
                     let strip = &pane.strip;
@@ -473,7 +478,8 @@ impl Desktop {
                         strip.set_offset(point(strip.offset().x + px(delta), px(0.)));
                     }
                     let drop = Placement::Strip(insertion(pane, id, pos.x));
-                    this.layout.preview = Some((slot, drop));
+                    this.window_state
+                        .update(cx, |state, _| state.layout.preview = Some((slot, drop)));
                     cx.notify();
                 }),
             )
@@ -481,7 +487,7 @@ impl Desktop {
                 let Some(id) = this.drag_key(drag, cx) else {
                     return;
                 };
-                let Some(pane) = this.layout.shown(slot, current) else {
+                let Some(pane) = this.state(cx).layout.shown(slot, current) else {
                     return;
                 };
                 let drop = Placement::Strip(insertion(pane, id, w.mouse_position().x));
@@ -502,7 +508,7 @@ impl Desktop {
                         p,
                         cx,
                         move |s, w, cx| {
-                            if s.focused_tab() != current {
+                            if s.state(cx).focused_tab() != current {
                                 s.activate(current, w, cx);
                             }
                             s.toggle(Popover::Detail, w, cx);
@@ -523,7 +529,8 @@ impl Desktop {
                         }
                     })
                     .when(
-                        self.focused_tab() == current && self.popover == Some(Popover::Detail),
+                        self.state(cx).focused_tab() == current
+                            && self.state(cx).popover == Some(Popover::Detail),
                         |el| el.bg(p.hover),
                     ),
                 )
@@ -543,7 +550,7 @@ impl Desktop {
                         p,
                         cx,
                         move |s, w, cx| {
-                            if s.focused_tab() != current {
+                            if s.state(cx).focused_tab() != current {
                                 s.activate(current, w, cx);
                             }
                             if !s.side_shown(current, cx) && s.side_needs_answer(current, cx) {
@@ -571,7 +578,7 @@ impl Desktop {
                 )
                 .map(|button| {
                     #[cfg(feature = "driver")]
-                    let button = button.when(self.focused_tab() == current, |b| {
+                    let button = button.when(self.state(cx).focused_tab() == current, |b| {
                         b.key_context("DriverCurrentPaneClose")
                     });
                     button
@@ -621,7 +628,7 @@ impl Desktop {
         let p = Palette::current(cx);
         let key = pane.current;
         let slot = pane.slot;
-        let split = self.layout.split();
+        let split = self.state(cx).layout.split();
         let panel = self.panel_for(key, cx);
         let side = self.side_shown(key, cx);
         let replaces = Self::replaces_chat(width, split, panel.is_some(), side);
@@ -660,7 +667,7 @@ impl Desktop {
             .flex_1()
             .min_h_0()
             .overflow_hidden()
-            .when(key != self.focused_tab(), |el| {
+            .when(key != self.state(cx).focused_tab(), |el| {
                 el.on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, _, w, cx| {
@@ -672,7 +679,10 @@ impl Desktop {
             });
         if !replaces {
             let session = self.tabs.get(&key).is_some_and(|t| t.session.is_some());
-            let inset = if session && key == self.active && self.popover == Some(Popover::Detail) {
+            let inset = if session
+                && key == self.state(cx).active
+                && self.state(cx).popover == Some(Popover::Detail)
+            {
                 details::margin(width - right - rail)
             } else {
                 0.
@@ -714,7 +724,7 @@ impl Desktop {
                     |el| el.child(self.scene.clone()),
                 )
                 .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<TabDrag>, _, cx| {
-                    if this.layout.shown(slot, key).is_none()
+                    if this.state(cx).layout.shown(slot, key).is_none()
                         || !e.bounds.contains(&e.event.position)
                     {
                         return;
@@ -724,12 +734,12 @@ impl Desktop {
                         return;
                     };
                     let drop = edge(e.bounds, e.event.position);
-                    let Some((next, _)) = this.layout.placed(
+                    let Some((next, _)) = this.state(cx).layout.placed(
                         id,
                         slot,
                         drop,
                         matches!(drag, TabDrag::Sidebar(_)),
-                        this.focused_tab(),
+                        this.state(cx).focused_tab(),
                     ) else {
                         return;
                     };
@@ -744,11 +754,12 @@ impl Desktop {
                     } else {
                         Placement::Right
                     };
-                    this.layout.preview = Some((slot, landing));
+                    this.window_state
+                        .update(cx, |state, _| state.layout.preview = Some((slot, landing)));
                     cx.notify();
                 }))
                 .on_drop(cx.listener(move |this, drag: &TabDrag, w, cx| {
-                    if this.layout.shown(slot, key).is_some() {
+                    if this.state(cx).layout.shown(slot, key).is_some() {
                         this.place_tab(
                             drag,
                             slot,
@@ -845,8 +856,9 @@ impl Desktop {
     fn sidebar_extent(&self, total: f32, sessions: bool, split: bool, cx: &App) -> f32 {
         let single_panel = !split
             && sessions
-            && !self.on_remote_tab()
-            && (self.panel_for(self.active, cx).is_some() || self.side_shown(self.active, cx));
+            && !self.state(cx).on_remote_tab()
+            && (self.panel_for(self.state(cx).active, cx).is_some()
+                || self.side_shown(self.state(cx).active, cx));
         let min = if !sessions {
             400.
         } else if single_panel {
@@ -876,7 +888,7 @@ impl Desktop {
     // A hidden editor cannot receive the next shortcut. Use the same
     // geometry as the frame, including the sidebar and stacked panes.
     pub(super) fn panel_covers_editor(&self, window: &Window, cx: &App) -> bool {
-        self.panel_covers_chat(self.active, window, cx)
+        self.panel_covers_chat(self.state(cx).active, window, cx)
     }
 
     pub(super) fn panel_covers_chat(&self, key: TabId, window: &Window, cx: &App) -> bool {
@@ -885,25 +897,26 @@ impl Desktop {
         if !panel && !side {
             return false;
         }
-        let split = self.layout.split();
+        let split = self.state(cx).layout.split();
         let total = window.viewport_size().width.as_f32();
         let width = Self::pane_width(
             total - self.sidebar_extent(total, true, split, cx),
             split,
-            self.layout.vertical,
+            self.state(cx).layout.vertical,
         );
         Self::replaces_chat(width, split, panel, side)
     }
 
     fn workbench(&mut self, window: &mut Window, cx: &mut Cx) -> Div {
         if !cx.has_active_drag() {
-            self.layout.preview = None;
+            self.window_state
+                .update(cx, |state, _| state.layout.preview = None);
         }
         let total = window.viewport_size().width.as_f32();
         let p = Palette::current(cx);
-        let sessions = !self.library && !self.settings;
-        let split = sessions && self.layout.split();
-        let stacked = split && self.layout.vertical;
+        let sessions = !self.state(cx).library && !self.state(cx).settings;
+        let split = sessions && self.state(cx).layout.split();
+        let stacked = split && self.state(cx).layout.vertical;
         let sidebar = self.sidebar_extent(total, sessions, split, cx);
         let collapsed = sidebar == 0.;
         let listing = sidebar > 0. || self.sidebar_peeking();
@@ -967,16 +980,17 @@ impl Desktop {
             }
             bar
         };
-        if !sessions || self.layout.panes.is_empty() {
-            let pane = if self.library {
+        if !sessions || self.state(cx).layout.panes.is_empty() {
+            let pane = if self.state(cx).library {
                 None
-            } else if self.settings {
-                self.layout
+            } else if self.state(cx).settings {
+                self.state(cx)
+                    .layout
                     .panes
                     .iter()
-                    .find(|pane| Some(pane.slot) == self.layout.settings_slot)
+                    .find(|pane| Some(pane.slot) == self.state(cx).layout.settings_slot)
             } else {
-                self.layout.pane(self.active)
+                self.state(cx).layout.pane(self.state(cx).active)
             };
             let mut frame = column().flex_1().h_full().bg(surface).child(header(
                 self,
@@ -986,9 +1000,9 @@ impl Desktop {
                 cx,
             ));
             let position = collapsed.then(|| StatusPosition::collapsed(frame_width));
-            let page = if self.settings {
+            let page = if self.state(cx).settings {
                 fill().min_h_0().child(self.preferences.clone())
-            } else if self.library {
+            } else if self.state(cx).library {
                 self.extensions.update(cx, |view, cx| {
                     view.set_panel_width(frame_width - StatusPosition::reserved(position), cx)
                 });
@@ -1020,7 +1034,7 @@ impl Desktop {
                     el.min_w(px(320. * columns))
                         .min_h(px(if stacked { 560. } else { 280. }))
                 });
-            for (i, pane) in self.layout.panes.clone().iter().enumerate() {
+            for (i, pane) in self.state(cx).layout.panes.clone().iter().enumerate() {
                 let frame = column()
                     .flex_1()
                     .min_h_0()
@@ -1042,7 +1056,7 @@ impl Desktop {
                     ));
                 groups = groups.child(frame);
             }
-            if let Some((_, landing)) = self.layout.preview
+            if let Some((_, landing)) = self.state(cx).layout.preview
                 && !matches!(landing, Placement::Strip(_))
             {
                 groups = groups.child(
@@ -1082,7 +1096,11 @@ impl Desktop {
             .relative()
             .overflow_hidden()
             .on_drag_move(cx.listener(|this, _: &DragMoveEvent<TabDrag>, _, cx| {
-                if this.layout.preview.take().is_some() {
+                if this
+                    .window_state
+                    .update(cx, |state, _| state.layout.preview.take())
+                    .is_some()
+                {
                     cx.notify();
                 }
             }))
@@ -1094,7 +1112,11 @@ impl Desktop {
                     .when(!self.online, |el| el.top(px(2. * BAR))),
             );
         }
-        if self.upgrade_notice && !self.covered() && !self.onboarding() && !self.closing() {
+        if self.upgrade_notice
+            && !self.state(cx).covered()
+            && !self.state(cx).onboarding()
+            && !self.closing()
+        {
             area = area.child(
                 panel(p)
                     .absolute()
@@ -1266,12 +1288,13 @@ impl Desktop {
             return;
         }
         if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
-            self.layout.preview = None;
+            self.window_state
+                .update(cx, |state, _| state.layout.preview = None);
             self.close_sidebar_peek(window, cx);
             cx.stop_propagation();
             return;
         }
-        if self.popover.is_some()
+        if self.state(cx).popover.is_some()
             && !event.keystroke.modifiers.modified()
             && event.keystroke.key == "escape"
         {
@@ -1292,7 +1315,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if key == "escape" && self.sidebar_peeking() && self.popover.is_none() {
+        if key == "escape" && self.sidebar_peeking() && self.state(cx).popover.is_none() {
             self.close_sidebar_peek(window, cx);
             window.prevent_default();
             cx.stop_propagation();
@@ -1309,7 +1332,7 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.library
+        if self.state(cx).library
             && key == "escape"
             && !event.keystroke.modifiers.modified()
             && window.focused_input(cx).is_none()
@@ -1318,17 +1341,18 @@ impl Desktop {
             cx.stop_propagation();
             return;
         }
-        if self.covered() || event.keystroke.modifiers.modified() {
+        if self.state(cx).covered() || event.keystroke.modifiers.modified() {
             return;
         }
-        let target = if self.side_replaces(self.active, cx) || self.side_focused(window, cx) {
-            let Some(side) = self.side_of(self.active, cx) else {
-                return;
+        let target =
+            if self.side_replaces(self.state(cx).active, cx) || self.side_focused(window, cx) {
+                let Some(side) = self.side_of(self.state(cx).active, cx) else {
+                    return;
+                };
+                side
+            } else {
+                self.state(cx).active
             };
-            side
-        } else {
-            self.active
-        };
         if key == "escape" && self.escape_queue_edit(target, window, cx) {
             return;
         }
@@ -1346,7 +1370,7 @@ impl Desktop {
         if self.return_from_page(window, cx) {
             cx.stop_propagation();
             return;
-        } else if target == self.active && self.escape_passage(window, cx) {
+        } else if target == self.state(cx).active && self.escape_passage(window, cx) {
             cx.stop_propagation();
             return;
         } else if let Some(tab) = self.tabs.get(&target)
@@ -1373,12 +1397,12 @@ impl Desktop {
 
     pub(super) fn can_select_tab(&self, cx: &Cx) -> bool {
         self.external.is_none()
-            && !self.onboarding()
+            && !self.state(cx).onboarding()
             && !self.attachment_open(cx)
             && (self.search.is_none() || self.visible_find(cx))
             && !self.expanded_preview(cx)
             && !self.switching_peer
-            && (!self.settings || self.preferences.read(cx).can_close())
+            && (!self.state(cx).settings || self.preferences.read(cx).can_close())
     }
 
     fn step_session(&mut self, direction: i8, w: &mut Window, cx: &mut Cx) {
@@ -1400,14 +1424,14 @@ impl Desktop {
     }
 
     fn ready_for_navigation(&mut self, cx: &mut Cx) -> bool {
-        !self.covered()
+        !self.state(cx).covered()
             && !self.attachment_open(cx)
             && !self.expanded_preview(cx)
             && self.dismiss(cx)
     }
 
     fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
-        if self.library || self.on_remote_tab() {
+        if self.state(cx).library || self.state(cx).on_remote_tab() {
             self.can_select_tab(cx) && self.search.is_none() && self.dismiss(cx)
         } else {
             self.ready_for_navigation(cx)
@@ -1415,18 +1439,18 @@ impl Desktop {
     }
 
     pub(super) fn can_go_back(&self, cx: &App) -> bool {
-        self.settings
-            || self.library
+        self.state(cx).settings
+            || self.state(cx).library
             || self.search.is_some()
             || self.navigation_target(true, cx).is_some()
     }
 
     fn navigate_back(&mut self, window: &mut Window, cx: &mut Cx) {
-        if self.settings && self.search.is_none() && self.popover.is_none() {
+        if self.state(cx).settings && self.search.is_none() && self.state(cx).popover.is_none() {
             if self.can_select_tab(cx) && !self.modal_blocks_input(window, cx) {
                 self.hide_settings(window, cx);
             }
-        } else if self.settings || self.library || self.search.is_some() {
+        } else if self.state(cx).settings || self.state(cx).library || self.search.is_some() {
             self.close_surface(window, cx);
         } else {
             self.navigate(true, window, cx);
@@ -1435,7 +1459,7 @@ impl Desktop {
 
     fn close_surface(&mut self, window: &mut Window, cx: &mut Cx) {
         if self
-            .focused_peer()
+            .focused_peer(cx)
             .is_some_and(|peer| peer.update(cx, |view, cx| view.dismiss_import(window, cx)))
         {
             return;
@@ -1450,45 +1474,46 @@ impl Desktop {
             self.focus_editor(window, cx);
             return;
         }
-        if self.onboarding() {
+        if self.state(cx).onboarding() {
             return;
         }
         if self.return_from_page(window, cx) {
             return;
         }
-        if self.popover.is_some() {
+        if self.state(cx).popover.is_some() {
             self.dismiss_menu(window, cx);
             return;
         }
         if self.search.is_some() {
             self.close_search(window, cx);
             return;
-        } else if self.library {
+        } else if self.state(cx).library {
             self.supersede_traversal();
             if self.extensions.update(cx, |view, cx| view.back(window, cx)) {
                 return;
             }
-            self.library = false;
-        } else if self.settings {
+            self.window_state
+                .update(cx, |state, _| state.library = false);
+        } else if self.state(cx).settings {
             self.close_settings(window, cx);
             return;
-        } else if self.on_remote_tab() {
-            if self.layout.keys().len() == 1 {
+        } else if self.state(cx).on_remote_tab() {
+            if self.state(cx).layout.keys().len() == 1 {
                 self.request_close(false, window, cx);
                 return;
             }
-            self.close_tab(self.focused_tab(), window, cx);
+            self.close_tab(self.state(cx).focused_tab(), window, cx);
             return;
         } else if self.side_focused(window, cx) {
-            self.hide_side(self.active, window, cx);
+            self.hide_side(self.state(cx).active, window, cx);
             return;
-        } else if self.layout.keys().len() == 1 {
+        } else if self.state(cx).layout.keys().len() == 1 {
             // Only the window command closes the last tab's window. Clicking
             // the tab's close button still leaves the New session draft.
             self.request_close(false, window, cx);
             return;
         } else {
-            self.close_tab(self.active, window, cx);
+            self.close_tab(self.state(cx).active, window, cx);
             return;
         }
         self.sync_surface(window, cx);
@@ -1544,160 +1569,162 @@ impl Render for Desktop {
         self.pages.retain_current(&self.tabs, self.model.read(cx));
         self.prune_file_pages(cx);
         let p = Palette::current(cx);
-        let mut root = crate::clipboard::capture_editor_copies(column())
-            .size_full()
-            .relative()
-            .overflow_hidden()
-            .text_color(p.foreground)
-            .text_size(px(p.ui_size))
-            .line_height(relative(1.4))
-            .track_focus(&self.focus)
-            .child(self.file_drop_listener(cx))
-            .on_drag_move(
-                cx.listener(|s, e: &DragMoveEvent<ExternalPaths>, w, cx| {
+        let mut root =
+            crate::clipboard::capture_editor_copies(column())
+                .size_full()
+                .relative()
+                .overflow_hidden()
+                .text_color(p.foreground)
+                .text_size(px(p.ui_size))
+                .line_height(relative(1.4))
+                .track_focus(&self.focus)
+                .child(self.file_drop_listener(cx))
+                .on_drag_move(cx.listener(|s, e: &DragMoveEvent<ExternalPaths>, w, cx| {
                     s.begin_file_drag(e, w, cx)
-                }),
-            )
-            .on_action(cx.listener(|s, _: &Quit, w, cx| {
-                s.disarm_stop(cx);
-                if !w.has_active_prompt() {
-                    s.request_close(true, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &NewSession, w, cx| {
-                if s.can_select_tab(cx) {
-                    s.open(None, false, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &NewTab, w, cx| {
-                if s.can_select_tab(cx) {
-                    s.open(None, true, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &KeyboardShortcuts, w, cx| {
-                if s.can_select_tab(cx) {
-                    s.toggle(Popover::Shortcuts, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &Waiting, w, cx| {
-                s.step_session(0, w, cx)
-            }))
-            .on_action(frame_action(cx, |s, _: &NextSession, w, cx| {
-                s.step_session(1, w, cx)
-            }))
-            .on_action(frame_action(cx, |s, _: &PreviousSession, w, cx| {
-                s.step_session(-1, w, cx)
-            }))
-            .on_action(frame_action(cx, |s, _: &Back, w, cx| {
-                s.navigate_back(w, cx)
-            }))
-            .on_action(frame_action(cx, |s, _: &Forward, w, cx| {
-                s.navigate(false, w, cx)
-            }))
-            .on_action(frame_action(cx, |s, _: &ProjectsView, _, cx| {
-                if s.can_select_tab(cx) {
-                    s.sidebar_setting(false, None, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &ActivityView, _, cx| {
-                if s.can_select_tab(cx) {
-                    s.sidebar_setting(true, None, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &CloseTab, w, cx| {
-                s.close_surface(w, cx)
-            }))
-            .on_action(frame_action(cx, |s, _: &Settings, w, cx| {
-                if s.ready_for_window_navigation(cx) {
-                    s.show_settings(false, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &ToggleSidebar, window, cx| {
-                if s.ready_for_window_navigation(cx) {
-                    s.toggle_sidebar(window, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &TogglePanel, w, cx| {
-                if s.ready_for_navigation(cx) && s.summary(s.active, cx).is_some() {
-                    s.toggle_changes(w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &Split, w, cx| {
-                if s.ready_for_window_navigation(cx) {
-                    s.toggle_split(w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &NextTab, w, cx| {
-                if s.ready_for_window_navigation(cx) {
-                    s.cycle(false, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &PreviousTab, w, cx| {
-                if s.ready_for_window_navigation(cx) {
-                    s.cycle(true, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &Search, w, cx| {
-                if !composing(w, cx) && s.ready_for_window_navigation(cx) {
-                    s.show_search(false, w, cx);
-                }
-            }))
-            .on_action(frame_action(cx, |s, _: &Find, w, cx| {
-                if composing(w, cx) {
-                    return;
-                }
-                if s.visible_find(cx)
-                    && !s.attachment_open(cx)
-                    && s.popover.is_none()
-                    && let Some(search) = &s.search
-                {
-                    search.update(cx, |search, cx| search.select_query(w, cx));
-                } else if s.ready_for_navigation(cx) {
-                    s.show_search(true, w, cx);
-                }
-            }))
-            .capture_action(cx.listener(|this, _: &crate::search::Dismiss, _, cx| {
-                if matches!(
-                    this.escape_press,
-                    EscapePress::Preedit | EscapePress::Repeated
-                ) {
-                    cx.stop_propagation();
-                }
-            }))
-            .capture_key_down(cx.listener(Self::capture))
-            .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
-                if event.keystroke.key == "escape" {
-                    this.escape_press = EscapePress::Up;
-                }
-            }))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.disarm_stop(cx)))
-            .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, window, cx| {
-                if !event.dragging() {
-                    s.drag = None;
-                    return;
-                }
-                if let Some(drag) = s.drag {
-                    let x = event.position.x.as_f32();
-                    match drag {
-                        Resize::Sidebar => s.sidebar_width = x.clamp(220., 500.),
-                        Resize::Panel { slot, start, width } => {
-                            if s.layout.split() {
-                                if let Some(pane) =
-                                    s.layout.panes.iter_mut().find(|p| p.slot == slot)
-                                {
-                                    pane.panel_width = Some((width + start - x).clamp(200., 900.));
+                }))
+                .on_action(cx.listener(|s, _: &Quit, w, cx| {
+                    s.disarm_stop(cx);
+                    if !w.has_active_prompt() {
+                        s.request_close(true, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &NewSession, w, cx| {
+                    if s.can_select_tab(cx) {
+                        s.open(None, false, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &NewTab, w, cx| {
+                    if s.can_select_tab(cx) {
+                        s.open(None, true, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &KeyboardShortcuts, w, cx| {
+                    if s.can_select_tab(cx) {
+                        s.toggle(Popover::Shortcuts, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &Waiting, w, cx| {
+                    s.step_session(0, w, cx)
+                }))
+                .on_action(frame_action(cx, |s, _: &NextSession, w, cx| {
+                    s.step_session(1, w, cx)
+                }))
+                .on_action(frame_action(cx, |s, _: &PreviousSession, w, cx| {
+                    s.step_session(-1, w, cx)
+                }))
+                .on_action(frame_action(cx, |s, _: &Back, w, cx| {
+                    s.navigate_back(w, cx)
+                }))
+                .on_action(frame_action(cx, |s, _: &Forward, w, cx| {
+                    s.navigate(false, w, cx)
+                }))
+                .on_action(frame_action(cx, |s, _: &ProjectsView, _, cx| {
+                    if s.can_select_tab(cx) {
+                        s.sidebar_setting(false, None, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &ActivityView, _, cx| {
+                    if s.can_select_tab(cx) {
+                        s.sidebar_setting(true, None, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &CloseTab, w, cx| {
+                    s.close_surface(w, cx)
+                }))
+                .on_action(frame_action(cx, |s, _: &Settings, w, cx| {
+                    if s.ready_for_window_navigation(cx) {
+                        s.show_settings(false, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &ToggleSidebar, window, cx| {
+                    if s.ready_for_window_navigation(cx) {
+                        s.toggle_sidebar(window, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &TogglePanel, w, cx| {
+                    if s.ready_for_navigation(cx) && s.summary(s.state(cx).active, cx).is_some() {
+                        s.toggle_changes(w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &Split, w, cx| {
+                    if s.ready_for_window_navigation(cx) {
+                        s.toggle_split(w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &NextTab, w, cx| {
+                    if s.ready_for_window_navigation(cx) {
+                        s.cycle(false, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &PreviousTab, w, cx| {
+                    if s.ready_for_window_navigation(cx) {
+                        s.cycle(true, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &Search, w, cx| {
+                    if !composing(w, cx) && s.ready_for_window_navigation(cx) {
+                        s.show_search(false, w, cx);
+                    }
+                }))
+                .on_action(frame_action(cx, |s, _: &Find, w, cx| {
+                    if composing(w, cx) {
+                        return;
+                    }
+                    if s.visible_find(cx)
+                        && !s.attachment_open(cx)
+                        && s.state(cx).popover.is_none()
+                        && let Some(search) = &s.search
+                    {
+                        search.update(cx, |search, cx| search.select_query(w, cx));
+                    } else if s.ready_for_navigation(cx) {
+                        s.show_search(true, w, cx);
+                    }
+                }))
+                .capture_action(cx.listener(|this, _: &crate::search::Dismiss, _, cx| {
+                    if matches!(
+                        this.escape_press,
+                        EscapePress::Preedit | EscapePress::Repeated
+                    ) {
+                        cx.stop_propagation();
+                    }
+                }))
+                .capture_key_down(cx.listener(Self::capture))
+                .capture_key_up(cx.listener(|this, event: &gpui::KeyUpEvent, _, _| {
+                    if event.keystroke.key == "escape" {
+                        this.escape_press = EscapePress::Up;
+                    }
+                }))
+                .capture_any_mouse_down(cx.listener(|this, _, _, cx| this.disarm_stop(cx)))
+                .on_mouse_move(cx.listener(|s, event: &MouseMoveEvent, window, cx| {
+                    if !event.dragging() {
+                        s.drag = None;
+                        return;
+                    }
+                    if let Some(drag) = s.drag {
+                        let x = event.position.x.as_f32();
+                        match drag {
+                            Resize::Sidebar => s.sidebar_width = x.clamp(220., 500.),
+                            Resize::Panel { slot, start, width } => {
+                                if s.state(cx).layout.split() {
+                                    s.window_state.update(cx, |state, _| {
+                                        if let Some(pane) =
+                                            state.layout.panes.iter_mut().find(|p| p.slot == slot)
+                                        {
+                                            pane.panel_width =
+                                                Some((width + start - x).clamp(200., 900.));
+                                        }
+                                    });
+                                } else {
+                                    s.panel_width = (width + start - x).clamp(MIN_PANEL, 900.);
                                 }
-                            } else {
-                                s.panel_width = (width + start - x).clamp(MIN_PANEL, 900.);
                             }
                         }
+                        s.schedule_layout(window, cx);
+                        cx.notify();
                     }
-                    s.schedule_layout(window, cx);
-                    cx.notify();
-                }
-            }))
-            .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
-        let standalone = if self.onboarding() {
+                }))
+                .on_mouse_up(MouseButton::Left, cx.listener(|s, _, _, _| s.drag = None));
+        let standalone = if self.state(cx).onboarding() {
             Some(
                 column()
                     .size_full()

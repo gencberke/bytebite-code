@@ -36,12 +36,12 @@ impl Desktop {
 
     pub(in crate::desktop) fn panel_for(&self, key: TabId, cx: &App) -> Option<Entity<Inspector>> {
         self.summary(key, cx)?;
-        if key == self.active {
+        if key == self.state(cx).active {
             return self.show_inspector.then(|| self.inspector.clone());
         }
         self.other_panel
             .as_ref()
-            .filter(|p| p.shown && self.other_tab() == Some(key))
+            .filter(|p| p.shown && self.state(cx).other_tab(&self.tabs) == Some(key))
             .map(|p| p.view.clone())
     }
 
@@ -51,7 +51,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let key = self.other_tab();
+        let key = self.state(cx).other_tab(&self.tabs);
         let owner = key
             .and_then(|k| self.summary(k, cx))
             .filter(|s| {
@@ -109,13 +109,13 @@ impl Desktop {
             .is_some_and(|p| p.side && &p.view == source)
     }
 
-    pub(in crate::desktop) fn strip_for(&self, key: TabId) -> Option<Entity<Inspector>> {
-        if key == self.active {
+    pub(in crate::desktop) fn strip_for(&self, key: TabId, cx: &App) -> Option<Entity<Inspector>> {
+        if key == self.state(cx).active {
             return (self.panel_side || self.show_inspector).then(|| self.inspector.clone());
         }
         self.other_panel
             .as_ref()
-            .filter(|p| (p.side || p.shown) && self.other_tab() == Some(key))
+            .filter(|p| (p.side || p.shown) && self.state(cx).other_tab(&self.tabs) == Some(key))
             .map(|p| p.view.clone())
     }
 
@@ -125,13 +125,14 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        if self.covered() {
+        if self.state(cx).covered() {
             return false;
         }
         if &self.inspector != source {
             let Some(key) = self
-                .other_tab()
-                .filter(|key| self.strip_for(*key).as_ref() == Some(source))
+                .state(cx)
+                .other_tab(&self.tabs)
+                .filter(|key| self.strip_for(*key, cx).as_ref() == Some(source))
             else {
                 return false;
             };
@@ -140,7 +141,8 @@ impl Desktop {
             }
             self.activate(key, window, cx);
         }
-        (self.show_inspector || self.side_shown(self.active, cx)) && &self.inspector == source
+        (self.show_inspector || self.side_shown(self.state(cx).active, cx))
+            && &self.inspector == source
     }
 }
 
@@ -191,7 +193,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn sync_panel_owner(&mut self, w: &mut Window, cx: &mut Cx) {
         let owner = self
-            .summary(self.active, cx)
+            .summary(self.state(cx).active, cx)
             .filter(|s| {
                 s.side_chat_parent_id.is_none() && s.remote_fork.is_none() && s.archive.is_none()
             })
@@ -210,19 +212,19 @@ impl Desktop {
             self.panel_side = saved.is_some_and(|p| p.open && p.side());
             self.save_panels(cx);
         }
-        let side = self.side_shown(self.active, cx);
+        let side = self.side_shown(self.state(cx).active, cx);
         if self.panel_side
             && !side
             && !self.show_inspector
             && changed
-            && self.side_tool_available(self.active, cx)
+            && self.side_tool_available(self.state(cx).active, cx)
         {
-            let active = self.active;
+            let active = self.state(cx).active;
             cx.defer_in(w, move |this, w, cx| {
-                if this.active == active
+                if this.state(cx).active == active
                     && this.panel_side
                     && !this.show_inspector
-                    && !this.covered()
+                    && !this.state(cx).covered()
                     && this
                         .summary(active, cx)
                         .is_some_and(|s| s.id == id && s.workspace == workspace)
@@ -254,11 +256,11 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.on_remote_tab() || !self.online || self.closing() {
+        if self.state(cx).on_remote_tab() || !self.online || self.closing() {
             return;
         }
-        let valid = self.visible_tabs().any(|key| {
-            self.strip_for(key).as_ref() == Some(source)
+        let valid = self.state(cx).visible_tabs(&self.tabs).any(|key| {
+            self.strip_for(key, cx).as_ref() == Some(source)
                 && self.summary(key, cx).is_some_and(|s| {
                     s.id == id
                         && s.workspace == workspace

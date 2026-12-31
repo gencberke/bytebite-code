@@ -8,57 +8,48 @@ pub(super) use computers::Listed;
 pub(super) const REMOTE_LOSS: &str = "Remote attachments, unsent answers, unsaved draft text and queue edits kept only in this window will be lost.";
 
 impl Desktop {
-    pub(super) fn workspace_covered(&self) -> bool {
-        self.external.is_some() || self.settings || self.onboarding() || self.library
-    }
-
-    fn conversation_replaced(&self) -> bool {
-        self.workspace_covered() || self.on_remote_tab()
-    }
-
     pub(super) fn visible_find(&self, cx: &App) -> bool {
-        !self.conversation_replaced() && self.search.as_ref().is_some_and(|s| s.read(cx).is_find())
+        !self.state(cx).conversation_replaced()
+            && self.search.as_ref().is_some_and(|s| s.read(cx).is_find())
     }
 
     // Either side of a split can cover the entire window. A parked file
     // must not keep blocking commands after its pane has disappeared.
     pub(super) fn expanded_preview(&self, cx: &App) -> bool {
-        !self.conversation_replaced()
+        !self.state(cx).conversation_replaced()
             && self
-                .visible_tabs()
+                .state(cx)
+                .visible_tabs(&self.tabs)
                 .filter_map(|key| self.panel_for(key, cx))
                 .any(|panel| panel.read(cx).expanded_file())
     }
 
     // The painted gallery belongs to a visible pane, which need not be active.
     pub(super) fn visible_gallery(&self, cx: &App) -> Option<&Entity<crate::media::Media>> {
-        if self.covered() || self.popover.is_some() {
+        if self.state(cx).covered() || self.state(cx).popover.is_some() {
             return None;
         }
-        self.visible_tabs()
+        self.state(cx)
+            .visible_tabs(&self.tabs)
             .map(|key| &self.tabs[&key].media)
             .find(|media| media.read(cx).gallery_open())
     }
 
     pub(super) fn modal_blocks_input(&self, window: &mut Window, cx: &mut App) -> bool {
-        use gpui_component::WindowExt;
-        // Desktop::new focuses the initial draft before Root::new installs
-        // the dialog state. No component dialog can exist at that point.
-        window.has_active_prompt()
-            || self.expanded_preview(cx)
-            || self.visible_gallery(cx).is_some()
-            || (window.root::<gpui_component::Root>().is_some() && window.has_active_dialog(cx))
-    }
-
-    pub(super) fn covered(&self) -> bool {
-        self.conversation_replaced() || self.search.is_some()
+        window_state::modal_blocks_input(
+            &self.window_state,
+            self.expanded_preview(cx),
+            self.visible_gallery(cx).is_some(),
+            window,
+            cx,
+        )
     }
 
     // Find is a small non-modal bar. The palette covers the conversation.
     // Side chats can be visible even though they are not top-level tabs.
     pub(super) fn can_copy_conversation(&self, key: TabId, cx: &App) -> bool {
         !self.closing()
-            && !self.conversation_replaced()
+            && !self.state(cx).conversation_replaced()
             && !self.expanded_preview(cx)
             && self
                 .search
@@ -80,11 +71,9 @@ impl Desktop {
         }
         self.dismiss_attachment(cx);
         self.sidebar_state.dismiss();
-        self.menu_trigger = None;
-        self.menu_return = None;
         self.preparing = None;
         self.checkout = None;
-        match self.popover.take() {
+        match self.window_state.update(cx, |state, _| state.close_menu()) {
             Some(Popover::Detail) => self.details = None,
             Some(Popover::Model(_)) => self.model_picker = None,
             Some(Popover::Workspace(_)) => self.close_workspace_picker(),
@@ -101,7 +90,11 @@ impl Desktop {
     }
 
     pub(super) fn dismiss_menu(&mut self, window: &mut Window, cx: &mut Cx) {
-        let opener = self.menu_return.clone().filter(|_| !self.editing_session());
+        let opener = self
+            .state(cx)
+            .menu_return
+            .clone()
+            .filter(|_| !self.editing_session());
         if self.dismiss(cx) {
             if let Some(focus) = opener.filter(|focus| focus.is_rendered(window)) {
                 focus.focus(window, cx);
@@ -115,7 +108,7 @@ impl Desktop {
         if self.search.is_some() && !self.visible_find(cx) {
             return;
         }
-        if self.popover.as_ref() == Some(&which) {
+        if self.state(cx).popover.as_ref() == Some(&which) {
             self.dismiss_menu(window, cx);
             return;
         }
@@ -123,7 +116,9 @@ impl Desktop {
             return;
         }
         if which == Popover::Shortcuts {
-            self.menu_return = window.focused(cx);
+            let focus = window.focused(cx);
+            self.window_state
+                .update(cx, |state, _| state.menu_return = focus);
         }
         self.pages.cover();
         self.suggestions.update(cx, |v, cx| v.hide(cx));
@@ -132,8 +127,11 @@ impl Desktop {
             Popover::Workspace(_) => self.open_workspace_picker(window, cx),
             _ => {}
         }
-        self.menu_anchor = Bounds::new(window.mouse_position(), Size::default());
-        self.popover = Some(which);
+        self.window_state.update(cx, |state, _| {
+            state.menu_anchor = Bounds::new(window.mouse_position(), Size::default())
+        });
+        self.window_state
+            .update(cx, |state, _| state.popover = Some(which));
         self.sync_usage_watch(cx);
         cx.notify();
     }
@@ -145,17 +143,19 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if !self.dismiss(cx)
-            || self.onboarding()
-            || self.settings && !self.preferences.read(cx).can_close()
+            || self.state(cx).onboarding()
+            || self.state(cx).settings && !self.preferences.read(cx).can_close()
             || !self.leave_peer(window, cx)
         {
             return;
         }
         // A delayed Back must not replace the session after this page closes.
         self.supersede_traversal();
-        self.library = true;
-        self.settings = false;
-        self.search = None;
+        self.window_state
+            .update(cx, |state, _| state.library = true);
+        self.window_state
+            .update(cx, |state, _| state.settings = false);
+        self.set_search(None, cx);
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);
         if let Some((instance, workspace, query, no_match)) = filter {
@@ -171,7 +171,8 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        self.library = false;
+        self.window_state
+            .update(cx, |state, _| state.library = false);
         match event {
             ExtensionsEvent::OpenSession(session) => {
                 self.open(Some(session.clone()), false, window, cx)
@@ -180,14 +181,14 @@ impl Desktop {
                 self.open(None, true, window, cx);
                 if let Some(tab) = self
                     .tabs
-                    .get_mut(&self.active)
+                    .get_mut(&self.state(cx).active)
                     .filter(|t| t.session.is_none())
                 {
                     tab.draft.append_text(text);
                     tab.input.update(cx, |input, cx| {
                         input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
                     });
-                    self.persist(self.active, cx);
+                    self.persist(self.state(cx).active, cx);
                 }
             }
         }
@@ -198,13 +199,13 @@ impl Desktop {
     pub(super) fn suggest(&self, window: &mut Window, cx: &mut Cx) {
         let editor = self
             .tabs
-            .get(&self.active)
+            .get(&self.state(cx).active)
             .filter(|_| {
-                !self.covered()
-                    && !self.composer_read_only(self.active, cx)
-                    && !self.is_side(self.active, cx)
+                !self.state(cx).covered()
+                    && !self.composer_read_only(self.state(cx).active, cx)
+                    && !self.is_side(self.state(cx).active, cx)
                     && !self.side_focused(window, cx)
-                    && self.popover.is_none()
+                    && self.state(cx).popover.is_none()
             })
             .and_then(|tab| {
                 let input = tab.input.read(cx);
@@ -215,7 +216,7 @@ impl Desktop {
             Some((text, cursor)) => list.sync(
                 &self.model,
                 self.tabs
-                    .get(&self.active)
+                    .get(&self.state(cx).active)
                     .and_then(|t| t.session.as_deref()),
                 text,
                 cursor,
@@ -233,7 +234,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.covered() {
+        if self.state(cx).covered() {
             return;
         }
         match event {
@@ -244,7 +245,7 @@ impl Desktop {
                 cursor_byte,
                 skill,
             } => {
-                let Some(tab) = self.tabs.get_mut(&self.active) else {
+                let Some(tab) = self.tabs.get_mut(&self.state(cx).active) else {
                     return;
                 };
                 if &tab.draft.text != expected || !text.is_char_boundary(*cursor_byte) {
@@ -259,7 +260,7 @@ impl Desktop {
                     input.set_value(navigation::editor_text(text), window, cx);
                     input.set_selected_range(*cursor_byte..*cursor_byte, cx);
                 });
-                self.persist(self.active, cx);
+                self.persist(self.state(cx).active, cx);
             }
             CommandsEvent::Manage {
                 instance,
@@ -276,7 +277,7 @@ impl Desktop {
     }
 
     pub(super) fn branch(&mut self, key: TabId, prepare: bool, window: &mut Window, cx: &mut Cx) {
-        if !self.dismiss(cx) || self.covered() {
+        if !self.dismiss(cx) || self.state(cx).covered() {
             return;
         }
         let Some(tab) = self.tabs.get(&key) else {
@@ -336,9 +337,7 @@ impl Desktop {
                 }
                 let prepared = this.preparing.take();
                 this.checkout = None;
-                this.menu_trigger = None;
-                this.menu_return = None;
-                this.popover = None;
+                this.window_state.update(cx, |state, _| state.close_menu());
                 match event {
                     CheckoutEvent::Switching | CheckoutEvent::Close => {}
                     CheckoutEvent::Choose(command, branch) => {
@@ -378,7 +377,7 @@ impl Desktop {
                         }
                         if prepared.is_some_and(|(id, draft, revision)| {
                             id == key
-                                && this.focused_tab() == key
+                                && this.state(cx).focused_tab() == key
                                 && this
                                     .tabs
                                     .get(&key)
@@ -407,7 +406,8 @@ impl Desktop {
         )
         .detach();
         self.pages.cover();
-        self.popover = Some(Popover::Checkout);
+        self.window_state
+            .update(cx, |state, _| state.popover = Some(Popover::Checkout));
         self.checkout = Some(editor.clone());
         if let Some(request) = request {
             editor.update(cx, |v, cx| v.prepare(request, cx));

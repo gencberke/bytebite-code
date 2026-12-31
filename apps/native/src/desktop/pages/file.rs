@@ -58,7 +58,7 @@ impl Desktop {
         let Origin::File(file) = &page.origin else {
             return false;
         };
-        self.active == page.tab
+        self.state(cx).active == page.tab
             && self.show_inspector
             && self.online
             && self.model.read(cx).snapshot.epoch == file.epoch
@@ -93,11 +93,11 @@ impl Desktop {
         {
             return;
         }
-        let Some(tab) = self.tabs.get(&self.active) else {
+        let Some(tab) = self.tabs.get(&self.state(cx).active) else {
             return;
         };
         let page = Page {
-            tab: self.active,
+            tab: self.state(cx).active,
             generation: tab.generation,
             session: file.session.clone(),
             workspace: file.workspace.clone(),
@@ -111,7 +111,7 @@ impl Desktop {
             }),
         };
         if !page.current_file(tab)
-            || !self.summary(self.active, cx).is_some_and(|s| {
+            || !self.summary(self.state(cx).active, cx).is_some_and(|s| {
                 s.id == file.session && s.workspace == file.workspace && s.archive.is_none()
             })
         {

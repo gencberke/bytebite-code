@@ -314,7 +314,7 @@ impl Desktop {
     pub(super) fn notify_transcripts(&self, events: &[EngineEvent], cx: &mut App) {
         // Notifications invalidate a later frame. Apply the whole batch before
         // the window can read the projection again.
-        for main in self.visible_tabs() {
+        for main in self.state(cx).visible_tabs(&self.tabs) {
             for key in std::iter::once(main).chain(self.side_of(main, cx)) {
                 let tab = &self.tabs[&key];
                 if let Some(view) = tab.conversation.content.get()
@@ -481,7 +481,7 @@ impl Desktop {
                                 cx,
                                 move |this, w, cx| {
                                     if !this.visible_conversation(key, cx)
-                                        || (this.covered() && !this.visible_find(cx))
+                                        || (this.state(cx).covered() && !this.visible_find(cx))
                                         || this
                                             .tabs
                                             .get(&key)
@@ -553,7 +553,7 @@ impl Desktop {
         if let Some(reason) = self.continuation_block(key, cx) {
             foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
         }
-        if self.active == key && self.suggestions.read(cx).is_open() {
+        if self.state(cx).active == key && self.suggestions.read(cx).is_open() {
             foot = foot.child(self.suggestions.clone());
         }
         if let Some(bar) = self.passage_bar(key, cx) {
@@ -706,14 +706,14 @@ impl Desktop {
                         p,
                         cx,
                         move |this, w, cx| {
-                            if this.on_remote_tab()
+                            if this.state(cx).on_remote_tab()
                                 || this.tabs.get(&key).and_then(|t| t.session.as_ref())
                                     != Some(&session_id)
                             {
                                 return;
                             }
                             this.activate(key, w, cx);
-                            if this.active != key {
+                            if this.state(cx).active != key {
                                 return;
                             }
                             this.show_inspector = true;
@@ -1016,7 +1016,7 @@ impl Desktop {
     }
 
     fn yield_find(&self, key: TabId, cx: &mut Cx) {
-        if key == self.active
+        if key == self.state(cx).active
             && self.visible_find(cx)
             && let Some(search) = &self.search
         {
@@ -1032,7 +1032,7 @@ impl Desktop {
         cx: &App,
     ) -> Option<std::rc::Rc<message::Find>> {
         let tab = self.tabs.get(&key)?;
-        if key != self.active
+        if key != self.state(cx).active
             || tab.opening.is_some()
             || !self.visible_find(cx)
             || tab.session.as_ref() != Some(&item.session_id)

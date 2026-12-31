@@ -55,10 +55,10 @@ impl Desktop {
 
     fn removable_file(&self, key: TabId, file: &str, cx: &App) -> Option<&Tab> {
         if self.closing()
-            || self.covered()
+            || self.state(cx).covered()
             || self.pages.is_expanded()
             || self.attachment_open(cx)
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)
             || self.is_side(key, cx)
         {

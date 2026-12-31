@@ -294,7 +294,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, w, cx| {
-                    if this.covered()
+                    if this.state(cx).covered()
                         || !this.active_conversation(key, cx)
                         || this.closing()
                         || !this.online

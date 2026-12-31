@@ -83,14 +83,14 @@ impl Desktop {
         !self.sidebar
             && !self.closing()
             && self.external.is_none()
-            && !self.onboarding()
+            && !self.state(cx).onboarding()
             && self.search.is_none()
-            && self.popover != Some(Popover::Shortcuts)
+            && self.state(cx).popover != Some(Popover::Shortcuts)
             && w.is_visible()
             && w.is_window_active()
             && !self.attachment_open(cx)
             && !self.modal_blocks_input(w, cx)
-            && !self.visible_tabs().any(|key| {
+            && !self.state(cx).visible_tabs(&self.tabs).any(|key| {
                 self.tabs
                     .get(&key)
                     .is_some_and(|tab| tab.media.read(cx).gallery_open())
@@ -112,7 +112,9 @@ impl Desktop {
         if !self.sidebar_peeking() {
             return;
         }
-        if self.peek_focus.contains_focused(w, cx) && w.is_window_active() && self.popover.is_none()
+        if self.peek_focus.contains_focused(w, cx)
+            && w.is_window_active()
+            && self.state(cx).popover.is_none()
         {
             self.sidebar_toggle.focus(w, cx);
         }
@@ -141,7 +143,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.popover.is_some()
+        if self.state(cx).popover.is_some()
             || self.sidebar_state.session_edit.is_some()
             || self.sidebar_state.edit.is_some()
             || self.sidebar_state.filter.is_some()
@@ -267,7 +269,7 @@ impl Desktop {
                             && event.pressed_button.is_none()
                             && !w.last_input_was_touch()
                             && !cx.has_active_drag()
-                            && this.popover.is_none()
+                            && this.state(cx).popover.is_none()
                             && this.can_peek(w, cx)
                         {
                             this.pages.cover();

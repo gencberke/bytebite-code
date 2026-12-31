@@ -92,7 +92,7 @@ impl Destination {
         generation: u64,
         cx: &App,
     ) -> bool {
-        !desktop.covered()
+        !desktop.state(cx).covered()
             && desktop.visible_conversation(key, cx)
             && desktop.model.read(cx).snapshot.epoch == self.epoch
             && desktop.summary(key, cx).is_some_and(|row| {
@@ -275,7 +275,7 @@ impl Desktop {
         window: &Window,
         cx: &mut Cx,
     ) {
-        if self.covered() || !self.visible_conversation(key, cx) || delta == px(0.) {
+        if self.state(cx).covered() || !self.visible_conversation(key, cx) || delta == px(0.) {
             return;
         }
         let Some(tab) = self.tabs.get(&key).filter(|t| t.generation == generation) else {

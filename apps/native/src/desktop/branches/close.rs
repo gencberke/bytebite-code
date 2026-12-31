@@ -26,7 +26,7 @@ pub(super) struct Closing {
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn side_confirming(&self, cx: &App) -> bool {
-        self.summary(self.active, cx)
+        self.summary(self.state(cx).active, cx)
             .and_then(|row| self.branches.closing.get(&row.id))
             .is_some_and(|job| job.phase == Phase::Confirm)
     }
@@ -53,7 +53,11 @@ impl Desktop {
     }
 
     pub(super) fn ask_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if !self.active_conversation(key, cx) || self.covered() || !self.online || self.closing() {
+        if !self.active_conversation(key, cx)
+            || self.state(cx).covered()
+            || !self.online
+            || self.closing()
+        {
             return;
         }
         let Some(row) = self.summary(key, cx) else {
@@ -172,7 +176,7 @@ impl Desktop {
     }
 
     fn confirm_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if !self.active_conversation(key, cx) || self.covered() {
+        if !self.active_conversation(key, cx) || self.state(cx).covered() {
             return;
         }
         let Some(parent) = self
@@ -248,7 +252,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.active != key || self.covered() {
+        if self.state(cx).active != key || self.state(cx).covered() {
             return;
         }
         let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
@@ -431,8 +435,8 @@ impl Desktop {
                 return;
             }
             Phase::Restoring if row.side_chat_expires_at_ms.is_none() => {
-                if self.active == job.key
-                    && !self.covered()
+                if self.state(cx).active == job.key
+                    && !self.state(cx).covered()
                     && self
                         .summary(job.key, cx)
                         .is_some_and(|s| s.id == job.parent)

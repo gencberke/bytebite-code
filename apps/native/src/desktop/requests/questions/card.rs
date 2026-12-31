@@ -32,7 +32,7 @@ impl Navigation {
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_question_retry(&self, cx: &App) -> Option<&str> {
-        let control = self.request_control(self.active, cx)?;
+        let control = self.request_control(self.state(cx).active, cx)?;
         let [request] = control.pending_requests.as_slice() else {
             return None;
         };
@@ -40,7 +40,7 @@ impl Desktop {
             form.target.driver_owner() == control.session_id && form.target.request.id == request.id
         })?;
         let original = form.submitted.as_ref()?.retry()?;
-        self.live_target(self.active, &form.target, cx)
+        self.live_target(self.state(cx).active, &form.target, cx)
             .then(|| original.id())
     }
 

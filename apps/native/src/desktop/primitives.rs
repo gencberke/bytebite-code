@@ -95,9 +95,11 @@ pub(super) fn menu_action(
     let weak = cx.weak_entity();
     let open = std::rc::Rc::new(move |this: &mut Desktop, w: &mut Window, cx: &mut Cx| {
         handler(this, w, cx);
-        if this.popover.is_some() {
-            this.menu_anchor = current.get();
-            this.menu_trigger = Some(trigger.clone());
+        if this.state(cx).popover.is_some() {
+            this.window_state
+                .update(cx, |state, _| state.menu_anchor = current.get());
+            this.window_state
+                .update(cx, |state, _| state.menu_trigger = Some(trigger.clone()));
         }
     });
     let click = open.clone();
@@ -127,15 +129,18 @@ pub(super) fn menu_action(
                 bounds.set(area);
                 if weak
                     .read_with(cx, |this, _| {
-                        this.menu_trigger.as_ref() == Some(&name) && this.menu_anchor != area
+                        this.state(cx).menu_trigger.as_ref() == Some(&name)
+                            && this.state(cx).menu_anchor != area
                     })
                     .unwrap_or(false)
                 {
                     window.defer(cx, move |_, cx| {
                         let _ = weak.update(cx, |this, cx| {
-                            if this.menu_trigger.as_ref() == Some(&name) && this.menu_anchor != area
+                            if this.state(cx).menu_trigger.as_ref() == Some(&name)
+                                && this.state(cx).menu_anchor != area
                             {
-                                this.menu_anchor = area;
+                                this.window_state
+                                    .update(cx, |state, _| state.menu_anchor = area);
                                 cx.notify();
                             }
                         });
@@ -233,7 +238,7 @@ pub(super) fn menu_item(
 ) -> Stateful<Div> {
     let label = label.into();
     action(key, label.clone(), p, cx, move |this, window, cx| {
-        let restore = this.menu_return.clone();
+        let restore = this.state(cx).menu_return.clone();
         if !this.dismiss(cx) {
             return;
         }

@@ -49,9 +49,9 @@ impl Desktop {
             .retain(|_, r| !r.place.source.contains(session));
     }
 
-    pub(in crate::desktop) fn retain_inherited(&mut self) {
-        let visible = self.visible_tabs().collect::<Vec<_>>();
-        let hidden = self.covered() || !self.online;
+    pub(in crate::desktop) fn retain_inherited(&mut self, cx: &App) {
+        let visible = self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>();
+        let hidden = self.state(cx).covered() || !self.online;
         self.branches.inherited.retain(|key, r| {
             !hidden
                 && visible.contains(key)
@@ -64,8 +64,8 @@ impl Desktop {
 
     fn source_current(&self, key: TabId, source: &Source, cx: &App) -> bool {
         self.online
-            && !self.covered()
-            && self.visible_tabs().any(|id| id == key)
+            && !self.state(cx).covered()
+            && self.state(cx).visible_tabs(&self.tabs).any(|id| id == key)
             && self
                 .summary(key, cx)
                 .is_some_and(|row| source.matches(row, &self.model.read(cx).snapshot.epoch))

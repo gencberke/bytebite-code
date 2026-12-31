@@ -76,7 +76,7 @@ impl Picker {
             &search,
             window,
             move |this, input, event: &InputEvent, w, cx| {
-                if this.popover != Some(Popover::Model(key)) {
+                if this.state(cx).popover != Some(Popover::Model(key)) {
                     return;
                 }
                 let Some(picker) = this.model_picker.as_mut().filter(|p| &p.search == input) else {
@@ -142,7 +142,7 @@ impl Picker {
 
 impl Desktop {
     pub(in crate::desktop) fn sync_model_picker(&mut self, window: &mut Window, cx: &mut Cx) {
-        let Some(Popover::Model(key)) = self.popover else {
+        let Some(Popover::Model(key)) = self.state(cx).popover else {
             return;
         };
         let mut picker = self.model_picker.take().unwrap_or_else(|| {

@@ -94,9 +94,9 @@ impl Desktop {
 
     pub(super) fn menu(&mut self, window: &mut Window, cx: &mut Cx) -> Option<Div> {
         self.sync_model_picker(window, cx);
-        let which = self.popover.as_ref()?;
+        let which = &self.state(cx).popover.clone()?;
         let p = Palette::current(cx);
-        let target = self.menu_anchor;
+        let target = self.state(cx).menu_anchor;
         let position = target.origin;
         let width = window.viewport_size().width.as_f32();
         let height = window.viewport_size().height.as_f32();
@@ -139,7 +139,7 @@ impl Desktop {
                             p,
                             cx,
                             move |this, window, cx| {
-                                if this.popover == Some(Popover::Resources)
+                                if this.state(cx).popover == Some(Popover::Resources)
                                     && this.model.read(cx).snapshot.epoch == epoch
                                     && !this.closing()
                                 {
@@ -193,6 +193,7 @@ impl Desktop {
             }
             Popover::Session(session)
                 if self
+                    .state(cx)
                     .menu_trigger
                     .as_ref()
                     .is_some_and(|id| id.starts_with("tab-actions-")) =>
@@ -216,7 +217,9 @@ impl Desktop {
                     self.session_menu(target, p, window, cx)
                 }
             }
-            Popover::Checkout if self.menu_trigger.as_deref() == Some("select-branch") => {
+            Popover::Checkout
+                if self.state(cx).menu_trigger.as_deref() == Some("select-branch") =>
+            {
                 let center = target.center().x.as_f32();
                 let margin = 320. / 2. + 8.;
                 offset_x = center.clamp(margin, (width - margin).max(margin)) - center;

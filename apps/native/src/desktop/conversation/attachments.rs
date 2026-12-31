@@ -98,7 +98,7 @@ impl Desktop {
     fn local_attachment_session(&self, key: TabId, session: &str, cx: &App) -> bool {
         self.online
             && !self.closing()
-            && !self.covered()
+            && !self.state(cx).covered()
             && self.visible_conversation(key, cx)
             && self
                 .summary(key, cx)
@@ -227,7 +227,8 @@ impl Desktop {
         }
         if !self.active_conversation(key, cx) {
             let parent = self
-                .visible_tabs()
+                .state(cx)
+                .visible_tabs(&self.tabs)
                 .find(|k| *k == key || self.side_of(*k, cx) == Some(key));
             if let Some(parent) = parent {
                 self.activate(parent, w, cx);
@@ -278,11 +279,11 @@ impl Desktop {
     }
 
     fn viewing(&self, cx: &App) -> Option<(TabId, &Viewer)> {
-        let main = self.tabs.get(&self.active)?;
+        let main = self.tabs.get(&self.state(cx).active)?;
         if let Some(view) = main.conversation.attachment.as_ref() {
-            return Some((self.active, view));
+            return Some((self.state(cx).active, view));
         }
-        let side = self.side_of(self.active, cx)?;
+        let side = self.side_of(self.state(cx).active, cx)?;
         Some((
             side,
             self.tabs.get(&side)?.conversation.attachment.as_ref()?,
@@ -342,7 +343,7 @@ impl Desktop {
     }
 
     fn current_attachment(&self, key: TabId, view: &Viewer, cx: &App) -> bool {
-        self.popover.is_none()
+        self.state(cx).popover.is_none()
             && self.active_conversation(key, cx)
             && self.model.read(cx).snapshot.epoch == view.epoch
             && self

@@ -117,7 +117,7 @@ impl Desktop {
         let tab = self.tabs.get(&state.key)?;
         let control = tab.control()?;
         if !self.online
-            || self.covered()
+            || self.state(cx).covered()
             || self.closing()
             || self.switching_peer
             || self.storage_unavailable(cx)

@@ -87,7 +87,7 @@ impl Desktop {
     ) {
         let generation = self.projects.target_generation;
         cx.defer_in(window, move |this, _, cx| {
-            if this.active == key
+            if this.state(cx).active == key
                 && this.external.is_none()
                 && this.projects.target_generation == generation
             {
@@ -99,7 +99,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn remember_session_project(&mut self, cx: &App) {
         if let Some(project) = self
-            .summary(self.active, cx)
+            .summary(self.state(cx).active, cx)
             .and_then(|s| s.project_id.clone())
         {
             self.projects.saved.remember_session(&project);
@@ -107,7 +107,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn restore_project(&mut self, initial: bool, cx: &mut Cx) {
-        let Some(tab) = self.tabs.get(&self.active).filter(|t| {
+        let Some(tab) = self.tabs.get(&self.state(cx).active).filter(|t| {
             t.session.is_none() && t.sending.is_none() && !t.intake.busy() && !t.uncertain
         }) else {
             return;
@@ -451,7 +451,7 @@ impl Desktop {
     }
 
     fn choose_place(&mut self, place: &Place, window: &mut Window, cx: &mut Cx) {
-        let Some(Popover::Workspace(key)) = self.popover else {
+        let Some(Popover::Workspace(key)) = self.state(cx).popover else {
             return;
         };
         if self

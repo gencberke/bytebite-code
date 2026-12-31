@@ -103,25 +103,13 @@ impl Navigation {
 }
 
 impl Desktop {
-    pub(super) fn cancel_selection_for(&mut self, session: &str) {
+    pub(super) fn cancel_selection_for(&mut self, session: &str, cx: &App) {
         let active = self
             .tabs
-            .get(&self.focused_tab())
+            .get(&self.state(cx).focused_tab())
             .and_then(Tab::ordinary_session);
         self.navigation
             .cancel_unavailable(active, |id| id == session);
-    }
-
-    pub(super) fn visible_tabs(&self) -> impl Iterator<Item = TabId> {
-        self.layout
-            .panes
-            .iter()
-            .map(|p| p.current)
-            .filter(|key| self.tabs.contains_key(key))
-    }
-
-    pub(super) fn other_tab(&self) -> Option<TabId> {
-        self.visible_tabs().find(|k| *k != self.active)
     }
 
     pub(super) fn make_tab(
@@ -199,7 +187,7 @@ impl Desktop {
                             if !this.is_side(key, cx) {
                                 this.schedule_save(key, window, cx);
                             }
-                            if this.active == key {
+                            if this.state(cx).active == key {
                                 this.suggest(window, cx);
                             }
                             this.escape = None;
@@ -209,9 +197,9 @@ impl Desktop {
                     InputEvent::PressEnter { secondary, shift }
                         if !shift && this.active_conversation(key, cx) =>
                     {
-                        if !this.covered()
+                        if !this.state(cx).covered()
                             && !this.pages.is_expanded()
-                            && this.popover.is_none()
+                            && this.state(cx).popover.is_none()
                             && !this.suggestions.read(cx).is_open()
                         {
                             this.submit(key, *secondary && !this.is_side(key, cx), window, cx);
@@ -227,8 +215,11 @@ impl Desktop {
                         this.suggestions.update(cx, |list, cx| list.hide(cx))
                     }
                     InputEvent::Focus
-                        if this.focused_tab() != key
-                            && this.visible_tabs().any(|visible| visible == key) =>
+                        if this.state(cx).focused_tab() != key
+                            && this
+                                .state(cx)
+                                .visible_tabs(&this.tabs)
+                                .any(|visible| visible == key) =>
                     {
                         this.activate(key, window, cx)
                     }
@@ -343,34 +334,31 @@ impl Desktop {
         if self.modal_blocks_input(window, cx) {
             return;
         }
-        if self.popover.is_none()
+        if self.state(cx).popover.is_none()
             && self.visible_find(cx)
             && let Some(search) = &self.search
         {
             search.update(cx, |view, cx| view.focus(window, cx));
             return;
         }
-        if let Some(reader) = self
-            .focused_peer()
-            .filter(|_| self.search.is_none() && !self.settings && !self.library)
-        {
+        if let Some(reader) = self.focused_peer(cx).filter(|_| {
+            self.search.is_none() && !self.state(cx).settings && !self.state(cx).library
+        }) {
             if !reader.update(cx, |v, cx| v.focus_composer(window, cx)) {
                 self.focus.focus(window, cx);
             }
             return;
         }
-        if self.covered() || self.pages.is_expanded() {
+        if self.state(cx).covered() || self.pages.is_expanded() {
             return;
         }
         if self.panel_covers_editor(window, cx) {
             self.focus.focus(window, cx);
             return;
         }
-        if let Some(tab) = self
-            .tabs
-            .get(&self.active)
-            .filter(|tab| tab.archive.is_none() && !self.composer_read_only(self.active, cx))
-        {
+        if let Some(tab) = self.tabs.get(&self.state(cx).active).filter(|tab| {
+            tab.archive.is_none() && !self.composer_read_only(self.state(cx).active, cx)
+        }) {
             tab.input.update(cx, |editor, cx| editor.focus(window, cx));
         } else {
             self.focus.focus(window, cx);
@@ -379,8 +367,11 @@ impl Desktop {
 
     // A fresh editor is not part of the strip until the insertion succeeds.
     // A stale destination must leave every pre-existing tab and page alone.
-    fn insert_editor(&mut self, anchor: TabId, key: TabId, replace: bool) -> bool {
-        if !self.layout.open(anchor, key, replace) {
+    fn insert_editor(&mut self, anchor: TabId, key: TabId, replace: bool, cx: &mut App) -> bool {
+        if !self
+            .window_state
+            .update(cx, |state, _| state.layout.open(anchor, key, replace))
+        {
             self.tabs.remove(&key);
             return false;
         }
@@ -429,7 +420,7 @@ impl Desktop {
                 self.sync_surface(w, cx);
                 return;
             };
-            if !self.insert_editor(self.active, key, false) {
+            if !self.insert_editor(self.state(cx).active, key, false, cx) {
                 self.sync_surface(w, cx);
                 return;
             }
@@ -440,16 +431,16 @@ impl Desktop {
         tab.history = None;
         tab.list.reset(0);
         self.load(key, None, w, cx);
-        self.reveal_tab();
+        self.reveal_tab(cx);
         self.activate(key, w, cx);
         self.focus_editor(w, cx);
     }
 
     pub(super) fn open_notification(&mut self, session: String, window: &mut Window, cx: &mut Cx) {
-        if self.closing() || self.onboarding() {
+        if self.closing() || self.state(cx).onboarding() {
             return;
         }
-        if self.settings && !self.preferences.read(cx).can_close() {
+        if self.state(cx).settings && !self.preferences.read(cx).can_close() {
             return;
         }
         if !self.leave_peer(window, cx) {
@@ -474,8 +465,8 @@ impl Desktop {
     ) {
         self.select(
             session,
-            self.focused_tab(),
-            new_tab || self.on_remote_tab(),
+            self.state(cx).focused_tab(),
+            new_tab || self.state(cx).on_remote_tab(),
             Activation::Request,
             window,
             cx,
@@ -491,7 +482,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if !self.dismiss(cx) || self.settings && !self.preferences.read(cx).can_close() {
+        if !self.dismiss(cx) || self.state(cx).settings && !self.preferences.read(cx).can_close() {
             return;
         }
         if let Some(parent) = session
@@ -515,10 +506,10 @@ impl Desktop {
                     cx,
                 );
                 if self
-                    .summary(self.active, cx)
+                    .summary(self.state(cx).active, cx)
                     .is_some_and(|s| s.id == parent)
                 {
-                    self.open_side(self.active, window, cx);
+                    self.open_side(self.state(cx).active, window, cx);
                 }
             }
             return;
@@ -546,7 +537,7 @@ impl Desktop {
             .iter()
             .find_map(|(&key, tab)| (tab.session == session).then_some(key));
         let key = if let Some(key) = existing {
-            if self.layout.pane(key).is_none() || self.tabs[&key].archive.is_some() {
+            if self.state(cx).layout.pane(key).is_none() || self.tabs[&key].archive.is_some() {
                 return;
             }
             key
@@ -556,13 +547,13 @@ impl Desktop {
             };
             let replace = !new_tab && self.can_remove_tab(anchor, cx);
             if self.readers.contains(anchor) {
-                let mut next = self.layout.clone();
+                let mut next = self.state(cx).layout.clone();
                 if !next.open(anchor, key, false) || !self.prepare_readers(&next, window, cx) {
                     self.tabs.remove(&key);
                     return;
                 }
             }
-            if !self.insert_editor(anchor, key, replace) {
+            if !self.insert_editor(anchor, key, replace, cx) {
                 return;
             }
             if session.is_some() {
@@ -570,23 +561,25 @@ impl Desktop {
             }
             key
         };
-        self.reveal_tab();
+        self.reveal_tab(cx);
         // New session (including a project shortcut) may reuse the active
         // draft. That is still an explicit choice after archiving a Session.
-        if self.active == key {
+        if self.state(cx).active == key {
             self.navigation.revision += 1;
         }
         self.activate_place(key, activation, window, cx);
         self.focus_editor(window, cx);
     }
 
-    pub(super) fn reveal_tab(&mut self) {
+    pub(super) fn reveal_tab(&mut self, cx: &mut App) {
         // Choosing the tab underneath a page is a new decision even if it
         // doesn't change the active key or enqueue another selection.
         self.supersede_traversal();
-        self.settings = false;
-        self.library = false;
-        self.search = None;
+        self.window_state.update(cx, |state, _| {
+            state.settings = false;
+            state.library = false;
+        });
+        self.set_search(None, cx);
     }
 
     pub(super) fn activate(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
@@ -607,32 +600,35 @@ impl Desktop {
             return;
         };
         let session_id = target.session.clone();
-        let mut next = self.layout.clone();
+        let mut next = self.state(cx).layout.clone();
         let Some(slot) = next.select(key) else { return };
         if !self.prepare_readers(&next, window, cx) {
             return;
         }
-        let from_reader = self.readers.focused.take().is_some();
+        let from_reader = self
+            .window_state
+            .update(cx, |state, _| state.remote.take())
+            .is_some();
         self.sidebar_state.visiting_archive = false;
-        self.layout = next;
+        self.window_state.update(cx, |state, _| state.layout = next);
         self.pages.collapse();
         self.focus_panel(slot, window, cx);
         self.pages
-            .retain_tabs(&self.visible_tabs().collect::<Vec<_>>());
-        if self.active != key || from_reader {
-            self.search = None;
+            .retain_tabs(&self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>());
+        if self.state(cx).active != key || from_reader {
+            self.set_search(None, cx);
             if self
                 .tabs
-                .get_mut(&self.active)
+                .get_mut(&self.state(cx).active)
                 .is_some_and(Tab::cancel_message_copies)
             {
                 self.copy_cancelled(cx);
             }
-            self.clear_selection_bar(self.active, cx);
+            self.clear_selection_bar(self.state(cx).active, cx);
             self.branches.navigated();
             self.navigation.revision += 1;
-            let returning = self.active != 0;
-            self.active = key;
+            let returning = self.state(cx).active != 0;
+            self.window_state.update(cx, |state, _| state.active = key);
             self.reveal_sidebar_selection(window, cx);
             self.escape = None;
             if session_id.is_some() {
@@ -646,10 +642,10 @@ impl Desktop {
             }
             match activation {
                 Activation::History(index) => self.navigation.index = index,
-                Activation::Accepted => self.record_active_place(),
+                Activation::Accepted => self.record_active_place(cx),
                 Activation::Request => {
                     if !returning && self.navigation.places.is_empty() {
-                        self.record_active_place();
+                        self.record_active_place(cx);
                     }
                     self.request_selection(self.selection_target(session_id, cx), None, cx);
                 }
@@ -663,16 +659,17 @@ impl Desktop {
     // A newer Back or Forward is already in the FIFO and takes precedence.
     pub(super) fn session_started(&mut self, cx: &mut Cx) {
         self.navigation.revision += 1;
+        let active = self.state(cx).active;
         let nav = &mut self.navigation;
         if let Some((_, Pending::History(traversal))) = &nav.pending {
             // The draft in this tab became a Session while Back was in flight.
             // Preserve the requested index and update the place we are leaving,
             // so Forward can return to the actual conversation.
-            if traversal.origin == self.active
+            if traversal.origin == active
                 && let Some(place @ Place::Local(None)) = nav.places.get_mut(nav.index)
                 && let Some(session) = self
                     .tabs
-                    .get(&self.active)
+                    .get(&active)
                     .filter(|tab| tab.archive.is_none())
                     .and_then(|tab| tab.session.as_ref())
             {
@@ -699,8 +696,12 @@ impl Desktop {
     }
 
     pub(super) fn sync_local_selection(&mut self, cx: &mut Cx) {
-        let away = self.on_remote_tab() && !self.visible_tabs().any(|k| k == self.active);
-        if self.navigation.local_suspended == away || (!away && self.covered()) {
+        let away = self.state(cx).on_remote_tab()
+            && !self
+                .state(cx)
+                .visible_tabs(&self.tabs)
+                .any(|k| k == self.state(cx).active);
+        if self.navigation.local_suspended == away || (!away && self.state(cx).covered()) {
             return;
         }
         self.navigation.revision += 1;
@@ -712,7 +713,7 @@ impl Desktop {
             || self.navigation.deferred_selection
             || self
                 .tabs
-                .get(&self.active)
+                .get(&self.state(cx).active)
                 .and_then(Tab::ordinary_session)
                 .is_some()
         {
@@ -740,19 +741,19 @@ impl Desktop {
             self.request_selection(None, None, cx);
             return;
         }
-        let Some(tab) = self.tabs.get(&self.active) else {
+        let Some(tab) = self.tabs.get(&self.state(cx).active) else {
             return;
         };
         self.request_selection(self.selection_target(tab.session.clone(), cx), None, cx);
     }
 
-    fn record_active_place(&mut self) {
-        if self.navigation.local_suspended || self.on_remote_tab() {
+    fn record_active_place(&mut self, cx: &App) {
+        if self.navigation.local_suspended || self.state(cx).on_remote_tab() {
             return;
         }
         let Some(tab) = self
             .tabs
-            .get(&self.active)
+            .get(&self.state(cx).active)
             .filter(|tab| tab.archive.is_none())
         else {
             return;
@@ -766,7 +767,7 @@ impl Desktop {
         destination: Option<usize>,
         cx: &mut Cx,
     ) {
-        if !self.covered() {
+        if !self.state(cx).covered() {
             self.navigation.local_suspended = false;
         }
         let token = id();
@@ -788,7 +789,7 @@ impl Desktop {
         };
         self.navigation.deferred_selection = !sent && destination.is_none();
         let traversal = destination.map(|index| Traversal {
-            origin: self.focused_tab(),
+            origin: self.state(cx).focused_tab(),
             index,
             superseded: false,
         });
@@ -859,16 +860,16 @@ impl Desktop {
                 self.select(
                     receipt.session_id.clone(),
                     origin,
-                    self.on_remote_tab(),
+                    self.state(cx).on_remote_tab(),
                     Activation::History(index),
                     w,
                     cx,
                 );
-                if !self.on_remote_tab()
+                if !self.state(cx).on_remote_tab()
                     && self.navigation.index == index
                     && self
                         .tabs
-                        .get(&self.active)
+                        .get(&self.state(cx).active)
                         .is_some_and(|t| t.session == receipt.session_id)
                 {
                     return;
@@ -880,19 +881,22 @@ impl Desktop {
         } else if let Some(receipt) = accepted
             && self
                 .tabs
-                .get(&self.active)
+                .get(&self.state(cx).active)
                 .is_some_and(|t| t.session == receipt.session_id)
         {
-            self.record_active_place();
+            self.record_active_place(cx);
         }
     }
 
     pub(super) fn cycle(&mut self, reverse: bool, window: &mut Window, cx: &mut Cx) {
-        let keys = self.layout.keys();
+        let keys = self.state(cx).layout.keys();
         if keys.len() < 2 {
             return;
         }
-        if let Some(index) = keys.iter().position(|key| *key == self.focused_tab()) {
+        if let Some(index) = keys
+            .iter()
+            .position(|key| *key == self.state(cx).focused_tab())
+        {
             let n = keys.len();
             let i = (index + if reverse { n - 1 } else { 1 }) % n;
             self.activate(keys[i], window, cx);
@@ -901,7 +905,11 @@ impl Desktop {
     }
 
     pub(super) fn draft_beside(&mut self, anchor: TabId, w: &mut Window, cx: &mut Cx) {
-        if self.visible_tabs().any(|id| id == anchor) {
+        if self
+            .state(cx)
+            .visible_tabs(&self.tabs)
+            .any(|id| id == anchor)
+        {
             self.select(None, anchor, true, Activation::Request, w, cx);
         }
     }
@@ -947,16 +955,17 @@ impl Desktop {
             return;
         }
         self.pages.remove_tab(key);
-        if self.layout.pane(key).is_none() {
+        if self.state(cx).layout.pane(key).is_none() {
             return;
         }
-        let old_focus = self.focused_tab();
-        if self.active == key {
-            self.active = 0;
+        let old_focus = self.state(cx).focused_tab();
+        if self.state(cx).active == key {
+            self.window_state.update(cx, |state, _| state.active = 0);
         }
-        let mut layout = self.layout.clone();
+        let mut layout = self.state(cx).layout.clone();
         let Some(neighbor) = layout.remove(key) else {
-            self.layout = layout;
+            self.window_state
+                .update(cx, |state, _| state.layout = layout);
             self.open(None, true, window, cx);
             return;
         };
@@ -970,7 +979,8 @@ impl Desktop {
         // A removed local Session cannot stay in the layout. An offline
         // neighbor remains a remote destination even if it cannot mount.
         let ready = self.prepare_readers(&layout, window, cx);
-        self.layout = layout;
+        self.window_state
+            .update(cx, |state, _| state.layout = layout);
         if old_focus != focus {
             if !ready && self.readers.contains(focus) {
                 self.reader_focused(focus, window, cx);
@@ -980,22 +990,30 @@ impl Desktop {
             self.focus_editor(window, cx);
         } else {
             self.pages
-                .retain_tabs(&self.visible_tabs().collect::<Vec<_>>());
+                .retain_tabs(&self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>());
             self.sync_surface(window, cx);
         }
     }
 
     pub(super) fn toggle_split(&mut self, window: &mut Window, cx: &mut Cx) {
-        let focused = self.focused_tab();
-        let mut next = self.layout.clone();
+        let focused = self.state(cx).focused_tab();
+        let mut next = self.state(cx).layout.clone();
         if next.split() {
             if !next.join(focused) {
                 return;
             }
-        } else if let Some(other) = self.layout.keys().into_iter().rev().find(|k| *k != focused) {
-            let slot = self.layout.panes[0].slot;
+        } else if let Some(other) = self
+            .state(cx)
+            .layout
+            .keys()
+            .into_iter()
+            .rev()
+            .find(|k| *k != focused)
+        {
+            let slot = self.state(cx).layout.panes[0].slot;
             let Some((layout, _)) =
-                self.layout
+                self.state(cx)
+                    .layout
                     .placed(other, slot, Placement::Right, false, focused)
             else {
                 return;
@@ -1004,7 +1022,7 @@ impl Desktop {
         } else {
             let other = if self
                 .tabs
-                .get(&self.active)
+                .get(&self.state(cx).active)
                 .is_some_and(|t| t.session.is_some())
             {
                 None
@@ -1020,16 +1038,19 @@ impl Desktop {
             } else {
                 return;
             };
-            let first = self.active;
+            let first = self.state(cx).active;
             self.open(other, true, window, cx);
-            if first == self.active || first == 0 {
+            if first == self.state(cx).active || first == 0 {
                 return;
             }
-            let slot = self.layout.panes[0].slot;
-            if let Some((layout, _)) =
-                self.layout
-                    .placed(self.active, slot, Placement::Right, false, self.active)
-            {
+            let slot = self.state(cx).layout.panes[0].slot;
+            if let Some((layout, _)) = self.state(cx).layout.placed(
+                self.state(cx).active,
+                slot,
+                Placement::Right,
+                false,
+                self.state(cx).active,
+            ) {
                 next = layout;
             } else {
                 return;
@@ -1038,13 +1059,13 @@ impl Desktop {
         if !self.prepare_readers(&next, window, cx) {
             return;
         }
-        self.layout = next;
-        self.activate(self.focused_tab(), window, cx);
+        self.window_state.update(cx, |state, _| state.layout = next);
+        self.activate(self.state(cx).focused_tab(), window, cx);
     }
 
     pub(super) fn drag_key(&self, drag: &TabDrag, cx: &App) -> Option<TabId> {
         match drag {
-            TabDrag::Tab(key) => self.layout.pane(*key).map(|_| *key),
+            TabDrag::Tab(key) => self.state(cx).layout.pane(*key).map(|_| *key),
             TabDrag::Sidebar(session) => {
                 self.model
                     .read(cx)
@@ -1076,8 +1097,9 @@ impl Desktop {
         };
         let sidebar = matches!(drag, TabDrag::Sidebar(_));
         let Some((layout, focus)) =
-            self.layout
-                .placed(key, slot, drop, sidebar, self.focused_tab())
+            self.state(cx)
+                .layout
+                .placed(key, slot, drop, sidebar, self.state(cx).focused_tab())
         else {
             return;
         };
@@ -1092,12 +1114,13 @@ impl Desktop {
             self.load(key, None, w, cx);
         }
         if !self.prepare_readers(&layout, w, cx) {
-            if !self.layout.keys().contains(&key) {
+            if !self.state(cx).layout.keys().contains(&key) {
                 self.tabs.remove(&key);
             }
             return;
         }
-        self.layout = layout;
+        self.window_state
+            .update(cx, |state, _| state.layout = layout);
         self.activate(focus, w, cx);
         self.focus_editor(w, cx);
     }
@@ -1117,14 +1140,15 @@ impl Desktop {
     }
 
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Cx) {
-        if self.side_shown(self.active, cx) {
-            self.hide_side(self.active, window, cx);
+        if self.side_shown(self.state(cx).active, cx) {
+            self.hide_side(self.state(cx).active, window, cx);
             return;
         }
         if !self.show_inspector
-            && (self.reopen_side(self.active, cx) || self.side_needs_answer(self.active, cx))
+            && (self.reopen_side(self.state(cx).active, cx)
+                || self.side_needs_answer(self.state(cx).active, cx))
         {
-            self.open_side(self.active, window, cx);
+            self.open_side(self.state(cx).active, window, cx);
             return;
         }
         self.show_inspector = !self.show_inspector;
@@ -1135,12 +1159,16 @@ impl Desktop {
         if !self.dismiss(cx) || !self.leave_peer(window, cx) {
             return;
         }
-        self.search = None;
+        self.set_search(None, cx);
         self.supersede_traversal();
-        self.library = false;
-        self.settings = true;
-        if self.layout.settings_slot.is_none() {
-            self.layout.settings_slot = self.layout.pane(self.active).map(|p| p.slot);
+        self.window_state
+            .update(cx, |state, _| state.library = false);
+        self.window_state
+            .update(cx, |state, _| state.settings = true);
+        if self.state(cx).layout.settings_slot.is_none() {
+            self.window_state.update(cx, |state, _| {
+                state.layout.settings_slot = state.layout.pane(state.active).map(|p| p.slot)
+            });
         }
         self.focus.focus(window, cx);
         self.sync_surface(window, cx);

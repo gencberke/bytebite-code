@@ -43,7 +43,10 @@ impl Desktop {
         let desktop = cx.weak_entity();
         cx.defer(move |cx| {
             let _ = desktop.update(cx, |this, cx| {
-                if this.initial_provider.deferred && !this.covered() && this.popover.is_none() {
+                if this.initial_provider.deferred
+                    && !this.state(cx).covered()
+                    && this.state(cx).popover.is_none()
+                {
                     this.sync_initial_provider(cx);
                 }
             });
@@ -59,8 +62,8 @@ impl Desktop {
         // Observe account removal and readiness even while a draft is
         // protected or covered. Only a clean, visible new-session tab can
         // change, and passive admission stays quiet on rejection.
-        self.initial_provider.deferred = self.covered()
-            || self.popover.is_some()
+        self.initial_provider.deferred = self.state(cx).covered()
+            || self.state(cx).popover.is_some()
             || self.initial_provider.confirming_permissions;
         let can_select = self.online
             && !self.closing()
@@ -73,7 +76,7 @@ impl Desktop {
                 .is_none()
             && self.configuration.blocked(None).is_none()
             && !self.initial_provider.deferred
-            && self.tabs.get(&self.active).is_some_and(|tab| {
+            && self.tabs.get(&self.state(cx).active).is_some_and(|tab| {
                 tab.session.is_none()
                     && !tab.uncertain
                     && tab.sending.is_none()
@@ -265,7 +268,7 @@ impl Environment {
 impl Desktop {
     pub(super) fn environments(&mut self, window: &mut Window, cx: &mut Cx) {
         self.toggle(Popover::Environment, window, cx);
-        if self.popover != Some(Popover::Environment) {
+        if self.state(cx).popover != Some(Popover::Environment) {
             return;
         }
         let remote = self.remote.clone();
@@ -274,7 +277,7 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             let result = reading.await.map_err(|e| e.to_string()).and_then(|r| r);
             let _ = this.update(cx, |this, cx| {
-                if this.popover == Some(Popover::Environment)
+                if this.state(cx).popover == Some(Popover::Environment)
                     && this.environment.generation == generation
                 {
                     this.environment.devices = Some(result);
@@ -377,7 +380,7 @@ impl Desktop {
                         cx,
                         |this, w, cx| {
                             this.show_settings(false, w, cx);
-                            if this.settings {
+                            if this.state(cx).settings {
                                 this.preferences.update(cx, |view, cx| view.open_remote(cx));
                             }
                         },

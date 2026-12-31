@@ -36,8 +36,11 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.covered()
-            || !self.visible_tabs().any(|tab| tab == key)
+        if self.state(cx).covered()
+            || !self
+                .state(cx)
+                .visible_tabs(&self.tabs)
+                .any(|tab| tab == key)
             || self.tabs.get(&key).and_then(|tab| tab.session.as_deref()) != Some(session)
         {
             return;
@@ -92,7 +95,7 @@ impl Desktop {
             line,
             column,
         });
-        self.launch_editor(self.active, target, origin, cx);
+        self.launch_editor(self.state(cx).active, target, origin, cx);
     }
 
     pub(super) fn conversation_editor_notice(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
@@ -107,7 +110,12 @@ impl Desktop {
         let retry = attempt.clone();
         Some(attempt.view(Palette::current(cx), move |window, cx| {
             let _ = desktop.update(cx, |this, cx| {
-                if !this.covered() && this.visible_tabs().any(|tab| tab == key) {
+                if !this.state(cx).covered()
+                    && this
+                        .state(cx)
+                        .visible_tabs(&this.tabs)
+                        .any(|tab| tab == key)
+                {
                     this.activate(key, window, cx);
                     this.retry_editor(key, &retry, cx);
                 }
@@ -151,8 +159,8 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
-        if self.covered()
-            || self.active != key
+        if self.state(cx).covered()
+            || self.state(cx).active != key
             || tab.session.as_ref() != Some(&target.session_id)
             || tab
                 .editor_attempt

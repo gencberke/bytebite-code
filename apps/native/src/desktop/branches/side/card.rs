@@ -85,7 +85,7 @@ impl Desktop {
             card = card.track_focus(focus);
         }
         let child = self.side_key(&parent, cx);
-        if let Some(inspector) = self.strip_for(key) {
+        if let Some(inspector) = self.strip_for(key, cx) {
             card = card.child(inspector.update(cx, |view, cx| view.tabs(cx)));
         }
         if let Some(op) = self.branches.pending(&parent, false) {
@@ -109,7 +109,7 @@ impl Desktop {
                         p,
                         cx,
                         move |s, w, cx| {
-                            if s.active == key && s.side_shown(key, cx) {
+                            if s.state(cx).active == key && s.side_shown(key, cx) {
                                 s.check_launch(key, &token, cx);
                                 // The check button leaves the tree immediately.
                                 // Keep focus in this card without stealing it on a late reply.

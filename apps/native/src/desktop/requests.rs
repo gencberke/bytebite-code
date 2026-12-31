@@ -256,7 +256,7 @@ impl Desktop {
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_approval(&self, cx: &App) -> Option<(&str, &ApprovalRequest)> {
-        let root = self.request_control(self.active, cx)?;
+        let root = self.request_control(self.state(cx).active, cx)?;
         let [request] = root.pending_requests.as_slice() else {
             return None;
         };
@@ -279,7 +279,7 @@ impl Desktop {
         &self,
         cx: &App,
     ) -> Option<Vec<ChildApproval<'_>>> {
-        let root = self.request_control(self.active, cx)?;
+        let root = self.request_control(self.state(cx).active, cx)?;
         if !root.pending_requests.is_empty() {
             return None;
         }

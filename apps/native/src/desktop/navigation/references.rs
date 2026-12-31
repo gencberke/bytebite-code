@@ -39,7 +39,10 @@ fn remove(text: &str, index: usize, expected: &str) -> Option<String> {
 
 impl Desktop {
     fn edit_reference(&mut self, key: TabId, id: &str, remove_at: Option<usize>, cx: &mut Cx) {
-        if self.covered() || self.closing() || !self.visible_tabs().any(|k| k == key) {
+        if self.state(cx).covered()
+            || self.closing()
+            || !self.state(cx).visible_tabs(&self.tabs).any(|k| k == key)
+        {
             return;
         }
         let Some(tab) = self.tabs.get(&key) else {
@@ -87,7 +90,12 @@ impl Desktop {
             .w_full()
             .gap(px(4.))
             .on_drag_move(cx.listener(|this, e: &DragMoveEvent<TabDrag>, _, cx| {
-                if e.bounds.contains(&e.event.position) && this.layout.preview.take().is_some() {
+                if e.bounds.contains(&e.event.position)
+                    && this
+                        .window_state
+                        .update(cx, |state, _| state.layout.preview.take())
+                        .is_some()
+                {
                     cx.notify();
                 }
             }))

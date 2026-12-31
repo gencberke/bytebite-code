@@ -882,7 +882,7 @@ impl Desktop {
         #[cfg(feature = "driver")]
         if id.starts_with("task-output-") && acceptance::measuring_output(cx) {
             block = block.relative().child(acceptance::output_body(
-                self.active,
+                self.state(cx).active,
                 index,
                 starts.len(),
                 slice,

@@ -14,7 +14,6 @@ pub(super) enum ReaderInput {
 
 #[derive(Default)]
 pub(super) struct ReaderTabs {
-    pub(super) focused: Option<TabId>,
     entries: HashMap<TabId, ReaderTab>,
 }
 
@@ -33,9 +32,6 @@ impl ReaderTabs {
     pub(super) fn remove(&mut self, key: TabId) {
         let old = self.entries.remove(&key);
         debug_assert!(old.is_none_or(|t| t.view.is_none()));
-        if self.focused == Some(key) {
-            self.focused = None;
-        }
     }
 
     pub(super) fn live(&self) -> Vec<(Peer, String)> {
@@ -46,12 +42,12 @@ impl ReaderTabs {
             .collect()
     }
 
-    pub(super) fn selected_label(&self) -> Option<&str> {
-        Some(&self.entries.get(&self.focused?)?.label)
+    pub(super) fn selected_label(&self, focused: Option<TabId>) -> Option<&str> {
+        Some(&self.entries.get(&focused?)?.label)
     }
 
-    pub(super) fn selected(&self) -> Option<(&Peer, &Destination)> {
-        let tab = self.entries.get(&self.focused?)?;
+    pub(super) fn selected(&self, focused: Option<TabId>) -> Option<(&Peer, &Destination)> {
+        let tab = self.entries.get(&focused?)?;
         Some((&tab.peer, &tab.destination))
     }
 
@@ -94,16 +90,8 @@ impl ReaderTabs {
 }
 
 impl Desktop {
-    pub(super) fn focused_tab(&self) -> TabId {
-        self.readers.focused.unwrap_or(self.active)
-    }
-
-    pub(super) fn on_remote_tab(&self) -> bool {
-        self.readers.focused.is_some()
-    }
-
-    pub(super) fn focused_peer(&self) -> Option<&Entity<PeerView>> {
-        self.reader_for(self.readers.focused?)
+    pub(super) fn focused_peer(&self, cx: &App) -> Option<&Entity<PeerView>> {
+        self.reader_for(self.state(cx).remote?)
     }
 
     #[cfg(feature = "driver")]
@@ -151,7 +139,7 @@ impl Desktop {
             if changed {
                 tab.destination = next;
             }
-            if desktop.focused_tab() == key {
+            if desktop.state(cx).focused_tab() == key {
                 if changed {
                     desktop.navigation.revision += 1;
                     desktop.supersede_traversal();
@@ -178,7 +166,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Option<TabId> {
-        let mut next = self.layout.clone();
+        let mut next = self.state(cx).layout.clone();
         let key = self.next_tab;
         let same_session = self.readers.entries.iter().find_map(|(&key, tab)| {
             let view = tab.view.as_ref()?.read(cx);
@@ -187,7 +175,11 @@ impl Desktop {
                 && view.destination().session == destination.session)
                 .then_some(key)
         });
-        if !next.open(same_session.unwrap_or(self.focused_tab()), key, false) {
+        if !next.open(
+            same_session.unwrap_or(self.state(cx).focused_tab()),
+            key,
+            false,
+        ) {
             return None;
         }
         self.readers.entries.insert(
@@ -201,10 +193,13 @@ impl Desktop {
         );
         if !self.prepare_readers(&next, w, cx) {
             self.readers.remove(key);
+            if self.state(cx).remote == Some(key) {
+                self.window_state.update(cx, |state, _| state.remote = None);
+            }
             return None;
         }
         self.next_tab += 1;
-        self.layout = next;
+        self.window_state.update(cx, |state, _| state.layout = next);
         self.reader_focused(key, w, cx);
         Some(key)
     }
@@ -372,11 +367,11 @@ impl Desktop {
     }
 
     pub(super) fn focus_reader(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        let mut next = self.layout.clone();
+        let mut next = self.state(cx).layout.clone();
         if next.select(key).is_none() || !self.dismiss(cx) || !self.prepare_readers(&next, w, cx) {
             return;
         }
-        self.layout = next;
+        self.window_state.update(cx, |state, _| state.layout = next);
         self.reader_focused(key, w, cx);
     }
 
@@ -384,12 +379,15 @@ impl Desktop {
         self.navigation.revision += 1;
         self.supersede_traversal();
         self.branches.navigated();
-        self.settings = false;
-        self.library = false;
-        self.search = None;
+        self.window_state.update(cx, |state, _| {
+            state.settings = false;
+            state.library = false;
+        });
+        self.set_search(None, cx);
         self.pages.collapse();
         self.escape = None;
-        self.readers.focused = Some(key);
+        self.window_state
+            .update(cx, |state, _| state.remote = Some(key));
         self.record_reader_place(cx);
         self.sidebar_state.visiting_archive = self
             .reader_for(key)
@@ -405,13 +403,13 @@ impl Desktop {
         if self.closing() || self.switching_peer {
             return false;
         }
-        if self.readers.focused.is_some() {
-            if self.layout.pane(self.active).is_some() {
-                self.activate(self.active, window, cx);
+        if self.state(cx).remote.is_some() {
+            if self.state(cx).layout.pane(self.state(cx).active).is_some() {
+                self.activate(self.state(cx).active, window, cx);
             } else {
                 self.open(None, true, window, cx);
             }
         }
-        self.readers.focused.is_none()
+        self.state(cx).remote.is_none()
     }
 }

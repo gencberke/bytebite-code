@@ -394,12 +394,14 @@ impl Desktop {
             &input,
             window,
             move |this, input, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Blur | InputEvent::Change) && this.covered() {
+                if matches!(event, InputEvent::Blur | InputEvent::Change)
+                    && this.state(cx).covered()
+                {
                     cx.defer_in(window, move |this, w, cx| this.reconcile_queue(key, w, cx));
                 }
                 if matches!(event, InputEvent::PressEnter { shift: false, .. })
-                    && !this.covered()
-                    && this.popover.is_none()
+                    && !this.state(cx).covered()
+                    && this.state(cx).popover.is_none()
                     && !this.pages.is_expanded()
                     && !this.modal_blocks_input(window, cx)
                     && this.active_conversation(key, cx)
@@ -413,7 +415,7 @@ impl Desktop {
                 {
                     this.save_queue_edit(key, cx);
                 } else if matches!(event, InputEvent::Focus) {
-                    if this.other_tab() == Some(key) {
+                    if this.state(cx).other_tab(&this.tabs) == Some(key) {
                         this.activate(key, window, cx);
                     }
                     this.suggestions.update(cx, |list, cx| list.hide(cx));

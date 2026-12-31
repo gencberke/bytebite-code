@@ -39,7 +39,7 @@ impl Desktop {
         });
         let owner = parent.to_owned();
         let listen = cx.subscribe_in(&input, w, move |this, input, event: &InputEvent, w, cx| {
-            let key = this.active;
+            let key = this.state(cx).active;
             if !this
                 .branches
                 .cards
@@ -103,7 +103,7 @@ impl Desktop {
             return false;
         };
         self.open_side(key, w, cx);
-        if !self.side_shown(key, cx) || self.active != key || self.covered() {
+        if !self.side_shown(key, cx) || self.state(cx).active != key || self.state(cx).covered() {
             return false;
         }
         let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
@@ -139,9 +139,9 @@ impl Desktop {
     }
 
     pub(super) fn start_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if self.active != key
+        if self.state(cx).active != key
             || !self.side_shown(key, cx)
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || self.pages.is_expanded()
             || self.quote_side_target(key, cx) != Some(None)
         {
@@ -183,7 +183,7 @@ impl Desktop {
     }
 
     pub(super) fn close_initial_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if !self.side_shown(key, cx) || self.active != key || self.covered() {
+        if !self.side_shown(key, cx) || self.state(cx).active != key || self.state(cx).covered() {
             return;
         }
         let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
@@ -258,7 +258,7 @@ impl Desktop {
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn side_undo_available(&self, cx: &App) -> bool {
-        let Some(parent) = self.summary(self.active, cx).map(|s| &s.id) else {
+        let Some(parent) = self.summary(self.state(cx).active, cx).map(|s| &s.id) else {
             return false;
         };
         !self.branches.closing.contains_key(parent)
@@ -290,8 +290,8 @@ impl Desktop {
             p,
             cx,
             move |s, w, cx| {
-                if s.active != key
-                    || s.covered()
+                if s.state(cx).active != key
+                    || s.state(cx).covered()
                     || s.summary(key, cx).is_none_or(|row| row.id != parent)
                     || s.side_row(&parent, false, cx).is_some()
                     || s.branches.pending(&parent, false).is_some()
@@ -336,7 +336,7 @@ impl Desktop {
                         p,
                         cx,
                         move |s, _, cx| {
-                            if s.active == key
+                            if s.state(cx).active == key
                                 && s.side_shown(key, cx)
                                 && s.summary(key, cx).is_some_and(|row| row.id == owner)
                                 && s.branches.pending(&owner, false).is_none()

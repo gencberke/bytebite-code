@@ -696,7 +696,7 @@ impl Plan {
                         desktop.read_with(cx, |d, _| -> Result<_> {
                             ensure!(!d.online, "expected a disconnected window");
                             let [first, _] = task_pair(d, cx).context("expected two tasks")?;
-                            let id = d.summary(d.active, cx).context("missing session")?.id.clone();
+                            let id = d.summary(d.state(cx).active, cx).context("missing session")?.id.clone();
                             Ok((d.host.workspace.clone(), id, first.id.clone()))
                         })?
                     })??;
@@ -1064,13 +1064,13 @@ impl Plan {
                 }
                 Step::FocusPeerComposer => cx.update(|w, cx| -> Result<()> {
                     let focus = desktop.read_with(cx, |d, cx| {
-                        d.focused_peer()?.read(cx).driver_composer(cx).map(|c| c.focus)
+                        d.focused_peer(cx)?.read(cx).driver_composer(cx).map(|c| c.focus)
                     })?.context("remote composer unavailable")?;
                     focus.focus(w, cx);
                     Ok(())
                 })??,
                 Step::DropPeerFiles { .. } | Step::CheckNoComposer | Step::CheckNoPeerRestore | Step::CheckMessageCollapsed | Step::CheckDiffCollapsed => {
-                    let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
+                    let key = cx.update(|_, cx| desktop.read_with(cx, |d, cx| d.state(cx).active))??;
                     let control = if matches!(step, Step::CheckNoPeerRestore) {
                         Control::Sidebar(SidebarControl::RestorePeer)
                     } else if matches!(step, Step::CheckDiffCollapsed) {
@@ -1084,7 +1084,7 @@ impl Plan {
                         if matches!(step,Step::CheckNoPeerRestore) {
                             control.action_id(d,cx)
                         } else {
-                            d.focused_peer().map(|v| format!("peer-composer-{}", v.entity_id()))
+                            d.focused_peer(cx).map(|v| format!("peer-composer-{}", v.entity_id()))
                         }
                     }))??;
                     if matches!(step,Step::CheckNoPeerRestore) {
@@ -1108,7 +1108,7 @@ impl Plan {
                         for gesture in [enter, files::Gesture::Drop] {
                             cx.update(|w, cx| -> Result<()> {
                                 ensure!(desktop.read_with(cx, |d, cx| {
-                                    d.focused_peer().is_some_and(|v| v.read(cx).driver_composer(cx).is_some_and(|c| c.project_template.is_none()))
+                                    d.focused_peer(cx).is_some_and(|v| v.read(cx).driver_composer(cx).is_some_and(|c| c.project_template.is_none()))
                                 })?, "remote composer unavailable");
                                 files.perform_at(&gesture, &self.directory, point, w, cx)
                             })??;
@@ -1147,7 +1147,7 @@ impl Plan {
                         _ => (None, true, false, &[][..]),
                     };
                     loop {
-                        let key = cx.update(|_, cx| desktop.read_with(cx, |d, _| d.active))??;
+                        let key = cx.update(|_, cx| desktop.read_with(cx, |d, cx| d.state(cx).active))??;
                         cx.update(|window, cx| {
                             cx.set_global(OutputFrame {
                                 command,
@@ -1239,7 +1239,7 @@ impl Plan {
                 }
                 Step::QuoteSidePassage { passage } => cx.update(|w, cx| -> Result<()> {
                     desktop.update(cx, |d, cx| -> Result<()> {
-                        let key = d.active;
+                        let key = d.state(cx).active;
                         ensure!(d.driver_side_editor(w, cx) && d.side_of(key, cx).is_none(),
                             "expected a focused new Side chat");
                         let history = d.tabs[&key].history.as_ref().context("missing main history")?;
@@ -1253,7 +1253,7 @@ impl Plan {
                 })??,
                 Step::CheckSideDraft { text, quote } => cx.update(|_, cx| -> Result<()> {
                     desktop.read_with(cx, |d, cx| -> Result<()> {
-                        let key = d.side_of(d.active, cx).context("missing Side chat")?;
+                        let key = d.side_of(d.state(cx).active, cx).context("missing Side chat")?;
                         let tab = d.tabs.get(&key).context("missing Side editor")?;
                         let mut expected = super::Draft { text: text.clone(), ..Default::default() };
                         if let Some(quote) = quote {
@@ -1269,7 +1269,7 @@ impl Plan {
                 Step::AddRecallQuote => cx.update(|w, cx| -> Result<()> {
                     require_editor(desktop, w, cx)?;
                     desktop.update(cx, |d, cx| -> Result<()> {
-                        let key = d.active;
+                        let key = d.state(cx).active;
                         d.save_quote(key, "A local passage", "Keep this comment", cx)
                             .map_err(anyhow::Error::msg)?;
                         let draft = &d.tabs[&key].draft;
@@ -1297,10 +1297,10 @@ impl Plan {
                 } => loop {
                     let saved = cx.update(|_, cx| -> Result<bool> {
                         desktop.read_with(cx, |d, cx| -> Result<bool> {
-                            let tab = d.tabs.get(&d.active).context("missing active tab")?;
+                            let tab = d.tabs.get(&d.state(cx).active).context("missing active tab")?;
                             ensure!(tab.session.is_none() == *new_session, "wrong draft target");
                             if let Some(queued) = queued_text {
-                                let session = d.summary(d.active, cx).context("missing queue owner")?;
+                                let session = d.summary(d.state(cx).active, cx).context("missing queue owner")?;
                                 ensure!(
                                     matches!(session.queue.entries.as_slice(), [entry]
                                         if entry.delivery_turn_id.is_none() && &entry.text == queued),
@@ -1428,7 +1428,7 @@ impl Plan {
                         }))??.context("expected one visible panel tab")?
                     } else if matches!(step, Step::ClickReplyImage) {
                         cx.update(|_, cx| desktop.read_with(cx, |d, cx| {
-                            d.tabs.get(&d.active)?.media.read(cx).driver_thumbnail.get()
+                            d.tabs.get(&d.state(cx).active)?.media.read(cx).driver_thumbnail.get()
                         }))??.context("no painted reply thumbnail")?
                     } else if let Step::ClickGenerated { file } = step {
                         cx.update(|w, cx| desktop.read_with(cx, |d, cx| {
@@ -1473,7 +1473,7 @@ impl Plan {
                             _ => unreachable!(),
                         };
                         let (key, action_id) = cx.update(|_, cx| {
-                            desktop.read_with(cx, |d, cx| (d.active, control.action_id(d, cx)))
+                            desktop.read_with(cx, |d, cx| (d.state(cx).active, control.action_id(d, cx)))
                         })??;
                         cx.update(|window, cx| {
                             cx.set_global(ControlTarget {
@@ -1511,9 +1511,9 @@ impl Plan {
                                 .center
                                 .with_context(|| format!("{control:?} was not painted"))?;
                             let enabled = desktop.read_with(cx, |d, cx| {
-                                d.active == key
+                                d.state(cx).active == key
                                     && control.action_id(d, cx) == target.action_id
-                                    && d.settings
+                                    && d.state(cx).settings
                                         == matches!(
                                             control,
                                             Control::Archive(
@@ -1521,7 +1521,7 @@ impl Plan {
                                                     | ArchiveControl::SettingsRestore
                                             )
                                         )
-                                    && !d.onboarding()
+                                    && !d.state(cx).onboarding()
                                     && (d.search.is_none()
                                         || (d.visible_find(cx)
                                             && matches!(
@@ -1549,7 +1549,7 @@ impl Plan {
                                 position: point, button: MouseButton::Left, click_count: 1, ..Default::default()
                             }), cx);
                             desktop.read_with(cx, |d, _| {
-                                let parent = d.summary(d.active, cx).context("missing parent")?;
+                                let parent = d.summary(d.state(cx).active, cx).context("missing parent")?;
                                 Ok((d.host.workspace.clone(), parent.id.clone()))
                             })?
                         })??;
@@ -1673,7 +1673,7 @@ impl Plan {
                     );
                     let peer_focus = if matches!(target, InputTarget::Peer) {
                         desktop.read_with(cx, |d, cx| {
-                            d.focused_peer()?.read(cx).driver_composer(cx).map(|c| c.focus)
+                            d.focused_peer(cx)?.read(cx).driver_composer(cx).map(|c| c.focus)
                         })?
                     } else {
                         None
@@ -1682,7 +1682,7 @@ impl Plan {
                         desktop
                             .read_with(cx, |d, cx| match target {
                                 InputTarget::Peer => !*submit
-                                    && d.on_remote_tab()
+                                    && d.state(cx).on_remote_tab()
                                     && peer_focus.as_ref().is_some_and(|f| f.is_focused(w)),
                                 InputTarget::Answer => {
                                     d.driver_question(w, cx).is_some_and(|q| q.editing)
@@ -1690,7 +1690,7 @@ impl Plan {
                                 InputTarget::Review => !*submit && d.inspector.read(cx).driver_review_focused(w,cx),
                                 InputTarget::ReplaceSavedReview => d.driver_saved_review_bytes(w, cx).is_some(),
                                 InputTarget::Side => d.driver_side_editor(w, cx),
-                                InputTarget::Queue => d.queue_edit_focused(d.active, w, cx),
+                                InputTarget::Queue => d.queue_edit_focused(d.state(cx).active, w, cx),
                                 InputTarget::Search => {
                                     d.search.as_ref().is_some_and(|s| s.read(cx).focused(w, cx))
                                 }
@@ -1779,7 +1779,7 @@ impl Plan {
                     cx.update(|w, cx| -> Result<()> {
                         require_editor(desktop, w, cx)?;
                         let input =
-                            desktop.read_with(cx, |d, _| d.tabs[&d.active].input.clone())?;
+                            desktop.read_with(cx, |d, _| d.tabs[&d.state(cx).active].input.clone())?;
                         input.update(cx, |editor, cx| {
                             editor.replace_text_in_range(None, &text, w, cx);
                         });
@@ -1828,7 +1828,7 @@ impl Plan {
                     files.perform(&files::Gesture::Drop, &self.directory, w, cx)?;
                     desktop.update(cx, |d, cx| -> Result<()> {
                         ensure!(
-                            d.tabs[&d.active].intake.preparing(),
+                            d.tabs[&d.state(cx).active].intake.preparing(),
                             "drop did not start intake"
                         );
                         ensure!(d.can_finish_close(true, cx), "intake prevented hiding");
@@ -1848,7 +1848,7 @@ impl Plan {
                     let sample =
                         gpui::ClipboardItem::new_string("Local acceptance sample.\n".repeat(4800));
                     let handled = desktop
-                        .update(cx, |d, cx| d.paste_attachments(d.active, &sample, w, cx))?;
+                        .update(cx, |d, cx| d.paste_attachments(d.state(cx).active, &sample, w, cx))?;
                     ensure!(handled, "large paste was not handled");
                     Ok(())
                 })??,
@@ -1986,7 +1986,7 @@ impl Plan {
                                 && matches!((sibling_rows(d), sibling_editors(d, cx)),
                                     (Some([a, b]), Some([left, right])) if [left, right] == [b, a])
                             {
-                                d.readers.selected().map(|(peer, _)| peer.clone())
+                                d.readers.selected(d.state(cx).remote).map(|(peer, _)| peer.clone())
                             } else {
                                 None
                             };
@@ -2213,7 +2213,7 @@ impl Plan {
                 let samples = cx.update(|_, cx| {
                     desktop.read_with(cx, |d, cx| {
                         use sha2::{Digest, Sha256};
-                        let c = d.focused_peer()?.read(cx).driver_composer(cx)?;
+                        let c = d.focused_peer(cx)?.read(cx).driver_composer(cx)?;
                         Some(
                             c.files
                                 .iter()
@@ -2325,7 +2325,7 @@ fn valid_marker(name: &str) -> bool {
 }
 
 fn branch_search(d: &Desktop, w: &Window, cx: &App) -> bool {
-    d.popover == Some(super::Popover::Checkout)
+    d.state(cx).popover == Some(super::Popover::Checkout)
         && d.checkout
             .as_ref()
             .is_some_and(|v| v.read(cx).workspace_search_focused(w, cx))
@@ -2366,12 +2366,12 @@ fn require_editor(desktop: &WeakEntity<Desktop>, w: &Window, cx: &App) -> Result
 }
 
 fn editor_focused(d: &Desktop, w: &Window, cx: &App) -> bool {
-    !d.settings
-        && !d.onboarding()
+    !d.state(cx).settings
+        && !d.state(cx).onboarding()
         && d.search.is_none()
-        && d.popover.is_none()
+        && d.state(cx).popover.is_none()
         && d.tabs
-            .get(&d.active)
+            .get(&d.state(cx).active)
             .is_some_and(|t| t.input.focus_handle(cx).is_focused(w))
 }
 
@@ -2454,9 +2454,9 @@ fn sibling_rows(d: &Desktop) -> Option<[&str; 2]> {
 }
 
 fn sibling_editors<'a>(d: &'a Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
-    let (peer, selected) = d.readers.selected()?;
+    let (peer, selected) = d.readers.selected(d.state(cx).remote)?;
     let epoch = selected.epoch.as_deref()?;
-    let mut panes = d.layout.panes.iter().map(|pane| {
+    let mut panes = d.state(cx).layout.panes.iter().map(|pane| {
         let view = d.reader_for(pane.current)?.read(cx);
         let editor = view.driver_composer(cx)?;
         view.showing(peer, epoch, editor.session)
@@ -2467,9 +2467,11 @@ fn sibling_editors<'a>(d: &'a Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
 }
 
 fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
-    let tab = d.tabs.get(&d.active);
+    let tab = d.tabs.get(&d.state(cx).active);
     let history = tab.and_then(|t| t.history.as_ref());
-    let side = d.side_of(d.active, cx).and_then(|key| d.tabs.get(&key));
+    let side = d
+        .side_of(d.state(cx).active, cx)
+        .and_then(|key| d.tabs.get(&key));
     let turn = tab.and_then(|t| {
         let control = t.control()?;
         control.latest_turn.as_ref().filter(|turn| {
@@ -2490,13 +2492,13 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let viewport = w.viewport_size();
     let peer_group = d.driver_archive_group();
     let peer_edit = d
-        .focused_peer()
+        .focused_peer(cx)
         .and_then(|peer| peer.read(cx).driver_composer(cx));
     let peer_hit = d
-        .focused_peer()
+        .focused_peer(cx)
         .and_then(|peer| peer.read(cx).driver_search_hit());
     let remote_page = d
-        .focused_peer()
+        .focused_peer(cx)
         .and_then(|peer| peer.read(cx).driver_archived_page());
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":super::Palette::current(cx).dark,
@@ -2517,24 +2519,24 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.read(cx).snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
         "projects":d.model.read(cx).snapshot.projects.len(),
-        "model_ready":d.selection(d.active, cx).is_some() && d.check(d.active, cx).is_some_and(|c|c.availability.is_some()),
+        "model_ready":d.selection(d.state(cx).active, cx).is_some() && d.check(d.state(cx).active, cx).is_some_and(|c|c.availability.is_some()),
         "draft_provider":d.model.read(cx).snapshot.draft.as_ref().map(|draft|draft.provider_instance.as_str()),
-        "session_provider":d.summary(d.active, cx).map(|session|session.provider_instance.as_str()),
+        "session_provider":d.summary(d.state(cx).active, cx).map(|session|session.provider_instance.as_str()),
         "primary_signed_out":d.model.read(cx).check("default").is_some_and(|c|!c.checking && c.failure==Some(bytebite_code_contracts::ProviderCheckFailure::SignedOut)),
         "second_ready":d.model.read(cx).check("second").is_some_and(|c|!c.checking && c.error.is_none() && c.availability.is_some()),
         "width":f32::from(viewport.width).round() as u32,
         "height":f32::from(viewport.height).round() as u32,
-        "online":d.online,"onboarding":d.onboarding(),"settings":d.settings,
-        "setup_step":d.onboarding().then(||d.preferences.read(cx).onboarding_step()),
-        "setup_focused":d.onboarding() && d.preferences.read(cx).setup_heading_focused(w),
+        "online":d.online,"onboarding":d.state(cx).onboarding(),"settings":d.state(cx).settings,
+        "setup_step":d.state(cx).onboarding().then(||d.preferences.read(cx).onboarding_step()),
+        "setup_focused":d.state(cx).onboarding() && d.preferences.read(cx).setup_heading_focused(w),
         "storage_blocked":d.storage_unavailable(cx),
         "removing_provider":d.preferences.read(cx).removing_provider(),
         "reviewed_sessions":d.preferences.read(cx).reviewed_session_count(),
         "default_removed":d.model.read(cx).snapshot.removed_providers.iter().any(|p|p.provider_instance=="default"),
         "setup_dark":d.model.read(cx).setting(bytebite_code_contracts::APPEARANCE_SETTING_KEY).and_then(|v|v.get("mode")).and_then(Value::as_str)==Some("dark"),
         "cursor_editor":d.model.read(cx).setting("editor").and_then(Value::as_str)==Some("cursor"),
-        "settings_page":d.settings.then(||d.preferences.read(cx).active_page().label()),
-        "menu":d.popover.as_ref().map(|menu|match menu{
+        "settings_page":d.state(cx).settings.then(||d.preferences.read(cx).active_page().label()),
+        "menu":d.state(cx).popover.as_ref().map(|menu|match menu{
             super::Popover::Model(_)=>"model",super::Popover::Permissions(_)=>"permissions",
             super::Popover::Workspace(_)=>"workspace",super::Popover::Session(_)=>"session",
             super::Popover::Project(_)=>"project",
@@ -2634,7 +2636,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
                 .iter().all(|label| d.driver_activity_archive(Some(label), cx).is_some()))),
             ("peer_active".into(),json!(active_peer.is_some())),
-            ("peer_view".into(), json!(d.on_remote_tab())),
+            ("peer_view".into(), json!(d.state(cx).on_remote_tab())),
             ("selecting".into(), json!(d.navigation.selecting())),
             ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
@@ -2662,7 +2664,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 super::sidebar::ArchiveTarget::Peer(row) => Some(&row.session),
                 _ => None
             }))),
-            ("local_attachment_copies".into(), json!(d.focused_peer().and_then(|p| p.read(cx).driver_local_files()))),
+            ("local_attachment_copies".into(), json!(d.focused_peer(cx).and_then(|p| p.read(cx).driver_local_files()))),
             ("peer_archive_turns".into(), json!(remote_page.map(|(_,turns)| turns))),
             ("peer_archive_open_id".into(), json!(remote_page.map(|(id,_)| id))),
             ("only_session".into(),json!(match d.model.read(cx).snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
@@ -2707,22 +2709,22 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ),
             (
                 "queued".into(),
-                json!(d.summary(d.active, cx).map(|s| s.queue.entries.len())),
+                json!(d.summary(d.state(cx).active, cx).map(|s| s.queue.entries.len())),
             ),
             (
                 "queue_editor".into(),
-                json!(d.queue_edit_focused(d.active, w, cx)),
+                json!(d.queue_edit_focused(d.state(cx).active, w, cx)),
             ),
-            ("editing_queue".into(), json!(d.editing_queue(d.active))),
+            ("editing_queue".into(), json!(d.editing_queue(d.state(cx).active))),
             ("stop_armed".into(), json!(d.escape.is_some())),
             (
                 "queued_id".into(),
-                json!(d.summary(d.active, cx).and_then(|s| s.queue.entries.first()).map(|m| &m.id)),
+                json!(d.summary(d.state(cx).active, cx).and_then(|s| s.queue.entries.first()).map(|m| &m.id)),
             ),
             (
                 "queued_bytes".into(),
                 json!(
-                    d.summary(d.active, cx)
+                    d.summary(d.state(cx).active, cx)
                         .and_then(|s| s.queue.entries.first())
                         .map(|m| m.text.len())
                 ),
@@ -2758,10 +2760,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("import".into(), json!(d.import_state())),
             (
                 "permission".into(),
-                json!(d.work_modes(d.active, cx).map(|m| m.runtime_mode)),
+                json!(d.work_modes(d.state(cx).active, cx).map(|m| m.runtime_mode)),
             ),
-            ("read_only".into(), json!(d.composer_read_only(d.active, cx))),
-            ("file_drag".into(), json!(d.file_drag_over(d.active))),
+            ("read_only".into(), json!(d.composer_read_only(d.state(cx).active, cx))),
+            ("file_drag".into(), json!(d.file_drag_over(d.state(cx).active))),
             ("details_files".into(), json!(d.details_files(cx))),
             (
                 "workspace_ready".into(),
@@ -2880,12 +2882,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "panel_saved": !d.panel_store.unsaved() && tab.and_then(|t| t.session.as_deref())
             .is_some_and(|id| d.model.read(cx).setting(crate::inspector::PANEL_SETTING)
                 .is_some_and(|panels| panels.get(id).is_some())),
-        "inspector":d.show_inspector,"side_chat":d.side_shown(d.active, cx),
-        "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
-        "extension_page":d.library.then(|| d.extensions.read(cx).driver_page()),
+        "inspector":d.show_inspector,"side_chat":d.side_shown(d.state(cx).active, cx),
+        "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.state(cx).library,
+        "extension_page":d.state(cx).library.then(|| d.extensions.read(cx).driver_page()),
         "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
-        "sessions":d.model.read(cx).snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.layout.panes.len(),
-        "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
+        "sessions":d.model.read(cx).snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.state(cx).layout.panes.len(),
+        "active":d.state(cx).active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
         "saved_review_bytes":d.driver_saved_review_bytes(w, cx),
         "draft_skills":tab.map(|t| t.draft.skills.len()),
@@ -3044,7 +3046,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .find_map(|(context, name)| stack.iter().any(|c| c.contains(context)).then_some(name));
         state["attachment_focus"] = json!(focused);
     }
-    if let Some(id) = d.driver_focused_task(w) {
+    if let Some(id) = d.driver_focused_task(w, cx) {
         state["task_focused"] = json!(true);
         state["focused_task_id"] = json!(id);
     }
@@ -3061,8 +3063,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         && d.model.read(cx).snapshot.sessions.len() == 1
     {
         use super::sidebar::Row;
-        if matches!(d.layout.panes.as_slice(),
-            [p] if p.current == d.active && p.tabs.as_slice() == [d.active])
+        if matches!(d.state(cx).layout.panes.as_slice(),
+            [p] if p.current == d.state(cx).active && p.tabs.as_slice() == [d.state(cx).active])
             && d.sidebar_rows
                 .iter()
                 .any(|row| matches!(row, Row::Session { source: 0, .. }))
@@ -3076,15 +3078,16 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             })
         {
             state["local_only"] = json!(true);
-            state["focused_key"] = json!(d.focused_tab().to_string());
+            state["focused_key"] = json!(d.state(cx).focused_tab().to_string());
         }
     }
     if remote_tabs > 0 {
-        let panes = d.layout.panes.iter().map(|pane| pane.current);
+        let panes = d.state(cx).layout.panes.iter().map(|pane| pane.current);
         state["remote_tabs"] = json!(remote_tabs);
-        state["focused_key"] = json!(d.focused_tab().to_string());
+        state["focused_key"] = json!(d.state(cx).focused_tab().to_string());
         state["strip_keys"] = json!(
-            d.layout
+            d.state(cx)
+                .layout
                 .keys()
                 .iter()
                 .map(ToString::to_string)
@@ -3112,7 +3115,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 .map(|turn| &turn.id)
         );
         state["side_queued"] = json!(
-            d.side_of(d.active, cx)
+            d.side_of(d.state(cx).active, cx)
                 .and_then(|key| d.summary(key, cx))
                 .map(|s| s.queue.entries.len())
         );
@@ -3151,7 +3154,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
     state["distinct_modes"] = json!(tab.is_some_and(|_| {
-        let (primary, modified) = d.follow_up_modes(d.active, cx);
+        let (primary, modified) = d.follow_up_modes(d.state(cx).active, cx);
         primary != modified
     }));
     visible::inspect(d, w, cx, &mut state);
@@ -3163,7 +3166,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     state["saved_activity"] = json!(super::sidebar::activity_view(d.model.read(cx)));
     state["saved_groups"] = json!([saved.attention, saved.last_activity]);
     state["activity_worktree"] = json!(
-        d.summary(d.active, cx)
+        d.summary(d.state(cx).active, cx)
             .and_then(|session| d.activity_worktree(&session.workspace))
     );
     state
@@ -3473,7 +3476,9 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
-            Self::Output(OutputControl::PageRetry) => return d.pages.missing_reply_retry(d.active),
+            Self::Output(OutputControl::PageRetry) => {
+                return d.pages.missing_reply_retry(d.state(cx).active);
+            }
             Self::Output(OutputControl::TableExpand) => return Some("expand-table".into()),
             Self::Output(OutputControl::TableSort) => return Some("sort-table-first".into()),
             Self::Output(OutputControl::TableReset) => return Some("reset-table".into()),
@@ -3498,7 +3503,7 @@ impl Control {
                     }
                     _ => d.driver_approval(cx)?,
                 };
-                let key = d.active;
+                let key = d.state(cx).active;
                 if action == ApprovalControl::Details {
                     return Some(format!("approval-details-{key}-{slot}"));
                 }
@@ -3531,13 +3536,13 @@ impl Control {
                 return Some(format!("{prefix}-{key}-{slot}-{index}"));
             }
             Self::TaskRow(TaskControl::End) => {
-                let history = d.tabs.get(&d.active)?.history.as_ref()?;
+                let history = d.tabs.get(&d.state(cx).active)?.history.as_ref()?;
                 let job = history
                     .tasks
                     .headers()
                     .iter()
                     .find(|t| t.label == "fixture background command job-1")?;
-                return Some(format!("task-end-{}-{}", d.active, job.id));
+                return Some(format!("task-end-{}-{}", d.state(cx).active, job.id));
             }
             Self::TaskRow(action) => {
                 let [first, second] = task_pair(d, cx)?;
@@ -3556,22 +3561,36 @@ impl Control {
                 };
                 return Some(format!("{prefix}-{}", job.id));
             }
-            Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
-            Self::CheckSide => return Some(format!("check-side-{}", d.active)),
-            Self::ReopenSideDraft => {
-                return Some(format!("reopen-draft-{}", d.side_of(d.active, cx)?));
+            Self::CheckDelivery => {
+                return Some(format!("check-attachment-delivery-{}", d.state(cx).active));
             }
-            Self::SideStop => return Some(format!("side-stop-{}", d.side_of(d.active, cx)?)),
-            Self::SideDelivery => return Some(format!("side-retry-{}", d.side_of(d.active, cx)?)),
-            Self::SideEdit => return Some(format!("edit-stopped-{}", d.side_of(d.active, cx)?)),
+            Self::CheckSide => return Some(format!("check-side-{}", d.state(cx).active)),
+            Self::ReopenSideDraft => {
+                return Some(format!(
+                    "reopen-draft-{}",
+                    d.side_of(d.state(cx).active, cx)?
+                ));
+            }
+            Self::SideStop => {
+                return Some(format!("side-stop-{}", d.side_of(d.state(cx).active, cx)?));
+            }
+            Self::SideDelivery => {
+                return Some(format!("side-retry-{}", d.side_of(d.state(cx).active, cx)?));
+            }
+            Self::SideEdit => {
+                return Some(format!(
+                    "edit-stopped-{}",
+                    d.side_of(d.state(cx).active, cx)?
+                ));
+            }
             Self::SideRetry => {
-                let key = d.side_of(d.active, cx)?;
+                let key = d.side_of(d.state(cx).active, cx)?;
                 let turn = d.tabs.get(&key)?.control()?.latest_turn.as_ref()?;
                 return Some(format!("retry-turn-{key}-{}", turn.id));
             }
             Self::EditReview | Self::RemoveReview => {
                 let [super::edits::ReviewComment::Diff { .. }] =
-                    d.tabs.get(&d.active)?.draft.comments.as_slice()
+                    d.tabs.get(&d.state(cx).active)?.draft.comments.as_slice()
                 else {
                     return None;
                 };
@@ -3580,17 +3599,20 @@ impl Control {
                 } else {
                     "remove"
                 };
-                return Some(format!("{action}-review-{}-0", d.active));
+                return Some(format!("{action}-review-{}-0", d.state(cx).active));
             }
-            Self::EditStopped => return Some(format!("edit-stopped-{}", d.active)),
-            Self::Model => return Some(format!("model-{}", d.active)),
+            Self::EditStopped => return Some(format!("edit-stopped-{}", d.state(cx).active)),
+            Self::Model => return Some(format!("model-{}", d.state(cx).active)),
             Self::SidePanel => {
-                return Some(format!("side-panel-{}", d.layout.pane(d.active)?.slot));
+                return Some(format!(
+                    "side-panel-{}",
+                    d.state(cx).layout.pane(d.state(cx).active)?.slot
+                ));
             }
             Self::DetailImage => {
                 let item = d
                     .tabs
-                    .get(&d.active)?
+                    .get(&d.state(cx).active)?
                     .control()?
                     .latest_turn
                     .as_ref()?
@@ -3604,18 +3626,18 @@ impl Control {
                 return Some(format!("details-file-{}", file.id));
             }
             Self::Fork => return Some("session-fork".into()),
-            Self::Permissions => return Some(format!("permissions-{}", d.active)),
+            Self::Permissions => return Some(format!("permissions-{}", d.state(cx).active)),
             Self::Child(ChildControl::Agents) => {
-                return (d.popover == Some(super::Popover::Detail))
+                return (d.state(cx).popover == Some(super::Popover::Detail))
                     .then(|| "details-agents".into());
             }
             Self::Child(action) => {
-                if !d.show_inspector || d.popover.is_some() || d.covered() {
+                if !d.show_inspector || d.state(cx).popover.is_some() || d.state(cx).covered() {
                     return None;
                 }
                 // Use the unique scripted brief to resolve the actual parent Item.
                 // The runner independently checks the endpoint's second receipt.
-                let tab = d.tabs.get(&d.active)?;
+                let tab = d.tabs.get(&d.state(cx).active)?;
                 let turn = tab.control()?.latest_turn.as_ref()?;
                 let history = tab.history.as_ref()?;
                 let mut matching = history.items.get(&turn.id)?.iter().filter(|item| {
@@ -3633,10 +3655,10 @@ impl Control {
                 }
                 let prefix = match action {
                     ChildControl::Group => {
-                        return Some(format!("kept-children-{}-{}", d.active, turn.id));
+                        return Some(format!("kept-children-{}-{}", d.state(cx).active, turn.id));
                     }
                     ChildControl::Timeline => {
-                        return Some(format!("child-{}-work-{}", d.active, item.id));
+                        return Some(format!("child-{}-work-{}", d.state(cx).active, item.id));
                     }
                     ChildControl::Select => "child-row",
                     ChildControl::Back => "child-back",
@@ -3652,13 +3674,13 @@ impl Control {
             Self::Archive(ArchiveControl::StopTasks) => return Some("stop-and-archive".into()),
             Self::Archive(ArchiveControl::AfterTasks) => return Some("archive-after".into()),
             Self::Archive(ArchiveControl::CancelWait) => {
-                let session = d.summary(d.active, cx)?;
+                let session = d.summary(d.state(cx).active, cx)?;
                 let wait = session.archive_wait.as_ref()?;
                 let anchor = wait.turn_id.as_deref();
                 if wait.state != bytebite_code_contracts::ArchiveWaitState::Waiting
                     || anchor?
                         != d.tabs
-                            .get(&d.active)?
+                            .get(&d.state(cx).active)?
                             .control()?
                             .latest_turn
                             .as_ref()?
@@ -3669,7 +3691,7 @@ impl Control {
                 }
                 return Some(format!(
                     "cancel-archive-{}-{}-{}-{}",
-                    d.active,
+                    d.state(cx).active,
                     d.model.read(cx).snapshot.epoch,
                     session.id,
                     d.model.read(cx).archive_wait_observed(&session.id)?
@@ -3683,10 +3705,10 @@ impl Control {
             if !d.sidebar
                 || !d.online
                 || d.closing()
-                || d.popover.is_some()
+                || d.state(cx).popover.is_some()
                 || d.search.is_some()
-                || d.settings
-                || d.library
+                || d.state(cx).settings
+                || d.state(cx).library
                 || d.external.is_some()
                 || d.switching_peer
             {
@@ -3696,27 +3718,28 @@ impl Control {
             return d.driver_sibling_row(sessions[usize::from(control == OpenSiblingB)], cx);
         }
         if control == LocalDrafts {
-            let reader = d.focused_peer()?;
+            let reader = d.focused_peer(cx)?;
             return reader
                 .read(cx)
                 .driver_archived_page()
                 .map(|_| format!("local-work-{}", reader.entity_id()));
         }
         if control == ThisComputer {
-            let reader = d.focused_peer()?;
+            let reader = d.focused_peer(cx)?;
             return (reader.read(cx).can_close(cx) && !d.closing())
                 .then(|| format!("return-local-{}", reader.entity_id()));
         }
-        if !d.sidebar || (d.covered() && !d.visible_find(cx)) || !d.online || d.closing() {
+        if !d.sidebar || (d.state(cx).covered() && !d.visible_find(cx)) || !d.online || d.closing()
+        {
             return None;
         }
-        let tab = d.tabs.get(&d.active)?;
+        let tab = d.tabs.get(&d.state(cx).active)?;
         let rows = &d.model.read(cx).snapshot.sessions;
         match control {
-            Activity | HoverActivity if !d.activity && d.popover.is_none() => {
+            Activity | HoverActivity if !d.activity && d.state(cx).popover.is_none() => {
                 Some("sidebar-Activity".into())
             }
-            HoverCurrent | HoverOther if d.popover.is_none() => {
+            HoverCurrent | HoverOther if d.state(cx).popover.is_none() => {
                 let current = tab.session.as_ref()?;
                 let mut matching = rows
                     .iter()
@@ -3724,10 +3747,12 @@ impl Control {
                 let id = &matching.next()?.id;
                 matching.next().is_none().then(|| format!("session-{id}"))
             }
-            Settings if d.activity && d.popover.is_none() => Some("sidebar-Activity".into()),
+            Settings if d.activity && d.state(cx).popover.is_none() => {
+                Some("sidebar-Activity".into())
+            }
             Attention | LastActivity
-                if d.popover == Some(super::Popover::Activity)
-                    && d.menu_trigger.as_deref() == Some("activity-options") =>
+                if d.state(cx).popover == Some(super::Popover::Activity)
+                    && d.state(cx).menu_trigger.as_deref() == Some("activity-options") =>
             {
                 Some(
                     if control == Attention {
@@ -3739,20 +3764,20 @@ impl Control {
                 )
             }
             Status
-                if d.popover == Some(super::Popover::Activity)
-                    && d.menu_trigger.as_deref() == Some("activity-options") =>
+                if d.state(cx).popover == Some(super::Popover::Activity)
+                    && d.state(cx).menu_trigger.as_deref() == Some("activity-options") =>
             {
                 Some("field-Status".into())
             }
-            Archived if d.popover.is_none() && rows.is_empty() => Some("archive".into()),
-            Undo if d.popover.is_none()
+            Archived if d.state(cx).popover.is_none() && rows.is_empty() => Some("archive".into()),
+            Undo if d.state(cx).popover.is_none()
                 && rows.is_empty()
                 && !d.sidebar_state.undo.driver_pending() =>
             {
                 let (_, token, _) = d.driver_offer()?;
                 Some(format!("undo-archive-{token}"))
             }
-            QuickPeerArchive if d.activity && d.popover.is_none() => {
+            QuickPeerArchive if d.activity && d.state(cx).popover.is_none() => {
                 Some(d.driver_activity_archive(None, cx)?.0)
             }
             SourceMenu | MarkSourceUnread if d.activity && tab.session.is_none() => {
@@ -3760,7 +3785,7 @@ impl Control {
                 if row.unread || row.project_id.is_none() {
                     return None;
                 }
-                match (&d.popover, control) {
+                match (&d.state(cx).popover, control) {
                     (None, SourceMenu) => Some(format!("session-{}", row.id)),
                     (Some(super::Popover::Session(id)), MarkSourceUnread) if id == &row.id => {
                         Some("session-mark".into())
@@ -3768,11 +3793,11 @@ impl Control {
                     _ => None,
                 }
             }
-            NewInHostA if d.popover.is_none() => {
+            NewInHostA if d.state(cx).popover.is_none() => {
                 let (key, _) = d.driver_project_heading(desktop_pair::HOST)?;
                 Some(format!("new-in-{key}"))
             }
-            OpenHostA | OpenHostB | HostAIds | HostBMenu if d.popover.is_none() => {
+            OpenHostA | OpenHostB | HostAIds | HostBMenu if d.state(cx).popover.is_none() => {
                 let label = if matches!(control, OpenHostA | HostAIds) {
                     desktop_pair::HOST
                 } else {
@@ -3789,10 +3814,12 @@ impl Control {
                 }
             }
             CopyPeerSession => Some("copy-peer-session".into()),
-            CopyArchiveSession if matches!(d.popover, Some(super::Popover::ArchiveIds(..))) => {
+            CopyArchiveSession
+                if matches!(d.state(cx).popover, Some(super::Popover::ArchiveIds(..))) =>
+            {
                 Some("copy-archive-session".into())
             }
-            ReadPeerArchive | PeerArchiveIds | RestorePeer if d.popover.is_none() => {
+            ReadPeerArchive | PeerArchiveIds | RestorePeer if d.state(cx).popover.is_none() => {
                 let (_, _, _, row) = d.driver_archive_group()?;
                 let action = if control == RestorePeer {
                     "restore"
@@ -3801,7 +3828,7 @@ impl Control {
                 };
                 Some(format!("{action}-{}", row?.key()))
             }
-            ReadArchived | Restore if d.popover.is_none() && rows.is_empty() => {
+            ReadArchived | Restore if d.state(cx).popover.is_none() && rows.is_empty() => {
                 let page = d.archive.read(cx).tray().filter(|page| !page.loading)?;
                 let [entry] = page.rows.as_slice() else {
                     return None;
@@ -3813,7 +3840,9 @@ impl Control {
                 };
                 Some(format!("{action}-{}", entry.details.session_id))
             }
-            Hover | QuickArchive | SessionMenu | Open if d.activity && d.popover.is_none() => {
+            Hover | QuickArchive | SessionMenu | Open
+                if d.activity && d.state(cx).popover.is_none() =>
+            {
                 let [row] = rows.as_slice() else { return None };
                 if control == SessionMenu && tab.session.as_ref() != Some(&row.id) {
                     return None;
@@ -3829,30 +3858,32 @@ impl Control {
     }
 
     fn enabled(self, d: &Desktop, cx: &App) -> bool {
-        let Some(tab) = d.tabs.get(&d.active) else {
+        let Some(tab) = d.tabs.get(&d.state(cx).active) else {
             return false;
         };
         match self {
             Self::Approval(_) => {
-                !d.covered() && d.popover.is_none() && self.action_id(d, cx).is_some()
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && self.action_id(d, cx).is_some()
             }
             Self::Sidebar(_) | Self::TaskRow(_) | Self::Child(_) => self.action_id(d, cx).is_some(),
             Self::SidePanel => {
-                !d.covered()
-                    && !d.on_remote_tab()
-                    && d.popover.is_none()
-                    && d.summary(d.active, cx).is_some()
+                !d.state(cx).covered()
+                    && !d.state(cx).on_remote_tab()
+                    && d.state(cx).popover.is_none()
+                    && d.summary(d.state(cx).active, cx).is_some()
             }
             Self::Fork => {
-                matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
-                    && !d.covered()
-                    && d.summary(d.active, cx)
+                matches!(&d.state(cx).popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
+                    && !d.state(cx).covered()
+                    && d.summary(d.state(cx).active, cx)
                         .and_then(|s| d.menu_fork_target(s, cx))
                         .is_some()
             }
             Self::WorkspaceNotice => {
-                !d.covered()
-                    && d.popover.is_none()
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
                     && tab.archive.is_none()
                     && tab.control().is_some_and(|c| {
                         tab.session.as_ref() == Some(&c.session_id)
@@ -3861,41 +3892,41 @@ impl Control {
                     })
             }
             Self::Workspace | Self::Permissions | Self::Model => {
-                d.popover.is_none() && tab.session.is_none() && !d.covered()
+                d.state(cx).popover.is_none() && tab.session.is_none() && !d.state(cx).covered()
             }
             Self::Archive(
                 ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CancelWait,
             ) => {
                 d.online
-                    && !d.covered()
+                    && !d.state(cx).covered()
                     && tab.archive.is_none()
-                    && d.summary(d.active, cx).is_some_and(|s| {
+                    && d.summary(d.state(cx).active, cx).is_some_and(|s| {
                         s.archive.is_none() && s.running_delegated_tasks == Some(2)
                     })
                     && if self != Self::Archive(ArchiveControl::CancelWait) {
                         d.editing_session()
-                            && matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
+                            && matches!(&d.state(cx).popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     } else {
-                        d.popover.is_none() && self.action_id(d, cx).is_some()
+                        d.state(cx).popover.is_none() && self.action_id(d, cx).is_some()
                     }
             }
             Self::Archive(ArchiveControl::Archive) => {
-                matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
-                    && (!d.covered() || d.visible_find(cx))
+                matches!(&d.state(cx).popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
+                    && (!d.state(cx).covered() || d.visible_find(cx))
                     && tab.archive.is_none()
             }
             Self::Archive(ArchiveControl::Open | ArchiveControl::SettingsRestore) => {
-                d.settings && d.popover.is_none()
+                d.state(cx).settings && d.state(cx).popover.is_none()
             }
             Self::Archive(ArchiveControl::Composer) => {
-                tab.archive.is_none() && d.popover.is_none() && !d.covered()
+                tab.archive.is_none() && d.state(cx).popover.is_none() && !d.state(cx).covered()
             }
             Self::Archive(_) | Self::Output(OutputControl::Next | OutputControl::ReplyCopy)
                 if tab.archive.is_some() =>
             {
-                d.popover.is_none()
-                    && !d.covered()
-                    && d.visible_tabs().count() == 1
+                d.state(cx).popover.is_none()
+                    && !d.state(cx).covered()
+                    && d.state(cx).visible_tabs(&d.tabs).count() == 1
                     && tab
                         .history
                         .as_ref()
@@ -3903,8 +3934,8 @@ impl Control {
             }
             Self::Archive(_) => false,
             Self::Output(OutputControl::PageRetry) => {
-                d.popover.is_none()
-                    && !d.covered()
+                d.state(cx).popover.is_none()
+                    && !d.state(cx).covered()
                     && !d.show_inspector
                     && tab.archive.is_none()
                     && self.action_id(d, cx).is_some()
@@ -3923,9 +3954,9 @@ impl Control {
                 | OutputControl::InlineMarkdown
                 | OutputControl::DiffCopy,
             ) => {
-                d.popover.is_none()
-                    && d.can_copy_conversation(d.active, cx)
-                    && d.visible_tabs().count() == 1
+                d.state(cx).popover.is_none()
+                    && d.can_copy_conversation(d.state(cx).active, cx)
+                    && d.state(cx).visible_tabs(&d.tabs).count() == 1
                     && tab.archive.is_none()
                     && tab
                         .control()
@@ -3940,88 +3971,101 @@ impl Control {
                 | OutputControl::MessageLess
                 | OutputControl::MessageRetry,
             ) => {
-                d.popover.is_none()
-                    && !d.covered()
-                    && d.visible_tabs().count() == 1
+                d.state(cx).popover.is_none()
+                    && !d.state(cx).covered()
+                    && d.state(cx).visible_tabs(&d.tabs).count() == 1
                     && tab.archive.is_none()
                     && tab.history.is_some()
             }
             Self::Output(_) => {
-                d.popover.is_none()
-                    && !d.covered()
-                    && d.visible_tabs().count() == 1
+                d.state(cx).popover.is_none()
+                    && !d.state(cx).covered()
+                    && d.state(cx).visible_tabs(&d.tabs).count() == 1
                     && tab.active_turn().is_some()
             }
             Self::Question(QuestionControl::Retry) => {
-                !d.covered() && d.popover.is_none() && d.driver_question_retry(cx).is_some()
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && d.driver_question_retry(cx).is_some()
             }
             Self::Question(_) => {
-                d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()
+                d.state(cx).popover.is_none()
+                    && !d.state(cx).covered()
+                    && d.online
+                    && tab.session.is_some()
             }
             Self::CheckDelivery => {
-                !d.covered() && d.popover.is_none() && tab.uncertain && tab.sending.is_none()
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && tab.uncertain
+                    && tab.sending.is_none()
             }
             Self::CheckSide => {
-                !d.covered() && d.popover.is_none() && d.side_shown(d.active, cx) && d.online
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && d.side_shown(d.state(cx).active, cx)
+                    && d.online
             }
             Self::SideStop | Self::SideEdit | Self::SideDelivery | Self::SideRetry => {
-                !d.covered()
-                    && d.popover.is_none()
-                    && d.side_shown(d.active, cx)
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && d.side_shown(d.state(cx).active, cx)
                     && self.action_id(d, cx).is_some()
             }
             Self::ReopenSideDraft => {
-                !d.covered()
-                    && d.popover.is_none()
-                    && d.side_of(d.active, cx)
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && d.side_of(d.state(cx).active, cx)
                         .and_then(|k| d.tabs.get(&k))
                         .is_some_and(|t| !t.editor.loaded())
             }
             Self::EditStopped => {
-                !d.covered()
-                    && d.popover.is_none()
-                    && !d.composer_read_only(d.active, cx)
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && !d.composer_read_only(d.state(cx).active, cx)
                     && tab
                         .control()
                         .and_then(|c| c.latest_turn.as_ref())
                         .is_some_and(|turn| turn.status == super::TurnStatus::Interrupted)
             }
             Self::Stop => {
-                d.popover.is_none()
+                d.state(cx).popover.is_none()
                     && tab
                         .active_turn()
                         .is_some_and(|turn| turn.status == super::TurnStatus::Working)
             }
             Self::QueueEditor => {
-                d.visible_find(cx) && d.editing_queue(d.active) && Self::EditQueued.enabled(d, cx)
+                d.visible_find(cx)
+                    && d.editing_queue(d.state(cx).active)
+                    && Self::EditQueued.enabled(d, cx)
             }
             Self::EditReview | Self::RemoveReview => {
-                !d.covered()
-                    && d.popover.is_none()
-                    && !d.composer_read_only(d.active, cx)
+                !d.state(cx).covered()
+                    && d.state(cx).popover.is_none()
+                    && !d.composer_read_only(d.state(cx).active, cx)
                     && self.action_id(d, cx).is_some()
             }
             Self::EditQueued | Self::RemoveQueued => {
-                d.popover.is_none()
+                d.state(cx).popover.is_none()
                     && tab.sending.is_none()
-                    && d.summary(d.active, cx).is_some_and(|s| {
+                    && d.summary(d.state(cx).active, cx).is_some_and(|s| {
                         s.queue.entries.len() == 1 && s.queue.entries[0].delivery_turn_id.is_none()
                     })
             }
             Self::Retry => {
-                d.popover.is_none()
+                d.state(cx).popover.is_none()
                     && tab
                         .control()
                         .and_then(|c| c.latest_turn.as_ref())
                         .is_some_and(|turn| turn.status == super::TurnStatus::Failed)
             }
             Self::DetailImage => {
-                d.popover == Some(super::Popover::Detail)
+                d.state(cx).popover == Some(super::Popover::Detail)
                     && d.details_ready(cx)
                     && self.action_id(d, cx).is_some()
             }
             Self::ExportCommand | Self::HistoryCheck => {
-                d.popover == Some(super::Popover::Detail)
+                d.state(cx).popover == Some(super::Popover::Detail)
                     && d.export_state(cx).is_some_and(|(can_refresh, _, _)| {
                         self == Self::ExportCommand || can_refresh
                     })

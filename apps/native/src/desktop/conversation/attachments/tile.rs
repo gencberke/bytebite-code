@@ -141,7 +141,7 @@ impl Desktop {
         let tab = &self.tabs[&key];
         if !self.online
             || self.closing()
-            || self.covered()
+            || self.state(cx).covered()
             || !self.visible_conversation(key, cx)
             || self.attachment_open(cx)
             || tab.archive.is_some()
@@ -176,7 +176,7 @@ impl Desktop {
     ) -> Div {
         let frame = div().size(px(16.)).flex_none();
         let fallback = div().child(mark("image-square", 16., p.muted));
-        if self.active != key
+        if self.state(cx).active != key
             || !self.local_attachment_session(key, session, cx)
             || self.attachment_open(cx)
             || item.is_empty()

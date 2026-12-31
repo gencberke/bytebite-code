@@ -228,13 +228,13 @@ impl Desktop {
     pub(super) fn pages_covered(&self, window: &mut Window, cx: &mut Cx) -> bool {
         !window.is_visible()
             || self.closing()
-            || self.covered()
+            || self.state(cx).covered()
             || self.sidebar_peeking()
             || self.expanded_preview(cx)
             || self.attachment_open(cx)
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || window.has_active_dialog(cx)
-            || self.visible_tabs().any(|key| {
+            || self.state(cx).visible_tabs(&self.tabs).any(|key| {
                 self.tabs
                     .get(&key)
                     .is_some_and(|tab| tab.media.read(cx).gallery_open())
@@ -244,7 +244,10 @@ impl Desktop {
     fn page_wanted(&self, page: &Page, window: &mut Window, cx: &mut Cx, verify: bool) -> bool {
         !self.pages_covered(window, cx)
             && (!page.is_file() || (window.is_window_active() && self.file_selected(page, cx)))
-            && self.visible_tabs().any(|key| key == page.tab)
+            && self
+                .state(cx)
+                .visible_tabs(&self.tabs)
+                .any(|key| key == page.tab)
             && self.pages.expanded.as_ref().is_none_or(|id| id == &page.id)
             && self.summary(page.tab, cx).is_some_and(|s| {
                 s.id == page.session && s.archive.is_none() && s.workspace == page.workspace
@@ -294,7 +297,7 @@ impl Desktop {
 
     pub(super) fn inspect(&mut self, key: TabId, path: String, window: &mut Window, cx: &mut Cx) {
         if self.tabs.get(&key).is_none_or(|t| t.session.is_none())
-            || !self.visible_tabs().any(|t| t == key)
+            || !self.state(cx).visible_tabs(&self.tabs).any(|t| t == key)
         {
             return;
         }
@@ -546,7 +549,7 @@ impl Desktop {
                 view = view.child(caption("Opening page…", p).p(px(12.)));
             }
             if self.pages.expanded.is_none()
-                && self.popover.is_none()
+                && self.state(cx).popover.is_none()
                 && let Some(host) = card.and_then(|c| c.host.as_ref())
             {
                 view = view.child(div().absolute().inset_0().size_full().child(host.element()));
@@ -556,7 +559,7 @@ impl Desktop {
         if !held
             && error.is_none()
             && self.pages.expanded.is_none()
-            && self.popover.is_none()
+            && self.state(cx).popover.is_none()
             && available
         {
             body = body.child(self.watch_card(page, card.is_some(), cx));

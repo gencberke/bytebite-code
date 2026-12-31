@@ -284,7 +284,7 @@ impl Desktop {
         let valid = self.model.read(cx).snapshot.epoch == intent.epoch;
         let can_retry = self.online && !self.closing();
         let abandoned = intent.reveal.as_ref().is_some_and(|request| {
-            key != self.active
+            key != self.state(cx).active
                 || !self.visible_find(cx)
                 || !self.visible_conversation(key, cx)
                 || !self

@@ -47,10 +47,10 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if self.closing()
-            || self.covered()
+            || self.state(cx).covered()
             || self.pages.is_expanded()
             || self.attachment_open(cx)
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)
             || !self.tabs.get(&key).is_some_and(|tab| {
                 tab.uncertain

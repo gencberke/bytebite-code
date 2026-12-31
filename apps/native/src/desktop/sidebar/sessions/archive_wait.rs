@@ -108,7 +108,7 @@ impl Desktop {
                 })
                 || pane.is_some_and(|(key, generation)| {
                     !this.visible_conversation(key, cx)
-                        || (this.covered() && !this.visible_find(cx))
+                        || (this.state(cx).covered() && !this.visible_find(cx))
                         || this.tabs.get(&key).is_none_or(|tab| {
                             tab.generation != generation
                                 || tab.opening.is_some()

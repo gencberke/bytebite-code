@@ -104,7 +104,7 @@ impl Desktop {
             p,
             cx,
             move |this, w, cx| {
-                if this.covered()
+                if this.state(cx).covered()
                     || !this.visible_conversation(key, cx)
                     || this.modal_blocks_input(w, cx)
                     || this.model.read(cx).snapshot.epoch != epoch

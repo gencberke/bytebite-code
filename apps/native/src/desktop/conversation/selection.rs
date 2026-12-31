@@ -113,8 +113,8 @@ impl Desktop {
         self.active_conversation(key, cx)
             && self.online
             && !self.closing()
-            && !self.covered()
-            && self.popover.is_none()
+            && !self.state(cx).covered()
+            && self.state(cx).popover.is_none()
             && self.checkout.is_none()
     }
 
@@ -225,7 +225,7 @@ impl Desktop {
     pub(in crate::desktop) fn escape_passage(&mut self, w: &mut Window, cx: &mut Cx) -> bool {
         let Some(s) = self
             .tabs
-            .get(&self.active)
+            .get(&self.state(cx).active)
             .and_then(|t| t.conversation.passage.as_ref())
         else {
             return false;
@@ -236,7 +236,7 @@ impl Desktop {
             .is_some_and(|e| e.input.read(cx).is_composing())
         {
             self.tabs
-                .get_mut(&self.active)
+                .get_mut(&self.state(cx).active)
                 .unwrap()
                 .conversation
                 .passage = None;
@@ -347,7 +347,12 @@ impl Desktop {
         w: &Window,
         cx: &App,
     ) -> Option<usize> {
-        let passage = self.tabs.get(&self.active)?.conversation.passage.as_ref()?;
+        let passage = self
+            .tabs
+            .get(&self.state(cx).active)?
+            .conversation
+            .passage
+            .as_ref()?;
         let Origin::Saved(saved) = &passage.source else {
             return None;
         };
@@ -522,13 +527,13 @@ impl Desktop {
                     self.open(Some(destination.clone()), true, w, cx);
                     if self
                         .tabs
-                        .get(&self.active)
+                        .get(&self.state(cx).active)
                         .and_then(|tab| tab.session.as_ref())
                         != Some(&destination)
                     {
                         return;
                     }
-                    target = self.active;
+                    target = self.state(cx).active;
                 }
                 self.save_quote(target, &text, "", cx)
             }

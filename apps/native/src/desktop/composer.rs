@@ -15,9 +15,9 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        if target == self.active
+        if target == self.state(cx).active
             && self.suggestions.read(cx).is_open()
-            && !self.covered()
+            && !self.state(cx).covered()
             && self.tabs.get(&target).is_some_and(|t| {
                 t.input.focus_handle(cx).is_focused(window) && !t.input.read(cx).is_composing()
             })
@@ -366,7 +366,7 @@ impl Desktop {
                 }),
             )
             .when_some(permission, |tools, (permission, glyph, ink, note)| {
-                let open = self.popover == Some(Popover::Permissions(key));
+                let open = self.state(cx).popover == Some(Popover::Permissions(key));
                 let hint = if narrow { permission.to_owned() } else { note };
                 tools.child(
                     menu_action(
@@ -457,7 +457,7 @@ impl Desktop {
                 move |this, w, cx| {
                     if !stopping {
                         this.interrupt(key, &turn_id, cx);
-                        if this.active == key && !this.editing_queue(key) {
+                        if this.state(cx).active == key && !this.editing_queue(key) {
                             this.focus_editor(w, cx);
                         }
                     }
@@ -822,7 +822,7 @@ impl Desktop {
             );
         }
         let narrow = width < 470.;
-        if self.active == key && self.suggestions.read(cx).is_open() {
+        if self.state(cx).active == key && self.suggestions.read(cx).is_open() {
             input = input.child(self.suggestions.clone());
         }
         if let Some(bar) = self.passage_bar(key, cx) {
@@ -845,7 +845,7 @@ impl Desktop {
                     .gap(px(4.))
                     .text_size(px(p.ui_size - 2.))
                     .font_weight(FontWeight::MEDIUM)
-                    .when(self.popover == Some(Popover::Environment), |el| {
+                    .when(self.state(cx).popover == Some(Popover::Environment), |el| {
                         el.bg(p.hover)
                     })
                     .child(mark("desktop", 14., p.foreground))

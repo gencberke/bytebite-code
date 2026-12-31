@@ -150,7 +150,7 @@ impl Desktop {
                     .is_none())
         {
             self.focus_reader(key, window, cx);
-            if self.focused_tab() == key
+            if self.state(cx).focused_tab() == key
                 && let Some(Listed::Search(choice)) = target
                 && let Some(view) = self.reader_for(key).cloned()
             {
@@ -218,10 +218,10 @@ impl Desktop {
         let origin = |this: &Desktop, cx: &Cx| {
             (
                 this.navigation.revision,
-                this.focused_tab(),
-                this.settings,
+                this.state(cx).focused_tab(),
+                this.state(cx).settings,
                 this.preferences.read(cx).active_page(),
-                this.library,
+                this.state(cx).library,
                 this.search.as_ref().map(|s| s.entity_id()),
             )
         };
@@ -375,11 +375,11 @@ impl Desktop {
         let destination = target.as_ref().map(Listed::destination).unwrap_or_default();
         let existing = self.readers.existing(&peer, &destination, cx);
         let key = existing.unwrap_or(self.next_tab);
-        let mut next = self.layout.clone();
+        let mut next = self.state(cx).layout.clone();
         let placed = if existing.is_some() {
             next.select(key).is_some()
         } else {
-            next.open(self.focused_tab(), key, false)
+            next.open(self.state(cx).focused_tab(), key, false)
         };
         if !placed || !self.prepare_layout(&next, Some(key), window, cx) {
             let mut retained = retained;
@@ -387,7 +387,7 @@ impl Desktop {
             debug_assert!(returned);
             return;
         }
-        self.layout = next;
+        self.window_state.update(cx, |state, _| state.layout = next);
         if existing.is_none() {
             self.next_tab += 1;
         }
@@ -489,7 +489,7 @@ impl Desktop {
                     && this.archive.read(cx).tray().is_some();
                 match event {
                     PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
-                    _ if this.focused_tab() != key => return,
+                    _ if this.state(cx).focused_tab() != key => return,
                     PeerEvent::Edited => {
                         this.navigation.revision += 1;
                         this.supersede_traversal();

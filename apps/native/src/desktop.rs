@@ -28,7 +28,9 @@ mod sidebar;
 mod surfaces;
 mod usage_watch;
 mod window_layout;
+mod window_state;
 pub(crate) use window_layout::WindowLayout;
+use window_state::WindowState;
 
 use crate::{
     activity,
@@ -209,6 +211,7 @@ struct Batch {
 }
 
 pub struct Desktop {
+    window_state: Entity<WindowState>,
     external: Option<external::Import>,
     responses: requests::Responses,
     configuration: choices::configuration::Configuration,
@@ -237,7 +240,6 @@ pub struct Desktop {
     attachment_budget: crate::peer::WindowBudget,
     switching_peer: bool,
     extensions: Entity<Extensions>,
-    library: bool,
     suggestions: Entity<Commands>,
     checkout: Option<Entity<Checkout>>,
     preparing: Option<(TabId, Draft, String)>,
@@ -253,8 +255,6 @@ pub struct Desktop {
     notices: Entity<Notices>,
 
     tabs: HashMap<TabId, Tab>,
-    layout: navigation::Layout,
-    active: TabId,
     other_panel: Option<navigation::OtherPanel>,
     next_tab: TabId,
     navigation: navigation::Navigation,
@@ -279,12 +279,8 @@ pub struct Desktop {
     #[cfg(feature = "driver")]
     composer_renders: std::cell::Cell<u64>,
     details: Option<details::State>,
-    popover: Option<Popover>,
-    menu_anchor: Bounds<Pixels>,
-    menu_trigger: Option<SharedString>,
     sidebar_toggle: FocusHandle,
     peek_focus: FocusHandle,
-    menu_return: Option<FocusHandle>,
     session_menu_rename: FocusHandle,
     escape_press: chrome::EscapePress,
     _stop_keys: gpui::Subscription,
@@ -292,8 +288,6 @@ pub struct Desktop {
     scene: Entity<Scene>,
     archive: Entity<LocalArchive>,
     preferences: Entity<Preferences>,
-    settings: bool,
-    setup_pending: bool,
     inspector: Entity<Inspector>,
     show_inspector: bool,
     panel_store: crate::inspector::PanelStore,
@@ -463,7 +457,10 @@ impl Desktop {
         let status_requests =
             cx.new(|_| bytebite_code_native::dispatch::StatusRequests::new(dispatch.clone()));
         cx.observe(&status_requests, |this, _, cx| {
-            if matches!(this.popover, Some(Popover::Usage | Popover::Updates)) {
+            if matches!(
+                this.state(cx).popover,
+                Some(Popover::Usage | Popover::Updates)
+            ) {
                 cx.notify();
             }
         })
@@ -522,9 +519,11 @@ impl Desktop {
                     return;
                 }
                 this.supersede_traversal();
-                this.settings = false;
+                this.window_state
+                    .update(cx, |state, _| state.settings = false);
                 if matches!(event, PreferencesEvent::Close) {
-                    this.layout.settings_slot = None;
+                    this.window_state
+                        .update(cx, |state, _| state.layout.settings_slot = None);
                 }
                 this.preferences.update(cx, |prefs, cx| prefs.hide(cx));
                 this.sync_surface(window, cx);
@@ -591,7 +590,6 @@ impl Desktop {
             attachment_budget: Default::default(),
             switching_peer: false,
             extensions,
-            library: false,
             suggestions,
             checkout: None,
             preparing: None,
@@ -604,8 +602,6 @@ impl Desktop {
             notices,
 
             tabs: HashMap::new(),
-            layout: Default::default(),
-            active: 0,
             other_panel: None,
             next_tab: 1,
             navigation: navigation::Navigation::default(),
@@ -630,12 +626,8 @@ impl Desktop {
             #[cfg(feature = "driver")]
             composer_renders: Default::default(),
             details: None,
-            popover: None,
-            menu_anchor: Bounds::default(),
-            menu_trigger: None,
             sidebar_toggle: cx.focus_handle().tab_stop(true),
             peek_focus: cx.focus_handle(),
-            menu_return: None,
             session_menu_rename: cx.focus_handle().tab_stop(true),
             escape_press: chrome::EscapePress::Up,
             _stop_keys: Self::watch_stop_keys(window, cx),
@@ -643,8 +635,10 @@ impl Desktop {
             scene,
             archive,
             preferences,
-            settings: false,
-            setup_pending,
+            window_state: cx.new(|_| WindowState {
+                setup_pending,
+                ..Default::default()
+            }),
             inspector,
             show_inspector: false,
             panel_store: Default::default(),
@@ -749,12 +743,12 @@ impl Desktop {
                     InspectorEvent::PanelChanged { .. } => return,
                     InspectorEvent::StopTask(command) => {
                         let allowed = this.show_inspector
-                            && !this.on_remote_tab()
-                            && !this.settings
-                            && !this.library
+                            && !this.state(cx).on_remote_tab()
+                            && !this.state(cx).settings
+                            && !this.state(cx).library
                             && command.session_id().is_some_and(|id| {
                                 this.tabs
-                                    .get(&this.active)
+                                    .get(&this.state(cx).active)
                                     .and_then(|tab| tab.session.as_deref())
                                     == Some(id)
                                     && this
@@ -777,7 +771,7 @@ impl Desktop {
                     InspectorEvent::PreviewHtml(file) => this.preview_file(file, window, cx),
                     InspectorEvent::ExpandHtml(id) => this.expand_file(id, window, cx),
                     InspectorEvent::SideChat(id) => {
-                        let key = this.active;
+                        let key = this.state(cx).active;
                         if this.summary(key, cx).is_some_and(|s| &s.id == id)
                             && this.side_tool_available(key, cx)
                         {
@@ -791,7 +785,7 @@ impl Desktop {
                         workspace,
                         comment,
                     } => {
-                        let key = this.active;
+                        let key = this.state(cx).active;
                         let matches = this.summary(key, cx).is_some_and(|session| {
                             &session.id == session_id
                                 && &session.workspace == workspace
@@ -825,7 +819,7 @@ impl Desktop {
                         cx,
                     ),
                     InspectorEvent::RetryEditor(attempt) => {
-                        this.retry_editor(this.active, attempt, cx)
+                        this.retry_editor(this.state(cx).active, attempt, cx)
                     }
                     InspectorEvent::OpenChild {
                         epoch,
@@ -837,7 +831,7 @@ impl Desktop {
                             && this.show_inspector
                             && &this.model.read(cx).snapshot.epoch == epoch
                             && this
-                                .summary(this.active, cx)
+                                .summary(this.state(cx).active, cx)
                                 .is_some_and(|s| &s.id == parent && s.archive.is_none())
                             && this.model.read(cx).session(child).is_some_and(|s| {
                                 s.archive.is_none()
@@ -874,7 +868,7 @@ impl Desktop {
                 return;
             }
         }
-        self.cancel_selection_for(session_id);
+        self.cancel_selection_for(session_id, cx);
         self.stops.remove(session_id);
         self.panel_store.remove(session_id);
         self.save_panels(cx);
@@ -907,12 +901,12 @@ impl Desktop {
         // The inspector owns its child updates. The sidebar reads summaries,
         // which change in separate events. Split and Side chat panes both read
         // live history, even when they do not own keyboard focus.
-        let text_only = self.popover.is_none()
+        let text_only = self.state(cx).popover.is_none()
             && !self.configuration.awaiting_projection()
             && events
                 .iter()
                 .all(|event| matches!(event.update, EngineUpdate::ContentAppended { .. }));
-        if text_only && !self.settings {
+        if text_only && !self.state(cx).settings {
             self.notify_transcripts(&events, cx);
         }
         self.update_detail_agents(&events, cx);
@@ -959,7 +953,7 @@ impl Desktop {
                     self.stops.observe(session_id, turn);
                 }
                 SessionArchived { session_id } => {
-                    self.cancel_selection_for(session_id);
+                    self.cancel_selection_for(session_id, cx);
                     self.stops.remove(session_id)
                 }
                 _ => {}
@@ -968,7 +962,7 @@ impl Desktop {
                 session_id,
                 proposal,
             } = &event.update
-                && self.library
+                && self.state(cx).library
             {
                 self.extensions.update(cx, |view, cx| {
                     view.proposal_changed(session_id, proposal.as_deref(), cx)
@@ -1158,14 +1152,14 @@ impl Desktop {
         }
         let sync = changes.configuration
             || restored_tab
-            || ((self.settings || self.onboarding())
+            || ((self.state(cx).settings || self.state(cx).onboarding())
                 && self
                     .preferences
                     .read(cx)
                     .receipt_observed(self.model.read(cx).snapshot.sequence));
         if sync {
             self.sync_surface(window, cx);
-        } else if changes.membership && (self.settings || self.onboarding()) {
+        } else if changes.membership && (self.state(cx).settings || self.state(cx).onboarding()) {
             self.preferences
                 .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
         }
@@ -1193,10 +1187,6 @@ impl Desktop {
         }
     }
 
-    fn onboarding(&self) -> bool {
-        self.setup_pending
-    }
-
     fn sync_surface(&mut self, window: &mut Window, cx: &mut Cx) {
         let palette = Palette::from_settings(&self.model.read(cx).settings, dark(window));
         let dark_changed = Palette::current(cx).dark != palette.dark;
@@ -1213,7 +1203,7 @@ impl Desktop {
         }
         let preferences = theme::appearance_from_settings(&self.model.read(cx).settings);
         cx.update_global::<Appearance, _>(|style, cx| style.sync(preferences, palette, window, cx));
-        let finished_setup = self.setup_pending
+        let finished_setup = self.state(cx).setup_pending
             && self
                 .model
                 .read(cx)
@@ -1229,16 +1219,17 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|s| s.fault == Some(bytebite_code_contracts::StorageFault::Unreadable))
         {
-            self.setup_pending = false;
+            self.window_state
+                .update(cx, |state, _| state.setup_pending = false);
         }
         self.sync_local_selection(cx);
-        let onboarding = self.onboarding();
-        let covered = self.covered();
+        let onboarding = self.state(cx).onboarding();
+        let covered = self.state(cx).covered();
         if !covered {
             self.sync_panel_owner(window, cx);
             self.resume_initial_provider(cx);
         }
-        self.retain_inherited();
+        self.retain_inherited(cx);
         let revision = self
             .model
             .read(cx)
@@ -1257,13 +1248,14 @@ impl Desktop {
         }
         let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
             || self
-                .visible_tabs()
+                .state(cx)
+                .visible_tabs(&self.tabs)
                 .any(|k| self.tabs.get(&k).is_some_and(|t| t.session.is_none()));
         if covered {
             self.pages.cover();
         }
         for (&key, tab) in &self.tabs {
-            let session = if !covered && self.visible_tabs().any(|k| k == key) {
+            let session = if !covered && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
                 tab.session.as_deref()
             } else {
                 None
@@ -1278,7 +1270,7 @@ impl Desktop {
                 }
             });
         }
-        if self.settings || onboarding {
+        if self.state(cx).settings || onboarding {
             self.preferences.update(cx, |prefs, cx| {
                 prefs.sync(&self.model, dark_changed, onboarding, window, cx)
             });
@@ -1299,23 +1291,23 @@ impl Desktop {
         }
         let session = self
             .tabs
-            .get(&self.active)
+            .get(&self.state(cx).active)
             .and_then(|t| t.session.as_deref());
-        if self.library {
+        if self.state(cx).library {
             self.extensions
                 .update(cx, |view, cx| view.sync(&self.model, session, window, cx));
         } else {
             self.extensions.update(cx, |view, cx| view.hide(cx));
         }
-        if (self.show_inspector || self.side_shown(self.active, cx)) && !covered {
-            let side =
-                self.side_shown(self.active, cx) || self.side_tool_available(self.active, cx);
-            let side_status = self.side_status(self.active, cx);
+        if (self.show_inspector || self.side_shown(self.state(cx).active, cx)) && !covered {
+            let side = self.side_shown(self.state(cx).active, cx)
+                || self.side_tool_available(self.state(cx).active, cx);
+            let side_status = self.side_status(self.state(cx).active, cx);
             self.inspector.update(cx, |view, cx| {
                 view.set_tools(side, side_status, cx);
                 view.set_editor_attempt(
                     self.tabs
-                        .get(&self.active)
+                        .get(&self.state(cx).active)
                         .and_then(|tab| tab.editor_attempt.as_ref()),
                     cx,
                 );

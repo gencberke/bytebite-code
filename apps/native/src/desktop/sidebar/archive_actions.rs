@@ -37,7 +37,7 @@ impl Desktop {
         let session = &candidate.session;
         if !self.activity
             || self.closing()
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || !peer.manage()
             || !self.listed_peer(peer, &candidate.epoch, session, cx)
             || !self
@@ -180,7 +180,7 @@ impl Desktop {
         if let Some(index) = offers.iter().position(|p| p.token == token) {
             let offer = offers.remove(index);
             if offer.focus.is_focused(window)
-                && !self.on_remote_tab()
+                && !self.state(cx).on_remote_tab()
                 && (self.sidebar || self.sidebar_peeking())
             {
                 self.archive_heading.focus(window, cx);

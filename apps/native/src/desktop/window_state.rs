@@ -1,0 +1,104 @@
+//! Pane selection and transient surfaces. Only the window holds the views.
+use super::*;
+
+#[derive(Default)]
+pub(super) struct WindowState {
+    pub layout: navigation::Layout,
+    pub active: TabId,
+    pub remote: Option<TabId>,
+    pub library: bool,
+    pub settings: bool,
+    pub setup_pending: bool,
+    pub searching: bool,
+    pub importing: bool,
+    pub popover: Option<Popover>,
+    pub menu_anchor: Bounds<Pixels>,
+    pub menu_trigger: Option<SharedString>,
+    pub menu_return: Option<FocusHandle>,
+}
+
+impl Desktop {
+    pub(super) fn state<'a>(&self, cx: &'a App) -> &'a WindowState {
+        self.window_state.read(cx)
+    }
+}
+
+impl WindowState {
+    pub fn close_menu(&mut self) -> Option<Popover> {
+        self.menu_trigger = None;
+        self.menu_return = None;
+        self.popover.take()
+    }
+
+    pub fn active_conversation(&self, key: TabId, replaced: bool, side: Option<TabId>) -> bool {
+        !self.on_remote_tab() && ((self.active == key && !replaced) || side == Some(key))
+    }
+
+    pub fn visible_conversation(
+        &self,
+        key: TabId,
+        replaced: bool,
+        tabs: &HashMap<TabId, Tab>,
+        side_parent: Option<TabId>,
+    ) -> bool {
+        self.visible_tabs(tabs)
+            .any(|main| (!replaced && main == key) || side_parent == Some(main))
+    }
+
+    pub fn focused_tab(&self) -> TabId {
+        self.remote.unwrap_or(self.active)
+    }
+
+    pub fn on_remote_tab(&self) -> bool {
+        self.remote.is_some()
+    }
+
+    pub fn onboarding(&self) -> bool {
+        self.setup_pending
+    }
+
+    pub fn workspace_covered(&self) -> bool {
+        self.importing || self.settings || self.onboarding() || self.library
+    }
+
+    pub fn conversation_replaced(&self) -> bool {
+        self.workspace_covered() || self.on_remote_tab()
+    }
+
+    pub fn covered(&self) -> bool {
+        self.conversation_replaced() || self.searching
+    }
+
+    pub fn visible_tabs(&self, tabs: &HashMap<TabId, Tab>) -> impl Iterator<Item = TabId> + use<> {
+        // A split has at most two panes. Release the state before updating a view.
+        [self.layout.panes.first(), self.layout.panes.get(1)]
+            .map(|p| {
+                p.map(|pane| pane.current)
+                    .filter(|key| tabs.contains_key(key))
+            })
+            .into_iter()
+            .flatten()
+    }
+
+    pub fn other_tab(&self, tabs: &HashMap<TabId, Tab>) -> Option<TabId> {
+        self.visible_tabs(tabs).find(|k| *k != self.active)
+    }
+}
+
+// The owning views supply the current overlays before the dialog check borrows App.
+pub(super) fn modal_blocks_input(
+    window_state: &Entity<WindowState>,
+    expanded: bool,
+    gallery: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> bool {
+    let state = window_state.read(cx);
+    use gpui_component::WindowExt;
+    // Desktop::new focuses the initial draft before Root::new installs
+    // the dialog state. No component dialog can exist at that point.
+    window.has_active_prompt()
+        || (!state.conversation_replaced() && expanded)
+        || (!state.covered() && state.popover.is_none() && gallery)
+        || (window.root::<gpui_component::Root>().is_some() && window.has_active_dialog(cx))
+}

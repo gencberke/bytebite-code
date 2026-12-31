@@ -49,7 +49,7 @@ impl Target {
         }
         Some(Self {
             epoch: desktop.model.read(cx).snapshot.epoch.clone(),
-            active: desktop.active,
+            active: desktop.state(cx).active,
             generation: tab.generation,
             session: tab.session.clone(),
             instance: check.provider_instance.clone(),
@@ -72,7 +72,7 @@ impl Target {
     }
 
     fn apply(&self, desktop: &mut Desktop, key: TabId, modes: WorkModes, cx: &mut Cx) {
-        if desktop.covered()
+        if desktop.state(cx).covered()
             || !desktop.visible_conversation(key, cx)
             || Self::read(desktop, key, cx).as_ref() != Some(self)
         {

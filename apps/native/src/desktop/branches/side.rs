@@ -76,8 +76,9 @@ impl Desktop {
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_side_editor(&self, w: &Window, cx: &gpui::App) -> bool {
-        let key = self.active;
-        if self.covered() || self.popover.is_some() || !self.side_focused(w, cx) {
+        let key = self.state(cx).active;
+        if self.state(cx).covered() || self.state(cx).popover.is_some() || !self.side_focused(w, cx)
+        {
             return false;
         }
         if let Some(side) = self.side_of(key, cx) {
@@ -147,7 +148,7 @@ impl Desktop {
         let allowed = !self.closing_side(&chat.id)
             && self.branches.pending(parent, false).is_none()
             && self.active_conversation(key, cx)
-            && !self.covered()
+            && !self.state(cx).covered()
             && !tab.uncertain
             && tab.active_turn().is_none()
             && tab.pending_branch.is_none()
@@ -327,7 +328,7 @@ impl Desktop {
             return None;
         }
         self.tabs.iter().find_map(|(&key, tab)| {
-            (tab.session.as_ref() == Some(&chat.id) && self.layout.pane(key).is_none())
+            (tab.session.as_ref() == Some(&chat.id) && self.state(cx).layout.pane(key).is_none())
                 .then_some(key)
         })
     }
@@ -340,14 +341,24 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn active_conversation(&self, key: TabId, cx: &App) -> bool {
-        !self.on_remote_tab()
-            && ((self.active == key && !self.side_replaces(key, cx))
-                || self.side_of(self.active, cx) == Some(key))
+        let state = self.state(cx);
+        state.active_conversation(
+            key,
+            self.side_replaces(key, cx),
+            self.side_of(state.active, cx),
+        )
     }
 
     pub(in crate::desktop) fn visible_conversation(&self, key: TabId, cx: &App) -> bool {
-        self.visible_tabs()
-            .any(|k| (k == key && !self.side_replaces(k, cx)) || self.side_of(k, cx) == Some(key))
+        let state = self.state(cx);
+        state.visible_conversation(
+            key,
+            self.side_replaces(key, cx),
+            &self.tabs,
+            state
+                .visible_tabs(&self.tabs)
+                .find(|&main| self.side_of(main, cx) == Some(key)),
+        )
     }
 
     fn ambiguous_side(&self, parent: &str, cx: &App) -> bool {
@@ -386,9 +397,9 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn side_focused(&self, w: &Window, cx: &gpui::App) -> bool {
-        self.side_shown(self.active, cx)
+        self.side_shown(self.state(cx).active, cx)
             && self
-                .summary(self.active, cx)
+                .summary(self.state(cx).active, cx)
                 .and_then(|s| self.branches.cards.focus.get(&s.id))
                 .is_some_and(|focus| focus.contains_focused(w, cx))
     }
@@ -398,7 +409,7 @@ impl Desktop {
             return;
         }
         if self.active_conversation(key, cx)
-            && !self.covered()
+            && !self.state(cx).covered()
             && !self.pages.is_expanded()
             && let Some(tab) = self.tabs.get(&key)
         {
@@ -407,7 +418,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn open_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if self.covered() || self.active != key || !self.dismiss(cx) {
+        if self.state(cx).covered() || self.state(cx).active != key || !self.dismiss(cx) {
             return;
         }
         let Some(parent) = self
@@ -473,10 +484,10 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn close_side_tab(&mut self, parent: &str, w: &mut Window, cx: &mut Cx) {
-        let key = self.active;
+        let key = self.state(cx).active;
         if self.summary(key, cx).is_none_or(|s| s.id != parent)
             || self.branches.pending(parent, false).is_some()
-            || self.covered()
+            || self.state(cx).covered()
         {
             return;
         }
@@ -500,7 +511,7 @@ impl Desktop {
         if self.branches.cards.shown.remove(&parent) {
             self.branches.cards.reopen.insert(parent);
         }
-        if self.active == key {
+        if self.state(cx).active == key {
             self.focus_editor(w, cx);
         }
         self.escape = None;
@@ -592,9 +603,9 @@ impl Desktop {
         if self.ensure_side(parent, w, cx)
             && focused
             && self
-                .summary(self.active, cx)
+                .summary(self.state(cx).active, cx)
                 .is_some_and(|s| s.id == parent)
-            && let Some(child) = self.side_of(self.active, cx)
+            && let Some(child) = self.side_of(self.state(cx).active, cx)
         {
             self.focus_conversation(child, w, cx);
         }
@@ -609,9 +620,9 @@ impl Desktop {
         self.closed_side_panel(parent);
         if shown
             && self
-                .summary(self.active, cx)
+                .summary(self.state(cx).active, cx)
                 .is_some_and(|s| s.id == parent)
-            && !self.covered()
+            && !self.state(cx).covered()
         {
             self.focus_editor(w, cx);
         }
@@ -632,10 +643,10 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.active != key {
+        if self.state(cx).active != key {
             self.activate(key, w, cx);
         }
-        if self.active != key {
+        if self.state(cx).active != key {
             return;
         }
         if self.side_shown(key, cx) && self.branches.cards.narrow.contains(&key) {

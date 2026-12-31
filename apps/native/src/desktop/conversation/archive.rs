@@ -54,10 +54,10 @@ impl Desktop {
                     p,
                     cx,
                     move |this, window, cx| {
-                        if this.covered()
+                        if this.state(cx).covered()
                             || !this.online
                             || this.closing()
-                            || !this.visible_tabs().any(|k| k == key)
+                            || !this.state(cx).visible_tabs(&this.tabs).any(|k| k == key)
                         {
                             return;
                         }

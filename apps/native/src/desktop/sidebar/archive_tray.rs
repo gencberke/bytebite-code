@@ -528,10 +528,10 @@ impl Desktop {
                     let Some(row) = page.rows.get(index) else {
                         return div();
                     };
-                    let selected = !self.covered()
+                    let selected = !self.state(cx).covered()
                         && self
                             .tabs
-                            .get(&self.active)
+                            .get(&self.state(cx).active)
                             .and_then(|t| t.archive.as_ref())
                             .is_some_and(|a| {
                                 a.details.session_id == row.details.session_id

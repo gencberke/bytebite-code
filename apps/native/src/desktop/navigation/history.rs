@@ -65,19 +65,19 @@ impl Navigation {
 
 impl Desktop {
     pub(in crate::desktop) fn record_reader_place(&mut self, cx: &App) -> bool {
-        let Some((peer, target)) = self.readers.selected() else {
+        let Some((peer, target)) = self.readers.selected(self.state(cx).remote) else {
             return false;
         };
         if matches!(self.navigation.places.get(self.navigation.index), Some(Place::Reader(r))
             if &r.peer == peer && &r.target == target)
             || !self
-                .focused_peer()
+                .focused_peer(cx)
                 .is_some_and(|view| view.read(cx).confirmed_destination())
             || !self.remote.readable(peer)
         {
             return false;
         }
-        let Some(label) = self.readers.selected_label() else {
+        let Some(label) = self.readers.selected_label(self.state(cx).remote) else {
             return false;
         };
         self.navigation.record(Place::Reader(Box::new(Visit {
@@ -100,7 +100,7 @@ impl Desktop {
                 }
                 !self.tabs.iter().any(|(&key, tab)| {
                     tab.session == *session
-                        && (tab.archive.is_some() || self.layout.pane(key).is_none())
+                        && (tab.archive.is_some() || self.state(cx).layout.pane(key).is_none())
                 })
             }
             Some(Place::Reader(r)) => {
@@ -116,7 +116,7 @@ impl Desktop {
             || nav.deferred_selection
             || nav.pending.is_some()
             || self.closing()
-            || (back && self.workspace_covered())
+            || (back && self.state(cx).workspace_covered())
             || self.search.is_some()
             || self.switching_peer
         {
@@ -125,13 +125,15 @@ impl Desktop {
         let eligible = |&index: &usize| {
             let current = match &nav.places[index] {
                 Place::Local(id) => {
-                    !self.on_remote_tab()
+                    !self.state(cx).on_remote_tab()
                         && self
                             .tabs
-                            .get(&self.active)
+                            .get(&self.state(cx).active)
                             .is_some_and(|t| t.session == *id)
                 }
-                Place::Reader(r) => self.readers.selected() == Some((&r.peer, &r.target)),
+                Place::Reader(r) => {
+                    self.readers.selected(self.state(cx).remote) == Some((&r.peer, &r.target))
+                }
             };
             !current && self.available_place(index, cx)
         };
@@ -143,15 +145,15 @@ impl Desktop {
         } else {
             (nav.index + 1..nav.places.len()).find(eligible)
         }?;
-        self.page_allows_history(index).then_some(index)
+        self.page_allows_history(index, cx).then_some(index)
     }
 
     // Forward can uncover Settings or Extensions when the engine accepts
     // a local selection. Other destinations require a visible workspace.
-    fn page_allows_history(&self, index: usize) -> bool {
-        !self.workspace_covered()
-            || ((self.settings || self.library)
-                && !self.onboarding()
+    fn page_allows_history(&self, index: usize, cx: &App) -> bool {
+        !self.state(cx).workspace_covered()
+            || ((self.state(cx).settings || self.state(cx).library)
+                && !self.state(cx).onboarding()
                 && self.external.is_none()
                 && matches!(self.navigation.places.get(index), Some(Place::Local(_))))
     }
@@ -163,13 +165,13 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        origin == self.focused_tab()
+        origin == self.state(cx).focused_tab()
             && self.online
             && !self.closing()
-            && self.page_allows_history(index)
+            && self.page_allows_history(index, cx)
             && self.can_leave_page(cx)
             && self.search.is_none()
-            && self.popover.is_none()
+            && self.state(cx).popover.is_none()
             && !self.pages.is_expanded()
             && !self.modal_blocks_input(w, cx)
             && self.can_select_tab(cx)
@@ -177,7 +179,7 @@ impl Desktop {
     }
 
     fn can_leave_page(&self, cx: &App) -> bool {
-        !self.library || self.extensions.read(cx).can_leave()
+        !self.state(cx).library || self.extensions.read(cx).can_leave()
     }
 
     pub(in crate::desktop) fn navigate(&mut self, back: bool, w: &mut Window, cx: &mut Cx) {
@@ -192,7 +194,7 @@ impl Desktop {
             Place::Local(session) => return self.request_selection(session, Some(index), cx),
             Place::Reader(visit) => visit,
         };
-        let origin = self.focused_tab();
+        let origin = self.state(cx).focused_tab();
         let token = id();
         self.navigation.pending = Some((
             token.clone(),
@@ -262,7 +264,7 @@ impl Desktop {
         let previous = std::mem::replace(&mut self.navigation.index, index);
         let opened = if let Some(key) = self.readers.existing(&visit.peer, &visit.target, cx) {
             self.focus_reader(key, w, cx);
-            self.focused_tab() == key
+            self.state(cx).focused_tab() == key
         } else {
             self.open_related_reader(
                 visit.peer.clone(),

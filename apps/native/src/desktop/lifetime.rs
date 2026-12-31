@@ -49,7 +49,7 @@ impl Desktop {
             peer.update(cx, |view, cx| view.set_window_visible(visible, cx));
         }
         if visible {
-            self.resume_detail_tasks(self.active, cx);
+            self.resume_detail_tasks(self.state(cx).active, cx);
             cx.notify();
         } else {
             self.sidebar_clock = None;
@@ -113,8 +113,7 @@ impl Desktop {
         }
         !self.switching_peer
             && !self.importing()
-            && self
-                .layout
+            && self.state(cx).layout
                 .keys()
                 .into_iter()
                 .all(|key| self.readers.contains(key) || self.allow_queue_close(key, cx))

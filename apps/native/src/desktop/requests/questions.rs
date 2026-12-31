@@ -259,7 +259,7 @@ impl Desktop {
         w: &Window,
         cx: &App,
     ) -> Option<acceptance::QuestionState> {
-        let control = self.request_control(self.active, cx)?;
+        let control = self.request_control(self.state(cx).active, cx)?;
         let dock = self.responses.dock(control);
         let target = dock.targets.first()?;
         if dock.targets.len() != 1 {

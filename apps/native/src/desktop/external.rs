@@ -62,8 +62,14 @@ impl Desktop {
             .is_some_and(|state| state.dialog.busy())
     }
 
+    fn take_import(&mut self, cx: &mut App) -> Option<Import> {
+        let import = self.external.take()?;
+        self.window_state
+            .update(cx, |state, _| state.importing = false);
+        Some(import)
+    }
     pub(super) fn disconnect_import(&mut self, cx: &mut App) {
-        let Some(import) = self.external.take() else {
+        let Some(import) = self.take_import(cx) else {
             return;
         };
         if import.opening.is_some() {
@@ -83,7 +89,7 @@ impl Desktop {
         if self.importing() {
             return false;
         }
-        if self.external.take().is_some() {
+        if self.take_import(cx).is_some() {
             cx.notify();
         }
         true
@@ -96,17 +102,17 @@ impl Desktop {
         if !self.online
             || self.closing()
             || self.storage_unavailable(cx)
-            || self.on_remote_tab()
-            || self.settings
-            || self.library
+            || self.state(cx).on_remote_tab()
+            || self.state(cx).settings
+            || self.state(cx).library
             || self.search.is_some()
-            || self.onboarding()
+            || self.state(cx).onboarding()
             || tab.session.is_some()
             || tab.archive.is_some()
             || tab.sending.is_some()
             || tab.uncertain
             || self.configuration.blocked(None).is_some()
-            || !self.visible_tabs().any(|k| k == key)
+            || !self.state(cx).visible_tabs(&self.tabs).any(|k| k == key)
         {
             return None;
         }
@@ -168,7 +174,7 @@ impl Desktop {
                     {
                         return;
                     }
-                    if this.active != key {
+                    if this.state(cx).active != key {
                         this.activate(key, w, cx);
                     }
                     if this.import_target(key, cx).as_ref() != Some(&shown) {
@@ -178,6 +184,8 @@ impl Desktop {
                     this.pages.cover();
                     let focus = cx.focus_handle();
                     focus.focus(w, cx);
+                    this.window_state
+                        .update(cx, |state, _| state.importing = true);
                     this.external = Some(Import {
                         target: shown.clone(),
                         dialog: Dialog::new(shown.root.clone(), shown.sources.clone(), focus),
@@ -197,7 +205,7 @@ impl Desktop {
     }
 
     pub(super) fn end_import(&mut self, w: &mut Window, cx: &mut Cx) {
-        if self.external.take().is_some() {
+        if self.take_import(cx).is_some() {
             self.sync_surface(w, cx);
             self.focus_editor(w, cx);
         }
@@ -206,7 +214,7 @@ impl Desktop {
     fn current_import(&self, generation: Uuid, cx: &App) -> bool {
         self.external.as_ref().is_some_and(|state| {
             state.generation == generation
-                && state.target.key == self.active
+                && state.target.key == self.state(cx).active
                 && self.import_target(state.target.key, cx).as_ref() == Some(&state.target)
         })
     }
@@ -364,7 +372,7 @@ impl Desktop {
                 .is_some_and(|origin| origin.revision == choice.revision);
         let id = id.clone();
         if matches {
-            self.external = None;
+            self.take_import(cx);
             self.open(Some(id), true, w, cx);
         } else {
             self.notices.show(

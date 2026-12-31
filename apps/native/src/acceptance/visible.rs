@@ -139,12 +139,12 @@ pub(super) fn generated<'a>(
     if !w.is_visible()
         || !w.is_window_active()
         || frame.window != w.window_handle()
-        || d.covered()
-        || d.popover.is_some()
+        || d.state(cx).covered()
+        || d.state(cx).popover.is_some()
     {
         return None;
     }
-    let key = d.active;
+    let key = d.state(cx).active;
     let tab = d.tabs.get(&key)?;
     let turn = tab.history.as_ref()?.control.latest_turn.as_ref()?;
     let fold = format!("turn-files-{key}-{}-{}", tab.generation, turn.id);
@@ -170,7 +170,7 @@ pub(super) fn generated<'a>(
 
 pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
     if let Some(search) = d.search.as_ref().filter(|s| s.read(cx).is_find())
-        && let Some(tab) = d.tabs.get(&d.active)
+        && let Some(tab) = d.tabs.get(&d.state(cx).active)
     {
         state["find_position"] = json!(search.read(cx).driver_find_position());
         let list = &tab.list;
@@ -194,7 +194,7 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
         state["find_edge"] = json!(edge);
     }
     if cx.has_global::<HistoryRoute>()
-        && let Some(tab) = d.tabs.get(&d.active)
+        && let Some(tab) = d.tabs.get(&d.state(cx).active)
     {
         let list = &tab.list;
         let index = list.logical_scroll_top().item_ix;
@@ -243,8 +243,10 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
     let Some(frame) = cx.try_global::<PaneFrames>() else {
         return;
     };
-    let visible =
-        w.is_visible() && w.is_window_active() && frame.window == w.window_handle() && !d.covered();
+    let visible = w.is_visible()
+        && w.is_window_active()
+        && frame.window == w.window_handle()
+        && !d.state(cx).covered();
     state["generated_files"] = json!(
         generated(d, w, cx)
             .unwrap_or_default()
@@ -253,7 +255,7 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
             .collect::<Vec<_>>()
     );
     state["pane_rows"] = Value::Array(
-        d.visible_tabs()
+        d.state(cx).visible_tabs(&d.tabs)
             .filter_map(|key| {
                 let tab = d.tabs.get(&key)?;
                 let history = tab.history.as_ref()?;
@@ -278,7 +280,7 @@ pub(super) fn inspect(d: &Desktop, w: &Window, cx: &App, state: &mut Value) {
                     }
                 }
                 Some(json!({
-                    "sessionId":turn.session_id, "turnId":turn.id, "active":key == d.active,
+                    "sessionId":turn.session_id, "turnId":turn.id, "active":key == d.state(cx).active,
                     "status":turn.status, "prompt":prompt, "reply":reply.unwrap_or_default(),
                     "lineVisible":status, "replyVisible":reply.is_some()
                 }))

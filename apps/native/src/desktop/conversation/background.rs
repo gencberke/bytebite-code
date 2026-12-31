@@ -39,11 +39,11 @@ impl Origin {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        d.active == key
+        d.state(cx).active == key
             && d.active_conversation(key, cx)
-            && !d.covered()
+            && !d.state(cx).covered()
             && !d.closing()
-            && d.popover.is_none()
+            && d.state(cx).popover.is_none()
             && !d.modal_blocks_input(w, cx)
             && d.navigation.revision == self.revision
             && self.prior == w.focused(cx)
@@ -112,7 +112,7 @@ impl Desktop {
         if self.side_shown(key, cx) {
             self.hide_side(key, w, cx);
         }
-        if self.side_shown(key, cx) || self.active != key {
+        if self.side_shown(key, cx) || self.state(cx).active != key {
             return;
         }
         self.close_search(w, cx);
@@ -161,10 +161,10 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_focused_task(&self, w: &Window) -> Option<&str> {
+    pub(in crate::desktop) fn driver_focused_task(&self, w: &Window, cx: &App) -> Option<&str> {
         let task = self
             .tabs
-            .get(&self.active)?
+            .get(&self.state(cx).active)?
             .conversation
             .navigator
             .task
@@ -287,7 +287,7 @@ impl Desktop {
         if !self.online
             || self.closing()
             || self.switching_peer
-            || self.workspace_covered()
+            || self.state(cx).workspace_covered()
             || !self.visible_conversation(key, cx)
             || self.model.read(cx).snapshot.epoch != address.epoch
             || !self

@@ -143,8 +143,8 @@ impl Desktop {
         from_turn: bool,
         cx: &mut Cx,
     ) {
-        if self.covered()
-            || self.active != key
+        if self.state(cx).covered()
+            || self.state(cx).active != key
             || self.summary(key, cx).is_none_or(|s| s.id != source)
             || self.branches.pending(source, true).is_some()
         {
@@ -189,7 +189,11 @@ impl Desktop {
     }
 
     fn dispatch_launch(&mut self, key: TabId, id: &str, fresh: Option<Intent>, cx: &mut Cx) {
-        if self.active != key || self.covered() || self.closing() || !self.online {
+        if self.state(cx).active != key
+            || self.state(cx).covered()
+            || self.closing()
+            || !self.online
+        {
             return;
         }
         let parent = if fresh.is_some() {
@@ -433,9 +437,9 @@ impl Desktop {
             .origins
             .get(token)
             .is_some_and(|o| o.current(self, cx))
-            && !self.covered()
+            && !self.state(cx).covered()
             && !self.closing()
-            && self.popover.is_none()
+            && self.state(cx).popover.is_none()
             && row.side_chat_expires_at_ms.is_none()
             && self
                 .model
@@ -532,7 +536,7 @@ impl Desktop {
 
     pub(super) fn side_undo_toast(&self, key: TabId, p: Palette, cx: &Cx) -> Option<Div> {
         let parent = &self.summary(key, cx)?.id;
-        if self.active != key || self.branches.closing.contains_key(parent) {
+        if self.state(cx).active != key || self.branches.closing.contains_key(parent) {
             return None;
         }
         let undo = if let Some(undo) = self.undo_side_draft(key, p, cx) {

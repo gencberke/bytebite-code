@@ -79,7 +79,9 @@ impl Desktop {
     pub(in crate::desktop) fn driver_detail_tasks(&self, cx: &App) -> Option<&[BackgroundTask]> {
         self.valid_details(cx)
             .filter(|s| {
-                self.popover == Some(Popover::Detail) && s.tasks.ready() && !s.tasks.failed()
+                self.state(cx).popover == Some(Popover::Detail)
+                    && s.tasks.ready()
+                    && !s.tasks.failed()
             })
             .map(|s| s.tasks.headers())
     }
@@ -87,9 +89,9 @@ impl Desktop {
     fn task_controls_ready(&self, state: &State, cx: &Cx) -> bool {
         self.online
             && !self.closing()
-            && (!self.covered() || self.visible_find(cx))
+            && (!self.state(cx).covered() || self.visible_find(cx))
             && !self.switching_peer
-            && self.popover == Some(Popover::Detail)
+            && self.state(cx).popover == Some(Popover::Detail)
             && state.agent_read.is_none()
             && state.agent_items.is_some()
             && state.tasks.ready()
@@ -102,7 +104,7 @@ impl Desktop {
     fn show_detail_task(&mut self, panel: Uuid, id: &str, w: &mut Window, cx: &mut Cx) {
         let Some(state) = self
             .valid_details(cx)
-            .filter(|s| s.panel == panel && self.popover == Some(Popover::Detail))
+            .filter(|s| s.panel == panel && self.state(cx).popover == Some(Popover::Detail))
         else {
             return;
         };

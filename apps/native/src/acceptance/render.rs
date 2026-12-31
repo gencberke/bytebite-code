@@ -94,7 +94,7 @@ pub(super) fn begin(
         .count()
         .saturating_sub(usize::from(kind != Input::Send));
     let (key, session_id, turn_id, valid) = desktop.read_with(cx, |desktop, cx| {
-        let key = desktop.active;
+        let key = desktop.state(cx).active;
         let tab = &desktop.tabs[&key];
         let editor = tab.input.read(cx).value();
         let turn = tab
@@ -158,7 +158,7 @@ fn sample_callback(window: &Window, desktop: WeakEntity<Desktop>, index: usize) 
             && row.callbacks.len() < 2048
             && desktop
                 .read_with(cx, |d, _| {
-                    d.active == probe.key
+                    d.state(cx).active == probe.key
                         && d.tabs
                             .get(&probe.key)
                             .and_then(|tab| tab.active_turn())

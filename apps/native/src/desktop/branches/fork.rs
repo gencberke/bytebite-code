@@ -14,7 +14,7 @@ pub(super) struct Origin {
 
 impl Origin {
     pub(super) fn current(&self, desktop: &Desktop, cx: &App) -> bool {
-        self.key == desktop.active
+        self.key == desktop.state(cx).active
             && self.revision == desktop.navigation.revision
             && self.epoch == desktop.model.read(cx).snapshot.epoch
             && desktop
@@ -100,9 +100,9 @@ impl MenuFork {
 
 impl Desktop {
     pub(super) fn branch_origin(&self, cx: &App) -> Option<Origin> {
-        let tab = self.tabs.get(&self.active)?;
+        let tab = self.tabs.get(&self.state(cx).active)?;
         Some(Origin {
-            key: self.active,
+            key: self.state(cx).active,
             session: tab.session.clone(),
             generation: tab.generation,
             revision: self.navigation.revision,
@@ -117,7 +117,7 @@ impl Desktop {
     ) -> Option<MenuFork> {
         let reference = row.provider_conversation_reference.as_ref()?;
         let check = self.model.read(cx).check(&row.provider_instance)?;
-        if self.covered()
+        if self.state(cx).covered()
             || !self.online
             || !ready(row)
             || row.remote_fork.is_some()
@@ -179,7 +179,7 @@ impl Desktop {
                 return;
             };
             this.launch(
-                this.active,
+                this.state(cx).active,
                 &target.source,
                 Intent::Fork { turn_id: point },
                 cx,
@@ -196,7 +196,7 @@ impl Desktop {
         cx: &mut Cx,
         apply: impl FnOnce(&mut Desktop, SessionControl, &mut Window, &mut Cx) + 'static,
     ) {
-        if !self.online || self.covered() || self.closing() || session.trim().is_empty() {
+        if !self.online || self.state(cx).covered() || self.closing() || session.trim().is_empty() {
             return;
         }
         let Some(origin) = self.branch_origin(cx) else {
@@ -222,9 +222,9 @@ impl Desktop {
                 this.branches.lookup = None;
                 if !origin.current(this, cx)
                     || !this.online
-                    || this.covered()
+                    || this.state(cx).covered()
                     || this.closing()
-                    || this.popover.is_some()
+                    || this.state(cx).popover.is_some()
                 {
                     return;
                 }

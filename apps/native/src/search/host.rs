@@ -19,10 +19,19 @@ pub(super) struct Selection {
 }
 
 impl Desktop {
+    pub(in crate::desktop) fn set_search(
+        &mut self,
+        search: Option<Entity<SearchView>>,
+        cx: &mut App,
+    ) -> Option<Entity<SearchView>> {
+        self.window_state
+            .update(cx, |state, _| state.searching = search.is_some());
+        std::mem::replace(&mut self.search, search)
+    }
     /// Find shares the workspace with editable fields. A click outside the
     /// bar has already chosen where the next keystroke should go.
     pub(in crate::desktop) fn close_search(&mut self, window: &mut Window, cx: &mut Cx) {
-        let Some(search) = self.search.take() else {
+        let Some(search) = self.set_search(None, cx) else {
             return;
         };
         let restore = !search.read(cx).is_find() || search.read(cx).focused(window, cx);
@@ -38,12 +47,16 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let from_peer = self.on_remote_tab();
-        if self.settings || self.onboarding() || (current && from_peer) || !self.dismiss(cx) {
+        let from_peer = self.state(cx).on_remote_tab();
+        if self.state(cx).settings
+            || self.state(cx).onboarding()
+            || (current && from_peer)
+            || !self.dismiss(cx)
+        {
             return;
         }
         // While reading a peer, active is only the parked local cursor.
-        let origin = self.focused_tab();
+        let origin = self.state(cx).focused_tab();
         let revision = self.navigation.revision;
         let local = self.tabs.get(&origin).filter(|_| !from_peer);
         let active = local.and_then(|t| t.session.clone());
@@ -88,8 +101,8 @@ impl Desktop {
                 if this.search.as_ref() != Some(source) {
                     return;
                 }
-                let focused = this.focused_tab();
-                let peer = this.on_remote_tab();
+                let focused = this.state(cx).focused_tab();
+                let peer = this.state(cx).on_remote_tab();
                 let selected = this
                     .tabs
                     .get(&focused)
@@ -193,7 +206,7 @@ impl Desktop {
             },
         )
         .detach();
-        self.search = Some(search);
+        self.set_search(Some(search), cx);
         self.pages.clear();
         self.sync_surface(window, cx);
     }
@@ -211,7 +224,7 @@ impl Desktop {
             return false;
         };
         if choice.expired
-            || self.focused_tab() != choice.origin
+            || self.state(cx).focused_tab() != choice.origin
             || self.navigation.revision != choice.revision
             || choice.epoch != self.model.read(cx).snapshot.epoch
             || !SearchContext::available(&self.model.read(cx).snapshot, &choice.session)
@@ -223,15 +236,15 @@ impl Desktop {
             self.select(
                 Some(choice.session.clone()),
                 choice.origin,
-                self.on_remote_tab(),
+                self.state(cx).on_remote_tab(),
                 Activation::Accepted,
                 window,
                 cx,
             );
         }
-        let focused = self.focused_tab();
+        let focused = self.state(cx).focused_tab();
         if !accepted
-            || self.on_remote_tab()
+            || self.state(cx).on_remote_tab()
             || self.tabs.get(&focused).and_then(Tab::ordinary_session)
                 != Some(choice.session.as_str())
         {
@@ -241,7 +254,7 @@ impl Desktop {
         self.search_picks
             .remember(source.read(cx).query(), &choice.session);
         if let (Some(position), Some(hit)) = (choice.position, choice.hit) {
-            self.search = Some(source.clone());
+            self.set_search(Some(source.clone()), cx);
             source.update(cx, |view, cx| view.reveal_hit(&hit, window, cx));
             self.load(focused, Some(position), window, cx);
         }
@@ -273,7 +286,7 @@ impl Desktop {
                 self.open(None, false, window, cx);
                 if self
                     .tabs
-                    .get(&self.active)
+                    .get(&self.state(cx).active)
                     .is_some_and(|t| t.session.is_none() && t.sending.is_none() && !t.intake.busy())
                 {
                     self.configure_workspace(root, Some(project.clone()), cx);
@@ -282,7 +295,7 @@ impl Desktop {
             AddProject => self.choose_folder(true, window, cx),
             Settings(page) => {
                 self.show_settings(false, window, cx);
-                if self.settings
+                if self.state(cx).settings
                     && let Some(page) = page
                 {
                     self.preferences
@@ -308,14 +321,14 @@ impl Desktop {
             Shortcuts => self.toggle(Popover::Shortcuts, window, cx),
             _ => {
                 let Some(s) = self
-                    .summary(self.active, cx)
+                    .summary(self.state(cx).active, cx)
                     .filter(|s| s.archive.is_none())
                 else {
                     return;
                 };
                 let session_id = s.id.clone();
                 match action {
-                    Stop(turn) => self.interrupt(self.active, turn, cx),
+                    Stop(turn) => self.interrupt(self.state(cx).active, turn, cx),
                     Find => self.show_search(true, window, cx),
                     Changes => self.toggle_changes(window, cx),
                     Files => {
@@ -325,7 +338,9 @@ impl Desktop {
                             .update(cx, |view, cx| view.browse_files(window, cx));
                     }
                     _ if s.delegated_by.is_some() => {}
-                    Fork(point) => self.create_fork(self.active, &session_id, point, false, cx),
+                    Fork(point) => {
+                        self.create_fork(self.state(cx).active, &session_id, point, false, cx)
+                    }
                     Pin(pinned) if s.pinned != *pinned => {
                         self.send(
                             Purpose::Other,

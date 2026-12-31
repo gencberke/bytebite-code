@@ -125,7 +125,7 @@ impl Desktop {
         else {
             return;
         };
-        if !matches!(&self.popover,Some(Popover::Session(id)) if id==session) {
+        if !matches!(&self.state(cx).popover,Some(Popover::Session(id)) if id==session) {
             return;
         }
         self.sidebar_state.session_edit = Some(Edit {
@@ -152,7 +152,7 @@ impl Desktop {
         };
         if edit.pending.is_some()
             || !edit.current(self.model.read(cx))
-            || !matches!(&self.popover,Some(Popover::Session(id)) if id==&edit.session)
+            || !matches!(&self.state(cx).popover,Some(Popover::Session(id)) if id==&edit.session)
         {
             return;
         }
@@ -440,7 +440,7 @@ impl Desktop {
 
     pub(super) fn request_session_archive(&mut self, session: &str, w: &mut Window, cx: &mut Cx) {
         if self.editing_session()
-            || !matches!(&self.popover, Some(Popover::Session(id)) if id == session)
+            || !matches!(&self.state(cx).popover, Some(Popover::Session(id)) if id == session)
         {
             return;
         }
@@ -473,22 +473,24 @@ impl Desktop {
         let focus = w.focused(cx);
         self.toggle(Popover::Session(target.to_owned()), w, cx);
         if w.last_input_was_keyboard()
-            && matches!(&self.popover, Some(Popover::Session(id)) if id == target)
+            && matches!(&self.state(cx).popover, Some(Popover::Session(id)) if id == target)
         {
-            self.menu_return = focus;
+            self.window_state
+                .update(cx, |state, _| state.menu_return = focus);
             self.session_menu_rename.focus(w, cx);
         }
     }
 
     pub(super) fn toggle_peer_actions(&mut self, row: &tip::PeerRow, w: &mut Window, cx: &mut Cx) {
         let which = Popover::PeerSession(row.clone());
-        if self.popover.as_ref() != Some(&which) && !row.current(self, w, cx) {
+        if self.state(cx).popover.as_ref() != Some(&which) && !row.current(self, w, cx) {
             return;
         }
         let focus = w.focused(cx);
         self.toggle(which.clone(), w, cx);
-        if w.last_input_was_keyboard() && self.popover.as_ref() == Some(&which) {
-            self.menu_return = focus;
+        if w.last_input_was_keyboard() && self.state(cx).popover.as_ref() == Some(&which) {
+            self.window_state
+                .update(cx, |state, _| state.menu_return = focus);
             self.session_menu_rename.focus(w, cx);
         }
     }
@@ -539,6 +541,7 @@ impl Desktop {
             return self.session_dialog(edit, p, cx);
         }
         let from_tab = self
+            .state(cx)
             .menu_trigger
             .as_ref()
             .is_some_and(|id| id.starts_with("tab-actions-"));
@@ -747,7 +750,7 @@ impl Desktop {
                 .map(|button| {
                     #[cfg(feature = "driver")]
                     let button = button.relative().child(acceptance::control_target(
-                        self.active,
+                        self.state(cx).active,
                         acceptance::Control::Archive(acceptance::ArchiveControl::Archive),
                     ));
                     keys.item(button, "archive", None, cx)

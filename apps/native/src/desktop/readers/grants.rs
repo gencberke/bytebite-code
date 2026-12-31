@@ -13,7 +13,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         self.navigation.retain_grants(directory);
-        let old = self.focused_tab();
+        let old = self.state(cx).focused_tab();
         let mut gone = Vec::new();
         self.readers.entries.retain(|&key, tab| {
             if directory.is_some_and(|d| d.retains_read_grant(&tab.peer)) {
@@ -33,6 +33,7 @@ impl Desktop {
         // A hash map must not decide which neighboring tab survives.
         gone.sort_unstable();
         let displaced = self
+            .state(cx)
             .layout
             .panes
             .iter()
@@ -41,7 +42,9 @@ impl Desktop {
             .collect::<Vec<_>>();
         let mut focus = Some(old);
         for key in gone {
-            let next = self.layout.remove(key);
+            let next = self
+                .window_state
+                .update(cx, |state, _| state.layout.remove(key));
             if focus == Some(key) {
                 focus = next;
             }
@@ -50,25 +53,30 @@ impl Desktop {
         // Never open a different computer as a side effect of revocation.
         // A surviving mounted pane can keep focus. A hidden remote-only
         // neighbor remains a destination with an explicit retry.
-        for pane in &mut self.layout.panes {
-            if displaced.contains(&pane.slot)
-                && self
-                    .readers
-                    .entries
-                    .get(&pane.current)
-                    .is_some_and(|t| t.view.is_none())
-                && let Some(&local) = pane.tabs.iter().find(|k| self.tabs.contains_key(k))
-            {
-                if focus == Some(pane.current) {
-                    focus = Some(local);
+        self.window_state.update(cx, |state, _| {
+            for pane in &mut state.layout.panes {
+                if displaced.contains(&pane.slot)
+                    && self
+                        .readers
+                        .entries
+                        .get(&pane.current)
+                        .is_some_and(|t| t.view.is_none())
+                    && let Some(&local) = pane.tabs.iter().find(|k| self.tabs.contains_key(k))
+                {
+                    if focus == Some(pane.current) {
+                        focus = Some(local);
+                    }
+                    pane.current = local;
                 }
-                pane.current = local;
             }
-        }
+        });
         if focus.is_none()
             && let Some(key) = self.make_tab(None, window, cx)
         {
-            if self.layout.open(0, key, false) {
+            if self
+                .window_state
+                .update(cx, |state, _| state.layout.open(0, key, false))
+            {
                 focus = Some(key);
             } else {
                 self.tabs.remove(&key);
@@ -78,17 +86,22 @@ impl Desktop {
         if changed {
             self.branches.navigated();
             self.escape = None;
-            self.readers.focused = focus.filter(|&key| self.readers.contains(key));
-            self.sidebar_state.visiting_archive =
-                self.readers.selected().is_some_and(|(_, t)| t.archived);
-            if !self.on_remote_tab() {
-                self.active = focus.unwrap_or_default();
+            let remote = focus.filter(|&key| self.readers.contains(key));
+            self.window_state
+                .update(cx, |state, _| state.remote = remote);
+            self.sidebar_state.visiting_archive = self
+                .readers
+                .selected(self.state(cx).remote)
+                .is_some_and(|(_, t)| t.archived);
+            if !self.state(cx).on_remote_tab() {
+                self.window_state
+                    .update(cx, |state, _| state.active = focus.unwrap_or_default());
                 self.resume_local_selection(cx);
             }
         }
         self.rebuild_sidebar(cx);
         self.sync_surface(window, cx);
-        if changed && self.popover.is_none() && self.search.is_none() {
+        if changed && self.state(cx).popover.is_none() && self.search.is_none() {
             self.focus_editor(window, cx);
         }
         cx.notify();

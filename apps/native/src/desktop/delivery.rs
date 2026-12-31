@@ -53,7 +53,7 @@ impl Desktop {
                 if this.tabs.contains_key(&key) && (!this.persist(key, cx) || warned) {
                     cx.notify();
                 }
-                if key == this.active
+                if key == this.state(cx).active
                     && this.tabs.get(&key).is_some_and(|tab| {
                         tab.session.is_none()
                             && tab.draft == Draft::default()
@@ -106,7 +106,7 @@ impl Desktop {
 
     pub(super) fn flush_drafts(&mut self, cx: &mut App) -> bool {
         let mut saved = true;
-        for key in self.layout.keys() {
+        for key in self.state(cx).layout.keys() {
             // Try every modified tab even if another write failed.
             if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) {
                 saved &= self.persist(key, cx);
@@ -172,8 +172,8 @@ impl Desktop {
             || self.pages.is_expanded()
             || self.modal_blocks_input(window, cx)
             || self.attachment_open(cx)
-            || self.covered()
-            || self.popover.is_some()
+            || self.state(cx).covered()
+            || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)
             || !self.tabs.get(&key).is_some_and(|t| {
                 t.archive.is_none() && t.sending.is_none() && !t.input.read(cx).is_composing()
@@ -457,7 +457,9 @@ impl Desktop {
                     .update(cx, |archive, cx| archive.receipt(token, &result, cx))
                 {
                     Some(RestoreReceipt::Handled) => return,
-                    Some(RestoreReceipt::Unshown(error)) if self.settings || self.onboarding() => {
+                    Some(RestoreReceipt::Unshown(error))
+                        if self.state(cx).settings || self.state(cx).onboarding() =>
+                    {
                         self.preferences
                             .update(cx, |prefs, cx| prefs.show_archive_error(error, cx));
                         return;
@@ -627,7 +629,7 @@ impl Desktop {
             .filter(|proof| first && proof.receipt().accepted)
             .and_then(|proof| proof.receipt().session_id.as_deref())
             .and_then(|id| {
-                self.layout.keys().into_iter().find(|k| {
+                self.state(cx).layout.keys().into_iter().find(|k| {
                     *k != key
                         && self
                             .tabs

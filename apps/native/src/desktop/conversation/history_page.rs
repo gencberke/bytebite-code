@@ -370,7 +370,7 @@ impl Scope {
         let highlighted = !History::needs_message_pages(value)
             && desktop.search.as_ref().is_some_and(|s| {
                 s.read(cx).reveal().is_some_and(|hit| {
-                    self.key == desktop.active
+                    self.key == desktop.state(cx).active
                         && self.ready(desktop, cx)
                         && hit.references(&self.turn, item, field)
                 })

@@ -32,7 +32,7 @@ fn neighbor<'a>(projects: &'a [Project], current: &Project, up: bool) -> Option<
 
 impl Desktop {
     fn project_current(&self, project: &Project, cx: &App) -> bool {
-        self.popover.as_ref() == Some(&Popover::Project(project.id.clone()))
+        self.state(cx).popover.as_ref() == Some(&Popover::Project(project.id.clone()))
             && self
                 .model
                 .read(cx)

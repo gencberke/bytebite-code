@@ -94,7 +94,7 @@ impl Desktop {
                             this.recovery.backoff.gap(Instant::now());
                             this.disconnect_import(cx);
                             this.sync_usage_watch(cx);
-                            this.retain_inherited();
+                            this.retain_inherited(cx);
                             this.inspector.update(cx, |view, cx| view.hide(cx));
                             this.sync_other_panel(true, window, cx);
                             this.notifications.disconnected();
@@ -144,7 +144,10 @@ impl Desktop {
         // The old model still owns Side chat links. Close the focused tab
         // last so its replacement is a survivor, even after a bulk removal.
         let mut removed = self.composers.removals_through(next);
-        if let Some(id) = self.tabs.get(&self.active).and_then(|t| t.session.as_ref())
+        if let Some(id) = self
+            .tabs
+            .get(&self.state(cx).active)
+            .and_then(|t| t.session.as_ref())
             && let Some(i) = removed.iter().position(|item| item == id)
         {
             let focused = removed.swap_remove(i);
@@ -193,7 +196,7 @@ impl Desktop {
             |id: &str| self.model.read(cx).session(id).is_some() && model.session(id).is_none();
         let active = self
             .tabs
-            .get(&self.focused_tab())
+            .get(&self.state(cx).focused_tab())
             .and_then(Tab::ordinary_session);
         self.navigation.cancel_unavailable(active, gone);
         let missing: HashSet<_> = self
@@ -249,7 +252,7 @@ impl Desktop {
             // change in the active session count.
             self.archive.update(cx, |archive, cx| archive.refresh(cx));
             // Close the active tab last so its fallback is a surviving neighbor.
-            let active = self.active;
+            let active = self.state(cx).active;
             for key in missing
                 .iter()
                 .copied()

@@ -174,10 +174,10 @@ impl Desktop {
             || control.runtime_present
             || control.restart_continuation.is_some()
             || control.waiting_for_background_tasks == Some(true)
-            || self.covered()
+            || self.state(cx).covered()
             || self.pages.is_expanded()
             || self.attachment_open(cx)
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || self.checkout.is_some()
             || snapshot.runtime_recovery_error.is_some()
             || self.configuration.blocked(Some(&request.parent)).is_some()

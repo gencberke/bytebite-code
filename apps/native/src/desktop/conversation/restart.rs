@@ -267,7 +267,7 @@ impl Desktop {
             }
             let current = match key {
                 Some(key)
-                    if !this.covered()
+                    if !this.state(cx).covered()
                         && this.visible_conversation(key, cx)
                         && !this.attachment_open(cx)
                         && !this.pages.is_expanded() =>

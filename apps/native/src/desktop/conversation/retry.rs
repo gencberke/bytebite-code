@@ -102,14 +102,14 @@ impl Desktop {
         let snapshot = &self.model.read(cx).snapshot;
         if !self.online
             || self.closing()
-            || self.covered()
+            || self.state(cx).covered()
             || self.storage_unavailable(cx)
             || snapshot.runtime_recovery_error.is_some()
             || self.is_side(key, cx)
             || !self.active_conversation(key, cx)
             || self.pages.is_expanded()
             || self.attachment_open(cx)
-            || self.popover.is_some()
+            || self.state(cx).popover.is_some()
             || self.checkout.is_some()
             || tab.archive.is_some()
             || tab.opening.is_some()

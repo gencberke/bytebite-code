@@ -189,6 +189,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn activity_menu(&self, p: Palette, cx: &Cx) -> Div {
         if self
+            .state(cx)
             .menu_trigger
             .as_ref()
             .is_some_and(|id| id.as_ref() == "activity-computers")
