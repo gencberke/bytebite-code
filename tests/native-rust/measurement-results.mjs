@@ -148,6 +148,23 @@ export function sceneMetrics(metrics, phase, from, to, cpuPercent) {
   if (Number.isFinite(cpuPercent)) metrics['scene.' + phase + '.cpuMsPerFrame'] = (cpuPercent * 10) / perSecond
 }
 
+// Scored phases that show an animated scene. Their cost comparison needs
+// drawn motion from both clients; a static or missing scene cannot pass.
+const movingPhases = new Set(['idle', 'toggle', 'newSession'])
+
+function scenePhaseMetrics(metrics, phase, intervals, cpuPercent) {
+  const spans = intervals.map(({ from, to }) => ({
+    frames: sceneFrames(to) - sceneFrames(from),
+    ms: to.at - from.at
+  }))
+  if (!spans.length || spans.some(({ frames, ms }) => !(frames > 0) || !(ms > 0))) return
+  const frames = spans.reduce((total, span) => total + span.frames, 0)
+  const ms = spans.reduce((total, span) => total + span.ms, 0)
+  const perSecond = (frames * 1000) / ms
+  metrics['scene.' + phase + '.framesPerSec'] = perSecond
+  if (Number.isFinite(cpuPercent)) metrics['scene.' + phase + '.cpuMsPerFrame'] = (cpuPercent * 10) / perSecond
+}
+
 // Deterministic work of the GPUI views between two marks. A redraw that comes
 // back shows here even when CPU time hides it. Diagnostic, never a score.
 export function viewWork(marks, turns) {
@@ -213,7 +230,7 @@ export function analyze(record) {
     require(rows.length >= 5 && rows[0].at <= at + 1000 && rows.at(-1).at >= next.at - 1000, 'insufficient ' +
       name +
       ' coverage')
-    activeIntervals.push({ name, round, screen, rows })
+    activeIntervals.push({ name, round, screen, rows, from: mark, to: next })
   }
   record.conditions = {
     dark,
@@ -409,7 +426,19 @@ export function analyze(record) {
       else metrics[name + '.' + key] = footprint(nearest, accept)
     }
   }
-  if (!history && !panes) sceneMetrics(metrics, 'idle', idle, start, metrics['app.idle.cpuPercent'])
+  if (!history && !panes) {
+    sceneMetrics(metrics, 'idle', idle, start, metrics['app.idle.cpuPercent'])
+    // Any active phase on a moving screen reports its drawn motion too.
+    const onScene = new Set(active.filter(({ screen }) => screen === 'newSession').map(({ name }) => name))
+    for (const phase of onScene) {
+      scenePhaseMetrics(
+        metrics,
+        phase,
+        active.filter(({ name }) => name === phase),
+        metrics['app.' + phase + '.cpuPercent']
+      )
+    }
+  }
   if (record.client === 'gpui') record.work = viewWork(record.marks, record.turns)
   record.helpers = helperLaunches(record.samples)
   record.diagnostics = observedLatency(record)
@@ -517,6 +546,16 @@ function verdict(values, rows, key) {
   // Memory and the scripted provider do not follow the frame rate.
   const drawn = !['scene', 'provider'].includes(scope) && !key.endsWith('MiB')
   const motion = rows['scene.' + phase + '.framesPerSec']
+  if (drawn && movingPhases.has(phase)) {
+    const measured = new Map((motion ?? []).map((row) => [row.pair, row]))
+    const missing = values.some(({ pair }) => {
+      const row = measured.get(pair)
+      return (
+        !row || !(row.beta > 0) || !(row.candidate > 0) || !Number.isFinite(row.beta) || !Number.isFinite(row.candidate)
+      )
+    })
+    if (missing) return 'missing motion'
+  }
   if (drawn && motion?.some(({ beta, candidate }) => Math.abs(candidate - beta) > beta * margin))
     return 'unequal motion'
   const sides = new Set(

@@ -115,6 +115,54 @@ test('active samples stay on their screen and round, with no setup or recovery i
   assert.deepEqual(summarize([{ number: 1, tauri: single, gpui: run }]).matched, [])
 })
 
+test('the toggle phase reports its drawn scene motion', () => {
+  const run = replay(2)
+  for (const mark of run.marks) mark.state.scene = { frames: mark.at / 125 }
+  analyze(run)
+  assert.equal(run.status, 'measured', run.reasons.join())
+  assert.equal(run.metrics['scene.idle.framesPerSec'], 8)
+  assert.equal(run.metrics['scene.toggle.framesPerSec'], 8)
+  assert.ok(Number.isFinite(run.metrics['scene.toggle.cpuMsPerFrame']))
+})
+
+test('a scored moving phase without motion evidence withholds its cost verdict', () => {
+  const run = (metrics) => ({ status: 'measured', conditions: {}, metrics })
+  const pair = (number, beta, candidate) => ({ number, tauri: run(beta), gpui: run(candidate) })
+
+  const missing = summarize([
+    pair(
+      1,
+      { 'app.toggle.cpuPercent': 4, 'app.toggle.meanMiB': 20 },
+      { 'app.toggle.cpuPercent': 3, 'app.toggle.meanMiB': 10 }
+    )
+  ])
+  assert.equal(missing.metrics['app.toggle.cpuPercent'].verdict, 'missing motion')
+  assert.equal(missing.metrics['app.toggle.meanMiB'].verdict, 'win')
+
+  const zero = summarize([
+    pair(
+      1,
+      { 'app.toggle.cpuPercent': 4, 'scene.toggle.framesPerSec': 0, 'app.toggle.energyJ': 2 },
+      { 'app.toggle.cpuPercent': 3, 'scene.toggle.framesPerSec': 0, 'app.toggle.energyJ': 1 }
+    )
+  ])
+  assert.equal(zero.metrics['app.toggle.cpuPercent'].verdict, 'missing motion')
+  assert.equal(zero.metrics['app.toggle.energyJ'].verdict, 'missing motion')
+
+  const partial = summarize([
+    pair(
+      1,
+      { 'app.toggle.cpuPercent': 4, 'scene.toggle.framesPerSec': 8 },
+      { 'app.toggle.cpuPercent': 3, 'scene.toggle.framesPerSec': 6 }
+    ),
+    pair(2, { 'app.toggle.cpuPercent': 4 }, { 'app.toggle.cpuPercent': 3 })
+  ])
+  assert.equal(partial.metrics['app.toggle.cpuPercent'].verdict, 'missing motion')
+
+  const noNewSession = summarize([pair(1, { 'app.newSession.cpuPercent': 4 }, { 'app.newSession.cpuPercent': 3 })])
+  assert.equal(noNewSession.metrics['app.newSession.cpuPercent'].verdict, 'missing motion')
+})
+
 test('late recovery isolates seconds 30 to 60 from animated idle and early cleanup', () => {
   const run = replay()
   const start = run.marks.find((m) => m.name === 'interrupted').at
