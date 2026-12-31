@@ -5,8 +5,9 @@ mod protocol;
 
 use async_channel::Sender;
 use gpui::{
-    AnyElement, App, Bounds, FocusHandle, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Pixels, Point, RenderImage, Styled, Window, canvas, div, px,
+    AnyElement, App, AppContext, Bounds, Context, Entity, FocusHandle, InteractiveElement,
+    IntoElement, MouseButton, ParentElement, Pixels, Point, Render, RenderImage, Styled, Window,
+    canvas, div, px,
 };
 use image::{Frame, RgbaImage};
 use protocol::{
@@ -43,9 +44,25 @@ struct Card {
     playback: RefCell<Option<bytebite_code_native::media::VideoPlayback>>,
 }
 
+/// A view of its own, so a new frame repaints this page and what contains it.
+/// Refreshing the window would also rebuild every cached view beside it.
+struct Surface(Rc<Card>);
+
+impl Render for Surface {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let card = self.0.clone();
+        canvas(
+            |_, _, _| (),
+            move |bounds, _, window, _| card.draw(bounds, window),
+        )
+        .size_full()
+    }
+}
+
 pub(crate) struct PageHost {
     child: Option<Child>,
     card: Rc<Card>,
+    surface: Entity<Surface>,
 }
 
 impl PageHost {
@@ -77,6 +94,7 @@ impl PageHost {
         });
         let host = Self {
             child: Some(child),
+            surface: cx.new(|_| Surface(card.clone())),
             card,
         };
         std::thread::Builder::new()
@@ -100,6 +118,7 @@ impl PageHost {
             })
             .map_err(|_| UNAVAILABLE)?;
         let card = Rc::downgrade(&host.card);
+        let surface = host.surface.downgrade();
         window
             .spawn(cx, async move |cx| {
                 while let Ok(event) = receive.recv().await {
@@ -120,11 +139,11 @@ impl PageHost {
                             }
                             let old = card.frame.replace(Some(image));
                             if cx
-                                .update(|window, _| {
+                                .update(|window, cx| {
                                     if let Some(old) = old {
                                         let _ = window.drop_image(old);
                                     }
-                                    window.refresh();
+                                    let _ = surface.update(cx, |_, cx| cx.notify());
                                 })
                                 .is_err()
                             {
@@ -136,7 +155,7 @@ impl PageHost {
                 }
                 if let Some(card) = card.upgrade() {
                     card.fail();
-                    let _ = cx.update(|window, _| window.refresh());
+                    let _ = surface.update(cx, |_, cx| cx.notify());
                 }
             })
             .detach();
@@ -222,7 +241,6 @@ impl PageHost {
         let motion = down.clone();
         let scroll = down.clone();
         let key = down.clone();
-        let paint = down.clone();
         div()
             .size_full()
             .track_focus(&self.card.focus)
@@ -265,13 +283,7 @@ impl PageHost {
                 });
                 cx.stop_propagation();
             })
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |bounds, _, window, _| paint.draw(bounds, window),
-                )
-                .size_full(),
-            )
+            .child(self.surface.clone())
             .into_any_element()
     }
 }
