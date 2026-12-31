@@ -30,6 +30,13 @@ today's marks at the left, the approved ones at the right. Use
 `session-list/filled-states:comparison` for every Session state, `inApp` for
 rows and tabs, and `providerStatus` for Settings.
 
+**Glass Session details ([D-105](../decisions.md#d-105-only-session-details-are-glass-over-the-scene)).**
+On 2026-12-31 the owner approved a quiet glass for the Session details card
+alone. This approves the design; the app does not have it yet. Pin `08f26ef6`,
+neutral, 2×, in [dark](../images/details-glass-dark.png) and
+[light](../images/details-glass-light.png). Use `session-view/details-glass:approvedCard`
+over the strongest scene, `standardScene` for the usual one and `today` to compare.
+
 **Activity filters and cards ([GEN-407](https://linear.app/gencberke/issue/GEN-407)).**
 On 2026-12-27 the owner approved the right sidebar in the
 [comparison](../images/activity-compact.png) and the [narrow layout](../images/activity-narrow.png).
