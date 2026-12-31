@@ -6,10 +6,11 @@
 //! link. Every image source is blocked so that neither the network, the
 //! filesystem nor `data:` URLs are read.
 //!
-//! `TextView` keeps its parsed document in window-scoped state keyed by the
-//! message id. Appending text during streaming is parsed incrementally and an
-//! unchanged message is not parsed again.
+//! A [`Document`] keeps the parsed text. Appending text during streaming is
+//! parsed incrementally and an unchanged message is not parsed again.
 
+mod document;
+pub use document::Document;
 mod fences;
 mod find;
 pub use find::Find;
@@ -33,29 +34,19 @@ pub(crate) fn render_illustration() -> bool {
     illustration::serve()
 }
 
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-    sync::OnceLock,
-    time::Duration,
-};
+use std::{sync::OnceLock, time::Duration};
 
 use gpui::{
     AnyElement, App, ClickEvent, ElementId, Entity, FontWeight, HighlightStyle, Hsla, ImageSource,
     InteractiveElement, IntoElement, MouseButton, Overflow, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, WhiteSpace, Window, div, px, relative, rems,
 };
-use gpui_base::{
-    Easing,
-    text::{CodeBlock, MarkdownExtensions, TableData, TextView, TextViewMotion, TextViewStyle},
-};
+use gpui_base::text::{CodeBlock, MarkdownExtensions, TableData, TextView, TextViewStyle};
 
 /// Reading line height of chat prose: 24px on 15px text.
 const READING_LINE_HEIGHT: f32 = 24.0 / 15.0;
 /// Code line height: 16px on 12px code.
 const CODE_LINE_HEIGHT: f32 = 16.0 / 12.0;
-const STREAM_FADE: Duration = Duration::from_millis(280);
-const STREAM_FADE_STAGGER: Duration = Duration::from_millis(10);
 const COPY_FEEDBACK: Duration = Duration::from_millis(1200);
 
 /// Parse configuration shared by every reply. Building it once keeps the
@@ -70,8 +61,8 @@ fn markdown_extensions() -> MarkdownExtensions {
 /// Render an assistant reply.
 ///
 /// `id` must be stable and unique per message while that message is on screen:
-/// it keys the parsed document, selection and copy feedback. `completed`
-/// switches off the streaming fade and enables table actions.
+/// it keys the parsed document, selection and copy feedback. `completed` ends
+/// the paced reveal and enables table actions.
 pub fn assistant(
     id: &str,
     text: &str,
@@ -88,6 +79,28 @@ pub fn assistant(
     markdown(id, text, mode, palette, Interactions::default(), window, cx)
 }
 
+/// The same for a caller that owns the document and reveals its new text.
+pub fn owned(
+    id: &str,
+    document: &Entity<Document>,
+    text: &str,
+    completed: bool,
+    palette: crate::theme::Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    let mode = if completed {
+        Mode::Plain
+    } else {
+        Mode::Streaming
+    };
+    let actions = Interactions {
+        document: Some(document),
+        ..Default::default()
+    };
+    markdown(id, text, mode, palette, actions, window, cx)
+}
+
 type OpenFile = Box<dyn Fn(crate::links::FileReference, &mut Window, &mut App) + Send + Sync>;
 
 /// Only a local, completed assistant message can attach a file handler.
@@ -101,6 +114,7 @@ pub struct Interactions<'a> {
     pub files: Option<FileLinks>,
     pub selection: Option<selection::Handler>,
     pub find: Option<&'a std::rc::Rc<Find>>,
+    pub document: Option<&'a Entity<Document>>,
 }
 
 /// Rich fences apply only to complete, settled assistant messages.
@@ -162,31 +176,61 @@ fn markdown(
         files,
         selection,
         find,
+        document: owner,
     } = actions;
     let files = files.map(std::sync::Arc::new);
-    let shared_text = cached_text(id, text, window, cx);
     let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
     let style = message_style(palette, mono);
-    let element_id = ElementId::Name(SharedString::from(format!("sphyrna.assistant/{id}")));
     let completed = mode != Mode::Streaming;
-    let motion = if completed || crate::theme::motion_reduced(palette.motion, cx.reduce_motion()) {
-        TextViewMotion::default()
-    } else {
-        TextViewMotion::default()
-            .with_stream_fade(STREAM_FADE)
-            .with_stream_fade_stagger(STREAM_FADE_STAGGER)
-            .with_stream_fade_easing(Easing::EaseOut)
-    };
 
     let code_id = id.to_string();
-    let view = match find {
-        Some(hit) => hit.view(text, palette, window, cx),
-        None => TextView::markdown(element_id, shared_text.clone()),
+    let (view, shared_text) = match find {
+        Some(hit) => (
+            hit.view(text, palette, window, cx),
+            cached_text(id, text, window, cx),
+        ),
+        None => {
+            let keyed;
+            let document = match owner {
+                Some(document) => document,
+                None => {
+                    keyed = window.use_keyed_state(
+                        SharedString::from(format!("sphyrna.assistant/{id}")),
+                        cx,
+                        |window, cx| Document::watching(text, window, cx),
+                    );
+                    &keyed
+                }
+            };
+            // Only a caller without its own document learns of new text here.
+            // Text that an owner did not reveal arrived out of sight.
+            let unseen = document.read(cx).unseen;
+            let paced = owner.is_none()
+                && !unseen
+                && !crate::theme::motion_reduced(palette.motion, cx.reduce_motion());
+            if completed || unseen || text != document.read(cx).text() {
+                let visible = window.is_visible();
+                document.update(cx, |document, cx| {
+                    document.unseen &= !visible;
+                    if completed || !paced {
+                        document.show(text, cx);
+                    } else {
+                        document.reveal(text, cx);
+                    }
+                });
+            }
+            let document = document.read(cx);
+            // Only the actions of a settled message quote its source.
+            let shared = if completed {
+                document.shared()
+            } else {
+                SharedString::default()
+            };
+            (TextView::new(&document.view), shared)
+        }
     };
     let mut view = secure_view(
-        view.style(style)
-            .markdown_extensions(markdown_extensions())
-            .motion(motion),
+        view.style(style).markdown_extensions(markdown_extensions()),
         files.clone(),
     )
     .code_block_actions(move |block, window, cx| {
@@ -245,8 +289,8 @@ fn secure_view(view: TextView, files: Option<std::sync::Arc<FileLinks>>) -> Text
     .image_source(blocked_image_source)
 }
 
-/// Keep the last `SharedString` handed to TextView so an unchanged message can
-/// be recognized by pointer without allocating or comparing its whole text.
+/// One allocation per text, so that a settled message's table snapshots can be
+/// recognized by pointer.
 fn cached_text(id: &str, text: &str, window: &mut Window, cx: &mut App) -> SharedString {
     let key = ElementId::Name(SharedString::from(format!("sphyrna.assistant.text/{id}")));
     let slot = window.use_keyed_state(key, cx, |_, _| SharedString::from(text.to_string()));
@@ -426,12 +470,23 @@ fn code_block_actions(
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let code = block.code().to_string();
-    let id = format!(
-        "{message_id}/code/{}",
-        block.span.as_ref().map_or(0, |span| span.start)
+    // The start of a block does not move while its reply grows, so the button
+    // keeps its hover, focus and notice. Copy takes the text of the last draw.
+    let code = block.code();
+    let id = match &block.span {
+        Some(span) => format!("{message_id}/code/{}", span.start),
+        None => format!("{message_id}/code/text/{code}"),
+    };
+    let copy = copy_button(
+        &id,
+        "code",
+        move || code.to_string(),
+        "Copy",
+        "Copied",
+        palette,
+        window,
+        cx,
     );
-    let copy = copy_button(&id, "code", code, "Copy", "Copied", palette, window, cx);
     let mut row = div().flex().flex_row().items_center().gap(px(8.));
     if let Some(lang) = block.lang().filter(|lang| !lang.is_empty()) {
         row = row.child(
@@ -468,30 +523,20 @@ impl CopyFeedback {
     }
 }
 
-fn copy_key(message_id: &str, kind: &str, value: &str) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    message_id.hash(&mut hasher);
-    kind.hash(&mut hasher);
-    value.hash(&mut hasher);
-    hasher.finish()
-}
-
 #[allow(clippy::too_many_arguments)]
 fn copy_button(
     message_id: &str,
     kind: &'static str,
-    value: String,
+    value: impl Fn() -> String + 'static,
     label: &'static str,
     copied_label: &'static str,
     palette: crate::theme::Palette,
     window: &mut Window,
     cx: &mut App,
 ) -> AnyElement {
-    let key = copy_key(message_id, kind, &value);
+    let key = SharedString::from(format!("sphyrna.assistant.copy/{kind}/{message_id}"));
     let state: Entity<CopyFeedback> =
-        window.use_keyed_state(("sphyrna.assistant.copy", key), cx, |_, _| {
-            CopyFeedback::default()
-        });
+        window.use_keyed_state(key.clone(), cx, |_, _| CopyFeedback::default());
     let (caption, text_color) = match &state.read(cx).result {
         Some(Ok(())) => (copied_label, palette.success),
         Some(Err(_)) => ("Copy failed", palette.danger),
@@ -500,9 +545,11 @@ fn copy_button(
     let hover_bg = palette.hover;
     let hover_fg = palette.foreground;
     let focus = palette.accent;
-    let value_for_click = value;
 
-    let button = div().id(("sphyrna.assistant.copy-button", key));
+    let button = div().id(ElementId::NamedChild(
+        std::sync::Arc::new(ElementId::Name(key)),
+        "button".into(),
+    ));
     #[cfg(feature = "driver")]
     let button = match (message_id, kind) {
         ("expanded", "table-markdown" | "table-csv") => button.children(table_target(kind, cx)),
@@ -528,9 +575,7 @@ fn copy_button(
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            state.update(cx, |feedback, cx| {
-                feedback.copy(value_for_click.clone(), cx)
-            });
+            state.update(cx, |feedback, cx| feedback.copy(value(), cx));
         })
         .child(caption)
         .into_any_element()

@@ -61,6 +61,7 @@ pub(super) fn actions(
                 .on_click(move |_, window, cx| {
                     cx.stop_propagation();
                     let view = cx.new(|_| Expanded {
+                        markdown: table_markdown(&source).into(),
                         source: source.clone(),
                         sorted: None,
                         files: files.clone(),
@@ -80,11 +81,13 @@ pub(super) fn actions(
 
 fn copy_actions(
     id: &str,
-    table: &TableData,
+    table: &Rc<TableData>,
     palette: Palette,
     window: &mut Window,
     cx: &mut App,
 ) -> Div {
+    // The exports are built on a click, not whenever the table is drawn.
+    let (markdown, csv) = (table.clone(), table.clone());
     div()
         .flex()
         .items_center()
@@ -94,7 +97,7 @@ fn copy_actions(
         .child(copy_button(
             id,
             "table-markdown",
-            table_markdown(table),
+            move || table_markdown(&markdown),
             "Copy as Markdown",
             "Markdown copied",
             palette,
@@ -104,7 +107,7 @@ fn copy_actions(
         .child(copy_button(
             id,
             "table-csv",
-            export_table_csv(table),
+            move || export_table_csv(&csv),
             "Copy as CSV",
             "CSV copied",
             palette,
@@ -115,7 +118,9 @@ fn copy_actions(
 
 struct Expanded {
     source: Rc<TableData>,
-    sorted: Option<(Sort, TableData)>,
+    sorted: Option<(Sort, Rc<TableData>)>,
+    /// The Markdown of the table in its current order.
+    markdown: SharedString,
     files: Option<Arc<FileLinks>>,
     palette: Palette,
 }
@@ -125,10 +130,11 @@ impl Render for Expanded {
         let Self {
             source,
             sorted,
+            markdown,
             files,
             palette,
         } = self;
-        let table = sorted.as_ref().map_or(source.as_ref(), |(_, data)| data);
+        let table = sorted.as_ref().map_or(&*source, |(_, data)| data);
         let mut toolbar = copy_actions("expanded", table, *palette, window, cx);
         if sorted.is_some() {
             let reset = Button::new("reset-table");
@@ -137,6 +143,7 @@ impl Render for Expanded {
             toolbar = toolbar.child(reset.ghost().xsmall().label("Reset order").on_click(
                 cx.listener(|view, _, _, cx| {
                     view.sorted = None;
+                    view.markdown = table_markdown(&view.source).into();
                     cx.notify();
                 }),
             ));
@@ -194,7 +201,9 @@ impl Render for Expanded {
                         .label(format!("{name} {arrow}"))
                         .accessibility_label(format!("Sort {name} {direction}"))
                         .on_click(cx.listener(move |view, _, _, cx| {
-                            view.sorted = Some((next, next.apply(&view.source)));
+                            let sorted = next.apply(&view.source);
+                            view.markdown = table_markdown(&sorted).into();
+                            view.sorted = Some((next, Rc::new(sorted)));
                             cx.notify();
                         })),
                 );
@@ -202,7 +211,7 @@ impl Render for Expanded {
             content = content.child(columns);
         }
         let mono = gpui_base::Theme::global(cx).tokens.typography.mono;
-        let text = TextView::markdown("expanded-table", SharedString::from(table_markdown(table)))
+        let text = TextView::markdown("expanded-table", markdown.clone())
             .style(message_style(*palette, mono))
             .markdown_extensions(markdown_extensions());
         content.child(

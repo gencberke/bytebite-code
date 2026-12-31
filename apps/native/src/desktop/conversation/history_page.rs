@@ -404,8 +404,10 @@ impl Scope {
             ))
         });
         if !open {
+            // The bounded preview does not change while the message grows.
             return preview.child(toggle);
         }
+        conversation.reads_item(item);
 
         // Install ordinary messages so Markdown, attachments and copy keep
         // their normal rendering path. A successful install unmounts this

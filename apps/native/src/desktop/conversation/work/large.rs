@@ -141,18 +141,28 @@ impl Conversation {
         index: usize,
         count: usize,
         raw: &str,
+        source: String,
         dropped: u32,
         color: Hsla,
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> Div {
         let key = self.key;
-        let clean = display::terminal(raw, tools::command(item));
-        let rendered = if index == 0 && dropped > 0 {
-            std::borrow::Cow::Owned(tools::output_prefix(dropped) + &clean)
-        } else {
-            clean
-        };
+        let command = tools::command(item);
+        let rendered = prepared(
+            &format!("{id}-{index}"),
+            format!("{:?}", (source, raw.len(), command, dropped)),
+            window,
+            cx,
+            || {
+                let clean = display::terminal(raw, command);
+                if index == 0 && dropped > 0 {
+                    tools::output_prefix(dropped) + &clean
+                } else {
+                    clean.into_owned()
+                }
+            },
+        );
         let slice = self.tool_slice(id, index, &rendered, color, window, cx);
         #[cfg(feature = "driver")]
         let slice = slice.when(acceptance::measuring_output(cx), |view| {
@@ -180,7 +190,10 @@ impl Conversation {
         let (page, index) = selection(&id, count, window, cx);
         let count = count.unwrap_or(1);
         let raw = History::inline_output(&value.preview, index);
-        let mut body = self.output_slice(item, &id, index, count, raw, dropped, color, window, cx);
+        let source = value.text_ref.revision.clone();
+        let mut body = self.output_slice(
+            item, &id, index, count, raw, source, dropped, color, window, cx,
+        );
         if count > 1 {
             body = body.child(pager(
                 &id,
@@ -268,6 +281,9 @@ impl Conversation {
                     index,
                     count,
                     &snapshot.text,
+                    // A stable page names no revision. Its reader is new
+                    // whenever the field was replaced.
+                    format!("{:?}", (state.entity_id(), &snapshot.revision)),
                     bytes,
                     color,
                     window,

@@ -228,6 +228,13 @@ impl Conversation {
 
     pub(in crate::desktop) fn timeline(cx: &ViewCx) -> ListState {
         let list = ListState::new(0, ListAlignment::Top, px(680.));
+        // A long reply is parsed in the background. Its empty first layout
+        // must not pull in earlier Turns or move the reader.
+        let rows = cx.weak_entity();
+        list.set_item_measurement_readiness(move |index, cx| {
+            rows.upgrade()
+                .is_none_or(|tab| tab.read(cx).measured(index, cx))
+        });
         let weak = cx.weak_entity();
         list.set_scroll_handler(move |event, window, cx| {
             let weak = weak.clone();

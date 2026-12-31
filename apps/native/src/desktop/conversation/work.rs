@@ -584,6 +584,10 @@ impl Conversation {
             .conversation
             .detail(&id, pref.command_output == ToolDetail::Open);
         let open = content && fold.open;
+        if open || !content {
+            // The first output also adds the disclosure itself.
+            self.reads_item(&item.id);
+        }
         let status = status(item, active);
         let kind = family(item);
         let action = work.action.as_ref();
@@ -685,9 +689,18 @@ impl Conversation {
             );
         } else if let Some(value) = input {
             let text = if tools::command(item) {
-                value.preview.clone()
+                SharedString::from(value.preview.clone())
             } else {
-                display::readable_json(&value.preview).into_owned()
+                prepared(
+                    &format!("input-{key}-{}", item.id),
+                    format!(
+                        "{:?}",
+                        (&value.text_ref, &value.byte_length, value.complete)
+                    ),
+                    window,
+                    cx,
+                    || display::readable_json(&value.preview).into_owned(),
+                )
             };
             let input = self.tool_text(
                 format!("input-{key}-{}", item.id),
@@ -761,11 +774,23 @@ impl Conversation {
                 well = well.child(self.tool_read(item, Target::Field(value.clone()), window, cx));
             }
             if item.completed && value.complete && History::text_pages(value).unwrap_or(1) == 1 {
-                let clean = display::terminal(&value.preview, tools::command(item));
-                let text = display::readable_json(&clean);
-                let shown = format!("{}{text}", tools::output_prefix(work.output_dropped_bytes));
-                well =
-                    well.child(self.tool_text(self.output_id(item, cx), &shown, color, window, cx));
+                let id = self.output_id(item, cx);
+                let command = tools::command(item);
+                let dropped = work.output_dropped_bytes;
+                let shown = prepared(
+                    &id,
+                    format!(
+                        "{:?}",
+                        (&value.text_ref, &value.byte_length, command, dropped)
+                    ),
+                    window,
+                    cx,
+                    || {
+                        let clean = display::terminal(&value.preview, command);
+                        tools::output_prefix(dropped) + &display::readable_json(&clean)
+                    },
+                );
+                well = well.child(self.tool_text(id, &shown, color, window, cx));
             } else {
                 well = well.child(self.inline_output(
                     item,
@@ -786,6 +811,80 @@ impl Conversation {
         body
     }
 }
+struct Prepared {
+    input: String,
+    text: SharedString,
+}
+
+/// Text derived from a captured field. It is kept with the open row and made
+/// again only when `input`, which names the field's revision, changes.
+fn prepared(
+    id: &str,
+    input: String,
+    window: &mut Window,
+    cx: &mut App,
+    prepare: impl Fn() -> String,
+) -> SharedString {
+    let state = window.use_keyed_state(format!("prepared-{id}"), cx, |_, _| Prepared {
+        text: prepare().into(),
+        input: input.clone(),
+    });
+    if state.read(cx).input != input {
+        state.update(cx, |state, _| {
+            state.text = prepare().into();
+            state.input = input;
+        });
+    }
+    state.read(cx).text.clone()
+}
+
+/// A saved patch as its row shows it, kept while the row is mounted.
+struct Patch {
+    counts: display::Summary,
+    rows: usize,
+    page: Option<(usize, Vec<PatchLine>)>,
+}
+
+#[derive(Clone)]
+struct PatchLine {
+    sign: char,
+    number: u64,
+    text: SharedString,
+}
+
+impl Patch {
+    const LINES: usize = 160;
+
+    fn count(kind: &str, diff: &str) -> Self {
+        let mut rows = 0;
+        let counts = display::scan_diff(kind, diff, |_, _, _| rows += 1);
+        Self {
+            counts,
+            rows,
+            page: None,
+        }
+    }
+
+    fn lines(&mut self, kind: &str, diff: &str, index: usize) -> Vec<PatchLine> {
+        if let Some((_, lines)) = self.page.as_ref().filter(|(page, _)| *page == index) {
+            return lines.clone();
+        }
+        let (mut row, mut lines) = (0, Vec::new());
+        display::scan_diff(kind, diff, |sign, number, text| {
+            if row / Self::LINES == index {
+                lines.push(PatchLine {
+                    sign,
+                    number,
+                    text: text.to_owned().into(),
+                });
+            }
+            row += 1;
+        });
+        self.page = Some((index, lines.clone()));
+        lines
+    }
+}
+
 fn action_button(
     id: String,
     title: String,
@@ -1103,45 +1202,24 @@ impl Conversation {
             |_, _| 0usize,
         );
         let index = *page.read(cx);
-        const LINES: usize = 160;
-        let mut seen = 0;
-        let mut lines = Vec::new();
         // A partial hunk cannot establish counts, line numbers or copy text.
         let diff = if file.diff.complete {
             file.diff.preview.as_str()
         } else {
             ""
         };
-        let summary = display::scan_diff(kind, diff, |sign, number, line| {
-            if expanded && seen / LINES == index {
-                let tone = match sign {
-                    '+' => p.success,
-                    '-' => p.danger,
-                    _ => p.muted,
-                };
-                let number = if sign == '…' {
-                    String::new()
-                } else {
-                    number.to_string()
-                };
-                lines.push(
-                    row()
-                        .w_full()
-                        .items_start()
-                        .when(matches!(sign, '+' | '-'), |el| el.bg(tone.opacity(0.09)))
-                        .child(
-                            div()
-                                .w(px(65.))
-                                .flex_shrink_0()
-                                .text_right()
-                                .text_color(tone)
-                                .child(format!("{number} {sign} ")),
-                        )
-                        .child(div().flex_1().min_w_0().child(line.to_owned())),
-                );
-            }
-            seen += 1;
-        });
+        let patch = window.use_keyed_state(
+            format!(
+                "patch-{id}-{kind}-{}-{}",
+                file.diff.text_ref.revision, file.diff.complete
+            ),
+            cx,
+            |_, _| Patch::count(kind, diff),
+        );
+        let (added, removed, rows) = {
+            let patch = patch.read(cx);
+            (patch.counts.added, patch.counts.removed, patch.counts.rows)
+        };
         let mut title = row()
             .flex_1()
             .gap(px(6.))
@@ -1169,11 +1247,11 @@ impl Conversation {
         } else {
             title = title.child(div().min_w_0().truncate().child(name));
         }
-        if summary.added > 0 {
-            title = title.child(caption(format!("+{}", summary.added), p).text_color(p.success));
+        if added > 0 {
+            title = title.child(caption(format!("+{added}"), p).text_color(p.success));
         }
-        if summary.removed > 0 {
-            title = title.child(caption(format!("−{}", summary.removed), p).text_color(p.danger));
+        if removed > 0 {
+            title = title.child(caption(format!("−{removed}"), p).text_color(p.danger));
         }
         let toggle = action_button(id.clone(), label, title, fold, p, cx);
         #[cfg(feature = "driver")]
@@ -1225,12 +1303,12 @@ impl Conversation {
             }
             return column().w_full().child(header).child(content);
         }
-        if summary.rows > 0 {
+        if rows > 0 {
             header = header.child(self.copy_tool(item, Some(file), cx));
         }
         let mut body = column().w_full().child(header);
         if expanded {
-            if summary.rows == 0 {
+            if rows == 0 {
                 body = body.child(caption(
                     if kind == "update" && !file.diff.preview.is_empty() {
                         "Line diff unavailable."
@@ -1240,6 +1318,34 @@ impl Conversation {
                     p,
                 ));
             } else {
+                let lines = patch.update(cx, |patch, _| patch.lines(kind, diff, index));
+                let lines = lines.into_iter().map(|line| {
+                    let tone = match line.sign {
+                        '+' => p.success,
+                        '-' => p.danger,
+                        _ => p.muted,
+                    };
+                    let number = if line.sign == '…' {
+                        String::new()
+                    } else {
+                        line.number.to_string()
+                    };
+                    row()
+                        .w_full()
+                        .items_start()
+                        .when(matches!(line.sign, '+' | '-'), |el| {
+                            el.bg(tone.opacity(0.09))
+                        })
+                        .child(
+                            div()
+                                .w(px(65.))
+                                .flex_shrink_0()
+                                .text_right()
+                                .text_color(tone)
+                                .child(format!("{number} {} ", line.sign)),
+                        )
+                        .child(div().flex_1().min_w_0().child(line.text))
+                });
                 body = body.child(
                     history_page::reader(format!("lines-{id}-{index}"), p, window, cx)
                         .flex()
@@ -1256,8 +1362,10 @@ impl Conversation {
                         )
                         .children(lines),
                 );
-                if seen > LINES {
-                    body = body.child(pager(&id, page, index, seen.div_ceil(LINES), p, cx));
+                let rows = patch.read(cx).rows;
+                if rows > Patch::LINES {
+                    let count = rows.div_ceil(Patch::LINES);
+                    body = body.child(pager(&id, page, index, count, p, cx));
                 }
             }
         }

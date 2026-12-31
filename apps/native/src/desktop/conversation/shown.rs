@@ -1,0 +1,502 @@
+//! Which message text the last frame of a transcript showed. An engine
+//! fragment draws a frame only when the reader can see what it changed.
+use super::*;
+use crate::message::Document;
+use bytebite_code_contracts::ContentField;
+use std::{cell::RefCell, rc::Rc, time::Instant};
+
+/// Message text that the tabs out of view may keep parsed together. That is
+/// the last screen of the tabs a reader goes back and forth between.
+const HIDDEN_BYTES: usize = 256 * 1024;
+
+/// One field that grew in a batch of engine events.
+pub(in crate::desktop) struct Arrival {
+    session: String,
+    item: String,
+    field: ContentField,
+}
+
+impl Arrival {
+    pub(in crate::desktop) fn collect(events: &[EngineEvent]) -> Vec<Self> {
+        let mut arrivals = Vec::<Self>::new();
+        for event in events {
+            if let EngineUpdate::ContentAppended {
+                session_id,
+                item_id,
+                field,
+                ..
+            } = &event.update
+                && !arrivals
+                    .iter()
+                    .any(|a| a.item == *item_id && a.field == *field && a.session == *session_id)
+            {
+                arrivals.push(Self {
+                    session: session_id.clone(),
+                    item: item_id.clone(),
+                    field: *field,
+                });
+            }
+        }
+        arrivals
+    }
+}
+
+/// What one arrival asks of the transcript.
+enum Effect {
+    /// Nothing on screen reads this field.
+    Quiet,
+    /// The document of the reply draws its own text.
+    Reveal(Entity<Document>),
+    Draw,
+}
+
+struct Message {
+    frame: u64,
+    turn: String,
+    document: Entity<Document>,
+}
+
+struct Cards {
+    frame: u64,
+    revision: String,
+    workspace: String,
+    blocks: Option<Rc<[Block]>>,
+}
+
+/// Rows out of the viewport are not drawn. What they held is dropped with the
+/// next frame, and stays while the whole transcript is out of the window.
+#[derive(Default)]
+pub(super) struct Shown {
+    frame: u64,
+    drawn_at: Option<Instant>,
+    messages: HashMap<String, Message>,
+    cards: HashMap<String, Cards>,
+    /// Items whose row reads their text or output from History directly.
+    items: HashSet<String>,
+}
+
+impl Shown {
+    fn begin(&mut self) {
+        let last = self.frame;
+        self.messages.retain(|_, message| message.frame == last);
+        self.cards.retain(|_, cards| cards.frame == last);
+        self.items.clear();
+        self.frame += 1;
+        self.drawn_at = Some(Instant::now());
+    }
+
+    fn mount(&mut self, id: &str, turn: &str, text: &str, cx: &mut App) -> Entity<Document> {
+        let frame = self.frame;
+        if let Some(message) = self.messages.get_mut(id) {
+            message.frame = frame;
+            return message.document.clone();
+        }
+        let document = cx.new(|cx| Document::new(text, cx));
+        self.messages.insert(
+            id.to_owned(),
+            Message {
+                frame,
+                turn: turn.to_owned(),
+                document: document.clone(),
+            },
+        );
+        document
+    }
+
+    fn drawn(&self, id: &str) -> Option<&Entity<Document>> {
+        self.messages
+            .get(id)
+            .filter(|message| message.frame == self.frame)
+            .map(|message| &message.document)
+    }
+
+    /// Whether a row reads an item's text directly is known from its last
+    /// frame, see `reads_item`.
+    fn effect(&self, row: &str, item: &HistoryItem, field: ContentField) -> Effect {
+        let document = self.drawn(row);
+        if let Some(document) = document
+            && field == ContentField::Text
+            && item.kind == ItemKind::AssistantMessage
+            && item.text.complete
+        {
+            return Effect::Reveal(document.clone());
+        }
+        // Other kinds always show their text.
+        let registers = matches!(item.kind, ItemKind::AssistantMessage | ItemKind::Reasoning)
+            || work::tool(item);
+        if !registers || document.is_some() || self.items.contains(&item.id) {
+            Effect::Draw
+        } else {
+            Effect::Quiet
+        }
+    }
+
+    fn bytes(&self, cx: &App) -> usize {
+        self.messages
+            .values()
+            .map(|message| message.document.read(cx).text().len())
+            .sum()
+    }
+
+    /// Keep the transcripts that were left last, up to the limit. The others
+    /// parse their text again when they return.
+    fn release_oldest(hidden: &mut [&RefCell<Self>], limit: usize, cx: &App) {
+        hidden.sort_by_key(|shown| std::cmp::Reverse(shown.borrow().drawn_at));
+        let mut held = 0;
+        for shown in hidden {
+            held += shown.borrow().bytes(cx);
+            if held > limit {
+                let mut shown = shown.borrow_mut();
+                shown.messages.clear();
+                shown.cards.clear();
+            }
+        }
+    }
+
+    /// Whether every long text in a Turn has the height it will keep.
+    fn measured(&self, turn: &str, cx: &App) -> bool {
+        !self
+            .messages
+            .values()
+            .any(|message| message.turn == turn && message.document.read(cx).is_parsing(cx))
+    }
+}
+
+impl Conversation {
+    pub(super) fn begin_frame(&self, window: &mut Window, cx: &mut ViewCx) {
+        self.conversation.shown.borrow_mut().begin();
+        let mut returned = false;
+        window.use_keyed_state(("transcript-frames", self.key), cx, |_, _| returned = true);
+        if returned {
+            let shown = self.conversation.shown.borrow();
+            for message in shown.messages.values() {
+                message
+                    .document
+                    .update(cx, |document, cx| document.returned(cx));
+            }
+        }
+    }
+
+    /// The parsed text of one message, or of one part of it, in this frame.
+    pub(super) fn document(
+        &self,
+        id: &str,
+        turn: &str,
+        text: &str,
+        cx: &mut ViewCx,
+    ) -> Entity<Document> {
+        self.conversation
+            .shown
+            .borrow_mut()
+            .mount(id, turn, text, cx)
+    }
+
+    /// What a proof may claim is on screen.
+    #[cfg(feature = "driver")]
+    pub(super) fn revealed(&self, id: &str, text: &str, cx: &App) -> String {
+        let shown = self.conversation.shown.borrow();
+        shown
+            .messages
+            .get(id)
+            .map(|message| message.document.read(cx))
+            .filter(|document| document.text() == text)
+            .map_or(text, |document| document.shown())
+            .to_owned()
+    }
+
+    /// The parts of a settled reply that holds workspace links, or None when
+    /// all of it is Markdown.
+    pub(super) fn reply_cards(&self, item: &HistoryItem, workspace: &str) -> Option<Rc<[Block]>> {
+        let mut shown = self.conversation.shown.borrow_mut();
+        let frame = shown.frame;
+        let revision = &item.text.text_ref.revision;
+        if let Some(cards) = shown.cards.get_mut(&item.id)
+            && cards.revision == *revision
+            && cards.workspace == workspace
+        {
+            cards.frame = frame;
+            return cards.blocks.clone();
+        }
+        let blocks = links::cards(&item.text.preview, workspace).map(Rc::from);
+        shown.cards.insert(
+            item.id.clone(),
+            Cards {
+                frame,
+                revision: revision.clone(),
+                workspace: workspace.to_owned(),
+                blocks: blocks.clone(),
+            },
+        );
+        blocks
+    }
+
+    /// This row changes with every fragment of the item.
+    pub(super) fn reads_item(&self, id: &str) {
+        self.conversation
+            .shown
+            .borrow_mut()
+            .items
+            .insert(id.to_owned());
+    }
+
+    /// Read by the list while it lays its rows out.
+    pub(super) fn measured(&self, index: usize, cx: &App) -> bool {
+        self.history
+            .as_ref()
+            .and_then(|history| history.turns.get(index))
+            .is_none_or(|turn| self.conversation.shown.borrow().measured(&turn.id, cx))
+    }
+
+    /// Reveals new reply text. Returns whether the rows have to be drawn, once
+    /// the whole batch is in History.
+    fn text_arrived(&self, arrivals: &[Arrival], cx: &mut ViewCx) -> bool {
+        let Some(history) = self.history.as_ref() else {
+            return false;
+        };
+        let mut draw = false;
+        for arrival in arrivals {
+            if self.session.as_ref() != Some(&arrival.session) {
+                continue;
+            }
+            let Some(item) = history
+                .items
+                .values()
+                .find_map(|items| items.iter().rev().find(|item| item.id == arrival.item))
+            else {
+                // A subagent's text, or an item outside the loaded page.
+                continue;
+            };
+            let row = format!("item-{}-{}", self.key, item.id);
+            let effect = self
+                .conversation
+                .shown
+                .borrow()
+                .effect(&row, item, arrival.field);
+            match effect {
+                Effect::Quiet => {}
+                Effect::Draw => draw = true,
+                Effect::Reveal(document) => {
+                    let text = &item.text.preview;
+                    let motion = Palette::current(cx).motion;
+                    let reduced = crate::theme::motion_reduced(motion, cx.reduce_motion());
+                    document.update(cx, |document, cx| {
+                        if reduced || item.completed {
+                            document.show(text, cx)
+                        } else {
+                            document.reveal(text, cx)
+                        }
+                    });
+                }
+            }
+        }
+        draw
+    }
+}
+
+impl Desktop {
+    pub(super) fn limit_hidden_documents(&self, cx: &App) {
+        let shown: Vec<_> = self
+            .state(cx)
+            .visible_tabs(&self.tabs)
+            .flat_map(|main| [Some(main), self.side_of(main, cx)])
+            .flatten()
+            .collect();
+        let mut hidden: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|(key, _)| !shown.contains(key))
+            .map(|(_, view)| &view.read(cx).conversation.shown)
+            .collect();
+        Shown::release_oldest(&mut hidden, HIDDEN_BYTES, cx);
+    }
+
+    /// Text that arrives out of sight waits in History. The frame that
+    /// uncovers it shows all of it at once.
+    pub(in crate::desktop) fn notify_transcripts(
+        &self,
+        arrivals: &[Arrival],
+        window: &Window,
+        cx: &mut App,
+    ) {
+        if arrivals.is_empty() || !window.is_visible() || self.workspace_hidden(cx) {
+            return;
+        }
+        for main in self.state(cx).visible_tabs(&self.tabs) {
+            for key in std::iter::once(main).chain(self.side_of(main, cx)) {
+                self.tabs[&key].update(cx, |tab, cx| {
+                    if tab.text_arrived(arrivals, cx) {
+                        cx.notify();
+                    }
+                });
+            }
+        }
+    }
+}
+
+#[cfg(all(test, feature = "driver"))]
+mod tests {
+    // A glob would also import GPUI's own test attribute.
+    use super::{ContentField, Document, Effect, HistoryItem, Palette, Shown, message};
+    use gpui::{
+        Context, Entity, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Render,
+        Styled, TestAppContext, VisualTestContext, Window, div, list, px,
+    };
+    use std::cell::RefCell;
+
+    struct Transcript {
+        list: ListState,
+        shown: RefCell<Shown>,
+        reply: String,
+        away: bool,
+        empty_frames: usize,
+    }
+
+    impl Render for Transcript {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            if self.away {
+                return div().size_full();
+            }
+            self.shown.borrow_mut().begin();
+            let weak = cx.weak_entity();
+            div().size_full().child(
+                list(self.list.clone(), move |index, window, cx| {
+                    let Ok((id, document, text)) = weak.update(cx, |this, cx| {
+                        let id = format!("turn-{index}");
+                        let document = this.shown.borrow_mut().mount(&id, &id, &this.reply, cx);
+                        this.empty_frames += usize::from(document.read(cx).is_parsing(cx));
+                        (id, document, this.reply.clone())
+                    }) else {
+                        return div().into_any_element();
+                    };
+                    let palette = Palette::from_preferences(&Default::default(), false);
+                    message::owned(&id, &document, &text, true, palette, window, cx)
+                })
+                .size_full(),
+            )
+        }
+    }
+
+    fn transcript(cx: &mut TestAppContext) -> (Entity<Transcript>, &mut VisualTestContext) {
+        cx.update(gpui_component::init);
+        cx.add_window_view(|_, cx: &mut Context<Transcript>| {
+            let list = ListState::new(4, ListAlignment::Top, px(200.));
+            let rows = cx.weak_entity();
+            list.set_item_measurement_readiness(move |index, cx| {
+                rows.upgrade().is_none_or(|view| {
+                    let view = view.read(cx);
+                    let shown = view.shown.borrow();
+                    shown.measured(&format!("turn-{index}"), cx)
+                })
+            });
+            list.scroll_to(ListOffset {
+                item_ix: 2,
+                offset_in_item: px(900.),
+            });
+            Transcript {
+                list,
+                shown: Default::default(),
+                reply: "A paragraph that is long enough to wrap.\n\n".repeat(200),
+                away: false,
+                empty_frames: 0,
+            }
+        })
+    }
+
+    #[gpui::test]
+    fn a_long_reply_neither_moves_the_reader_nor_comes_back_empty(cx: &mut TestAppContext) {
+        let (view, cx) = transcript(cx);
+        cx.run_until_parked();
+        let position = |cx: &mut VisualTestContext| {
+            view.read_with(cx, |view, _| {
+                let top = view.list.logical_scroll_top();
+                let earlier = view.shown.borrow().messages.contains_key("turn-1");
+                (top.item_ix, top.offset_in_item, earlier)
+            })
+        };
+        // Its first, empty layout did not pull in the reply above it.
+        assert_eq!(position(cx), (2, px(900.), false));
+
+        view.update(cx, |view, cx| {
+            view.away = true;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, cx| {
+            view.away = false;
+            view.empty_frames = 0;
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(position(cx), (2, px(900.), false));
+        view.read_with(cx, |view, _| assert_eq!(view.empty_frames, 0));
+    }
+
+    fn item(kind: &str, complete: bool) -> HistoryItem {
+        let text = |preview: &str| {
+            serde_json::json!({
+                "textRef": {"id": preview, "revision": "1"},
+                "preview": preview,
+                "byteLength": preview.len().to_string(),
+                "complete": complete,
+            })
+        };
+        let work = (kind == "commandExecution").then(|| {
+            serde_json::json!({
+                "title": text("cargo test"), "output": text("running"),
+                "status": "running", "outputDroppedBytes": 0, "changeCount": 0,
+            })
+        });
+        serde_json::from_value(serde_json::json!({
+            "id": "a", "sessionId": "s", "turnId": "t", "position": 0, "kind": kind,
+            "completed": false, "createdAtMs": 0, "text": text("words"), "work": work,
+        }))
+        .unwrap()
+    }
+
+    #[gpui::test]
+    fn an_arrival_draws_only_a_row_that_reads_it(cx: &mut TestAppContext) {
+        let mut shown = Shown::default();
+        let draws = |shown: &Shown, item: &HistoryItem, field| {
+            matches!(shown.effect("row", item, field), Effect::Draw)
+        };
+        let (call, thought) = (item("commandExecution", true), item("reasoning", true));
+        // Folded rows, or rows out of the viewport.
+        shown.begin();
+        assert!(!draws(&shown, &call, ContentField::Output));
+        assert!(!draws(&shown, &thought, ContentField::Text));
+        // An open row, or a call without output yet, reads the item.
+        shown.items.insert("a".into());
+        assert!(draws(&shown, &call, ContentField::Output));
+        assert!(draws(&shown, &thought, ContentField::Text));
+        // Every frame asks again.
+        shown.begin();
+        assert!(!draws(&shown, &call, ContentField::Output));
+        // Kinds that never fold do not register.
+        assert!(draws(&shown, &item("plan", true), ContentField::Text));
+
+        // A reply on screen reveals its own text until it outgrows the page.
+        let reply = |complete| item("assistantMessage", complete);
+        assert!(!draws(&shown, &reply(true), ContentField::Text));
+        cx.update(|cx| shown.mount("row", "t", "words", cx));
+        assert!(matches!(
+            shown.effect("row", &reply(true), ContentField::Text),
+            Effect::Reveal(_)
+        ));
+        assert!(draws(&shown, &reply(false), ContentField::Text));
+    }
+
+    #[gpui::test]
+    fn hidden_tabs_keep_only_the_text_left_last(cx: &mut TestAppContext) {
+        let tabs: Vec<_> = (0..3).map(|_| RefCell::new(Shown::default())).collect();
+        let mut documents: Vec<gpui::WeakEntity<Document>> = Vec::new();
+        for shown in &tabs {
+            shown.borrow_mut().begin();
+            let document = cx.update(|cx| shown.borrow_mut().mount("row", "t", "0123456789", cx));
+            documents.push(document.downgrade());
+        }
+        cx.update(|cx| Shown::release_oldest(&mut tabs.iter().collect::<Vec<_>>(), 20, cx));
+        cx.run_until_parked();
+        let kept: Vec<_> = documents.iter().map(|d| d.upgrade().is_some()).collect();
+        assert_eq!(kept, [false, true, true]);
+    }
+}

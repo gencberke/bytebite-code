@@ -31,6 +31,8 @@ mod restart;
 mod retry;
 mod selection;
 mod sent;
+mod shown;
+pub(super) use shown::Arrival;
 mod stopped;
 mod turn_files;
 mod work;
@@ -40,6 +42,7 @@ use line::{faint, timestamp};
 pub(super) struct ConversationState {
     pub(super) inherited: Option<branches::inherited::Reading>,
     details: HashMap<String, bool>,
+    shown: std::cell::RefCell<shown::Shown>,
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
     gallery: GalleryOrder,
@@ -79,62 +82,76 @@ impl ConversationState {
 
 // GPUI visits a virtual list in layout order. Image navigation instead follows
 // completed replies in history order, including turns represented by a summary.
+// The window asks on every frame, so an unchanged history only compares.
 #[derive(Default)]
 struct GalleryOrder {
     workspace: String,
-    images: HashMap<String, (String, Vec<String>)>,
+    replies: Vec<Pictures>,
+    paths: Vec<String>,
+}
+
+struct Pictures {
+    field: String,
+    revision: String,
+    paths: Vec<String>,
 }
 
 impl GalleryOrder {
-    fn paths(&mut self, history: &History, workspace: &str) -> Vec<String> {
+    fn paths(&mut self, history: &History, workspace: &str) -> &[String] {
+        let replies = || {
+            history.turns.iter().filter_map(|turn| {
+                let items = history
+                    .items
+                    .get(&turn.id)
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                answer(turn, items)
+                    .filter(|item| can_enhance(&history.control.session_id, turn, item))
+                    .map(|item| &item.text)
+            })
+        };
         if self.workspace != workspace {
             self.workspace = workspace.to_owned();
-            self.images.clear();
+            self.replies.clear();
+            self.paths.clear();
         }
-        let mut ordered = Vec::new();
-        let mut seen = HashSet::new();
-        for turn in &history.turns {
-            let items = history
-                .items
-                .get(&turn.id)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            if let Some(item) = answer(turn, items)
-                .filter(|item| can_enhance(&history.control.session_id, turn, item))
-            {
-                let reference = &item.text.text_ref;
-                seen.insert(reference.id.as_str());
-                if !self
-                    .images
-                    .get(&reference.id)
-                    .is_some_and(|(v, _)| v == &reference.revision)
-                {
-                    let mut paths = Vec::new();
-                    if item.text.preview.contains(']') {
-                        paths = links::blocks(&item.text.preview, workspace)
-                            .into_iter()
-                            .filter_map(|b| match b {
-                                Block::Image { path, .. } => Some(path),
-                                _ => None,
-                            })
-                            .take(512)
-                            .collect();
-                    }
-                    self.images
-                        .insert(reference.id.clone(), (reference.revision.clone(), paths));
-                }
-                for path in &self.images[&reference.id].1 {
-                    if ordered.len() == 512 {
-                        break;
-                    }
-                    if !ordered.contains(path) {
-                        ordered.push(path.clone());
-                    }
+        if replies()
+            .map(|text| (&text.text_ref.id, &text.text_ref.revision))
+            .eq(self.replies.iter().map(|r| (&r.field, &r.revision)))
+        {
+            return &self.paths;
+        }
+        let mut known: HashMap<_, _> = std::mem::take(&mut self.replies)
+            .into_iter()
+            .map(|reply| (reply.field.clone(), reply))
+            .collect();
+        self.paths.clear();
+        for text in replies() {
+            let reference = &text.text_ref;
+            let reply = known
+                .remove(&reference.id)
+                .filter(|reply| reply.revision == reference.revision)
+                .unwrap_or_else(|| Pictures {
+                    field: reference.id.clone(),
+                    revision: reference.revision.clone(),
+                    paths: links::cards(&text.preview, workspace)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|block| match block {
+                            Block::Image { path, .. } => Some(path),
+                            _ => None,
+                        })
+                        .take(512)
+                        .collect(),
+                });
+            for path in &reply.paths {
+                if self.paths.len() < 512 && !self.paths.contains(path) {
+                    self.paths.push(path.clone());
                 }
             }
+            self.replies.push(reply);
         }
-        self.images.retain(|id, _| seen.contains(id.as_str()));
-        ordered
+        &self.paths
     }
 }
 
@@ -385,24 +402,6 @@ impl Conversation {
 }
 
 impl Desktop {
-    pub(super) fn notify_transcripts(&self, events: &[EngineEvent], cx: &mut App) {
-        // Notifications invalidate a later frame. Apply the whole batch before
-        // the window can read the projection again.
-        for main in self.state(cx).visible_tabs(&self.tabs) {
-            for key in std::iter::once(main).chain(self.side_of(main, cx)) {
-                let view = &self.tabs[&key];
-                let Some(session) = &view.read(cx).session else {
-                    continue;
-                };
-                if events.iter().any(|event| {
-                    matches!(&event.update, EngineUpdate::ContentAppended { session_id, .. } if session == session_id)
-                }) {
-                    cx.notify(view.entity_id());
-                }
-            }
-        }
-    }
-
     pub(super) fn tab_content(
         &self,
         key: TabId,
@@ -422,6 +421,7 @@ impl Desktop {
 }
 impl Conversation {
     fn transcript_body(&self, width: f32, window: &mut Window, cx: &mut ViewCx) -> Div {
+        self.begin_frame(window, cx);
         let Some(history) = self.history.as_ref() else {
             return div();
         };
@@ -471,6 +471,7 @@ impl Desktop {
         if self.tabs[&key].read(cx).archive.is_some() {
             return column().size_full().child(self.tab_content(key, width, cx));
         }
+        self.limit_hidden_documents(cx);
         // A settled turn folds its interim replies even without scrolling.
         // Retire any embedded host hidden by that transition.
         let controls = self.paint_controls(key, cx);
@@ -495,7 +496,8 @@ impl Desktop {
                 && history.control.session_id == session.id
             {
                 let paths = tab.conversation.gallery.paths(history, &session.workspace);
-                tab.media.update(cx, |media, _| media.order(paths));
+                tab.media
+                    .update(cx, |media, _| media.order(paths.iter().cloned()));
             }
         });
         let inherited = if self.tabs[&key]
@@ -1095,7 +1097,7 @@ impl Conversation {
         let key = self.key;
         let p = transcript(Palette::current(cx));
         let uid = format!("user-{key}-{}", item.id);
-        let long = item.text.preview.lines().count() > 7
+        let long = item.text.preview.lines().nth(7).is_some()
             || item.text.preview.chars().take(601).count() > 600;
         let hit = self.find_message(item, cx);
         let collapsed = long && !self.expanded.contains(&uid);
@@ -1135,7 +1137,8 @@ impl Conversation {
             inner = inner.child(if let Some(hit) = &hit {
                 content.child(message::found(&uid, item, p, hit, window, cx))
             } else if text.contains(['*', '`', '[', '\n', '_']) {
-                content.child(message::assistant(&uid, text, true, p, window, cx))
+                let document = self.document(&uid, &item.turn_id, text, cx);
+                content.child(message::owned(&uid, &document, text, true, p, window, cx))
             } else {
                 content.child(text.clone())
             });
@@ -1212,9 +1215,13 @@ impl Conversation {
             ItemKind::AssistantMessage => {
                 let text = &item.text.preview;
                 #[cfg(feature = "driver")]
-                if let Some(probe) =
-                    acceptance::visible::reply(key, &item.session_id, &item.turn_id, text, cx)
-                {
+                if let Some(probe) = acceptance::visible::reply(
+                    key,
+                    &item.session_id,
+                    &item.turn_id,
+                    &self.revealed(&id, text, cx),
+                    cx,
+                ) {
                     body = body.relative().child(probe);
                 }
                 #[cfg(feature = "driver")]
@@ -1253,37 +1260,49 @@ impl Conversation {
                 let hit = self.find_message(item, cx);
                 if !rich {
                     if let Some(hit) = &hit {
+                        self.reads_item(&item.id);
                         return Some(
                             body.child(message::found(&id, item, p, hit, window, cx))
                                 .into_any_element(),
                         );
                     }
-                    body = body.child(message::assistant(&id, text, item.completed, p, window, cx));
+                    let document = self.document(&id, &item.turn_id, text, cx);
+                    body = body.child(message::owned(
+                        &id,
+                        &document,
+                        text,
+                        item.completed,
+                        p,
+                        window,
+                        cx,
+                    ));
                     return Some(body.into_any_element());
                 }
                 let selection = self.passage_handler(item, cx);
-                if text.contains(']') {
+                let workspace = self.summary(cx)?.workspace.clone();
+                let workspace = workspace.as_str();
+                if let Some(cards) = self.reply_cards(item, workspace) {
                     let generation = self.generation;
                     let media = self.media.clone();
-                    let workspace = self.summary(cx)?.workspace.clone();
-                    let workspace = workspace.as_str();
-                    for (index, block) in links::blocks(text, workspace).into_iter().enumerate() {
+                    for (index, block) in cards.iter().enumerate() {
                         let node = format!(
                             "{id}-{}-{}-{index}",
                             generation, item.text.text_ref.revision
                         );
-                        let audio = matches!(&block, Block::Audio { .. });
+                        let audio = matches!(block, Block::Audio { .. });
                         body = body.child(match block {
                             Block::Markdown(text) => {
                                 let files = self.message_files(&item.session_id, workspace, cx);
+                                let document = self.document(&node, &item.turn_id, text, cx);
                                 message::reply(
                                     &node,
-                                    &text,
+                                    text,
                                     p,
                                     message::Interactions {
                                         files,
                                         selection: selection.clone(),
-                                        find: hit.as_ref().filter(|_| text == item.text.preview),
+                                        find: None,
+                                        document: Some(&document),
                                     },
                                     window,
                                     cx,
@@ -1302,8 +1321,8 @@ impl Conversation {
                                     session: item.session_id.clone(),
                                     workspace: workspace.to_owned(),
                                     id: node,
-                                    label,
-                                    path,
+                                    label: label.clone(),
+                                    path: path.clone(),
                                 },
                                 window,
                                 cx,
@@ -1313,8 +1332,8 @@ impl Conversation {
                                 let card = media.update(cx, |media, cx| {
                                     media.render_item(
                                         session,
-                                        &path,
-                                        &label,
+                                        path,
+                                        label,
                                         if audio {
                                             crate::media::Card::Audio(&node)
                                         } else {
@@ -1329,7 +1348,8 @@ impl Conversation {
                             }
                             Block::File { label, path } => {
                                 let session = item.session_id.clone();
-                                button(node, label, p, cx, move |this, w, cx| {
+                                let path = path.clone();
+                                button(node, label.clone(), p, cx, move |this, w, cx| {
                                     this.file_link(
                                         &session,
                                         links::FileReference::at_path(path.clone()),
@@ -1343,14 +1363,24 @@ impl Conversation {
                         });
                     }
                 } else {
+                    // Settlement keeps the document the reply streamed into.
+                    // Find draws its own, with the hit marked.
+                    let document = hit
+                        .is_none()
+                        .then(|| self.document(&id, &item.turn_id, text, cx));
+                    let files = text
+                        .contains(']')
+                        .then(|| self.message_files(&item.session_id, workspace, cx))
+                        .flatten();
                     body = body.child(message::reply(
                         &id,
                         text,
                         p,
                         message::Interactions {
-                            files: None,
+                            files,
                             selection,
                             find: hit.as_ref(),
+                            document: document.as_ref(),
                         },
                         window,
                         cx,
@@ -1427,6 +1457,7 @@ impl Conversation {
                     )),
                 );
                 if open {
+                    self.reads_item(&item.id);
                     let output = item
                         .work
                         .as_ref()

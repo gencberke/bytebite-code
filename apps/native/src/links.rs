@@ -20,10 +20,14 @@ pub enum Block {
 
 /// Split `text` into blocks. `workspace` is the Session's workspace root.
 pub fn blocks(text: &str, workspace: &str) -> Vec<Block> {
+    cards(text, workspace).unwrap_or_else(|| markdown_only(text))
+}
+
+/// The same, or None when all of `text` is one Markdown document.
+pub fn cards(text: &str, workspace: &str) -> Option<Vec<Block>> {
     Workspace::new(workspace)
         .filter(|_| has_link_candidate(text))
         .and_then(|ws| split_cards(text, &ws))
-        .unwrap_or_else(|| markdown_only(text))
 }
 
 fn split_cards(text: &str, ws: &Workspace) -> Option<Vec<Block>> {
