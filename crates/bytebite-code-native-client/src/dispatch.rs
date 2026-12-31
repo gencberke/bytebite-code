@@ -4,13 +4,7 @@ use crate::connection::{self, CommandOutcome, Operation};
 use async_channel::{Receiver, Sender, bounded};
 use bytebite_code_contracts::Command;
 use bytebite_code_engine::{Engine, LocalTarget};
-use std::{
-    future::Future,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
-};
+use std::{future::Future, sync::Arc};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 // A generic command must never consume a new journal entry's idempotency key.
@@ -165,7 +159,6 @@ enum Submission {
 
 #[derive(Clone)]
 pub struct Dispatch {
-    closing: Arc<AtomicBool>,
     ordinary: Sender<Submission>,
     control: Sender<Submission>,
 }
@@ -193,6 +186,12 @@ impl Dispatch {
                     .transpose()
             },
         )
+    }
+
+    /// Accept submissions without an engine. Each result names its command.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn recording() -> (Self, Receipts) {
+        Self::with(|_, _| async { Err("recorded".into()) }, |_| Ok(None))
     }
 
     fn with<F, T, R>(dispatch: F, read: R) -> (Self, Receipts)
@@ -371,7 +370,6 @@ impl Dispatch {
         let ordinary = Arc::new(Semaphore::new(ORDINARY_RESULTS));
         (
             Self {
-                closing: Arc::default(),
                 ordinary: lane(Some(ordinary.clone())),
                 control: lane(None),
             },
@@ -508,26 +506,14 @@ impl Dispatch {
             .is_ok()
     }
 
-    /// The status, composer and branch clients share admission with the window.
-    /// A cancelled close reopens the same lanes without dropping queued receipts.
-    pub fn set_closing(&self, closing: bool) {
-        self.closing.store(closing, Ordering::Relaxed);
-    }
-
-    pub fn closing(&self) -> bool {
-        self.closing.load(Ordering::Relaxed)
-    }
-
     fn enqueue(&self, purpose: Purpose, command: Command, target: Option<LocalTarget>) -> bool {
-        !self.closing()
-            && self
-                .lane(&command)
-                .try_send(Submission::Deliver(
-                    command,
-                    Operation::Admit(target),
-                    purpose,
-                ))
-                .is_ok()
+        self.lane(&command)
+            .try_send(Submission::Deliver(
+                command,
+                Operation::Admit(target),
+                purpose,
+            ))
+            .is_ok()
     }
 
     /// The engine can release its lock while inspecting a workspace. Waiting
@@ -545,32 +531,6 @@ impl Dispatch {
 mod tests {
     use super::*;
     use std::time::Duration;
-    #[tokio::test]
-    async fn closing_refuses_both_lanes_and_preserves_in_flight_results() {
-        let (dispatch, results) =
-            Dispatch::with(|_, _| async { Err("recorded".into()) }, |_| Ok(None));
-        let other = dispatch.clone();
-        let select = |id: &str| Command::SelectSession {
-            command_id: id.into(),
-            session_id: None,
-        };
-        assert!(other.send(Purpose::Selection, select("before")));
-        dispatch.set_closing(true);
-        assert!(!other.send(Purpose::Selection, select("closed")));
-        assert!(!other.send(
-            Purpose::Stop,
-            Command::Interrupt {
-                command_id: "stop".into(),
-                session_id: "session".into(),
-                turn_id: "turn".into()
-            }
-        ));
-        assert_eq!(results.recv().await.unwrap().0, "before");
-        dispatch.set_closing(false);
-        assert!(other.send(Purpose::Selection, select("after")));
-        assert_eq!(results.recv().await.unwrap().0, "after");
-    }
-
     #[tokio::test]
     async fn both_lanes_return_the_submitted_purpose_in_publication_order() {
         let (dispatch, replies) = Dispatch::with(

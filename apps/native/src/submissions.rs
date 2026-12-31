@@ -18,7 +18,7 @@ pub struct Submissions {
     notices: Entity<Notices>,
     archives: HashSet<String>,
     pub online: bool,
-
+    closing: bool,
     pub configuration: Configuration,
     pub task_stops: TaskStops,
 }
@@ -48,6 +48,7 @@ impl Submissions {
             dispatch,
             notices,
             online: true,
+            closing: false,
             archives: HashSet::new(),
             configuration: Configuration::default(),
             task_stops: TaskStops::default(),
@@ -55,11 +56,11 @@ impl Submissions {
     }
 
     pub fn closing(&self) -> bool {
-        self.dispatch.closing()
+        self.closing
     }
 
-    pub fn set_closing(&self, closing: bool) {
-        self.dispatch.set_closing(closing);
+    pub fn set_closing(&mut self, closing: bool) {
+        self.closing = closing;
     }
 
     #[cfg(feature = "driver")]
@@ -76,7 +77,8 @@ impl Submissions {
     }
 
     // Settings and an observed archive restore can use the local engine during
-    // a subscription gap. The initiating surface owns any refusal.
+    // a subscription gap. A newer choice still replaces an unconfirmed one
+    // while the quit prompt is open. The initiating surface owns any refusal.
     pub fn local(&self, purpose: Purpose, command: Command, target: Option<LocalTarget>) -> bool {
         matches!(
             purpose,
@@ -89,13 +91,14 @@ impl Submissions {
 
     pub fn passive(&self, purpose: Purpose, command: Command) -> bool {
         self.online
+            && !self.closing
             && matches!(purpose, Purpose::Other | Purpose::Selection)
             && valid_purpose(purpose, &command, false)
             && self.dispatch.send(purpose, command)
     }
 
     pub fn retry(&self, pending: &mut Retry) -> bool {
-        self.online && !self.dispatch.closing() && pending.submit(&self.dispatch)
+        self.online && !self.closing && pending.submit(&self.dispatch)
     }
 
     pub fn initial_provider(&mut self, command: Command) -> bool {
@@ -157,7 +160,10 @@ impl Submissions {
         self.configuration.begin(&command)?;
         // A broken event subscription must not strand a running provider.
         let stop = target.is_some() && matches!(&command, Command::Interrupt { .. });
-        if (!self.online && !stop) || !self.dispatch.submit(purpose, command, target) {
+        if self.closing
+            || (!self.online && !stop)
+            || !self.dispatch.submit(purpose, command, target)
+        {
             Err(BUSY)
         } else {
             Ok(())
@@ -224,5 +230,34 @@ mod tests {
         assert!(!valid_purpose(InitialProvider, &project, false));
         assert!(!valid_purpose(Preferences, &project, false));
         assert!(valid_purpose(WorkSettings, &project, false));
+    }
+
+    // A newer choice must replace an unconfirmed one even while the quit prompt
+    // is open. Quitting would otherwise keep the superseded permission.
+    #[cfg(feature = "driver")]
+    #[gpui::test]
+    fn closing_stops_window_commands_but_not_saved_preferences(cx: &mut gpui::TestAppContext) {
+        use gpui::AppContext;
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        let notices = cx.new(|_| Notices::default());
+        let (dispatch, _receipts) = Dispatch::recording();
+        let owner = cx.new(|_| Submissions::new(dispatch, notices));
+        let set = |id: &str| Command::ClearSetting {
+            command_id: id.into(),
+            key: "editor".into(),
+        };
+        let send = |owner: &mut Submissions, cx: &mut Context<Submissions>| {
+            owner.send_observed(Purpose::Other, set("window"), None, cx)
+        };
+        assert!(owner.update(cx, send));
+        owner.update(cx, |s, cx| {
+            s.set_closing(true);
+            assert!(!send(s, cx));
+            assert!(!s.passive(Purpose::Other, set("passive")));
+            assert!(s.local(Purpose::Preferences, set("choice"), None));
+            s.set_closing(false);
+            assert!(send(s, cx));
+        });
     }
 }

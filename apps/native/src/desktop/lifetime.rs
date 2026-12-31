@@ -65,7 +65,8 @@ impl Desktop {
 
     fn set_close_phase(&mut self, phase: Phase, window: &Window, cx: &mut Cx) {
         self.close_phase = phase;
-        self.submissions.read(cx).set_closing(phase != Phase::Open);
+        self.submissions
+            .update(cx, |s, _| s.set_closing(phase != Phase::Open));
         if self.closing() {
             self.recovery.cancel_wait();
         } else {
