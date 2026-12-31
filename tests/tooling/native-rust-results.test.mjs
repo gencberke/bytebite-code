@@ -503,10 +503,13 @@ test('the everyday route scores each state in the window it needs', () => {
 
 test('the redraw budget rejects a returning redraw and a scene that lost its motion', () => {
   const run = (change = {}) => {
-    const counts = { scene: [0, 0, 0, 31], stream: [32, 130, 21, 0], caret: [10, 0, 0, 0], still: [0, 0, 0, 0] }
+    const counts = {
+      ...{ scene: [0, 0, 0, 31, 0], stream: [72, 67, 21, 0, 10] },
+      ...{ caret: [10, 0, 0, 0, 10], still: [0, 0, 0, 0, 0] }
+    }
     Object.assign(counts, change)
     const seconds = { scene: 4, stream: 5, caret: 5, still: 5 }
-    const total = [0, 0, 0, 0]
+    const total = [0, 0, 0, 0, 0]
     let at = 0
     const mark = (name) => ({
       op: 'mark',
@@ -515,7 +518,8 @@ test('the redraw budget rejects a returning redraw and a scene that lost its mot
       state: {
         ...{ visible: true, active_window: true, reduce_motion: false },
         ...{ renders: total[0], transcript_renders: total[1], sidebar_list_renders: total[2] },
-        scene: { moving: name === 'scene', frames: total[3] }
+        scene: { moving: name === 'scene', frames: total[3] },
+        composer_renders: total[4]
       }
     })
     return Object.entries(counts).flatMap(([name, added]) => {
@@ -528,9 +532,12 @@ test('the redraw budget rejects a returning redraw and a scene that lost its mot
   checkRedrawBudget(run())
   // The counts of a build whose root view followed every scene frame and fragment.
   assert.throws(() => checkRedrawBudget(run({ scene: [32, 0, 0, 32] })), /root view redrawn 32 times/)
-  assert.throws(() => checkRedrawBudget(run({ stream: [137, 132, 22, 0] })), /root view redrawn 137 times/)
+  assert.throws(() => checkRedrawBudget(run({ stream: [137, 67, 22, 0, 10] })), /root view redrawn 137 times/)
+  // A build that drew every fragment twice, and one whose composer followed the reply.
+  assert.throws(() => checkRedrawBudget(run({ stream: [72, 132, 22, 0, 10] })), /transcript view redrawn 132 times/)
+  assert.throws(() => checkRedrawBudget(run({ stream: [72, 67, 22, 0, 67] })), /composer view redrawn 67 times/)
   assert.throws(() => checkRedrawBudget(run({ still: [6, 0, 0, 0] })), /root view redrawn 6 times/)
   assert.throws(() => checkRedrawBudget(run({ caret: [10, 10, 0, 0] })), /transcript view redrawn/)
-  assert.throws(() => checkRedrawBudget(run({ stream: [32, 130, 64, 0] })), /sessionList view redrawn/)
+  assert.throws(() => checkRedrawBudget(run({ stream: [72, 67, 64, 0, 10] })), /sessionList view redrawn/)
   assert.throws(() => checkRedrawBudget(run({ scene: [0, 0, 0, 24] })), /lost its motion/)
 })

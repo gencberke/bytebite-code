@@ -633,6 +633,25 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_covered_list_keeps_its_page(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), cx);
+        view.update_in(cx, |view, _, cx| {
+            view.tab = Tab::Updates;
+            view.page = 1;
+            for cover in [true, false] {
+                view.writing = cover;
+                view.clamp_page(cx);
+                // The empty list clamps only once it is the list on screen.
+                assert_eq!(view.page, usize::from(cover));
+            }
+        });
+    }
+
+    #[gpui::test]
     fn an_unrelated_project_change_keeps_the_open_review(cx: &mut TestAppContext) {
         let runtime = tokio::runtime::Runtime::new().unwrap();
         let _guard = runtime.enter();

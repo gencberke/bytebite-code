@@ -97,6 +97,30 @@ pub(super) struct Preview {
     playback: Option<crate::media::VideoPlayback>,
 }
 
+#[cfg(feature = "driver")]
+impl Inspector {
+    /// Shows a file as a finished read of it would. For the window tests.
+    pub fn show_read_html(&mut self, path: &str, text: &str, cx: &mut Context<Self>) {
+        self.invalidate(cx);
+        self.error = None;
+        self.screen.location = Location::File {
+            path: path.into(),
+            line: None,
+            column: None,
+            end_line: None,
+        };
+        self.screen.page = Page {
+            code: true,
+            checked: true,
+            binding: Some("binding".into()),
+            revision: Some("revision".into()),
+            html_digest: complete_digest(path, text),
+            ..Page::new(path)
+        };
+        cx.notify();
+    }
+}
+
 impl Inspector {
     pub fn html_target(&self) -> Option<HtmlFile> {
         (!self.loading).then(|| self.html_offer()).flatten()

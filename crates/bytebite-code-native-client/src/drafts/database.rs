@@ -48,6 +48,18 @@ pub(super) fn open(directory: &Path) -> Result<Connection, String> {
     }
     db.prepare("SELECT scope, target, draft, attempts FROM composer LIMIT 0")
         .map_err(error)?;
+    // One log append per edit instead of a journal file and three syncs. An
+    // edit is as durable in either mode, so a busy database keeps its own.
+    #[cfg(feature = "acceptance")]
+    let log = std::env::var_os("BYTEBITE_CODE_TEST_READ_LOCK").is_none();
+    #[cfg(not(feature = "acceptance"))]
+    let log = true;
+    let _ = db.pragma_update_and_check(
+        None,
+        "journal_mode",
+        if log { "WAL" } else { "DELETE" },
+        |_| Ok(()),
+    );
     Ok(db)
 }
 
@@ -288,6 +300,10 @@ mod tests {
             .query_row("PRAGMA synchronous", [], |row| row.get(0))
             .unwrap();
         assert!(durability >= 2, "a full sync is required for a saved edit");
+        let journal: String = db
+            .query_row("PRAGMA journal_mode", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(journal, "wal", "an edit rewrites the journal and the page");
         let other = Connection::open(dir.path().join(super::NAME)).unwrap();
         other.execute_batch("BEGIN IMMEDIATE").unwrap();
         let start = Instant::now();

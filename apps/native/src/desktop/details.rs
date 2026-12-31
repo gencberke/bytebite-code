@@ -482,13 +482,21 @@ impl Details {
         }));
     }
 
+    /// A hidden window only forgets when it read, so its return reads once.
     pub(super) fn refresh_changes_if(
         &mut self,
         affected: impl FnOnce(&str) -> bool,
+        visible: bool,
         cx: &mut ViewCx,
     ) {
-        if self.valid(cx) && affected(&self.workspace) {
+        if !self.valid(cx) || !affected(&self.workspace) {
+            return;
+        }
+        if visible {
             self.refresh_changes(false, cx);
+        } else {
+            self.counts_read = None;
+            self.counts_changed |= self.counts.is_some();
         }
     }
 
@@ -801,5 +809,36 @@ mod tests {
         );
         files.accept(Some(entries(&[])));
         assert_eq!(files.next, files.total);
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod window_tests {
+    use super::super::test_window::on_a_window;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_hidden_window_reads_its_changes_once_when_it_returns() {
+        let name = "desktop::details::window_tests::a_hidden_window_reads_its_changes_once_when_it_returns";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            shown.act(|this, window, cx| this.open_details(window, cx));
+            // A read is under way, or its result is here.
+            let read = |this: &super::Desktop, cx: &gpui::App| {
+                let details = this.details.as_ref().unwrap().read(cx);
+                details.counts.is_some() || details.changes.is_some()
+            };
+            shown.act(|this, window, cx| {
+                this.sync_window_reads(false, cx);
+                this.details.clone().unwrap().update(cx, |view, _| {
+                    view.counts = None;
+                    view.changes = None;
+                });
+                this.refresh_workspace_views(|_| true, window, cx);
+            });
+            assert!(!shown.read(read), "a hidden window read its changes");
+            shown.act(|this, _, cx| this.sync_window_reads(true, cx));
+            assert!(shown.read(read), "the change is not read after a return");
+        });
     }
 }

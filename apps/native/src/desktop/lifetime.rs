@@ -51,7 +51,10 @@ impl Desktop {
         if visible {
             if let Some(details) = &self.details {
                 let active = self.state(cx).active;
-                details.update(cx, |view, cx| view.resume_tasks(active, cx));
+                details.update(cx, |view, cx| {
+                    view.resume_tasks(active, cx);
+                    view.refresh_changes(true, cx);
+                });
             }
             cx.notify();
         } else {
@@ -60,18 +63,6 @@ impl Desktop {
                 .update(cx, |rail, cx| rail.sync_activity_computers(false, cx));
             self.pages.update(cx, |pages, _| pages.cover());
         }
-    }
-
-    /// Focus loss is not the same as hiding the window: both watches and the
-    /// account polls must stop reading while another app owns the foreground.
-    pub(super) fn sync_window_active(&mut self, active: bool, cx: &mut Cx) {
-        let changed = self.usage_watch.active != active;
-        self.usage_watch.active = active;
-        if changed {
-            self.sync_usage_watch(cx);
-        }
-        self.preferences
-            .update(cx, |prefs, cx| prefs.set_account_window_active(active, cx));
     }
 
     pub(crate) fn closing(&self) -> bool {

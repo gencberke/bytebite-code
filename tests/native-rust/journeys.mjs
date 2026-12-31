@@ -1477,8 +1477,9 @@ const redrawBudget = {
   stream: budgetStream,
   steps: [
     ...typedQuestion().slice(0, -1),
-    // Past the resize, then only the scene moves.
-    { op: 'sleep', ms: 1500 },
+    // Past the resize and the caret, which rests five seconds after the last
+    // focus. Then only the scene moves.
+    { op: 'sleep', ms: 6500 },
     budgetMark('scene'),
     { op: 'sleep', ms: 4000 },
     budgetMark('scene-end'),
@@ -1513,6 +1514,7 @@ export function checkRedrawBudget(events) {
       seconds: (to.at - from.at) / 1000,
       root: delta('renders'),
       transcript: delta('transcript_renders'),
+      composer: delta('composer_renders'),
       sessionList: delta('sidebar_list_renders'),
       sceneFrames: to.state.scene.frames - from.state.scene.frames
     }
@@ -1530,10 +1532,12 @@ export function checkRedrawBudget(events) {
 
   const stream = between('stream')
   assert.ok(stream.transcript > 0, 'the reply did not appear while it streamed')
-  // The transcript shows a fragment in one frame and fades it in the next. The
-  // root view follows only status changes, about once per two fragments.
-  within(stream, 'root', budgetStream.fragments * 0.7)
-  within(stream, 'transcript', budgetStream.fragments * 2.2)
+  // A fragment appears in one frame and nothing fades after it. GPUI draws the
+  // root view in every frame, so it counts frames. The composer beside it
+  // follows only status changes.
+  within(stream, 'root', budgetStream.fragments * 1.3)
+  within(stream, 'transcript', budgetStream.fragments * 1.2)
+  within(stream, 'composer', budgetStream.fragments * 0.4)
   within(stream, 'sessionList', budgetStream.fragments * 0.5)
 
   // Ten caret changes in five seconds, then the caret rests.

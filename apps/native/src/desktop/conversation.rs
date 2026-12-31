@@ -9,6 +9,7 @@ mod archive;
 mod attachments;
 pub(super) mod background;
 pub(super) use attachments::size_label;
+mod caret;
 mod children;
 mod delivery;
 pub(super) use delivery::Deferred;
@@ -44,6 +45,8 @@ pub(super) struct ConversationState {
     pub(super) inherited: Option<branches::inherited::Reading>,
     details: HashMap<String, bool>,
     shown: std::cell::RefCell<shown::Shown>,
+    /// When the composer last drew itself.
+    caret: Option<Instant>,
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
     gallery: GalleryOrder,
@@ -435,13 +438,15 @@ impl Desktop {
     pub(super) fn welcome(&self, key: TabId, width: f32, window: &Window, cx: &mut Cx) -> Div {
         let controls = self.paint_controls(key, cx);
         self.tabs[&key].update(cx, |tab, _| tab.controls = controls);
-        let active = key == self.state(cx).focused_tab();
         column()
             .flex_1()
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .child(SceneBackdrop::new(&self.scene, pane_scene_place(false, width)).in_use(active))
+            .child(SceneBackdrop::new(
+                &self.scene,
+                pane_scene_place(false, width),
+            ))
             .child(self.tab_content(key, width, window, cx))
     }
 }

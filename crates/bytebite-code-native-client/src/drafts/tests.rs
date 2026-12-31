@@ -1026,7 +1026,7 @@ fn imported_fork_maps_host_copies_to_client_handles() {
 fn interrupted_sqlite_write_recovers_the_last_committed_composer_before_cleanup() {
     const CHILD: &str = "BYTEBITE_TEST_INTERRUPTED_COMPOSER";
     if let Some(dir) = std::env::var_os(CHILD) {
-        // Force dirty pages out while the original rows still have a rollback journal.
+        // Force dirty pages into the log before the transaction ends.
         let db = rusqlite::Connection::open_with_flags(
             std::path::Path::new(&dir).join("composer.sqlite3"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NOFOLLOW,
@@ -1061,7 +1061,7 @@ fn interrupted_sqlite_write_recovers_the_last_committed_composer_before_cleanup(
         String::from_utf8_lossy(&child.stdout),
         String::from_utf8_lossy(&child.stderr)
     );
-    assert!(dir.path().join("composer.sqlite3-journal").exists());
+    assert!(dir.path().join("composer.sqlite3-wal").exists());
     for _ in 0..2 {
         assert!(
             attachments::retained(dir.path())

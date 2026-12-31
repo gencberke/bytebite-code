@@ -2732,8 +2732,16 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         }),
     });
     if let Some(values) = state.as_object_mut() {
+        #[cfg(target_os = "macos")]
+        {
+            let (asked, long, longest) =
+                gpui_platform_apple::metal_renderer::drawable_waits::totals();
+            // A frame must never hold the main thread for a free drawable.
+            let waits =
+                json!({"asked":asked,"over_2_ms":long,"longest_ms":longest.as_secs_f64() * 1e3});
+            values.insert("drawable_waits".into(), waits);
+        }
         values.extend([
-            // Nothing is kept between frames while this is on. Do not measure then.
             ("accessibility_active".into(), json!(w.is_a11y_active())),
             ("transcript_renders".into(), json!(d.transcript_renders.get())),
             ("composer_renders".into(), json!(d.composer_renders.get())),

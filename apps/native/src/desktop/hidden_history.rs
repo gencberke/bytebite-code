@@ -160,105 +160,14 @@ mod tests {
 
 #[cfg(all(test, feature = "driver", target_os = "macos"))]
 mod desktop_tests {
-    use super::super::*;
+    use super::super::{
+        test_window::{Shown, on_a_window},
+        *,
+    };
     use crate::history::Weight;
     use bytebite_code_contracts::SessionControl;
     use core::prelude::v1::test;
-    use gpui::{HeadlessAppContext, WindowHandle};
-    use gpui_component::Root;
     use serde_json::json;
-
-    const CHILD: &str = "BYTEBITE_CODE_HIDDEN_HISTORY_TEST";
-
-    struct Shown {
-        cx: HeadlessAppContext,
-        window: WindowHandle<Root>,
-        desktop: Entity<Desktop>,
-    }
-
-    impl Shown {
-        fn open() -> Self {
-            let (host, messages) = Host::open_or_activate("test").unwrap().unwrap();
-            std::panic::set_hook(Box::new(|panic| eprintln!("{panic}")));
-            let stream = host.connect().unwrap();
-            let remote = Remote::new(&host);
-            let layout = WindowLayout::load(&host.device_preferences());
-            let text = gpui_platform_apple::AppleTextSystem::new();
-            let mut cx = HeadlessAppContext::with_platform(
-                Arc::new(text),
-                Arc::new(crate::icons::DesktopIcons),
-                gpui_platform::current_headless_renderer,
-            );
-            cx.allow_parking();
-            cx.update(gpui_component::init);
-            let mut desktop = None;
-            let window = cx
-                .open_window(size(px(1200.), px(800.)), |window, cx| {
-                    let view = cx.new(|cx| {
-                        Desktop::new(Arc::new(host), messages, remote, stream, layout, window, cx)
-                    });
-                    desktop = Some(view.clone());
-                    cx.new(|cx| Root::new(view, window, cx))
-                })
-                .unwrap();
-            let mut shown = Self {
-                cx,
-                window,
-                desktop: desktop.unwrap(),
-            };
-            shown.act(|this, window, cx| {
-                window.activate_window();
-                this.window_state
-                    .update(cx, |state, _| state.setup_pending = false);
-                this.sync_surface(window, cx);
-            });
-            shown.settle();
-            shown
-        }
-
-        fn settle(&mut self) {
-            for _ in 0..8 {
-                self.cx.run_until_parked();
-                std::thread::sleep(Duration::from_millis(5));
-                self.cx.advance_clock(Duration::from_millis(60));
-            }
-            self.cx.run_until_parked();
-        }
-
-        fn act(&mut self, act: impl FnOnce(&mut Desktop, &mut Window, &mut Cx)) {
-            let desktop = self.desktop.clone();
-            self.window
-                .update(&mut self.cx, |_, window, cx| {
-                    desktop.update(cx, |this, cx| act(this, window, cx))
-                })
-                .unwrap();
-            self.settle();
-        }
-    }
-
-    fn in_child(name: &str) {
-        let root = tempfile::tempdir().unwrap();
-        let bin = root.path().join("bin");
-        std::fs::create_dir(&bin).unwrap();
-        let exe = bin.join("native");
-        let this = std::env::current_exe().unwrap();
-        std::fs::hard_link(&this, &exe)
-            .or_else(|_| std::fs::copy(&this, &exe).map(drop))
-            .unwrap();
-        let peer = bin.join("bytebite-code-scripted-codex");
-        std::fs::File::create_new(&peer).unwrap();
-        let output = std::process::Command::new(exe)
-            .args(["--exact", "--nocapture", "--test-threads=1", name])
-            .env(CHILD, "1")
-            .env("BYTEBITE_CODE_DATA_DIR", root.path().join("store"))
-            .env("BYTEBITE_CODE_CODEX_EXECUTABLE", peer)
-            .output()
-            .unwrap();
-        let text =
-            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
-        assert!(output.status.success(), "{text}");
-        assert!(text.contains("1 passed"), "{text}");
-    }
 
     fn history(session: &str, epoch: &str) -> History {
         let text = |preview: &str| {
@@ -314,18 +223,12 @@ mod desktop_tests {
 
     #[test]
     fn hidden_tabs_streaming_share_one_page_budget() {
-        if std::env::var_os(CHILD).is_none() {
-            return in_child(
-                "desktop::hidden_history::desktop_tests::hidden_tabs_streaming_share_one_page_budget",
-            );
-        }
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .build()
-            .unwrap();
-        let _guard = runtime.enter();
-        let mut shown = Shown::open();
+        let name =
+            "desktop::hidden_history::desktop_tests::hidden_tabs_streaming_share_one_page_budget";
+        on_a_window(name, hold_one_page);
+    }
+
+    fn hold_one_page(shown: &mut Shown) {
         let epoch = shown.desktop.read_with(&shown.cx, |desktop, cx| {
             desktop.model.read(cx).snapshot.epoch.clone()
         });

@@ -73,7 +73,8 @@ impl Extensions {
 
     fn current_count(&self, cx: &Context<Self>) -> Option<usize> {
         if self.writing || self.loading || self.review.is_some() {
-            return Some(0);
+            // The list is only covered. Its page is still there afterwards.
+            return None;
         }
         if self.setup.is_some() {
             return Some(

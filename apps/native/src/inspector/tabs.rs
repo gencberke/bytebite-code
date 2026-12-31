@@ -238,6 +238,8 @@ pub(super) struct Tabs {
     pub(super) refresh: bool,
     /// The workspace changed while the window was hidden.
     pub(super) stale: bool,
+    /// The read that showing the window started.
+    pub(super) returned: Option<u64>,
     /// This read returned to a window whose Git status is still recent.
     pub(super) keep_git: bool,
 }

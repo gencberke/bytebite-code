@@ -432,6 +432,7 @@ impl Scope {
                     if let Some(history) = conversation.history.as_mut() {
                         let _ = history.install_text(&full);
                     }
+                    conversation.invalidate_gallery();
                 },
             ) {
                 return preview.child(status).child(toggle);

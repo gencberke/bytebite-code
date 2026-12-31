@@ -88,6 +88,10 @@ impl Inspector {
         if !window.is_visible() {
             return;
         }
+        // Showing the window has just started this read. One return, one read.
+        if self.loading && self.tabs.returned == Some(self.generation) && !self.tabs.stale {
+            return;
+        }
         self.refresh_on_return(window, cx);
     }
 
@@ -158,6 +162,7 @@ impl Inspector {
         }
         if visibility == WindowVisibility::Visible {
             self.refresh_on_return(window, cx);
+            self.tabs.returned = self.loading.then_some(self.generation);
             return;
         }
         self.sync_hidden_document(window, cx);
@@ -390,6 +395,12 @@ mod tests {
                 assert!(view.loading);
                 assert_eq!(view.tabs.keep_git, !unseen);
             });
+            if unseen {
+                view.update_in(cx, |view, window, cx| {
+                    view.refresh_on_activation(window, cx);
+                    assert!(!view.tabs.refresh, "one return reads once");
+                });
+            }
             view.update(cx, |view, cx| view.invalidate(cx));
         }
     }

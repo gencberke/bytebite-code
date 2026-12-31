@@ -247,6 +247,10 @@ if (name === 'workspace-notice') {
 if (values.occluded || values.background) env.BYTEBITE_CODE_NATIVE_OCCLUDED = '1'
 if (values.background) env.BYTEBITE_CODE_NATIVE_BACKGROUND = '1'
 if (values['first-run'] || journey.firstRun) env.BYTEBITE_CODE_NATIVE_FIRST_RUN = '1'
+const sideLock = name === 'side-stop-locked'
+const blockRead = sideLock || name === 'stop-before-receipt-locked'
+// The app writes ahead, where an exclusive writer cannot block a read.
+if (blockRead) env.BYTEBITE_CODE_TEST_READ_LOCK = '1'
 const project = remote
   ? join(workspace, 'remote-workbench')
   : name === 'activity-worktree'
@@ -625,8 +629,6 @@ try {
   if (journey.stopBeforeReceipt && (await observed(join(control, 'peer.jsonl'), '"stage":"streamed-more"'))) {
     await writeFile(join(control, 'provider-streaming'), '', { flag: 'wx' })
   }
-  const sideLock = name === 'side-stop-locked'
-  const blockRead = sideLock || name === 'stop-before-receipt-locked'
   if (
     (blockRead || name.startsWith('draft-write-') || name === 'quit-composing') &&
     (await observed(eventsFile, '"name":"begin-lock"'))

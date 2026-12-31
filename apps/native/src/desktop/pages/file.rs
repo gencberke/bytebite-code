@@ -190,3 +190,84 @@ impl Desktop {
         }
     }
 }
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+impl Desktop {
+    /// Expands the HTML file in the right panel, without a browser view.
+    pub(in crate::desktop) fn expand_stand_in(&mut self, cx: &mut Cx) -> String {
+        let file = self.inspector.read(cx).html_target().unwrap();
+        let key = "file-stand-in".to_owned();
+        let active = self.state(cx).active;
+        let card = Card {
+            page: Page {
+                tab: active,
+                generation: self.tab(active, cx).unwrap().generation,
+                session: file.session.clone(),
+                workspace: file.workspace.clone(),
+                path: file.path.clone(),
+                label: file.path.clone(),
+                id: key.clone(),
+                origin: Origin::File(Selection {
+                    panel: self.inspector.entity_id(),
+                    epoch: self.model.read(cx).snapshot.epoch.clone(),
+                    target: file,
+                }),
+            },
+            expand: cx.focus_handle(),
+            stamp: String::new(),
+            host: None,
+            error: None,
+            ready: true,
+            isolated: true,
+            reading: None,
+            pending: None,
+        };
+        self.inspector
+            .update(cx, |panel, cx| panel.mount_html(key.clone(), |_| None, cx));
+        self.pages.update(cx, |pages, _| {
+            pages.entries.insert(key.clone(), card);
+            pages.expanded = Some(key.clone());
+            pages.stand_in = true;
+        });
+        cx.notify();
+        key
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod tests {
+    use super::super::super::test_window::on_a_window;
+    use core::prelude::v1::test;
+    use serde_json::json;
+
+    #[test]
+    fn an_update_behind_an_expanded_page_leaves_it_open() {
+        let name = "desktop::pages::file::tests::an_update_behind_an_expanded_page_leaves_it_open";
+        on_a_window(name, |shown| {
+            shown.work(4_000_000_000_000);
+            shown.act(|this, window, cx| {
+                this.show_inspector = true;
+                this.sync_surface(window, cx);
+            });
+            let mut page = String::new();
+            shown.act(|this, _, cx| {
+                this.inspector.update(cx, |panel, cx| {
+                    panel.show_read_html("report.html", "<p>Report</p>", cx)
+                });
+                page = this.expand_stand_in(cx);
+            });
+            assert!(shown.read(|this, cx| this.workspace_hidden(cx)));
+            shown.event(json!({
+                "kind":"settingChanged","setting":{"key":"sendWithModifier","value":true}
+            }));
+            shown.read(|this, cx| {
+                assert!(this.pages.read(cx).shows_expanded(), "the page closed");
+                let panel = this.inspector.read(cx);
+                assert_eq!(panel.html_id(), Some(page.as_str()));
+                assert!(panel.html_target().is_some(), "the panel lost its file");
+            });
+            shown.act(|this, window, cx| assert!(this.return_from_page(window, cx)));
+            assert!(shown.read(|this, cx| this.inspector.read(cx).html_target().is_some()));
+        });
+    }
+}

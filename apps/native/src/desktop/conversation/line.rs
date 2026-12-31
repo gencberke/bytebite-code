@@ -91,13 +91,126 @@ fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
     (label, Some(parts.join("\n")))
 }
 
+/// The words and seconds of the Turn at work, painted as a layer of their own.
+struct Elapsed {
+    words: String,
+    started_at_ms: f64,
+    second: u64,
+    line_height: Pixels,
+    /// Where the last frame that drew the line has it, and in which style.
+    painted: Option<(gpui::LiveLayer, Point<Pixels>, gpui::TextStyle)>,
+}
+
+impl Elapsed {
+    fn new(words: String, started_at_ms: f64, line_height: Pixels) -> Self {
+        Self {
+            words,
+            started_at_ms,
+            second: elapsed(started_at_ms),
+            line_height,
+            painted: None,
+        }
+    }
+
+    fn shape(&self, style: &gpui::TextStyle, window: &Window) -> gpui::ShapedLine {
+        let text = self.words.clone() + &duration(self.second);
+        let run = style.to_run(text.len());
+        let size = style.font_size.to_pixels(window.rem_size());
+        window
+            .text_system()
+            .shape_line(text.into(), size, &[run], None)
+    }
+
+    /// Places the glyphs as a text element does.
+    fn glyphs(
+        &self,
+        line: &gpui::ShapedLine,
+        origin: Point<Pixels>,
+        color: Hsla,
+        painter: &mut gpui::GlyphPainter,
+    ) {
+        let above = (self.line_height - line.ascent - line.descent) / 2. + line.ascent;
+        for run in &line.runs {
+            for glyph in run.glyphs.iter() {
+                let at = origin + point(glyph.position.x, above + glyph.position.y);
+                let _ = painter.paint_glyph(at, run.font_id, glyph.id, line.font_size, color);
+            }
+        }
+    }
+
+    fn paint(&mut self, bounds: Bounds<Pixels>, window: &mut Window) {
+        let style = window.text_style();
+        let line = self.shape(&style, window);
+        let layer = window.paint_live_layer(bounds, |painter| {
+            self.glyphs(&line, bounds.origin, style.color, painter)
+        });
+        self.painted = Some((layer, bounds.origin, style));
+    }
+
+    /// Puts the present second into the last frame of the window. Returns
+    /// false when only a drawing can show it.
+    fn show(&mut self, window: &mut Window) -> bool {
+        let second = elapsed(self.started_at_ms);
+        if second == self.second {
+            // A frame that something else asked for already shows it.
+            return true;
+        }
+        let Some((layer, origin, style)) = self.painted.take() else {
+            return false;
+        };
+        self.second = second;
+        let line = self.shape(&style, window);
+        let shown = window.repaint_live_layer(&layer, |painter| {
+            self.glyphs(&line, origin, style.color, painter)
+        });
+        if shown {
+            self.painted = Some((layer, origin, style));
+        }
+        shown
+    }
+}
+
+fn elapsed(started_at_ms: f64) -> u64 {
+    let now = chrono::Utc::now().timestamp_millis() as f64;
+    ((now - started_at_ms) / 1000.).max(0.) as u64
+}
+
 struct Clock {
     timer: Option<Task<()>>,
+    line: Option<Elapsed>,
     _visibility: gpui::Subscription,
 }
 
+/// Draws the view around it again each second.
 pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut App) {
     window.use_keyed_state(name, cx, Clock::new);
+}
+
+/// A line that counts seconds without drawing the transcript around it.
+fn elapsed_line(
+    name: String,
+    words: String,
+    started_at_ms: f64,
+    line_height: Pixels,
+    window: &mut Window,
+    cx: &mut App,
+) -> impl IntoElement + use<> {
+    let clock = window.use_keyed_state(name, cx, Clock::new);
+    clock.update(cx, |clock, _| {
+        clock.line = Some(Elapsed::new(words, started_at_ms, line_height))
+    });
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, window, cx| {
+            clock.update(cx, |clock, _| {
+                if let Some(line) = &mut clock.line {
+                    line.paint(bounds, window);
+                }
+            })
+        },
+    )
+    .w_full()
+    .h(line_height)
 }
 
 impl Clock {
@@ -107,6 +220,7 @@ impl Clock {
         });
         let mut clock = Self {
             timer: None,
+            line: None,
             _visibility: visibility,
         };
         clock.sync(window.is_visible(), window, cx);
@@ -125,7 +239,12 @@ impl Clock {
                     let past = chrono::Utc::now().timestamp_subsec_millis().min(999);
                     let next = Duration::from_millis(u64::from(1000 - past));
                     cx.background_executor().timer(next).await;
-                    if clock.update_in(cx, |_, _, cx| cx.notify()).is_err() {
+                    let ticked = clock.update_in(cx, |clock, window, cx| {
+                        if !clock.line.as_mut().is_some_and(|line| line.show(window)) {
+                            cx.notify();
+                        }
+                    });
+                    if ticked.is_err() {
                         break;
                     }
                 }
@@ -165,13 +284,8 @@ impl Conversation {
         }
         .to_owned();
         let current = self.active_turn().is_some_and(|t| t.id == turn.id);
-        if live && current && turn.settled_at_ms.is_none() {
-            live_clock(format!("clock-{key}-{}", turn.id), window, cx);
-        }
+        let mut counting = None;
         if turn.settled_at_ms.is_some() || current {
-            let end = turn
-                .settled_at_ms
-                .unwrap_or_else(|| chrono::Utc::now().timestamp_millis() as f64);
             text.push_str(
                 if matches!(turn.status, TurnStatus::Working | TurnStatus::Completed) {
                     " for "
@@ -179,9 +293,22 @@ impl Conversation {
                     " after "
                 },
             );
-            text.push_str(&duration(
-                ((end - turn.started_at_ms) / 1000.).max(0.) as u64
-            ));
+            if live && turn.settled_at_ms.is_none() {
+                let clock = format!("clock-{key}-{}", turn.id);
+                // A line that is painted by itself has no accessible text.
+                if window.is_a11y_active() {
+                    live_clock(clock, window, cx);
+                } else {
+                    let height = window.pixel_snap(px(p.ui_size * 1.5));
+                    let words = text.clone();
+                    let started = turn.started_at_ms;
+                    counting = Some(elapsed_line(clock, words, started, height, window, cx));
+                }
+            }
+            text.push_str(&duration(match turn.settled_at_ms {
+                Some(end) => ((end - turn.started_at_ms) / 1000.).max(0.) as u64,
+                None => elapsed(turn.started_at_ms),
+            }));
         }
         let mut breakdown = None;
         if !live {
@@ -208,7 +335,10 @@ impl Conversation {
             TurnStatus::Failed if turn.limit.is_none() => p.danger,
             _ => faint(p),
         };
-        let content = div().min_w_0().truncate().child(text.clone());
+        let content = div().min_w_0().truncate().map(|el| match counting {
+            Some(line) => el.w_full().child(line),
+            None => el.child(text.clone()),
+        });
         #[cfg(feature = "driver")]
         let content = content.relative().children(acceptance::visible::status(
             key,
@@ -313,5 +443,103 @@ mod tests {
         assert_eq!(label, "9.2k input tokens (partial)");
         assert_eq!(tooltip.unwrap(), "Read from cache  3000\nNew input  6200");
         assert_eq!(usage(TokenCounts::default(), false).0, "Usage not reported");
+    }
+}
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod pictures {
+    // A glob would also import GPUI's own test attribute.
+    use super::super::super::test_window::on_a_window;
+    use super::{duration, elapsed_line, row};
+    use gpui::{
+        AppContext as _, Context, HeadlessAppContext, IntoElement, ParentElement as _, Render,
+        Styled as _, Window, black, div, prelude::FluentBuilder as _, px, relative, size, white,
+    };
+    use std::{sync::Arc, time::Duration};
+
+    struct Line {
+        text_size: f32,
+        layered: bool,
+    }
+
+    impl Render for Line {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            // It has not begun, so its second stands still.
+            let words = "Working for ".to_owned();
+            let text = words.clone() + &duration(0);
+            let height = window.pixel_snap(px(self.text_size * 1.5));
+            let line = self
+                .layered
+                .then(|| elapsed_line("line".into(), words, 4e12, height, window, cx));
+            div().size_full().bg(white()).p(px(7.3)).child(
+                row()
+                    .w_full()
+                    .h(px(32.))
+                    .text_size(px(self.text_size))
+                    .line_height(relative(1.5))
+                    .text_color(black().opacity(0.6))
+                    .child(div().min_w_0().truncate().map(|el| match line {
+                        Some(line) => el.w_full().child(line),
+                        None => el.child(text),
+                    })),
+            )
+        }
+    }
+
+    #[test]
+    fn a_line_painted_by_itself_looks_like_text() {
+        for text_size in [12., 13., 14.5, 18.] {
+            let [plain, layered] = [false, true].map(|layered| {
+                let mut cx = HeadlessAppContext::with_platform(
+                    Arc::new(gpui_platform_apple::AppleTextSystem::new()),
+                    Arc::new(()),
+                    gpui_platform::current_headless_renderer,
+                );
+                let window = cx
+                    .open_window(size(px(300.), px(60.)), |_, cx| {
+                        cx.new(|_| Line { text_size, layered })
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                cx.capture_screenshot(window.into()).unwrap()
+            });
+            assert!(plain.pixels().any(|pixel| pixel[0] < 200));
+            assert!(plain == layered, "another picture at {text_size}");
+        }
+    }
+
+    #[test]
+    fn a_second_at_work_draws_no_transcript() {
+        let name = "desktop::conversation::line::pictures::a_second_at_work_draws_no_transcript";
+        on_a_window(name, |shown| {
+            let now = || chrono::Utc::now().timestamp_millis();
+            let start = now();
+            shown.work(start);
+            // The caret stands still after a while.
+            for _ in 0..15 {
+                shown.settle();
+            }
+            let window = shown.window.into();
+            let frames = shown.read(|this, _| this.render_count);
+            let mut before = shown.cx.capture_screenshot(window).unwrap();
+            let mut seconds = 0;
+            while seconds < 3 {
+                // Past the change of the second, with room to look before the next.
+                let past = (now() - start).rem_euclid(1000);
+                std::thread::sleep(Duration::from_millis(1020 - past as u64));
+                let second = (now() - start) / 1000;
+                // Every clock ticks with the wall clock, up to a second later.
+                for _ in 0..3 {
+                    shown.settle();
+                }
+                let after = shown.cx.capture_screenshot(window).unwrap();
+                if (now() - start) / 1000 == second {
+                    assert!(before != after, "second {second} does not show");
+                    seconds += 1;
+                }
+                before = after;
+            }
+            assert_eq!(shown.read(|this, _| this.render_count), frames);
+        });
     }
 }

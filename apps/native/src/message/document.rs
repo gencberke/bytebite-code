@@ -18,74 +18,13 @@ const SHORT_ARRIVAL: usize = 32;
 pub struct Text<'a> {
     text: &'a str,
     run: Option<u64>,
-    revision: Option<u64>,
-    stamp: Option<Stamp>,
-}
-
-/// An O(1) identity for a borrowed stored slice: its address, length and a
-/// sample of its bytes. Used when the holder has no revision of its own.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Stamp {
-    address: usize,
-    length: usize,
-    sample: u64,
-}
-
-impl Stamp {
-    fn of(text: &str) -> Self {
-        let bytes = text.as_bytes();
-        let mut hash = 0xcbf29ce484222325u64;
-        let mix = |hash: &mut u64, byte: u8| {
-            *hash ^= u64::from(byte);
-            *hash = hash.wrapping_mul(0x100000001b3);
-        };
-        mix(&mut hash, (bytes.len() & 0xff) as u8);
-        if bytes.len() <= 128 {
-            for &byte in bytes {
-                mix(&mut hash, byte);
-            }
-        } else {
-            // The ends and an even spread catch edits anywhere in a long reply.
-            for &byte in &bytes[..32] {
-                mix(&mut hash, byte);
-            }
-            for &byte in &bytes[bytes.len() - 32..] {
-                mix(&mut hash, byte);
-            }
-            let range = bytes.len() - 64;
-            for index in 0..64 {
-                mix(&mut hash, bytes[32 + index * range / 64]);
-            }
-        }
-        Self {
-            address: text.as_ptr() as usize,
-            length: text.len(),
-            sample: hash,
-        }
-    }
 }
 
 impl<'a> Text<'a> {
     /// `run` names a series of appends, see `History::text_run`. In one run a
     /// text begins with every earlier one, so the lengths tell what is new.
     pub fn growing(text: &'a str, run: Option<u64>) -> Self {
-        Self {
-            text,
-            run,
-            revision: None,
-            stamp: run.is_none().then(|| Stamp::of(text)),
-        }
-    }
-
-    /// `revision` names a monotonic content revision. The same revision must
-    /// describe the same content; a changed text needs a new revision.
-    pub fn settled(text: &'a str, revision: u64) -> Self {
-        Self {
-            text,
-            run: None,
-            revision: Some(revision),
-            stamp: None,
-        }
+        Self { text, run }
     }
 
     pub(super) fn as_str(&self) -> &'a str {
@@ -140,16 +79,14 @@ pub struct Document {
     pub(super) view: Entity<TextViewState>,
     text: Source,
     run: Option<u64>,
-    revision: Option<u64>,
-    stamp: Option<Stamp>,
     /// The view holds exactly this much of the text.
     shown: usize,
     stepped: Option<Instant>,
     next: Option<Task<()>>,
+    /// The next step waits for a frame that something else draws.
+    held: bool,
     /// The window was out of sight after the last frame of this message.
     pub(super) unseen: bool,
-    #[cfg(test)]
-    compares: std::cell::Cell<usize>,
     _visibility: Option<Subscription>,
 }
 
@@ -160,14 +97,11 @@ impl Document {
             view: cx.new(|cx| TextViewState::markdown(text, cx)),
             text: Source::whole(text),
             run: None,
-            revision: None,
-            stamp: Some(Stamp::of(text)),
             shown: text.len(),
             stepped: None,
             next: None,
+            held: false,
             unseen: false,
-            #[cfg(test)]
-            compares: std::cell::Cell::new(0),
             _visibility: None,
         }
     }
@@ -213,28 +147,11 @@ impl Document {
     }
 
     /// Whether `new` begins with the known text. Reads it only when the run of
-    /// appends, revision or slice identity does not tell.
+    /// appends does not tell.
     fn continues(&self, new: Text<'_>) -> bool {
         let known = self.text();
-        if new.run.is_some() && new.run == self.run {
-            return new.text.is_char_boundary(known.len());
-        }
-        if new.revision.is_some() && new.revision == self.revision && new.text.len() == known.len()
-        {
-            return new.text.is_char_boundary(known.len());
-        }
-        if new.stamp.is_some() && new.stamp == self.stamp && new.text.len() == known.len() {
-            return new.text.is_char_boundary(known.len());
-        }
-        #[cfg(test)]
-        self.compares.set(self.compares.get() + 1);
-        new.text.starts_with(known)
-    }
-
-    fn remember(&mut self, new: Text<'_>) {
-        self.run = new.run;
-        self.revision = new.revision;
-        self.stamp = new.stamp;
+        let told = new.run.is_some() && new.run == self.run;
+        (told && new.text.is_char_boundary(known.len())) || new.text.starts_with(known)
     }
 
     pub(super) fn holds(&self, new: Text<'_>) -> bool {
@@ -245,7 +162,7 @@ impl Document {
     pub fn show<'a>(&mut self, text: impl Into<Text<'a>>, cx: &mut Context<Self>) {
         let new = text.into();
         let continues = self.continues(new);
-        self.remember(new);
+        self.run = new.run;
         if continues {
             self.text.extend(new.text);
         } else {
@@ -255,6 +172,7 @@ impl Document {
             return;
         }
         self.next = None;
+        self.held = false;
         if continues {
             self.reveal_to(new.text.len(), cx);
         } else {
@@ -273,13 +191,37 @@ impl Document {
     /// Show an unfinished reply at a steady pace instead of in the bursts it
     /// arrives in. Text that does not continue what is shown replaces it.
     pub fn reveal<'a>(&mut self, text: impl Into<Text<'a>>, cx: &mut Context<Self>) {
+        self.reveal_within(text, Duration::ZERO, cx);
+    }
+
+    /// The same, but the next step may wait this long for `release`. The first
+    /// words of a reply never wait.
+    pub fn reveal_within<'a>(
+        &mut self,
+        text: impl Into<Text<'a>>,
+        wait: Duration,
+        cx: &mut Context<Self>,
+    ) {
         let new = text.into();
         if !self.continues(new) {
             return self.show(new, cx);
         }
-        self.remember(new);
+        self.run = new.run;
         self.text.extend(new.text);
-        if self.next.is_none() {
+        if self.next.is_some() {
+            return;
+        }
+        if wait.is_zero() || self.shown == 0 {
+            return self.advance(cx);
+        }
+        self.held = true;
+        self.advance_after(wait, cx);
+    }
+
+    /// A frame is due now. Show in it what waited for one.
+    pub fn release(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.held) {
+            self.next = None;
             self.advance(cx);
         }
     }
@@ -312,14 +254,19 @@ impl Document {
             wait = STEP;
         }
         if self.shown < self.text().len() {
-            self.next = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                let _ = this.update(cx, |document, cx| {
-                    document.next = None;
-                    document.advance(cx);
-                });
-            }));
+            self.advance_after(wait, cx);
         }
+    }
+
+    fn advance_after(&mut self, wait: Duration, cx: &mut Context<Self>) {
+        self.next = Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, |document, cx| {
+                document.next = None;
+                document.held = false;
+                document.advance(cx);
+            });
+        }));
     }
 }
 
@@ -548,45 +495,48 @@ mod tests {
     }
 
     #[gpui::test]
-    fn a_settled_reply_skips_byte_comparison_on_repeat_frames(cx: &mut TestAppContext) {
-        cx.update(gpui_component::init);
-        let text = "a settled reply with many words ".repeat(2000);
-        let document = cx.update(|cx| cx.new(|cx| Document::new(&text, cx)));
-        document.update(cx, |document, cx| {
-            document.settle();
-            let before = document.compares.get();
-            document.show(text.as_str(), cx);
-            document.show(&text, cx);
-            assert_eq!(document.compares.get(), before);
-            assert_eq!(document.text(), text);
-
-            // A changed same-length text is still noticed, also in the same buffer.
-            let mut changing = String::from("first version");
-            document.show(changing.as_str(), cx);
-            let compared = document.compares.get();
-            changing.replace_range(..5, "other");
-            document.show(changing.as_str(), cx);
-            assert_eq!(document.text(), changing);
-            assert_eq!(document.compares.get(), compared + 1);
+    fn a_held_step_joins_the_next_frame_or_follows_its_limit(cx: &mut TestAppContext) {
+        let (row, cx) = row("A reply.", cx);
+        let limit = Duration::from_millis(60);
+        let arrive = |text: &str, cx: &mut VisualTestContext| {
+            row.update(cx, |row, cx| {
+                row.text.push_str(text);
+                let all = row.text.clone();
+                row.document
+                    .update(cx, |document, cx| document.reveal_within(&all, limit, cx));
+            });
+            cx.run_until_parked();
+        };
+        let shown = |cx: &mut VisualTestContext| state(&row, cx).1;
+        arrive(" One", cx);
+        arrive(" two", cx);
+        assert_eq!(shown(cx), 8);
+        row.update(cx, |row, cx| {
+            row.document.update(cx, |document, cx| document.release(cx))
         });
+        assert_eq!(shown(cx), 16);
+        // The frame that it waits for does not come.
+        cx.executor().advance_clock(STEP);
+        arrive(" three", cx);
+        assert_eq!(shown(cx), 16);
+        cx.executor().advance_clock(limit);
+        cx.run_until_parked();
+        assert_eq!(shown(cx), 22);
     }
 
     #[gpui::test]
-    fn settled_revisions_identify_unchanged_text(cx: &mut TestAppContext) {
+    fn a_long_text_edited_in_place_is_shown(cx: &mut TestAppContext) {
         cx.update(gpui_component::init);
-        let document = cx.update(|cx| cx.new(|cx| Document::new("one", cx)));
-        document.update(cx, |document, cx| {
-            document.show(Text::settled("one", 1), cx);
-            let compared = document.compares.get();
-            document.show(Text::settled("two", 2), cx);
-            assert_eq!(document.compares.get(), compared + 1);
-            assert_eq!(document.text(), "two");
-            document.show(Text::settled("two", 2), cx);
-            assert_eq!(document.compares.get(), compared + 1);
-            // A changed text with the same length and a new revision replaces it.
-            document.show(Text::settled("six", 3), cx);
-            assert_eq!(document.text(), "six");
-        });
+        // History reuses the allocation when an item is replaced.
+        let mut text = "a step of a long plan ".repeat(100);
+        let document = cx.update(|cx| cx.new(|cx| Document::new(&text, cx)));
+        for at in (0..text.len()).step_by(97) {
+            text.replace_range(at..at + 1, "#");
+            document.update(cx, |document, cx| {
+                document.show(&text, cx);
+                assert_eq!(document.text(), text);
+            });
+        }
     }
 
     #[gpui::test]

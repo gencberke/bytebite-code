@@ -17,6 +17,9 @@ pub(super) struct Cards {
     recovery: Entity<Recovery>,
     entries: HashMap<String, Card>,
     expanded: Option<String>,
+    /// A browser view needs a real window. A test shows a card without one.
+    #[cfg(all(test, feature = "driver", target_os = "macos"))]
+    stand_in: bool,
     #[cfg(feature = "driver")]
     pub(super) driver_starts: usize,
     #[cfg(feature = "driver")]
@@ -101,6 +104,8 @@ impl Cards {
             recovery,
             entries: HashMap::new(),
             expanded: None,
+            #[cfg(all(test, feature = "driver", target_os = "macos"))]
+            stand_in: false,
             #[cfg(feature = "driver")]
             driver_starts: 0,
             #[cfg(feature = "driver")]
@@ -114,6 +119,10 @@ impl Cards {
 
     /// The expanded card has a page to show in place of the workspace.
     pub(super) fn shows_expanded(&self) -> bool {
+        #[cfg(all(test, feature = "driver", target_os = "macos"))]
+        if self.stand_in {
+            return self.is_expanded();
+        }
         self.expanded
             .as_ref()
             .and_then(|key| self.entries.get(key))

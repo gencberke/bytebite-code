@@ -42,6 +42,8 @@ struct Services {
     notices: Entity<Notices>,
 }
 mod surfaces;
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod test_window;
 use bytebite_code_native::submissions::{Submissions, Submit};
 mod usage_watch;
 mod window_layout;
@@ -135,6 +137,7 @@ struct Conversation {
     session: Option<String>,
     input: Entity<TextareaState>,
     _listen: gpui::Subscription,
+    _caret: gpui::Subscription,
     draft: Draft,
     media: Entity<crate::media::Media>,
     conversation: conversation::ConversationState,
@@ -796,7 +799,6 @@ impl Desktop {
         cx.observe_window_activation(window, |this, window, cx| {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
-            this.sync_window_active(window.is_window_active(), cx);
             if !window.is_window_active() {
                 this.pause_updated_notice();
                 this.sidebar
@@ -1400,7 +1402,10 @@ impl Desktop {
             });
         }
         if let Some(details) = &self.details {
-            details.update(cx, |view, cx| view.refresh_changes_if(affected, cx));
+            let visible = self.usage_watch.visible;
+            details.update(cx, |view, cx| {
+                view.refresh_changes_if(affected, visible, cx)
+            });
         }
     }
 

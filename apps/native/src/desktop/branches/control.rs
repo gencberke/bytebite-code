@@ -119,6 +119,7 @@ impl Conversation {
         self.retained_stop = None;
         self.fallback_control = None;
         self.history = Some(history);
+        self.invalidate_gallery();
     }
 
     pub(in crate::desktop) fn retain_stop(

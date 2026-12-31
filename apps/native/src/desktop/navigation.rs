@@ -180,6 +180,7 @@ impl Desktop {
         conversation::watch_growth(&input, foot.entity_id(), cx).detach();
         let view = cx.new(|cx| Conversation {
             _listen: cx.subscribe_in(&input, window, Conversation::input_event),
+            _caret: cx.observe(&input, Conversation::caret_drawn),
             composers: self.composers.clone(),
             suggestions: self.suggestions.clone(),
             responses: self.responses.clone(),

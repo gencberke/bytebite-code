@@ -157,6 +157,15 @@ impl Shown {
         }
     }
 
+    /// Show what waited for a frame in the one that is due now.
+    pub(super) fn release(&self, cx: &mut App) {
+        for message in self.messages.values() {
+            message
+                .document
+                .update(cx, |document, cx| document.release(cx));
+        }
+    }
+
     /// Keep the transcripts that were left last, up to the limit. The others
     /// parse their text again when they return.
     fn release_oldest(hidden: &mut [&RefCell<Self>], limit: usize, cx: &App) {
@@ -280,6 +289,7 @@ impl Conversation {
         let Some(history) = self.history.as_ref() else {
             return false;
         };
+        let wait = self.caret_wait(cx);
         let mut draw = false;
         for arrival in arrivals {
             if self.session.as_ref() != Some(&arrival.session) {
@@ -306,7 +316,7 @@ impl Conversation {
                         if reduced || item.completed {
                             document.show(text, cx)
                         } else {
-                            document.reveal(text, cx)
+                            document.reveal_within(text, wait, cx)
                         }
                     });
                 }

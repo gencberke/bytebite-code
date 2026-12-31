@@ -57,6 +57,12 @@ focus, clocks and motion to the view that an element was drawn in, so these
 draw one region. Streamed text draws one message or one transcript. Ages in
 the Session list change together, on the next whole minute.
 
+The seconds of a Turn at work are a live layer (`conversation/line.rs`), which
+changes in the last frame without drawing a view. Assistive technology gets
+ordinary text instead. A step of a reply that arrives at most 50 ms before the
+next phase of the composer's caret waits for it, so one frame shows both
+(`conversation/caret.rs`).
+
 | Region | Draws | Notified by |
 | --- | --- | --- |
 | Navigation bar | Sidebar button, Back and Forward | `redraw`. Back and Forward are also its arguments |
@@ -507,6 +513,11 @@ whitespace after large local drafts. Rounding to 256-byte lengths
 keeps SQLite from shifting the following journal on most keystrokes
 at a cost of up to 255 bytes per large draft. Crossing a boundary
 can still cost the full write. No schema or sync setting changed.
+
+The live connection now writes ahead, still with `synchronous=FULL`. An edit
+appends to the log and syncs once, instead of creating a journal and syncing
+it, the page and its removal. A probe with SQLite on this Mac wrote 14 KiB for
+a small edit instead of 32 KiB. The times below predate this.
 
 | Draft and pending corrections | Before p95 | After p95 |
 | --- | ---: | ---: |
