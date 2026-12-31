@@ -64,14 +64,13 @@ impl Binding {
         target: &BranchTarget,
         revision: Option<&str>,
     ) -> Result<Self, String> {
-        // A one-shot engine projection, read only on the blocking worker.
-        let snapshot = engine.subscribe().snapshot;
-        if let Some(error) = snapshot.storage.and_then(|s| s.error) {
+        let source = engine.checkout_source(target)?;
+        if let Some(error) = source.storage_error {
             return Err(error);
         }
         let (workspace, choice, unavailable) = match target {
             BranchTarget::Draft => {
-                let draft = snapshot.draft.ok_or(STALE)?;
+                let draft = source.draft.ok_or(STALE)?;
                 if draft.work_mode_revision.is_empty()
                     || revision != Some(draft.work_mode_revision.as_str())
                 {
@@ -83,15 +82,11 @@ impl Binding {
                     draft.worktrees_unavailable,
                 )
             }
-            BranchTarget::Session { session_id } => {
+            BranchTarget::Session { .. } => {
                 if revision.is_some() {
                     return Err(STALE.into());
                 }
-                let row = snapshot
-                    .sessions
-                    .into_iter()
-                    .find(|s| &s.id == session_id && s.archive.is_none())
-                    .ok_or(STALE)?;
+                let row = source.session.ok_or(STALE)?;
                 if row.latest_turn_status.is_active() {
                     return Err("Stop the agent to switch branch.".into());
                 }
@@ -111,7 +106,7 @@ impl Binding {
         Ok(Self {
             target: target.clone(),
             revision: revision.map(str::to_owned),
-            epoch: snapshot.epoch,
+            epoch: source.epoch,
             workspace,
             choice,
             unavailable,

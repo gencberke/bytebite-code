@@ -6,8 +6,9 @@
 use super::{Engine, State, draft};
 use bytebite_code_checkpoint::{BranchCheckout, SwitchPreparation};
 use bytebite_code_contracts::{
-    BranchList, BranchSwitchOutcome, BranchTarget, EngineUpdate, EntityUpdate,
-    SessionWorktreeState, SwitchBranchRequest, WorkspaceCheckout, WorkspaceCheckoutEntry,
+    BranchList, BranchSwitchOutcome, BranchTarget, DraftState, EngineUpdate, EntityUpdate,
+    SessionSummary, SessionWorktreeState, SwitchBranchRequest, WorkspaceCheckout,
+    WorkspaceCheckoutEntry,
 };
 use std::{
     collections::BTreeSet,
@@ -34,6 +35,17 @@ pub(super) const INTERRUPTED: &str = "A branch switch was interrupted, so this c
 /// Every direct start refuses with this while its workspace's checkout changes.
 pub(super) const SWITCHING: &str =
     "The branch of this checkout is being switched. Send again when it finishes.";
+
+/// What a branch or worktree picker binds to: the one Session or the draft it
+/// was opened for, without the rest of the engine's state.
+pub struct CheckoutSource {
+    pub epoch: String,
+    pub storage_error: Option<String>,
+    /// The New session draft, for a draft target.
+    pub draft: Option<DraftState>,
+    /// The Session's summary, for a Session target that is not archived.
+    pub session: Option<SessionSummary>,
+}
 
 /// A test's hook into a switch's stages ("opened", "claimed").
 #[cfg(test)]
@@ -182,6 +194,29 @@ impl Engine {
                 })
             })
             .collect())
+    }
+
+    pub fn checkout_source(&self, target: &BranchTarget) -> Result<CheckoutSource, String> {
+        let state = self.0.lock_state()?;
+        let session = |id: &String| {
+            state
+                .sessions
+                .get(id)
+                .filter(|session| session.summary.archive.is_none())
+                .map(|session| session.summary.clone())
+        };
+        Ok(CheckoutSource {
+            epoch: state.epoch.clone(),
+            storage_error: state.storage.as_ref().and_then(|s| s.error.clone()),
+            draft: match target {
+                BranchTarget::Draft => state.draft.clone(),
+                BranchTarget::Session { .. } => None,
+            },
+            session: match target {
+                BranchTarget::Draft => None,
+                BranchTarget::Session { session_id } => session(session_id),
+            },
+        })
     }
 
     pub fn read_branches(&self, target: BranchTarget) -> Result<BranchList, String> {
