@@ -3,269 +3,87 @@
 //! `session/load`, asks for the app's tools as OpenCode does under a user's
 //! ask rule, and calls the app's real endpoint with the header it was given,
 //! from its own process and, for a child session, from a process below it.
-use async_trait::async_trait;
-use bytebite_code_agent_endpoint::{AgentCallHandler, AgentEndpoint};
-use bytebite_code_contracts::agent_calls::{AgentCall, AgentCallFailure, AgentReply};
+use bytebite_code_agent_endpoint_conformance::{
+    self as conformance, ReceivedServer, Scripted, ScriptedAgent, acp_peer, answered_as, wait,
+};
 use bytebite_code_contracts::{Command, TurnStatus};
-use bytebite_code_engine::{AcceptedCredential, Engine};
 use bytebite_code_opencode::OpenCodeProvider;
+use bytebite_code_provider::Provider;
 use bytebite_code_provider_test_support::staged_provider::{StagedProvider, scripted_peer};
 use serde_json::{Value, json};
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
-use tempfile::TempDir;
-use tokio::time::{Duration, sleep, timeout};
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use tokio::time::Duration;
 
 const FREE_MODEL: &str = "opencode/deepseek-v4.1-flash-free";
 const SCRIPTED: Duration = Duration::from_secs(25);
 
-/// Answers like the host does and keeps the caller each `capabilities` reply
-/// named, which is what the engine decided the call's Session was.
-struct RecordingCalls(Engine, std::sync::Mutex<Vec<String>>);
+/// The scripted `opencode`.
+struct OpenCode;
 
-#[async_trait]
-impl AgentCallHandler for RecordingCalls {
-    type Caller = AcceptedCredential;
+impl ScriptedAgent for OpenCode {
+    const DEADLINE: Duration = SCRIPTED;
+    const SELECTION: Option<(&'static str, Option<&'static str>)> = Some((FREE_MODEL, None));
 
-    async fn accept(&self, token: &str, client: SocketAddr) -> Option<AcceptedCredential> {
-        self.0.accept_agent_credential(token, client).await
-    }
-
-    async fn handle(
-        &self,
-        caller: &AcceptedCredential,
-        call: Option<AgentCall>,
-    ) -> Result<Option<AgentReply>, AgentCallFailure> {
-        let reply = self.0.agent_call(caller, call).await;
-        if let Ok(Some(AgentReply::Capabilities(capabilities))) = &reply {
-            self.1
-                .lock()
-                .unwrap()
-                .push(capabilities.caller.session_id.clone());
-        }
-        reply
-    }
-}
-
-/// One engine and the endpoint it hands out, as the host wires them.
-struct Fixture {
-    engine: Engine,
-    endpoint: Arc<AgentEndpoint>,
-    calls: Arc<RecordingCalls>,
-}
-
-impl Fixture {
-    fn open(engine: Engine) -> Self {
-        let endpoint = Arc::new(AgentEndpoint::bind().unwrap());
-        engine.set_agent_endpoint(endpoint.url().to_string());
-        let calls = Arc::new(RecordingCalls(engine.clone(), Default::default()));
-        let serving = endpoint.clone();
-        let handler = calls.clone();
-        tokio::spawn(async move { serving.serve(handler).await });
-        Self {
-            engine,
-            endpoint,
-            calls,
-        }
-    }
-
-    /// Check the provider and choose `model`, with `effort` when it offers one.
-    async fn ready(&self, model: &str, effort: Option<&str>) {
-        self.engine.start_provider_checks();
-        self.draft_ready().await;
-        let workspace = self.engine.snapshot().draft.unwrap().workspace;
-        let receipt = self.engine.dispatch(Command::Configure {
-            command_id: "select-model".into(),
-            workspace,
-            model: Some(model.into()),
-            effort: effort.map(str::to_owned),
-            project_id: None,
-        });
-        assert!(receipt.accepted, "{receipt:?}");
-    }
-
-    async fn draft_ready(&self) {
-        wait(SCRIPTED, || {
-            self.engine
-                .snapshot()
-                .draft
-                .is_some_and(|setup| !setup.checking && setup.selection.is_some())
-        })
-        .await;
-    }
-
-    async fn start(&self, text: &str) -> String {
-        self.draft_ready().await;
-        let receipt = self.engine.dispatch(Command::StartSession {
-            command_id: format!("start-{text}"),
-            text: text.into(),
-            expected_draft_revision: None,
-        });
-        assert!(receipt.accepted, "{receipt:?}");
-        receipt.session_id.unwrap()
-    }
-
-    fn follow(&self, session: &str, text: &str) {
-        let receipt = self.engine.dispatch(Command::SendMessage {
-            command_id: format!("follow-{text}"),
-            session_id: session.into(),
-            text: text.into(),
-        });
-        assert!(receipt.accepted, "{receipt:?}");
-    }
-
-    async fn settled(&self, session: &str, position: u32, limit: Duration) -> TurnStatus {
-        let mut status = None;
-        wait(limit, || {
-            status = self
-                .engine
-                .read_session_control(session)
-                .ok()
-                .and_then(|control| control.latest_turn)
-                .filter(|turn| {
-                    turn.position == position
-                        && !matches!(turn.status, TurnStatus::Working | TurnStatus::Stopping)
-                })
-                .map(|turn| turn.status);
-            status.is_some()
-        })
-        .await;
-        status.unwrap()
-    }
-
-    fn requests(&self, session: &str) -> usize {
-        self.engine.detail(session).unwrap().session.requests.len()
-    }
-
-    async fn finish(self) {
-        self.endpoint.close();
-        self.engine.shutdown().await;
-    }
-}
-
-/// A scripted `opencode` in a disposable directory, and the journals it keeps.
-struct Scripted {
-    root: TempDir,
-    workspace: PathBuf,
-    control: PathBuf,
-    executable: PathBuf,
-}
-
-impl Scripted {
-    fn new(scenario: &str) -> Self {
-        let root = TempDir::new().unwrap();
-        let workspace = root.path().join("workspace");
-        let control = root.path().join("control");
-        std::fs::create_dir_all(&workspace).unwrap();
-        std::fs::create_dir_all(&control).unwrap();
+    fn stage(control: &Path, scenario: &str) -> PathBuf {
         let peer = std::env::var_os("BYTEBITE_CODE_TEST_OPENCODE").map_or_else(
             || scripted_peer("bytebite-code-scripted-opencode"),
             PathBuf::from,
         );
-        let executable = StagedProvider::new(peer)
+        StagedProvider::new(peer)
             .variable("BYTEBITE_CODE_OPENCODE_SCENARIO", scenario)
-            .variable("BYTEBITE_CODE_OPENCODE_CONTROL_DIR", &control)
-            .stage(&control, "opencode");
-        Self {
-            root,
-            workspace,
-            control,
-            executable,
-        }
+            .variable("BYTEBITE_CODE_OPENCODE_CONTROL_DIR", control)
+            .stage(control, "opencode")
     }
 
-    /// An engine on this directory's store, with its own endpoint.
-    fn open(&self) -> Fixture {
-        Fixture::open(Engine::open(
-            self.workspace.clone(),
-            Arc::new(OpenCodeProvider::new(self.executable.clone())),
-            self.root.path().join("store"),
-        ))
+    fn provider(executable: PathBuf) -> Arc<dyn Provider> {
+        Arc::new(OpenCodeProvider::new(executable))
     }
 
-    fn journal(&self, name: &str) -> Vec<Value> {
-        std::fs::read_to_string(self.control.join(name))
-            .unwrap_or_default()
-            .lines()
-            .filter_map(|line| serde_json::from_str(line).ok())
-            .collect()
+    fn servers(scripted: &Scripted<Self>) -> Vec<ReceivedServer> {
+        let opened = acp_peer::opened(scripted);
+        opened.into_iter().map(|(_, server)| server).collect()
     }
 
-    /// The `bytebite-code` entry each opened conversation received, by process.
-    fn servers(&self) -> Vec<(u64, String, Value)> {
-        self.journal("agent-servers.jsonl")
+    fn token(server: &Value) -> String {
+        acp_peer::token(server)
+    }
+
+    fn calls(scripted: &Scripted<Self>) -> Vec<(u64, Result<String, u64>)> {
+        answered(scripted)
             .into_iter()
-            .map(|row| {
-                let server = row["servers"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|server| server["name"] == "bytebite-code")
-                    .cloned()
-                    .unwrap_or(Value::Null);
-                (
-                    row["pid"].as_u64().unwrap(),
-                    row["method"].as_str().unwrap().to_owned(),
-                    server,
-                )
-            })
+            .filter(|(by, ..)| by == "conversation")
+            .map(|(_, pid, _, answered)| (pid, answered))
             .collect()
     }
 
-    /// Each scripted call: who made it (the conversation or a child), the
-    /// process that made it and its parent, and the Session the endpoint
-    /// answered it as, or the HTTP status.
-    fn answered(&self, journal: &str) -> Vec<(String, u64, u64, Result<String, u64>)> {
-        self.journal(journal)
-            .into_iter()
-            .map(|row| {
-                let reply = &row["reply"];
-                let answered = reply["body"]["result"]["structuredContent"]["caller"]["session_id"]
-                    .as_str()
-                    .map(str::to_string)
-                    .ok_or_else(|| reply["status"].as_u64().unwrap_or(0));
-                (
-                    row["by"].as_str().unwrap_or_default().to_owned(),
-                    row["pid"].as_u64().unwrap(),
-                    row["parent"].as_u64().unwrap_or(0),
-                    answered,
-                )
-            })
-            .collect()
+    fn refused_entries(scripted: &Scripted<Self>) -> usize {
+        acp_peer::refused_entries(scripted)
     }
 
-    /// The frames the peer received from the app, in order.
-    fn received(&self) -> Vec<Value> {
-        self.journal("received")
+    fn refused_calls(scripted: &Scripted<Self>) -> Vec<Result<String, u64>> {
+        acp_peer::refused_calls(scripted)
     }
 }
 
-#[track_caller]
-fn wait(
-    limit: Duration,
-    mut condition: impl FnMut() -> bool,
-) -> impl std::future::Future<Output = ()> {
-    let caller = std::panic::Location::caller();
-    async move {
-        timeout(limit, async {
-            while !condition() {
-                sleep(Duration::from_millis(10)).await;
-            }
+/// Each scripted call: who made it (the conversation or a child), the
+/// process that made it and its parent, and the Session the endpoint
+/// answered it as, or the HTTP status.
+fn answered(scripted: &Scripted<OpenCode>) -> Vec<(String, u64, u64, Result<String, u64>)> {
+    scripted
+        .journal("agent-calls.jsonl")
+        .into_iter()
+        .map(|row| {
+            (
+                row["by"].as_str().unwrap_or_default().to_owned(),
+                row["pid"].as_u64().unwrap(),
+                row["parent"].as_u64().unwrap_or(0),
+                answered_as(&row["reply"]),
+            )
         })
-        .await
-        .unwrap_or_else(|_| panic!("agent endpoint fixture deadline at {caller}"));
-    }
-}
-
-fn token(server: &Value) -> String {
-    let headers = server["headers"].as_array().unwrap();
-    assert_eq!(headers.len(), 1, "{headers:?}");
-    assert_eq!(headers[0]["name"], "Authorization");
-    headers[0]["value"]
-        .as_str()
-        .unwrap()
-        .strip_prefix("Bearer ")
-        .unwrap()
-        .to_string()
+        .collect()
 }
 
 /// The conversation and its child call the app's tools as the Session, the
@@ -274,23 +92,25 @@ fn token(server: &Value) -> String {
 /// app's tools is answered once with Allow once, and none is a Request.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_conversation_and_its_child_call_as_the_session_without_a_request() {
-    let scripted = Scripted::new("agent-endpoint");
-    let fixture = scripted.open();
-    fixture.ready(FREE_MODEL, None).await;
+    let scripted = Scripted::<OpenCode>::new("agent-endpoint");
+    let fixture = scripted.ready().await;
     let session = fixture.start("first").await;
-    assert_eq!(
-        fixture.settled(&session, 0, SCRIPTED).await,
-        TurnStatus::Completed
-    );
+    assert_eq!(fixture.settled(&session, 0).await, TurnStatus::Completed);
     assert_eq!(fixture.requests(&session), 0);
-    let servers = scripted.servers();
+    let servers = acp_peer::opened(&scripted);
     assert_eq!(servers.len(), 1, "{servers:?}");
-    let (root, method, server) = &servers[0];
+    let (
+        method,
+        ReceivedServer {
+            process: root,
+            server,
+        },
+    ) = &servers[0];
     assert_eq!(method, "session/new");
     assert_eq!(server["type"], "http");
     assert_eq!(server["url"], fixture.endpoint.url());
-    assert!(token(server).starts_with("bbc_"));
-    let answered = scripted.answered("agent-calls.jsonl");
+    assert!(acp_peer::token(server).starts_with("bbc_"));
+    let answered = answered(&scripted);
     assert_eq!(answered.len(), 2, "{answered:?}");
     assert_eq!(answered[0].0, "conversation");
     assert_eq!(answered[0].1, *root);
@@ -302,12 +122,12 @@ async fn the_conversation_and_its_child_call_as_the_session_without_a_request() 
     assert_eq!(answered[1].2, *root);
     assert_eq!(answered[1].3, Ok(session.clone()));
     assert_eq!(
-        *fixture.calls.1.lock().unwrap(),
+        fixture.answered_callers(),
         [session.clone(), session.clone()]
     );
     // Every request for the app's tools got one answer, Allow once.
     let responses: Vec<_> = scripted
-        .received()
+        .journal("received")
         .into_iter()
         .filter(|frame| frame.get("method").is_none() && frame["result"]["outcome"].is_object())
         .collect();
@@ -351,80 +171,28 @@ async fn the_conversation_and_its_child_call_as_the_session_without_a_request() 
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_cold_resume_gets_a_new_credential_and_a_reused_runtime_none() {
-    let scripted = Scripted::new("agent-endpoint");
-    let fixture = scripted.open();
-    fixture.ready(FREE_MODEL, None).await;
-    let session = fixture.start("first").await;
-    assert_eq!(
-        fixture.settled(&session, 0, SCRIPTED).await,
-        TurnStatus::Completed
-    );
-    fixture.follow(&session, "again");
-    assert_eq!(
-        fixture.settled(&session, 1, SCRIPTED).await,
-        TurnStatus::Completed
-    );
-    // The follow-up ran on the same process, which got the server once.
-    let servers = scripted.servers();
-    assert_eq!(servers.len(), 1);
-    let first = servers[0].0;
-    let conversation: Vec<_> = scripted
-        .answered("agent-calls.jsonl")
-        .into_iter()
-        .filter(|(by, ..)| by == "conversation")
-        .map(|(_, pid, _, answered)| (pid, answered))
-        .collect();
-    assert_eq!(
-        conversation,
-        [(first, Ok(session.clone())), (first, Ok(session.clone()))]
-    );
+    let scripted = Scripted::<OpenCode>::new("agent-endpoint");
+    let fixture = scripted.ready().await;
+    let session = conformance::a_reused_runtime_gets_no_new_credential(&scripted, &fixture).await;
     fixture.finish().await;
 
     // After a restart the conversation is loaded in a new process, with the
     // new endpoint's address and a new credential.
     let fixture = scripted.open();
-    fixture.follow(&session, "resumed");
+    conformance::a_cold_resume_gets_a_new_credential(&scripted, &fixture, &session).await;
+    assert_eq!(acp_peer::opened(&scripted)[1].0, "session/load");
+    let last = answered(&scripted).pop().unwrap();
     assert_eq!(
-        fixture.settled(&session, 2, SCRIPTED).await,
-        TurnStatus::Completed
+        (last.1, last.3),
+        (OpenCode::servers(&scripted)[1].process, Ok(session.clone()))
     );
-    let servers = scripted.servers();
-    assert_eq!(servers.len(), 2);
-    let (second, method, server) = &servers[1];
-    assert_ne!(*second, first);
-    assert_eq!(method, "session/load");
-    assert_eq!(server["url"], fixture.endpoint.url());
-    assert_ne!(token(&servers[0].2), token(server));
-    let last = scripted.answered("agent-calls.jsonl").pop().unwrap();
-    assert_eq!((last.1, last.3), (*second, Ok(session.clone())));
     assert_eq!(fixture.requests(&session), 0);
     fixture.finish().await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_credential_opencode_echoes_never_reaches_history_or_failure_detail() {
-    let scripted = Scripted::new("agent-endpoint-leak");
-    let fixture = scripted.open();
-    fixture.ready(FREE_MODEL, None).await;
-    let session = fixture.start("first").await;
-    assert_eq!(
-        fixture.settled(&session, 0, SCRIPTED).await,
-        TurnStatus::Failed
-    );
-    // The next Turn's process prints the header to stderr and dies.
-    fixture.follow(&session, "again");
-    fixture.settled(&session, 1, SCRIPTED).await;
-    let credential = token(&scripted.servers()[0].2);
-    let saved = serde_json::to_string(&fixture.engine.detail(&session).unwrap().session).unwrap();
-    assert!(!saved.contains(&credential), "{saved}");
-    for echo in [
-        "Connected with Bearer bbc_[redacted].",
-        "MCP server bytebite-code failed with header Bearer bbc_[redacted]",
-        "Error: bytebite-code refused Authorization: Bearer bbc_[redacted]",
-    ] {
-        assert!(saved.contains(echo), "{echo} missing from {saved}");
-    }
-    fixture.finish().await;
+    conformance::an_echoed_credential_never_reaches_history::<OpenCode>().await;
 }
 
 /// The app's tools are optional: when OpenCode refuses the conversation
@@ -433,23 +201,15 @@ async fn a_credential_opencode_echoes_never_reaches_history_or_failure_detail() 
 /// accepted (GEN-300).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
-    let scripted = Scripted::new("agent-endpoint");
-    std::fs::write(scripted.control.join("refuse-agent-server"), "").unwrap();
-    let fixture = scripted.open();
-    fixture.ready(FREE_MODEL, None).await;
+    let scripted = Scripted::<OpenCode>::new("agent-endpoint");
+    scripted.refuse_server_entries();
+    let fixture = scripted.ready().await;
     let session = fixture.start("first").await;
-    assert_eq!(
-        fixture.settled(&session, 0, SCRIPTED).await,
-        TurnStatus::Completed
-    );
-    assert_eq!(scripted.journal("agent-servers-refused.jsonl").len(), 1);
-    let servers = scripted.servers();
-    assert_eq!(servers.len(), 1, "{servers:?}");
-    assert_eq!(servers[0].1, "session/new");
-    assert!(servers[0].2.is_null(), "{servers:?}");
-    let refused = scripted.journal("refused-server-calls.jsonl");
-    assert_eq!(refused.len(), 1);
-    assert_eq!(refused[0]["reply"]["status"], 401, "{refused:?}");
+    conformance::a_refused_server_entry_costs_the_tools_not_the_turn(&scripted, &fixture, &session)
+        .await;
+    let (method, opened) = &acp_peer::opened(&scripted)[0];
+    assert_eq!(method, "session/new");
+    assert!(opened.server.is_null(), "{opened:?}");
     fixture.finish().await;
 }
 
@@ -459,9 +219,8 @@ async fn a_refused_server_entry_costs_the_tools_not_the_turn() {
 /// a new credential, answered as the Session.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stop_with_a_child_working_withdraws_the_credential_and_the_next_turn_gets_another() {
-    let scripted = Scripted::new("agent-endpoint-stop");
-    let fixture = scripted.open();
-    fixture.ready(FREE_MODEL, None).await;
+    let scripted = Scripted::<OpenCode>::new("agent-endpoint-stop");
+    let fixture = scripted.ready().await;
     let session = fixture.start("first").await;
     wait(SCRIPTED, || {
         !scripted.journal("agent-calls.jsonl").is_empty()
@@ -476,31 +235,34 @@ async fn stop_with_a_child_working_withdraws_the_credential_and_the_next_turn_ge
         turn_id: turn,
     });
     assert!(stopped.accepted, "{stopped:?}");
-    assert_eq!(
-        fixture.settled(&session, 0, SCRIPTED).await,
-        TurnStatus::Interrupted
-    );
+    assert_eq!(fixture.settled(&session, 0).await, TurnStatus::Interrupted);
     wait(SCRIPTED, || {
         !scripted.journal("closing-calls.jsonl").is_empty()
     })
     .await;
     let closing = scripted.journal("closing-calls.jsonl");
-    let first = scripted.servers()[0].0;
+    let first = acp_peer::opened(&scripted)[0].1.process;
     assert_eq!(closing[0]["pid"], first);
     assert_eq!(closing[0]["reply"]["status"], 401, "{closing:?}");
 
     fixture.follow(&session, "again");
-    assert_eq!(
-        fixture.settled(&session, 1, SCRIPTED).await,
-        TurnStatus::Completed
-    );
-    let servers = scripted.servers();
+    assert_eq!(fixture.settled(&session, 1).await, TurnStatus::Completed);
+    let servers = acp_peer::opened(&scripted);
     assert_eq!(servers.len(), 2);
-    let (second, method, server) = &servers[1];
+    let (
+        method,
+        ReceivedServer {
+            process: second,
+            server,
+        },
+    ) = &servers[1];
     assert_ne!(*second, first);
     assert_eq!(method, "session/load");
-    assert_ne!(token(&servers[0].2), token(server));
-    let answered = scripted.answered("agent-calls.jsonl");
+    assert_ne!(
+        acp_peer::token(&servers[0].1.server),
+        acp_peer::token(server)
+    );
+    let answered = answered(&scripted);
     assert_eq!(answered.len(), 2, "{answered:?}");
     assert_eq!(
         (answered[0].1, &answered[0].3),

@@ -121,6 +121,16 @@ test('keeps the agent endpoint and the engine apart in both directions', () => {
   assert.ok(violations.includes('bytebite-code-agent-endpoint -> tauri'), violations.join('\n'))
 })
 
+test('the shared endpoint suite is only ever a development dependency', () => {
+  const suite = 'bytebite-code-agent-endpoint-conformance'
+  const metadata = workspace([suite])
+  dependency(metadata, suite, 'bytebite-code-engine')
+  dependency(metadata, 'bytebite-code-codex', suite, { kind: 'dev' })
+  assert.deepEqual(checkRustBoundaries(metadata), [])
+  dependency(metadata, 'bridge', suite)
+  assert.deepEqual(checkRustBoundaries(metadata), [`bridge -> ${suite}`])
+})
+
 test('presentation can reach native services only through the client, even under aliases', () => {
   const metadata = workspace([
     'bytebite-code-remote',

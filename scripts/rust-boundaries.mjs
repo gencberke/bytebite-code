@@ -117,6 +117,11 @@ export function checkRustBoundaries(metadata) {
   // Only the host wires the endpoint to the engine.
   if (byName.has(endpoint)) traverse(endpoint, (name) => engineRoots.includes(name) || hostLayer(name))
   for (const root of engineRoots) traverse(root, (name) => name === endpoint)
+  // The shared endpoint suite holds the engine for the adapters' tests. Nothing ships it.
+  const conformance = 'bytebite-code-agent-endpoint-conformance'
+  for (const [name, edges] of graph) {
+    if (edges.some((edge) => edge.name === conformance)) violations.push(`${name} -> ${conformance}`)
+  }
   // The process constructor (platform seam 6) lies beneath every crate that
   // starts a process and reaches none of ours. Git reads and providers stay
   // apart: the checkpoint and runtime crates never depend on each other.

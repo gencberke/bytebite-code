@@ -24,6 +24,7 @@ tokio.workspace = true
 
 [dev-dependencies]
 bytebite-code-agent-endpoint = { path = "../bytebite-code-agent-endpoint" }
+bytebite-code-agent-endpoint-conformance = { path = "../bytebite-code-agent-endpoint-conformance" }
 bytebite-code-antigravity = { path = "../bytebite-code-antigravity" }
 bytebite-code-claude = { path = "../bytebite-code-claude" }
 bytebite-code-opencode = { path = "../bytebite-code-opencode" }
