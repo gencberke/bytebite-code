@@ -393,6 +393,21 @@ The largest slice. Five commits at least, each complete on its own.
    Stop state. A result whose tab has closed must still settle its saved
    record, so the window handles a `Message` result without a conversation.
 
+**From the review of commit 2.** Settle these in the commit named:
+
+- Commit 3: the welcome composer draws inside the window, so each scene tick
+  rebuilds it. It was a cached view before. Moving it into the conversation
+  must restore that. `composer_renders` stays flat while an idle new Session
+  shows a moving scene.
+- Commit 3: `ReplyPages`, `ReplyCard` and `replies()` repeat `Cards`. Keep one.
+- Commit 4: `recovery_button` and `recovery_notice` build the same button.
+- Commit 5: `transcript_controls` runs for every window frame and clones the
+  whole message a retry would send. Pass the Turn id and build the target on
+  the click.
+- Every commit: `passage_ready`, `can_copy_conversation` and
+  `copy_cancelled` exist on both owners. Remove the window's copy with its
+  last caller.
+
 After each commit no moved method takes `key: TabId`, and no copy remains on
 `Desktop`. Opening, retiring and reusing tabs, Side chat pairing and forks
 stay on the window. The conversation reports facts upward, for example
@@ -427,6 +442,11 @@ candidate used 11.5–12.5% against a 5–7% target. Report the result either wa
   `start_when_visible`, `sync_attachments`, `sync_file_drag`, page covering
   and pruning. Move each to the event that causes it. Leave one in place, with
   a comment, if it truly depends on layout known only while drawing.
+- Shrink `sync_selection`. It copies 15 answers into `WindowState`, which
+  rule 5 forbids. A stale copy already folded the wrong group. Move what the
+  window state can own (the narrow panes, `switching_peer`, the open checkout)
+  and pass the opened Session to the sidebar. What must stay derived is
+  written in that one function only, before any child reads it.
 - Remove what is left of `sync_surface`. Any remaining push needs a reason.
 - Split `Desktop::new` by owner construction, since the owners now exist.
 - Record the owners and the six safety rules in
@@ -641,34 +661,37 @@ weakened to make a number fit.
 
 ## Next step
 
-Review slices 2 to 4 and the first two commits of slice 5. Resume at
-slice 5, commit 3 after the review.
+Continue with slice 5, commit 3 through the end of slice 6, then stop for
+review. The owner moved the implementation to the reviewing agent on
+31 December, so a separate reviewer takes that stop.
 
 ## Implementation review
 
-- **State:** review required for slices 2 through 5, commit 2. The range
-  starts after `805c6c52` and ends with the transcript move (native source
-  tree `be80c34f3edf9940000575f90e6cefcaeec11689`).
-- **Last review:** `b9b3caf5`, reported by the owner on 2026-12-31
-- **Open findings:** none from slice 1. Later slices have not been assessed.
-- **Submission coverage:** slice 3 driver cases confirmed
-  WorkSettings, Status, SidebarSetting from Preferences and a rejected Other
-  with the shared "Session not found" notice (submission-settings),
-  TranscriptRestore (submission-restore), Restart (submission-restart) and
-  StopAllTasks followed by SideChat (submission-stop-all).
-- **Line budget:** slice 1 added 241 production lines, slice 2 added 85 and
-  slice 3 added 1,440. The total of 1,766 exceeds the allowance by 1,366.
-  Entity reads required explicit App contexts and shorter borrows throughout
-  the window. The separate owners also added state transitions, admission
-  checks, a closing gate shared by Dispatch clones and inline tests counted
-  by the measure. Keep those checks readable. Recovery remains due in slice 5.
-- **Focus:** window-commands caught stale search coverage after a palette
-  action. Both action and outside click now clear it through the same path
-  as Escape. The 94-step journey and both palette journeys passed again.
-- **At the transcript review:** slice 4 added 511 production lines for
-  Sidebar events, menu coordination and entity access. Slice 5 has added
-  291 for the container and 193 for the transcript so far. Explicit update
-  scopes, callbacks, window events and read-only inputs for cross-tab actions
-  and page hosts account for the growth. The temporary shared History handle
-  is gone. The net increase since slice 1 began is 2,761 lines. The line
-  requirement remains open through the end of slice 5.
+- **State:** slices 1 to 3 passed. Slice 4 and slice 5, commits 1 and 2, passed
+  after the corrections below.
+- **Last review:** `805c6c52..0199d8eb`, 31 December. Four read-only reviewers
+  compared old and new code. The main reviewer confirmed each finding.
+- **Corrected:**
+  - Opening a Session revealed the previous one in the sidebar. A folded group
+    opened again and the opened Session stayed hidden. The copy in
+    `WindowState` was written only while drawing. (`sidebar-fold`)
+  - A transcript that a narrow Side chat had replaced drew its first frame as
+    if still hidden. The next redraw repaired it, so no journey can catch it.
+    Pane width is now settled before the copy.
+  - A Session read for a fork was dropped while a Side chat covered its pane.
+  - The closing gate had moved into `Dispatch` and refused saved preferences
+    while the quit prompt was open. It is back in `Submissions`, on the paths
+    that had it.
+  - Opening a background task cleared the Find highlight.
+  - Closing a tab during a large copy lost its "Copy cancelled" notice.
+- **Stream measurement:** 14.5% CPU in one pair is not a regression from this
+  phase. Pairs taken before it on the same day gave 14.6 to 16.4%. No gain is
+  shown either, and the 5–7% target stays open. The animated new Session rose
+  to 7.4% from 5.4–6.6% on battery, which fits the welcome composer above.
+- **Lines:** the phase had added 2,761 production lines before these
+  corrections. Entities make every access explicit: `read(cx)` went from 434 to
+  1,165 lines. The review found about 250 lines that repeat something, listed
+  in slice 5. The rest follows from the design, so the estimate of −1,500 to
+  −3,000 for slices 1 to 6 was wrong. The limit in rule 4 stays until the owner
+  changes it.
+- **Not covered:** Windows and Linux were not built.
