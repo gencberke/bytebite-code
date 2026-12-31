@@ -1,10 +1,11 @@
 //! Durable task records are independent of the history page and provider Turn.
 use super::background_task_store::{finish, live_records, native_record};
+use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, State, history_store::HistoryStore, id, now};
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutput,
-    BackgroundTaskRecord, BackgroundTaskState, BackgroundTasksSnapshot, CommandReceipt,
-    EntityUpdate, HistoryReadError, HistoryReadErrorCode,
+    BackgroundTaskRecord, BackgroundTaskState, BackgroundTasksSnapshot, EntityUpdate,
+    HistoryReadError, HistoryReadErrorCode,
 };
 use bytebite_code_provider::{
     RuntimeGeneration,
@@ -626,88 +627,79 @@ impl Engine {
     pub(super) fn decide_background_stop(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session: String,
         task: Option<&str>,
-    ) -> Option<Effect> {
-        let mut decide = || -> Result<Vec<StopTarget>, String> {
-            let runtime = state
-                .runtime(&session)
-                .filter(|r| r.shutdown.is_some())
-                .ok_or("No live provider runtime for this session")?;
-            let attachment = runtime
-                .attachment
-                .as_ref()
-                .ok_or("No live provider attachment")?;
-            let store = state.store.as_ref().ok_or("History is unavailable")?;
-            let records: Vec<_> = match task {
-                Some(task) => store
-                    .background_task_record(&session, task)
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .collect(),
-                None => live_records(&store.connection, Some(&session))?
-                    .into_iter()
-                    .map(|(_, record)| record)
-                    .collect(),
-            };
-            if task.is_none()
-                && !attachment
-                    .tasks
-                    .stop_all
-                    .is_disjoint(&attachment.tasks.stop_attempts)
-            {
-                // A second click can race the receipt. Never extend its
-                // deadline or silently widen the original scope.
-                let scope = &attachment.tasks.stop_all;
-                if records.len() != scope.len()
-                    || records.iter().any(|record| {
-                        record.generation != attachment.tasks.generation
-                            || !scope.contains(&record.task.id)
-                    })
-                {
-                    return Err("Background tasks changed. Review the current tasks.".into());
-                }
-                return Ok(Vec::new());
-            }
-            let mut tasks = Vec::new();
-            for mut record in records {
-                if record.generation != attachment.tasks.generation
-                    || !record.task.state.is_live()
-                    || (task.is_some() && !record.task.state.can_request_stop())
-                {
-                    continue;
-                }
-                tasks.push(StopTarget {
-                    id: record.task.id.clone(),
-                    provider_id: record.provider_id.clone(),
-                });
-                if record.task.state.can_request_stop() {
-                    record.task.state = BackgroundTaskState::Stopping { timed_out: false };
-                    changes.push(updated(&session, record));
-                }
-            }
-            if tasks.is_empty() {
-                Err("No matching running background task".into())
-            } else {
-                Ok(tasks)
-            }
+    ) -> Result<Decision, Refused> {
+        let stop = |tasks, changes| Decision {
+            changes,
+            effect: Some(Effect::StopBackgroundTasks {
+                session_id: session.clone(),
+                tasks,
+                all: task.is_none(),
+            }),
+            ..Default::default()
         };
-        match decide() {
-            Ok(tasks) => {
-                receipt.accepted = true;
-                Some(Effect::StopBackgroundTasks {
-                    session_id: session,
-                    tasks,
-                    all: task.is_none(),
+        let runtime = state
+            .runtime(&session)
+            .filter(|r| r.shutdown.is_some())
+            .ok_or("No live provider runtime for this session")?;
+        let attachment = runtime
+            .attachment
+            .as_ref()
+            .ok_or("No live provider attachment")?;
+        let store = state.store.as_ref().ok_or("History is unavailable")?;
+        let records: Vec<_> = match task {
+            Some(task) => store
+                .background_task_record(&session, task)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .collect(),
+            None => live_records(&store.connection, Some(&session))?
+                .into_iter()
+                .map(|(_, record)| record)
+                .collect(),
+        };
+        if task.is_none()
+            && !attachment
+                .tasks
+                .stop_all
+                .is_disjoint(&attachment.tasks.stop_attempts)
+        {
+            // A second click can race the receipt. Never extend its
+            // deadline or silently widen the original scope.
+            let scope = &attachment.tasks.stop_all;
+            if records.len() != scope.len()
+                || records.iter().any(|record| {
+                    record.generation != attachment.tasks.generation
+                        || !scope.contains(&record.task.id)
                 })
+            {
+                return Err("Background tasks changed. Review the current tasks.".into());
             }
-            Err(error) => {
-                receipt.error = Some(error);
-                None
+            return Ok(stop(vec![], vec![]));
+        }
+        let mut tasks = Vec::new();
+        let mut changes = Vec::new();
+        for mut record in records {
+            if record.generation != attachment.tasks.generation
+                || !record.task.state.is_live()
+                || (task.is_some() && !record.task.state.can_request_stop())
+            {
+                continue;
+            }
+            tasks.push(StopTarget {
+                id: record.task.id.clone(),
+                provider_id: record.provider_id.clone(),
+            });
+            if record.task.state.can_request_stop() {
+                record.task.state = BackgroundTaskState::Stopping { timed_out: false };
+                changes.push(updated(&session, record));
             }
         }
+        if tasks.is_empty() {
+            return Err("No matching running background task".into());
+        }
+        Ok(stop(tasks, changes))
     }
 
     pub(super) fn send_background_stops(

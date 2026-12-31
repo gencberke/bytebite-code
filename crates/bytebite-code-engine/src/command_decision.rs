@@ -40,14 +40,21 @@ pub(super) struct AfterCommit {
     pub restored: bool,
     /// The Session new work was given to.
     pub new_work: Option<String>,
+    /// The Session whose scheduled continuation this command ended.
+    pub disarm_restart: Option<String>,
     pub cancel_title: Option<String>,
     pub cancel_admissions: Option<(String, QueuedAdmissions)>,
+    /// The Session whose working Turn was stopped: the Stop reaches the tasks
+    /// it delegated (GEN-69).
+    pub stopped_parent: Option<String>,
     pub remove_worktree: Option<(String, SessionWorktree)>,
 }
 
 /// Which queued messages of a Session no longer start from the check they wait for.
 pub(super) enum QueuedAdmissions {
     All,
+    /// All of them, when the commit left the queue held.
+    AllIfHeld,
     Entry(String),
 }
 
@@ -60,12 +67,18 @@ pub(super) enum Refused {
         /// What the refusal itself changed, such as a draft whose folder is gone.
         changes: Vec<EntityUpdate>,
     },
+    /// Answered at once: nothing is saved and nothing else runs.
+    AtOnce {
+        error: String,
+        session_id: Option<String>,
+    },
 }
 
 impl Refused {
     pub(super) fn error(self) -> String {
-        let Self::Recorded { error, .. } = self;
-        error
+        match self {
+            Self::Recorded { error, .. } | Self::AtOnce { error, .. } => error,
+        }
     }
 }
 impl From<String> for Refused {
@@ -169,15 +182,30 @@ impl Engine {
             // New work in the Session ends a request to archive it.
             self.end_archive_request(state, session_id);
         }
+        if let Some(session_id) = &after.disarm_restart {
+            self.disarm_restart(state, session_id);
+        }
         if let Some(session_id) = &after.cancel_title {
             state.cancel_title(session_id);
         }
         if let Some((session_id, which)) = &after.cancel_admissions {
-            let entry = match which {
-                QueuedAdmissions::All => None,
-                QueuedAdmissions::Entry(entry_id) => Some(entry_id.as_str()),
+            let (cancel, entry) = match which {
+                QueuedAdmissions::All => (true, None),
+                QueuedAdmissions::AllIfHeld => {
+                    let session = state.sessions.get(session_id);
+                    let held = session.is_some_and(|session| session.summary.queue.paused);
+                    (held, None)
+                }
+                QueuedAdmissions::Entry(entry_id) => (true, Some(entry_id.as_str())),
             };
-            Self::cancel_queued_admissions(state, session_id, entry);
+            if cancel {
+                Self::cancel_queued_admissions(state, session_id, entry);
+            }
+        }
+        // In the Stop's own hold of the lock, so no delegated descendant
+        // starts or settles work in between.
+        if let Some(parent) = &after.stopped_parent {
+            self.stop_delegated_tasks(state, parent);
         }
         if let Some((session_id, binding)) = after.remove_worktree {
             self.remove_deleted_worktree(state, &session_id, binding);

@@ -15,18 +15,19 @@ use super::agent_calls::{
 };
 use super::agent_credentials::CallerScope;
 use super::agent_session_start::{REQUEST_ID_BYTES, TASK_ANSWER_RECEIPTS};
+use super::command_decision::Decision;
 use super::delegated_tasks::TaskState;
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::question::valid_answers;
-use super::{Engine, State, id};
+use super::{Engine, State};
 use bytebite_code_contracts::agent_calls::{
     AGENT_MESSAGE_CHARACTERS, AgentAnswer, AgentCall, AgentCallError, AgentCallFailure,
     AgentDecision, AgentErrorCode, AgentQuestion, AgentQuestionOption, AgentRequestKind,
     AgentTaskAnswer, AgentTaskRequest, TaskAnswerCall,
 };
 use bytebite_code_contracts::{
-    ApprovalOptionKind, ApprovalRequest, CommandReceipt, InteractionMode, PermissionLevel,
-    QuestionAnswer, RequestStatus, WorkModes,
+    ApprovalOptionKind, ApprovalRequest, InteractionMode, PermissionLevel, QuestionAnswer,
+    RequestStatus, WorkModes,
 };
 use rusqlite::OptionalExtension;
 use sha2::{Digest, Sha256};
@@ -125,9 +126,7 @@ impl Engine {
             )
             .into());
         }
-        let mut receipt = command_receipt(&child);
-        let mut changes = vec![];
-        let (effect, answer) = match (&request.question, call.decision, &call.answers) {
+        let (decided, answer) = match (&request.question, call.decision, &call.answers) {
             (Some(question), None, Some(answers)) => {
                 // Text of white space alone is no text: it is neither kept
                 // nor taken as free text a question does not allow.
@@ -148,15 +147,9 @@ impl Engine {
                         "Those answers do not fit the questions: answer each required question once, with its own option_ids, and text only where it allows free text.",
                     ));
                 }
-                let effect = self.answer_question(
-                    state,
-                    &mut receipt,
-                    &mut changes,
-                    child.clone(),
-                    request.id.clone(),
-                    answers,
-                );
-                (effect, AgentAnswer::Answered)
+                let decided =
+                    self.answer_question(state, child.clone(), request.id.clone(), answers);
+                (decided, AgentAnswer::Answered)
             }
             (None, Some(decision), None) => {
                 let (kind, answer) = match decision {
@@ -187,15 +180,9 @@ impl Engine {
                         ));
                     }
                 };
-                let effect = self.answer(
-                    state,
-                    &mut receipt,
-                    &mut changes,
-                    child.clone(),
-                    request.id.clone(),
-                    option.id.clone(),
-                );
-                (effect, answer)
+                let option_id = option.id.clone();
+                let decided = self.answer(state, child.clone(), request.id.clone(), option_id);
+                (decided, answer)
             }
             (Some(_), _, _) => {
                 return Err(invalid(
@@ -210,7 +197,12 @@ impl Engine {
         };
         // What remains is the child's Turn or its response path ending
         // first, which leaves nothing to answer.
-        let Some(effect) = effect.filter(|_| receipt.accepted) else {
+        let Ok(Decision {
+            changes,
+            effect: Some(effect),
+            ..
+        }) = decided
+        else {
             return Err(not_open(
                 "That Request can no longer be answered: its Turn ended.",
             ));
@@ -539,20 +531,6 @@ fn already_answered() -> AgentCallFailure {
 
 fn not_open(message: &str) -> AgentCallFailure {
     AgentCallError::new(AgentErrorCode::RequestNotOpen, message).into()
-}
-
-/// A receipt the engine's answer commands fill; it is not saved.
-fn command_receipt(session_id: &str) -> CommandReceipt {
-    CommandReceipt {
-        provider_profile_id: None,
-        project_id: None,
-        command_id: format!("agent-answer-{}", id()),
-        accepted: false,
-        session_id: Some(session_id.to_string()),
-        turn_id: None,
-        error: None,
-        archive_blocker: None,
-    }
 }
 
 /// The digest of the whole call: the Request's id is the receipt's key, so

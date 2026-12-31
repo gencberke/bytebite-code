@@ -39,6 +39,7 @@ mod history_read;
 mod history_recovery;
 mod history_space;
 mod history_store;
+mod interrupt;
 mod limit_recovery;
 mod live_fragments;
 mod live_output;
@@ -2579,9 +2580,6 @@ impl Engine {
         let mut after = AfterCommit::default();
         // A new worktree a first message or a retry waits for (GEN-74).
         let mut provision: Option<session_worktrees::ProvisionPlan> = None;
-        // A Session whose working Turn this command stops: its Stop reaches
-        // the tasks it delegated (GEN-69).
-        let mut stopped_parent: Option<String> = None;
         let prepared_attachments = if state.closing {
             Err("Application is shutting down".into())
         } else if let Some((target, ids, text)) = attached
@@ -3037,30 +3035,14 @@ impl Engine {
                     request_id,
                     option_id,
                     ..
-                } => {
-                    effect = self.answer(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        request_id,
-                        option_id,
-                    );
-                }
+                } => decided = Some(self.answer(&state, session_id, request_id, option_id)),
                 Command::AnswerQuestion {
                     session_id,
                     request_id,
                     answers,
                     ..
                 } => {
-                    effect = self.answer_question(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        request_id,
-                        answers,
-                    );
+                    decided = Some(self.answer_question(&state, session_id, request_id, answers));
                 }
                 Command::QueueMessage {
                     stopping_turn_id,
@@ -3366,119 +3348,16 @@ impl Engine {
                     task_id,
                     ..
                 } => {
-                    effect = self.decide_background_stop(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        Some(&task_id),
-                    );
+                    decided = Some(self.decide_background_stop(&state, session_id, Some(&task_id)));
                 }
                 Command::StopAllBackgroundTasks { session_id, .. } => {
-                    effect = self.decide_background_stop(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        None,
-                    );
+                    decided = Some(self.decide_background_stop(&state, session_id, None));
                 }
                 Command::Interrupt {
                     session_id,
                     turn_id,
                     ..
-                } => {
-                    if let Some(session) = state.sessions.get(&session_id) {
-                        if let Some(turn) = session
-                            .turns
-                            .get(&turn_id)
-                            .and_then(|index| session.detail.turns.get(*index))
-                        {
-                            let mut turn = turn.clone();
-                            receipt.accepted = true;
-                            receipt.session_id = Some(session_id.clone());
-                            receipt.turn_id = Some(turn_id.clone());
-                            if turn.status == TurnStatus::Working {
-                                // Before Stop is recorded, so no answer or steer
-                                // write begins once Stop is accepted.
-                                if let Some(live) = state.live(&session_id) {
-                                    live.revoke_writes();
-                                }
-                                turn.status = TurnStatus::Stopping;
-                                changes.push(EntityUpdate::TurnChanged {
-                                    session_id: session_id.clone(),
-                                    turn,
-                                });
-                                close_requests(
-                                    session,
-                                    &turn_id,
-                                    RequestStatus::Cancelled,
-                                    &mut changes,
-                                );
-                                let mut summary = session.summary.clone();
-                                summary.latest_turn_status = TurnStatus::Stopping;
-                                summary.steerable_turn_id = None;
-                                summary.steering_unavailable = None;
-                                summary.pending_requests = 0;
-                                summary.pending_questions = 0;
-                                // A Stop disposes the delegated task results
-                                // owed to this Session that have not started,
-                                // and clears its children's Request notices
-                                // (GEN-69); the commit records the disposal.
-                                summary.queue.entries.retain(|entry| {
-                                    entry.delivery_turn_id.as_deref() == Some(&turn_id)
-                                        || (entry.delegated_task_ids.is_none()
-                                            && entry.child_request_id.is_none())
-                                });
-                                summary.queue = bytebite_code_queue::hold_waiting(
-                                    &summary.queue,
-                                    bytebite_code_queue::USER_STOP,
-                                );
-                                summary.last_activity_at_ms = now();
-                                changes.push(EntityUpdate::SessionChanged { session: summary });
-                                stopped_parent = Some(session_id.clone());
-                                effect = Some(Effect::Interrupt { session_id });
-                            } else if session
-                                .detail
-                                .turns
-                                .last()
-                                .is_some_and(|latest| latest.id == turn_id)
-                                && !session.summary.queue.paused
-                                && !session.summary.queue.entries.is_empty()
-                            {
-                                let mut summary = session.summary.clone();
-                                summary.queue = bytebite_code_queue::hold_waiting(
-                                    &summary.queue,
-                                    bytebite_code_queue::USER_STOP,
-                                );
-                                changes.push(EntityUpdate::SessionChanged { session: summary });
-                            }
-                        } else {
-                            let exists = state.store.as_ref().ok_or("History is unavailable".to_string())
-                                .and_then(|store| store.connection.query_row(
-                                    "SELECT EXISTS(SELECT 1 FROM paging_turns WHERE session_id=?1 AND id=?2)",
-                                    params![session_id,turn_id], |row|row.get::<_,bool>(0),
-                                ).map_err(|error|error.to_string()));
-                            match exists {
-                                Ok(true) => {
-                                    receipt.accepted = true;
-                                    receipt.session_id = Some(session_id);
-                                    receipt.turn_id = Some(turn_id);
-                                }
-                                Ok(false) => receipt.error = Some("Turn not found".into()),
-                                Err(error) => {
-                                    self.fail_storage_read(&mut state, &error);
-                                    receipt.error = Some(
-                                        "History is unavailable; no command was accepted".into(),
-                                    );
-                                    return receipt;
-                                }
-                            }
-                        }
-                    } else {
-                        receipt.error = Some("Session not found".into());
-                    }
-                }
+                } => decided = Some(self.interrupt(&mut state, session_id, turn_id)),
             },
         }
         match decided {
@@ -3505,6 +3384,11 @@ impl Engine {
                 receipt.error = Some(error);
                 receipt.archive_blocker = archive_blocker;
                 changes = refused;
+            }
+            Some(Err(Refused::AtOnce { error, session_id })) => {
+                receipt.error = Some(error);
+                receipt.session_id = session_id;
+                return receipt;
             }
         }
         let start = match &effect {
@@ -3843,27 +3727,11 @@ impl Engine {
                     // New work in the Session ends a request to archive it.
                     self.end_archive_request(&mut state, session_id);
                 }
-                Command::CancelRestartContinuation { session_id, .. }
-                | Command::Interrupt { session_id, .. } => {
+                Command::CancelRestartContinuation { session_id, .. } => {
                     self.disarm_restart(&mut state, session_id)
                 }
                 _ => {}
             }
-            if let Command::Interrupt { session_id, .. } = operation.as_ref()
-                && state
-                    .sessions
-                    .get(session_id)
-                    .is_some_and(|session| session.summary.queue.paused)
-            {
-                Self::cancel_queued_admissions(&state, session_id, None);
-            }
-        }
-        // In the Stop's own hold of the lock, so no delegated descendant
-        // starts or settles work in between.
-        if receipt.accepted
-            && let Some(parent) = stopped_parent
-        {
-            self.stop_delegated_tasks(&mut state, &parent);
         }
         match (effect, provision.filter(|_| receipt.accepted)) {
             (Some(effect @ Effect::Start { .. }), Some(plan)) => {
