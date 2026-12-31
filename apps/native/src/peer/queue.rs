@@ -66,7 +66,7 @@ impl PeerView {
             .small()
             .ghost()
             .label(label)
-            .disabled(!self.can_act())
+            .disabled(!self.can_submit())
             .on_click(cx.listener(move |this, _, _, cx| {
                 this.submit(
                     Call::QueueAction {
@@ -131,7 +131,7 @@ impl PeerView {
                         .small()
                         .primary()
                         .label("Save changes")
-                        .disabled(!self.can_act())
+                        .disabled(!self.can_submit())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             let Some(edit) = this
                                 .edit
@@ -213,9 +213,9 @@ impl PeerView {
                         .small()
                         .ghost()
                         .label("Edit")
-                        .disabled(!self.can_act())
+                        .disabled(!self.can_submit())
                         .on_click(cx.listener(move |this, _, window, cx| {
-                            if !this.can_act() {
+                            if !this.can_submit() {
                                 return;
                             }
                             this.edit = Some(

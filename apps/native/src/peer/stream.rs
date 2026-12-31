@@ -4,6 +4,40 @@ use bytebite_code_contracts::SessionSummary;
 // The reader pages at most 256 batches of 32 sessions (remote/reader.rs).
 const OVERVIEW_LIMIT: usize = 256 * 32;
 
+/// What the host reported as changed. Without ids it can be anything.
+#[derive(Debug, PartialEq)]
+pub(super) enum Change {
+    All,
+    Sessions(Vec<String>),
+}
+
+impl Change {
+    fn new(ids: Option<Vec<String>>) -> Self {
+        ids.filter(|ids| activity::requested_ids(ids).is_some())
+            .map_or(Self::All, Self::Sessions)
+    }
+
+    fn and(self, other: Self) -> Self {
+        let (Self::Sessions(mut ids), Self::Sessions(more)) = (self, other) else {
+            return Self::All;
+        };
+        for id in more {
+            if !ids.contains(&id) {
+                ids.push(id);
+            }
+        }
+        // Too many Sessions for one request need the whole list again.
+        Self::new(Some(ids))
+    }
+
+    fn ids(self) -> Option<Vec<String>> {
+        match self {
+            Self::All => None,
+            Self::Sessions(ids) => Some(ids),
+        }
+    }
+}
+
 enum Overview {
     Full(Box<Snapshot>, Option<Vec<String>>),
     Rows {
@@ -230,7 +264,7 @@ impl PeerView {
         self.lease = None;
         self.watch = None;
         self.loading = None;
-        self.reload_due = false;
+        self.due = None;
         if let Some(previous) = self.snapshot.take() {
             self.reconnect_epoch = Some(previous.epoch);
         }
@@ -360,13 +394,16 @@ impl PeerView {
         if self.disconnected {
             return;
         }
-        // Coalesce concurrent change hints into one full reconciliation.
+        let mut change = Change::new(ids);
+        if let Some(due) = self.due.take() {
+            change = due.and(change);
+        }
+        // One read at a time. The next covers every change since this one.
         if self.loading.is_some() || self.sending {
-            self.reload_due = true;
-            cx.notify();
+            self.due = Some(change);
             return;
         }
-        self.reload_due = false;
+        let ids = change.ids();
         let remote = self.remote.clone();
         let peer = self.peer.clone();
         let selected = self.selected.clone();
@@ -634,8 +671,8 @@ impl PeerView {
                 if this.pause_idle_reader(cx) {
                     return;
                 }
-                if this.reload_due {
-                    this.reload(None, cx);
+                if let Some(due) = this.due.take() {
+                    this.reload(due.ids(), cx);
                 }
                 cx.notify();
             });
@@ -647,6 +684,9 @@ impl PeerView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    // Not the attribute of the same name that GPUI's glob brings.
+    #[cfg(feature = "driver")]
+    use ::core::prelude::v1::test;
 
     fn finished() -> Snapshot {
         serde_json::from_value(serde_json::json!({
@@ -750,5 +790,114 @@ mod tests {
         assert!(Overview::full(next.clone(), None, Some(&baseline), None).is_err());
         next.epoch = "new-store".into();
         assert!(Overview::full(next, None, Some(&baseline), None).is_ok());
+    }
+
+    #[::core::prelude::v1::test]
+    fn changes_during_a_read_add_up_and_fall_back_to_the_whole_list() {
+        let some = |ids: &[&str]| Change::new(Some(ids.iter().map(|id| id.to_string()).collect()));
+        // A repeated id would make the host read refuse the whole request.
+        assert_eq!(some(&["a"]).and(some(&["b", "a"])), some(&["a", "b"]));
+        assert_eq!(some(&["a"]).and(Change::new(None)), Change::All);
+        assert_eq!(Change::new(None).and(some(&["a"])), Change::All);
+        assert_eq!(some(&[]), Change::All);
+        let many: Vec<_> = (0..32).map(|n| n.to_string()).collect();
+        let full = Change::new(Some(many));
+        assert_ne!(full, Change::All);
+        assert_eq!(full.and(some(&["another"])), Change::All);
+    }
+
+    #[cfg(feature = "driver")]
+    #[gpui::test]
+    fn a_background_refresh_neither_blocks_an_approval_nor_loses_its_change(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::peer::retention::tests::status;
+        use serde_json::{from_value, json};
+        Remote::with_local_account(|remote| {
+            cx.update(|cx| {
+                let mut status = status("account", "host", "grant", &["read", "respond"]);
+                status.client.origin = Some("server".into());
+                remote.test_reader_directory(&status.client);
+                let peer = status.devices().pop().unwrap().peer.unwrap();
+                let view = cx.new(|cx| {
+                    PeerView::new(
+                        remote,
+                        peer,
+                        "Remote".into(),
+                        Palette::new(false, false),
+                        Retained::default(),
+                        Default::default(),
+                        cx,
+                    )
+                });
+                view.update(cx, |view, cx| {
+                    // Keep all transport work queued until the test drops the tasks.
+                    view.lease = None;
+                    let text = json!({"preview":"test","complete":true,"byteLength":"4",
+                        "textRef":{"id":"field","revision":"1"}});
+                    let turn = json!({
+                        "id":"turn","sessionId":"same","position":0,"origin":"user","status":"working",
+                        "startedAtMs":1,"modelProvider":text,"modelId":text,"runtimeMode":text,
+                        "itemCount":1,"requestCount":1,"noticeCount":0,"planCount":0,
+                        "hasUnfinishedContent":false,"hasUnfinishedMessageContent":false
+                    });
+                    let request: bytebite_code_contracts::ApprovalRequest = from_value(json!({
+                        "id":"request","turnId":"turn","providerReference":"r","itemId":null,
+                        "title":"Run","subject":"ls","isCommand":true,"reason":"","scope":"",
+                        "details":"","status":"pending","selectedOption":null,
+                        "responseSubmitted":false,"uncertain":false,
+                        "options":[{"id":"allow","label":"Allow","detail":"","kind":"allowOnce"}]
+                    }))
+                    .unwrap();
+                    let snapshot = finished();
+                    view.session = Some(SessionView {
+                        control: from_value(json!({
+                            "epoch":"store","sequence":11,"sessionId":"same","runtimePresent":true,
+                            "summary":snapshot.sessions[0],"latestTurn":turn,
+                            "pendingRequests":[request]
+                        }))
+                        .unwrap(),
+                        activity: "activity".into(),
+                        revision: "revision".into(),
+                        template: None,
+                        editable: None,
+                        catalogs: Default::default(),
+                    });
+                    view.page = Some(
+                        from_value(json!({
+                            "epoch":"store","sequence":11,"sessionId":"same","entries":[turn],
+                            "hasOlder":false,"hasNewer":false
+                        }))
+                        .unwrap(),
+                    );
+                    view.snapshot = Some(snapshot);
+                    view.selected = Some("same".into());
+                    view.request_id = Some("request".into());
+
+                    view.reload(Some(vec!["same".into()]), cx);
+                    assert!(view.loading.is_some());
+                    view.reload(Some(vec!["other".into()]), cx);
+                    assert_eq!(view.due, Some(Change::Sessions(vec!["other".into()])));
+                    assert!(!view.can_act(), "only reviewed actions pass a refresh");
+
+                    let approve = Call::Approve {
+                        session_id: "same".into(),
+                        turn_id: "turn".into(),
+                        request_id: "request".into(),
+                        option_id: "allow".into(),
+                    };
+                    view.submit(approve.clone(), Some(request.clone()), "stale", cx);
+                    assert!(!view.sending && view.loading.is_some());
+                    view.submit(approve, Some(request), "revision", cx);
+                    assert!(view.sending, "the refresh must not swallow the click");
+                    // The old read cannot replace the view during the action, and
+                    // the watch will not report its change a second time.
+                    assert!(view.loading.is_none());
+                    assert_eq!(view.due, Some(Change::All));
+                    view.reload(Some(vec!["later".into()]), cx);
+                    assert_eq!(view.due, Some(Change::All));
+                });
+            });
+        });
     }
 }

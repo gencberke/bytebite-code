@@ -166,7 +166,7 @@ impl PeerView {
                 card.child(self.note("This computer does not have permission to answer.")),
             );
         }
-        let disabled = !self.can_act();
+        let disabled = !self.can_submit();
         if let Some(question) = &request.question {
             if let std::collections::hash_map::Entry::Vacant(entry) =
                 self.questions.entry(request.id.clone())

@@ -136,7 +136,7 @@ impl PeerView {
         queue: bool,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_act()
+        if !self.can_submit()
             || !self.peer.permits(Scope::Operate)
             || self.draft_key().as_ref() != Some(key)
         {
@@ -205,7 +205,13 @@ impl PeerView {
         revision: &str,
         cx: &mut Context<Self>,
     ) {
-        if !self.can_act()
+        // The next model comes from the catalogs that a refresh may replace.
+        let ready = if matches!(call, Call::SetModel { .. }) {
+            self.can_act()
+        } else {
+            self.can_submit()
+        };
+        if !ready
             || (self.project_start.is_some() && !matches!(call, Call::Receipt { .. }))
             || request
                 .as_ref()
@@ -283,6 +289,11 @@ impl PeerView {
         cx: &mut Context<Self>,
     ) {
         self.deliveries = None;
+        // The refresh would replace the view this action was reviewed in. The
+        // watch has moved past its change, so read everything afterwards.
+        if self.loading.take().is_some() {
+            self.due = Some(stream::Change::All);
+        }
         self.sending = true;
         self.notice = None;
         let intent = action.intent().map(str::to_owned);
@@ -298,6 +309,9 @@ impl PeerView {
                 }
                 let current=this.draft_key();
                 if this.disconnected || current.as_ref().is_none_or(|k|k.peer!=key.peer || k.epoch!=key.epoch || k.session!=key.session) {
+                    if this.due.is_some() {
+                        this.reload(None, cx);
+                    }
                     cx.notify();
                     return;
                 }
@@ -434,6 +448,7 @@ impl PeerView {
         }
         let revision = view.revision.clone();
         let disabled = !self.can_act() || composer.picking.is_some();
+        let blocked = !self.can_submit() || composer.picking.is_some();
         let mut buttons = div().flex().items_center().flex_wrap().gap_2();
         let choice = Choice::read(draft.template_revision.as_deref());
         if key.starting {
@@ -495,7 +510,7 @@ impl PeerView {
                     Button::new("check-receipt")
                         .small()
                         .label("Check delivery")
-                        .disabled(disabled)
+                        .disabled(blocked)
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.submit(
                                 Call::Receipt {
@@ -583,7 +598,7 @@ impl PeerView {
                 .small()
                 .primary()
                 .label(label)
-                .disabled(disabled || !can_send)
+                .disabled(blocked || !can_send)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.composer.as_ref().is_some_and(|c| {
                         c.key == key

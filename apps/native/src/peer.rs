@@ -132,7 +132,8 @@ pub struct PeerView {
     watch: Option<Task<()>>,
     loading: Option<Task<()>>,
     reading: Option<Task<()>>,
-    reload_due: bool,
+    /// Changes that arrived while a read or an action held the reader.
+    due: Option<stream::Change>,
 }
 
 impl EventEmitter<PeerEvent> for PeerView {}
@@ -203,7 +204,7 @@ impl PeerView {
             watch: None,
             loading: None,
             reading: None,
-            reload_due: false,
+            due: None,
         };
         view.connect(cx);
         view
@@ -439,6 +440,12 @@ impl PeerView {
     }
 
     fn can_act(&self) -> bool {
+        self.loading.is_none() && self.can_submit()
+    }
+
+    /// Whether to accept an action that names the revision in view. The host
+    /// checks that revision, so a background refresh does not have to block it.
+    fn can_submit(&self) -> bool {
         self.can_hide()
             && !self.disconnected
             && self.composer_ready()
@@ -446,7 +453,6 @@ impl PeerView {
             && self.peer.permits(Scope::Read)
             && self.files.is_none()
             && self.terminal.is_none()
-            && self.loading.is_none()
             && self.reading.is_none()
             && self.session.as_ref().is_some_and(|s| {
                 !s.revision.is_empty()
