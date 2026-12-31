@@ -7,7 +7,8 @@ use bytebite_code_provider::{
 };
 use bytebite_code_runtime::communication::Communication;
 use bytebite_code_runtime::{
-    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RuntimeOutput, encode_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RootExit, RuntimeOutput,
+    encode_jsonl_line,
 };
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
@@ -15,7 +16,6 @@ use tokio::{sync::mpsc, time::timeout};
 use uuid::Uuid;
 
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(15);
-const IDLE_EXIT_POLL: Duration = Duration::from_secs(2);
 
 pub enum SettingResponse {
     Ready,
@@ -33,9 +33,8 @@ pub struct Runtime {
     /// engine takes an event, never tears a frame (GEN-298, sixth outside
     /// review).
     unsent: PendingLines,
-    /// When the idle wait next checks the process. It outlives each wait,
-    /// so waits dropped and started again never put the check off.
-    exit_check: tokio::time::Instant,
+    /// Told when the process exits, for a descendant that keeps its output open.
+    pub root_exit: RootExit,
     output: RuntimeOutput,
     transport_failed: bool,
     stdout_closed: bool,
@@ -69,10 +68,10 @@ impl Runtime {
         communication.record(Event::Opened);
         Ok(Self {
             communication,
+            root_exit: job.root_exit(),
             job,
             input: Some(input),
             unsent: PendingLines::default(),
-            exit_check: tokio::time::Instant::now() + IDLE_EXIT_POLL,
             output: RuntimeOutput::new(output),
             transport_failed: false,
             stdout_closed: false,
@@ -252,7 +251,7 @@ impl Runtime {
             if let Err(error) = self.flush().await {
                 return RuntimeActivity::Exited(error);
             }
-            let exit_check = self.exit_check;
+            let root_exit = self.root_exit.clone();
             tokio::select! {
                 biased;
                 frame = self.read() => match frame {
@@ -274,10 +273,7 @@ impl Runtime {
                         }
                     }
                 },
-                _ = tokio::time::sleep_until(exit_check) => {
-                    self.exit_check = tokio::time::Instant::now() + IDLE_EXIT_POLL;
-                    if self.job.root_exited() { return RuntimeActivity::Exited("Claude runtime exited".into()) }
-                }
+                _ = root_exit.wait_drained() => return RuntimeActivity::Exited("Claude runtime exited".into()),
             }
         }
     }

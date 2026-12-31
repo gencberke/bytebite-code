@@ -111,6 +111,26 @@ async fn version(
     .await
 }
 
+/// What `--version` prints now, for a check the user or an update asked for.
+async fn check_version(
+    executable: &Path,
+    workspace: &Path,
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<String, String> {
+    let probe = version(executable, workspace, registry);
+    EXECUTABLE.check_version(executable, None, probe).await
+}
+
+/// As `check_version`, without a probe while the program is the same file.
+async fn known_version(
+    executable: &Path,
+    workspace: &Path,
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<String, String> {
+    let probe = version(executable, workspace, registry);
+    EXECUTABLE.known_version(executable, None, probe).await
+}
+
 /// `agy models` lists the catalog only for a signed-in account. It opens no
 /// conversation and starts no login.
 async fn models(
@@ -255,7 +275,9 @@ impl Provider for AntigravityProvider {
         workspace: PathBuf,
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<String> {
-        version(&executable, &workspace, Some(registry)).await.ok()
+        check_version(&executable, &workspace, Some(registry))
+            .await
+            .ok()
     }
 
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
@@ -263,6 +285,7 @@ impl Provider for AntigravityProvider {
     }
 
     fn refresh_installation(&self) {
+        EXECUTABLE.forget_versions();
         self.executable.refresh();
     }
 
@@ -274,7 +297,7 @@ impl Provider for AntigravityProvider {
         let result = match self.executable.resolve().await {
             Ok(path) => {
                 self.executable.select(path.clone());
-                version(&path, &workspace, registry).await
+                known_version(&path, &workspace, registry).await
             }
             Err(error) => Err(error),
         };
@@ -388,13 +411,15 @@ impl Provider for AntigravityProvider {
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, path) = self.executable.check().await?;
-        let version = version(&path, &workspace, registry.clone()).await?;
+        let version = check_version(&path, &workspace, registry.clone()).await?;
         *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
         let models = if compatibility.refusal().is_some() {
             Vec::new()
         } else {
-            models(&path, &workspace, registry).await?
+            models(&path, &workspace, registry)
+                .await
+                .inspect_err(|_| EXECUTABLE.forget_versions())?
         };
         let availability = ProviderAvailability {
             executable: path.to_string_lossy().into(),
@@ -417,7 +442,9 @@ impl Provider for AntigravityProvider {
         let path = self.executable.resolve().await?;
         let version = match prepared {
             Some(version) => version?,
-            None => version(&path, &launch.workspace, launch.runtime_registry.clone()).await?,
+            None => {
+                known_version(&path, &launch.workspace, launch.runtime_registry.clone()).await?
+            }
         };
         events
             .send(ProviderEvent::VersionDetected {
@@ -435,7 +462,8 @@ impl Provider for AntigravityProvider {
             launch.runtime_registry.clone(),
             None,
         )
-        .await?;
+        .await
+        .inspect_err(|_| EXECUTABLE.forget_versions())?;
         if let Some(grant) = &launch.agent_endpoint {
             grant.origin.bind(connection.root_process());
         }
@@ -710,7 +738,9 @@ impl ProviderRuntime for AttachedRuntime {
             let opening = self.open(&forking);
             tokio::pin!(opening);
             tokio::select! {
-                result = &mut opening => result?,
+                result = &mut opening => {
+                    result.inspect_err(|_| EXECUTABLE.forget_versions())?
+                }
                 interrupted = stopped(controls) => {
                     // Drain an outstanding fork reply on Stop without dispatching the prompt.
                     if interrupted && forking.swap(false, std::sync::atomic::Ordering::Relaxed) {

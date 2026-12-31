@@ -1,5 +1,5 @@
 //! An ACP tool call as a transcript item, shared by the ACP adapters.
-use crate::edit_patch;
+use crate::Patches;
 use bytebite_code_contracts::{
     FileChange, ItemKind, ToolAction, ToolActionKind, WorkItem, WorkStatus,
 };
@@ -43,9 +43,16 @@ pub fn path(tool: &Value) -> Option<String> {
 }
 
 /// One tool call as a transcript item: its kind, its text and its work.
-pub fn item(tool: &Value, workspace: &Path, denied: bool) -> (ItemKind, String, WorkItem) {
+/// `patches` are the call's own, kept with it.
+pub fn item(
+    tool: &Value,
+    patches: &Patches,
+    workspace: &Path,
+    denied: bool,
+) -> (ItemKind, String, WorkItem) {
     item_titled(
         tool,
+        patches,
         tool["title"].as_str().unwrap_or(""),
         workspace,
         denied,
@@ -57,11 +64,12 @@ pub fn item(tool: &Value, workspace: &Path, denied: bool) -> (ItemKind, String, 
 /// copied to change it.
 pub fn item_titled(
     tool: &Value,
+    patches: &Patches,
     title: &str,
     workspace: &Path,
     denied: bool,
 ) -> (ItemKind, String, WorkItem) {
-    project(tool, title, workspace, denied, None)
+    project(tool, patches, title, workspace, denied, None)
 }
 
 /// An identified MCP call can arrive as ACP `execute`. Keep its actual
@@ -73,11 +81,14 @@ pub fn mcp_item(
     workspace: &Path,
     denied: bool,
 ) -> (ItemKind, String, WorkItem) {
-    project(tool, title, workspace, denied, Some(arguments))
+    // Shown as an MCP call whatever its kind, so it has no edits to patch.
+    let patches = Patches::default();
+    project(tool, &patches, title, workspace, denied, Some(arguments))
 }
 
 fn project(
     tool: &Value,
+    patches: &Patches,
     title: &str,
     workspace: &Path,
     denied: bool,
@@ -150,7 +161,7 @@ fn project(
             )
         }
         "edit" if path(tool).is_some() => {
-            let changes = changes(tool);
+            let changes = changes(tool, patches);
             let action_kind = if changes.iter().all(|change| change.change == "add") {
                 ToolActionKind::Create
             } else {
@@ -226,20 +237,21 @@ fn project(
 /// The edit's `diff` blocks as file changes. A block without old text is a new
 /// file and carries its body; any other carries a patch between the two texts.
 /// An edit that names only a path is listed without a diff.
-fn changes(tool: &Value) -> Vec<FileChange> {
+fn changes(tool: &Value, patches: &Patches) -> Vec<FileChange> {
     let mut changes: Vec<FileChange> = tool["content"]
         .as_array()
         .into_iter()
         .flatten()
         .filter(|entry| entry["type"] == "diff")
-        .filter_map(|entry| {
+        .enumerate()
+        .filter_map(|(place, entry)| {
             let path = entry["path"].as_str().filter(|path| !path.is_empty())?;
             let new = entry["newText"].as_str().unwrap_or("");
             Some(match entry["oldText"].as_str() {
                 Some(old) => FileChange {
                     path: path.into(),
                     change: "update".into(),
-                    diff: edit_patch::patch(old, new),
+                    diff: patches.patch(place, old, new),
                 },
                 None => FileChange {
                     path: path.into(),
@@ -295,7 +307,7 @@ mod tests {
     use serde_json::json;
 
     fn read(tool: Value, denied: bool) -> (ItemKind, String, WorkItem) {
-        item(&tool, Path::new("/work/app"), denied)
+        item(&tool, &Patches::default(), Path::new("/work/app"), denied)
     }
 
     #[test]

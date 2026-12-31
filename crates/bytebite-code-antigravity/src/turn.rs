@@ -4,7 +4,7 @@ use crate::{
     subagent::{self, Subagents},
 };
 use bytebite_code_acp::{
-    Connection, Incoming, OpenRequests, PromptTokens, PromptWrite, SessionUpdate, Streams,
+    Connection, Incoming, OpenRequests, Patches, PromptTokens, PromptWrite, SessionUpdate, Streams,
     ToolCalls, context_usage, elicitation_cancelled, permission_cancelled, permission_selected,
     prompt_blocks, request::Normalized, session_update, task_list, tool_item,
 };
@@ -30,6 +30,7 @@ use tokio::{
 /// a reciprocal send from independent work and the UI can group delegates.
 fn transcript_tool(
     fields: &Value,
+    patches: &Patches,
     workspace: &Path,
     denied: bool,
     agent_tools: bool,
@@ -43,7 +44,7 @@ fn transcript_tool(
             denied,
         );
     }
-    tool_item::item(fields, workspace, denied)
+    tool_item::item(fields, patches, workspace, denied)
 }
 
 /// How long a stopped prompt may take to report `cancelled`. The probes saw
@@ -197,7 +198,7 @@ enum Event {
     Frame(Result<Incoming, String>),
     StopDeadline,
     PushDeadline,
-    Monitor,
+    RootExited,
     ExitDeadline,
 }
 
@@ -271,7 +272,7 @@ impl Turn<'_> {
         let mut stop_deadline = None;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
-        let mut monitor = time::interval(Duration::from_millis(200));
+        let root_exit = connection.root_exit();
         let mut exit_deadline = None;
         loop {
             let push_deadline = self.pushed.as_ref().and_then(PushedPrompt::deadline);
@@ -283,15 +284,11 @@ impl Turn<'_> {
                 _ = at(stop_deadline), if stop_deadline.is_some() => Event::StopDeadline,
                 _ = at(push_deadline), if push_deadline.is_some() => Event::PushDeadline,
                 frame = connection.read() => Event::Frame(frame),
-                _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
+                _ = root_exit.wait(), if exit_deadline.is_none() => Event::RootExited,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
             };
             match event {
-                Event::Monitor => {
-                    if connection.root_exited() {
-                        exit_deadline = Some(Instant::now() + EXIT_DRAIN);
-                    }
-                }
+                Event::RootExited => exit_deadline = Some(Instant::now() + EXIT_DRAIN),
                 Event::ExitDeadline if self.quiet() => return Ok(Some(self.closing())),
                 Event::ExitDeadline => return Err("Antigravity ended without a result".into()),
                 // The agent did not confirm the stop; its process tree is ended.
@@ -624,6 +621,7 @@ impl Turn<'_> {
         let call = self.tools.merge(id, fields);
         let (item_kind, text, mut work) = transcript_tool(
             call.fields(),
+            call.patches(),
             self.workspace,
             self.requests.denied(id),
             self.agent_tools,
@@ -661,7 +659,13 @@ impl Turn<'_> {
         let settled = self
             .tools
             .settle_open(end, &self.requests, |_, call, denied| {
-                transcript_tool(call.fields(), self.workspace, denied, self.agent_tools)
+                transcript_tool(
+                    call.fields(),
+                    call.patches(),
+                    self.workspace,
+                    denied,
+                    self.agent_tools,
+                )
             });
         for (id, event) in settled {
             let child = self.call_owner(&id);
@@ -906,7 +910,8 @@ mod tests {
             json!({"ServerName":"bytebite-code","ToolName":"send_message","Arguments":arguments});
         let tool = json!({"name":"call_mcp_tool","kind":"execute","title":"MCP Tool send_message",
             "args":input,"rawInput":input,"rawOutput":{"status":"sent"},"status":"completed"});
-        let (kind, text, work) = transcript_tool(&tool, Path::new("/tmp"), false, true);
+        let (kind, text, work) =
+            transcript_tool(&tool, &Patches::default(), Path::new("/tmp"), false, true);
         assert_eq!(kind, ItemKind::McpToolCall);
         assert_eq!(work.title, "bytebite-code.send_message");
         assert_eq!(serde_json::from_str::<Value>(&text).unwrap(), arguments);
@@ -915,7 +920,7 @@ mod tests {
             json!({"status":"sent"})
         );
         assert_ne!(
-            transcript_tool(&tool, Path::new("/tmp"), false, false).0,
+            transcript_tool(&tool, &Patches::default(), Path::new("/tmp"), false, false).0,
             ItemKind::McpToolCall
         );
     }

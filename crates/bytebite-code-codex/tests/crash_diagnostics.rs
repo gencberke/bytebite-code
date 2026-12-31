@@ -131,10 +131,7 @@ async fn process_stderr_stays_with_failed_turn_and_owned_children_are_reaped() {
             .collect();
         let prompt = rows
             .iter()
-            .position(|row| {
-                row["agent"] == name
-                    && (row["event"]["queued"] == "prompt" || row["event"]["written"] == "prompt")
-            })
+            .position(|row| row["agent"] == name && row["event"]["queued"] == "prompt")
             .expect("the provider received a prompt attempt");
         let connection = &rows[prompt]["connection"];
         let mut events = rows[prompt + 1..]

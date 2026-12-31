@@ -22,6 +22,7 @@ pub mod tool_item;
 
 pub use cancel_request::withdrawn_request;
 pub use connection::{CallFailure, Connection, Incoming, RpcError};
+pub use edit_patch::Patches;
 pub use elicitation::{
     FormChoice, FormElicitation, FormField, FormFieldKind, elicitation_accepted,
     elicitation_cancelled, elicitation_declined, form_elicitation,

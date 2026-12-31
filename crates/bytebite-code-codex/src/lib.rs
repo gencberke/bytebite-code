@@ -115,6 +115,32 @@ impl CodexProvider {
         self.home.as_deref().map(|home| ("CODEX_HOME", home))
     }
 
+    /// What `--version` prints now, for a check the user or an update asked for.
+    async fn check_version(
+        &self,
+        executable: &Path,
+        workspace: &Path,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<String, String> {
+        let probe = version(executable, workspace, registry, self.home_environment());
+        CODEX_EXECUTABLE
+            .check_version(executable, self.home.as_deref(), probe)
+            .await
+    }
+
+    /// As `check_version`, without a probe while the program is the same file.
+    async fn known_version(
+        &self,
+        executable: &Path,
+        workspace: &Path,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<String, String> {
+        let probe = version(executable, workspace, registry, self.home_environment());
+        CODEX_EXECUTABLE
+            .known_version(executable, self.home.as_deref(), probe)
+            .await
+    }
+
     async fn resolve_executable(&self) -> Result<PathBuf, String> {
         let selected = self.executable.lock().unwrap().path.clone();
         match selected {
@@ -154,8 +180,7 @@ impl CodexProvider {
             }
             None => {
                 let executable = self.resolve_executable().await?;
-                let detected =
-                    version(&executable, workspace, registry, self.home_environment()).await?;
+                let detected = self.known_version(&executable, workspace, registry).await?;
                 (executable, detected)
             }
         };
@@ -520,14 +545,9 @@ impl Provider for CodexProvider {
         workspace: PathBuf,
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<String> {
-        version(
-            &executable,
-            &workspace,
-            Some(registry),
-            self.home_environment(),
-        )
-        .await
-        .ok()
+        self.check_version(&executable, &workspace, Some(registry))
+            .await
+            .ok()
     }
 
     fn classify_update_target(
@@ -538,6 +558,7 @@ impl Provider for CodexProvider {
     }
 
     fn refresh_installation(&self) {
+        CODEX_EXECUTABLE.forget_versions();
         if self.search.is_some() {
             let mut selected = self.executable.lock().unwrap();
             selected.generation += 1;
@@ -578,7 +599,7 @@ impl Provider for CodexProvider {
         let result = match self.resolve_executable().await {
             Ok(executable) => {
                 self.executable.lock().unwrap().path = Some(executable.clone());
-                version(&executable, &workspace, registry, self.home_environment()).await
+                self.known_version(&executable, &workspace, registry).await
             }
             Err(error) => Err(error),
         };
@@ -724,13 +745,9 @@ impl Provider for CodexProvider {
             Some(search) => search.resolve_for_check(&CODEX_EXECUTABLE).await?,
             None => executable.filter(|path| path.is_file()).ok_or_else(|| InspectionError::missing("Codex is not available. Install Codex or correct the executable path and retry setup."))?,
         };
-        let version = version(
-            &executable,
-            &workspace,
-            registry.clone(),
-            self.home_environment(),
-        )
-        .await?;
+        let version = self
+            .check_version(&executable, &workspace, registry.clone())
+            .await?;
         *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
         if compatibility.refusal().is_some() {
@@ -753,9 +770,13 @@ impl Provider for CodexProvider {
             ModePolicy::for_id("workspace-write")?,
             self.home_environment(),
         )
-        .await?;
+        .await
+        .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
         let result = async {
-            runtime.initialize(false).await?;
+            runtime
+                .initialize(false)
+                .await
+                .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
             let account = runtime
                 .rpc(
                     "bytebite-code:account",
@@ -837,7 +858,8 @@ impl Provider for CodexProvider {
             ModePolicy::for_id("workspace-write")?,
             self.home_environment(),
         )
-        .await?;
+        .await
+        .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
         #[cfg(feature = "measure")]
         measurement::provider_spawned(runtime.pid(), &launch.startup_directory);
         let initialized = async {
@@ -858,6 +880,7 @@ impl Provider for CodexProvider {
         }
         .await;
         if let Err(error) = initialized {
+            CODEX_EXECUTABLE.forget_versions();
             return Err(runtime_job::with_cleanup_error(
                 error,
                 &runtime.shutdown().await,
@@ -888,7 +911,8 @@ impl Provider for CodexProvider {
             selected_policy,
             self.home_environment(),
         )
-        .await?;
+        .await
+        .inspect_err(|_| CODEX_EXECUTABLE.forget_versions())?;
         #[cfg(feature = "measure")]
         measurement::provider_spawned(runtime.pid(), &request.workspace);
         if let Some(grant) = &request.agent_endpoint {
@@ -1798,11 +1822,15 @@ impl RunState {
             .items
             .entry(reference.clone())
             .or_insert_with(|| RetainedItem::Command {
-                output: CommandOutputTail::default(),
+                output: CommandOutput::Live(CommandOutputTail::default()),
                 action: None,
                 title: String::new(),
             });
-        if let RetainedItem::Command { output, .. } = item {
+        if let RetainedItem::Command {
+            output: CommandOutput::Live(output),
+            ..
+        } = item
+        {
             let trim_start_bytes = output.append(delta);
             let _ = events.send(ProviderEvent::OutputDelta {
                 reference,
@@ -1840,9 +1868,10 @@ impl RunState {
             if kind == ItemKind::AssistantMessage && method == "item/completed" {
                 self.async_questions.take_prose(&reference, &mut text);
             }
+            let settled = method == "item/completed" && terminal_item_completed(native);
             self.items.insert(
                 reference.clone(),
-                RetainedItem::from_update(kind, &text, work.as_ref()),
+                RetainedItem::from_update(kind, &text, work.as_ref(), settled),
             );
             let _ = events.send(ProviderEvent::ItemUpdated {
                 // A notice records observed unsupported activity, not its work outcome,
@@ -1942,15 +1971,24 @@ enum RetainedItem {
     Reasoning(String),
     FilePaths(String),
     Command {
-        output: CommandOutputTail,
+        output: CommandOutput,
         action: Option<ToolAction>,
         title: String,
     },
     Activity(ItemProjection),
 }
 
+/// What a later notification about a command may need of its output.
+enum CommandOutput {
+    /// Still running: the tail its deltas build.
+    Live(CommandOutputTail),
+    /// Completed and handed to the engine whole, so not kept here for the rest
+    /// of the Turn. A later update that repeats less than that is skipped.
+    Settled { dropped_bytes: u32 },
+}
+
 impl RetainedItem {
-    fn from_update(kind: ItemKind, text: &str, work: Option<&WorkItem>) -> Self {
+    fn from_update(kind: ItemKind, text: &str, work: Option<&WorkItem>, settled: bool) -> Self {
         match (kind, work) {
             (ItemKind::FileChange, Some(work)) => Self::FilePaths(
                 work.changes
@@ -1961,10 +1999,16 @@ impl RetainedItem {
             ),
             (ItemKind::Reasoning, _) => Self::Reasoning(text.to_owned()),
             (ItemKind::CommandExecution, Some(work)) => Self::Command {
-                output: CommandOutputTail::from_output(
-                    work.output.clone(),
-                    work.output_dropped_bytes,
-                ),
+                output: if settled {
+                    CommandOutput::Settled {
+                        dropped_bytes: work.output_dropped_bytes,
+                    }
+                } else {
+                    CommandOutput::Live(CommandOutputTail::from_output(
+                        work.output.clone(),
+                        work.output_dropped_bytes,
+                    ))
+                },
                 action: work.action.clone(),
                 title: work.title.clone(),
             },
@@ -1996,22 +2040,31 @@ fn cap_output(output: &mut String) -> u32 {
     output.drain(..cut);
     cut.min(u32::MAX as usize) as u32
 }
-fn command_output(aggregate: Option<&str>, prior: Option<&RetainedItem>) -> (String, u32) {
+/// The command's output and what was dropped from its start. `None` when it
+/// already completed with more than this notification carries.
+fn command_output(aggregate: Option<&str>, prior: Option<&RetainedItem>) -> Option<(String, u32)> {
     let previous = match prior {
         Some(RetainedItem::Command { output, .. }) => Some(output),
         _ => None,
     };
+    let dropped_bytes = match previous {
+        Some(CommandOutput::Live(output)) => output.dropped_bytes(),
+        Some(CommandOutput::Settled { dropped_bytes }) => *dropped_bytes,
+        None => 0,
+    };
     // A complete authoritative output replaces deltas. A short or absent
     // aggregate must preserve a known truncated tail and its drop count.
     if let Some(full) = aggregate
-        && (full.len() > OUTPUT_LIMIT || previous.is_none_or(|output| output.dropped_bytes() == 0))
+        && (full.len() > OUTPUT_LIMIT || dropped_bytes == 0)
     {
         let cut = full.ceil_char_boundary(full.len().saturating_sub(OUTPUT_LIMIT));
-        return (full[cut..].to_owned(), cut as u32);
+        return Some((full[cut..].to_owned(), cut as u32));
     }
-    previous
-        .map(CommandOutputTail::materialize)
-        .unwrap_or_default()
+    match previous {
+        Some(CommandOutput::Live(output)) => Some(output.materialize()),
+        Some(CommandOutput::Settled { .. }) => None,
+        None => Some(Default::default()),
+    }
 }
 
 // A terminal Turn includes its current Items, which can still be in progress.
@@ -2137,8 +2190,11 @@ fn normalize_item(
         "plan" => Some((ItemKind::Plan, text("text"), None)),
         "reasoning" => reasoning_text(native, prior).map(|text| (ItemKind::Reasoning, text, None)),
         "commandExecution" => {
-            let (output, output_dropped_bytes) =
-                command_output(native["aggregatedOutput"].as_str(), prior);
+            let Some((output, output_dropped_bytes)) =
+                command_output(native["aggregatedOutput"].as_str(), prior)
+            else {
+                return Ok(None);
+            };
             let mut title = text("command");
             let mut previous_action = None;
             if let Some(RetainedItem::Command {
@@ -2307,6 +2363,68 @@ mod file_change_tests {
         assert_eq!(action.kind, ToolActionKind::Read);
         assert_eq!(action.target, "shot.png");
         assert_eq!(action.path.as_deref(), Some("artifacts/shot.png"));
+    }
+
+    /// The Turn's end repeats its Items. A completed command's output is no
+    /// longer held here, so a repeat that carries less of it changes nothing.
+    #[test]
+    fn a_repeat_of_a_completed_command_never_shortens_its_output() {
+        let workspace = Path::new("/work/app");
+        let command = |status: &str, output: Value| {
+            json!({"type":"commandExecution","id":"c","command":"seq 9","status":status,
+                "exitCode":0,"aggregatedOutput":output})
+        };
+        let settle = |output: Value, prior: Option<&RetainedItem>| {
+            let (kind, text, work) =
+                normalize_item(&command("completed", output), prior, true, workspace)
+                    .unwrap()
+                    .unwrap();
+            let retained = RetainedItem::from_update(kind, &text, work.as_ref(), true);
+            (work.unwrap(), retained)
+        };
+        // Streamed output only: the completion carries it once, a repeat none.
+        let mut tail = CommandOutputTail::default();
+        tail.append("streamed");
+        let streamed = RetainedItem::Command {
+            output: CommandOutput::Live(tail),
+            action: None,
+            title: "seq 9".into(),
+        };
+        let (work, retained) = settle(Value::Null, Some(&streamed));
+        assert_eq!(work.output, "streamed");
+        let repeat = |output: Value, retained: &RetainedItem| {
+            normalize_item(
+                &command("completed", output),
+                Some(retained),
+                false,
+                workspace,
+            )
+            .unwrap()
+            .map(|(_, _, work)| work.unwrap())
+        };
+        assert!(repeat(Value::Null, &retained).is_none());
+        // A whole aggregate still replaces it.
+        assert_eq!(repeat(json!("all"), &retained).unwrap().output, "all");
+        // Of a truncated output only another over the limit is as much.
+        let long = "x".repeat(OUTPUT_LIMIT + 3);
+        let (work, retained) = settle(json!(long), None);
+        assert_eq!(
+            (work.output.len(), work.output_dropped_bytes),
+            (OUTPUT_LIMIT, 3)
+        );
+        assert!(repeat(json!("short"), &retained).is_none());
+        assert_eq!(
+            repeat(json!(long), &retained).unwrap().output_dropped_bytes,
+            3
+        );
+        // Nothing of the output stays behind for the rest of the Turn.
+        assert!(matches!(
+            retained,
+            RetainedItem::Command {
+                output: CommandOutput::Settled { dropped_bytes: 3 },
+                ..
+            }
+        ));
     }
 
     #[test]

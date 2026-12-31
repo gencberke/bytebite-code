@@ -1,4 +1,4 @@
-use crate::OpenRequests;
+use crate::{OpenRequests, Patches};
 use bytebite_code_contracts::{ItemKind, WorkItem, WorkStatus};
 use bytebite_code_provider::{
     TurnEnd,
@@ -142,11 +142,17 @@ pub struct ToolCalls(HashMap<String, ToolCall>);
 /// Everything the agent has reported about one tool call so far, including
 /// fields outside the protocol that an agent adds.
 #[derive(Clone, Debug)]
-pub struct ToolCall(Value);
+pub struct ToolCall {
+    fields: Value,
+    patches: Patches,
+}
 
 impl Default for ToolCall {
     fn default() -> Self {
-        Self(Value::Object(Map::new()))
+        Self {
+            fields: Value::Object(Map::new()),
+            patches: Patches::default(),
+        }
     }
 }
 
@@ -154,7 +160,7 @@ impl ToolCalls {
     /// Apply an announcement or a change and return the whole call.
     pub fn merge(&mut self, id: &str, fields: &Value) -> &ToolCall {
         let call = self.0.entry(id.into()).or_default();
-        if let (Value::Object(known), Some(fields)) = (&mut call.0, fields.as_object()) {
+        if let (Value::Object(known), Some(fields)) = (&mut call.fields, fields.as_object()) {
             for (name, value) in fields {
                 if !value.is_null() {
                     known.insert(name.clone(), value.clone());
@@ -235,10 +241,14 @@ impl ToolCalls {
 impl ToolCall {
     /// The call as one object of the fields reported so far.
     pub fn fields(&self) -> &Value {
-        &self.0
+        &self.fields
+    }
+    /// What `tool_item::item` keeps of this call's edits.
+    pub fn patches(&self) -> &Patches {
+        &self.patches
     }
     pub fn field(&self, name: &str) -> &Value {
-        &self.0[name]
+        &self.fields[name]
     }
     pub fn title(&self) -> &str {
         self.field("title").as_str().unwrap_or("")

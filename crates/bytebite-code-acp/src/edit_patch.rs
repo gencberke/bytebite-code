@@ -1,6 +1,12 @@
 //! ACP agents report an edit as the old and the new text (Antigravity, OpenCode).
 //! The transcript shows a patch, so the two are compared line by line here.
 
+use std::{
+    collections::HashMap,
+    hash::{DefaultHasher, Hash, Hasher},
+    sync::{Arc, Mutex, PoisonError},
+};
+
 const CONTEXT: usize = 3;
 /// Largest table of line pairs compared exactly; a larger edit is shown as
 /// one replacement.
@@ -13,9 +19,32 @@ enum Line<'a> {
     Added(&'a str),
 }
 
+/// The patches of one tool call, by the place of each edit in it. An agent
+/// repeats the whole edit with every change of the call's status or output,
+/// so only an edit whose texts changed is compared again.
+#[derive(Clone, Debug, Default)]
+pub struct Patches(Arc<Mutex<HashMap<usize, (u64, String)>>>);
+
+impl Patches {
+    pub(crate) fn patch(&self, place: usize, old: &str, new: &str) -> String {
+        let mut hasher = DefaultHasher::new();
+        (old, new).hash(&mut hasher);
+        let texts = hasher.finish();
+        let mut known = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        match known.get(&place) {
+            Some((of, patch)) if *of == texts => patch.clone(),
+            _ => {
+                let patch = patch(old, new);
+                known.insert(place, (texts, patch.clone()));
+                patch
+            }
+        }
+    }
+}
+
 /// A unified patch from `old` to `new`, without file headers. Line numbers
 /// count from the start of the texts given. Empty when nothing changed.
-pub(crate) fn patch(old: &str, new: &str) -> String {
+fn patch(old: &str, new: &str) -> String {
     let (old, new): (Vec<&str>, Vec<&str>) = (
         old.split_inclusive('\n').collect(),
         new.split_inclusive('\n').collect(),
@@ -102,9 +131,21 @@ fn compare<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Line<'a>> {
         // Longest common subsequence, filled from the end so the walk runs forward.
         let width = columns + 1;
         let mut common = vec![0u32; (rows + 1) * width];
+        // Each distinct line gets a number, so a cell compares two integers.
+        let mut numbers = HashMap::new();
+        let mut number = |lines: &[&'a str]| -> Vec<usize> {
+            lines
+                .iter()
+                .map(|line| {
+                    let next = numbers.len();
+                    *numbers.entry(*line).or_insert(next)
+                })
+                .collect()
+        };
+        let (old_numbers, new_numbers) = (number(old_middle), number(new_middle));
         for row in (0..rows).rev() {
             for column in (0..columns).rev() {
-                common[row * width + column] = if old_middle[row] == new_middle[column] {
+                common[row * width + column] = if old_numbers[row] == new_numbers[column] {
                     common[(row + 1) * width + column + 1] + 1
                 } else {
                     common[(row + 1) * width + column].max(common[row * width + column + 1])
@@ -113,7 +154,7 @@ fn compare<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Line<'a>> {
         }
         let (mut row, mut column) = (0, 0);
         while row < rows && column < columns {
-            if old_middle[row] == new_middle[column] {
+            if old_numbers[row] == new_numbers[column] {
                 lines.push(Line::Same(old_middle[row]));
                 row += 1;
                 column += 1;
@@ -134,7 +175,23 @@ fn compare<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Line<'a>> {
 
 #[cfg(test)]
 mod tests {
-    use super::patch;
+    use super::{Patches, patch};
+
+    /// A status or output update repeats the edit and reuses its patch; only
+    /// a changed text is compared again.
+    #[test]
+    fn a_repeated_edit_reuses_its_patch() {
+        let patches = Patches::default();
+        assert_eq!(patches.patch(0, "a\n", "b\n"), patch("a\n", "b\n"));
+        // Marked, to see which later answers come from what was kept.
+        patches.0.lock().unwrap().get_mut(&0).unwrap().1.push('!');
+        for _ in 0..20 {
+            assert!(patches.patch(0, "a\n", "b\n").ends_with('!'));
+        }
+        assert_eq!(patches.patch(1, "a\n", "b\n"), patch("a\n", "b\n"));
+        assert_eq!(patches.patch(0, "a\n", "c\n"), patch("a\n", "c\n"));
+        assert_eq!(patches.0.lock().unwrap().len(), 2);
+    }
 
     #[test]
     fn a_change_to_line_endings_is_visible() {

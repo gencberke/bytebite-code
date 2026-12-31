@@ -4,7 +4,7 @@ use crate::{
     ModePolicy, RunState, attached_input,
     shared_host::WritePermit,
     steering, str_field,
-    turn_connection::{TurnConnection, task_item_frame},
+    turn_connection::{TurnConnection, root_exited, task_item_frame},
     turn_progress,
 };
 use bytebite_code_contracts::{InteractionMode, TokenCounts, WorkModes};
@@ -12,6 +12,7 @@ use bytebite_code_provider::{
     ProviderControl, RuntimeLaunch, TurnEnd, TurnRequest,
     protocol::{Outcome, ProviderEvent},
 };
+use bytebite_code_runtime::RootExit;
 use serde_json::{Value, json};
 use std::{
     collections::{HashMap, HashSet},
@@ -21,7 +22,7 @@ use std::{
 };
 use tokio::{
     sync::mpsc,
-    time::{self, Instant, Interval},
+    time::{self, Instant},
 };
 
 const USAGE_PREDECESSOR_REQUEST: &str = "bytebite-code:latest-turn";
@@ -130,12 +131,13 @@ pub(crate) async fn drive(
         child_faults: 0,
         compaction: request.compaction,
     };
+    let root_exit = runtime.root_exit();
     let mut run = TurnLoop {
         runtime,
         controls,
         events,
         state,
-        monitor: time::interval(Duration::from_millis(200)),
+        root_exit,
         stopping,
         stop_queued: stopping,
         pending_steer: None,
@@ -206,7 +208,10 @@ pub(crate) async fn attach(
     events: &mpsc::UnboundedSender<ProviderEvent>,
 ) -> Result<Conversation, String> {
     if !runtime.shared() {
-        runtime.initialize().await?;
+        runtime
+            .initialize()
+            .await
+            .inspect_err(|_| crate::CODEX_EXECUTABLE.forget_versions())?;
         let account = runtime
             .rpc(
                 "bytebite-code:account",
@@ -577,7 +582,8 @@ struct TurnLoop<'a> {
     controls: &'a mut mpsc::UnboundedReceiver<ProviderControl>,
     events: &'a mpsc::UnboundedSender<ProviderEvent>,
     state: RunState,
-    monitor: Interval,
+    /// Until the exit of a dedicated process is seen.
+    root_exit: Option<RootExit>,
     stopping: bool,
     stop_queued: bool,
     pending_steer: Option<steering::PendingSteer>,
@@ -762,12 +768,12 @@ impl TurnLoop<'_> {
                     None => error,
                 }),
             },
-            _ = self.monitor.tick() => {
-                if self.runtime.root_exited() {
-                    self.state
-                        .stop_deadline
-                        .get_or_insert(Instant::now() + Duration::from_secs(1));
-                }
+            _ = root_exited(&self.root_exit), if self.root_exit.is_some() => {
+                // Told once. Frames already written still drain before the deadline.
+                self.root_exit = None;
+                self.state
+                    .stop_deadline
+                    .get_or_insert(Instant::now() + Duration::from_secs(1));
                 Ok(Wake::Again)
             }
         }

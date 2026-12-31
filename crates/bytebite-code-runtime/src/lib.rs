@@ -6,6 +6,7 @@ mod connection_owner;
 #[cfg(feature = "editor")]
 pub mod editor;
 mod executable_search;
+mod installed_version;
 mod jsonl_transport;
 #[cfg(windows)]
 mod node_script;
@@ -16,6 +17,7 @@ mod process_policy;
 pub mod process_usage;
 mod provider_database;
 pub mod provider_installation;
+mod root_exit;
 mod selected_executable;
 mod shell_path;
 mod sign_in;
@@ -27,7 +29,7 @@ pub use connection_owner::{holds_connection, running_process};
 pub use executable_search::{ExecutableSearch, ProviderExecutable};
 pub use jsonl_transport::{
     JsonlReadFailure, JsonlReader, JsonlWriteFailure, PendingLines, RuntimeOutput,
-    encode_jsonl_line, write_jsonl_line,
+    encode_jsonl_line,
 };
 #[cfg(windows)]
 pub use private_directory::private_directory;
@@ -37,6 +39,7 @@ pub use probe::{
 };
 pub use process_policy::{ExitGrace, ProcessPolicy};
 pub use provider_database::read_provider_database;
+pub use root_exit::RootExit;
 pub use selected_executable::SelectedExecutable;
 pub use shell_path::{prepare_provider_path, provider_path};
 pub use sign_in::{SIGN_IN_LIMIT, TERMINAL_SIGN_IN, server_sign_in, sign_in, sign_in_url};
@@ -328,7 +331,7 @@ mod unix {
                 return Ok(());
             }
             let mut job = std::mem::replace(self, Self::released());
-            let mut cleaning = Cleaning(Some(tokio::task::spawn_blocking(move || {
+            let (job, result) = off_worker(move || {
                 if let Some(grace) = job.exit_grace {
                     job.let_exit(grace);
                 }
@@ -336,12 +339,8 @@ mod unix {
                 // The caller can be canceled after this task completes, before taking the Job.
                 job.retry_off_worker = result.is_err();
                 (job, result)
-            })));
-            let handle = cleaning.0.as_mut().expect("the cleanup just started");
-            let finished = handle.await;
-            cleaning.0 = None;
-            let (job, result) =
-                finished.unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()));
+            })
+            .await?;
             *self = job;
             result
         }
@@ -382,10 +381,24 @@ mod unix {
             }
         }
     }
-    /// A job's cleanup moved to a blocking thread, which a dropped
-    /// `cleanup_async` waits for.
-    struct Cleaning(Option<tokio::task::JoinHandle<(Job, Result<(), String>)>>);
-    impl Drop for Cleaning {
+    /// Run `work`, which owns a job, on a blocking thread, so its waits,
+    /// system calls and registry writes hold no async worker. Dropped before
+    /// the work finishes, this still waits for it, and the job it returns is
+    /// then cleaned up as any dropped one is.
+    pub(super) async fn off_worker<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        let mut working = Working(Some(tokio::task::spawn_blocking(work)));
+        let handle = working.0.as_mut().expect("the work just started");
+        let finished = handle.await;
+        working.0 = None;
+        finished.map_err(|error| match error.try_into_panic() {
+            Ok(panic) => std::panic::resume_unwind(panic),
+            Err(_) => "Provider runtime ownership ended with the app".into(),
+        })
+    }
+    struct Working<T>(Option<tokio::task::JoinHandle<T>>);
+    impl<T> Drop for Working<T> {
         fn drop(&mut self) {
             let Some(handle) = self.0.take() else { return };
             // Finished, its job is dropped with the handle, as before.
@@ -402,8 +415,8 @@ mod unix {
                     let _ = tokio::task::block_in_place(|| runtime.block_on(handle));
                 }
                 // A single-threaded runtime cannot wait here without stopping
-                // the tasks the cleanup may need, such as the registry's; the
-                // cleanup finishes on its own thread.
+                // the tasks the work may need, such as the registry's; the
+                // work finishes on its own thread.
                 _ => {}
             }
         }
@@ -412,11 +425,12 @@ mod unix {
 
 #[cfg(target_os = "macos")]
 mod mac {
-    use super::unix::{JobMode, check_launch_values};
+    use super::unix::{JobMode, check_launch_values, off_worker};
     use super::*;
+    use crate::root_exit::platform::{Notice, mac::ExitQueue};
     use crate::stderr_tail::StderrCapture;
     use std::{
-        collections::BTreeMap,
+        collections::{BTreeMap, BTreeSet},
         ffi::{CStr, OsString},
         fs::OpenOptions,
         io::{self, Read, Write},
@@ -428,7 +442,7 @@ mod mac {
             net::UnixStream as BlockingStream,
             process::CommandExt,
         },
-        process::{Command, Stdio},
+        process::{Command, ExitStatus, Stdio},
         time::{Duration, Instant},
     };
     use tokio::{
@@ -436,6 +450,18 @@ mod mac {
         net::{UnixListener, UnixStream},
         time,
     };
+    /// `off_worker` for a step of a launch. A single-threaded runtime, such as
+    /// a provider admission's, has no shared worker to free, and a step it left
+    /// on another thread would outlive a cancellation: the step runs in place,
+    /// so its job is cleaned up before whoever cancelled the launch goes on.
+    async fn launch_step<T: Send + 'static>(
+        work: impl FnOnce() -> T + Send + 'static,
+    ) -> Result<T, String> {
+        match tokio::runtime::Handle::current().runtime_flavor() {
+            tokio::runtime::RuntimeFlavor::CurrentThread => Ok(work()),
+            _ => off_worker(work).await,
+        }
+    }
     const LAUNCH_READY: u8 = b'R';
     const LAUNCH_AUTHORIZED: u8 = b'A';
     pub type Input = UnixStream;
@@ -554,6 +580,63 @@ mod mac {
         }
         Ok(owned)
     }
+    /// A killed process leaves the search while the kernel still takes it down,
+    /// longer on a busy Mac. Whoever waits for the cleanup, Quit included, finds
+    /// it gone; it runs nothing any more, so the deadline is no error here.
+    fn await_reaped(killed: &BTreeSet<u32>, deadline: Instant) {
+        // SAFETY: signal 0 only asks whether the process exists.
+        let exists = |pid: &u32| unsafe { libc::kill(*pid as i32, 0) } == 0;
+        while killed.iter().any(exists) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+    /// Kill every member until a search finds none. Only a member that outlives
+    /// the deadline or a search that keeps failing is an error: a refused
+    /// signal does not matter once the process it was for is gone.
+    fn end_members(
+        mut members: impl FnMut() -> Result<Vec<Identity>, String>,
+        mut signal: impl FnMut(&Identity, i32) -> io::Result<SignalOutcome>,
+        observer: &mut dyn FnMut(&Identity, i32, SignalOutcome),
+    ) -> Result<(), String> {
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut killed = BTreeSet::new();
+        loop {
+            let owned = match members() {
+                Ok(owned) => owned,
+                Err(e) => {
+                    if Instant::now() >= deadline {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                    continue;
+                }
+            };
+            if owned.is_empty() {
+                await_reaped(&killed, deadline);
+                return Ok(());
+            }
+            killed.extend(owned.iter().map(|process| process.pid));
+            let mut refused = None;
+            // Stop every current member before killing; newly forked members retain the
+            // same kernel coalition and are caught on the next pass, even after reparenting.
+            for sent in [libc::SIGSTOP, libc::SIGKILL] {
+                for process in &owned {
+                    match signal(process, sent) {
+                        Ok(outcome) => observer(process, sent, outcome),
+                        Err(e) => refused = Some(e),
+                    }
+                }
+            }
+            if Instant::now() >= deadline {
+                let error = "Owned Provider work did not exit before the cleanup deadline";
+                return Err(match refused {
+                    Some(refused) => format!("{error}: {refused}"),
+                    None => error.into(),
+                });
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
     /// Only the sole member of a fresh launchd job may arm a PTY watchdog.
     /// The parent must be launchd. A normal CLI invocation in Terminal or the
     /// desktop's own coalition must never obtain a coalition-wide kill switch.
@@ -597,35 +680,42 @@ mod mac {
             .replace('"', "&quot;")
             .replace('\'', "&apos;")
     }
-    fn launchctl(arguments: &[&str]) -> Result<(), String> {
+    /// Run launchctl for at most 2 seconds; `None` when it was still running.
+    fn launchctl_status(arguments: &[&str]) -> io::Result<Option<ExitStatus>> {
         let mut child = Command::new("/bin/launchctl")
             .args(arguments)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("Could not start Provider runtime ownership: {e}"))?;
+            .spawn()?;
         let deadline = Instant::now() + Duration::from_secs(2);
+        let exit = ExitQueue::new(child.id());
         loop {
-            match child.try_wait() {
-                Ok(Some(status)) => {
-                    return if status.success() {
-                        Ok(())
-                    } else {
-                        Err(format!(
-                            "Provider runtime ownership command failed: {status}"
-                        ))
-                    };
-                }
-                Err(e) => return Err(e.to_string()),
-                _ => {}
+            if let Some(status) = child.try_wait()? {
+                return Ok(Some(status));
             }
-            if Instant::now() >= deadline {
+            let left = deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("Provider runtime ownership command timed out".into());
+                return Ok(None);
             }
-            std::thread::sleep(Duration::from_millis(5));
+            match &exit {
+                Ok(exit) if exit.exited_within(left) => return child.wait().map(Some),
+                Ok(_) => {}
+                // It exited before it could be watched, or cannot be watched.
+                Err(_) => std::thread::sleep(left.min(Duration::from_millis(5))),
+            }
+        }
+    }
+    fn launchctl(arguments: &[&str]) -> Result<(), String> {
+        match launchctl_status(arguments) {
+            Ok(Some(status)) if status.success() => Ok(()),
+            Ok(Some(status)) => Err(format!(
+                "Provider runtime ownership command failed: {status}"
+            )),
+            Ok(None) => Err("Provider runtime ownership command timed out".into()),
+            Err(e) => Err(format!("Could not start Provider runtime ownership: {e}")),
         }
     }
     #[derive(Serialize, Deserialize)]
@@ -662,33 +752,23 @@ mod mac {
         Ok(value.into())
     }
     fn target_missing(target: &str) -> Result<bool, String> {
-        let mut child = Command::new("/bin/launchctl")
-            .args(["print", target])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            match child.try_wait() {
-                Ok(Some(status)) if status.success() => return Ok(false),
-                Ok(Some(status)) if status.code() == Some(113) => return Ok(true),
-                Ok(Some(status)) => {
-                    return Err(format!(
-                        "Could not inspect Provider runtime ownership: {status}"
-                    ));
-                }
-                Err(e) => return Err(e.to_string()),
-                _ => {}
-            }
-            if Instant::now() >= deadline {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("Provider runtime ownership inspection timed out".into());
-            }
-            std::thread::sleep(Duration::from_millis(5));
+        match launchctl_status(&["print", target]) {
+            Ok(Some(status)) if status.success() => Ok(false),
+            Ok(Some(status)) if status.code() == Some(113) => Ok(true),
+            Ok(Some(status)) => Err(format!(
+                "Could not inspect Provider runtime ownership: {status}"
+            )),
+            Ok(None) => Err("Provider runtime ownership inspection timed out".into()),
+            Err(e) => Err(e.to_string()),
         }
+    }
+    /// Remove the job from launchd, where it stays registered after its
+    /// process exits. Only a refused removal asks whether it is there at all.
+    fn remove_target(target: &str) -> Result<(), String> {
+        launchctl(&["bootout", target]).or_else(|refused| match target_missing(target)? {
+            true => Ok(()),
+            false => Err(refused),
+        })
     }
     pub struct Job {
         pub root: Identity,
@@ -704,6 +784,13 @@ mod mac {
         pub(super) retry_off_worker: bool,
         /// How long `cleanup_async` lets the process end by itself (GEN-298).
         pub(super) exit_grace: Option<ExitGrace>,
+    }
+    /// A job launchd is starting, and where its launcher connects.
+    struct Registered {
+        job: Job,
+        input: UnixListener,
+        output: UnixListener,
+        stderr: Option<UnixListener>,
     }
     impl Job {
         fn record(&self) -> Result<(), String> {
@@ -767,21 +854,14 @@ mod mac {
             };
             job.cleanup_with_observer(observer)
         }
-        #[allow(clippy::too_many_arguments)]
-        pub(super) async fn spawn_mode(
-            executable: &Path,
+        /// Record a private job and register its launcher with launchd.
+        /// Blocks on the registry and on launchctl.
+        fn register(
             workspace: &Path,
-            arguments: &[&str],
             registry: Option<Arc<dyn RuntimeRegistry>>,
-            home_environment: Option<(&str, &Path)>,
-            values: &[(&str, &str)],
-            mode: JobMode,
-            policy: ProcessPolicy,
-        ) -> Result<(Self, Input, Output), String> {
-            check_launch_values(home_environment, values)?;
-            let path_environment = provider_path().await;
-            let own = identity(std::process::id())
-                .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
+            exit_grace: Option<ExitGrace>,
+            capture_stderr: bool,
+        ) -> Result<Registered, String> {
             let current = std::env::current_exe().map_err(|e| e.to_string())?;
             let parent = current.parent().ok_or("Missing application directory")?;
             let launcher = [
@@ -828,25 +908,15 @@ mod mac {
                 registry,
                 stderr: None,
                 retry_off_worker: false,
-                // A probe's or installer's child reads no input, so closing
-                // ours asks it nothing: it is asked to end at once instead
-                // (GEN-298, sixth outside review).
-                exit_grace: policy.exit_grace.map(|grace| match mode {
-                    JobMode::Protocol | JobMode::Request => grace,
-                    JobMode::Probe | JobMode::CapturedProbe => ExitGrace {
-                        after_input_closed: Duration::ZERO,
-                        ..grace
-                    },
-                }),
+                exit_grace,
             };
-            // Persist the unique job before registration, then its kernel identity
-            // before the launcher is allowed to execute the provider.
+            // Persist the unique job before registration.
             job.record()?;
             let input_listener = UnixListener::bind(job.directory.join("stdin.sock"))
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
             let output_listener = UnixListener::bind(job.directory.join("stdout.sock"))
                 .map_err(|e| format!("Could not bind private Provider transport: {e}"))?;
-            let stderr_listener = matches!(mode, JobMode::Protocol | JobMode::CapturedProbe)
+            let stderr_listener = capture_stderr
                 .then(|| UnixListener::bind(job.directory.join("stderr.sock")))
                 .transpose()
                 .map_err(|e| format!("Could not bind private Provider stderr: {e}"))?;
@@ -878,6 +948,49 @@ mod mac {
                 &format!("gui/{}", unsafe { libc::geteuid() }),
                 path.to_str().ok_or("Invalid runtime path")?,
             ])?;
+            Ok(Registered {
+                job,
+                input: input_listener,
+                output: output_listener,
+                stderr: stderr_listener,
+            })
+        }
+        #[allow(clippy::too_many_arguments)]
+        pub(super) async fn spawn_mode(
+            executable: &Path,
+            workspace: &Path,
+            arguments: &[&str],
+            registry: Option<Arc<dyn RuntimeRegistry>>,
+            home_environment: Option<(&str, &Path)>,
+            values: &[(&str, &str)],
+            mode: JobMode,
+            policy: ProcessPolicy,
+        ) -> Result<(Self, Input, Output), String> {
+            check_launch_values(home_environment, values)?;
+            let path_environment = provider_path().await;
+            let own = identity(std::process::id())
+                .ok_or("Provider runtime ownership is unavailable on this macOS version")?;
+            // A probe's or installer's child reads no input, so closing
+            // ours asks it nothing: it is asked to end at once instead
+            // (GEN-298, sixth outside review).
+            let exit_grace = policy.exit_grace.map(|grace| match mode {
+                JobMode::Protocol | JobMode::Request => grace,
+                JobMode::Probe | JobMode::CapturedProbe => ExitGrace {
+                    after_input_closed: Duration::ZERO,
+                    ..grace
+                },
+            });
+            let capture_stderr = matches!(mode, JobMode::Protocol | JobMode::CapturedProbe);
+            let directory = workspace.to_owned();
+            let Registered {
+                mut job,
+                input: input_listener,
+                output: output_listener,
+                stderr: stderr_listener,
+            } = launch_step(move || {
+                Self::register(&directory, registry, exit_grace, capture_stderr)
+            })
+            .await??;
             let ((mut input, _), (mut output, _), stderr) =
                 time::timeout(Duration::from_secs(5), async {
                     let accept_stderr = async {
@@ -925,7 +1038,6 @@ mod mac {
                 return Err("Provider runtime did not receive isolated kernel ownership".into());
             }
             job.root = root;
-            job.record()?;
             job.stderr = stderr.map(StderrCapture::start);
             // Send the child environment through the existing private socket, not the job plist.
             let mut environment: BTreeMap<_, _> = std::env::vars_os()
@@ -977,17 +1089,23 @@ mod mac {
             if ready != LAUNCH_READY {
                 return Err("Provider runtime launcher did not acknowledge its launch data".into());
             }
-            // All data and descriptors are ready. This single nonblocking byte
-            // is the irrevocable start decision, serialized with engine refusal.
-            let mut start = || match input.try_write(&[LAUNCH_AUTHORIZED]) {
-                Ok(1) => Ok(()),
-                Ok(_) => Err("Provider runtime launch pipe closed before authorization".into()),
-                Err(error) => Err(format!("Could not authorize Provider runtime: {error}")),
-            };
-            match &job.registry {
-                Some(registry) => registry.authorize_start(&mut start)?,
-                None => start()?,
-            }
+            let (job, input) = launch_step(move || {
+                // The kernel identity is durable before the provider can run.
+                job.record()?;
+                // All data and descriptors are ready. This single nonblocking byte
+                // is the irrevocable start decision, serialized with engine refusal.
+                let mut start = || match input.try_write(&[LAUNCH_AUTHORIZED]) {
+                    Ok(1) => Ok(()),
+                    Ok(_) => Err("Provider runtime launch pipe closed before authorization".into()),
+                    Err(error) => Err(format!("Could not authorize Provider runtime: {error}")),
+                };
+                match &job.registry {
+                    Some(registry) => registry.authorize_start(&mut start)?,
+                    None => start()?,
+                }
+                Ok::<_, String>((job, input))
+            })
+            .await??;
             Ok((job, input, output))
         }
         pub fn members(&self) -> Result<Vec<Identity>, String> {
@@ -1003,6 +1121,14 @@ mod mac {
         pub fn root_exited(&self) -> bool {
             info::<UniqueInfo>(self.root.pid, 17)
                 .is_none_or(|id| id.unique_id != self.root.unique_id)
+        }
+        /// Told when the root exits. Taken once per runtime and kept.
+        pub fn root_exit(&self) -> RootExit {
+            let (pid, unique_id) = (self.root.pid, self.root.unique_id);
+            RootExit::new(
+                || Notice::new(ExitQueue::new(pid)?),
+                move || info::<UniqueInfo>(pid, 17).is_none_or(|id| id.unique_id != unique_id),
+            )
         }
         /// Replace the exit grace the job was launched with, such as when its
         /// provider learns the process is busy and closing its input would
@@ -1048,12 +1174,18 @@ mod mac {
                 return;
             }
             let deadline = Instant::now() + grace.after_input_closed;
+            let exit = ExitQueue::new(self.root.pid);
             while !self.root_exited() {
-                if Instant::now() >= deadline {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
                     self.terminate(grace.after_terminate);
                     return;
                 }
-                std::thread::sleep(EXIT_POLL);
+                match &exit {
+                    Ok(exit) if exit.exited_within(left) => return,
+                    Ok(_) => {}
+                    Err(_) => std::thread::sleep(left.min(EXIT_POLL)),
+                }
             }
         }
         /// Send SIGTERM to every process of the job and wait up to `limit`
@@ -1104,59 +1236,14 @@ mod mac {
             if self.cleaned {
                 return Ok(());
             }
-            let deadline = Instant::now() + Duration::from_secs(2);
             let mut error = None;
             if self.root.coalition != 0 {
-                loop {
-                    let owned = match self.members() {
-                        Ok(owned) => owned,
-                        Err(e) => {
-                            if Instant::now() >= deadline {
-                                error = Some(e);
-                                break;
-                            }
-                            std::thread::sleep(Duration::from_millis(5));
-                            continue;
-                        }
-                    };
-                    if owned.is_empty() {
-                        break;
-                    }
-                    // Stop every current member before killing; newly forked members retain the
-                    // same kernel coalition and are caught on the next pass, even after reparenting.
-                    for process in &owned {
-                        match signal(process, libc::SIGSTOP) {
-                            Ok(outcome) => observer(process, libc::SIGSTOP, outcome),
-                            Err(e) => error = Some(e.to_string()),
-                        }
-                    }
-                    for process in &owned {
-                        match signal(process, libc::SIGKILL) {
-                            Ok(outcome) => observer(process, libc::SIGKILL, outcome),
-                            Err(e) => error = Some(e.to_string()),
-                        }
-                    }
-                    if Instant::now() >= deadline {
-                        error = Some(
-                            "Owned Provider work did not exit before the cleanup deadline".into(),
-                        );
-                        break;
-                    }
-                    std::thread::sleep(Duration::from_millis(5));
-                }
+                error = end_members(|| self.members(), signal, observer).err();
             }
-            if self.started {
-                match target_missing(&self.target) {
-                    Ok(false) => {
-                        if let Err(e) = launchctl(&["bootout", &self.target]) {
-                            error.get_or_insert(e);
-                        }
-                    }
-                    Ok(true) => {}
-                    Err(e) => {
-                        error.get_or_insert(e);
-                    }
-                }
+            if self.started
+                && let Err(e) = remove_target(&self.target)
+            {
+                error.get_or_insert(e);
             }
             if let Some(error) = error {
                 return Err(error);
@@ -1821,6 +1908,192 @@ mod mac {
             assert!(took < Duration::from_secs(2), "took {took:?}");
         }
 
+        /// A root that ends while a descendant keeps its output open is told
+        /// at once, to every wait and also to one started afterwards, and its
+        /// identity is gone by then.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn the_root_exit_is_told_while_a_descendant_holds_the_output() {
+            let workspace = tempfile::tempdir().unwrap();
+            for _ in 0..10 {
+                let (mut job, input, output) = Job::spawn(
+                    Path::new("/bin/sh"),
+                    workspace.path(),
+                    // In a group of its own: launchd ends the root's group with it.
+                    &["-c", "set -m; sleep 30 & read line"],
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+                let exit = job.root_exit();
+                let waiting = tokio::spawn({
+                    let exit = exit.clone();
+                    async move { exit.wait().await }
+                });
+                // A wait dropped and started again loses nothing.
+                for _ in 0..3 {
+                    assert!(
+                        time::timeout(Duration::from_millis(5), exit.wait())
+                            .await
+                            .is_err()
+                    );
+                }
+                drop(input);
+                time::timeout(Duration::from_millis(1500), exit.wait())
+                    .await
+                    .expect("the exit was told");
+                assert!(job.root_exited(), "told before the process was gone");
+                time::timeout(Duration::from_millis(1500), waiting)
+                    .await
+                    .expect("every wait is told")
+                    .unwrap();
+                time::timeout(Duration::from_millis(500), exit.wait())
+                    .await
+                    .expect("a later wait is told at once");
+                time::timeout(Duration::from_millis(500), job.root_exit().wait())
+                    .await
+                    .expect("a registration after the exit is told");
+                assert!(!job.members().unwrap().is_empty(), "the descendant lives");
+                drop(output);
+                job.cleanup_async().await.unwrap();
+            }
+        }
+
+        /// A signal refused for a process that is gone on the next search does
+        /// not fail the cleanup; a process that stays does, with the reason.
+        #[test]
+        fn a_refused_signal_fails_the_cleanup_only_while_its_process_lives() {
+            let process = Identity {
+                pid: 999_999_999,
+                unique_id: 1,
+                pid_version: 0,
+                coalition: 1,
+            };
+            let refuse = |_: &Identity, _: i32| Err(io::Error::from_raw_os_error(libc::EPERM));
+            let mut searches = 0;
+            let gone = end_members(
+                || {
+                    searches += 1;
+                    Ok(if searches == 1 {
+                        vec![process.clone()]
+                    } else {
+                        vec![]
+                    })
+                },
+                refuse,
+                &mut |_, _, _| {},
+            );
+            assert_eq!(gone, Ok(()));
+            let stays = end_members(|| Ok(vec![process.clone()]), refuse, &mut |_, _, _| {});
+            let error = stays.unwrap_err();
+            assert!(error.contains("cleanup deadline"), "{error}");
+            assert!(error.contains("not permitted"), "{error}");
+        }
+
+        /// Holds each record and the authorization, as a busy engine lock does.
+        struct SlowRegistry;
+        impl RuntimeRegistry for SlowRegistry {
+            fn store(&self, _: &str, _: &str) -> Result<(), String> {
+                std::thread::sleep(Duration::from_millis(150));
+                Ok(())
+            }
+            fn remove(&self, _: &str) -> Result<(), String> {
+                Ok(())
+            }
+            fn authorize_start(
+                &self,
+                start: &mut dyn FnMut() -> Result<(), String>,
+            ) -> Result<(), String> {
+                std::thread::sleep(Duration::from_millis(150));
+                start()
+            }
+        }
+
+        /// Opening a provider holds no async worker: what another Session
+        /// streams meanwhile keeps moving on the runtime's only one.
+        #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+        async fn a_start_does_not_hold_the_worker() {
+            let workspace = tempfile::tempdir().unwrap();
+            let folder = workspace.path().to_owned();
+            let longest = Arc::new(std::sync::Mutex::new(Duration::ZERO));
+            let measured = longest.clone();
+            let ticking = tokio::spawn(async move {
+                let mut last = Instant::now();
+                loop {
+                    time::sleep(Duration::from_millis(5)).await;
+                    let mut longest = measured.lock().unwrap();
+                    *longest = longest.max(last.elapsed());
+                    last = Instant::now();
+                }
+            });
+            // On the worker itself, as the engine opens one.
+            tokio::spawn(async move {
+                let (mut job, input, output) = Job::spawn(
+                    Path::new("/bin/cat"),
+                    &folder,
+                    &[],
+                    Some(Arc::new(SlowRegistry)),
+                    None,
+                )
+                .await
+                .unwrap();
+                drop((input, output));
+                job.cleanup_async().await.unwrap();
+            })
+            .await
+            .unwrap();
+            ticking.abort();
+            let longest = *longest.lock().unwrap();
+            assert!(
+                longest < Duration::from_millis(100),
+                "the worker stood still for {longest:?}"
+            );
+        }
+
+        /// Keeps the records of the jobs that exist, storing each slowly.
+        #[derive(Default)]
+        struct SlowRecords(std::sync::Mutex<BTreeSet<String>>);
+        impl RuntimeRegistry for SlowRecords {
+            fn store(&self, id: &str, _: &str) -> Result<(), String> {
+                self.0.lock().unwrap().insert(id.into());
+                std::thread::sleep(Duration::from_millis(150));
+                Ok(())
+            }
+            fn remove(&self, id: &str) -> Result<(), String> {
+                self.0.lock().unwrap().remove(id);
+                Ok(())
+            }
+        }
+
+        /// Quit waits for a cancelled admission's thread and nothing else, so
+        /// the job of a version probe cancelled while it starts must be gone
+        /// when that thread ends.
+        #[test]
+        fn a_start_cancelled_on_an_admission_thread_leaves_no_job_behind() {
+            let workspace = tempfile::tempdir().unwrap();
+            let records = Arc::new(SlowRecords::default());
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap();
+            runtime.block_on(async {
+                tokio::select! {
+                    biased;
+                    _ = time::sleep(Duration::from_millis(50)) => {}
+                    _ = Job::spawn_probe(
+                        Path::new("/bin/cat"),
+                        workspace.path(),
+                        &[],
+                        Some(records.clone()),
+                        None,
+                        ProcessPolicy::default(),
+                    ) => panic!("the start was not cancelled"),
+                }
+            });
+            runtime.shutdown_background();
+            assert_eq!(*records.0.lock().unwrap(), BTreeSet::new());
+        }
+
         #[tokio::test]
         async fn an_unusable_launch_value_is_refused_before_launch() {
             let workspace = tempfile::tempdir().unwrap();
@@ -1969,6 +2242,9 @@ mod unsupported {
         }
         pub fn root_exited(&self) -> bool {
             true
+        }
+        pub fn root_exit(&self) -> RootExit {
+            RootExit::new(|| Err(std::io::ErrorKind::Unsupported.into()), || true)
         }
         pub fn set_exit_grace(&mut self, _: Option<ExitGrace>) {}
         pub fn latest_stderr_line(&self) -> Option<String> {

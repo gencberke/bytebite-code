@@ -47,6 +47,7 @@
 //!   verbatim form (`\\?\C:\…`) `canonicalize` gives, which many programs
 //!   cannot take as their own working folder or home (`path_spelling`).
 use super::*;
+use crate::root_exit::platform::Notice;
 use crate::stderr_tail::StderrCapture;
 use bytebite_code_contracts::path_spelling;
 use bytebite_code_owned_process::{
@@ -577,6 +578,18 @@ impl Job {
         self.process
             .as_ref()
             .is_none_or(|process| wait(process, Duration::ZERO))
+    }
+    /// Told when the root exits. Taken once per runtime and kept.
+    pub fn root_exit(&self) -> RootExit {
+        let process = |job: &Self| job.process.as_ref().and_then(|p| p.try_clone().ok());
+        let released = self.process.is_none();
+        let held = process(self);
+        RootExit::new(
+            || Notice::new(process(self).ok_or(io::ErrorKind::NotFound)?),
+            // Without a second handle the fallback cannot ask; the root's
+            // output then reports its end, as for any ordinary exit.
+            move || released || held.as_ref().is_some_and(exited),
+        )
     }
     /// Replace the exit grace the job was launched with. `None` ends it at
     /// once.

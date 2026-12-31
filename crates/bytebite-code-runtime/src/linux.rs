@@ -7,6 +7,7 @@ pub(crate) mod process;
 mod supervisor;
 use super::*;
 use crate::{
+    root_exit::platform::Notice,
     stderr_tail::StderrCapture,
     unix::{JobMode, check_launch_values},
 };
@@ -72,6 +73,9 @@ fn address(coalition: u64) -> io::Result<SocketAddr> {
 }
 fn boot() -> Result<String, String> {
     std::fs::read_to_string("/proc/sys/kernel/random/boot_id").map_err(error)
+}
+fn exited(root: &Identity) -> bool {
+    !Process::open(root.pid).is_ok_and(|p| p.id.unique_id == root.unique_id)
 }
 fn error(e: io::Error) -> String {
     format!("Provider runtime: {e}")
@@ -278,7 +282,15 @@ impl Job {
         })
     }
     pub fn root_exited(&self) -> bool {
-        !Process::open(self.root.pid).is_ok_and(|p| p.id.unique_id == self.root.unique_id)
+        exited(&self.root)
+    }
+    /// Told when the root exits. Taken once per runtime and kept.
+    pub fn root_exit(&self) -> RootExit {
+        let root = self.root.clone();
+        RootExit::new(|| Notice::new(Process::open(root.pid)?), {
+            let root = root.clone();
+            move || exited(&root)
+        })
     }
     pub fn set_exit_grace(&mut self, grace: Option<ExitGrace>) {
         self.exit_grace = grace;

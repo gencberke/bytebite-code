@@ -5,13 +5,13 @@ impl ClaudeProvider {
     pub(crate) async fn title(&self, request: TitleRequest) -> Result<String, String> {
         let input = prompt(&request.first_message);
         let mut executable = self.executable.resolve().await?;
-        let detected = version(
-            &executable,
-            &request.workspace,
-            Some(request.runtime_registry.clone()),
-            self.home_environment(),
-        )
-        .await?;
+        let detected = self
+            .known_version(
+                &executable,
+                &request.workspace,
+                Some(request.runtime_registry.clone()),
+            )
+            .await?;
         if let Some(message) = compatibility::classify(&detected).refusal() {
             return Err(message.into());
         }
@@ -82,7 +82,8 @@ impl ClaudeProvider {
             &input,
             OUTPUT_LIMIT,
         )
-        .await?;
+        .await
+        .inspect_err(|_| CLAUDE_EXECUTABLE.forget_versions())?;
         let result: Value =
             serde_json::from_slice(&output).map_err(|_| "Invalid Claude structured response")?;
         if result["type"] != "result"

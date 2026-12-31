@@ -60,7 +60,7 @@ impl BackgroundChannel {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DescribedTask {
     pub id: String,
     pub item_reference: Option<String>,

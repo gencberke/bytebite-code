@@ -4,12 +4,13 @@ use std::{
     future::{Future, poll_fn},
     io,
     pin::pin,
+    sync::Arc,
     task::Poll,
     time::Duration,
 };
 use tokio::{
     io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader},
-    sync::{mpsc, oneshot},
+    sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot},
     task::JoinHandle,
     time::timeout,
 };
@@ -57,10 +58,7 @@ impl<R: AsyncRead + Unpin> JsonlReader<R> {
             if chunk.is_empty() {
                 return Err(JsonlReadFailure::Closed);
             }
-            let length = chunk
-                .iter()
-                .position(|c| *c == b'\n')
-                .map_or(chunk.len(), |n| n + 1);
+            let length = memchr::memchr(b'\n', chunk).map_or(chunk.len(), |n| n + 1);
             if self.bytes.len() + length > FRAME_LIMIT {
                 return Err(JsonlReadFailure::Oversized);
             }
@@ -74,6 +72,11 @@ impl<R: AsyncRead + Unpin> JsonlReader<R> {
     }
 }
 
+/// How much of a burst the reader takes in while the Turn commits what it
+/// already handled: up to this many frames, in the space of two of the largest.
+const QUEUED_FRAMES: usize = 64;
+const QUEUED_BYTES: usize = 2 * FRAME_LIMIT;
+
 /// A bounded stdout reader shared by idle, settings and active Turn handling.
 /// A prompt fence sends already readable frames to the attachment. It tags a
 /// partial earlier frame so the adapter can handle it without feeding a Turn.
@@ -84,15 +87,63 @@ enum ReaderCommand {
     UnobservedIdle(oneshot::Sender<()>),
 }
 
+/// A frame and the space it holds until it is taken.
+struct Queued {
+    frame: RoutedFrame,
+    _space: OwnedSemaphorePermit,
+}
+
+/// The reader's end of the queue.
+struct FrameQueue {
+    frames: mpsc::Sender<Queued>,
+    space: Arc<Semaphore>,
+}
+
+impl FrameQueue {
+    /// Room for a frame of `bytes`. Dropped, it holds none. `None` once
+    /// nothing reads the queue.
+    async fn room(&self, bytes: usize) -> Option<(mpsc::Permit<'_, Queued>, OwnedSemaphorePermit)> {
+        let bytes = bytes.min(QUEUED_BYTES) as u32;
+        let space = tokio::select! {
+            space = self.space.clone().acquire_many_owned(bytes) => space.ok()?,
+            () = self.frames.closed() => return None,
+        };
+        Some((self.frames.reserve().await.ok()?, space))
+    }
+
+    /// Queue `frame`; whether another may follow it.
+    async fn send(&self, frame: RoutedFrame) -> bool {
+        let Some((slot, space)) = self.room(size(&frame)).await else {
+            return false;
+        };
+        let more = frame.is_ok();
+        slot.send(Queued {
+            frame,
+            _space: space,
+        });
+        more
+    }
+}
+
+fn size(frame: &RoutedFrame) -> usize {
+    frame.as_ref().map_or(0, |(bytes, _)| bytes.len())
+}
+
 pub struct RuntimeOutput {
-    frames: mpsc::Receiver<RoutedFrame>,
+    frames: mpsc::Receiver<Queued>,
+    /// Why the output ended, met while queued frames were discarded.
+    failed: Option<JsonlReadFailure>,
     reader_commands: mpsc::Sender<ReaderCommand>,
     reader: JoinHandle<()>,
 }
 
 impl RuntimeOutput {
     pub fn new(output: impl AsyncRead + Unpin + Send + 'static) -> Self {
-        let (send, frames) = mpsc::channel(1);
+        let (send, frames) = mpsc::channel(QUEUED_FRAMES);
+        let send = FrameQueue {
+            frames: send,
+            space: Arc::new(Semaphore::new(QUEUED_BYTES)),
+        };
         let (reader_commands, mut commands) = mpsc::channel(1);
         let reader = tokio::spawn(async move {
             let mut output = JsonlReader::new(output);
@@ -105,10 +156,8 @@ impl RuntimeOutput {
                     command = commands.recv() => match command {
                         Some(ReaderCommand::Fence(ack)) => {
                             discard = false;
-                            if let Some(frame) = frame.take() {
-                                let failed = frame.is_err();
-                                if send.send(frame).await.is_err() || failed { break }
-                            }
+                            if let Some(frame) = frame.take()
+                                && !send.send(frame).await { break }
                             if !drain_ready(&mut output, &send).await { break }
                             old_partial = !output.bytes.is_empty();
                             let _ = ack.send(());
@@ -127,11 +176,11 @@ impl RuntimeOutput {
                             frame = Some(result.map(|bytes| (bytes, std::mem::take(&mut old_partial))));
                         }
                     }
-                    permit = send.reserve(), if frame.is_some() => {
-                        let Ok(permit) = permit else { break };
+                    room = send.room(frame.as_ref().map_or(0, size)), if frame.is_some() => {
+                        let Some((slot, space)) = room else { break };
                         let next = frame.take().expect("a frame to send");
                         let failed = next.is_err();
-                        permit.send(next);
+                        slot.send(Queued { frame: next, _space: space });
                         if failed { break }
                     }
                 }
@@ -139,16 +188,27 @@ impl RuntimeOutput {
         });
         Self {
             frames,
+            failed: None,
             reader_commands,
             reader,
         }
     }
 
     pub async fn read_routed(&mut self) -> RoutedFrame {
+        if let Some(failure) = self.failed.take() {
+            return Err(failure);
+        }
         self.frames
             .recv()
             .await
-            .unwrap_or(Err(JsonlReadFailure::Closed))
+            .map_or(Err(JsonlReadFailure::Closed), |queued| queued.frame)
+    }
+
+    fn try_read(&mut self) -> Option<RoutedFrame> {
+        if let Some(failure) = self.failed.take() {
+            return Some(Err(failure));
+        }
+        self.frames.try_recv().ok().map(|queued| queued.frame)
     }
 
     pub async fn read_frame(&mut self) -> Result<Vec<u8>, JsonlReadFailure> {
@@ -190,7 +250,7 @@ impl RuntimeOutput {
                             if stop_at(&self.read_frame().await?) { return Ok(()) }
                         }
                     }
-                    while let Ok(frame) = self.frames.try_recv() {
+                    while let Some(frame) = self.try_read() {
                         if stop_at(&frame?.0) { return Ok(()) }
                     }
                     return Ok(());
@@ -214,6 +274,14 @@ impl RuntimeOutput {
         {
             let _ = received.await;
         }
+        // The reader drops what comes from here on; what it had queued goes
+        // too, except the reason the output ended.
+        while let Some(frame) = self.try_read() {
+            if let Err(failure) = frame {
+                self.failed = Some(failure);
+                break;
+            }
+        }
     }
 
     pub async fn discard_until_eof(&mut self) -> Result<(), JsonlReadFailure> {
@@ -231,7 +299,7 @@ impl Drop for RuntimeOutput {
 
 async fn drain_ready<R: AsyncRead + Unpin>(
     output: &mut JsonlReader<R>,
-    frames: &mpsc::Sender<RoutedFrame>,
+    frames: &FrameQueue,
 ) -> bool {
     loop {
         let result = {
@@ -245,13 +313,7 @@ async fn drain_ready<R: AsyncRead + Unpin>(
             .await
         };
         let Some(result) = result else { return true };
-        let failed = result.is_err();
-        if frames
-            .send(result.map(|bytes| (bytes, true)))
-            .await
-            .is_err()
-            || failed
-        {
+        if !frames.send(result.map(|bytes| (bytes, true))).await {
             return false;
         }
     }
@@ -322,17 +384,6 @@ impl PendingLines {
     }
 }
 
-/// Write one encoded line to the provider's stdin within 1 second.
-pub async fn write_jsonl_line<W: AsyncWrite + Unpin>(
-    input: &mut W,
-    line: &[u8],
-) -> Result<(), JsonlWriteFailure> {
-    timeout(WRITE_TIMEOUT, input.write_all(line))
-        .await
-        .map_err(|_| JsonlWriteFailure::TimedOut)?
-        .map_err(JsonlWriteFailure::Io)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -392,5 +443,73 @@ mod tests {
         })
         .await
         .expect("fences and reads must make progress together");
+    }
+
+    /// While the Turn commits, a burst queues up, so the next round takes many
+    /// frames at once; the queue is bounded by bytes as well.
+    #[tokio::test]
+    async fn a_burst_is_taken_in_few_rounds_within_the_byte_bound() {
+        let (mut writer, reader) = tokio::io::duplex(1024 * 1024);
+        let mut output = RuntimeOutput::new(reader);
+        for index in 0..1000 {
+            writer
+                .write_all(format!("{index}\n").as_bytes())
+                .await
+                .unwrap();
+        }
+        let (mut rounds, mut next) = (0, 0);
+        while next < 1000 {
+            let mut frame = Some(output.read_routed().await);
+            rounds += 1;
+            while let Some(Ok((bytes, _))) = frame {
+                assert_eq!(bytes, format!("{next}\n").as_bytes());
+                next += 1;
+                frame = output.try_read();
+            }
+            // The commit, during which the reader goes on.
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(rounds <= 40, "{rounds} rounds for 1000 frames");
+
+        const LARGE: usize = 4 << 20;
+        let line = [vec![b'x'; LARGE - 1], vec![b'\n']].concat();
+        let sent = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let counted = sent.clone();
+        let sending = tokio::spawn(async move {
+            for _ in 0..12 {
+                writer.write_all(&line).await.unwrap();
+                counted.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            }
+        });
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let ahead = sent.load(std::sync::atomic::Ordering::Relaxed) * LARGE;
+        assert!(ahead <= QUEUED_BYTES + 2 * LARGE, "{ahead} bytes ahead");
+        for _ in 0..12 {
+            assert_eq!(output.read_frame().await.ok().unwrap().len(), LARGE);
+        }
+        sending.await.unwrap();
+    }
+
+    /// Frames queued before an unobserved idle wait never reach the next
+    /// prompt, but the reason the output ended is kept.
+    #[tokio::test]
+    async fn an_unobserved_idle_drops_what_was_queued_and_keeps_the_failure() {
+        let (mut writer, reader) = tokio::io::duplex(1024);
+        let mut output = RuntimeOutput::new(reader);
+        writer.write_all(b"one\ntwo\nthree\n").await.unwrap();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        output.start_unobserved_idle().await;
+        let mut seen = 0;
+        output.before_prompt(|_| seen += 1).await.ok().unwrap();
+        assert_eq!(seen, 0);
+        writer.write_all(b"four\n").await.unwrap();
+        assert_eq!(output.read_frame().await.ok().unwrap(), b"four\n");
+        drop(writer);
+        tokio::time::sleep(Duration::from_millis(20)).await;
+        output.start_unobserved_idle().await;
+        assert!(matches!(
+            output.read_frame().await,
+            Err(JsonlReadFailure::Closed)
+        ));
     }
 }

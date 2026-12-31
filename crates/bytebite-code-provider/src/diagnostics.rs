@@ -75,7 +75,6 @@ pub enum Event {
     LaunchFailed,
     TransportFailed,
     Queued(Frame),
-    Written(Frame),
     Received(Frame),
     InvalidFrame,
     OversizedInput,

@@ -74,8 +74,17 @@ during shutdown. Running Turns keep their bound provider and selection. If a
 Turn observes a different provider version while its instance's check is in
 flight, that older check cannot present its catalog as current.
 
-The direct and queued Codex admission paths also probe in the selected workspace
-using the owned runtime and durable recovery record. A failed first-send probe is
+The direct and queued admission paths also check the version, in the selected
+workspace and using the owned runtime and durable recovery record. They reuse a
+version already read in this app run while the program is the same: the same
+resolved path and provider home, and a file unchanged in identity, size and
+times. Only a native program that is itself the harness qualifies; a script,
+shim or version-manager dispatcher can start another release without changing, so
+it is probed on every send. A failed probe is never kept. A failed launch or
+initialization of any runtime, a passive check, an explicit recheck and an
+update's verification all probe again. A native CLI that stopped working without
+its file changing therefore fails when the Turn launches it, as a failed Turn
+with its message preserved, and the next send probes. A failed first-send probe is
 refused; a failed queued probe leaves the head queued and pauses dispatch. After
 confirmed cleanup, a completed probe failure for an otherwise valid explicit
 follow-up is recorded as a failed Turn with its message preserved; it does not
@@ -112,8 +121,9 @@ releases as the floors: Codex 0.167.0 and Claude Code 2.1.311.
 
 There is no confirmation to send or resume. The adapters still verify the
 provider protocol, account, selected settings and capabilities as applicable.
-A fresh probe runs before each Turn. When the last selected executable has
-moved, an installed provider searches again using the same discovery policy.
+The version is checked before each Turn, by a probe unless the same unchanged
+native program was [already read](#startup-and-results). When the last selected
+executable has moved, an installed provider searches again using the same discovery policy.
 A configured explicit executable continues to use its configured path.
 
 On Windows, discovery continues past a broken npm shim to the next usable

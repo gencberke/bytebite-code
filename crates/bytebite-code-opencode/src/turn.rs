@@ -211,7 +211,7 @@ enum Event {
     Frame(Result<Incoming, String>),
     StopDeadline,
     SteerDeadline,
-    Monitor,
+    RootExited,
     ExitDeadline,
 }
 
@@ -240,7 +240,7 @@ impl Turn<'_> {
         let mut steers_resolved = true;
         // A descendant can keep the agent's output open after the agent exits,
         // so end of output alone may never arrive. Watch the process too.
-        let mut monitor = time::interval(Duration::from_millis(200));
+        let root_exit = connection.root_exit();
         let mut exit_deadline = None;
         loop {
             let steer_deadline = self.pending_steer.as_ref().map(PendingSteer::deadline);
@@ -252,15 +252,11 @@ impl Turn<'_> {
                 _ = at(stop_deadline), if self.stopping && prompt_end.is_none() => Event::StopDeadline,
                 _ = at(steer_deadline), if steer_deadline.is_some() => Event::SteerDeadline,
                 frame = connection.read() => Event::Frame(frame),
-                _ = monitor.tick(), if exit_deadline.is_none() => Event::Monitor,
+                _ = root_exit.wait(), if exit_deadline.is_none() => Event::RootExited,
                 _ = at(exit_deadline), if exit_deadline.is_some() => Event::ExitDeadline,
             };
             match event {
-                Event::Monitor => {
-                    if connection.root_exited() {
-                        exit_deadline = Some(Instant::now() + EXIT_DRAIN);
-                    }
-                }
+                Event::RootExited => exit_deadline = Some(Instant::now() + EXIT_DRAIN),
                 Event::ExitDeadline | Event::Frame(Err(_)) if prompt_end.is_some() => {
                     return Ok(prompt_end.map(|mut end| {
                         end.retain_runtime = false;
@@ -684,8 +680,12 @@ impl Turn<'_> {
         self.streams.finish(self.events);
         let call = self.tools.merge(id, fields);
         let shown = with_diff(call.fields(), self.diffs.get(id));
-        let (item_kind, text, mut work) =
-            tool_item::item(&shown, self.workspace, self.requests.denied(id));
+        let (item_kind, text, mut work) = tool_item::item(
+            &shown,
+            call.patches(),
+            self.workspace,
+            self.requests.denied(id),
+        );
         // A call OpenCode fails after Stop ("Command interrupted by the
         // user", observed) was interrupted, as T3 Code shows it.
         if self.stopping && work.status == WorkStatus::Failed {
@@ -910,7 +910,7 @@ impl Turn<'_> {
             .tools
             .settle_open(end, &self.requests, |id, call, denied| {
                 let shown = with_diff(call.fields(), self.diffs.get(id));
-                tool_item::item(&shown, self.workspace, denied)
+                tool_item::item(&shown, call.patches(), self.workspace, denied)
             });
         for (_, event) in settled {
             let _ = self.events.send(event);

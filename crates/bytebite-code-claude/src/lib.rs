@@ -167,6 +167,32 @@ impl ClaudeProvider {
     fn home_environment(&self) -> Option<(&'static str, &Path)> {
         self.home.as_deref().map(|home| ("CLAUDE_CONFIG_DIR", home))
     }
+
+    /// What `--version` prints now, for a check the user or an update asked for.
+    async fn check_version(
+        &self,
+        executable: &Path,
+        workspace: &Path,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<String, String> {
+        let probe = version(executable, workspace, registry, self.home_environment());
+        CLAUDE_EXECUTABLE
+            .check_version(executable, self.home.as_deref(), probe)
+            .await
+    }
+
+    /// As `check_version`, without a probe while the program is the same file.
+    async fn known_version(
+        &self,
+        executable: &Path,
+        workspace: &Path,
+        registry: Option<Arc<dyn RuntimeRegistry>>,
+    ) -> Result<String, String> {
+        let probe = version(executable, workspace, registry, self.home_environment());
+        CLAUDE_EXECUTABLE
+            .known_version(executable, self.home.as_deref(), probe)
+            .await
+    }
 }
 async fn probe(
     executable: &Path,
@@ -494,14 +520,9 @@ impl Provider for ClaudeProvider {
         workspace: PathBuf,
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<String> {
-        version(
-            &executable,
-            &workspace,
-            Some(registry),
-            self.home_environment(),
-        )
-        .await
-        .ok()
+        self.check_version(&executable, &workspace, Some(registry))
+            .await
+            .ok()
     }
 
     fn classify_update_target(
@@ -512,6 +533,7 @@ impl Provider for ClaudeProvider {
     }
 
     fn refresh_installation(&self) {
+        CLAUDE_EXECUTABLE.forget_versions();
         self.executable.refresh();
     }
 
@@ -553,7 +575,7 @@ impl Provider for ClaudeProvider {
         let result = match self.executable.resolve().await {
             Ok(path) => {
                 self.executable.select(path.clone());
-                version(&path, &workspace, registry, self.home_environment()).await
+                self.known_version(&path, &workspace, registry).await
             }
             Err(e) => Err(e),
         };
@@ -686,7 +708,9 @@ impl Provider for ClaudeProvider {
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, path) = self.executable.check().await?;
-        let v = version(&path, &workspace, registry.clone(), self.home_environment()).await?;
+        let v = self
+            .check_version(&path, &workspace, registry.clone())
+            .await?;
         *installed = Some(v.clone());
         let compatibility = compatibility::classify(&v);
         if compatibility.refusal().is_some() {
@@ -705,7 +729,8 @@ impl Provider for ClaudeProvider {
             registry.clone(),
             self.home_environment(),
         )
-        .await?;
+        .await
+        .inspect_err(|_| CLAUDE_EXECUTABLE.forget_versions())?;
         let auth: Value =
             serde_json::from_slice(&auth).map_err(|_| "Claude authentication status is invalid")?;
         // Only Claude's own `loggedIn: false` says it is signed out, as for a
@@ -742,9 +767,13 @@ impl Provider for ClaudeProvider {
             registry,
             self.home_environment(),
         )
-        .await?;
+        .await
+        .inspect_err(|_| CLAUDE_EXECUTABLE.forget_versions())?;
         let result = async {
-            let init = rt.initialize().await?;
+            let init = rt
+                .initialize()
+                .await
+                .inspect_err(|_| CLAUDE_EXECUTABLE.forget_versions())?;
             verify_mode(&init, Mode::Manual)?;
             let mut catalog = models(&init);
             // Claude can answer initialize before its background refresh lands.
@@ -783,13 +812,8 @@ impl Provider for ClaudeProvider {
         let v = match prepared {
             Some(v) => v?,
             None => {
-                version(
-                    &path,
-                    &request.workspace,
-                    request.runtime_registry.clone(),
-                    self.home_environment(),
-                )
-                .await?
+                self.known_version(&path, &request.workspace, request.runtime_registry.clone())
+                    .await?
             }
         };
         events
@@ -870,7 +894,8 @@ impl Provider for ClaudeProvider {
             request.runtime_registry.clone(),
             self.home_environment(),
         )
-        .await?;
+        .await
+        .inspect_err(|_| CLAUDE_EXECUTABLE.forget_versions())?;
         if let Some(grant) = &request.agent_endpoint {
             grant.origin.bind(runtime.job.root.root_process());
         }
@@ -935,44 +960,9 @@ impl ProviderRuntime for AttachedRuntime {
         controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
         events: &mpsc::UnboundedSender<ProviderEvent>,
     ) -> Result<AttachmentStatus, String> {
-        let mut init = tokio::select! {
-            result = self.runtime.initialize() => result.map_err(|e| format!("Claude {}: {e}", self.version))?,
-            control = controls.recv() => {
-                let terminal = matches!(control, Some(ProviderControl::Interrupt))
-                    .then(|| Outcome::Interrupted.into());
-                return Ok(AttachmentStatus::Ended(terminal));
-            }
-        };
-        verify_mode(&init, self.launch_mode)?;
-        // Each launch's list keeps the slash menu current at no extra cost.
-        let (commands, workspace, config) = (
-            init["commands"].take(),
-            self.launch.workspace.clone(),
-            self.config_dir.clone(),
-        );
-        self.lists.report(events, move || {
-            command_catalog::entries(&commands, &workspace, config.as_deref())
-        });
-        self.catalog = init["models"].take();
-        turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
-        if let Some(grant) = &self.launch.agent_endpoint {
-            // The first prompt waits for Claude's reply; Stop and Quit do not.
-            tokio::select! {
-                result = self.runtime.set_agent_server(&grant.url, &grant.authorization) => {
-                    // A refused entry's credential is never accepted.
-                    if !result.map_err(|e| format!("Claude {}: {e}", self.version))? {
-                        grant.origin.withdraw();
-                    }
-                }
-                control = controls.recv() => {
-                    let terminal = matches!(control, Some(ProviderControl::Interrupt))
-                        .then(|| Outcome::Interrupted.into());
-                    return Ok(AttachmentStatus::Ended(terminal));
-                }
-            }
-        }
-        self.runtime.idle_without_task_owner().await;
-        Ok(AttachmentStatus::Ready)
+        self.initialize(controls, events)
+            .await
+            .inspect_err(|_| CLAUDE_EXECUTABLE.forget_versions())
     }
 
     async fn apply_followup_settings(
@@ -1080,6 +1070,51 @@ impl ProviderRuntime for AttachedRuntime {
     }
 }
 impl AttachedRuntime {
+    async fn initialize(
+        &mut self,
+        controls: &mut mpsc::UnboundedReceiver<ProviderControl>,
+        events: &mpsc::UnboundedSender<ProviderEvent>,
+    ) -> Result<AttachmentStatus, String> {
+        let mut init = tokio::select! {
+            result = self.runtime.initialize() => result.map_err(|e| format!("Claude {}: {e}", self.version))?,
+            control = controls.recv() => {
+                let terminal = matches!(control, Some(ProviderControl::Interrupt))
+                    .then(|| Outcome::Interrupted.into());
+                return Ok(AttachmentStatus::Ended(terminal));
+            }
+        };
+        verify_mode(&init, self.launch_mode)?;
+        // Each launch's list keeps the slash menu current at no extra cost.
+        let (commands, workspace, config) = (
+            init["commands"].take(),
+            self.launch.workspace.clone(),
+            self.config_dir.clone(),
+        );
+        self.lists.report(events, move || {
+            command_catalog::entries(&commands, &workspace, config.as_deref())
+        });
+        self.catalog = init["models"].take();
+        turn_settings::resolve(&self.catalog, &self.launch.model_selection)?;
+        if let Some(grant) = &self.launch.agent_endpoint {
+            // The first prompt waits for Claude's reply; Stop and Quit do not.
+            tokio::select! {
+                result = self.runtime.set_agent_server(&grant.url, &grant.authorization) => {
+                    // A refused entry's credential is never accepted.
+                    if !result.map_err(|e| format!("Claude {}: {e}", self.version))? {
+                        grant.origin.withdraw();
+                    }
+                }
+                control = controls.recv() => {
+                    let terminal = matches!(control, Some(ProviderControl::Interrupt))
+                        .then(|| Outcome::Interrupted.into());
+                    return Ok(AttachmentStatus::Ended(terminal));
+                }
+            }
+        }
+        self.runtime.idle_without_task_owner().await;
+        Ok(AttachmentStatus::Ready)
+    }
+
     async fn read_wake(
         &mut self,
         leading: bool,
@@ -1380,7 +1415,7 @@ async fn read_turn_frames(
     let startup_deadline = Instant::now() + Duration::from_secs(15);
     // A descendant can keep Claude's output open after Claude itself exits, so
     // end of output alone may never arrive. Watch the process, as Codex does.
-    let mut monitor = time::interval(Duration::from_millis(200));
+    let root_exit = rt.root_exit.clone();
     let mut exit_deadline = None;
     let mut compacting = compaction::Compacting::default();
     // A successful result came while steers still waited: until when Claude may start
@@ -1397,7 +1432,7 @@ async fn read_turn_frames(
         Deadline,
         SteerWait,
         TurnDeadline,
-        Monitor,
+        RootExited,
         ExitDeadline,
     }
     loop {
@@ -1416,15 +1451,13 @@ async fn read_turn_frames(
                     None => rt.read().await,
                 }
             }=>Incoming::Frame(frame),
-            _=monitor.tick(), if exit_deadline.is_none() => Incoming::Monitor,
+            _=root_exit.wait(), if exit_deadline.is_none() => Incoming::RootExited,
             _=async {if let Some(d)=exit_deadline {time::sleep_until(d).await} else {std::future::pending::<()>().await}}, if exit_deadline.is_some() => Incoming::ExitDeadline,
         };
         match incoming {
-            Incoming::Monitor => {
-                if rt.job.root_exited() {
-                    // Frames already written still drain before the deadline.
-                    exit_deadline = Some(Instant::now() + Duration::from_secs(1));
-                }
+            Incoming::RootExited => {
+                // Frames already written still drain before the deadline.
+                exit_deadline = Some(Instant::now() + Duration::from_secs(1));
             }
             Incoming::ExitDeadline => {
                 // The Turn's work had ended; its waiting steers cannot be withdrawn now.

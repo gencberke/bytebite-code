@@ -113,6 +113,26 @@ async fn version(
     .await
 }
 
+/// What `--version` prints now, for a check the user or an update asked for.
+async fn check_version(
+    executable: &Path,
+    workspace: &Path,
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<String, String> {
+    let probe = version(executable, workspace, registry);
+    EXECUTABLE.check_version(executable, None, probe).await
+}
+
+/// As `check_version`, without a probe while the program is the same file.
+async fn known_version(
+    executable: &Path,
+    workspace: &Path,
+    registry: Option<Arc<dyn RuntimeRegistry>>,
+) -> Result<String, String> {
+    let probe = version(executable, workspace, registry);
+    EXECUTABLE.known_version(executable, None, probe).await
+}
+
 /// `opencode --standalone models` lists the model ids without starting
 /// OpenCode's background service, which plain `opencode models` leaves
 /// running. It opens no conversation and starts no login. A fresh install
@@ -253,7 +273,7 @@ impl Provider for OpenCodeProvider {
         let result = match self.executable.resolve().await {
             Ok(path) => {
                 self.executable.select(path.clone());
-                version(&path, &workspace, registry).await
+                known_version(&path, &workspace, registry).await
             }
             Err(error) => Err(error),
         };
@@ -335,7 +355,9 @@ impl Provider for OpenCodeProvider {
         workspace: PathBuf,
         registry: Arc<dyn RuntimeRegistry>,
     ) -> Option<String> {
-        version(&executable, &workspace, Some(registry)).await.ok()
+        check_version(&executable, &workspace, Some(registry))
+            .await
+            .ok()
     }
 
     fn classify_update_target(&self, version: &str) -> ProviderCompatibility {
@@ -343,6 +365,7 @@ impl Provider for OpenCodeProvider {
     }
 
     fn refresh_installation(&self) {
+        EXECUTABLE.forget_versions();
         self.executable.refresh();
     }
 
@@ -418,13 +441,15 @@ impl Provider for OpenCodeProvider {
         installed: &mut Option<String>,
     ) -> Result<ProviderAvailability, InspectionError> {
         let (generation, path) = self.executable.check().await?;
-        let version = version(&path, &workspace, registry.clone()).await?;
+        let version = check_version(&path, &workspace, registry.clone()).await?;
         *installed = Some(version.clone());
         let compatibility = compatibility::classify(&version);
         let models = if compatibility.refusal().is_some() {
             Vec::new()
         } else {
-            models(&path, &workspace, registry).await?
+            models(&path, &workspace, registry)
+                .await
+                .inspect_err(|_| EXECUTABLE.forget_versions())?
         };
         let availability = ProviderAvailability {
             executable: path.to_string_lossy().into(),
@@ -447,7 +472,9 @@ impl Provider for OpenCodeProvider {
         let path = self.executable.resolve().await?;
         let version = match prepared {
             Some(version) => version?,
-            None => version(&path, &launch.workspace, launch.runtime_registry.clone()).await?,
+            None => {
+                known_version(&path, &launch.workspace, launch.runtime_registry.clone()).await?
+            }
         };
         events
             .send(ProviderEvent::VersionDetected {
@@ -465,7 +492,8 @@ impl Provider for OpenCodeProvider {
                     launch.runtime_registry.clone(),
                     level == PermissionLevel::ReadOnly,
                 )
-                .await?,
+                .await
+                .inspect_err(|_| EXECUTABLE.forget_versions())?,
             )
         } else {
             None
@@ -483,7 +511,8 @@ impl Provider for OpenCodeProvider {
                 .as_ref()
                 .map_or(&[][..], |values| values.as_slice()),
         )
-        .await?;
+        .await
+        .inspect_err(|_| EXECUTABLE.forget_versions())?;
         // The credential is accepted only from this process and the
         // processes below it, OpenCode's own server among them.
         if let Some(grant) = &launch.agent_endpoint {
@@ -869,7 +898,7 @@ impl ProviderRuntime for AttachedRuntime {
             }
         };
         self.send_reported(events);
-        opened?;
+        opened.inspect_err(|_| EXECUTABLE.forget_versions())?;
         self.idle().await;
         Ok(AttachmentStatus::Ready)
     }

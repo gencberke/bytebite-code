@@ -5,7 +5,7 @@ use std::{
     fs::{self, File},
     io,
     os::{
-        fd::{AsRawFd, FromRawFd},
+        fd::{AsRawFd, FromRawFd, RawFd},
         unix::fs::MetadataExt,
     },
 };
@@ -16,6 +16,13 @@ pub(crate) struct Process {
     pub ticks: u64,
     pub pages: u64,
     fd: File,
+}
+
+/// Readable once the process exits.
+impl AsRawFd for Process {
+    fn as_raw_fd(&self) -> RawFd {
+        self.fd.as_raw_fd()
+    }
 }
 
 impl Process {

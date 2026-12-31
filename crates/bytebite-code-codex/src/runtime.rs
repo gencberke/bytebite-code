@@ -1,6 +1,6 @@
 use crate::runtime_job::{
-    Input, Job, JsonlReadFailure, JsonlWriteFailure, RuntimeOutput, encode_jsonl_line,
-    write_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RootExit, RuntimeOutput,
+    encode_jsonl_line,
 };
 use bytebite_code_provider::RuntimeRegistry;
 use bytebite_code_provider::diagnostics::{Agent, Event};
@@ -22,10 +22,13 @@ pub(crate) struct Runtime {
     root_pid: u32,
     trace_output: Option<TraceOutput>,
     input: Input,
+    /// What a dropped write left unwritten, sent before anything else.
+    unsent: PendingLines,
     output: RuntimeOutput,
     transport_failed: bool,
     stdout_closed: bool,
     descendants: HashMap<u32, String>,
+    root_exit: RootExit,
 }
 
 impl Runtime {
@@ -78,8 +81,10 @@ impl Runtime {
             root_pid,
             trace_output,
             input,
+            unsent: PendingLines::default(),
             output: RuntimeOutput::new(output),
             communication,
+            root_exit: job.root_exit(),
             job,
             transport_failed: false,
             stdout_closed: false,
@@ -97,27 +102,33 @@ impl Runtime {
         self.job.root.root_process()
     }
     pub async fn write(&mut self, message: &Value) -> Result<(), String> {
-        let result = match encode_jsonl_line(message) {
-            Ok(line) => write_jsonl_line(&mut self.input, &line).await,
-            Err(failure) => Err(failure),
-        };
-        result
+        let line = encode_jsonl_line(message)
             .inspect_err(|failure| self.communication.write_failure(failure))
             .map_err(|failure| match failure {
                 JsonlWriteFailure::Encode(error) => error,
-                JsonlWriteFailure::Oversized => "Codex request exceeds 8 MiB".into(),
-                JsonlWriteFailure::TimedOut => {
-                    self.transport_failed = true;
-                    "Codex pipe write timed out".into()
-                }
-                JsonlWriteFailure::Io(e) => {
-                    self.transport_failed = true;
-                    format!("Codex pipe write: {e}")
-                }
+                _ => "Codex request exceeds 8 MiB".into(),
             })?;
-        self.communication.frame(message, Event::Written);
+        // Queued before the first await: once this write starts, its line
+        // reaches Codex whole even if the caller is dropped, as a Turn's read
+        // is whenever a control arrives.
+        self.unsent.push(&line);
+        self.communication.frame(message, Event::Queued);
         self.trace("out", message);
-        Ok(())
+        self.flush().await
+    }
+    /// Send what earlier writes left unwritten. Cancel-safe.
+    async fn flush(&mut self) -> Result<(), String> {
+        self.unsent
+            .write_to(&mut self.input)
+            .await
+            .map_err(|failure| {
+                self.communication.write_failure(&failure);
+                self.transport_failed = true;
+                match failure {
+                    JsonlWriteFailure::Io(e) => format!("Codex pipe write: {e}"),
+                    _ => "Codex pipe write timed out".into(),
+                }
+            })
     }
     pub async fn read(&mut self) -> Result<Value, String> {
         self.read_wire().await.map(|(message, _)| message)
@@ -129,6 +140,9 @@ impl Runtime {
     }
 
     pub async fn read_routed_wire(&mut self) -> Result<(Value, usize, bool), String> {
+        if !self.unsent.is_empty() && !self.transport_failed {
+            self.flush().await?;
+        }
         let (bytes, old) = self
             .output
             .read_routed()
@@ -235,6 +249,11 @@ impl Runtime {
     }
     pub fn root_exited(&self) -> bool {
         self.job.root_exited()
+    }
+    /// Told when the app-server exits, for a descendant that keeps its
+    /// output open.
+    pub fn root_exit(&self) -> RootExit {
+        self.root_exit.clone()
     }
     pub fn observe_children(&mut self) -> bool {
         if let Ok(members) = self.job.members() {
@@ -507,6 +526,34 @@ mod tests {
         assert_eq!(trace.matches("async-item").count(), 6);
         assert!(trace.contains("public"));
         assert!(!trace.contains("SECRET"));
+    }
+
+    /// A Turn drops the write it is in whenever a control arrives. The line
+    /// already begun must still reach Codex whole, before the next one.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_dropped_write_leaves_no_torn_line() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let codex = directory.path().join("codex");
+        std::fs::write(&codex, "#!/bin/sh\nsleep 0.3\nexec /bin/cat\n").unwrap();
+        std::fs::set_permissions(&codex, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let mode = crate::ModePolicy::for_id("read-only").unwrap();
+        let mut runtime = Runtime::spawn(&codex, directory.path(), None, None, mode, None)
+            .await
+            .unwrap();
+        // More than the pipe takes while the peer does not read yet.
+        let long = json!({"id":"long","text":"x".repeat(4 << 20)});
+        assert!(
+            timeout(Duration::from_millis(50), runtime.write(&long))
+                .await
+                .is_err()
+        );
+        let short = json!({"id":"short"});
+        runtime.write(&short).await.unwrap();
+        assert!(runtime.read().await.unwrap() == long);
+        assert!(runtime.read().await.unwrap() == short);
+        runtime.shutdown().await.unwrap();
     }
 
     #[test]

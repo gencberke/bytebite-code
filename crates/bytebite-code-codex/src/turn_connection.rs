@@ -10,11 +10,10 @@ use bytebite_code_provider::{
     background_task::BackgroundChannel,
     execution::{AttachmentClose, PromptGuard},
 };
+use bytebite_code_runtime::RootExit;
 use serde_json::{Value, json};
 use std::{collections::VecDeque, time::Duration};
-use tokio::time::{Instant, MissedTickBehavior, interval_at, timeout};
-
-const IDLE_EXIT_POLL: Duration = Duration::from_secs(2);
+use tokio::time::timeout;
 
 enum Transport {
     Dedicated(Box<Runtime>),
@@ -410,14 +409,16 @@ impl TurnConnection {
     }
 
     pub async fn wait_for_exit(&mut self) -> String {
-        let mut monitor = interval_at(Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
-        monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
+        let root_exit = self.root_exit();
         loop {
             tokio::select! {
                 biased;
-                _ = monitor.tick(), if !self.shared() => {
-                    if self.root_exited() { return "Codex runtime exited".into() }
-                }
+                _ = async {
+                    match &root_exit {
+                        Some(root_exit) => root_exit.wait_drained().await,
+                        None => std::future::pending().await,
+                    }
+                } => return "Codex runtime exited".into(),
                 frame = self.read() => match frame {
                     Err(_) if matches!(&self.transport, Transport::Dedicated(runtime) if runtime.stdout_closed()) => {
                         return "Codex runtime exited".into();
@@ -437,10 +438,12 @@ impl TurnConnection {
         }
     }
 
-    pub fn root_exited(&self) -> bool {
+    /// The exit of a dedicated process. A shared one is its host's to watch:
+    /// the attachment learns of its loss through its own route.
+    pub fn root_exit(&self) -> Option<RootExit> {
         match &self.transport {
-            Transport::Dedicated(runtime) => runtime.root_exited(),
-            Transport::Shared(_) => false,
+            Transport::Dedicated(runtime) => Some(runtime.root_exit()),
+            Transport::Shared(_) => None,
         }
     }
 
@@ -458,6 +461,13 @@ impl TurnConnection {
             }
             Transport::Shared(endpoint) => endpoint.release(self.tasks.has_tasks()).await,
         }
+    }
+}
+
+pub(crate) async fn root_exited(root_exit: &Option<RootExit>) {
+    match root_exit {
+        Some(root_exit) => root_exit.wait().await,
+        None => std::future::pending().await,
     }
 }
 

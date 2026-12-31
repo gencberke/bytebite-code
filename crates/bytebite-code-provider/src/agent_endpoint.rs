@@ -2,9 +2,10 @@
 //! attachment's credential, the process allowed to present it, and the
 //! scrubbing every adapter applies to provider text so the credential never
 //! leaves the adapter.
+use memchr::memmem::Finder;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 /// Every agent endpoint credential starts with this, so adapters can scrub
 /// one from provider text and checks can search for one by pattern.
@@ -140,13 +141,14 @@ pub fn redact_agent_credentials(text: &str) -> Cow<'_, str> {
 /// [`redact_agent_credentials`] for raw provider output, such as a protocol
 /// line before it is parsed.
 pub fn redact_agent_credential_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
-    let prefix = AGENT_TOKEN_PREFIX.as_bytes();
+    // Every provider frame passes here, so the searcher is built once.
+    static PREFIX: LazyLock<Finder> = LazyLock::new(|| Finder::new(AGENT_TOKEN_PREFIX));
     let mut redacted: Option<Vec<u8>> = None;
     let mut copied = 0;
     let mut search = 0;
-    while let Some(found) = find(&bytes[search..], prefix) {
+    while let Some(found) = PREFIX.find(&bytes[search..]) {
         let start = search + found;
-        let body = start + prefix.len();
+        let body = start + AGENT_TOKEN_PREFIX.len();
         let length = bytes[body..]
             .iter()
             .take_while(|byte| byte.is_ascii_alphanumeric() || **byte == b'-' || **byte == b'_')
@@ -168,12 +170,6 @@ pub fn redact_agent_credential_bytes(bytes: &[u8]) -> Cow<'_, [u8]> {
         }
         None => Cow::Borrowed(bytes),
     }
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack
-        .windows(needle.len())
-        .position(|window| window == needle)
 }
 
 #[cfg(test)]
@@ -243,6 +239,69 @@ mod tests {
             redact_agent_credentials(&token[..token.len() - 1]),
             Cow::Borrowed(_)
         ));
+    }
+
+    /// The scan before `memchr`, kept as the meaning redaction must keep.
+    fn redacted_bytewise(bytes: &[u8]) -> Vec<u8> {
+        let prefix = AGENT_TOKEN_PREFIX.as_bytes();
+        let mut output = Vec::new();
+        let mut at = 0;
+        while at < bytes.len() {
+            let body = at + prefix.len();
+            let length = bytes[at..].starts_with(prefix).then(|| {
+                bytes[body..]
+                    .iter()
+                    .take_while(|byte| byte.is_ascii_alphanumeric() || b"-_".contains(byte))
+                    .count()
+            });
+            match length {
+                Some(length) if length >= AGENT_TOKEN_BODY_LEN => {
+                    output.extend_from_slice(REDACTED);
+                    at = body + length;
+                }
+                Some(_) => {
+                    output.extend_from_slice(prefix);
+                    at = body;
+                }
+                None => {
+                    output.push(bytes[at]);
+                    at += 1;
+                }
+            }
+        }
+        output
+    }
+
+    #[test]
+    fn redaction_finds_exactly_what_a_bytewise_scan_finds() {
+        let token = token();
+        let parts = [
+            "bbc_",
+            "bb",
+            "c_",
+            "b",
+            "\u{fc}",
+            "\"",
+            "-_",
+            "A",
+            &token,
+            &token[..46],
+        ];
+        let mut state = 0x9e37_79b9_u32;
+        let mut next = |limit: usize| {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            state as usize % limit
+        };
+        for _ in 0..5_000 {
+            let text: String = (0..next(12)).map(|_| parts[next(parts.len())]).collect();
+            assert_eq!(
+                redact_agent_credential_bytes(text.as_bytes()),
+                redacted_bytewise(text.as_bytes()),
+                "{text}"
+            );
+        }
     }
 
     #[test]

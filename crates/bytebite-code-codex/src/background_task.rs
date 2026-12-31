@@ -37,6 +37,9 @@ pub(crate) struct TaskFrames {
     next_request: u64,
     membership_revision: u64,
     scan_requested: bool,
+    /// The last roster handed on, and the membership it was read under. The
+    /// same one again would only make the engine look every task up.
+    reported: Option<(u64, Vec<DescribedTask>)>,
 }
 
 struct Terminal {
@@ -233,6 +236,7 @@ impl TaskFrames {
             if let Some((id, _)) = self.stops.remove(key) {
                 if frame["result"]["terminated"] == true {
                     let awaits_output = self.commands.contains_key(&id);
+                    self.reported = None;
                     channel.emit(BackgroundEvent::StopConfirmed { id, awaits_output });
                 }
             } else if self
@@ -386,9 +390,10 @@ impl TaskFrames {
         None
     }
 
-    pub fn publish_origin(&self, origin: Option<DescribedTask>) {
+    pub fn publish_origin(&mut self, origin: Option<DescribedTask>) {
         if let (Some(channel), Some(origin)) = (&self.channel, origin) {
             channel.emit(BackgroundEvent::Observed(origin));
+            self.reported = None;
         }
     }
 
@@ -471,7 +476,16 @@ impl TaskFrames {
             let since = command.missing_since.get_or_insert(now);
             now.duration_since(*since) <= POLL_INTERVAL * 2
         });
-        if let Some(channel) = &self.channel {
+        // A terminal the roster leaves out is reported every time: the engine
+        // ends it after its own grace, and forgets that when it is listed.
+        let reported = Some((self.membership_revision, tasks.clone()));
+        let unchanged = self.reported == reported
+            && self
+                .commands
+                .values()
+                .all(|command| command.missing_since.is_none());
+        self.reported = reported;
+        if !unchanged && let Some(channel) = &self.channel {
             channel.emit(BackgroundEvent::Roster(tasks));
         }
         self.end_scan();
@@ -518,6 +532,38 @@ mod tests {
             thread: Some("thread".into()),
             ..Default::default()
         }
+    }
+
+    /// A dev server left running is read every 2 s but reported once; one the
+    /// roster drops is reported until it is given up, and so is its return.
+    #[tokio::test(start_paused = true)]
+    async fn an_unchanged_roster_is_reported_once() {
+        let (_controls, controls) = mpsc::unbounded_channel();
+        let (events, mut reported) = mpsc::unbounded_channel();
+        let mut frames = TaskFrames {
+            channel: Some(BackgroundChannel::new(controls, events)),
+            thread: Some("thread".into()),
+            ..Default::default()
+        };
+        frames.schedule_scan();
+        let mut scan = |frames: &mut TaskFrames, listed: &[&str]| {
+            let request = frames.poll().expect("a tracked terminal keeps its poll");
+            let data: Vec<_> = listed
+                .iter()
+                .map(|id| json!({"itemId":id,"processId":"1","command":"pnpm dev"}))
+                .collect();
+            assert!(frames.observe(&json!({"id":request["id"],"result":{"data":data}})));
+            std::iter::from_fn(|| reported.try_recv().ok()).count()
+        };
+        let sent: usize = (0..30).map(|_| scan(&mut frames, &["server"])).sum();
+        assert_eq!(sent, 1, "rosters in a minute");
+        assert_eq!(scan(&mut frames, &[]), 1, "missing");
+        assert_eq!(scan(&mut frames, &[]), 1, "still missing");
+        assert_eq!(scan(&mut frames, &["server"]), 1, "back");
+        assert_eq!(scan(&mut frames, &["server"]), 0);
+        // The end of a Turn is reported even when nothing changed.
+        frames.set_in_turn(false);
+        assert_eq!(scan(&mut frames, &["server"]), 1);
     }
 
     #[tokio::test]

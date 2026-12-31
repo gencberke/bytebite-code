@@ -438,7 +438,8 @@ impl Children {
             let call = known.tools.merge(id, fields);
             let shown = with_diff(call.fields(), diffs);
             let title = own_title(call.fields(), known.title.as_deref());
-            let (item_kind, text, work) = tool_item::item_titled(&shown, title, workspace, denied);
+            let (item_kind, text, work) =
+                tool_item::item_titled(&shown, call.patches(), title, workspace, denied);
             ended = call.ended();
             let _ = sender.send(ProviderEvent::ItemUpdated {
                 completed: ended,
@@ -572,7 +573,7 @@ impl Children {
                 let title = own_title(call.fields(), known.title.as_deref());
                 let declined = denied.contains(&id);
                 let (item_kind, text, mut work) =
-                    tool_item::item_titled(&shown, title, workspace, declined);
+                    tool_item::item_titled(&shown, call.patches(), title, workspace, declined);
                 work.status = if declined {
                     WorkStatus::Declined
                 } else {

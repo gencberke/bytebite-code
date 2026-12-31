@@ -6,13 +6,13 @@ use bytebite_code_provider::{
 };
 use bytebite_code_runtime::communication::Communication;
 use bytebite_code_runtime::{
-    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RuntimeOutput, encode_jsonl_line,
+    Input, Job, JsonlReadFailure, JsonlWriteFailure, PendingLines, RootExit, RuntimeOutput,
+    encode_jsonl_line,
 };
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
-use tokio::time::{self, Interval, MissedTickBehavior};
+use tokio::time;
 
-const IDLE_EXIT_POLL: Duration = Duration::from_secs(2);
 /// JSON-RPC "method not found", the reply to an agent request nothing here serves.
 const METHOD_NOT_FOUND: i64 = -32601;
 
@@ -74,11 +74,8 @@ pub struct Connection {
     next_request: u64,
     transport_failed: bool,
     stdout_closed: bool,
-    /// Checks the process every 2 s while no prompt runs. One timer serves
-    /// every idle wait, so a wait dropped and started again, as the engine
-    /// does whenever it takes an event, never puts the check off (GEN-302,
-    /// fifth and sixth outside reviews).
-    idle_monitor: Interval,
+    /// Told when the process exits, for a descendant that keeps its output open.
+    root_exit: RootExit,
 }
 
 fn communication(agent: &str, registry: Option<&dyn RuntimeRegistry>) -> Communication {
@@ -140,6 +137,7 @@ impl Connection {
         Self {
             agent: agent.into(),
             communication,
+            root_exit: job.root_exit(),
             job,
             input: Some(input),
             unsent: PendingLines::default(),
@@ -147,12 +145,6 @@ impl Connection {
             next_request: 1,
             transport_failed: false,
             stdout_closed: false,
-            idle_monitor: {
-                let mut monitor =
-                    time::interval_at(time::Instant::now() + IDLE_EXIT_POLL, IDLE_EXIT_POLL);
-                monitor.set_missed_tick_behavior(MissedTickBehavior::Delay);
-                monitor
-            },
         }
     }
 
@@ -374,19 +366,13 @@ impl Connection {
     }
 
     /// The next frame while no prompt runs, or how the agent ended: its
-    /// output closed or, as the idle monitor checks every 2 s, its process
-    /// gone. Cancel-safe.
+    /// output closed or its process gone. Cancel-safe.
     pub async fn read_idle(&mut self) -> Result<Incoming, String> {
         loop {
             let frame = tokio::select! {
                 biased;
                 frame = self.output.read_frame() => frame,
-                _ = self.idle_monitor.tick() => {
-                    if self.job.root_exited() {
-                        return Err(self.exited());
-                    }
-                    continue;
-                }
+                _ = self.root_exit.wait_drained() => return Err(self.exited()),
             };
             let bytes = match frame {
                 Ok(bytes) => bytes,
@@ -415,8 +401,9 @@ impl Connection {
         self.job.root.root_process()
     }
 
-    pub fn root_exited(&self) -> bool {
-        self.job.root_exited()
+    /// Told when the agent's root process exits.
+    pub fn root_exit(&self) -> RootExit {
+        self.root_exit.clone()
     }
 
     /// The agent's last stderr line once the connection has failed.
