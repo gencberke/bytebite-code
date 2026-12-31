@@ -10,6 +10,8 @@ pub use editor::{EditorAttempt, EditorOrigin, EditorStatus};
 mod files;
 mod html;
 pub use html::{HtmlFile, HtmlFrame};
+mod picture;
+mod refresh;
 mod render;
 mod session;
 pub use session::agents::AgentChanges;
@@ -21,9 +23,7 @@ use crate::theme::Palette;
 use bytebite_code_contracts::{SessionSummary, TurnStatus, WorkspaceFileChange};
 use bytebite_code_native_client::delivery::ReviewComment;
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
-use gpui::{
-    Context, Entity, EventEmitter, Image, Task, UniformListScrollHandle, Window, prelude::*,
-};
+use gpui::{Context, Entity, EventEmitter, Task, UniformListScrollHandle, Window, prelude::*};
 use gpui_component::input::TextareaState;
 use std::{sync::Arc, time::Instant};
 
@@ -170,7 +170,7 @@ struct Page {
     rows: Vec<Row>,
     code: bool,
     widest: Option<usize>,
-    image: Option<Arc<Image>>,
+    image: Option<picture::Picture>,
     raster: Option<document::Frame>,
     image_size: (u32, u32),
     zoom: u8,
@@ -255,6 +255,14 @@ impl Screen {
             // The deck already holds expansion and focus. Keep the painted
             // rows, but only a fresh root may bind their actions again.
             Location::Root(Tab::Files) => self.page.binding = None,
+            // Keep the last checked body until its replacement is ready. A PDF
+            // must give back its worker first, or reopening could find none free.
+            Location::File { .. }
+                if self
+                    .page
+                    .document
+                    .as_ref()
+                    .is_none_or(|doc| !doc.holds_worker()) => {}
             Location::File { .. } | Location::Detail(session::Detail::Child(..)) => {
                 tabs::clear_body(self)
             }
@@ -330,6 +338,10 @@ pub struct Inspector {
     expand_button: gpui::FocusHandle,
     tasks: session::Watch,
     loading: bool,
+    /// The visible file is being read again. Its previous body stays painted.
+    rereading: bool,
+    file_check: Option<refresh::FileCheck>,
+    hidden_document: Option<Task<()>>,
     refreshing_diff: bool,
     error: Option<String>,
     visible: bool,
@@ -454,6 +466,7 @@ impl Inspector {
     pub fn new(engine: LocalWorkspace, window: &mut Window, cx: &mut Context<Self>) -> Self {
         cx.observe_window_visibility(window, |view, visibility, window, cx| {
             view.task_visibility(visibility, window, cx);
+            view.preview_visibility(visibility, window, cx);
         })
         .detach();
         cx.observe_window_activation(window, |view, window, cx| {
@@ -461,9 +474,8 @@ impl Inspector {
                 return;
             }
             match view.screen.location {
-                Location::File { .. } | Location::Root(Tab::New | Tab::Files) => {
-                    view.refresh_visible(window, cx);
-                }
+                Location::File { .. } => view.refresh_visible(window, cx),
+                Location::Root(Tab::New | Tab::Files) => view.refresh_on_focus(window, cx),
                 Location::Root(Tab::Changes) | Location::Diff(_) if !view.loading => {
                     // Opening a patch from the list does not make the Git snapshot younger.
                     let list = if matches!(view.screen.location, Location::Diff(_)) {
@@ -518,6 +530,9 @@ impl Inspector {
             expand_button: cx.focus_handle().tab_stop(true),
             tasks: Default::default(),
             loading: false,
+            rereading: false,
+            file_check: None,
+            hidden_document: None,
             refreshing_diff: false,
             error: None,
             visible: false,
@@ -671,7 +686,11 @@ impl Inspector {
     fn invalidate(&mut self, cx: &mut Context<Self>) {
         self.media.update(cx, |m, cx| m.hide(cx));
         self.tabs.refresh = false;
+        self.tabs.stale = false;
+        self.tabs.keep_git = false;
         self.html = None;
+        self.file_check = None;
+        self.rereading = false;
         self.generation += 1;
         self.task = None;
         self.slide_task = None;
@@ -892,8 +911,8 @@ impl Inspector {
 
     pub const CHANGES_FRESH_FOR: std::time::Duration = std::time::Duration::from_secs(10);
 
-    /// Git summaries, tree marks and source text follow overlapping workspaces. A sibling
-    /// Session must not restart the user's document or media preview.
+    /// Git summaries, tree marks and the open file follow overlapping workspaces.
+    /// `refresh_visible` leaves a file alone unless its revision really changed.
     pub fn refresh_changes_if(
         &mut self,
         affected: impl FnOnce(&str) -> bool,
@@ -902,31 +921,30 @@ impl Inspector {
     ) {
         if self.visible
             && !self.side_selected()
-            && match self.screen.location {
-                Location::Root(Tab::New | Tab::Changes | Tab::Files) | Location::Diff(_) => true,
-                Location::File { .. } => {
-                    let page = &self.screen.page;
-                    !page.audio
-                        && page.video.is_none()
-                        && page.document.is_none()
-                        && self.html.is_none()
-                        && page.image.is_none()
-                }
-                _ => false,
-            }
+            && matches!(
+                self.screen.location,
+                Location::Root(Tab::New | Tab::Changes | Tab::Files)
+                    | Location::Diff(_)
+                    | Location::File { .. }
+            )
             && self
                 .session
                 .as_ref()
                 .is_some_and(|s| affected(&s.workspace))
         {
-            self.refresh_visible(window, cx);
+            if window.is_visible() {
+                self.refresh_visible(window, cx);
+            } else {
+                // Any number of Turns can settle unseen. Read once on return.
+                self.tabs.stale = true;
+            }
         }
     }
 
     fn refresh_visible(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.loading {
             self.tabs.refresh = true;
-        } else {
+        } else if !self.check_file(window, cx) {
             self.reload(window, cx);
         }
     }
@@ -945,10 +963,12 @@ impl Inspector {
             return;
         }
         if matches!(self.screen.location, Location::Root(Tab::New)) {
-            self.read_overview(window, cx);
+            self.read_overview(false, window, cx);
             return;
         }
         let Some(session) = &self.session else { return };
+        let rereading = refresh && matches!(self.screen.location, Location::File { .. });
+        let expanded = rereading && self.document_expanded;
         let id = session.id.clone();
         let workspace = session.workspace.clone();
         let location = self.screen.location.clone();
@@ -961,6 +981,7 @@ impl Inspector {
         });
         self.screen.prepare_read();
         let engine = self.engine.clone();
+        let renderer = cx.svg_renderer();
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
         self.run(
             window,
@@ -983,22 +1004,22 @@ impl Inspector {
                             engine.clone(),
                             id,
                             path,
-                            line,
-                            end_line,
+                            (line, end_line),
                             binding,
                             files::Read::Open(status),
                         )
                         .await?;
-                        if let Some((revision, binding, index)) = sheet
-                            && page.revision.as_ref() == Some(&revision)
+                        // A changed workbook can have fewer sheets.
+                        if let Some((binding, sheet)) = sheet
                             && page.binding.as_ref() == Some(&binding)
                             && let Some(doc) = page.document.clone()
-                            && index < doc.count
+                            && let index = sheet.min(doc.count.saturating_sub(1))
+                            && index != 0
                         {
                             drop(page);
                             return doc.read(engine, index).await;
                         }
-                        Ok(page)
+                        picture::decode(page, renderer).await
                     }
                     Location::Root(Tab::Session) => session::load(engine, id).await,
                     Location::Detail(target) => session::detail(engine, id, target).await,
@@ -1006,6 +1027,8 @@ impl Inspector {
             },
             |view, page| view.install_page(page),
         );
+        self.rereading = rereading;
+        self.document_expanded = expanded;
     }
 
     fn install_page(&mut self, mut page: Page) {
@@ -1024,8 +1047,12 @@ impl Inspector {
         ) {
             self.generation += 1;
         }
+        self.keep_git_marks(&mut page);
         self.remember_page(&page);
         if matches!(self.screen.location, Location::File { .. }) {
+            // The previous body stayed painted, so the reader may have moved.
+            self.screen.release_wrapped();
+            self.screen.remember_source_anchor();
             self.screen.file_status = if page.deleted {
                 files::Status::Deleted
             } else if page.checked {
@@ -1120,6 +1147,7 @@ impl Inspector {
                     return;
                 }
                 view.loading = false;
+                let rereading = std::mem::take(&mut view.rereading);
                 if view.tasks.obsolete {
                     // The read predates a visibility or subscription gap.
                     // Discard its rows and any error before publishing either.
@@ -1163,15 +1191,21 @@ impl Inspector {
                             // Folder and paging failures keep their bound retry rows.
                             tabs::clear_body(&mut view.screen);
                         }
+                        if rereading {
+                            // The old text or picture is no longer known to be the file.
+                            tabs::clear_body(&mut view.screen);
+                        }
                         view.error = Some(error);
                     }
                 }
                 if std::mem::take(&mut view.tabs.refresh) {
-                    view.reload(window, cx);
+                    view.refresh_visible(window, cx);
+                    cx.notify();
                     return;
                 }
                 if matches!(view.screen.location, Location::Root(Tab::Files))
                     && view.git_read.is_none()
+                    && !std::mem::take(&mut view.tabs.keep_git)
                     && view.screen.page.binding.is_some()
                 {
                     view.read_git_marks(cx);

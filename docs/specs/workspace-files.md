@@ -244,12 +244,17 @@ folders and report incomplete coverage. Enter opens the first match.
 Switching back to Files keeps the query in this Session. Escape clears
 the search and restores the tree.
 
-- The engine returns a format, size and revision for documents and media.
-  Every panel range goes through the confined reader, checks the same
-  workspace, path and revision and reads at most 1 MiB. A changed file
-  requires a fresh preview. Switching tabs releases the player, workers and
-  canvases. Keep the current page, slide, sheet or playback time in memory
-  for the same revision. Nothing is sent to a provider.
+- The engine returns a format, size and revision for documents and
+  media. Every panel range goes through the confined reader, checks the
+  same workspace, path and revision and reads at most 1 MiB. Focus and
+  settled Turns compare the revision first. An unchanged file keeps its
+  player, page and selection. A busy workspace also keeps them and is
+  asked once more. A changed file requires a fresh preview, which keeps
+  the page, slide or sheet, or the last one when the document is
+  shorter. Playback time belongs to one revision. A changed HTML page
+  returns to its source. Switching tabs releases the player, workers and
+  canvases. An open PDF also releases them after its window has been
+  hidden for 30 seconds. Nothing is sent to a provider.
 - Audio and video use the platform decoder. Unsupported codecs show a
   playback error. Play pauses other workspace players. Expand and return
   keep the same player and do not restart playback.

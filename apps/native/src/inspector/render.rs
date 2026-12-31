@@ -43,6 +43,12 @@ fn child_probe(cx: &gpui::App, id: String) -> Option<AnyElement> {
 }
 
 impl Inspector {
+    // A reread keeps the last checked body, so its controls keep their place.
+    // Their actions still wait for the read to finish.
+    pub(super) fn shows_body(&self) -> bool {
+        !self.loading || self.rereading
+    }
+
     fn navigation(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.screen.page;
         let p = crate::theme::Palette::current(cx);
@@ -207,7 +213,7 @@ impl Inspector {
             header = header.child(open);
         }
         if let Some(doc) = &page.document
-            && !self.loading
+            && self.shows_body()
         {
             for (key, name, tip, index) in [
                 (
@@ -261,7 +267,7 @@ impl Inspector {
                 )),
             );
         }
-        if matches!(self.screen.location, Location::File { .. }) && !self.loading {
+        if matches!(self.screen.location, Location::File { .. }) && self.shows_body() {
             let generation = self.generation;
             for (key, name, tip, target) in [
                 (
@@ -767,8 +773,11 @@ impl Render for Inspector {
         }
         self.mount_document(cx);
         self.mount_office(cx);
+        if let Some(picture) = &mut self.screen.page.image {
+            picture.mount(cx);
+        }
         self.sync_document_number(window, cx);
-        if !self.can_expand_file() {
+        if !self.can_expand_file() && !self.rereading {
             self.document_expanded = false;
         }
         root = root.child(self.navigation(cx));
@@ -785,11 +794,11 @@ impl Render for Inspector {
             );
         }
         let page = &self.screen.page;
-        if self.loading && !page.title.is_empty() {
+        if !self.shows_body() && !page.title.is_empty() {
             root = root.child(div().px_3().py_1().text_color(p.muted).child("Loading…"));
         }
         if page.checked
-            && !self.loading
+            && self.shows_body()
             && self.error.is_none()
             && matches!(&self.screen.location, Location::File { .. })
         {
@@ -797,7 +806,7 @@ impl Render for Inspector {
             let mut tools = strip(p.border).h_auto().min_h(px(38.)).flex_wrap();
             let frame = self.html_frame(cx);
             if !self.document_expanded
-                && let Some(target) = self.html_target()
+                && let Some(target) = self.html_offer()
             {
                 tools = self.html_tools(tools, target, frame.as_ref(), cx);
             }
@@ -963,10 +972,10 @@ impl Render for Inspector {
             root = root.child(markdown);
         } else if let Some((reader, _)) = &self.screen.document_view {
             root = root.child(reader.clone());
-        } else if let Some(body) = self.office_body(window, cx) {
-            root = root.child(body);
-        } else if let Some(image) = &page.image {
-            let content = img(image.clone()).object_fit(ObjectFit::Contain);
+        } else if let Some(body) = self.office_body(cx) {
+            root = root.children(body);
+        } else if let Some(image) = page.image.as_ref().and_then(|image| image.pixels()) {
+            let content = img(image).object_fit(ObjectFit::Contain);
             let image = if page.zoom == 0 {
                 content.size_full()
             } else {

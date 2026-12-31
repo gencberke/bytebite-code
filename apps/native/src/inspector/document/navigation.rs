@@ -73,7 +73,7 @@ impl Inspector {
         self.visible
             && self.session.is_some()
             && matches!(self.screen.location, Location::File { .. })
-            && !self.loading
+            && self.shows_body()
             && self.error.is_none()
             && self.html.is_none()
             && page.checked
@@ -82,7 +82,8 @@ impl Inspector {
     }
 
     pub fn expanded_file(&self) -> bool {
-        self.document_expanded && self.can_expand_file()
+        // A PDF gives back its pages while it is read again. Keep its place.
+        self.document_expanded && (self.rereading || self.can_expand_file())
     }
 
     pub(in crate::inspector) fn toggle_document_size(

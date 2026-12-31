@@ -99,12 +99,16 @@ pub(super) struct Preview {
 
 impl Inspector {
     pub fn html_target(&self) -> Option<HtmlFile> {
+        (!self.loading).then(|| self.html_offer()).flatten()
+    }
+
+    pub(super) fn html_offer(&self) -> Option<HtmlFile> {
         if !cfg!(any(
             target_os = "macos",
             target_os = "linux",
             target_os = "windows"
         )) || !self.visible
-            || self.loading
+            || !self.shows_body()
             || self.error.is_some()
             || !matches!(self.screen.location, Location::File { .. })
         {

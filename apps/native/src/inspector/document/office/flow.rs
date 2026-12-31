@@ -8,7 +8,7 @@ use super::{
 use crate::{inspector::Inspector, theme::Palette};
 use gpui::{
     AnyElement, Context, FontWeight, ListAlignment, ListOffset, ListState, Pixels, ScrollHandle,
-    Window, div, list, prelude::*, px, relative,
+    Window, canvas, div, list, prelude::*, px, relative,
 };
 use gpui_component::{
     Sizable,
@@ -24,8 +24,8 @@ pub(in crate::inspector) struct Anchor {
 }
 
 impl Anchor {
-    pub(in crate::inspector) fn bookmark(&self) -> Option<(String, String, usize)> {
-        (self.sheet != 0).then(|| (self.revision.clone(), self.binding.clone(), self.sheet))
+    pub(in crate::inspector) fn bookmark(&self) -> Option<(String, usize)> {
+        (self.sheet != 0).then(|| (self.binding.clone(), self.sheet))
     }
 
     fn matches(&self, page: &Page) -> bool {
@@ -44,6 +44,21 @@ impl Inspector {
         }
         if self.screen.office.as_ref().is_none_or(|a| !a.matches(page)) {
             let state = ListState::new(doc.count, ListAlignment::Top, px(80.));
+            // New bytes in the same file keep the page the reader was on.
+            if let Some(last) = &self.screen.office
+                && last.binding == doc.source.binding
+                && doc.count > 0
+            {
+                let top = last.list.logical_scroll_top();
+                state.scroll_to(if top.item_ix < doc.count {
+                    top
+                } else {
+                    ListOffset {
+                        item_ix: doc.count - 1,
+                        offset_in_item: px(0.),
+                    }
+                });
+            }
             let weak = cx.weak_entity();
             state.set_scroll_handler(move |_, _, cx| {
                 _ = weak.update(cx, |_, cx| cx.notify());
@@ -176,9 +191,8 @@ impl Inspector {
 
     pub(in crate::inspector) fn office_body(
         &self,
-        window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Option<AnyElement> {
+    ) -> Option<[AnyElement; 2]> {
         let current = self.office_index()?;
         let state = self.screen.office.as_ref()?.list.clone();
         let size = state.viewport_bounds().size;
@@ -187,31 +201,39 @@ impl Inspector {
         let before = nearby.clone();
         let after = state.clone();
         let generation = self.generation;
-        window.on_next_frame(move |_, cx| {
-            if after.viewport_bounds().size != size
-                || navigation::nearby(&after) != before
-                || navigation::current(&after) != current
-            {
-                _ = owner.update(cx, |view, cx| {
-                    if view.generation == generation {
-                        cx.notify();
-                    }
+        // Runs after the list has laid out the same frame. Only a different
+        // size, page or neighbor needs another one.
+        let settle = canvas(
+            move |_, window, _| {
+                if after.viewport_bounds().size == size
+                    && navigation::nearby(&after) == before
+                    && navigation::current(&after) == current
+                {
+                    return;
+                }
+                window.on_next_frame(move |_, cx| {
+                    _ = owner.update(cx, |view, cx| {
+                        if view.generation == generation {
+                            cx.notify();
+                        }
+                    });
                 });
-            }
-        });
-        let weak = cx.weak_entity();
-        Some(
-            list(state, move |index, window, cx| {
-                weak.update(cx, |view, cx| {
-                    view.office_page(index, nearby.contains(&index), size, window, cx)
-                })
-                .unwrap_or_else(|_| div().into_any_element())
-            })
-            .flex_1()
-            .min_h_0()
-            .w_full()
-            .into_any_element(),
+            },
+            |_, _, _, _| {},
         )
+        .absolute()
+        .size_0();
+        let weak = cx.weak_entity();
+        let pages = list(state, move |index, window, cx| {
+            weak.update(cx, |view, cx| {
+                view.office_page(index, nearby.contains(&index), size, window, cx)
+            })
+            .unwrap_or_else(|_| div().into_any_element())
+        })
+        .flex_1()
+        .min_h_0()
+        .w_full();
+        Some([pages.into_any_element(), settle.into_any_element()])
     }
 
     fn office_page(
@@ -302,7 +324,8 @@ impl Inspector {
             );
         } else {
             paper = paper.child(div().text_color(p.muted).child("Loading slide…"));
-            if slide && self.slide_task.is_none() && nearby {
+            // A reread owns the workers until it has installed its page.
+            if slide && self.slide_task.is_none() && nearby && !self.loading {
                 let doc = doc.clone();
                 let engine = self.engine.clone();
                 let generation = self.generation;

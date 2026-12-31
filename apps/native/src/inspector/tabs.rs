@@ -236,6 +236,10 @@ pub(super) struct Tabs {
     search: Option<Entity<InputState>>,
     focus: HashMap<Key, FocusHandle>,
     pub(super) refresh: bool,
+    /// The workspace changed while the window was hidden.
+    pub(super) stale: bool,
+    /// This read returned to a window whose Git status is still recent.
+    pub(super) keep_git: bool,
 }
 
 #[cfg(feature = "driver")]

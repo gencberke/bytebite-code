@@ -5,7 +5,7 @@ use super::{Frame, LocalWorkspace, Position, Zoom, navigation, selection::Select
 use crate::inspector::{Inspector, Screen};
 use gpui::{
     AnyElement, Context, ListAlignment, ListOffset, ListState, ObjectFit, RenderImage, StyledImage,
-    Subscription, Task, WeakEntity, Window, div, img, list, prelude::*, px,
+    Subscription, Task, WeakEntity, Window, canvas, div, img, list, prelude::*, px,
 };
 use gpui_component::{
     Sizable,
@@ -17,13 +17,25 @@ use std::{
     sync::Arc,
 };
 
+// Each file keeps its own screen. New bytes at the same path keep the place.
 #[derive(Clone)]
 pub(in crate::inspector) struct Anchor {
-    revision: String,
     binding: String,
     index: usize,
     fraction: f32,
 }
+
+impl Anchor {
+    /// A shorter document ends at its last page.
+    fn place(&self, count: usize) -> (usize, f32) {
+        if self.index < count {
+            (self.index, self.fraction)
+        } else {
+            (count.saturating_sub(1), 0.)
+        }
+    }
+}
+
 pub(in crate::inspector) struct View {
     doc: Position,
     engine: LocalWorkspace,
@@ -114,12 +126,8 @@ impl Inspector {
             .screen
             .document_anchor
             .as_ref()
-            .filter(|a| {
-                a.revision == doc.source.revision
-                    && a.binding == doc.source.binding
-                    && a.index < doc.count
-            })
-            .map(|a| (a.index, a.fraction))
+            .filter(|a| a.binding == doc.source.binding)
+            .map(|a| a.place(doc.count))
             .unwrap_or_default();
         let state = ListState::new(doc.count, ListAlignment::Top, px(80.));
         state.scroll_to(ListOffset {
@@ -127,7 +135,6 @@ impl Inspector {
             offset_in_item: px(0.),
         });
         self.screen.document_anchor = Some(Anchor {
-            revision: doc.source.revision.clone(),
             binding: doc.source.binding.clone(),
             index,
             fraction,
@@ -180,6 +187,57 @@ impl Inspector {
 }
 
 impl View {
+    pub(in crate::inspector) fn has_selection(&self) -> bool {
+        self.selection.is_some()
+    }
+
+    /// Whether the layout that just finished asks for other pages, another
+    /// size or the saved place. Other frames must not wake the display again.
+    fn unsettled(&self) -> bool {
+        let size = self.list.viewport_bounds().size;
+        let (width, height) = (f32::from(size.width), f32::from(size.height));
+        width > 1.
+            && height > 1.
+            && ((width - self.viewport_width).abs() > 0.5
+                || (height - self.viewport_height).abs() > 0.5
+                || self.restore.is_some_and(|(index, _)| {
+                    self.frames.contains_key(&index) && self.list.bounds_for_item(index).is_some()
+                })
+                || navigation::nearby(&self.list) != self.keep)
+    }
+
+    fn settle(&mut self, cx: &mut Context<Self>) {
+        let size = self.list.viewport_bounds().size;
+        let width = f32::from(size.width);
+        let height = f32::from(size.height);
+        if width <= 1. || height <= 1. {
+            return;
+        }
+        let nearby = navigation::nearby(&self.list);
+        if (width - self.viewport_width).abs() > 0.5 || (height - self.viewport_height).abs() > 0.5
+        {
+            self.viewport_width = width;
+            self.viewport_height = height;
+            self.list.remeasure();
+            self.refresh_header(cx);
+            cx.notify();
+        } else if let Some((index, fraction)) = self.restore
+            && self.frames.contains_key(&index)
+            && let Some(bounds) = self.list.bounds_for_item(index)
+        {
+            self.restore = None;
+            self.list.scroll_to(ListOffset {
+                item_ix: index,
+                offset_in_item: bounds.size.height * fraction,
+            });
+            self.refresh_header(cx);
+            cx.notify();
+        }
+        if nearby != self.keep {
+            self.keep(nearby, cx);
+        }
+    }
+
     fn keep(&mut self, nearby: Range<usize>, cx: &mut Context<Self>) {
         self.keep = nearby;
         if self
@@ -338,42 +396,24 @@ fn dimensions(frame: &Frame, zoom: Zoom, available: f32, height: f32) -> (f32, f
 }
 
 impl Render for View {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let reader = cx.weak_entity();
-        window.on_next_frame(move |_, cx| {
-            _ = reader.update(cx, |this, cx| {
-                let size = this.list.viewport_bounds().size;
-                let width = f32::from(size.width);
-                let height = f32::from(size.height);
-                if width <= 1. || height <= 1. {
-                    return;
-                }
-                let nearby = navigation::nearby(&this.list);
-                if (width - this.viewport_width).abs() > 0.5
-                    || (height - this.viewport_height).abs() > 0.5
+        // Runs after the list has laid out the same frame.
+        let settle = canvas(
+            move |_, window, cx| {
+                if reader
+                    .upgrade()
+                    .is_some_and(|view| view.read(cx).unsettled())
                 {
-                    this.viewport_width = width;
-                    this.viewport_height = height;
-                    this.list.remeasure();
-                    this.refresh_header(cx);
-                    cx.notify();
-                } else if let Some((index, fraction)) = this.restore
-                    && this.frames.contains_key(&index)
-                    && let Some(bounds) = this.list.bounds_for_item(index)
-                {
-                    this.restore = None;
-                    this.list.scroll_to(ListOffset {
-                        item_ix: index,
-                        offset_in_item: bounds.size.height * fraction,
+                    window.on_next_frame(move |_, cx| {
+                        _ = reader.update(cx, |this, cx| this.settle(cx));
                     });
-                    this.refresh_header(cx);
-                    cx.notify();
                 }
-                if nearby != this.keep {
-                    this.keep(nearby, cx);
-                }
-            });
-        });
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .size_0();
         let weak = cx.weak_entity();
         let pages = list(self.list.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| this.row(index, window, cx))
@@ -400,5 +440,6 @@ impl Render for View {
                 cx.listener(|this, _, _, _| this.finish_selection()),
             )
             .child(pages)
+            .child(settle)
     }
 }

@@ -7,10 +7,10 @@ use bytebite_code_contracts::{
 use std::collections::BTreeMap;
 
 #[derive(Default)]
-pub(in crate::inspector) struct GitMarks(BTreeMap<String, Option<&'static str>>);
+pub(in crate::inspector) struct GitMarks(BTreeMap<String, Option<&'static str>>, Option<Instant>);
 
 impl GitMarks {
-    fn from_changes(files: Vec<WorkspaceFileChange>) -> Self {
+    pub(in crate::inspector) fn from_changes(files: Vec<WorkspaceFileChange>) -> Self {
         let mut marks = Self::default();
         for file in files {
             // Deleted descendants still mark a folder. A staged deletion
@@ -26,7 +26,13 @@ impl GitMarks {
                 });
             }
         }
+        marks.1 = Some(Instant::now());
         marks
+    }
+
+    pub(in crate::inspector) fn recent(&self) -> bool {
+        self.1
+            .is_some_and(|read| read.elapsed() < Inspector::CHANGES_FRESH_FOR)
     }
 
     pub(in crate::inspector) fn mark(&self, row: &Row) -> Option<&'static str> {

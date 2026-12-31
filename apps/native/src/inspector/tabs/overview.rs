@@ -7,6 +7,7 @@ pub(super) struct Overview {
     changes: AgentChanges,
     reading: Option<Task<()>>,
     pending: bool,
+    counted: Option<Instant>,
     pub additions: u64,
     pub deletions: u64,
 }
@@ -107,6 +108,7 @@ impl Inspector {
 
     pub(in crate::inspector) fn read_overview(
         &mut self,
+        focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -115,7 +117,17 @@ impl Inspector {
         let workspace = session.workspace.clone();
         let engine = self.engine.clone();
         let deadline = Instant::now() + LocalWorkspace::WORKSPACE_CHANGES_LIMIT;
-        self.tabs.overview = Default::default();
+        let last = std::mem::take(&mut self.tabs.overview);
+        // Returning to the window keeps a recent Git answer, as Changes does.
+        let keep = focus
+            && last
+                .counted
+                .is_some_and(|at| at.elapsed() < Self::CHANGES_FRESH_FOR);
+        if keep {
+            self.tabs.overview.counted = last.counted;
+            self.tabs.overview.additions = last.additions;
+            self.tabs.overview.deletions = last.deletions;
+        }
         self.read_overview_agents(cx);
         self.run(
             window,
@@ -123,13 +135,15 @@ impl Inspector {
             async move {
                 // The launcher needs names and counts only. Never retain patch bodies or
                 // expand the user's parked folder tree just to seed its search field.
-                let counts = changes::load(
-                    engine.clone(),
-                    id.clone(),
-                    workspace,
-                    deadline,
-                    changes::Read::Summary,
-                );
+                let git = engine.clone();
+                let session = id.clone();
+                let counts = async move {
+                    if keep {
+                        return None;
+                    }
+                    let read = changes::Read::Summary;
+                    Some(changes::load(git, session, workspace, deadline, read).await)
+                };
                 let files = files::root(engine.clone(), id.clone(), Default::default());
                 Ok(tokio::join!(counts, files))
             },
@@ -144,6 +158,12 @@ impl Inspector {
                     paths.retain(|(path, _)| path.contains('/'));
                     paths.extend(names);
                 }
+                let Some(counts) = counts else {
+                    // The folder was replaced, so its kept counts are gone too.
+                    this.tabs.refresh |= this.tabs.deck.summary.is_none();
+                    return;
+                };
+                this.tabs.overview.counted = counts.is_ok().then(Instant::now);
                 let changes = counts.unwrap_or_else(|_| Page::new("Changes unavailable"));
                 this.remember_page(&changes);
                 let overview = &mut this.tabs.overview;

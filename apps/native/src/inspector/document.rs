@@ -158,6 +158,11 @@ impl Position {
         page
     }
 
+    /// An open PDF owns one of the few document workers.
+    pub fn holds_worker(&self) -> bool {
+        self.pdf.is_some()
+    }
+
     pub fn label(&self, index: usize) -> String {
         if self.count > 1 {
             format!("{} {} of {}", self.unit, index + 1, self.count)

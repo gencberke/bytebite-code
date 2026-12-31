@@ -1,5 +1,5 @@
 use super::{
-    Action, Context, Image, Inspector, LocalWorkspace, Location, Page, Row, Style, Window, worker,
+    Action, Context, Inspector, LocalWorkspace, Location, Page, Row, Style, Window, worker,
 };
 use base64::Engine as _;
 use bytebite_code_contracts::{
@@ -7,8 +7,7 @@ use bytebite_code_contracts::{
     WorkspaceDirectoryOutcome as Outcome, WorkspaceDirectoryPage, WorkspaceFileContent as Content,
     WorkspaceIgnoreState, WorkspaceImageFailure, WorkspacePreviewFormat as Format,
 };
-use gpui::ImageFormat;
-use std::sync::Arc;
+use gpui::{Image, ImageFormat};
 use std::time::{Duration, Instant};
 
 const STALE: &str = "The file changed while it was being read. Refresh Files to read it again.";
@@ -268,8 +267,7 @@ pub(super) async fn read(
     engine: LocalWorkspace,
     id: String,
     path: String,
-    line: Option<u32>,
-    end_line: Option<u32>,
+    (line, end_line): (Option<u32>, Option<u32>),
     binding: Option<String>,
     read: Read,
 ) -> Result<Page, String> {
@@ -479,7 +477,9 @@ pub(super) async fn read(
                 if bytes.is_empty() || bytes.len() > ENCODED {
                     return Err("Invalid image preview.".into());
                 }
-                page.image = Some(Arc::new(Image::from_bytes(format, bytes)));
+                page.image = Some(super::picture::Picture::encoded(Image::from_bytes(
+                    format, bytes,
+                )));
                 Ok(page)
             })
             .await;
@@ -511,7 +511,12 @@ pub(super) async fn read(
             };
             match preview {
                 Ok(preview) => return Ok(preview),
-                Err(error) => page.notice = error,
+                Err(error) => {
+                    page.notice = error;
+                    // Busy workers can refuse an unchanged document. Without
+                    // its revision the next refresh opens the file again.
+                    page.revision = None;
+                }
             }
         }
         Content::Table { rows, truncated } => {
@@ -643,8 +648,7 @@ impl Inspector {
             self.engine.clone(),
             session.id.clone(),
             path,
-            line,
-            None,
+            (line, None),
             Some(binding),
             Read::Window(revision),
         );
@@ -675,7 +679,9 @@ impl Inspector {
         let source = page.markdown.as_ref()?;
         // No task-toggle handler, links, raw HTML or image resolution. All
         // content is confined to the same verified source snapshot.
-        let key = gpui::SharedString::from(format!("file-markdown-{}", self.generation));
+        // The key outlives a reread, so new text keeps the reading position.
+        let session = &self.session.as_ref()?.id;
+        let key = gpui::SharedString::from(format!("file-markdown-{session}-{}", page.title));
         let view = TextView::markdown(key, source.clone())
             .markdown_extensions(
                 EXTENSIONS
