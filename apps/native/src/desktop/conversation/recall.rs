@@ -31,7 +31,7 @@ impl Desktop {
         let tab = self.tabs.get(&key)?;
         let row = self.summary(key, cx)?;
         let control = &tab.history.as_ref()?.control;
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.closing()
             || !via.accepts(row)
             || self.is_side(key, cx)

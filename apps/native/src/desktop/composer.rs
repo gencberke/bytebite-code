@@ -85,8 +85,8 @@ impl Desktop {
             || self.editing_queue(key)
     }
 
-    pub(super) fn offline_stop_hint(&self, tab: &Tab, p: Palette) -> Option<Div> {
-        (!self.online
+    pub(super) fn offline_stop_hint(&self, tab: &Tab, p: Palette, cx: &App) -> Option<Div> {
+        (!self.submissions.read(cx).online
             && tab
                 .history
                 .as_ref()
@@ -420,7 +420,11 @@ impl Desktop {
             || !tab.draft.skills.is_empty();
         let keys = self.delivery_keys(key, cx);
         let primary_check = keys.primary.checking;
-        let blocked = self.configuration.blocked(tab.session.as_deref());
+        let blocked = self
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(tab.session.as_deref());
         let primary = |enabled| Palette {
             hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
             ..p
@@ -507,7 +511,7 @@ impl Desktop {
             });
             tools = tools.child(stop);
         } else if !editing_queue {
-            let ready = self.online
+            let ready = self.submissions.read(cx).online
                 && !read_only
                 && !self.closing()
                 && blocked.is_none()
@@ -559,7 +563,7 @@ impl Desktop {
         }
         let mut outer = column().w_full().gap(px(6.));
         if tab.active_turn().is_some()
-            && let Some(hint) = self.offline_stop_hint(tab, p)
+            && let Some(hint) = self.offline_stop_hint(tab, p, cx)
         {
             outer = outer.child(hint.px(px(8.)));
         }

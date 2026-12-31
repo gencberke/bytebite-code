@@ -130,7 +130,7 @@ impl Desktop {
         if self
             .check(key, cx)
             .is_some_and(|c| c.provider_instance == instance)
-            && !self.configuration.retry_provider()
+            && !self.submissions.read(cx).configuration.retry_provider()
         {
             if let Some(picker) = self.model_picker.as_mut()
                 && picker.preview.take().is_some()
@@ -139,7 +139,7 @@ impl Desktop {
             }
             return;
         }
-        if self.send(
+        if self.submissions.send(
             Purpose::WorkSettings,
             Command::SelectProvider {
                 command_id: id(),

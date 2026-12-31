@@ -121,7 +121,7 @@ impl Desktop {
         self.sidebar_state.peek = if w.mouse_position().x >= px(0.)
             && w.mouse_position().x.as_f32() < EDGE
             && w.mouse_position().y.as_f32()
-                >= if self.online {
+                >= if self.submissions.read(cx).online {
                     chrome::BAR
                 } else {
                     2. * chrome::BAR
@@ -218,7 +218,7 @@ impl Desktop {
             return area;
         }
         let width = (self.sidebar_width + EDGE).min(window.viewport_size().width.as_f32());
-        let top = if self.online {
+        let top = if self.submissions.read(cx).online {
             chrome::BAR
         } else {
             2. * chrome::BAR

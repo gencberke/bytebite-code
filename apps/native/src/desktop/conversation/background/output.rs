@@ -168,7 +168,7 @@ pub(super) fn details(
     {
         return div();
     }
-    let poll = d.online
+    let poll = d.submissions.read(cx).online
         && !d.closing()
         && !tab.loading.behind
         && matches!(task.state, Status::Running)

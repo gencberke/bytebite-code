@@ -74,7 +74,7 @@ impl Desktop {
             command_id: token.clone(),
             session_id: close.session.clone(),
         };
-        if self.send(Purpose::Selection, command, cx) {
+        if self.submissions.send(Purpose::Selection, command, cx) {
             let nav = &mut self.navigation;
             let displaced = nav.deferred_selection || nav.pending.is_some();
             nav.deferred_selection = false;
@@ -132,7 +132,7 @@ impl Desktop {
             if self.state(cx).remote == Some(id) {
                 self.window_state.update(cx, |state, _| state.remote = None);
             }
-            self.tabs.remove(&id);
+            self.remove_tab(id, cx);
             if id == self.state(cx).active {
                 self.window_state.update(cx, |state, _| state.active = 0);
             }

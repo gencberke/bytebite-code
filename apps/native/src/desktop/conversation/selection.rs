@@ -111,7 +111,7 @@ enum Choice {
 impl Desktop {
     fn passage_ready(&self, key: TabId, cx: &App) -> bool {
         self.active_conversation(key, cx)
-            && self.online
+            && self.submissions.read(cx).online
             && !self.closing()
             && !self.state(cx).covered()
             && self.state(cx).popover.is_none()

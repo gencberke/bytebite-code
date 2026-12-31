@@ -110,7 +110,7 @@ impl Desktop {
             || latest.id != turn
             || latest.status != status
             || request.retry.is_some()
-            || !self.online
+            || !self.submissions.read(cx).online
             || self.closing()
             || !self.active_conversation(key, cx)
             || self.composer_read_only(key, cx)
@@ -180,7 +180,12 @@ impl Desktop {
             || self.state(cx).popover.is_some()
             || self.checkout.is_some()
             || snapshot.runtime_recovery_error.is_some()
-            || self.configuration.blocked(Some(&request.parent)).is_some()
+            || self
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(Some(&request.parent))
+                .is_some()
             || snapshot.provider_updates.entries.iter().any(|e| {
                 e.provider_instance == row.provider_instance
                     && e.state == ProviderUpdateState::Updating

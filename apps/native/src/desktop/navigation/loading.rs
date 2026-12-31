@@ -282,7 +282,7 @@ impl Desktop {
         // An event subscription failure does not invalidate a bounded read
         // from this same local engine. Admission and answers remain offline.
         let valid = self.model.read(cx).snapshot.epoch == intent.epoch;
-        let can_retry = self.online && !self.closing();
+        let can_retry = self.submissions.read(cx).online && !self.closing();
         let abandoned = intent.reveal.as_ref().is_some_and(|request| {
             key != self.state(cx).active
                 || !self.visible_find(cx)
@@ -401,7 +401,7 @@ impl Desktop {
         let Some(tab) = self.tabs.get_mut(&key) else {
             return;
         };
-        if !tab.loading.behind || !self.online || tab.history.is_none() {
+        if !tab.loading.behind || !self.submissions.read(cx).online || tab.history.is_none() {
             return;
         }
         // Catch up at most once per delay, even under continuous overflow.
@@ -418,7 +418,7 @@ impl Desktop {
                 let Some(tab) = this.tabs.get_mut(&key).filter(|t| {
                     t.generation == generation
                         && t.loading.behind
-                        && this.online
+                        && this.submissions.read(cx).online
                         && t.session == session
                         && this.model.read(cx).snapshot.epoch == epoch
                         && t.archive.as_ref().map(|row| row.details.archived_at_ms) == archive

@@ -26,6 +26,7 @@ mod recovery;
 mod requests;
 mod sidebar;
 mod surfaces;
+use bytebite_code_native::submissions::{Submissions, Submit};
 mod usage_watch;
 mod window_layout;
 mod window_state;
@@ -214,7 +215,6 @@ pub struct Desktop {
     window_state: Entity<WindowState>,
     external: Option<external::Import>,
     responses: requests::Responses,
-    configuration: choices::configuration::Configuration,
     initial_provider: choices::accounts::InitialProvider,
     focus_checks: choices::accounts::FocusChecks,
     model_picker: Option<choices::model::Picker>,
@@ -225,13 +225,12 @@ pub struct Desktop {
     composers: Composers,
     branches: branches::State,
     stops: delivery::stop::Stops,
-    task_stops: details::TaskStops,
     restarts: conversation::restart::Restarts,
     notifications: bytebite_code_native::notifications::Notifications,
     model: Entity<Model>,
     _connection: Connection,
     _receive: Task<()>,
-    dispatch: bytebite_code_native::dispatch::Dispatch,
+    submissions: Entity<Submissions>,
     status_requests: Entity<bytebite_code_native::dispatch::StatusRequests>,
     awake: Awake,
     remote: Remote,
@@ -243,7 +242,6 @@ pub struct Desktop {
     suggestions: Entity<Commands>,
     checkout: Option<Entity<Checkout>>,
     preparing: Option<(TabId, Draft, String)>,
-    online: bool,
     recovery: recovery::Recovery,
     usage_watch: usage_watch::State,
     close_phase: lifetime::Phase,
@@ -274,6 +272,8 @@ pub struct Desktop {
     session_rows: Entity<sidebar::SessionRows>,
     #[cfg(feature = "driver")]
     render_count: u64,
+    #[cfg(feature = "driver")]
+    receipt_log: Vec<(Purpose, bool)>,
     #[cfg(feature = "driver")]
     transcript_renders: u64,
     #[cfg(feature = "driver")]
@@ -428,6 +428,13 @@ impl Desktop {
             while let Ok((token, purpose, result)) = results.recv().await {
                 if this
                     .update_in(cx, |this, window, cx| {
+                        #[cfg(feature = "driver")]
+                        {
+                            let accepted = result.as_ref().is_ok_and(|r| r.receipt().accepted);
+                            if !this.receipt_log.contains(&(purpose, accepted)) {
+                                this.receipt_log.push((purpose, accepted));
+                            }
+                        }
                         this.received(purpose, &token, result, window, cx);
                         this.flush_selection(cx);
                     })
@@ -465,13 +472,16 @@ impl Desktop {
             }
         })
         .detach();
-        let archive = cx.new(|_| LocalArchive::new(host.workspace.clone(), dispatch.clone()));
+        let notices = cx.new(|_| Notices::default());
+        cx.observe(&notices, |_, _, cx| cx.notify()).detach();
+        let submissions = cx.new(|_| Submissions::new(dispatch.clone(), notices.clone()));
+        let archive = cx.new(|_| LocalArchive::new(host.workspace.clone(), submissions.clone()));
         cx.observe(&archive, |_, _, cx| cx.notify()).detach();
         let preferences = cx.new(|cx| {
             Preferences::new(
                 &host,
                 remote.clone(),
-                dispatch.clone(),
+                submissions.clone(),
                 SharedViews {
                     archive: archive.clone(),
                     status_requests: status_requests.clone(),
@@ -550,12 +560,9 @@ impl Desktop {
                 .setting("firstRun.completed")
                 .and_then(|v| v.as_bool())
                 != Some(true);
-        let notices = cx.new(|_| Notices::default());
-        cx.observe(&notices, |_, _, cx| cx.notify()).detach();
         let mut this = Self {
             external: None,
             responses: Default::default(),
-            configuration: Default::default(),
             initial_provider: Default::default(),
             focus_checks: Default::default(),
             model_picker: None,
@@ -563,7 +570,6 @@ impl Desktop {
             environment: Default::default(),
             branches,
             stops: Default::default(),
-            task_stops: Default::default(),
             restarts: Default::default(),
             notifications,
             usage_watch: usage_watch::State::new(
@@ -581,7 +587,7 @@ impl Desktop {
             model: cx.new(|_| model),
             _connection: connection,
             _receive: receive,
-            dispatch,
+            submissions,
             status_requests,
             awake,
             remote,
@@ -593,7 +599,6 @@ impl Desktop {
             suggestions,
             checkout: None,
             preparing: None,
-            online: true,
             recovery: Default::default(),
             close_phase: Default::default(),
             start_pending: true,
@@ -621,6 +626,8 @@ impl Desktop {
             session_rows: sidebar::SessionRows::new(cx),
             #[cfg(feature = "driver")]
             render_count: 0,
+            #[cfg(feature = "driver")]
+            receipt_log: Vec::new(),
             #[cfg(feature = "driver")]
             transcript_renders: 0,
             #[cfg(feature = "driver")]
@@ -757,7 +764,11 @@ impl Desktop {
                                         .session(id)
                                         .is_some_and(|s| s.archive.is_none())
                             });
-                        if !allowed || !this.send(Purpose::StopTask, command.clone(), cx) {
+                        if !allowed
+                            || !this
+                                .submissions
+                                .send(Purpose::StopTask, command.clone(), cx)
+                        {
                             this.inspector.update(cx, |view, cx| {
                                 view.task_receipt(
                                     command.id(),
@@ -826,7 +837,7 @@ impl Desktop {
                         parent,
                         child,
                     } => {
-                        let valid = this.online
+                        let valid = this.submissions.read(cx).online
                             && !this.closing()
                             && this.show_inspector
                             && &this.model.read(cx).snapshot.epoch == epoch
@@ -879,7 +890,8 @@ impl Desktop {
                 .view
                 .update(cx, |v, cx| v.forget_session(session_id, cx));
         }
-        self.configuration.remove(session_id);
+        self.submissions
+            .update(cx, |sub, _| sub.configuration.remove(session_id));
         self.forget_inherited_source(session_id, cx);
         self.forget_side(session_id, cx);
         if let Some(key) = self
@@ -902,7 +914,11 @@ impl Desktop {
         // which change in separate events. Split and Side chat panes both read
         // live history, even when they do not own keyboard focus.
         let text_only = self.state(cx).popover.is_none()
-            && !self.configuration.awaiting_projection()
+            && !self
+                .submissions
+                .read(cx)
+                .configuration
+                .awaiting_projection()
             && events
                 .iter()
                 .all(|event| matches!(event.update, EngineUpdate::ContentAppended { .. }));
@@ -978,7 +994,7 @@ impl Desktop {
                         .as_ref()
                         .is_some_and(|a| a.details.session_id == session.id)
                 }) {
-                    tab.archive = None;
+                    tab.set_archive(None, &self.submissions, cx);
                     tab.archive_restore = None;
                     tab.history = None;
                     tab.list.reset(0);
@@ -1140,9 +1156,10 @@ impl Desktop {
             }
             self.settle_archive_undo(window, cx);
         }
-        let stop_changed = self
-            .task_stops
-            .observed(self.model.read(cx).snapshot.sequence);
+        let stop_changed = self.submissions.update(cx, |sub, cx| {
+            sub.task_stops
+                .observed(self.model.read(cx).snapshot.sequence)
+        });
         self.observe_status_requests(false, cx);
         if changes.checkout_or_terminal_turn || new_activity_workspace {
             self.refresh_activity_checkouts(cx);
@@ -1331,78 +1348,8 @@ impl Desktop {
         cx.notify();
     }
 
-    fn send(&mut self, purpose: Purpose, command: Command, cx: &mut Cx) -> bool {
-        let target = matches!(&command, Command::Interrupt { .. }).then(|| {
-            bytebite_code_native_client::workspace_access::LocalTarget::stop(
-                &self.model.read(cx).snapshot.epoch,
-            )
-        });
-        self.send_observed(purpose, command, target, cx)
-    }
-
-    fn send_observed(
-        &mut self,
-        purpose: Purpose,
-        command: Command,
-        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
-        cx: &mut Cx,
-    ) -> bool {
-        let token = command.id().to_owned();
-        if let Command::StopBackgroundTask {
-            session_id,
-            task_id,
-            ..
-        } = &command
-            && !self.task_stops.begin(&token, session_id, task_id)
-        {
-            return false;
-        }
-        let result = self.try_submit(purpose, command, target);
-        if let Err(message) = result {
-            self.task_stops.refused(&token);
-            self.configuration.rejected(&token);
-            self.notices.show(message.into(), cx);
-        }
-        cx.notify();
-        result.is_ok()
-    }
-
-    // Only explicit choices leave a failed configuration guard and a notice.
-    // The caller rolls back a refused automatic choice without blocking input.
-    fn try_submit(
-        &mut self,
-        purpose: Purpose,
-        command: Command,
-        target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
-    ) -> Result<(), &'static str> {
-        if !matches!(
-            &command,
-            Command::SelectSession { .. } | Command::RestoreSession { .. }
-        ) && command.session_id().is_some_and(|id| {
-            self.tabs.values().any(|t| {
-                t.archive
-                    .as_ref()
-                    .is_some_and(|row| row.details.session_id == id)
-            })
-        }) {
-            return Err("This session is archived. Restore it first.");
-        }
-        self.configuration.begin(&command)?;
-        // A broken event subscription must not strand a running provider.
-        // The in-process engine still validates the runtime and epoch.
-        let stop = target.is_some() && matches!(&command, Command::Interrupt { .. });
-        if (!self.online && !stop)
-            || self.closing()
-            || !self.dispatch.submit(purpose, command, target)
-        {
-            Err("The engine is busy or disconnected. Nothing was sent.")
-        } else {
-            Ok(())
-        }
-    }
-
     fn save_setting(&mut self, key: &str, value: serde_json::Value, cx: &mut Cx) {
-        self.send(
+        self.submissions.send(
             Purpose::Other,
             Command::SaveSetting {
                 command_id: id(),

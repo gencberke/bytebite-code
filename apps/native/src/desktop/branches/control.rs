@@ -212,7 +212,7 @@ impl Tab {
 impl Desktop {
     pub(super) fn side_turn(&self, key: TabId, cx: &App) -> Option<&TurnOverview> {
         // Closing a side chat also needs a fresh background-task and approval state.
-        if !self.online || self.tabs.get(&key)?.control().is_none() {
+        if !self.submissions.read(cx).online || self.tabs.get(&key)?.control().is_none() {
             return None;
         }
         self.side_stop_turn(key, cx)
@@ -319,7 +319,7 @@ impl Desktop {
                 }
                 tab.retained_stop = None;
                 tab.fallback_control = Some(Box::new(control));
-                if this.online && parent.is_some() {
+                if this.submissions.read(cx).online && parent.is_some() {
                     this.sync_close(w, cx);
                 }
                 cx.notify();

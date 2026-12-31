@@ -116,7 +116,7 @@ impl Desktop {
         let state = self.valid_details(cx)?;
         let tab = self.tabs.get(&state.key)?;
         let control = tab.control()?;
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.state(cx).covered()
             || self.closing()
             || self.switching_peer

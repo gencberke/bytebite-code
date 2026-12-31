@@ -140,7 +140,12 @@ impl Desktop {
             return false;
         };
         let tab = &self.tabs[&key];
-        if let Some(block) = self.configuration.blocked(Some(parent)) {
+        if let Some(block) = self
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(Some(parent))
+        {
             self.notices.show(block.into(), cx);
             cx.notify();
             return true;
@@ -229,7 +234,11 @@ impl Desktop {
         if closing {
             return Some(body.child(self.close_controls(key, p, cx)));
         }
-        let block = self.configuration.blocked(Some(parent));
+        let block = self
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(Some(parent));
         if let Some(reason) = block {
             controls = controls.child(caption(reason, p));
         } else if tab.checking_delivery {
@@ -243,7 +252,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, w, cx| {
-                    if this.online && this.active_conversation(key, cx) {
+                    if this.submissions.read(cx).online && this.active_conversation(key, cx) {
                         this.check_delivery(key, w, cx);
                         this.focus_conversation(key, w, cx);
                     }
@@ -258,7 +267,7 @@ impl Desktop {
         }) {
             controls = controls.child(caption("Stopping…", p));
         } else if let Some(turn) = active.filter(|t| t.status == TurnStatus::Working) {
-            if let Some(hint) = self.offline_stop_hint(tab, p) {
+            if let Some(hint) = self.offline_stop_hint(tab, p, cx) {
                 body = body.child(hint);
             }
             let turn = turn.id.clone();

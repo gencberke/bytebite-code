@@ -353,7 +353,12 @@ impl Desktop {
         let mut controls = row()
             .gap(px(4.))
             .child(self.side_settings(key, p, cx).flex_1());
-        if let Some(reason) = self.configuration.blocked(Some(parent)) {
+        if let Some(reason) = self
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(Some(parent))
+        {
             controls = controls.child(caption(reason, p));
         } else if !editor.draft.outgoing_text().trim().is_empty() {
             controls = controls.child(

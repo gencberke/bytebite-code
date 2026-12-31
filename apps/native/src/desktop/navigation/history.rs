@@ -112,7 +112,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn navigation_target(&self, back: bool, cx: &App) -> Option<usize> {
         let nav = &self.navigation;
-        if !self.online
+        if !self.submissions.read(cx).online
             || nav.deferred_selection
             || nav.pending.is_some()
             || self.closing()
@@ -166,7 +166,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> bool {
         origin == self.state(cx).focused_tab()
-            && self.online
+            && self.submissions.read(cx).online
             && !self.closing()
             && self.page_allows_history(index, cx)
             && self.can_leave_page(cx)

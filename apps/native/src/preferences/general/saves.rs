@@ -364,7 +364,9 @@ impl Preferences {
             .on_change(cx.listener(move |this, enabled: &bool, _, cx| {
                 let form = &mut this.general_state.saves.unattended[field as usize];
                 form.choose(*enabled, |command| {
-                    this.dispatch.send(Purpose::Preferences, command)
+                    this.submissions
+                        .read(cx)
+                        .local(Purpose::Preferences, command, None)
                 });
                 cx.notify();
             }));
@@ -412,7 +414,9 @@ impl Preferences {
                     this.refresh_preference(token, cx);
                 } else {
                     form.submit(true, |command| {
-                        this.dispatch.send(Purpose::Preferences, command)
+                        this.submissions
+                            .read(cx)
+                            .local(Purpose::Preferences, command, None)
                     });
                     cx.notify();
                 }
@@ -478,7 +482,9 @@ impl Preferences {
             .saves
             .transcript
             .submit(retry, |command| {
-                self.dispatch.send(Purpose::Preferences, command)
+                self.submissions
+                    .read(cx)
+                    .local(Purpose::Preferences, command, None)
             });
         cx.notify();
     }
@@ -493,7 +499,9 @@ impl Preferences {
             .saves
             .title
             .replace_title(expected, next, |command| {
-                self.dispatch.send(Purpose::Preferences, command)
+                self.submissions
+                    .read(cx)
+                    .local(Purpose::Preferences, command, None)
             });
         cx.notify();
     }
@@ -552,7 +560,9 @@ impl Preferences {
             self.submit_transcript(false, cx);
         } else if let Some(form) = saves.choices.iter_mut().find(|f| f.sending(token)) {
             form.finish_choice(token, outcome, |command| {
-                self.dispatch.send(Purpose::Preferences, command)
+                self.submissions
+                    .read(cx)
+                    .local(Purpose::Preferences, command, None)
             });
             cx.notify();
         } else if let Some(form) = saves.unattended.iter_mut().find(|f| f.sending(token)) {

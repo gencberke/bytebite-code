@@ -133,7 +133,7 @@ impl Desktop {
                 p,
                 cx,
                 move |s, w, cx| {
-                    if !current(s, cx) || s.state(cx).covered() || !s.online {
+                    if !current(s, cx) || s.state(cx).covered() || !s.submissions.read(cx).online {
                         return;
                     }
                     if let Some(child) = s.model.read(cx).session(&dest) {

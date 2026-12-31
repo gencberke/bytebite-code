@@ -49,7 +49,7 @@ impl Desktop {
                 cx,
             );
             self.dismiss(cx);
-        } else if self.send(Purpose::Other, command, cx) {
+        } else if self.submissions.send(Purpose::Other, command, cx) {
             self.dismiss(cx);
         }
         cx.notify();

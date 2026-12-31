@@ -212,7 +212,7 @@ impl Desktop {
         choice: Choice,
         cx: &App,
     ) -> bool {
-        if !self.online || self.closing() || self.restarts.busy(target) {
+        if !self.submissions.read(cx).online || self.closing() || self.restarts.busy(target) {
             return false;
         }
         if choice == Choice::Cancel {
@@ -229,7 +229,12 @@ impl Desktop {
             && !tab.uncertain
             && tab.pending_branch.is_none()
             && row.continuation_unavailable_reason.is_none()
-            && self.configuration.blocked(Some(&row.id)).is_none()
+            && self
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(Some(&row.id))
+                .is_none()
             && (choice != Choice::Schedule || row.side_chat_parent_id.is_none())
             && !self
                 .model
@@ -285,7 +290,7 @@ impl Desktop {
                 return;
             };
             let token = command.id().to_owned();
-            if this.send(Purpose::Restart, command, cx) {
+            if this.submissions.send(Purpose::Restart, command, cx) {
                 this.restarts.pending.insert(token, target.clone());
             }
         })
@@ -389,7 +394,7 @@ impl Desktop {
             .pending
             .retain(|_, target| target.current(self.model.read(cx)));
         if self.closing()
-            || !self.online
+            || !self.submissions.read(cx).online
             || self
                 .model
                 .read(cx)

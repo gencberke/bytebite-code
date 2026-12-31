@@ -71,6 +71,19 @@ impl Preferences {
             .child(self.diagnostics(cx))
     }
 
+    #[cfg(feature = "driver")]
+    pub fn driver_compact_sidebar(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.visible {
+            return false;
+        }
+        self.save(
+            SIDEBAR,
+            replace_field(self.editing_value(SIDEBAR), &["cards", "layout"], "compact"),
+            cx,
+        );
+        self.notice.is_none()
+    }
+
     pub(super) fn sidebar(&self, cx: &Context<Self>) -> Div {
         let saved = self.value(SIDEBAR);
         let layout = saved["cards"]["layout"].as_str().unwrap_or("reply");

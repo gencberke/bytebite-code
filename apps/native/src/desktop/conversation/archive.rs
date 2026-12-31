@@ -46,7 +46,7 @@ impl Desktop {
                 .is_some_and(|session| self.archive.read(cx).restoring(session))
         {
             bar = bar.child(caption("Restoring…", p));
-        } else if self.online && tab.opening.is_none() {
+        } else if self.submissions.read(cx).online && tab.opening.is_none() {
             if tab.history.is_some() {
                 let restore = action(
                     format!("restore-archive-{key}"),
@@ -55,7 +55,7 @@ impl Desktop {
                     cx,
                     move |this, window, cx| {
                         if this.state(cx).covered()
-                            || !this.online
+                            || !this.submissions.read(cx).online
                             || this.closing()
                             || !this.state(cx).visible_tabs(&this.tabs).any(|k| k == key)
                         {
@@ -89,7 +89,7 @@ impl Desktop {
                             command_id: token.clone(),
                             session_id: session.clone(),
                         };
-                        if this.send_observed(
+                        if this.submissions.send_observed(
                             Purpose::TranscriptRestore,
                             command,
                             Some(archive.restore_target()),

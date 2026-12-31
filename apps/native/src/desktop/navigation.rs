@@ -61,6 +61,21 @@ struct Traversal {
 }
 
 impl Tab {
+    pub(super) fn set_archive(
+        &mut self,
+        entry: Option<bytebite_code_native_client::workspace_access::LocalArchiveEntry>,
+        submissions: &Entity<Submissions>,
+        cx: &mut App,
+    ) {
+        if let Some(old) = self.archive.take() {
+            submissions.update(cx, |s, _| s.archive_changed(&old.details.session_id, false));
+        }
+        if let Some(row) = &entry {
+            submissions.update(cx, |s, _| s.archive_changed(&row.details.session_id, true));
+        }
+        self.archive = entry;
+    }
+
     pub(super) fn ordinary_session(&self) -> Option<&str> {
         self.session.as_deref().filter(|_| self.archive.is_none())
     }
@@ -372,11 +387,11 @@ impl Desktop {
             .window_state
             .update(cx, |state, _| state.layout.open(anchor, key, replace))
         {
-            self.tabs.remove(&key);
+            self.remove_tab(key, cx);
             return false;
         }
         if replace {
-            self.tabs.remove(&anchor);
+            self.remove_tab(anchor, cx);
             self.pages.remove_tab(anchor);
         }
         true
@@ -391,7 +406,7 @@ impl Desktop {
         let session = entry.details.session_id.clone();
         // Keep the user's current surface and selection on any refusal. The
         // connection bar or the in-progress action already explains a block.
-        if !self.online || !self.dismiss(cx) {
+        if !self.submissions.read(cx).online || !self.dismiss(cx) {
             return;
         }
         if self.model.read(cx).session(&session).is_some() {
@@ -427,7 +442,7 @@ impl Desktop {
             key
         };
         let tab = self.tabs.get_mut(&key).unwrap();
-        tab.archive = Some(entry);
+        tab.set_archive(Some(entry), &self.submissions, cx);
         tab.history = None;
         tab.list.reset(0);
         self.load(key, None, w, cx);
@@ -549,7 +564,7 @@ impl Desktop {
             if self.readers.contains(anchor) {
                 let mut next = self.state(cx).layout.clone();
                 if !next.open(anchor, key, false) || !self.prepare_readers(&next, window, cx) {
-                    self.tabs.remove(&key);
+                    self.remove_tab(key, cx);
                     return;
                 }
             }
@@ -722,7 +737,7 @@ impl Desktop {
     }
 
     pub(super) fn flush_selection(&mut self, cx: &mut Cx) {
-        if self.online
+        if self.submissions.read(cx).online
             && !self.closing()
             && self.navigation.deferred_selection
             && self.navigation.pending.is_none()
@@ -783,9 +798,11 @@ impl Desktop {
         // and retry only the current one when the ordinary lane has room.
         // Back and Forward still require admission before moving the cursor.
         let sent = if destination.is_none() {
-            self.online && !self.closing() && self.dispatch.send(Purpose::Selection, command)
+            self.submissions
+                .read(cx)
+                .passive(Purpose::Selection, command)
         } else {
-            self.send(Purpose::Selection, command, cx)
+            self.submissions.send(Purpose::Selection, command, cx)
         };
         self.navigation.deferred_selection = !sent && destination.is_none();
         let traversal = destination.map(|index| Traversal {
@@ -944,6 +961,12 @@ impl Desktop {
         self.ready_to_remove(key, cx) && (self.readers.contains(key) || self.persist(key, cx))
     }
 
+    pub(super) fn remove_tab(&mut self, key: TabId, cx: &mut App) -> Option<Tab> {
+        let mut tab = self.tabs.remove(&key)?;
+        tab.set_archive(None, &self.submissions, cx);
+        Some(tab)
+    }
+
     pub(super) fn forget_tab(
         &mut self,
         key: TabId,
@@ -951,7 +974,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.tabs.remove(&key).is_none() {
+        if self.remove_tab(key, cx).is_none() {
             return;
         }
         self.pages.remove_tab(key);
@@ -1115,7 +1138,7 @@ impl Desktop {
         }
         if !self.prepare_readers(&layout, w, cx) {
             if !self.state(cx).layout.keys().contains(&key) {
-                self.tabs.remove(&key);
+                self.remove_tab(key, cx);
             }
             return;
         }

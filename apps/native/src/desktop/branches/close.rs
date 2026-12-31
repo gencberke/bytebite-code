@@ -55,7 +55,7 @@ impl Desktop {
     pub(super) fn ask_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
         if !self.active_conversation(key, cx)
             || self.state(cx).covered()
-            || !self.online
+            || !self.submissions.read(cx).online
             || self.closing()
         {
             return;
@@ -230,7 +230,7 @@ impl Desktop {
         if background {
             let command_id = id();
             job.waiting.insert(command_id.clone());
-            if !self.send(
+            if !self.submissions.send(
                 Purpose::StopAllTasks,
                 Command::StopAllBackgroundTasks {
                     command_id,
@@ -262,7 +262,7 @@ impl Desktop {
             return;
         }
         let command_id = id();
-        if !self.send(
+        if !self.submissions.send(
             Purpose::SideChat,
             Command::SetSideChatClosed {
                 command_id: command_id.clone(),
@@ -414,7 +414,7 @@ impl Desktop {
                 {
                     let command_id = id();
                     job.waiting.insert(command_id.clone());
-                    if !self.send(
+                    if !self.submissions.send(
                         Purpose::SideChat,
                         Command::SetSideChatClosed {
                             command_id,

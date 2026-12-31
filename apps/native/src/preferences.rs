@@ -13,7 +13,8 @@ mod switch;
 mod work;
 
 use crate::archive::LocalArchive;
-use crate::dispatch::{Dispatch, Purpose, StatusRequests};
+use crate::dispatch::{Purpose, StatusRequests};
+use crate::submissions::Submissions;
 use crate::{
     connection::Model,
     remote::Remote,
@@ -131,7 +132,7 @@ pub struct Preferences {
     archive: Entity<LocalArchive>,
     panel_width: f32,
     look: appearance::Look,
-    dispatch: Dispatch,
+    submissions: Entity<Submissions>,
     status_requests: Entity<StatusRequests>,
     scene: Entity<Scene>,
     focus: FocusHandle,
@@ -171,7 +172,7 @@ impl Preferences {
     pub fn new(
         host: &crate::host::Host,
         remote: Remote,
-        dispatch: Dispatch,
+        submissions: Entity<Submissions>,
         views: SharedViews,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -217,7 +218,7 @@ impl Preferences {
             general_state: general::GeneralState::new(host, cx),
             login: Default::default(),
             notification_state: Default::default(),
-            dispatch,
+            submissions,
             status_requests,
             scene,
             focus: cx.focus_handle(),
@@ -487,7 +488,7 @@ impl Preferences {
         } else {
             Purpose::Preferences
         };
-        let submitted = self.dispatch.submit(purpose, command, target);
+        let submitted = self.submissions.read(cx).local(purpose, command, target);
         self.notice = if submitted {
             if let Some(event) = sidebar {
                 cx.emit(event);

@@ -22,6 +22,7 @@ import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { parseArgs } from 'node:util'
 import { journeys, checkDelivery } from './journeys.mjs'
+import { submissions, checkSubmissions } from './submissions.mjs'
 import { initializeWorkspace, privateEnvironment } from './scratch.mjs'
 
 const { values } = parseArgs({
@@ -53,8 +54,9 @@ assert.ok(values.bin, 'pass the directory containing a driver build and scripted
 assert.ok(!values.case || (!values.steps && !values.reply && !values['first-run']), 'use --case on its own')
 const name = values.case ?? (values.steps || values.reply || values['first-run'] ? 'custom' : 'main')
 assert.ok(!name.startsWith('mac-') || process.platform === 'darwin', name + ' needs AppKit')
-assert.ok(!values.case || values.case === 'main' || Object.hasOwn(journeys, name), 'unknown journey')
-const journey = Object.hasOwn(journeys, name) ? journeys[name] : {}
+const submission = Object.hasOwn(submissions, name)
+assert.ok(!values.case || values.case === 'main' || submission || Object.hasOwn(journeys, name), 'unknown journey')
+const journey = submission ? submissions[name] : Object.hasOwn(journeys, name) ? journeys[name] : {}
 const generatedFiles = name === 'generated-files'
 const replyImages = name === 'reply-gallery' || name === 'reply-image-tail'
 const video = name === 'panel-video'
@@ -95,6 +97,7 @@ const largeOutput = name === 'large-output' || name === 'archive-session'
 const streamReply = name === 'stream-reply' || name === 'delta-reply' || name === 'tail-reply'
 
 function peerScenario() {
+  if (submission && journey.scenario) return journey.scenario
   if (multi) return 'question'
   if (journey.approval) return 'approval-command'
   if (delegateParked) return 'delegate-wait'
@@ -309,7 +312,7 @@ for (const flag of ['more', 'interrupt-terminal']) await writeFile(join(control,
 if (journey.approval?.command) await writeFile(join(control, 'review-command'), journey.approval.command)
 if (questionPair) await writeFile(join(control, name === 'question-receipt' ? 'long-receipt' : 'long-question'), '')
 if (largeOutput) await writeFile(join(workspace, 'large-command-source.txt'), journey.source)
-if (name === 'large-diff') await writeFile(join(control, 'continue'), '')
+if (name === 'large-diff' || name === 'submission-restart') await writeFile(join(control, 'continue'), '')
 if (name === 'long-reply') {
   await writeFile(join(workspace, 'large-reply-source.md'), journey.source())
   await writeFile(join(workspace, 'large-command-source.txt'), 'Completed')
@@ -1153,6 +1156,8 @@ try {
     assert.equal(completed.turn_id, selected.turn_id)
     assert.equal(completed.multi_answer_exact, true)
     providerDispatches = prompts.length
+  } else if (submission) {
+    providerDispatches = checkSubmissions(name, parseLines(wire), events)
   } else {
     providerDispatches = checkDelivery(name, parseLines(wire), events, beforeRetry)
   }

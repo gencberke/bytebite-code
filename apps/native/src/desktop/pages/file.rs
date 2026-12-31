@@ -60,7 +60,7 @@ impl Desktop {
         };
         self.state(cx).active == page.tab
             && self.show_inspector
-            && self.online
+            && self.submissions.read(cx).online
             && self.model.read(cx).snapshot.epoch == file.epoch
             && self.inspector.entity_id() == file.panel
             && self.inspector.read(cx).html_id() == Some(page.id.as_str())
@@ -84,7 +84,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if !self.online
+        if !self.submissions.read(cx).online
             || !self.show_inspector
             || !window.is_window_active()
             || self.pages_covered(window, cx)

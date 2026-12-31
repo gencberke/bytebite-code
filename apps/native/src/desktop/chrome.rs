@@ -1104,12 +1104,14 @@ impl Desktop {
                     cx.notify();
                 }
             }))
-            .when(!self.online, |el| el.child(self.connection_bar(cx)))
+            .when(!self.submissions.read(cx).online, |el| {
+                el.child(self.connection_bar(cx))
+            })
             .child(main);
         if sidebar > 0. {
             area = area.child(
                 self.resize_bar(None, sidebar, cx)
-                    .when(!self.online, |el| el.top(px(2. * BAR))),
+                    .when(!self.submissions.read(cx).online, |el| el.top(px(2. * BAR))),
             );
         }
         if self.upgrade_notice
@@ -1176,7 +1178,11 @@ impl Desktop {
                 area = area.child(
                     div()
                         .absolute()
-                        .top(px(if self.online { 48. } else { 48. + BAR }))
+                        .top(px(if self.submissions.read(cx).online {
+                            48.
+                        } else {
+                            48. + BAR
+                        }))
                         .right(px(12.))
                         .w(px(384.))
                         .occlude()
@@ -1756,7 +1762,7 @@ impl Render for Desktop {
             self.sidebar_clock = None;
             self.sync_activity_computers(false, cx);
             root = root.bg(p.background);
-            if !self.online {
+            if !self.submissions.read(cx).online {
                 root = root
                     .child(self.connection_bar(cx))
                     .child(fill().relative().min_h_0().child(view));
@@ -1767,7 +1773,9 @@ impl Render for Desktop {
             root = root.child(self.workbench(window, cx));
         }
         if let Some(problem) = self.storage_notice(cx) {
-            root = root.child(problem.when(!self.online, |el| el.top(px(42. + BAR))));
+            root = root.child(problem.when(!self.submissions.read(cx).online, |el| {
+                el.top(px(42. + BAR))
+            }));
         } else if let Some(notice) = self.notices.read(cx).text.as_deref().or_else(|| {
             if self.preferences.read(cx).showing_notifications() {
                 None
@@ -1783,7 +1791,7 @@ impl Render for Desktop {
             root = root.child(
                 row()
                     .absolute()
-                    .top(px(if self.online {
+                    .top(px(if self.submissions.read(cx).online {
                         BAR + 16.
                     } else {
                         2. * BAR + 16.

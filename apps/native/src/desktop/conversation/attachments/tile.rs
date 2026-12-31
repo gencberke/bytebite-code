@@ -139,7 +139,7 @@ impl Desktop {
             .overflow_hidden()
             .bg(p.code);
         let tab = &self.tabs[&key];
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.closing()
             || self.state(cx).covered()
             || !self.visible_conversation(key, cx)

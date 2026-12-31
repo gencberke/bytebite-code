@@ -229,7 +229,7 @@ impl Desktop {
             ..selection.clone()
         };
         if let Some(command) = self.selection_command(key, next, cx) {
-            self.send(Purpose::WorkSettings, command, cx);
+            self.submissions.send(Purpose::WorkSettings, command, cx);
         }
     }
 }

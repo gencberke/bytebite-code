@@ -54,7 +54,7 @@ impl Recovery {
 
 impl Desktop {
     pub(super) fn schedule_reconnect(&mut self, window: &Window, cx: &mut Cx) {
-        if self.online
+        if self.submissions.read(cx).online
             || self.closing()
             || self.recovery.connecting()
             || self.recovery.wait.is_some()
@@ -80,7 +80,7 @@ impl Desktop {
                         }
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline => {
-                            this.online = false;
+                            this.submissions.update(cx, |sub, _| sub.online = false);
                             this.sidebar_state.undo.disconnect();
                             this.responses.cancel_question_advances();
                             let mut interrupted = false;
@@ -112,7 +112,7 @@ impl Desktop {
     }
 
     pub(super) fn reconnect(&mut self, window: &mut Window, cx: &mut Cx) {
-        if self.online || self.closing() || !self.recovery.begin() {
+        if self.submissions.read(cx).online || self.closing() || !self.recovery.begin() {
             return;
         }
         cx.notify();
@@ -122,7 +122,7 @@ impl Desktop {
             let result = task.await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.recovery.connecting = false;
-                if this.online || this.closing() {
+                if this.submissions.read(cx).online || this.closing() {
                     return;
                 }
                 match result {
@@ -164,7 +164,8 @@ impl Desktop {
         if self.model.read(cx).snapshot.epoch != model.snapshot.epoch {
             self.cancel_pending_copies(cx);
             self.stops.clear();
-            self.task_stops = Default::default();
+            self.submissions
+                .update(cx, |sub, _| sub.task_stops = Default::default());
             self.close_search(window, cx);
         }
         self.recovery.backoff.subscribed = Some(Instant::now());
@@ -176,7 +177,7 @@ impl Desktop {
         {
             self.reconcile_branch(next, cx);
         }
-        let was_offline = !self.online;
+        let was_offline = !self.submissions.read(cx).online;
         let settings_changed = self.model.read(cx).settings.sequence != model.settings.sequence;
         model.reads = self
             .model
@@ -224,14 +225,16 @@ impl Desktop {
             self.usage_watch.updated = Default::default();
         }
         self.observe_status_requests(new_epoch, cx);
-        self.task_stops
-            .observed(self.model.read(cx).snapshot.sequence);
+        self.submissions.update(cx, |sub, cx| {
+            sub.task_stops
+                .observed(self.model.read(cx).snapshot.sequence)
+        });
         let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
         self.refresh_activity_checkouts(cx);
         self.awake
             .sync(&self.model.read(cx).settings, &self.model.read(cx).snapshot);
         self.reconcile_panels(!new_epoch, cx);
-        self.online = true;
+        self.submissions.update(cx, |sub, _| sub.online = true);
         self.reconcile_queue_edits(window, cx);
         self.sync_configuration(cx);
         // A fresh subscription can carry later settings even when the
@@ -277,7 +280,7 @@ impl Desktop {
                             .and_then(|id| self.model.read(cx).session(id))
                             .is_some_and(|s| s.archive.is_none())
                     {
-                        tab.archive = None;
+                        tab.set_archive(None, &self.submissions, cx);
                     }
                     tab.archive_restore = None;
                     tab.retain_stop(

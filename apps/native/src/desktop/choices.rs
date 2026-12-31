@@ -1,7 +1,6 @@
 //! The composer submits engine revisions captured by the visible controls.
 //! Never carry a workspace or a provider choice into an unrelated session.
 pub(super) mod accounts;
-pub(super) mod configuration;
 pub(super) mod model;
 pub(super) mod permissions;
 pub(super) mod workspace;
@@ -11,18 +10,18 @@ use bytebite_code_contracts::ProviderCheck;
 impl Desktop {
     pub(super) fn check_accounts_on_focus(&mut self, cx: &App) {
         let snapshot = &self.model.read(cx).snapshot;
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.closing()
             || self.storage_unavailable(cx)
             || snapshot.runtime_recovery_error.is_some()
-            || self.configuration.changing_draft()
+            || self.submissions.read(cx).configuration.changing_draft()
         {
             return;
         }
         for provider_instance in self.focus_checks.due(Instant::now(), snapshot) {
             // These checks are passive. Do not queue retries or replace a user's
             // notice if the ordinary lane is already full.
-            if !self.dispatch.send(
+            if !self.submissions.read(cx).passive(
                 Purpose::Other,
                 Command::RecheckProvider {
                     command_id: id(),
@@ -65,7 +64,7 @@ impl Desktop {
         self.initial_provider.deferred = self.state(cx).covered()
             || self.state(cx).popover.is_some()
             || self.initial_provider.confirming_permissions;
-        let can_select = self.online
+        let can_select = self.submissions.read(cx).online
             && !self.closing()
             && !self.storage_unavailable(cx)
             && self
@@ -74,7 +73,12 @@ impl Desktop {
                 .snapshot
                 .runtime_recovery_error
                 .is_none()
-            && self.configuration.blocked(None).is_none()
+            && self
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(None)
+                .is_none()
             && !self.initial_provider.deferred
             && self.tabs.get(&self.state(cx).active).is_some_and(|tab| {
                 tab.session.is_none()
@@ -97,13 +101,12 @@ impl Desktop {
             provider_instance: selection.provider_instance.clone(),
         };
         if self
-            .try_submit(Purpose::InitialProvider, command, None)
-            .is_ok()
+            .submissions
+            .update(cx, |sub, _| sub.initial_provider(command))
         {
             self.initial_provider.submitted(token, selection);
             cx.notify();
         } else {
-            self.configuration.cancel_initial(&token);
             self.initial_provider.deferred = true;
         }
     }
@@ -200,7 +203,7 @@ impl Desktop {
                     Ok(Ok(Some(paths))) => {
                         if let Some(path) = paths.first().and_then(|p| p.to_str()) {
                             if project {
-                                this.send(
+                                this.submissions.send(
                                     Purpose::WorkSettings,
                                     Command::AddProject {
                                         command_id: id(),

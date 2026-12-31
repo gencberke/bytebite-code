@@ -1,10 +1,10 @@
 //! A receipt and its engine updates can arrive in either order. Keep the
 //! entire AddProject → SelectProvider → Configure chain under one draft guard.
-use crate::desktop::TabId;
+type TabId = u64;
 use bytebite_code_contracts::{Command, CommandReceipt, DraftState, SwitchBranchRequest};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Target {
+pub struct Target {
     pub workspace: String,
     pub project_id: Option<String>,
     pub instance: Option<String>,
@@ -12,7 +12,7 @@ pub(super) struct Target {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Step {
+pub enum Step {
     Added(Target),
     Selected(Target),
     Configured(Target),
@@ -24,9 +24,9 @@ pub(super) enum Step {
 }
 
 #[derive(Default)]
-pub(in crate::desktop) struct Configuration {
+pub struct Configuration {
     changes: Vec<Change>,
-    // Consumed synchronously by Desktop::send. A project Configure can carry
+    // Consumed synchronously by Submissions::send. A project Configure can carry
     // a suggested model, but it is still a target change, not a model edit.
     workspace: Option<Step>,
 }
@@ -82,11 +82,19 @@ impl Kind {
 }
 
 impl Configuration {
-    pub(super) fn stage(&mut self, step: Step) {
+    pub(super) fn accepts(command: &Command, purpose: crate::dispatch::Purpose) -> bool {
+        use crate::dispatch::Purpose::*;
+        match Kind::from(command) {
+            Some(Kind::Provider) => matches!(purpose, InitialProvider | WorkSettings),
+            Some(_) => purpose == WorkSettings,
+            None => !matches!(purpose, InitialProvider | WorkSettings),
+        }
+    }
+    pub fn stage(&mut self, step: Step) {
         self.workspace = Some(step);
     }
 
-    pub(in crate::desktop) fn blocked(&self, session: Option<&str>) -> Option<&'static str> {
+    pub fn blocked(&self, session: Option<&str>) -> Option<&'static str> {
         let change = self
             .changes
             .iter()
@@ -98,13 +106,13 @@ impl Configuration {
         })
     }
 
-    pub(in crate::desktop) fn awaiting_projection(&self) -> bool {
+    pub fn awaiting_projection(&self) -> bool {
         self.changes
             .iter()
             .any(|change| matches!(change.state, State::Applied(_)))
     }
 
-    pub(in crate::desktop) fn changing_draft(&self) -> bool {
+    pub fn changing_draft(&self) -> bool {
         self.changes
             .iter()
             .any(|change| change.session.is_none() && !matches!(change.state, State::Failed))
@@ -112,7 +120,7 @@ impl Configuration {
 
     /// A new explicit selection in the current checkout supersedes a failed
     /// checkout attempt. It cannot resolve an unrelated permission or project error.
-    pub(in crate::desktop) fn chose_current_checkout(&mut self) {
+    pub fn chose_current_checkout(&mut self) {
         self.changes.retain(|change| {
             !(change.session.is_none()
                 && change.kind == Kind::Checkout
@@ -120,7 +128,7 @@ impl Configuration {
         });
     }
 
-    pub(super) fn retry_provider(&self) -> bool {
+    pub fn retry_provider(&self) -> bool {
         self.changes.iter().any(|c| {
             c.session.is_none()
                 && matches!(c.state, State::Failed)
@@ -128,7 +136,7 @@ impl Configuration {
         })
     }
 
-    pub(in crate::desktop) fn begin(&mut self, command: &Command) -> Result<(), &'static str> {
+    pub fn begin(&mut self, command: &Command) -> Result<(), &'static str> {
         let Some(mut kind) = Kind::from(command) else {
             return Ok(());
         };
@@ -203,12 +211,7 @@ impl Configuration {
 
     /// The command must both succeed and publish the transition from the
     /// selected worktree to this project's checkout. Either can arrive first.
-    pub(in crate::desktop) fn after_checkout(
-        &mut self,
-        token: &str,
-        key: TabId,
-        request: SwitchBranchRequest,
-    ) {
+    pub fn after_checkout(&mut self, token: &str, key: TabId, request: SwitchBranchRequest) {
         if let Some(change) = self.pending(token)
             && change.kind == Kind::Checkout
         {
@@ -220,7 +223,7 @@ impl Configuration {
         }
     }
 
-    pub(in crate::desktop) fn draft_changed(&mut self, old: &DraftState, new: &DraftState) -> bool {
+    pub fn draft_changed(&mut self, old: &DraftState, new: &DraftState) -> bool {
         if old.work_mode_revision == new.work_mode_revision {
             return false;
         }
@@ -262,7 +265,7 @@ impl Configuration {
             && old.launch_workspace.is_none()
     }
 
-    pub(in crate::desktop) fn rejected(&mut self, token: &str) {
+    pub fn rejected(&mut self, token: &str) {
         if let Some(change) = self.pending(token) {
             change.state = State::Failed;
         }
@@ -270,7 +273,7 @@ impl Configuration {
 
     /// Withdraw only the pending draft provider change for a passive initial
     /// selection refused at admission or by the engine. Explicit failures stay guarded.
-    pub(in crate::desktop) fn cancel_initial(&mut self, token: &str) {
+    pub fn cancel_initial(&mut self, token: &str) {
         self.changes.retain(|change| {
             !(change.session.is_none()
                 && change.kind == Kind::Provider
@@ -278,12 +281,7 @@ impl Configuration {
         });
     }
 
-    pub(in crate::desktop) fn receipt(
-        &mut self,
-        token: &str,
-        receipt: &Result<CommandReceipt, String>,
-        through: u32,
-    ) {
+    pub fn receipt(&mut self, token: &str, receipt: &Result<CommandReceipt, String>, through: u32) {
         let Some(change) = self.pending(token) else {
             return;
         };
@@ -314,7 +312,7 @@ impl Configuration {
         change.state = State::Applied(through);
     }
 
-    pub(super) fn observe(
+    pub fn observe(
         &mut self,
         sequence: u32,
         draft: Option<(&str, Option<&str>, &str)>,
@@ -361,7 +359,7 @@ impl Configuration {
         next
     }
 
-    pub(in crate::desktop) fn remove(&mut self, session: &str) {
+    pub fn remove(&mut self, session: &str) {
         self.changes
             .retain(|c| c.session.as_deref() != Some(session));
     }

@@ -177,7 +177,7 @@ impl Desktop {
                         } else {
                             let token = id();
                             source.update(cx, |view, cx| view.wait_for_selection(cx));
-                            if this.send(
+                            if this.submissions.send(
                                 Purpose::Selection,
                                 Command::SelectSession {
                                     command_id: token.clone(),
@@ -303,7 +303,7 @@ impl Desktop {
                 }
             }
             Theme(mode) => {
-                if !self.online
+                if !self.submissions.read(cx).online
                     || self.closing()
                     || !self
                         .preferences
@@ -342,7 +342,7 @@ impl Desktop {
                         self.create_fork(self.state(cx).active, &session_id, point, false, cx)
                     }
                     Pin(pinned) if s.pinned != *pinned => {
-                        self.send(
+                        self.submissions.send(
                             Purpose::Other,
                             Command::PinSession {
                                 command_id: id(),
@@ -353,7 +353,7 @@ impl Desktop {
                         );
                     }
                     Unread(unread) if s.unread != *unread => {
-                        self.send(
+                        self.submissions.send(
                             Purpose::Other,
                             Command::MarkSession {
                                 command_id: id(),
@@ -364,7 +364,7 @@ impl Desktop {
                         );
                     }
                     Promote(folder) if s.project_id.is_none() && s.workspace == *folder => {
-                        self.send(
+                        self.submissions.send(
                             Purpose::Other,
                             Command::PromoteFolder {
                                 command_id: id(),

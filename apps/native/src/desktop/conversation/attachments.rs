@@ -96,7 +96,7 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
 
 impl Desktop {
     fn local_attachment_session(&self, key: TabId, session: &str, cx: &App) -> bool {
-        self.online
+        self.submissions.read(cx).online
             && !self.closing()
             && !self.state(cx).covered()
             && self.visible_conversation(key, cx)

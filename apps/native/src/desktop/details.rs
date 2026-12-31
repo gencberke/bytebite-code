@@ -8,7 +8,6 @@ use bytebite_code_contracts::{
     BackgroundTask, MessageAttachment, MessageAttachmentKind, SessionAttachmentPage,
     TurnContextUsage,
 };
-pub(super) use tasks::TaskStops;
 
 pub(super) fn trigger_label(tasks: usize, children: usize) -> String {
     let mut label = "Session details".to_owned();

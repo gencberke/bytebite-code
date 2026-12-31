@@ -51,7 +51,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn retain_inherited(&mut self, cx: &App) {
         let visible = self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>();
-        let hidden = self.state(cx).covered() || !self.online;
+        let hidden = self.state(cx).covered() || !self.submissions.read(cx).online;
         self.branches.inherited.retain(|key, r| {
             !hidden
                 && visible.contains(key)
@@ -63,7 +63,7 @@ impl Desktop {
     }
 
     fn source_current(&self, key: TabId, source: &Source, cx: &App) -> bool {
-        self.online
+        self.submissions.read(cx).online
             && !self.state(cx).covered()
             && self.state(cx).visible_tabs(&self.tabs).any(|id| id == key)
             && self

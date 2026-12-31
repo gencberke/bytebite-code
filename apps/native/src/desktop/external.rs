@@ -99,7 +99,7 @@ impl Desktop {
         let snapshot = &self.model.read(cx).snapshot;
         let draft = snapshot.draft.as_ref()?;
         let tab = self.tabs.get(&key)?;
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.closing()
             || self.storage_unavailable(cx)
             || self.state(cx).on_remote_tab()
@@ -111,7 +111,12 @@ impl Desktop {
             || tab.archive.is_some()
             || tab.sending.is_some()
             || tab.uncertain
-            || self.configuration.blocked(None).is_some()
+            || self
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(None)
+                .is_some()
             || !self.state(cx).visible_tabs(&self.tabs).any(|k| k == key)
         {
             return None;

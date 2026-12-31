@@ -2,6 +2,7 @@ use super::*;
 use bytebite_code_contracts::{
     ArchiveBlocker, ArchiveDelegatedTasks, ArchiveWaitState, RunningDelegatedTask,
 };
+use bytebite_code_native::submissions::Submit as _;
 use gpui_component::input::{Input, InputState};
 
 mod archive_wait;
@@ -216,9 +217,10 @@ impl Desktop {
                     &edit.session,
                     reviewed,
                 );
-            self.send_observed(Purpose::SessionAction, command, Some(observed), cx)
+            self.submissions
+                .send_observed(Purpose::SessionAction, command, Some(observed), cx)
         } else {
-            self.send(Purpose::Other, command, cx)
+            self.submissions.send(Purpose::Other, command, cx)
         };
         if sent {
             if archive {
@@ -591,7 +593,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    this.send(
+                    this.submissions.send(
                         Purpose::Other,
                         Command::PinSession {
                             command_id: id(),
@@ -619,7 +621,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    this.send(
+                    this.submissions.send(
                         Purpose::Other,
                         Command::MarkSession {
                             command_id: id(),
@@ -682,7 +684,7 @@ impl Desktop {
                             .session(&target)
                             .is_some_and(|s| s.project_id.is_none() && s.workspace == folder)
                         {
-                            this.send(
+                            this.submissions.send(
                                 Purpose::Other,
                                 Command::PromoteFolder {
                                     command_id: id(),

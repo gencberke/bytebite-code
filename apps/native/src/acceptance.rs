@@ -1,6 +1,7 @@
 //! Explicit, one-shot driver for the real desktop and its scripted peer.
 //! Input goes through the GPUI window, never the OS event queue or clipboard.
 #![cfg(feature = "driver")]
+use bytebite_code_native::submissions::Submit;
 
 #[cfg(target_os = "linux")]
 #[path = "acceptance/x11.rs"]
@@ -282,6 +283,10 @@ enum Step {
         file: String,
     },
     ClickRetry,
+    ClickResumeLimit,
+    RefreshUsage,
+    CompactSidebar,
+    PinMissingSession,
     ClickReplyImage,
     ClickDetailImage,
     ClickExport,
@@ -677,7 +682,7 @@ impl Plan {
                     cx.update(|window, cx| -> Result<()> {
                         desktop.update(cx, |d, cx| -> Result<()> {
                             ensure!(
-                                !d.online && !d.recovery.connecting(),
+                                !d.submissions.read(cx).online && !d.recovery.connecting(),
                                 "no offline retry to control"
                             );
                             if matches!(step, Step::HoldReconnect) {
@@ -694,7 +699,7 @@ impl Plan {
                     // window. Its next subscription must repair the open menu.
                     let (workspace, session, job) = cx.update(|_, cx| -> Result<_> {
                         desktop.read_with(cx, |d, _| -> Result<_> {
-                            ensure!(!d.online, "expected a disconnected window");
+                            ensure!(!d.submissions.read(cx).online, "expected a disconnected window");
                             let [first, _] = task_pair(d, cx).context("expected two tasks")?;
                             let id = d.summary(d.state(cx).active, cx).context("missing session")?.id.clone();
                             Ok((d.host.workspace.clone(), id, first.id.clone()))
@@ -869,9 +874,9 @@ impl Plan {
                     delivery_probe = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| {
                             if matches!(step, Step::LoseAnswer) {
-                                d.dispatch.lose_answer()
+                                d.submissions.read(cx).driver().lose_answer()
                             } else {
-                                d.dispatch.lose_followup()
+                                d.submissions.read(cx).driver().lose_followup()
                             }
                         })
                     })??;
@@ -880,7 +885,7 @@ impl Plan {
                 Step::HoldQueueReceipt => {
                     ensure!(queue_wait.is_none() && first_wait.is_none(), "receipt already armed");
                     queue_wait = cx.update(|_, cx| {
-                        desktop.read_with(cx, |d, _| d.dispatch.hold_receipt(|cmd| matches!(cmd, super::Command::EditQueuedMessage { .. })))
+                        desktop.read_with(cx, |d, cx| d.submissions.read(cx).driver().hold_receipt(|cmd| matches!(cmd, super::Command::EditQueuedMessage { .. })))
                     })??;
                     ensure!(queue_wait.is_some(), "could not hold queued edit");
                 }
@@ -895,7 +900,7 @@ impl Plan {
                         "first receipt already armed"
                     );
                     first_wait = cx.update(|_, cx| {
-                        desktop.read_with(cx, |d, _| d.dispatch.hold_receipt(|cmd| matches!(cmd, super::Command::StartSession { .. })))
+                        desktop.read_with(cx, |d, cx| d.submissions.read(cx).driver().hold_receipt(|cmd| matches!(cmd, super::Command::StartSession { .. })))
                     })??;
                     ensure!(first_wait.is_some(), "could not arm first receipt");
                 }
@@ -952,7 +957,7 @@ impl Plan {
                     ensure!(held.is_none(), "dispatch already held");
                     held = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| {
-                            d.dispatch.hold_lane(matches!(step, Step::HoldControl))
+                            d.submissions.read(cx).driver().hold_lane(matches!(step, Step::HoldControl))
                         })
                     })??;
                     ensure!(held.is_some(), "could not hold dispatch");
@@ -960,7 +965,7 @@ impl Plan {
                 Step::DeleteDuringGap => {
                     let (workspace, id) = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| -> Result<_> {
-                            ensure!(!d.online && !d.recovery.connecting(), "expected an offline window");
+                            ensure!(!d.submissions.read(cx).online && !d.recovery.connecting(), "expected an offline window");
                             let [row] = d.model.read(cx).snapshot.sessions.as_slice() else {
                                 anyhow::bail!("expected one local session")
                             };
@@ -979,7 +984,7 @@ impl Plan {
                     loop {
                         let settled = cx.update(|_, cx| {
                             desktop.read_with(cx, |d, _| -> Result<bool> {
-                                ensure!(d.online && d.model.read(cx).session(id).is_none(), "stale subscription");
+                                ensure!(d.submissions.read(cx).online && d.model.read(cx).session(id).is_none(), "stale subscription");
                                 ensure!(
                                     d.tabs.values().all(|tab| tab.session.as_deref() != Some(id)),
                                     "deleted session still open"
@@ -1021,7 +1026,7 @@ impl Plan {
                     ensure!(held.is_some(), "hold dispatch before filling the lane");
                     ensure!(
                         cx.update(
-                            |_, cx| desktop.read_with(cx, |d, _| d.dispatch.fill_ordinary())
+                            |_, cx| desktop.read_with(cx, |d, cx| d.submissions.read(cx).driver().fill_ordinary())
                         )??,
                         "ordinary lane was not full"
                     );
@@ -1396,6 +1401,7 @@ impl Plan {
                 | Step::ClickOutput { .. }
                 | Step::ClickGenerated { .. }
                 | Step::ClickRetry
+                | Step::ClickResumeLimit
                 | Step::ClickReplyImage
                 | Step::ClickDetailImage
                 | Step::ClickExport
@@ -1461,6 +1467,7 @@ impl Plan {
                             Step::Sidebar { control } => Control::Sidebar(*control),
                             Step::ClickOutput { control } => Control::Output(*control),
                             Step::ClickRetry => Control::Retry,
+                            Step::ClickResumeLimit => Control::ResumeLimit,
                             Step::ClickDetailImage => Control::DetailImage,
                             Step::ClickExport => Control::ExportCommand,
                             Step::ClickRefresh => Control::HistoryCheck,
@@ -2028,6 +2035,31 @@ impl Plan {
                     .context("Remote host driver stopped")?
                     .context("Remote host driver timed out")??;
                 }
+                Step::RefreshUsage | Step::CompactSidebar | Step::PinMissingSession => {
+                    let submitted = cx.update(|_, cx| {
+                        desktop.update(cx, |d, cx| match step {
+                            Step::RefreshUsage => bytebite_code_native::usage::submit(
+                                &d.status_requests,
+                                bytebite_code_native::dispatch::StatusAction::RefreshUsage,
+                                cx,
+                            ),
+                            Step::CompactSidebar => d.preferences.update(cx, |prefs, cx| {
+                                prefs.driver_compact_sidebar(cx)
+                            }),
+                            Step::PinMissingSession => d.submissions.send(
+                                super::Purpose::Other,
+                                super::Command::PinSession {
+                                    command_id: super::id(),
+                                    session_id: super::id(),
+                                    pinned: true,
+                                },
+                                cx,
+                            ),
+                            _ => unreachable!(),
+                        })
+                    })??;
+                    ensure!(submitted, "submission refused before engine admission");
+                }
                 Step::AddProject | Step::AddRemoteProject => {
                     cx.update(|_, cx| -> Result<()> {
                         let folder = self
@@ -2044,7 +2076,7 @@ impl Plan {
                         };
                         let folder = folder.to_str().context("workspace name")?.to_owned();
                         let sent = desktop.update(cx, |d, cx| {
-                            d.send(super::Purpose::WorkSettings,
+                            d.submissions.send(super::Purpose::WorkSettings,
                                 super::Command::AddProject {
                                     command_id: super::id(),
                                     folder,
@@ -2516,7 +2548,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "panel_covers_editor":d.panel_covers_editor(w, cx),
         "focus_rendered":w.focused(cx).is_some_and(|focus| focus.is_rendered(w)),
         "reply_expand_focused":w.context_stack().iter().any(|c| c.contains("DriverExpandReply")),
-        "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
+        "target_blocked":d.submissions.read(cx).configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
         "project_selected":d.model.read(cx).snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
         "projects":d.model.read(cx).snapshot.projects.len(),
         "model_ready":d.selection(d.state(cx).active, cx).is_some() && d.check(d.state(cx).active, cx).is_some_and(|c|c.availability.is_some()),
@@ -2526,7 +2558,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "second_ready":d.model.read(cx).check("second").is_some_and(|c|!c.checking && c.error.is_none() && c.availability.is_some()),
         "width":f32::from(viewport.width).round() as u32,
         "height":f32::from(viewport.height).round() as u32,
-        "online":d.online,"onboarding":d.state(cx).onboarding(),"settings":d.state(cx).settings,
+        "online":d.submissions.read(cx).online,"onboarding":d.state(cx).onboarding(),"settings":d.state(cx).settings,
         "setup_step":d.state(cx).onboarding().then(||d.preferences.read(cx).onboarding_step()),
         "setup_focused":d.state(cx).onboarding() && d.preferences.read(cx).setup_heading_focused(w),
         "storage_blocked":d.storage_unavailable(cx),
@@ -2551,7 +2583,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         values.extend([
             ("transcript_renders".into(), json!(d.transcript_renders)),
             ("composer_renders".into(), json!(d.composer_renders.get())),
-            ("ordinary_full".into(), json!(d.dispatch.ordinary_full())),
+            ("receipts".into(),json!(d.receipt_log.iter().map(|(purpose,accepted)|format!("{purpose:?} {accepted}")).collect::<Vec<_>>())),
+            ("side_background".into(),json!(side.is_some_and(|tab|tab.session.as_ref().is_some_and(|id|d.model.read(cx).snapshot.background_task_sessions.iter().flatten().any(|s|s==id))))),
+            ("ordinary_full".into(), json!(d.submissions.read(cx).driver().ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence(w, cx)),
             ("output_retention".into(), d.preferences.read(cx).output_retention()),
             ("settings_log".into(), d.preferences.read(cx).log_evidence(w)),
@@ -2897,6 +2931,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "status":turn.map(|t| t.status),"reply_bytes":text_bytes,"reply":text_bytes > 0,
         "closing":d.closing(),
         "notice":d.notices.read(cx).text,
+
         "fault":d.notices.read(cx).text.is_some() || tab.is_some_and(|t| t.fault.is_some()),
     });
     if let (Value::Object(base), Value::Object(rest)) = (&mut state, details) {
@@ -3460,6 +3495,7 @@ pub(super) enum Control {
     EditReview,
     RemoveReview,
     Retry,
+    ResumeLimit,
     DetailImage,
     ExportCommand,
     HistoryCheck,
@@ -3476,6 +3512,11 @@ impl Control {
     // input. A peer with the same Session ID never has this control name.
     fn action_id(self, d: &Desktop, cx: &App) -> Option<String> {
         let control = match self {
+            Self::ResumeLimit => {
+                let key = d.state(cx).active;
+                let session = &d.summary(key, cx)?.id;
+                return Some(format!("recovery-{:?}-{session}-Resume", Some(key)));
+            }
             Self::Output(OutputControl::PageRetry) => {
                 return d.pages.missing_reply_retry(d.state(cx).active);
             }
@@ -3703,7 +3744,7 @@ impl Control {
         use SidebarControl::*;
         if matches!(control, OpenSiblingA | OpenSiblingB) {
             if !d.sidebar
-                || !d.online
+                || !d.submissions.read(cx).online
                 || d.closing()
                 || d.state(cx).popover.is_some()
                 || d.search.is_some()
@@ -3729,7 +3770,10 @@ impl Control {
             return (reader.read(cx).can_close(cx) && !d.closing())
                 .then(|| format!("return-local-{}", reader.entity_id()));
         }
-        if !d.sidebar || (d.state(cx).covered() && !d.visible_find(cx)) || !d.online || d.closing()
+        if !d.sidebar
+            || (d.state(cx).covered() && !d.visible_find(cx))
+            || !d.submissions.read(cx).online
+            || d.closing()
         {
             return None;
         }
@@ -3897,7 +3941,7 @@ impl Control {
             Self::Archive(
                 ArchiveControl::AfterTasks | ArchiveControl::StopTasks | ArchiveControl::CancelWait,
             ) => {
-                d.online
+                d.submissions.read(cx).online
                     && !d.state(cx).covered()
                     && tab.archive.is_none()
                     && d.summary(d.state(cx).active, cx).is_some_and(|s| {
@@ -3991,7 +4035,7 @@ impl Control {
             Self::Question(_) => {
                 d.state(cx).popover.is_none()
                     && !d.state(cx).covered()
-                    && d.online
+                    && d.submissions.read(cx).online
                     && tab.session.is_some()
             }
             Self::CheckDelivery => {
@@ -4004,7 +4048,7 @@ impl Control {
                 !d.state(cx).covered()
                     && d.state(cx).popover.is_none()
                     && d.side_shown(d.state(cx).active, cx)
-                    && d.online
+                    && d.submissions.read(cx).online
             }
             Self::SideStop | Self::SideEdit | Self::SideDelivery | Self::SideRetry => {
                 !d.state(cx).covered()
@@ -4052,7 +4096,7 @@ impl Control {
                         s.queue.entries.len() == 1 && s.queue.entries[0].delivery_turn_id.is_none()
                     })
             }
-            Self::Retry => {
+            Self::ResumeLimit | Self::Retry => {
                 d.state(cx).popover.is_none()
                     && tab
                         .control()

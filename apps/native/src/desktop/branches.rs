@@ -1,8 +1,8 @@
 //! Local conversation branches. Forks retain an exact completed turn and
 //! side chats get an independent draft, history and approval target.
-use super::choices::configuration::Configuration;
 use super::*;
 use bytebite_code_contracts::SessionWorktreeState;
+use bytebite_code_native::submissions::configuration::Configuration;
 use bytebite_code_native_client::{
     branches::{Branches, Destination, Intent, Launch, STORAGE, UNCONFIRMED},
     connection::CommandOutcome,
@@ -192,7 +192,7 @@ impl Desktop {
         if self.state(cx).active != key
             || self.state(cx).covered()
             || self.closing()
-            || !self.online
+            || !self.submissions.read(cx).online
         {
             return;
         }
@@ -223,7 +223,7 @@ impl Desktop {
             {
                 return;
             }
-            if let Err(reason) = authorize(parent, &self.configuration) {
+            if let Err(reason) = authorize(parent, &self.submissions.read(cx).configuration) {
                 self.notices.show(reason.into(), cx);
                 cx.notify();
                 return;

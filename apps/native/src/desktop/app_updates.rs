@@ -30,7 +30,7 @@ impl Desktop {
     }
 
     pub(super) fn restart_blocked(&self, cx: &Cx) -> bool {
-        !self.online
+        !self.submissions.read(cx).online
             || self.status_requests.read(cx).updating()
             || self.preferences.read(cx).saving_channel()
             || self

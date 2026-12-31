@@ -73,7 +73,7 @@ impl Desktop {
         repeating: bool,
         cx: &mut Cx,
     ) {
-        let sent = self.online && !self.closing() && pending.submit(&self.dispatch);
+        let sent = self.submissions.read(cx).retry(&mut pending);
         if !sent {
             self.notices.show(
                 if repeating {
@@ -100,7 +100,7 @@ impl Desktop {
         let tab = self.tabs.get(&key)?;
         let row = self.summary(key, cx)?;
         let snapshot = &self.model.read(cx).snapshot;
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.closing()
             || self.state(cx).covered()
             || self.storage_unavailable(cx)
@@ -122,7 +122,12 @@ impl Desktop {
             || tab.conversation.passage.is_some()
             || tab.input.read(cx).is_composing()
             || tab.media.read(cx).gallery_open()
-            || self.configuration.blocked(Some(&row.id)).is_some()
+            || self
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(Some(&row.id))
+                .is_some()
             || snapshot.provider_updates.entries.iter().any(|e| {
                 e.provider_instance == row.provider_instance
                     && e.state == ProviderUpdateState::Updating

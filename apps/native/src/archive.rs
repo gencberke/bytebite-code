@@ -1,12 +1,12 @@
 //! One reader for the local archive. Lists own their focus and scroll position.
 //! Restore commands outlive both lists and are guarded by the engine's observed target.
 use crate::{
-    dispatch::Dispatch,
+    submissions::Submissions,
     workspace_access::{LocalArchiveEntry, LocalArchivePage, LocalWorkspace},
 };
 use bytebite_code_contracts::{ArchivedSessionQuery, Command, CommandReceipt};
 use chrono::Datelike;
-use gpui::Context;
+use gpui::{Context, Entity};
 use std::collections::{HashMap, HashSet};
 use uuid::Uuid;
 
@@ -201,7 +201,7 @@ struct Restore {
 
 pub struct LocalArchive {
     engine: LocalWorkspace,
-    dispatch: Dispatch,
+    submissions: Entity<Submissions>,
     page: Archive,
     pending: HashMap<String, Restore>,
 }
@@ -213,10 +213,10 @@ pub enum RestoreReceipt {
 }
 
 impl LocalArchive {
-    pub fn new(engine: LocalWorkspace, dispatch: Dispatch) -> Self {
+    pub fn new(engine: LocalWorkspace, submissions: Entity<Submissions>) -> Self {
         Self {
             engine,
-            dispatch,
+            submissions,
             page: Archive::default(),
             pending: HashMap::new(),
         }
@@ -307,7 +307,7 @@ impl LocalArchive {
             command_id: token.clone(),
             session_id: session.to_owned(),
         };
-        if !self.dispatch.submit(
+        if !self.submissions.read(cx).local(
             crate::dispatch::Purpose::ArchiveTrayRestore,
             command,
             Some(row.restore_target()),

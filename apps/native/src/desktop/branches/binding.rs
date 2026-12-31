@@ -96,7 +96,7 @@ impl Desktop {
                 }) {
                     return;
                 }
-                let outcome = if !this.online
+                let outcome = if !this.submissions.read(cx).online
                     || this
                         .model
                         .read(cx)

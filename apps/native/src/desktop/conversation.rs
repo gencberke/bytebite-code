@@ -458,7 +458,7 @@ impl Desktop {
             } else {
                 area = area.child(self.tab_content(key, width, cx));
             }
-            let reload = history.needs_latest_read(self.online);
+            let reload = history.needs_latest_read(self.submissions.read(cx).online);
             if reload
                 || !tab
                     .list

@@ -283,7 +283,7 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
-        if tab.session.is_none() && self.configuration.changing_draft() {
+        if tab.session.is_none() && self.submissions.read(cx).configuration.changing_draft() {
             self.notices
                 .show("Wait for the previous selection to finish.".into(), cx);
             cx.notify();
@@ -341,16 +341,21 @@ impl Desktop {
                 match event {
                     CheckoutEvent::Switching | CheckoutEvent::Close => {}
                     CheckoutEvent::Choose(command, branch) => {
-                        if this.send(Purpose::WorkSettings, command.as_ref().clone(), cx)
-                            && let Some(request) = branch
+                        if this.submissions.send(
+                            Purpose::WorkSettings,
+                            command.as_ref().clone(),
+                            cx,
+                        ) && let Some(request) = branch
                         {
-                            this.configuration
-                                .after_checkout(command.id(), key, request.clone());
+                            this.submissions.update(cx, |sub, _| {
+                                sub.configuration
+                                    .after_checkout(command.id(), key, request.clone())
+                            });
                         }
                     }
                     CheckoutEvent::Notice(message) => this.notices.show(message.clone(), cx),
                     CheckoutEvent::Pending(request) => {
-                        if !this.configuration.changing_draft()
+                        if !this.submissions.read(cx).configuration.changing_draft()
                             && this
                                 .model
                                 .read(cx)
@@ -364,7 +369,8 @@ impl Desktop {
                             && let Some(tab) =
                                 this.tabs.get_mut(&key).filter(|tab| tab.session.is_none())
                         {
-                            this.configuration.chose_current_checkout();
+                            this.submissions
+                                .update(cx, |sub, _| sub.configuration.chose_current_checkout());
                             tab.pending_branch = request.clone();
                         } else {
                             this.notices

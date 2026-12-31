@@ -224,7 +224,12 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.send_observed(Purpose::Queue, command.clone(), Some(observed.clone()), cx) {
+        if self.submissions.send_observed(
+            Purpose::Queue,
+            command.clone(),
+            Some(observed.clone()),
+            cx,
+        ) {
             self.tabs.get_mut(&key).unwrap().conversation.queue.pending = Some(command);
             cx.notify();
         }
@@ -553,7 +558,7 @@ impl Desktop {
         let tray = &tab.conversation.queue;
         if let Some(edit) = &tray.edit
             && tray.pending.is_none()
-            && self.online
+            && self.submissions.read(cx).online
             && !self.storage_unavailable(cx)
             && self
                 .model
@@ -678,7 +683,7 @@ impl Desktop {
                 && session.archive.is_none()
                 && tab.opening.is_none()
                 && tab.history.is_some()
-                && self.online
+                && self.submissions.read(cx).online
         });
         let mut header = row()
             .gap(px(4.))

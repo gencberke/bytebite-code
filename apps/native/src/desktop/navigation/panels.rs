@@ -256,7 +256,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.state(cx).on_remote_tab() || !self.online || self.closing() {
+        if self.state(cx).on_remote_tab() || !self.submissions.read(cx).online || self.closing() {
             return;
         }
         let valid = self.state(cx).visible_tabs(&self.tabs).any(|key| {

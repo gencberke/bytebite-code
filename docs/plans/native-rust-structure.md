@@ -252,7 +252,7 @@ the result falls through to the shared notice, as it does today. The arms:
 | Side chat close or reopen | `close_receipt` | Unless the closing job took it |
 | Stop | `stops`, then `close_receipt` if a closing Side chat waits on it | Unless the closing job took it |
 | Background task stop | `task_stops`, each open inspector | Yes |
-| All background tasks stop | `close_receipt` | Unless the closing job took it |
+| All background tasks stop on Side chat close | `close_receipt` | Unless the closing job took it |
 | Selection | `selection_receipt` | Yes |
 | Initial provider | `declined_initial` and `cancel_initial`, else configuration | Not when declined |
 | Work settings | `configuration` | Yes |
@@ -263,7 +263,7 @@ the result falls through to the shared notice, as it does today. The arms:
 | Transcript restore | `archive`, then the tab's `archive_restore` | No, it sets the tab's fault |
 | Undo archive | `archive` when tracked, then `undo` and `settle_archive_undo` | Yes |
 | Session action | For a tracked archive, `undo` and `settle_archive_undo` first, then `session_action_receipt` | Unless the dialog took it |
-| Queue | `queue_receipt` | No, it writes its own |
+| Queue (including observed Stop tasks and send) | `queue_receipt` | No, it writes its own |
 | Answer | `responses` | Unless an unconfirmed question still offers Retry |
 | Restart choice | `restarts` | Yes |
 | Other | None | Yes |
@@ -647,5 +647,17 @@ Continue from slice 2 through commit 2 of slice 5, then stop for review.
 
 - **State:** slice 1 passed
 - **Last review:** `b9b3caf5`, reported by the owner on 2026-12-31
-- **Open findings:** no blocking findings. By the end of slice 3, verify the
-  seven missing submission paths and a shared refusal notice in the app.
+- **Open findings:** none from slice 1. Slice 3 driver cases confirmed
+  WorkSettings, Status, SidebarSetting from Preferences and a rejected Other
+  with the shared "Session not found" notice (submission-settings),
+  TranscriptRestore (submission-restore), Restart (submission-restart) and
+  StopAllTasks followed by SideChat (submission-stop-all).
+- **Line budget:** slice 1 added 241 production lines, slice 2 added 85 and
+  slice 3 added 1,440. The total of 1,766 exceeds the allowance by 1,366.
+  Entity reads required explicit App contexts and shorter borrows throughout
+  the window. The separate owners also added state transitions, admission
+  checks, a closing gate shared by Dispatch clones and inline tests counted
+  by the measure. Keep those checks readable. Recovery remains due in slice 5.
+- **Focus:** window-commands caught stale search coverage after a palette
+  action. Both action and outside click now clear it through the same path
+  as Escape. The 94-step journey and both palette journeys passed again.

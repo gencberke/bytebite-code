@@ -301,7 +301,10 @@ impl Desktop {
             cx.notify();
             return false;
         };
-        if self.send_observed(Purpose::SessionAction, command, Some(target), cx) {
+        if self
+            .submissions
+            .send_observed(Purpose::SessionAction, command, Some(target), cx)
+        {
             true
         } else {
             self.sidebar_state.undo.archive = None;
@@ -346,7 +349,7 @@ impl Desktop {
             cx.notify();
         }
         if let Some(session) = undo.reopen(self.navigation.revision)
-            && self.online
+            && self.submissions.read(cx).online
             && !self.closing()
             && !self.state(cx).covered()
             && self.state(cx).popover.is_none()
@@ -377,7 +380,7 @@ impl Desktop {
             }
             return;
         }
-        if !self.online {
+        if !self.submissions.read(cx).online {
             return;
         }
         let undo = &mut self.sidebar_state.undo;
@@ -400,7 +403,9 @@ impl Desktop {
             undo.begin_restore(expected, &self.model.read(cx).snapshot.epoch, now)
         {
             let token = command.id().to_owned();
-            let sent = self.send_observed(Purpose::UndoArchive, command, Some(target), cx);
+            let sent =
+                self.submissions
+                    .send_observed(Purpose::UndoArchive, command, Some(target), cx);
             if sent {
                 self.release_undo_focus(window, cx);
                 self.archive.update(cx, |archive, cx| {

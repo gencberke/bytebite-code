@@ -284,7 +284,7 @@ fn end(reason: bytebite_code_contracts::BackgroundTaskEnd, code: Option<i32>) ->
 
 impl Desktop {
     fn stop_from_history(&mut self, key: TabId, address: &Address, cx: &mut Cx) {
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.closing()
             || self.switching_peer
             || self.state(cx).workspace_covered()
@@ -307,7 +307,7 @@ impl Desktop {
         {
             return;
         }
-        self.send(
+        self.submissions.send(
             Purpose::StopTask,
             Command::StopBackgroundTask {
                 command_id: id(),
@@ -331,8 +331,12 @@ impl Desktop {
         let p = transcript(Palette::current(cx));
         let fold = format!("task-disclosure-{key}-{}", task.id);
         let open = tab.expanded.contains(&fold);
-        let pending = self.task_stops.pending(session, &task.id);
-        let can_stop = self.online
+        let pending = self
+            .submissions
+            .read(cx)
+            .task_stops
+            .pending(session, &task.id);
+        let can_stop = self.submissions.read(cx).online
             && !self.closing()
             && !tab.loading.behind
             && tab.archive.is_none()

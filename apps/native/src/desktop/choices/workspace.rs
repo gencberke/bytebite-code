@@ -1,7 +1,7 @@
 //! Workspace selection, picker focus and project launch defaults.
-use super::configuration::{Step, Target};
 use super::*;
 use bytebite_code_contracts::{DraftState, Project};
+use bytebite_code_native::submissions::configuration::{Step, Target};
 use bytebite_code_native_client::workspace::{LaunchChoice, WorkspacePreferences};
 use gpui_component::input::{Input, InputState, MoveDown, MoveUp};
 
@@ -116,7 +116,12 @@ impl Desktop {
         let Some(draft) = self.model.read(cx).snapshot.draft.as_ref() else {
             return;
         };
-        if self.configuration.blocked(None).is_some()
+        if self
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(None)
+            .is_some()
             || (initial && !draft.workspace.is_empty())
             || (edited && !initial)
         {
@@ -152,7 +157,12 @@ impl Desktop {
         // A no-model Configure on the same target would force another CLI check.
         // A default is a launch preference, not a command to edit the active draft.
         if same
-            && self.configuration.blocked(None).is_none()
+            && self
+                .submissions
+                .read(cx)
+                .configuration
+                .blocked(None)
+                .is_none()
             && draft.is_some_and(|d| d.error.is_none())
         {
             self.projects.saved.remember_draft(project_id.as_deref());
@@ -191,8 +201,9 @@ impl Desktop {
             && Some(&instance) != active.as_ref()
         {
             self.initial_provider.picked();
-            self.configuration.stage(Step::Selected(target));
-            self.send(
+            self.submissions
+                .update(cx, |sub, _| sub.configuration.stage(Step::Selected(target)));
+            self.submissions.send(
                 Purpose::WorkSettings,
                 Command::SelectProvider {
                     command_id: id(),
@@ -206,8 +217,10 @@ impl Desktop {
     }
 
     fn apply_workspace(&mut self, target: Target, cx: &mut Cx) {
-        self.configuration.stage(Step::Configured(target.clone()));
-        self.send(
+        self.submissions.update(cx, |sub, _| {
+            sub.configuration.stage(Step::Configured(target.clone()))
+        });
+        self.submissions.send(
             Purpose::WorkSettings,
             Command::Configure {
                 command_id: id(),
@@ -222,18 +235,26 @@ impl Desktop {
 
     /// Both contiguous updates and a replacement snapshot can deliver the
     /// permission edit. A confirmation never belongs to the new revision.
-    pub(in crate::desktop) fn reconcile_branch(&mut self, next: &DraftState, cx: &App) {
+    pub(in crate::desktop) fn reconcile_branch(&mut self, next: &DraftState, cx: &mut App) {
         let Some(old) = &self.model.read(cx).snapshot.draft else {
             return;
         };
-        if !self.configuration.draft_changed(old, next) {
+        let revision = old.work_mode_revision.clone();
+        if !self.submissions.update(cx, |sub, cx| {
+            self.model
+                .read(cx)
+                .snapshot
+                .draft
+                .as_ref()
+                .is_some_and(|old| sub.configuration.draft_changed(old, next))
+        }) {
             return;
         }
         for tab in self.tabs.values_mut().filter(|tab| tab.session.is_none()) {
             if let Some(request) = &mut tab.pending_branch
                 && !request.confirmed
                 && request.target == BranchTarget::Draft
-                && request.expected_draft_revision.as_ref() == Some(&old.work_mode_revision)
+                && request.expected_draft_revision.as_ref() == Some(&revision)
             {
                 request.expected_draft_revision = Some(next.work_mode_revision.clone());
             }
@@ -241,15 +262,19 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn sync_configuration(&mut self, cx: &mut Cx) {
-        let snapshot = &self.model.read(cx).snapshot;
-        let draft = snapshot.draft.as_ref().map(|d| {
-            (
-                d.provider_instance.as_str(),
-                d.project_id.as_deref(),
-                d.workspace.as_str(),
-            )
+        let step = self.submissions.update(cx, |sub, cx| {
+            let snapshot = &self.model.read(cx).snapshot;
+            let draft = snapshot.draft.as_ref().map(|d| {
+                (
+                    d.provider_instance.as_str(),
+                    d.project_id.as_deref(),
+                    d.workspace.as_str(),
+                )
+            });
+            sub.configuration.observe(snapshot.sequence, draft)
         });
-        match self.configuration.observe(snapshot.sequence, draft) {
+        let snapshot = &self.model.read(cx).snapshot;
+        match step {
             Some(Step::Added(target)) => {
                 self.configure_workspace(target.workspace, target.project_id, cx)
             }
@@ -279,7 +304,13 @@ impl Desktop {
     }
 
     pub(super) fn project_default(&self, p: Palette, cx: &Cx) -> Option<Div> {
-        if self.configuration.blocked(None).is_some() {
+        if self
+            .submissions
+            .read(cx)
+            .configuration
+            .blocked(None)
+            .is_some()
+        {
             return None;
         }
         let draft = self.model.read(cx).snapshot.draft.as_ref()?;
@@ -311,7 +342,12 @@ impl Desktop {
             let glyph = if choice.is_some() { "pin" } else { "pin-off" };
             body = body.child(
                 action(label, label, p, cx, move |this, _, cx| {
-                    if this.configuration.blocked(None).is_some()
+                    if this
+                        .submissions
+                        .read(cx)
+                        .configuration
+                        .blocked(None)
+                        .is_some()
                         || this.projects.saved.project_default(&project) != previous.as_ref()
                         || this.model.read(cx).snapshot.draft.as_ref().is_none_or(|d| {
                             d.project_id.as_ref() != Some(&project) || current(d) != reviewed

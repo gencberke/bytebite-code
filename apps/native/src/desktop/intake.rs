@@ -450,7 +450,7 @@ impl Desktop {
             _ => None,
         };
         let unchanged = request.as_deref().is_some_and(|intent| {
-            self.online
+            self.submissions.read(cx).online
                 && self.intake_target(key, w, cx).as_ref() == Some(&target)
                 && self.file_intent(key, intent.alternate, cx) == *intent
         });

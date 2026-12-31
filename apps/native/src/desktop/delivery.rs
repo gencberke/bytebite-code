@@ -166,7 +166,7 @@ impl Desktop {
     }
 
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
-        if !self.online
+        if !self.submissions.read(cx).online
             || self.composer_read_only(key, cx)
             || self.closing()
             || self.pages.is_expanded()
@@ -182,6 +182,8 @@ impl Desktop {
             return;
         }
         if self
+            .submissions
+            .read(cx)
             .configuration
             .blocked(self.tabs[&key].session.as_deref())
             .is_some()
@@ -329,7 +331,7 @@ impl Desktop {
         let through = outcome.as_ref().map_or(0, |r| r.through());
         // Acknowledgement can arrive ahead of the event stream. Expedite
         // the local subscription for an accepted Turn, never replay work.
-        if !self.online
+        if !self.submissions.read(cx).online
             && outcome.as_ref().is_ok_and(|r| {
                 r.receipt().command_id == token
                     && r.receipt().accepted
@@ -380,12 +382,14 @@ impl Desktop {
                 return self.close_receipt(token, &result, window, cx);
             }
             StopTask => {
-                self.task_stops.receipt(
-                    token,
-                    &result,
-                    through,
-                    self.model.read(cx).snapshot.sequence,
-                );
+                self.submissions.update(cx, |sub, cx| {
+                    sub.task_stops.receipt(
+                        token,
+                        &result,
+                        through,
+                        self.model.read(cx).snapshot.sequence,
+                    )
+                });
                 self.sync_configuration(cx);
                 self.inspector
                     .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
@@ -403,12 +407,15 @@ impl Desktop {
                 if purpose == InitialProvider
                     && self.initial_provider.declined_initial(token, &result)
                 {
-                    self.configuration.cancel_initial(token);
+                    self.submissions
+                        .update(cx, |sub, _| sub.configuration.cancel_initial(token));
                     self.sync_configuration(cx);
                     cx.notify();
                     return;
                 }
-                self.configuration.receipt(token, &result, through);
+                self.submissions.update(cx, |sub, _| {
+                    sub.configuration.receipt(token, &result, through)
+                });
                 self.sync_configuration(cx);
             }
             SidebarSetting { .. } | Preferences => {
@@ -769,13 +776,14 @@ impl Desktop {
         if !self.stops.begin(&session_id, turn, &command_id) {
             return None;
         }
-        if !self.send(
+        if !self.submissions.send_observed(
             Purpose::Stop,
             Command::Interrupt {
                 command_id: command_id.clone(),
                 session_id,
                 turn_id: expected.into(),
             },
+            Some(LocalTarget::stop(&self.model.read(cx).snapshot.epoch)),
             cx,
         ) {
             self.stops.release(&command_id);

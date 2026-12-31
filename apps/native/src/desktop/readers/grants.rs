@@ -79,7 +79,7 @@ impl Desktop {
             {
                 focus = Some(key);
             } else {
-                self.tabs.remove(&key);
+                self.remove_tab(key, cx);
             }
         }
         let changed = focus != Some(old);

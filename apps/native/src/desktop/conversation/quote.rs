@@ -297,7 +297,7 @@ impl Desktop {
                     if this.state(cx).covered()
                         || !this.active_conversation(key, cx)
                         || this.closing()
-                        || !this.online
+                        || !this.submissions.read(cx).online
                     {
                         return;
                     }

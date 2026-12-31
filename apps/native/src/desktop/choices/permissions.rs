@@ -83,7 +83,7 @@ impl Target {
             cx.notify();
             return;
         }
-        let sent = desktop.send(
+        let sent = desktop.submissions.send(
             Purpose::WorkSettings,
             Command::ConfigureWorkModes {
                 command_id: id(),

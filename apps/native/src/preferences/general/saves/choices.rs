@@ -174,7 +174,9 @@ impl Preferences {
                 return;
             }
             form.select(next, |command| {
-                this.dispatch.send(Purpose::Preferences, command)
+                this.submissions
+                    .read(cx)
+                    .local(Purpose::Preferences, command, None)
             });
             cx.notify();
         });
@@ -255,7 +257,9 @@ impl Preferences {
                     return;
                 }
                 if let Some(token) = form.retry_choice(revision, target, |command| {
-                    this.dispatch.send(Purpose::Preferences, command)
+                    this.submissions
+                        .read(cx)
+                        .local(Purpose::Preferences, command, None)
                 }) {
                     this.refresh_preference(token, cx);
                 } else {

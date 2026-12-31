@@ -601,7 +601,10 @@ impl Desktop {
                 value: setting.clone(),
             },
         };
-        if self.send(Purpose::SidebarSetting { preferences: false }, command, cx) {
+        if self
+            .submissions
+            .send(Purpose::SidebarSetting { preferences: false }, command, cx)
+        {
             self.sidebar_submitted(token, setting, cx);
         }
     }
@@ -1731,7 +1734,7 @@ impl tip::List for Desktop {
         }
         let (computer, snapshot) =
             match &key.peer {
-                None if self.online => (0, &self.model.read(cx).snapshot),
+                None if self.submissions.read(cx).online => (0, &self.model.read(cx).snapshot),
                 Some(peer) => {
                     let (slot, owner) =
                         self.sidebar_state.computers.items.iter().enumerate().find(

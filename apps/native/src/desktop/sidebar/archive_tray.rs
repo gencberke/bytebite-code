@@ -489,7 +489,8 @@ impl Desktop {
                     } else {
                         "desktop"
                     };
-                    let offline = computer.map_or(!self.online, |c| c.live().is_none());
+                    let offline =
+                        computer.map_or(!self.submissions.read(cx).online, |c| c.live().is_none());
                     return row()
                         .h(px(30.))
                         .gap(px(6.))
@@ -592,7 +593,10 @@ impl Desktop {
     }
 
     fn read_from_tray(&mut self, session: &str, stamp: &ArchiveStamp, w: &mut Window, cx: &mut Cx) {
-        if !self.online || !self.can_select_tab(cx) || self.archive.read(cx).restoring(session) {
+        if !self.submissions.read(cx).online
+            || !self.can_select_tab(cx)
+            || self.archive.read(cx).restoring(session)
+        {
             return;
         }
         if let Some(row) = self.tray_entry(session, stamp, cx).cloned() {

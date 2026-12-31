@@ -221,6 +221,8 @@ impl Desktop {
         let settings = model.efforts.len() > 1;
         if !self.selection(key, cx).is_some_and(|s| s.model == model.id)
             || self
+                .submissions
+                .read(cx)
                 .configuration
                 .blocked(self.tabs[&key].session.as_deref())
                 .is_some()
@@ -234,7 +236,7 @@ impl Desktop {
             let Some(command) = self.selection_command(key, selection, cx) else {
                 return;
             };
-            if !self.send(Purpose::WorkSettings, command, cx) {
+            if !self.submissions.send(Purpose::WorkSettings, command, cx) {
                 return;
             }
         }

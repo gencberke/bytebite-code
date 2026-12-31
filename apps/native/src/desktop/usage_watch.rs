@@ -83,7 +83,7 @@ impl Desktop {
     }
 
     fn update_visible(&self, window: &Window, cx: &App) -> bool {
-        self.online
+        self.submissions.read(cx).online
             && !self.closing()
             && !self.state(cx).onboarding()
             && !self.pages.is_expanded()
@@ -141,7 +141,7 @@ impl Desktop {
 
     pub(super) fn sync_usage_watch(&mut self, cx: &mut Cx) {
         if !self.usage_watch.visible
-            || !self.online
+            || !self.submissions.read(cx).online
             || self.closing()
             || self.state(cx).popover == Some(Popover::Updates)
         {
@@ -155,7 +155,7 @@ impl Desktop {
             (false, true) => Some(UsageView::Resources),
             (false, false) => None,
         };
-        let online = self.online && !self.closing();
+        let online = self.submissions.read(cx).online && !self.closing();
         let reading = self.usage_watch.visible && online && resources;
         if reading && !self.usage_watch.reading_resources {
             // Do not present the last closed generation as a current sample.

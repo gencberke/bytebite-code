@@ -119,7 +119,7 @@ impl Desktop {
             {
                 return;
             }
-            this.send_observed(
+            this.submissions.send_observed(
                 Purpose::Other,
                 Command::CancelArchiveWait {
                     command_id: id(),

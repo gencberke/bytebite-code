@@ -11,6 +11,7 @@ pub mod archive;
 pub mod message;
 pub mod render_process;
 pub mod scene;
+pub mod submissions;
 pub mod theme;
 
 pub mod awake;

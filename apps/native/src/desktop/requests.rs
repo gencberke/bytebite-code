@@ -117,7 +117,7 @@ impl Desktop {
     fn request_control(&self, key: TabId, cx: &App) -> Option<&SessionControl> {
         let tab = self.tabs.get(&key)?;
         let control = tab.control()?;
-        (self.online
+        (self.submissions.read(cx).online
             && !self.closing()
             && tab.archive.is_none()
             && tab.opening.is_none()
@@ -181,7 +181,7 @@ impl Desktop {
     }
 
     fn submit_response(&mut self, command: Command, expected: &Target, cx: &mut Cx) {
-        if self.send(Purpose::Answer, command.clone(), cx)
+        if self.submissions.send(Purpose::Answer, command.clone(), cx)
             && let Some(form) = self.responses.forms.get_mut(&expected.key)
         {
             form.cancel_advance();

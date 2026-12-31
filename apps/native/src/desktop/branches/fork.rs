@@ -118,7 +118,7 @@ impl Desktop {
         let reference = row.provider_conversation_reference.as_ref()?;
         let check = self.model.read(cx).check(&row.provider_instance)?;
         if self.state(cx).covered()
-            || !self.online
+            || !self.submissions.read(cx).online
             || !ready(row)
             || row.remote_fork.is_some()
             || row.side_chat_expires_at_ms.is_some()
@@ -196,7 +196,11 @@ impl Desktop {
         cx: &mut Cx,
         apply: impl FnOnce(&mut Desktop, SessionControl, &mut Window, &mut Cx) + 'static,
     ) {
-        if !self.online || self.state(cx).covered() || self.closing() || session.trim().is_empty() {
+        if !self.submissions.read(cx).online
+            || self.state(cx).covered()
+            || self.closing()
+            || session.trim().is_empty()
+        {
             return;
         }
         let Some(origin) = self.branch_origin(cx) else {
@@ -221,7 +225,7 @@ impl Desktop {
                 }
                 this.branches.lookup = None;
                 if !origin.current(this, cx)
-                    || !this.online
+                    || !this.submissions.read(cx).online
                     || this.state(cx).covered()
                     || this.closing()
                     || this.state(cx).popover.is_some()
