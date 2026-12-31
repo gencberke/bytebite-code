@@ -1,7 +1,9 @@
 //! The engine owns the queue. The tray holds only unsaved changes and a
 //! command awaiting its own receipt, separate from the ordinary composer.
 use super::*;
-use bytebite_code_contracts::{ChildRequestKind, QueuedMessage, SkillSelection, SteerStatus};
+use bytebite_code_contracts::{
+    ChildRequestKind, CommandRefusal, QueuedMessage, SkillSelection, SteerStatus,
+};
 use bytebite_code_native_client::workspace_access::LocalTarget;
 
 #[derive(Default)]
@@ -295,9 +297,7 @@ impl Conversation {
                             cx.emit(Event::FocusInput);
                         }
                     }
-                } else if editing
-                    && receipt.error.as_deref() == Some("Queued message is no longer queued")
-                {
+                } else if editing && receipt.refusal == Some(CommandRefusal::MessageNotQueued) {
                     self.keep_queue_edit(true, window, cx);
                 } else {
                     self.services.notices.show(
