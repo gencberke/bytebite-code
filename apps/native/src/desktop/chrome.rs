@@ -1193,7 +1193,7 @@ impl Desktop {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(|this, _, w, cx| {
-                                    this.search = None;
+                                    this.set_search(None, cx);
                                     this.sync_surface(w, cx);
                                     this.focus_editor(w, cx);
                                     cx.stop_propagation();

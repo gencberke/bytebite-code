@@ -197,7 +197,7 @@ impl Desktop {
                         if finding.is_some() || (peer && !action.window_command()) {
                             return;
                         }
-                        this.search = None;
+                        this.set_search(None, cx);
                         this.focus_editor(window, cx);
                         this.run_search_action(action, window, cx);
                     }
