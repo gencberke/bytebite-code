@@ -56,7 +56,7 @@ patch or rerunning a check.
 GEN-410 tracks seven numbered steps and a separate
 [architecture audit](#architecture-audit-before-step-5). Finish all seven
 local workflows in step 4, then proceed directly to the audit and its fixes.
-**Step 5 is authorized. Stop before step 6 until the owner approves it.** This limit also applies on resume and to delegated work.
+**Step 5 is closed. Stop before step 6 until the owner approves it.** This limit also applies on resume and to delegated work.
 Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
 
@@ -368,6 +368,10 @@ evidence. The owner authorized step 5 after the audit closed at `9d435f1b`.
 
 ## 5. Compare with beta.1 and qualify each target
 
+**Closed by the owner on 31 December 2026.** The owner accepted the Mac
+beta comparison for every target. See the
+[closing results and what was accepted open](../reference/native-rust-qualification.md#closing-pass-31-december).
+
 Use the [design checkpoint](../design/ui-implementation-checkpoint.md)
 and the real beta. Keep one row per local surface, state and target with route,
 seed, viewport, scale, theme, interactions, both revisions and captures,
@@ -483,14 +487,14 @@ Keep publication separate under the [release workflow](../workflows/release.md).
 
 ## Implementation review
 
-- **Step 5 in progress.** The [second local architecture review](../reference/native-rust-ownership.md#second-review-before-platform-qualification)
+- **Step 5 closed on 31 December.** The [second local architecture review](../reference/native-rust-ownership.md#second-review-before-platform-qualification)
   started at `c2a1bfb6`. The Mac diagnostic driver passed 17 targeted
   journeys at `14520386`. After the final receipt shortcut correction,
   `b17b3294` passed both affected journeys and the journal checks.
   The owner authorized local comparison and platform checks only.
   See the [whole-window comparison and platform evidence](../reference/native-rust-qualification.md)
-  for the current candidate. Full coverage, resource targets, upgrade checks
-  and owner acceptance remain open.
+  for the results and the rows accepted without a journey. Resource targets,
+  upgrade checks and final acceptance belong to steps 6 and 7.
 - **Remaining local risk.** A branch opening interrupted before binding
   can retain its question after the source Session is deleted. Keep the
   journal intact pending a deletion policy and durable evidence. See the

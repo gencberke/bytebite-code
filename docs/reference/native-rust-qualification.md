@@ -1,6 +1,8 @@
 # Local desktop comparison, step 5
 
-GEN-410 remains open. The owner requested a whole-window comparison on
+The owner closed step 5 on 31 December 2026. GEN-410 remains open for
+steps 6 and 7. Start with the [closing pass](#closing-pass-31-december).
+The sections before it record earlier candidates. The owner requested a whole-window comparison on
 30 December 2026. Judge proportions, widths, corners, spacing, clipping
 and interaction, without requiring pixel identity. Keep the original PNGs
 and distinguish a similar layout from a tested interaction.
@@ -102,3 +104,54 @@ an OS process trace. No qualifying resource, energy or latency comparison
 is available from this pass. Real Wayland, physical IME and assistive
 navigation, system notifications, signed update and relaunch, full
 state coverage and owner acceptance remain open. Stop before step 6.
+
+## Closing pass, 31 December
+
+The owner asked to finish Windows, Debian and Arch, accepted the existing
+Mac beta comparison for all targets and closed step 5. The list held 116
+local journeys with the scripted peer. `panel-video` needs WebView2, so
+Linux ran 115. Every journey passed on each target, counting reruns.
+
+| Target            | Passed  | How it ran                                                                                    |
+| ----------------- | ------- | --------------------------------------------------------------------------------------------- |
+| Windows 11 x64    | 116/116 | Second display. 94 without focus, 22 with focus.                                              |
+| Debian 13 x64     | 115/115 | 110 in OrbStack Xvfb. Five on a physical Debian laptop, including both live card journeys.    |
+| Arch x64 userland | 115/115 | Xvfb in a Mac container and on the same laptop. Both live card journeys passed on the laptop. |
+
+Linux used the binaries built at `673d56e0`. Windows used the driver at
+`89a7d650`. `f4785bbd` then changed the diagram background and the driver's
+second display size. On Windows it reran `panel-video`, added
+`reply-formats` and `pane-layout`, and passed the illustration unit tests.
+Linux did not rerun after it. macOS and Ubuntu were not part of this pass.
+Their latest results are the earlier ones above.
+
+First failures that passed on a rerun came from the test setup: parallel
+load, an icon missing from the bundle, an unfocused Windows driver, and
+container sandboxes that refuse the live card's isolation. The affected
+journeys passed once the condition was removed. Evidence and per-run logs
+are in `artifacts/gen-410/close5`.
+
+### Accepted without a journey
+
+36 of the 94 inventory rows that had no journey now name one in the
+[inventory](native-rust-gaps.csv). A name means the journey touches that
+state, not that it covers every clause. These 58 rows have no journey in
+the assembled app. Some have unit tests for their logic. Watch for them
+in the private trial and settle them before final acceptance in step 7.
+
+| Area         | Rows | Inventory ids                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ------------ | ---: | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| composer     |    8 | `composer-context`, `composer-refused`, `composer-reference`, `composer-no-results`, `composer-pause`, `composer-resume`, `composer-queue-held`, `composer-queue-steer`                                                                                                                                                                                                                                                                                                |
+| conversation |   19 | `conversation-cancel`, `conversation-countdown`, `conversation-restart`, `conversation-armed`, `conversation-limit`, `conversation-obstacle`, `conversation-unknown`, `conversation-compaction`, `conversation-latest`, `conversation-older`, `conversation-older-loading`, `extra-history-prepend`, `conversation-inherited`, `extra-fork-boundary`, `conversation-plan`, `conversation-quote`, `conversation-navigator`, `conversation-expand`, `conversation-tasks` |
+| shell        |    1 | `extra-identity`                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
+| sidebar      |   11 | `sidebar-pin`, `sidebar-remove`, `sidebar-rename`, `sidebar-children`, `sidebar-collapse`, `sidebar-more`, `extra-worktree-delete`, `sidebar-delete`, `sidebar-delete-failed`, `sidebar-held`, `sidebar-needs-input`                                                                                                                                                                                                                                                   |
+| tabs         |    3 | `tabs-overflow`, `tabs-reorder`, `tabs-stack`                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| requests     |    2 | `requests-stale`, `requests-unconfirmed`                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| inspector    |    7 | `extra-editor-route`, `extra-reading`, `inspector-table`, `inspector-unsupported`, `inspector-unavailable`, `inspector-overflow`, `inspector-no-diff`                                                                                                                                                                                                                                                                                                                  |
+| media        |    1 | `media-audio`                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| extensions   |    5 | `extensions-failure`, `extensions-install`, `extensions-remove`, `extensions-proposal`, `extensions-sign-in`                                                                                                                                                                                                                                                                                                                                                           |
+| status       |    1 | `extra-signed-update`                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+Also open: real Wayland, physical IME, screen readers, system notification
+delivery, matched resource figures on Windows and Linux, and helper process
+lifetime. A nested numbered list shows letters where the beta shows numbers.
