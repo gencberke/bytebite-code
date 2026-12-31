@@ -82,19 +82,27 @@ published crate, retain both guards until upstream enforces them, review the
 [notices](../THIRD_PARTY_NOTICES.md) and run both
 [native cases](testing-native.md#windows-linked-pages).
 
-### Live layers in GPUI
+### Live layers and Apple Metal tuning in GPUI
 
-*Decided by the coordinator of GEN-410, pending the owner.* Cargo uses the
-published GPUI 0.3.0 from `vendor/gpui` with one small
-[patch](../vendor/gpui-live-layer.patch), because GPUI can only show a new
-picture by drawing the whole window again. A live layer is a flat list of
-glyphs that the window replaces in its last frame and presents without drawing
-a view. The New session scene moves this way, eight times a second. Any other
-drawing paints or replays the newest list, so both ways show the same picture.
-When the window cannot take the list, the scene notifies its view as before.
-When upgrading, start from the published crate, replay the patch, review the
-[notices](../THIRD_PARTY_NOTICES.md) and run the scene tests. Drop the patch
-when GPUI offers the same.
+*Approved by the owner for GEN-410.* Cargo uses the published GPUI 0.3.0 from
+`vendor/gpui` with one small [patch](../vendor/gpui-live-layer.patch), because
+GPUI can only show a new picture by drawing the whole window again. A live
+layer is a flat list of glyphs that the window replaces in its last frame and
+presents without drawing a view. The New session scene moves this way, eight
+times a second. Any other drawing paints or replays the newest list, so both
+ways show the same picture. When the window cannot take the list, the scene
+notifies its view as before.
+
+Cargo also uses the published `gpui_platform_apple` 0.3.0 from
+`vendor/gpui_platform_apple` with [patch](../vendor/gpui-platform-apple.patch).
+It caps `CAMetalLayer` at two drawables (saving one full-window framebuffer),
+reuses path scratch buffers, discards clipped monochrome sprite fragments and
+omits the opaque depth prepass and depth attachment on translucent windows
+where the full-frame surfaces have alpha below 1.
+
+When upgrading, start from the published crates, replay both patches, review
+the [notices](../THIRD_PARTY_NOTICES.md) and run the scene and region tests.
+Drop each patch when upstream GPUI offers the same.
 
 ### Libraries for generic interface work
 
