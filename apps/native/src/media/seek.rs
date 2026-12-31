@@ -7,6 +7,8 @@ pub(super) struct SeekBar {
     slider: Entity<SliderState>,
     gesture: SeekGesture,
     trailing: Option<Task<()>>,
+    /// The painted track, in device pixels.
+    width: std::rc::Rc<std::cell::Cell<f32>>,
     _events: Subscription,
 }
 
@@ -28,12 +30,18 @@ impl SeekBar {
             slider,
             gesture: Default::default(),
             trailing: None,
+            width: Default::default(),
             _events: events,
         }
     }
 }
 
 const SEEK_PAUSE: Duration = Duration::from_millis(150);
+
+/// An unpainted track has no width yet, so any change counts.
+fn thumb_moves(share: f32, width: f32) -> bool {
+    width <= 0. || share * width >= 1.
+}
 
 #[derive(Default)]
 struct SeekGesture {
@@ -120,25 +128,40 @@ impl Playback {
         self.seek.gesture.held.unwrap_or(self.position.seconds)
     }
 
+    /// Whether the clock or the thumb looks different. The worker reports far
+    /// more often than either changes in a long recording.
     pub(super) fn update_position(
         &mut self,
         position: audio::Position,
         window: &mut Window,
         cx: &mut Context<Media>,
-    ) {
+    ) -> bool {
+        let clock = |playback: &Self| {
+            cards::playback_time(playback.display_seconds(), playback.position.duration)
+        };
+        let before = clock(self);
         self.position = position;
+        let mut visible = clock(self) != before;
         if let Some(length) = position.duration
             && self.seek.gesture.held.is_none()
             && !self.seek.gesture.pressed
         {
+            let slider = self.seek.slider.read(cx);
+            let moved = (position.seconds.min(length) - slider.value().start()).abs();
+            let resized = slider.max_value() != length;
+            if !resized && !visible && !thumb_moves(moved / length, self.seek.width.get()) {
+                return false;
+            }
+            visible = true;
             self.seek.slider.update(cx, |slider, cx| {
-                if slider.max_value() != length {
+                if resized {
                     slider.set_max(length, window, cx);
                     slider.set_step((length / 100.).min(1.), window, cx);
                 }
                 slider.set_value(position.seconds.min(length), window, cx);
             });
         }
+        visible
     }
 
     pub(super) fn seek_bar(&self, cx: &Context<Media>) -> gpui::Div {
@@ -166,9 +189,18 @@ impl Playback {
                 }
             }
         };
+        let width = self.seek.width.clone();
+        let measure = gpui::canvas(
+            move |bounds, window, _| {
+                width.set(bounds.size.width.as_f32() * window.scale_factor());
+            },
+            |_, _, _, _| {},
+        );
         div()
+            .relative()
             .flex_1()
             .min_w_0()
+            .child(measure.absolute().size_full())
             .capture_any_mouse_down(
                 cx.listener(move |view, event: &gpui::MouseDownEvent, _, _| {
                     if event.button == gpui::MouseButton::Left
@@ -188,6 +220,16 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_recording_moves_the_thumb_less_often_than_it_reports() {
+        let tick = 0.125;
+        assert!(!thumb_moves(tick / 300., 400.));
+        assert!(thumb_moves(1. / 300., 400.));
+        assert!(thumb_moves(tick / 5., 400.));
+        assert!(thumb_moves(tick / 300., 0.));
+    }
+
     #[test]
     fn one_keyboard_burst_seeks_at_the_edges_and_drag_takes_over() {
         let mut gesture = SeekGesture::default();

@@ -4,6 +4,7 @@ mod audio;
 mod cards;
 mod gallery;
 mod reader;
+pub(crate) mod revision;
 mod seek;
 mod video;
 pub use video::{VideoPlayback, VideoPosition};
@@ -32,6 +33,7 @@ struct Picture {
     width: u32,
     height: u32,
     animated: bool,
+    revision: String,
     inserted: u64,
 }
 
@@ -71,6 +73,10 @@ pub struct Media {
     attempted: HashSet<String>,
     failed: HashMap<String, &'static str>,
     pictures: HashMap<String, Picture>,
+    nodes: HashSet<String>,
+    rechecks: HashMap<String, Task<()>>,
+    /// Shown pictures whose file changed, waiting for one of the two reads.
+    outdated: HashSet<String>,
     inserted: u64,
     selection: Option<gallery::Selection>,
     gallery_focus: gpui::FocusHandle,
@@ -118,6 +124,9 @@ impl Media {
             attempted: HashSet::new(),
             failed: HashMap::new(),
             pictures: HashMap::new(),
+            nodes: HashSet::new(),
+            rechecks: HashMap::new(),
+            outdated: HashSet::new(),
             inserted: 0,
             selection: None,
             gallery_focus: cx.focus_handle(),
@@ -176,6 +185,9 @@ impl Media {
         self.loading.clear();
         self.failed.clear();
         self.attempted.clear();
+        self.nodes.clear();
+        self.rechecks.clear();
+        self.outdated.clear();
         self.order.clear();
         for (_, picture) in self.pictures.drain() {
             cx.drop_image(picture.data, None);
@@ -295,6 +307,51 @@ fn local_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn every_changed_picture_is_read_again(cx: &mut gpui::TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The engine answers from its own threads.
+        cx.executor().allow_parking();
+        cx.update(gpui_component::init);
+        let folder = tempfile::tempdir().unwrap();
+        let engine = LocalWorkspace::fixture(folder.path());
+        let cx = cx.add_empty_window();
+        let media = cx.update(|_, cx| cx.new(|cx| Media::new(engine, cx)));
+        let paths = ["a.png", "b.png", "c.png", "d.png"];
+        media.update_in(cx, |media, window, cx| {
+            media.begin(Some("session"), "/workspace", cx);
+            for path in paths {
+                let frame = image::Frame::new(image::RgbaImage::new(1, 1));
+                media.pictures.insert(
+                    path.into(),
+                    Picture {
+                        data: Arc::new(RenderImage::new(vec![frame])),
+                        width: 1,
+                        height: 1,
+                        animated: false,
+                        revision: "first".into(),
+                        inserted: 0,
+                    },
+                );
+                media.reload_picture(path.into(), window, cx);
+            }
+            assert_eq!(media.loading.len(), 2);
+        });
+        // This engine has no such Session, so each read ends as a failure.
+        for _ in 0..400 {
+            cx.run_until_parked();
+            if media.read_with(cx, |media, _| media.loading.is_empty()) {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        media.read_with(cx, |media, _| {
+            assert!(paths.iter().all(|path| media.failed.contains_key(*path)));
+        });
+    }
+
     #[test]
     fn workspace_audio_formats_reach_the_decoder() {
         for ext in ["mp3", "wav", "m4a", "FLAC", "ogg", "opus", "aac"] {

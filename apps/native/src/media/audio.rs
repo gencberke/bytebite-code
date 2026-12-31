@@ -5,10 +5,11 @@ mod worker;
 use super::{LocalWorkspace, reader::Reader};
 use bookmark::Bookmark;
 pub(super) use bookmark::{Bookmarks, PausedClocks, Recording};
-use rodio::{Decoder, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
+use rodio::{Decoder, OutputStream, OutputStreamBuilder, Sink, Source, buffer::SamplesBuffer};
 use std::{
+    collections::VecDeque,
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
@@ -19,12 +20,40 @@ static OWNER: AtomicU64 = AtomicU64::new(0);
 static VOLUME: AtomicU32 = AtomicU32::new(100);
 // Held only while publishing or replacing a sink, never during file/device I/O.
 static OUTPUT: Mutex<Option<(u64, Arc<Sink>)>> = Mutex::new(None);
+// Counts commands. The worker samples it before it reads the state a command
+// changes, so a command that lands before the wait still ends it.
+static COMMANDS: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
+const CHUNKS_PER_SECOND: u32 = 25;
+// Lasts through the longest wait between two progress updates.
+const QUEUED_CHUNKS: usize = 9;
+const PROGRESS: Duration = Duration::from_millis(125);
+// A short pause resumes on the same stream.
+const PAUSED_DEVICE: Duration = Duration::from_secs(3);
 const DEVICE: &str = "No audio output is available.";
 const DECODE: &str = "Unsupported audio codec or damaged recording.";
 const STALE: &str = "The recording changed or is unavailable.";
 
 pub(super) fn current(owner: u64) -> bool {
     OWNER.load(Ordering::Acquire) == owner
+}
+fn commands() -> u64 {
+    *COMMANDS.0.lock().unwrap_or_else(|e| e.into_inner())
+}
+fn command() {
+    *COMMANDS.0.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+    COMMANDS.1.notify_all();
+}
+fn wait(seen: u64, limit: Option<Duration>) {
+    let state = COMMANDS.0.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(limit) = limit {
+        drop(
+            COMMANDS
+                .1
+                .wait_timeout_while(state, limit, |count| *count == seen),
+        );
+    } else {
+        drop(COMMANDS.1.wait_while(state, |count| *count == seen));
+    }
 }
 pub(super) fn volume() -> u32 {
     VOLUME.load(Ordering::Relaxed)
@@ -80,6 +109,7 @@ fn release(id: u64) -> bool {
         .is_ok();
     drop(output);
     if released {
+        command();
         worker::cancel(id);
     }
     released
@@ -117,6 +147,7 @@ impl Player {
                 previous.stop();
             }
         }
+        command();
         let player = Self {
             owner,
             paused: paused.clone(),
@@ -178,6 +209,7 @@ impl Player {
                 sink.play();
             }
         }
+        command();
     }
 
     pub fn seek(&mut self, seconds: f32) {
@@ -185,6 +217,7 @@ impl Player {
             // One in flight and at most one replacement, even during a slow read.
             self.seek_id += 1;
             let _ = self.seek.force_send((self.seek_id, position));
+            command();
         }
     }
 
@@ -207,6 +240,28 @@ fn decoder<R: std::io::Read + std::io::Seek + Send + Sync + 'static>(
         return Err(STALE);
     }
     result.map_err(|_| DECODE)
+}
+
+/// Dropped as a pair, the sink first.
+struct Output {
+    sink: Arc<Sink>,
+    stream: OutputStream,
+}
+
+fn open_device() -> Result<OutputStream, &'static str> {
+    let mut stream = OutputStreamBuilder::open_default_stream().map_err(|_| DEVICE)?;
+    stream.log_on_drop(false);
+    Ok(stream)
+}
+
+/// Unpublish the sink unless Play arrived first.
+fn retire_paused(owner: u64, paused: &AtomicBool) -> bool {
+    let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+    let retire = current(owner) && paused.load(Ordering::Acquire);
+    if retire {
+        output.take_if(|(id, _)| *id == owner);
+    }
+    retire
 }
 
 fn stream(
@@ -245,9 +300,7 @@ fn stream(
     if !current(owner) {
         return Ok(());
     }
-    let mut stream = OutputStreamBuilder::open_default_stream().map_err(|_| DEVICE)?;
-    stream.log_on_drop(false);
-    let new_sink = || -> Result<Arc<Sink>, &'static str> {
+    let new_sink = |stream: &OutputStream| -> Result<Arc<Sink>, &'static str> {
         let sink = Arc::new(Sink::connect_new(stream.mixer()));
         let mut output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
         if !current(owner) {
@@ -260,7 +313,18 @@ fn stream(
         *output = Some((owner, sink.clone()));
         Ok(sink)
     };
-    let mut sink = new_sink()?;
+    // Rodio resumes a stopped sink on append. Serialize this last ownership
+    // check with release() so a stopped clip stays stopped.
+    let play = |sink: &Sink, samples: Vec<f32>| {
+        let _output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
+        if current(owner) {
+            sink.append(SamplesBuffer::new(channels, rate, samples));
+        }
+    };
+    let mut output: Option<Output> = None;
+    // What the sink has not finished, to play on after its device was closed.
+    let mut queue: VecDeque<Vec<f32>> = VecDeque::new();
+    let mut paused_at = None;
     let mut frames = 0u64;
     let mut base = 0.;
     let mut seek_id = 0;
@@ -270,12 +334,16 @@ fn stream(
     let mut eof = false;
     let mut last = None;
     let mut next_update = Instant::now();
-    let chunk_frames = rate as usize / 25;
+    let chunk_frames = (rate / CHUNKS_PER_SECOND) as usize;
     let count = chunk_frames * channels as usize;
     while current(owner) {
+        let seen = commands();
         if let Some((id, position)) = requests.try_recv().ok().or(initial.take()) {
             seek_id = id;
-            sink.stop();
+            queue.clear();
+            if let Some(output) = &output {
+                output.sink.stop();
+            }
             let seek = decoder.try_seek(position);
             // A lost range can also surface as a codec seek error. Preserve
             // the last verified position if the reader couldn't reach it.
@@ -286,7 +354,9 @@ fn stream(
                 remember(Duration::ZERO);
                 return Err("Cannot seek in this recording. Retry to play from the start.");
             }
-            sink = new_sink()?;
+            if let Some(output) = &mut output {
+                output.sink = new_sink(&output.stream)?;
+            }
             base = position.as_secs_f32();
             frames = 0;
             eof = false;
@@ -296,7 +366,20 @@ fn stream(
         if failed.load(Ordering::Acquire) {
             return Err(STALE);
         }
-        let buffered = sink.len();
+        let idle = paused.load(Ordering::Acquire);
+        if output.is_none() && !idle {
+            let stream = open_device()?;
+            let sink = new_sink(&stream)?;
+            for samples in &queue {
+                play(&sink, samples.clone());
+            }
+            output = Some(Output { sink, stream });
+        }
+        if let Some(output) = &output {
+            let done = queue.len().saturating_sub(output.sink.len());
+            queue.drain(..done);
+        }
+        let buffered = queue.len();
         if eof && buffered == 0 {
             return if frames == 0 && base == 0. {
                 Err(DECODE)
@@ -305,8 +388,8 @@ fn stream(
                 Ok(())
             };
         }
+        let played = frames.saturating_sub((buffered * chunk_frames) as u64);
         if Instant::now() >= next_update {
-            let played = frames.saturating_sub((buffered * chunk_frames) as u64);
             if last != Some(played) {
                 let seconds = base + played as f32 / rate as f32;
                 if let Ok(time) = Duration::try_from_secs_f32(seconds) {
@@ -319,14 +402,35 @@ fn stream(
                 });
                 last = Some(played);
             }
-            next_update = Instant::now() + Duration::from_millis(125);
+            next_update = Instant::now() + PROGRESS;
         }
-        if paused.load(Ordering::Acquire) || eof || buffered >= 6 {
-            std::thread::sleep(Duration::from_millis(if paused.load(Ordering::Relaxed) {
-                60
-            } else {
-                15
-            }));
+        let tick = next_update.saturating_duration_since(Instant::now());
+        if idle {
+            // Report where the pause landed before settling down.
+            let reported = last == Some(played);
+            let since: Instant = *paused_at.get_or_insert_with(Instant::now);
+            let device = PAUSED_DEVICE.saturating_sub(since.elapsed());
+            if !reported {
+                wait(seen, Some(tick));
+            } else if output.is_none() {
+                wait(seen, None);
+            } else if !device.is_zero() {
+                wait(seen, Some(device));
+            } else if retire_paused(owner, paused) {
+                // An open stream keeps the system's audio callback running.
+                output = None;
+            }
+            continue;
+        }
+        paused_at = None;
+        if eof {
+            let rest = Duration::from_secs(1) / CHUNKS_PER_SECOND * buffered as u32;
+            let end = if buffered > 1 { rest } else { rest * 3 / 8 };
+            wait(seen, Some(tick.min(end)));
+            continue;
+        }
+        if buffered >= QUEUED_CHUNKS {
+            wait(seen, Some(tick));
             continue;
         }
         let samples = decoder.by_ref().take(count).collect::<Vec<_>>();
@@ -339,13 +443,10 @@ fn stream(
         eof = samples.len() < count;
         if !samples.is_empty() {
             frames += (samples.len() / channels as usize) as u64;
-            // Rodio resumes a stopped sink on append. Serialize this last
-            // ownership check with release() so a stopped clip stays stopped.
-            let _output = OUTPUT.lock().unwrap_or_else(|e| e.into_inner());
-            if !current(owner) {
-                break;
+            if let Some(output) = &output {
+                play(&output.sink, samples.clone());
             }
-            sink.append(SamplesBuffer::new(channels, rate, samples));
+            queue.push_back(samples);
         }
     }
     Ok(())
@@ -354,6 +455,15 @@ fn stream(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_command_between_the_check_and_the_wait_is_not_lost() {
+        let seen = commands();
+        command();
+        // Without a limit, a missed command would hang here.
+        wait(seen, None);
+        assert_ne!(commands(), seen);
+    }
 
     #[test]
     fn recording_duration_and_seek_match_the_pcm_timeline() {

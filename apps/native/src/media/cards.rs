@@ -11,6 +11,7 @@ use gpui_component::{
 
 const IMAGE_BUDGET: u64 = 64 * 1024 * 1024;
 const PICTURES: usize = 24;
+const RECHECK_AFTER: std::time::Duration = std::time::Duration::from_secs(1);
 
 impl Media {
     pub(super) fn link(
@@ -73,6 +74,7 @@ impl Media {
             .my_2();
         let generation = self.generation;
         let key = path.to_owned();
+        self.recheck_picture(node, path, window, cx);
         if let Some(picture) = self.pictures.get(path) {
             // The same path may occur in several replies or twice in one message.
             let trigger = window.use_keyed_state(format!("reply-image-{node}"), cx, |_, cx| {
@@ -201,6 +203,74 @@ impl Media {
         .size_full()
     }
 
+    // A new reply can show a file that an earlier one already loaded. Compare
+    // its revision once the reply is quiet, and keep the old pixels until the
+    // new ones are ready.
+    fn recheck_picture(
+        &mut self,
+        node: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.nodes.contains(node) {
+            return;
+        }
+        if self.nodes.len() >= 512 {
+            self.nodes.clear();
+        }
+        self.nodes.insert(node.to_owned());
+        let (Some(session), Some(picture)) = (&self.session, self.pictures.get(path)) else {
+            return;
+        };
+        let (engine, session) = (self.engine.clone(), session.clone());
+        let revision = picture.revision.clone();
+        let key = path.to_owned();
+        let generation = self.generation;
+        let check = cx.spawn_in(window, async move |this, cx| {
+            cx.background_executor().timer(RECHECK_AFTER).await;
+            let executor = cx.background_executor().clone();
+            let read = revision::check(&engine, session, key.clone(), revision, &executor).await;
+            let _ = this.update_in(cx, |view, window, cx| {
+                if generation != view.generation {
+                    return;
+                }
+                view.rechecks.remove(&key);
+                if matches!(read, Err(WorkspaceFileContent::StaleCursor)) {
+                    view.reload_picture(key, window, cx);
+                }
+            });
+        });
+        // A streaming reply renames its nodes. Only the last one is checked.
+        self.rechecks.insert(path.to_owned(), check);
+    }
+
+    pub(super) fn reload_picture(
+        &mut self,
+        path: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.outdated.insert(path);
+        self.load_outdated(window, cx);
+    }
+
+    // One reply can replace more pictures than may load at once.
+    fn load_outdated(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.outdated
+            .retain(|path| self.pictures.contains_key(path));
+        while self.loading.len() < 2
+            && let Some(path) = self
+                .outdated
+                .iter()
+                .find(|path| !self.loading.contains_key(*path))
+                .cloned()
+        {
+            self.outdated.remove(&path);
+            self.load_picture(&path, window, cx);
+        }
+    }
+
     fn load_picture(&mut self, path: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(session) = self.session.clone() else {
             return;
@@ -219,12 +289,10 @@ impl Media {
         let task = cx.spawn_in(window, async move |this, cx| {
             let read = engine.read_workspace_file(request(&session, &key)).await;
             let result = tokio::task::spawn_blocking(move || {
-                if read.session_id != session
-                    || read.workspace_binding.is_none()
-                    || read.revision.is_none()
-                {
+                if read.session_id != session || read.workspace_binding.is_none() {
                     return Err("The image is unavailable.");
                 }
+                let revision = read.revision.ok_or("The image is unavailable.")?;
                 let WorkspaceFileContent::Image {
                     width,
                     height,
@@ -257,6 +325,7 @@ impl Media {
                     width,
                     height,
                     animated,
+                    revision,
                     inserted: 0,
                 })
             })
@@ -269,6 +338,9 @@ impl Media {
                 view.loading.remove(&key);
                 match result {
                     Ok(mut picture) => {
+                        if let Some(old) = view.pictures.remove(&key) {
+                            cx.drop_image(old.data, Some(window));
+                        }
                         let mut size = view.pictures.values().map(Picture::bytes).sum::<u64>()
                             + picture.bytes();
                         while size > IMAGE_BUDGET || view.pictures.len() >= PICTURES {
@@ -300,6 +372,7 @@ impl Media {
                         view.failed.insert(key, reason);
                     }
                 }
+                view.load_outdated(window, cx);
                 cx.notify();
             });
         });
@@ -542,12 +615,15 @@ impl Media {
                                 if !audio::current(owner) || !active.player.accepts(seek_id) {
                                     return;
                                 }
-                                if active.recording.is_none() {
+                                let opened = active.recording.is_none();
+                                if opened {
                                     view.paused.forget(&active.path);
                                     view.paused.verified(&recording);
                                     active.recording = Some(recording);
                                 }
-                                active.update_position(position, window, cx);
+                                if !active.update_position(position, window, cx) && !opened {
+                                    return;
+                                }
                             }
                             audio::Update::End => view.audio = None,
                             audio::Update::Interrupted => view.interrupt_audio(),
@@ -578,7 +654,7 @@ impl Media {
     }
 }
 
-fn playback_time(at: f32, duration: Option<f32>) -> String {
+pub(super) fn playback_time(at: f32, duration: Option<f32>) -> String {
     match duration {
         Some(length) => format!("{} / {}", clock(at), clock(length)),
         None => clock(at),
