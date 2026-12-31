@@ -630,6 +630,8 @@ impl Desktop {
         // list. Text-only changes notify the transcript alone.
         let rows = rail.read(cx).session_rows.entity_id();
         cx.observe(&cx.entity(), move |this, _, cx| {
+            // A second click can arrive before the frame that shows the first.
+            this.sync_selection(cx);
             for main in this.state(cx).visible_tabs(&this.tabs) {
                 for key in std::iter::once(main).chain(this.side_of(main, cx)) {
                     App::notify(cx, this.tabs[&key].entity_id());

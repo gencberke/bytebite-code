@@ -657,6 +657,8 @@ impl Desktop {
             self.navigation.revision += 1;
             let returning = self.state(cx).active != 0;
             self.window_state.update(cx, |state, _| state.active = key);
+            // The rail opens and scrolls to the Session chosen in this update.
+            self.sync_selection(cx);
             self.sidebar
                 .update(cx, |rail, cx| rail.reveal_sidebar_selection(window, cx));
             self.escape = None;

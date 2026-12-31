@@ -630,7 +630,6 @@ impl Desktop {
         let panel = self.panel_for(key, cx);
         let side = self.side_shown(key, cx);
         let replaces = Self::replaces_chat(width, split, panel.is_some(), side);
-        self.side_width_changed(key, side && replaces);
         if replaces {
             self.pages.cover_replies(key);
         }
@@ -1568,7 +1567,6 @@ fn frame_action<A: gpui::Action>(
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
-        self.sync_selection(cx);
         #[cfg(feature = "driver")]
         {
             self.render_count += 1;
@@ -1593,6 +1591,8 @@ impl Render for Desktop {
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
         self.sync_file_drag(window, cx);
+        self.settle_side_width(window, cx);
+        self.sync_selection(cx);
         if self.sidebar.read(cx).sidebar_peeking()
             && !self
                 .sidebar

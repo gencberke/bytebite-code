@@ -2593,6 +2593,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("transcript_renders".into(), json!(d.transcript_renders.get())),
             ("composer_renders".into(), json!(d.composer_renders.get())),
             ("receipts".into(),json!(d.receipt_log.iter().map(|(purpose,accepted)|format!("{purpose:?} {accepted}")).collect::<Vec<_>>())),
+            ("sidebar_folds".into(), {
+                let mut folds: Vec<_> = d.sidebar.read(cx).collapsed.iter().collect();
+                folds.sort();
+                json!(folds)
+            }),
             ("side_background".into(),json!(side.is_some_and(|tab|tab.session.as_ref().is_some_and(|id|d.model.read(cx).snapshot.background_task_sessions.iter().flatten().any(|s|s==id))))),
             ("ordinary_full".into(), json!(d.submissions.read(cx).driver().ordinary_full())),
             ("settings_archive".into(), d.preferences.read(cx).archive_evidence(w, cx)),

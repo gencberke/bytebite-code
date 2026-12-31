@@ -75,7 +75,8 @@ impl Conversation {
     fn source_current(&self, source: &Source, cx: &App) -> bool {
         self.services.submissions.read(cx).online
             && !self.state(cx).covered()
-            && self.visible_conversation(cx)
+            // A Side chat may cover this pane while its source is read.
+            && self.state(cx).layout.panes.iter().any(|p| p.current == self.key)
             && self.summary(cx).is_some_and(|row| {
                 source.matches(row, &self.services.model.read(cx).snapshot.epoch)
             })

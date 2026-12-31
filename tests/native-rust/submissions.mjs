@@ -1,4 +1,4 @@
-// Additional receipt cases use the same isolated profile, driver and scripted peer.
+// Additional receipt and window state cases use the same isolated profile, driver and scripted peer.
 import assert from 'node:assert/strict'
 
 const wait = (state) => ({ op: 'wait', state })
@@ -10,8 +10,42 @@ const ready = [
 ]
 const start = [...ready, { op: 'text', text: 'Acceptance flow' }, { op: 'key', key: 'enter' }]
 const settle = { op: 'sleep', ms: 500 }
+const press = (key) => ({ op: 'key', key })
+const complete = (turns) => wait({ status: 'completed', turns, history: true, draft_bytes: 0, editor: true })
+const capture = { op: 'capture' }
 
 export const submissions = {
+  // The rail must follow the Session being opened, not the one being left.
+  'sidebar-fold': {
+    starts: 2,
+    reply: 'Completed',
+    receipts: [],
+    steps: [
+      ...start,
+      complete(1),
+      { op: 'focus_tab_actions' },
+      wait({ tab_actions_focused: true }),
+      press('menu_enter'),
+      wait({ menu: 'session', rename_focused: true }),
+      press('down'),
+      wait({ pin_focused: true }),
+      press('menu_enter'),
+      wait({ menu: null, session_pinned: true }),
+      { op: 'action', action: 'new_session' },
+      wait({ session: false, sessions: 1, editor: true }),
+      { op: 'text', text: 'Second task' },
+      press('enter'),
+      wait({ sessions: 2, session_pinned: false }),
+      complete(1),
+      click(38, 278),
+      wait({ sidebar_folds: ['projects:recents'] }),
+      click(91, 232),
+      wait({ session_pinned: true, editor: true }),
+      settle,
+      wait({ sidebar_folds: ['projects:recents'] }),
+      capture
+    ]
+  },
   'submission-settings': {
     starts: 0,
     receipts: ['WorkSettings true', 'Status true', 'SidebarSetting { preferences: true } true', 'Other false'],

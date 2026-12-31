@@ -647,11 +647,15 @@ impl Desktop {
         self.sync_surface(w, cx);
     }
 
-    pub(in crate::desktop) fn side_width_changed(&mut self, key: TabId, narrow: bool) {
-        if narrow {
-            self.branches.cards.narrow.insert(key);
-        } else {
-            self.branches.cards.narrow.remove(&key);
+    // A pane too narrow for both shows the Side chat alone. Decide it before
+    // the frame asks which conversations are visible.
+    pub(in crate::desktop) fn settle_side_width(&mut self, window: &Window, cx: &App) {
+        for key in self.state(cx).visible_tabs(&self.tabs) {
+            if self.side_shown(key, cx) && self.panel_covers_chat(key, window, cx) {
+                self.branches.cards.narrow.insert(key);
+            } else {
+                self.branches.cards.narrow.remove(&key);
+            }
         }
     }
 
