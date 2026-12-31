@@ -317,7 +317,7 @@ impl Conversation {
 }
 
 fn transcripts_visible(window: &Window, workspace_hidden: bool) -> bool {
-    window.is_visible() && window.is_window_active() && !workspace_hidden
+    window.is_visible() && !workspace_hidden
 }
 
 impl Desktop {
@@ -526,18 +526,18 @@ mod tests {
         assert_eq!(kept, [false, true, true]);
     }
     #[gpui::test]
-    fn text_waits_for_an_active_visible_window(cx: &mut TestAppContext) {
+    fn text_waits_for_a_visible_window(cx: &mut TestAppContext) {
         let cx = cx.add_empty_window();
         cx.update(|window, _| window.activate_window());
         cx.run_until_parked();
         assert!(cx.update(|window, _| transcripts_visible(window, false)));
+        // A visible unfocused window still shows streaming replies.
         cx.deactivate_window();
-        assert!(!cx.update(|window, _| transcripts_visible(window, false)));
-        cx.update(|window, _| window.activate_window());
-        cx.run_until_parked();
         assert!(cx.update(|window, _| transcripts_visible(window, false)));
         cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
         assert!(!cx.update(|window, _| transcripts_visible(window, false)));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Visible);
+        assert!(cx.update(|window, _| transcripts_visible(window, false)));
         assert!(!cx.update(|window, _| transcripts_visible(window, true)));
     }
 

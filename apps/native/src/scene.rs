@@ -505,8 +505,14 @@ impl Scene {
         self.last_tick = None;
         let interval = Duration::from_millis(1000 / FRAMES_PER_SECOND as u64);
         self.task = Some(cx.spawn(async move |this, cx| {
+            let mut next = cx.background_executor().now() + interval;
             loop {
-                cx.background_executor().timer(interval).await;
+                let now = cx.background_executor().now();
+                if let Some(wait) = next.checked_duration_since(now) {
+                    cx.background_executor().timer(wait).await;
+                }
+                let fired = cx.background_executor().now();
+                next = next_tick_deadline(next, fired, interval);
                 let ticked = this.update(cx, |scene, cx| {
                     if !scene.animation_active() {
                         // Nothing says so when the last place that drew the scene goes away. The
@@ -576,6 +582,18 @@ impl Render for Scene {
     }
 }
 
+/// Schedules the next tick on the fixed `interval` grid so wake and render
+/// jitter do not drift the frame rate below 8 Hz, while skipping catch-up
+/// bursts after a stall longer than one interval.
+fn next_tick_deadline(previous: Instant, fired: Instant, interval: Duration) -> Instant {
+    let candidate = previous + interval;
+    if fired >= candidate {
+        fired + interval
+    } else {
+        candidate
+    }
+}
+
 /// Helper for callers that have an `App` and want the default monospace family as a `SharedString`.
 pub fn default_mono_family(cx: &App) -> SharedString {
     art::mono_font_family(cx)
@@ -612,6 +630,30 @@ mod tests {
         assert_eq!(
             cx.update(|cx| scene.read(cx).shown().mono_family.clone()),
             next
+        );
+    }
+
+    #[test]
+    fn fixed_interval_pacing_keeps_eight_fps_under_jitter_without_bursting() {
+        let interval = Duration::from_millis(125);
+        let start = Instant::now();
+        let mut next = start + interval;
+        let mut last_fired = start;
+        for _ in 0..40 {
+            // Simulate 6 ms of timer + dispatch latency on every tick.
+            last_fired = next + Duration::from_millis(6);
+            next = next_tick_deadline(next, last_fired, interval);
+        }
+        // 40 ticks stay aligned to 5.0 s + 6 ms instead of drifting by 40 * 6 ms.
+        assert_eq!(
+            last_fired.duration_since(start),
+            Duration::from_millis(5006)
+        );
+        // After a long stall (> 1 interval), advance from fired instead of bursting.
+        let stalled = next + Duration::from_millis(400);
+        assert_eq!(
+            next_tick_deadline(next, stalled, interval),
+            stalled + interval
         );
     }
 }

@@ -94,7 +94,6 @@ fn usage(tokens: TokenCounts, complete: bool) -> (String, Option<String>) {
 struct Clock {
     timer: Option<Task<()>>,
     _visibility: gpui::Subscription,
-    _activation: gpui::Subscription,
 }
 
 pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut App) {
@@ -104,31 +103,19 @@ pub(in crate::desktop) fn live_clock(name: String, window: &mut Window, cx: &mut
 impl Clock {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let visibility = cx.observe_window_visibility(window, |clock, state, window, cx| {
-            clock.sync(
-                state == WindowVisibility::Visible && window.is_window_active(),
-                window,
-                cx,
-            );
-        });
-        let activation = cx.observe_window_activation(window, |clock, window, cx| {
-            let live = window.is_visible() && window.is_window_active();
-            clock.sync(live, window, cx);
-            if live {
-                cx.notify();
-            }
+            clock.sync(state == WindowVisibility::Visible, window, cx);
         });
         let mut clock = Self {
             timer: None,
             _visibility: visibility,
-            _activation: activation,
         };
-        clock.sync(window.is_visible() && window.is_window_active(), window, cx);
+        clock.sync(window.is_visible(), window, cx);
         clock
     }
 
     fn sync(&mut self, live: bool, window: &mut Window, cx: &mut Context<Self>) {
         if !live {
-            // No frame may run to unmount this row while the window is hidden or inactive.
+            // No frame may run to unmount this row while the window is hidden.
             self.timer = None;
         } else if self.timer.is_none() {
             self.timer = Some(cx.spawn_in(window, async move |clock, cx| {

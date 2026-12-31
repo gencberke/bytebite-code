@@ -803,7 +803,6 @@ impl Desktop {
                     .update(cx, |rail, cx| rail.dismiss_session_preview(cx));
                 this.sidebar
                     .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
-                this.settle_reveals(cx);
                 this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
