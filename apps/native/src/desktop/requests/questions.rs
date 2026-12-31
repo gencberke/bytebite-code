@@ -257,7 +257,7 @@ impl Desktop {
     ) {
         if let Some(retired) = self
             .responses
-            .update(cx, |responses, _| responses.observe(event))
+            .update(cx, |responses, cx| responses.observe(event, cx))
             && let Some(state) = retired.question
             && let Some(tab) = state.pane
             && self.active_conversation(tab, cx)

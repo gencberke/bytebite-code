@@ -93,6 +93,13 @@ pub struct Preview {
     painted: Rc<Cell<bool>>,
 }
 
+impl Preview {
+    /// The card is on screen, and not only waiting for its hover delay.
+    pub fn opened(&self) -> bool {
+        self.opened.is_some()
+    }
+}
+
 #[cfg(feature = "driver")]
 impl Preview {
     pub fn painted_excerpt(&self) -> Option<(&str, &str)> {

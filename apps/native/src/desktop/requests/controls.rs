@@ -135,7 +135,7 @@ impl Responses {
         self.forms.retain(|_, form| form.target.epoch == epoch);
     }
 
-    pub(super) fn observe(&mut self, event: &EngineEvent) -> Option<Form> {
+    pub(super) fn observe(&mut self, event: &EngineEvent, cx: &mut Context<Self>) -> Option<Form> {
         let mut retired = None;
         use EngineUpdate::*;
         let session = match &event.update {
@@ -173,6 +173,9 @@ impl Responses {
             Some(Child::Ready(control)) if control.sequence >= event.sequence => {}
             Some(_) => {
                 self.children.remove(session);
+                // The card can show in the parent's pane, which the child's own
+                // events do not draw. Only a frame reads the child again.
+                cx.notify();
             }
             None => {}
         }

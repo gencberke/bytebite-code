@@ -177,7 +177,7 @@ impl Desktop {
         };
         let view =
             cx.new(|cx| Details::new(&self.tabs[&key], &summary, self.inspector.clone(), cx));
-        cx.observe(&view, |_, _, cx| cx.notify()).detach();
+        cx.observe(&view, |this, _, cx| this.redraw(cx)).detach();
         cx.subscribe_in(&view, w, Self::handle_details).detach();
         self.details = Some(view);
     }

@@ -5,6 +5,19 @@ use std::time::Duration;
 /// The deadline a view sleeps until.
 pub type Wake = Option<(i64, Task<()>)>;
 
+/// Every age has its own phase, so each row would wake the window once a
+/// minute. They change together instead, on the next whole minute.
+pub fn shared_minute(deadline: i64) -> i64 {
+    const MINUTE: i64 = 60_000;
+    if deadline == i64::MAX {
+        return deadline;
+    }
+    deadline
+        .saturating_add(MINUTE - 1)
+        .div_euclid(MINUTE)
+        .saturating_mul(MINUTE)
+}
+
 /// Keep the existing task across renders while its deadline is unchanged.
 /// Dropping the slot cancels the timer on hide, replacement or teardown.
 pub fn sync_clock<T: 'static>(
@@ -35,4 +48,19 @@ pub fn sync_clock<T: 'static>(
         });
     });
     *current = Some((deadline, task));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::shared_minute;
+
+    #[test]
+    fn ages_of_different_phases_change_on_one_wake() {
+        let minute = 29_000_000 * 60_000;
+        assert_eq!(shared_minute(minute + 1), minute + 60_000);
+        assert_eq!(shared_minute(minute + 59_999), minute + 60_000);
+        // Never before a label is due, nor a minute after.
+        assert_eq!(shared_minute(minute), minute);
+        assert_eq!(shared_minute(i64::MAX), i64::MAX);
+    }
 }

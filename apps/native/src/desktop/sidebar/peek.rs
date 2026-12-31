@@ -275,7 +275,7 @@ impl Sidebar {
                         .size_full()
                         .overflow_hidden()
                         .bg(Palette::current(cx).sidebar)
-                        .child(frame(cx.entity(), footer, cx)),
+                        .child(frame(self.frame.clone(), footer, cx)),
                 ),
         )
     }

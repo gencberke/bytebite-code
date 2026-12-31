@@ -173,7 +173,8 @@ impl Desktop {
             self.open(Some(session), true, window, cx);
         }
     }
-    pub(super) fn sync_selection(&self, cx: &mut App) {
+    /// Returns whether it found another selection than the last call.
+    pub(super) fn sync_selection(&self, cx: &mut App) -> bool {
         let state = self.state(cx);
         let tab = self.tab(state.active, cx);
         let peer_selection = self
@@ -208,6 +209,11 @@ impl Desktop {
                     archived_at_ms: a.details.archived_at_ms,
                 });
         self.window_state.update(cx, |s, _| {
+            let moved = s.session != session
+                || s.reader != reader
+                || s.find != find
+                || s.visible != visible
+                || s.active_views != active_views;
             s.session = session;
             s.draft = draft;
             s.archive = archive;
@@ -221,7 +227,8 @@ impl Desktop {
             s.attachment = attachment;
             s.expanded = expanded;
             s.gallery = gallery;
-        });
+            moved
+        })
     }
     pub(super) fn rebuild_sidebar(&self, cx: &mut App) {
         self.sync_selection(cx);

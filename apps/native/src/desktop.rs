@@ -15,6 +15,7 @@ mod details;
 mod draft;
 mod editor;
 mod external;
+mod hidden_history;
 mod intake;
 mod lifetime;
 mod menus;
@@ -25,6 +26,7 @@ mod pages;
 mod primitives;
 mod readers;
 mod recovery;
+mod repaint;
 mod requests;
 mod sidebar;
 mod sidebar_events;
@@ -284,6 +286,10 @@ pub struct Desktop {
     navigation: navigation::Navigation,
     window_layout: window_layout::Store,
     sidebar: Entity<Sidebar>,
+    frame: Entity<repaint::Frame<Self>>,
+    /// The cached views were told of the changes in the next frame.
+    refreshed: bool,
+    covered_pages: bool,
     panel_width: f32,
     drag: Option<chrome::Resize>,
     file_drag: Option<intake::Drag>,
@@ -413,9 +419,20 @@ impl Desktop {
             |this, _, event: &CommandsEvent, window, cx| this.command_event(event, window, cx),
         )
         .detach();
-        cx.observe(&suggestions, |_, _, cx| cx.notify()).detach();
+        cx.observe(&suggestions, |this, _, cx| {
+            // A new Session draws them inside its own view.
+            let key = this.state(cx).active;
+            if let Some(view) = this.tabs.get(&key)
+                && view.read(cx).session.is_none()
+            {
+                App::notify(cx, view.entity_id());
+            }
+            this.redraw(cx);
+        })
+        .detach();
         let responses = cx.new(|_| requests::Responses::default());
-        cx.observe(&responses, |_, _, cx| cx.notify()).detach();
+        cx.observe(&responses, |this, _, cx| this.redraw(cx))
+            .detach();
         let status_requests =
             cx.new(|_| bytebite_code_native::dispatch::StatusRequests::new(dispatch.clone()));
         cx.observe(&status_requests, |this, _, cx| {
@@ -423,12 +440,12 @@ impl Desktop {
                 this.state(cx).popover,
                 Some(Popover::Usage | Popover::Updates)
             ) {
-                cx.notify();
+                this.redraw(cx);
             }
         })
         .detach();
         let notices = cx.new(|_| Notices::default());
-        cx.observe(&notices, |_, _, cx| cx.notify()).detach();
+        cx.observe(&notices, |this, _, cx| this.redraw(cx)).detach();
         let submissions = cx.new(|_| Submissions::new(dispatch.clone(), notices.clone()));
         cx.observe(&submissions, |_, _, cx| cx.notify()).detach();
         let archive = cx.new(|_| LocalArchive::new(host.workspace.clone(), submissions.clone()));
@@ -452,7 +469,7 @@ impl Desktop {
             if this.notifications.save_feedback().is_some()
                 || this.archive.read(cx).tray().is_some()
             {
-                cx.notify();
+                this.redraw(cx);
             }
         })
         .detach();
@@ -521,6 +538,7 @@ impl Desktop {
             sidebar_state: sidebar::State::new(layout.filters),
             sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
             session_rows: sidebar::SessionRows::new(cx),
+            frame: repaint::Frame::new(cx),
             peek_focus: cx.focus_handle(),
             session_menu_rename: cx.focus_handle().tab_stop(true),
             archive_heading: cx.focus_handle().tab_stop(true),
@@ -529,8 +547,11 @@ impl Desktop {
             this.sidebar_event(event, w, cx)
         })
         .detach();
-        cx.observe(&rail, |_, _, cx| cx.notify()).detach();
-        Self::watch_paint(rail.read(cx).session_rows.entity_id(), cx);
+        // The window reads the sidebar in every frame, so its own notify
+        // already draws one. Only the cached list has to be told.
+        cx.observe(&rail, |this, _, cx| this.redraw_rows(cx))
+            .detach();
+        Self::watch_changes(cx);
         let mut this = Self {
             external: None,
             responses,
@@ -581,6 +602,9 @@ impl Desktop {
             navigation: navigation::Navigation::default(),
             window_layout: window_layout::Store::new(layout.saved.frame),
             sidebar: rail,
+            frame: repaint::Frame::new(cx),
+            refreshed: false,
+            covered_pages: false,
             panel_width: layout.saved.panel_width,
             drag: None,
             file_drag: None,
@@ -722,23 +746,6 @@ impl Desktop {
         .detach();
     }
 
-    /// Every repaint of the window first refreshes what its views read from it.
-    fn watch_paint(rows: gpui::EntityId, cx: &mut Cx) {
-        // The clock, navigation and engine changes can all affect the cached
-        // list. Text-only changes notify the transcript alone.
-        cx.observe(&cx.entity(), move |this, _, cx| {
-            // A second click can arrive before the frame that shows the first.
-            this.sync_selection(cx);
-            for main in this.state(cx).visible_tabs(&this.tabs) {
-                for key in std::iter::once(main).chain(this.side_of(main, cx)) {
-                    App::notify(cx, this.tabs[&key].entity_id());
-                }
-            }
-            App::notify(cx, rows);
-        })
-        .detach();
-    }
-
     fn watch_window(window: &mut Window, cx: &mut Cx) {
         cx.observe_window_bounds(window, |this, window, cx| this.schedule_layout(window, cx))
             .detach();
@@ -850,7 +857,7 @@ impl Desktop {
                 cx.notify();
             }
             if (this.inspector == source && this.panel_side) || this.other_has_side(&source) {
-                cx.notify();
+                this.redraw(cx);
             }
         })
         .detach();
@@ -1036,22 +1043,14 @@ impl Desktop {
     }
 
     fn apply(&mut self, events: Vec<EngineEvent>, window: &mut Window, cx: &mut Cx) {
-        // A text-only batch still advances every projection and replay floor.
-        // The inspector owns its child updates. The sidebar reads summaries,
-        // which change in separate events. Split and Side chat panes both read
-        // live history, even when they do not own keyboard focus.
-        let text_only = self.state(cx).popover.is_none()
-            && !self
-                .submissions
-                .read(cx)
-                .configuration
-                .awaiting_projection()
-            && events
-                .iter()
-                .all(|event| matches!(event.update, EngineUpdate::ContentAppended { .. }));
-        if text_only && !self.state(cx).settings {
-            self.notify_transcripts(&events, cx);
-        }
+        // Every event advances its projections. What it draws again is decided
+        // once, at the end of the batch. The inspector owns its child updates.
+        let settling = self
+            .submissions
+            .read(cx)
+            .configuration
+            .awaiting_projection();
+        let arrivals = conversation::Arrival::collect(&events);
         if let Some(details) = &self.details {
             details.update(cx, |view, cx| view.update_agents(&events, cx));
         }
@@ -1191,7 +1190,20 @@ impl Desktop {
                             }
                         } else {
                             let following = tab.list.is_following_tail();
+                            // Text can also push old rows out of the budget.
+                            let loaded = |tab: &Conversation| {
+                                let history = tab.history.as_ref()?;
+                                Some((
+                                    history.window(),
+                                    history.has_newer,
+                                    history.item_before.len(),
+                                ))
+                            };
+                            let before = loaded(tab);
                             tab.update_history(|history| history.apply_visible(&event, following));
+                            if loaded(tab) != before {
+                                cx.notify();
+                            }
                         }
                     });
                 }
@@ -1225,10 +1237,11 @@ impl Desktop {
                 self.reset_panels(cx);
             }
         }
-        self.finish_batch(batch, text_only, window, cx);
+        self.notify_transcripts(&arrivals, window, cx);
+        self.finish_batch(batch, settling, window, cx);
     }
 
-    fn finish_batch(&mut self, batch: Batch, text_only: bool, window: &mut Window, cx: &mut Cx) {
+    fn finish_batch(&mut self, batch: Batch, settling: bool, window: &mut Window, cx: &mut Cx) {
         let Batch {
             changes,
             new_activity_workspace,
@@ -1238,6 +1251,7 @@ impl Desktop {
             archived_while_loading,
         } = batch;
         let changed_workspaces = changes.workspaces;
+        let mut drawn = changes.drawn;
         if changes.queue_inputs {
             self.reconcile_queue_edits(window, cx);
         }
@@ -1268,7 +1282,7 @@ impl Desktop {
         self.pages.update(cx, |pages, cx| {
             pages.retain_current(&self.tabs, self.model.read(cx), cx)
         });
-        let redraw = !text_only || sidebar || !retry.is_empty() || !controls.is_empty();
+        drawn.window |= settling || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.tabs[&key].update(cx, |tab, cx| tab.load(window, cx));
         }
@@ -1331,9 +1345,8 @@ impl Desktop {
                 .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
         }
         self.sync_import(window, cx);
-        if redraw || sync || stop_changed {
-            cx.notify();
-        }
+        drawn.window |= sync || stop_changed;
+        self.draw_changes(drawn, cx);
     }
 
     fn refresh_workspace_views(
@@ -1361,6 +1374,7 @@ impl Desktop {
         let dark_changed = self.sync_appearance(window, cx);
         let finished_setup = self.finish_setup(cx);
         self.sync_local_selection(cx);
+        self.limit_hidden_histories(cx);
         let onboarding = self.state(cx).onboarding();
         let covered = self.state(cx).covered();
         if !covered {
@@ -1369,6 +1383,7 @@ impl Desktop {
         }
         self.retain_inherited(cx);
         self.drop_stale_branches(cx);
+        let hidden = self.workspace_hidden(cx);
         let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
             || self
                 .state(cx)
@@ -1386,15 +1401,17 @@ impl Desktop {
             self.preferences.update(cx, |prefs, cx| {
                 prefs.hide(cx);
             });
+            let mut look = bytebite_code_native::scene::theme::resolve(
+                &self.model.read(cx).settings,
+                Palette::current(cx).dark,
+            );
+            // Behind the scrim of a dialog the picture stays and holds still.
+            let state = self.state(cx);
+            if state.importing || (state.searching && !self.visible_find(cx)) {
+                look.pace = 0.;
+            }
             self.scene.update(cx, |scene, cx| {
-                scene.configure_resolved(
-                    bytebite_code_native::scene::theme::resolve(
-                        &self.model.read(cx).settings,
-                        Palette::current(cx).dark,
-                    ),
-                    new_session && !covered,
-                    cx,
-                )
+                scene.configure_resolved(look, new_session && !hidden, cx)
             });
         }
         let session = self
@@ -1409,7 +1426,7 @@ impl Desktop {
         }
         self.sync_inspector(session, window, cx);
         self.sync_usage_watch(cx);
-        self.sync_other_panel(covered, window, cx);
+        self.sync_other_panel(!self.panels_shown(cx), window, cx);
         if finished_setup {
             self.focus_editor(window, cx);
         }
@@ -1418,7 +1435,8 @@ impl Desktop {
     }
 
     fn sync_appearance(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
-        let palette = Palette::from_settings(&self.model.read(cx).settings, dark(window));
+        let preferences = theme::appearance_from_settings(&self.model.read(cx).settings);
+        let palette = Palette::from_preferences(&preferences, dark(window));
         let dark_changed = Palette::current(cx).dark != palette.dark;
         if dark_changed {
             Theme::change(
@@ -1431,7 +1449,6 @@ impl Desktop {
                 cx,
             );
         }
-        let preferences = theme::appearance_from_settings(&self.model.read(cx).settings);
         cx.update_global::<Appearance, _>(|style, cx| style.sync(preferences, palette, window, cx));
         dark_changed
     }
@@ -1481,10 +1498,12 @@ impl Desktop {
     }
 
     fn sync_media(&mut self, cx: &mut Cx) {
-        let covered = self.state(cx).covered();
+        // Find and the palette leave the transcript in sight. Pictures stay
+        // and a recording plays on, without reading either again.
+        let hidden = self.workspace_hidden(cx);
         for (&key, view) in &self.tabs {
             let tab = view.read(cx);
-            let session = if !covered && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
+            let session = if !hidden && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
                 tab.session.clone()
             } else {
                 None
@@ -1502,9 +1521,15 @@ impl Desktop {
         }
     }
 
+    /// Find and the palette block input to a panel that stays in sight.
+    fn panels_shown(&self, cx: &App) -> bool {
+        !self.workspace_hidden(cx) && !self.state(cx).on_remote_tab()
+    }
+
     fn sync_inspector(&mut self, session: Option<&str>, window: &mut Window, cx: &mut Cx) {
-        let covered = self.state(cx).covered();
-        if (self.show_inspector || self.side_shown(self.state(cx).active, cx)) && !covered {
+        if (self.show_inspector || self.side_shown(self.state(cx).active, cx))
+            && self.panels_shown(cx)
+        {
             let side = self.side_shown(self.state(cx).active, cx)
                 || self.side_tool_available(self.state(cx).active, cx);
             let side_status = self.side_status(self.state(cx).active, cx);

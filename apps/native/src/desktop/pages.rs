@@ -111,6 +111,14 @@ impl Cards {
         self.expanded.is_some()
     }
 
+    /// The expanded card has a page to show in place of the workspace.
+    pub(super) fn shows_expanded(&self) -> bool {
+        self.expanded
+            .as_ref()
+            .and_then(|key| self.entries.get(key))
+            .is_some_and(|card| card.host.is_some())
+    }
+
     #[cfg(target_os = "linux")]
     pub(super) fn receives_keys(&self, window: &Window) -> bool {
         self.entries.values().any(|c| {

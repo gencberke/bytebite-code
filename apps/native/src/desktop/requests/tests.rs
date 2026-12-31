@@ -1,6 +1,8 @@
 #[cfg(feature = "driver")]
 use super::Submission;
 use super::{Child, Command, EngineEvent, EngineUpdate, Responses, SessionControl};
+#[cfg(feature = "driver")]
+use gpui::AppContext as _;
 use serde_json::json;
 
 fn control(session: &str, parent: Option<&str>) -> SessionControl {
@@ -70,9 +72,57 @@ fn approval_targets_its_actual_owner_even_with_identical_request_ids() {
     assert!(!responses.dock(&root).targets.contains(target));
 }
 
-#[::core::prelude::v1::test]
-fn late_child_read_cannot_restore_an_outdated_approval() {
-    let mut responses = Responses::default();
+#[cfg(feature = "driver")]
+fn activity(sequence: u32) -> EngineEvent {
+    let mut session = control("child", Some("root")).summary;
+    session.last_activity_at_ms = f64::from(sequence);
+    EngineEvent {
+        sequence,
+        update: EngineUpdate::SessionChanged { session },
+    }
+}
+
+#[cfg(feature = "driver")]
+#[gpui::test]
+fn a_card_of_a_working_child_draws_again_when_its_read_goes_stale(cx: &mut gpui::TestAppContext) {
+    let mut root = control("root", None);
+    root.summary.child_requests = child_link("child");
+    let responses = cx.new(|_| {
+        let mut responses = Responses::default();
+        let child = Child::Ready(Box::new(control("child", Some("root"))));
+        responses.children.insert("child".into(), child);
+        responses
+    });
+    let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = draws.clone();
+    cx.update(|cx| {
+        cx.observe(&responses, move |_, _| counted.set(counted.get() + 1))
+            .detach();
+    });
+    let mut observe = |sequence| {
+        responses.update(cx, |responses, cx| {
+            responses.observe(&activity(sequence), cx);
+        });
+        cx.run_until_parked();
+        let missing = responses.read_with(cx, |responses, _| responses.dock(&root).missing);
+        (draws.take(), missing)
+    };
+    // The read already covers this one.
+    assert_eq!(observe(10), (0, vec![]));
+    assert_eq!(observe(11), (1, vec!["child".to_owned()]));
+    // Nothing is held any more, so later activity asks for no frame.
+    assert_eq!(observe(12), (0, vec!["child".to_owned()]));
+}
+
+#[cfg(feature = "driver")]
+#[gpui::test]
+fn late_child_read_cannot_restore_an_outdated_approval(cx: &mut gpui::TestAppContext) {
+    let responses = cx.new(|_| Responses::default());
+    responses.update(cx, late_child_read);
+}
+
+#[cfg(feature = "driver")]
+fn late_child_read(responses: &mut Responses, cx: &mut gpui::Context<Responses>) {
     let mut root = control("root", None);
     root.summary.child_requests = child_link("child");
     responses.children.insert(
@@ -82,12 +132,7 @@ fn late_child_read_cannot_restore_an_outdated_approval() {
             through: 9,
         },
     );
-    responses.observe(&EngineEvent {
-        sequence: 11,
-        update: EngineUpdate::SessionChanged {
-            session: control("child", Some("root")).summary,
-        },
-    });
+    responses.observe(&activity(11), cx);
     responses.finish(
         "child".into(),
         "read",

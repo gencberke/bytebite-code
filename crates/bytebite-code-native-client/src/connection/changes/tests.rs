@@ -94,3 +94,83 @@ async fn restoration_and_removal_preserve_archive_and_membership_facts() {
         assert!(model.session("one").is_none());
     }
 }
+
+/// What one event would draw again, and whether the lists are grouped again.
+fn drawn(model: &mut Model, update: EngineUpdate) -> (Drawn, bool) {
+    let event = EngineEvent {
+        sequence: model.snapshot.sequence + 1,
+        update,
+    };
+    let mut batch = Changes::default();
+    batch.record(model.change(&event));
+    model.apply(event);
+    (batch.drawn, batch.summaries)
+}
+
+fn changed(session: SessionSummary) -> EngineUpdate {
+    EngineUpdate::SessionChanged { session }
+}
+
+#[tokio::test]
+async fn a_session_at_work_that_only_says_more_moves_its_line() {
+    let mut model = model();
+    let now = chrono::Utc::now().timestamp_millis() as f64;
+    let mut session = row();
+    session.last_activity_at_ms = now - 600_000.;
+    assert!(drawn(&mut model, changed(session.clone())).0.window);
+
+    session.last_activity_at_ms = now;
+    let (moved, grouped) = drawn(&mut model, changed(session.clone()));
+    assert!(!moved.window && !grouped && moved.lines && moved.ages && !moved.previews);
+    session.last_activity_at_ms = now + 1.;
+    session.latest_turn_preview = Some("One".into());
+    let (moved, grouped) = drawn(&mut model, changed(session.clone()));
+    assert!(!moved.window && !grouped && moved.previews && !moved.ages);
+    let (moved, grouped) = drawn(
+        &mut model,
+        EngineUpdate::SessionPreviewChanged {
+            session_id: "one".into(),
+            preview: Some("One more".into()),
+        },
+    );
+    assert!(!moved.window && !grouped && moved.previews);
+
+    // Each of these moves a mark, a row or a control somewhere.
+    session.latest_turn_preview = Some("One more".into());
+    session.pending_requests = 1;
+    assert!(drawn(&mut model, changed(session.clone())).0.window);
+    session.title = "Renamed".into();
+    assert!(drawn(&mut model, changed(session.clone())).1);
+    session.latest_turn_status = TurnStatus::Completed;
+    assert!(drawn(&mut model, changed(session.clone())).0.window);
+    // The activity of a settled Session decides when its mark fades.
+    session.last_activity_at_ms = now + 2.;
+    assert!(drawn(&mut model, changed(session)).0.window);
+}
+
+#[tokio::test]
+async fn history_reaches_its_own_session_and_an_unknown_kind_the_window() {
+    let mut model = model();
+    drawn(&mut model, changed(row()));
+    let control = |tasks| EngineUpdate::SessionControlChanged {
+        session_id: "one".into(),
+        runtime_present: true,
+        has_background_tasks: tasks,
+        waiting_for_background_tasks: None,
+    };
+    let (own, grouped) = drawn(&mut model, control(None));
+    assert!(!own.window && !grouped && own.sessions.contains("one"));
+    // The rows and tabs mark a Session with background work.
+    assert!(drawn(&mut model, control(Some(true))).0.window);
+    let (own, grouped) = drawn(&mut model, control(Some(true)));
+    assert!(!own.window && !grouped && own.sessions.contains("one"));
+    assert!(drawn(&mut model, control(Some(false))).1);
+    assert!(
+        drawn(
+            &mut model,
+            EngineUpdate::RuntimeRecoveryChanged { error: None }
+        )
+        .0
+        .window
+    );
+}

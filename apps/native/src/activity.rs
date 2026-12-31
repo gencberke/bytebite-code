@@ -5,4 +5,4 @@ pub use indicator::Indicator;
 pub mod preview;
 
 pub use bytebite_code_native_client::activity::*;
-pub use clock::sync_clock;
+pub use clock::{shared_minute, sync_clock};

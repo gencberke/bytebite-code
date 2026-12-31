@@ -960,7 +960,7 @@ impl Desktop {
                     .flex_shrink_0()
                     .child(self.navigation_bar(sidebar, cx))
                     .child(div().min_h_0().flex_1().child(sidebar::frame(
-                        self.sidebar.clone(),
+                        self.sidebar.read(cx).frame.clone(),
                         self.status_controls(sidebar::StatusPosition::Sidebar, cx),
                         cx,
                     ))),
@@ -1587,7 +1587,7 @@ impl Desktop {
         self.sync_attachments(window, cx);
         self.sync_file_drag(window, cx);
         self.settle_side_width(window, cx);
-        self.sync_selection(cx);
+        let moved = self.sync_selection(cx);
         if self.state(cx).peeking()
             && !self
                 .sidebar
@@ -1596,8 +1596,15 @@ impl Desktop {
             self.sidebar
                 .update(cx, |rail, cx| rail.retire_sidebar_peek(window, cx));
         }
-        if self.pages.read(cx).active() && self.pages_covered(window, cx) {
+        let covered = self.pages_covered(window, cx);
+        if covered && self.pages.read(cx).active() {
             self.pages.update(cx, |pages, _| pages.cover());
+        }
+        // A conversation mounts and drops its pages while it is drawn.
+        let uncovered = std::mem::replace(&mut self.covered_pages, covered) != covered;
+        if !std::mem::take(&mut self.refreshed) && (moved || uncovered) {
+            let desktop = cx.entity_id();
+            cx.defer(move |cx| cx.notify(desktop));
         }
         self.pages.update(cx, |pages, cx| {
             pages.retain_current(&self.tabs, self.model.read(cx), cx)
@@ -1607,7 +1614,13 @@ impl Desktop {
 }
 
 impl Render for Desktop {
-    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+    fn render(&mut self, _: &mut Window, _: &mut Cx) -> impl IntoElement {
+        self.frame.clone()
+    }
+}
+
+impl repaint::Framed for Desktop {
+    fn frame(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
         #[cfg(feature = "driver")]
         {
             self.render_count += 1;
@@ -1627,7 +1640,8 @@ impl Render for Desktop {
                 .track_focus(&self.focus)
                 .items_center()
                 .justify_center()
-                .child(concat!("Closing ", native_app_name!(), "…"));
+                .child(concat!("Closing ", native_app_name!(), "…"))
+                .into_any_element();
         }
         self.settle_frame(window, cx);
         let p = Palette::current(cx);
@@ -1889,5 +1903,6 @@ impl Render for Desktop {
         root.children(self.attachment_overlay(window, cx))
             .children(self.import_overlay(window, cx))
             .children(self.restart_alert(window, cx))
+            .into_any_element()
     }
 }

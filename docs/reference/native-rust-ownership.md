@@ -39,11 +39,27 @@ Six rules keep updates from panicking or going stale:
 5. Answers are read where they are needed. `Desktop::sync_selection` is the
    one place that writes what tabs and panels show into `WindowState`.
 6. Whoever changes what a cached view draws notifies it. A conversation whose
-   change shows in the window's own tree emits `Event::Changed`.
+   change shows in the window's own tree emits `Event::Changed`. A notify of
+   `Desktop` refreshes every shown conversation and the Session list. A
+   change that only the window's own tree shows calls `Desktop::redraw`.
+
+`desktop/repaint.rs` decides what a batch of engine events draws again.
+`connection/changes.rs` places every event kind and every `SessionSummary`
+field. History and control reach the panes of their Session. The preview and
+activity time of a Session at work reach only the Activity list and an open
+menu or card. A kind that is not told apart reaches the whole window. A
+Session that nothing shows draws no frame.
+
+`Desktop` and `Sidebar` build their trees inside a `Frame` view, which holds
+its owner weakly. GPUI sends hover, focus and motion to the view that an
+element was drawn in, so these draw a frame without refreshing the cached
+views. Ages in the Session list change together, on the next whole minute.
 
 An event is lost when its sender is removed in the same update. Settle such
 work before removing the tab. `settle_frame` runs before each frame because
-window width, visibility, a drag and a dialog change without an event.
+window width, visibility, a drag and a dialog change without an event. If it
+finds another selection or cover than the cached views were told of, it
+refreshes them in the next frame.
 
 ## Follow a send
 
@@ -101,7 +117,7 @@ an absent row, a timer or a closed tab.
 | Interrupted deletion. Rare, high consequence and high migration cost | A merged history and draft database could eliminate pairing for new profiles. It would migrate unsent work and change rollback and retry semantics. | Retain separate stores and the [paired cleanup](#follow-a-deletion-through-restart). Add two child indexes to history. A deletion protocol for unresolved branch launches needs separate proof and authority. |
 | Restore from four entry points. Changes to one list used to reach Settings, the tray, transcript and Undo | A data-only extraction leaves command identity and expiry tied to the Settings form. A per-view reader doubles reconciliation and gap handling. | One window-owned `LocalArchive` shares reads and row outcomes. Lists own scroll and focus. Move paging into the client if a real headless consumer needs it. |
 | A queue copy per Session update and extra copies when checking a pause. Common while streaming or enqueueing, expensive with long messages | Continuing to mirror fields risks drift. Sharing entire mutable Sessions across threads would couple read lifetimes to the admission lock. | `SessionState.summary` owns current metadata. Private `LiveHistory` holds Turns, Items and Requests. Read a pause by reference and normalize only an owned proposal, before append. Keep the full diagnostic reconstruction and persisted reason strings. |
-| Off-screen fragments. High frequency and low individual impact | A Settings-only check leaves inactive tabs repainting. A per-pane subscription would add independent cursors, gaps and recovery. | Reduce all events. Skip root invalidation only for text with no visible reader and no other pending update needing paint. Revisit when sidebar previews or another surface start reading live text. |
+| Off-screen fragments. High frequency and low individual impact | A Settings-only check leaves inactive tabs repainting. A per-pane subscription would add independent cursors, gaps and recovery. | Reduce all events. Text, history and activity draw only where they are shown. Revisit when another surface starts reading live text. |
 
 ### Two representative changes
 
@@ -135,7 +151,10 @@ and the receiving surface's focus and feedback.
 
 ### Retained costs and failure paths
 
-- The connection buffers eight batches of at most 24 events or 8 ms.
+- The connection buffers eight batches of at most 24 events. Streamed text
+  waits up to 8 ms for more of itself, and the events of one commit travel
+  together unless the 24-event limit falls inside it. While the window takes no batch, the forwarder holds up to 4,096
+  events or 8 MiB in order; past either, the window reads one snapshot.
   There is one ordered consumer, with the [dispatch limits](#follow-a-send)
   and explicit gap recovery. Provider runtime channels include unbounded
   senders. A 32-event drain limits a burst, not total backlog. A stalled
@@ -292,7 +311,8 @@ The setup storage restriction is recomputed on entry to Settings.
   checked all 16,406 bytes on return. It measures that window state only.
   Inactive tabs, occluded windows and platform compositors need separate
   measurement.
-- A tab replaces its 110 ms save timer and flushes before delivery and exit.
+- A tab replaces its 110 ms save timer, saves at least once a second while
+  typing goes on, and flushes before delivery and exit.
   The SQLite writer has zero busy timeout. In the local diagnostic build,
   with 32 unresolved corrections, paired single-key writes took 0.53 ms
   p95 at 1 KiB and 10.23 ms at 64 KiB (21 samples each). The large attempts

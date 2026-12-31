@@ -32,6 +32,7 @@ pub(super) struct Sidebar {
     pub(super) sidebar_clock: Option<(i64, Task<()>)>,
     pub(super) sidebar_list: ListState,
     pub(super) session_rows: Entity<SessionRows>,
+    pub(super) frame: Entity<repaint::Frame<Self>>,
     pub(super) peek_focus: FocusHandle,
     pub(super) session_menu_rename: FocusHandle,
     pub(super) archive_heading: FocusHandle,
@@ -225,6 +226,116 @@ pub(super) enum Row {
         less: bool,
     },
     Empty,
+}
+
+impl Row {
+    /// The same line of the list, whatever it says now.
+    fn is(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Row::Session {
+                    source, session, ..
+                },
+                Row::Session {
+                    source: other,
+                    session: next,
+                    ..
+                },
+            ) => source == other && session == next,
+            (Row::Heading { key, .. }, Row::Heading { key: other, .. })
+            | (Row::Page { key, .. }, Row::Page { key: other, .. }) => key == other,
+            _ => self == other,
+        }
+    }
+
+    /// A Session's place in its snapshot moves whenever another one leaves.
+    fn unchanged(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Row::Session {
+                    background, layout, ..
+                },
+                Row::Session {
+                    background: other_background,
+                    layout: other_layout,
+                    ..
+                },
+            ) => self.is(other) && background == other_background && layout == other_layout,
+            _ => self == other,
+        }
+    }
+}
+
+/// The rows of `old` that `new` replaces, and how many replace them.
+fn replaced(old: &[Row], new: &[Row]) -> (std::ops::Range<usize>, usize) {
+    let prefix = old
+        .iter()
+        .zip(new)
+        .take_while(|(a, b)| a.unchanged(b))
+        .count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a.unchanged(b))
+        .count();
+    (prefix..old.len() - suffix, new.len() - prefix - suffix)
+}
+
+/// Where the reader's place went when the rows around it were replaced: the
+/// row at the top, or the next one that is still listed. A row that moved to
+/// another section does not take the list along. It has neither of its
+/// neighbors, which every other row keeps on one side at least.
+fn followed(old: &[Row], new: &[Row], top: usize) -> Option<(usize, usize)> {
+    let beside = |rows: &[Row], at: usize, a: &[Row], b: usize| {
+        let same = |x: Option<&Row>, y: Option<&Row>| match (x, y) {
+            (Some(x), Some(y)) => x.is(y),
+            (x, y) => x.is_none() && y.is_none(),
+        };
+        same(rows.get(at + 1), a.get(b + 1))
+            || same(
+                at.checked_sub(1).and_then(|i| rows.get(i)),
+                b.checked_sub(1).and_then(|i| a.get(i)),
+            )
+    };
+    (top..old.len()).find_map(|at| {
+        let next = new.iter().position(|row| row.is(&old[at]))?;
+        beside(old, at, new, next).then_some((at, next))
+    })
+}
+
+/// Gives the list its new rows and keeps the reader's place. Returns whether
+/// any row changed.
+fn replace_rows(list: &ListState, old: &[Row], new: &[Row]) -> bool {
+    let (range, count) = replaced(old, new);
+    if range.is_empty() && count == 0 {
+        return false;
+    }
+    // GPUI keeps the index, or moves to the start of the replaced rows. At the
+    // very top, new work still appears in view.
+    let top = list.logical_scroll_top();
+    let place = (range.contains(&top.item_ix) && (top.item_ix > 0 || top.offset_in_item > px(0.)))
+        .then(|| followed(old, new, top.item_ix))
+        .flatten();
+    let resized = old.len() != new.len();
+    if resized {
+        list.splice(range, count);
+    } else {
+        list.remeasure_items(range);
+    }
+    if let Some((from, item_ix)) = place
+        && (resized || item_ix != top.item_ix)
+    {
+        list.scroll_to(ListOffset {
+            item_ix,
+            offset_in_item: if from == top.item_ix {
+                top.offset_in_item
+            } else {
+                px(0.)
+            },
+        });
+    }
+    true
 }
 
 pub(super) fn activity_view(model: &Model) -> bool {
@@ -465,7 +576,8 @@ impl Sidebar {
         Some((0, self.state(cx).ordinary_session()?))
     }
 
-    pub(super) fn rebuild_sidebar(&mut self, cx: &App) {
+    /// Returns whether another list of rows came out.
+    pub(super) fn rebuild_sidebar(&mut self, cx: &App) -> bool {
         self.activity = self
             .sidebar_state
             .preference(self.services.model.read(cx))
@@ -506,22 +618,40 @@ impl Sidebar {
         if self.activity && rows.is_empty() && !self.sidebar_state.empty {
             rows.push(Row::Empty);
         }
-        let old = &self.sidebar_rows;
-        let prefix = old.iter().zip(&rows).take_while(|(a, b)| a == b).count();
-        let suffix = old[prefix..]
-            .iter()
-            .rev()
-            .zip(rows[prefix..].iter().rev())
-            .take_while(|(a, b)| a == b)
-            .count();
-        if old.len() != rows.len() {
-            self.sidebar_list
-                .splice(prefix..old.len() - suffix, rows.len() - prefix - suffix);
-        } else if prefix < rows.len() - suffix {
-            self.sidebar_list
-                .remeasure_items(prefix..rows.len() - suffix);
-        }
+        let changed = replace_rows(&self.sidebar_list, &self.sidebar_rows, &rows);
         self.sidebar_rows = rows;
+        changed
+    }
+
+    /// A Session at work said more. Its line can move, and the cards show what
+    /// it said. Projects orders and draws neither.
+    pub(super) fn lines_moved(&mut self, previews: bool, ages: bool, cx: &mut Cx) {
+        if !self.activity {
+            return;
+        }
+        let moved = self.rebuild_sidebar(cx);
+        let quoted = || {
+            self.sidebar_rows.iter().any(|row| {
+                matches!(
+                    row,
+                    Row::Session {
+                        layout: "reply",
+                        ..
+                    }
+                )
+            })
+        };
+        if moved || ages || (previews && quoted()) {
+            App::notify(cx, self.session_rows.entity_id());
+        }
+    }
+
+    /// A Session's hover card is open.
+    pub(super) fn previewing(&self) -> bool {
+        self.sidebar_state
+            .preview
+            .as_ref()
+            .is_some_and(tip::Preview::opened)
     }
 
     fn unfold_session(&mut self, id: &str, _: &Window, cx: &mut Cx) {
@@ -1128,7 +1258,7 @@ impl Sidebar {
             refresh.set(refresh.get().min(at));
         }
         if !compact || (self.activity && status.is_none()) {
-            refresh.set(refresh.get().min(next_age));
+            refresh.set(refresh.get().min(activity::shared_minute(next_age)));
         }
         let age = caption(age, p).text_color(secondary);
         let project = caption(name, p).text_color(secondary).min_w_0().truncate();
@@ -1407,7 +1537,7 @@ impl Sidebar {
             .child(position(menu, 8.))
     }
 }
-pub(super) fn frame(sidebar: Entity<Sidebar>, footer: Div, cx: &App) -> Div {
+pub(super) fn frame(sidebar: Entity<repaint::Frame<Sidebar>>, footer: Div, cx: &App) -> Div {
     let p = sidebar_palette(Palette::current(cx));
     column()
         .size_full()
@@ -1419,8 +1549,8 @@ pub(super) fn frame(sidebar: Entity<Sidebar>, footer: Div, cx: &App) -> Div {
         .child(sidebar)
         .child(footer)
 }
-impl Render for Sidebar {
-    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+impl repaint::Framed for Sidebar {
+    fn frame(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
         let p = sidebar_palette(Palette::current(cx));
         let new_session =
             !self.state(cx).library && !self.state(cx).on_remote_tab() && self.state(cx).draft;
@@ -1593,6 +1723,7 @@ impl Render for Sidebar {
                 },
             )
             .child(archive)
+            .into_any_element()
     }
 }
 
@@ -1684,7 +1815,86 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::{INITIAL, Row, adjacent, shelf};
+    use super::{INITIAL, Row, adjacent, followed, replace_rows, replaced, shelf};
+    use gpui::{ListAlignment, ListOffset, ListState, px};
+
+    /// The rows that list these Sessions, where `snapshot` places them.
+    fn listed(snapshot: &[&str], sections: &[(&str, &[&str])]) -> Vec<Row> {
+        let mut rows = vec![];
+        for (key, sessions) in sections {
+            rows.push(Row::Heading {
+                source: 0,
+                show_count: false,
+                key: (*key).into(),
+                title: (*key).into(),
+                count: 0,
+                project: None,
+            });
+            rows.extend(sessions.iter().map(|id| Row::Session {
+                source: 0,
+                session: (*id).into(),
+                index: snapshot.iter().position(|s| s == id).unwrap(),
+                background: false,
+                layout: "compact",
+            }));
+        }
+        rows
+    }
+
+    #[test]
+    fn an_archived_session_leaves_every_other_row_in_place() {
+        let ids = ["a", "b", "c", "d", "e"];
+        let old = listed(&ids, &[("recent", &ids)]);
+        // Every later Session moves up in the snapshot.
+        let new = listed(&ids[1..], &[("recent", &ids[1..])]);
+        assert_eq!(replaced(&old, &new), (1..2, 0));
+        assert_eq!(replaced(&old, &old), (6..6, 0));
+    }
+
+    #[test]
+    fn the_reader_keeps_the_place_when_a_session_changes_section() {
+        let ids = ["a", "b", "c", "d", "e"];
+        let old = listed(&ids, &[("recent", &ids)]);
+        let new = listed(
+            &ids,
+            &[("working", &["d"]), ("recent", &["a", "b", "c", "e"])],
+        );
+        assert!(replaced(&old, &new).0.contains(&3));
+        // "c" is at the top, and stays there.
+        assert_eq!(followed(&old, &new, 3), Some((3, 5)));
+        // "d" itself went up. The list stays with the row after it.
+        assert_eq!(followed(&old, &new, 4), Some((5, 6)));
+        let gone = listed(&["a", "e"], &[("recent", &["a", "e"])]);
+        assert_eq!(followed(&old, &gone, 2), Some((5, 2)));
+    }
+
+    #[test]
+    fn the_list_stays_with_its_top_row_when_the_number_of_rows_is_the_same() {
+        let ids = ["x", "a", "b", "c", "d", "e"];
+        let old = listed(&ids, &[("working", &["x"]), ("recent", &ids[1..])]);
+        let new = listed(
+            &ids,
+            &[("working", &["d", "x"]), ("recent", &["a", "b", "c", "e"])],
+        );
+        assert_eq!(old.len(), new.len());
+        let list = ListState::new(old.len(), ListAlignment::Top, px(0.));
+        let place = |item_ix, offset| ListOffset {
+            item_ix,
+            offset_in_item: px(offset),
+        };
+        let top = || {
+            let top = list.logical_scroll_top();
+            (top.item_ix, top.offset_in_item)
+        };
+        // "c" is at the top, partly scrolled out.
+        list.scroll_to(place(5, 8.));
+        assert!(replace_rows(&list, &old, &new));
+        assert_eq!(top(), (6, px(8.)));
+        // At the very top, the new row comes into view instead.
+        list.scroll_to(place(0, 0.));
+        assert!(replace_rows(&list, &new, &old));
+        assert_eq!(top(), (0, px(0.)));
+    }
 
     #[test]
     fn adjacent_navigation_clamps_but_waiting_wraps() {

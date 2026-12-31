@@ -165,8 +165,10 @@ impl Desktop {
                 if self.state(cx).active == key {
                     self.suggest(w, cx);
                 }
-                self.escape = None;
-                cx.notify();
+                // The field draws its own text, and a frame with it.
+                if self.escape.take().is_some() {
+                    cx.notify();
+                }
             }
             Enter(alternate) => {
                 if self.active_conversation(key, cx)

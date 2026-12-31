@@ -1,7 +1,114 @@
 //! Compare each event with the projection immediately preceding it. The
 //! borrowed facts expire before apply; only batch facts survive the event.
 use super::*;
+use crate::activity::age_with_deadline;
 use std::collections::HashSet;
+
+/// What a view may have to draw again after an event. A kind that is not told
+/// apart here reaches the whole window.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Reach<'a> {
+    #[default]
+    Window,
+    /// Text in a transcript, which follows its own arrivals.
+    Text,
+    /// The history or control of one Session.
+    Session(&'a str),
+    /// The list line of a Session at work: its preview, or its age.
+    Line { preview: bool, age: bool },
+    /// The resource sample that open readouts show.
+    Readout,
+}
+
+/// Whether a Session at work only said more. Every other fact of a summary
+/// can move a row, a mark or a control. A new field has to be placed here.
+fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
+    let SessionSummary {
+        last_activity_at_ms: _,
+        latest_turn_preview: _,
+        remote_fork,
+        side_chat_parent_id,
+        side_chat_expires_at_ms,
+        fork,
+        fork_markers,
+        earlier_fork_point,
+        external_origin,
+        provider_config_home,
+        next_model_selection,
+        steerable_turn_id,
+        steering_unavailable,
+        latest_steer,
+        next_work_modes,
+        queue,
+        project_id,
+        pinned,
+        unread,
+        id,
+        title,
+        workspace,
+        provider,
+        provider_instance,
+        provider_conversation_reference,
+        created_at_ms,
+        continuation_unavailable_reason,
+        latest_turn_status,
+        latest_turn_started_at_ms,
+        latest_turn_compaction,
+        latest_model_selection,
+        pending_requests,
+        pending_questions,
+        archive,
+        restored_at_ms,
+        limit,
+        worktree,
+        created_by_session_id,
+        delegated_by,
+        child_requests,
+        archive_wait,
+        running_delegated_tasks,
+    } = next;
+    old.latest_turn_status.is_active()
+        && *latest_turn_status == old.latest_turn_status
+        && *id == old.id
+        && *title == old.title
+        && *unread == old.unread
+        && *pinned == old.pinned
+        && *pending_requests == old.pending_requests
+        && *pending_questions == old.pending_questions
+        && *running_delegated_tasks == old.running_delegated_tasks
+        && *steerable_turn_id == old.steerable_turn_id
+        && *steering_unavailable == old.steering_unavailable
+        && *latest_steer == old.latest_steer
+        && *latest_turn_started_at_ms == old.latest_turn_started_at_ms
+        && *latest_turn_compaction == old.latest_turn_compaction
+        && *latest_model_selection == old.latest_model_selection
+        && *next_model_selection == old.next_model_selection
+        && *next_work_modes == old.next_work_modes
+        && *provider_conversation_reference == old.provider_conversation_reference
+        && *continuation_unavailable_reason == old.continuation_unavailable_reason
+        && *queue == old.queue
+        && *child_requests == old.child_requests
+        && *archive_wait == old.archive_wait
+        && *archive == old.archive
+        && *project_id == old.project_id
+        && *workspace == old.workspace
+        && *worktree == old.worktree
+        && *limit == old.limit
+        && *provider == old.provider
+        && *provider_instance == old.provider_instance
+        && *provider_config_home == old.provider_config_home
+        && *created_at_ms == old.created_at_ms
+        && *restored_at_ms == old.restored_at_ms
+        && *created_by_session_id == old.created_by_session_id
+        && *delegated_by == old.delegated_by
+        && *side_chat_parent_id == old.side_chat_parent_id
+        && *side_chat_expires_at_ms == old.side_chat_expires_at_ms
+        && *remote_fork == old.remote_fork
+        && *fork == old.fork
+        && *fork_markers == old.fork_markers
+        && *earlier_fork_point == old.earlier_fork_point
+        && *external_origin == old.external_origin
+}
 
 #[derive(Default)]
 pub struct Change<'a> {
@@ -18,6 +125,7 @@ pub struct Change<'a> {
     membership: bool,
     checkout_workspaces: Vec<String>,
     summaries: bool,
+    reach: Reach<'a>,
     checkout_or_terminal_turn: bool,
     queue_inputs: bool,
     configuration: bool,
@@ -29,9 +137,20 @@ impl Model {
         let mut change = Change::default();
         change.session = match &event.update {
             SessionChanged { session } => {
-                change.summaries = true;
-                change.queue_inputs = true;
                 let previous = self.session(&session.id);
+                // Every durable event of a Turn repeats the summary with a
+                // later activity time.
+                if let Some(old) = previous.filter(|old| only_line_moved(old, session)) {
+                    let now = chrono::Utc::now().timestamp_millis();
+                    let age = |s: &SessionSummary| age_with_deadline(s.last_activity_at_ms, now).0;
+                    change.reach = Reach::Line {
+                        preview: old.latest_turn_preview != session.latest_turn_preview,
+                        age: age(old) != age(session),
+                    };
+                } else {
+                    change.summaries = true;
+                    change.queue_inputs = true;
+                }
                 change.moved = previous.is_some_and(|old| old.workspace != session.workspace);
                 if session.archive.is_none() {
                     change.active_summary = Some(session);
@@ -49,6 +168,13 @@ impl Model {
                 }
                 Some(&session.id)
             }
+            SessionPreviewChanged { session_id, .. } => {
+                change.reach = Reach::Line {
+                    preview: true,
+                    age: false,
+                };
+                Some(session_id)
+            }
             SessionArchived { session_id } => {
                 change.archived = true;
                 Some(session_id)
@@ -59,16 +185,39 @@ impl Model {
             }
             TurnChanged { session_id, turn } => {
                 change.checkout_or_terminal_turn = !turn.status.is_active();
+                change.reach = Reach::Session(session_id);
                 Some(session_id)
             }
-            SessionControlChanged { session_id, .. } => {
-                change.summaries = true;
+            SessionControlChanged {
+                session_id,
+                has_background_tasks,
+                ..
+            } => {
+                let listed = self
+                    .snapshot
+                    .background_task_sessions
+                    .as_ref()
+                    .is_some_and(|ids| ids.contains(session_id));
+                if has_background_tasks.is_some_and(|tasks| tasks != listed) {
+                    change.summaries = true;
+                } else {
+                    change.reach = Reach::Session(session_id);
+                }
                 Some(session_id)
             }
-            BackgroundTaskChanged { session_id, .. }
-            | ItemChanged { session_id, .. }
-            | RequestChanged { session_id, .. }
-            | ContentAppended { session_id, .. }
+            BackgroundTaskChanged { session_id, .. } | ItemChanged { session_id, .. } => {
+                change.reach = Reach::Session(session_id);
+                Some(session_id)
+            }
+            ContentAppended { session_id, .. } => {
+                change.reach = Reach::Text;
+                Some(session_id)
+            }
+            ResourceUsageChanged { .. } => {
+                change.reach = Reach::Readout;
+                None
+            }
+            RequestChanged { session_id, .. }
             | RestartContinuationChanged { session_id, .. }
             | ExtensionProposalChanged { session_id, .. } => Some(session_id),
             CheckoutSwitched { session_ids } => {
@@ -117,14 +266,28 @@ impl Model {
                 change.configuration = true;
                 None
             }
-            _ => None,
+            WorktreeRemoval { .. } => None,
         };
         change
     }
 }
 
+/// The views a batch of events can change.
+#[derive(Default)]
+pub struct Drawn {
+    pub window: bool,
+    pub readout: bool,
+    pub sessions: HashSet<String>,
+    /// List lines of Sessions at work.
+    pub previews: bool,
+    pub ages: bool,
+    /// Some line fact moved, even one no list shows.
+    pub lines: bool,
+}
+
 #[derive(Default)]
 pub struct Changes {
+    pub drawn: Drawn,
     pub workspaces: HashSet<String>,
     pub checkout_or_terminal_turn: bool,
     pub summaries: bool,
@@ -136,6 +299,21 @@ pub struct Changes {
 
 impl Changes {
     pub fn record(&mut self, change: Change<'_>) {
+        match change.reach {
+            Reach::Window => self.drawn.window = true,
+            Reach::Text => {}
+            Reach::Session(id) => {
+                if !self.drawn.sessions.contains(id) {
+                    self.drawn.sessions.insert(id.to_owned());
+                }
+            }
+            Reach::Line { preview, age } => {
+                self.drawn.lines = true;
+                self.drawn.previews |= preview;
+                self.drawn.ages |= age;
+            }
+            Reach::Readout => self.drawn.readout = true,
+        }
         if change.settled
             && let Some(session) = change.active_summary
         {
