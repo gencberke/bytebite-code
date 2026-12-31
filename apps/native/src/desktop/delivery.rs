@@ -1,222 +1,27 @@
 //! Save the exact operation before dispatch. A lost receipt never turns into
 //! an implicit replay and a late receipt may only change its originating tab.
 use super::*;
-use bytebite_code_native_client::workspace_access::LocalTarget;
-mod attachments;
-pub(super) use attachments::receipt_hints;
-
 pub(super) use edits::Mode;
 
-/// Only a proven acceptance can replace editor text. Leave the original
-/// send pending until its marked input has committed or been cancelled.
-pub(super) struct Deferred {
-    outcome: crate::connection::CommandOutcome,
-    blocked: TabId,
-    _events: gpui::Subscription,
-    _changed: gpui::Subscription,
-    _released: gpui::Subscription,
-}
-
 impl Desktop {
-    fn proposal(&self, key: TabId, mode: Mode, cx: &App) -> Result<Command, String> {
-        let tab = self.tabs[&key].read(cx);
-        let destination = if let Some(session) = tab.session.as_deref() {
-            let summary = self
-                .model
-                .read(cx)
-                .session(session)
-                .ok_or("This session is unavailable.")?;
-            if tab.opening.is_some() || tab.history.is_none() {
-                return Err("Wait for the session to finish opening.".into());
-            }
-            let active = tab.active_turn();
-            edits::Destination::Session {
-                summary,
-                active,
-                stopping_turn_id: active.and_then(|turn| {
-                    self.submissions
-                        .read(cx)
-                        .stops
-                        .stopping_turn_id(session, turn)
-                }),
-            }
-        } else {
-            edits::Destination::New
-        };
-        self.model
-            .read(cx)
-            .propose_message(id(), &tab.draft, mode, destination, &tab.draft_files)
-    }
-
+    /// Send this conversation's draft if nothing in the window objects.
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
-        if !self.submissions.read(cx).online
-            || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
-            || self.closing()
-            || self.pages.read(cx).is_expanded()
-            || self.modal_blocks_input(window, cx)
-            || self.attachment_open(cx)
-            || self.state(cx).covered()
-            || self.state(cx).popover.is_some()
-            || !self.visible_conversation(key, cx)
-            || !self.tab(key, cx).is_some_and(|t| {
-                t.archive.is_none() && t.sending.is_none() && !t.input.read(cx).is_composing()
-            })
-        {
+        let Some(view) = self.tabs.get(&key).cloned() else {
             return;
-        }
-        if self
-            .submissions
-            .read(cx)
-            .configuration
-            .blocked(self.tabs[&key].read(cx).session.as_deref())
-            .is_some()
-        {
-            cx.notify();
+        };
+        if !view.update(cx, |tab, cx| tab.ready_to_send(window, cx)) {
             return;
         }
         // A failed-Turn retry may have a different payload from the Side
         // draft. Check the durable command, never submit the visible text.
-        if self.tab(key, cx).is_some_and(|t| t.is_side(cx)) && self.tabs[&key].read(cx).uncertain {
-            self.check_delivery(key, window, cx);
+        if view.read(cx).uncertain && view.read(cx).is_side(cx) {
+            view.update(cx, |tab, cx| tab.check_delivery(window, cx));
             return;
         }
         self.edit_in_place(key, cx);
-        if self.tabs[&key].read(cx).intake.busy() {
-            self.tabs[&key].update(cx, |tab, cx| tab.wait_for_intake(alternate, cx));
-            return;
+        if !self.block_side_send(key, cx) {
+            view.update(cx, |tab, cx| tab.send_draft(alternate, cx));
         }
-        if !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
-            cx.notify();
-            return;
-        }
-        let editor = self.tabs[&key].read(cx).editor.clone();
-        if self.tabs[&key].read(cx).uncertain && self.tabs[&key].read(cx).receipts.is_empty() {
-            // A failed hint read must not offer a fresh action in place of a
-            // receipt check. Refresh and let the user see the current choice.
-            self.tabs[&key].update(cx, |tab, _| {
-                tab.set_uncertain(self.composers.has_pending(&editor));
-                tab.fault = Some("Check the previous delivery before sending.".into());
-            });
-            cx.notify();
-            return;
-        }
-        let (action, alternate) = self.tabs[&key].read(cx).delivery_keys(cx).select(alternate);
-        let retry = if self.tabs[&key].read(cx).uncertain {
-            match self.composers.earlier_message(
-                &editor,
-                action.mode,
-                self.tabs[&key].read(cx).latest_delivery_turn(),
-            ) {
-                Ok(retry) if retry.is_some() == action.checking => retry,
-                Ok(_) => {
-                    self.tabs[&key].update(cx, |tab, _| {
-                        tab.set_uncertain(self.composers.has_pending(&editor));
-                        tab.fault =
-                            Some("Delivery changed. Review the draft and try again.".into());
-                    });
-                    cx.notify();
-                    return;
-                }
-                Err(error) => {
-                    self.tabs[&key].as_mut(cx).fault = Some(error);
-                    cx.notify();
-                    return;
-                }
-            }
-        } else {
-            None
-        };
-        if self.block_side_send(key, cx) {
-            return;
-        }
-        if self.tabs[&key].read(cx).pending_branch.is_some() && retry.is_none() {
-            if let Err(error) = self.proposal(key, action.mode, cx) {
-                self.tabs[&key].as_mut(cx).fault = Some(error);
-                cx.notify();
-                return;
-            }
-            self.branch(key, true, window, cx);
-            return;
-        }
-        let result = (|| {
-            let tab = self.tabs[&key].read(cx);
-            let prior = retry.is_some();
-            let command = match retry {
-                Some(command) => command,
-                None => self.proposal(key, action.mode, cx)?,
-            };
-            if let Some(session) = tab.session.as_deref()
-                && let Some(turn) = tab.active_turn()
-                && let Some(stopping) = self
-                    .submissions
-                    .read(cx)
-                    .stops
-                    .stopping_turn_id(session, turn)
-                && !bytebite_code_native::submissions::stops::can_submit(
-                    &command, session, &stopping,
-                )
-            {
-                return Err("Wait for Stop to finish before retrying the earlier message.".into());
-            }
-            if prior {
-                return self.composers.check_earlier(
-                    &editor,
-                    action.mode,
-                    tab.latest_delivery_turn(),
-                    command.id(),
-                );
-            }
-            let observed = if let Some(session) = tab.session.as_deref() {
-                let row = self
-                    .model
-                    .read(cx)
-                    .session(session)
-                    .ok_or("This session is unavailable.")?;
-                let control = tab
-                    .control()
-                    .filter(|c| {
-                        c.epoch == self.model.read(cx).snapshot.epoch && c.session_id == session
-                    })
-                    .ok_or("Check the latest turn before sending.")?;
-                Some(
-                    LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
-                        .ok_or("The session changed. Review the latest turn before sending.")?,
-                )
-            } else {
-                None
-            };
-            self.composers.send(
-                &editor,
-                &tab.draft,
-                command,
-                alternate,
-                observed,
-                tab.latest_delivery_turn(),
-            )
-        })();
-        let view = &self.tabs[&key];
-
-        match result {
-            Ok(edits::Submitted { token, checking }) => {
-                view.update(cx, |tab, _| {
-                    tab.supersede_retry();
-                    tab.checking_delivery = checking;
-                    tab.sending = Some(token);
-
-                    tab.fault = None;
-                    tab.list.scroll_to_end();
-                });
-
-                self.focus_conversation(key, window, cx);
-            }
-            Err(error) => {
-                view.update(cx, |tab, _| {
-                    tab.set_uncertain(self.composers.has_pending(&editor));
-                    tab.fault = Some(error);
-                });
-            }
-        }
-        cx.notify();
     }
 
     pub(super) fn received(
@@ -250,22 +55,18 @@ impl Desktop {
         match purpose {
             Message => {
                 self.sync_configuration(cx);
-                let Some((&key, tab)) = self
+                let Some((key, view)) = self
                     .tabs
                     .iter()
                     .find(|(_, tab)| tab.read(cx).sending.as_deref() == Some(token))
+                    .map(|(key, view)| (*key, view.clone()))
                 else {
                     return self.shared_receipt(&result, cx);
                 };
-                if tab.update(cx, |t, _| t.retry_receipt(token, outcome.as_ref().ok())) {
-                    cx.notify();
-                    return;
-                }
-                match outcome {
-                    Ok(proof) if proof.awaiting_fork() => {
-                        self.wait_for_fork(key, token, proof, window, cx)
-                    }
-                    result => self.finish_delivery(key, token, result, window, cx),
+                if let Some(proof) = view.update(cx, |tab, cx| {
+                    tab.message_received(token, outcome, window, cx)
+                }) {
+                    self.finish_delivery(key, token, proof, window, cx);
                 }
                 return;
             }
@@ -479,7 +280,7 @@ impl Desktop {
         cx.notify();
     }
 
-    fn resume_delivery(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+    pub(super) fn resume_delivery(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
         let Some(pending) = self
             .tabs
             .get(&key)
@@ -504,44 +305,8 @@ impl Desktop {
         self.flush_selection(cx);
     }
 
-    // Subscriptions exist only while a receipt waits. Cancellation may
-    // notify without Change. Defer until any committed Change has reached
-    // the draft, then resolve the destination again in case it moved.
-    fn defer_delivery(
-        &mut self,
-        key: TabId,
-        blocked: TabId,
-        outcome: crate::connection::CommandOutcome,
-        window: &mut Window,
-        cx: &mut Cx,
-    ) {
-        let input = &self.tabs[&blocked].read(cx).input.clone();
-        let events = cx.subscribe_in(
-            input,
-            window,
-            move |_, _, event: &InputEvent, window, cx| {
-                if matches!(event, InputEvent::Change | InputEvent::Blur) {
-                    cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
-                }
-            },
-        );
-        let changed = cx.observe_in(input, window, move |_, input, window, cx| {
-            if !input.read(cx).is_composing() {
-                cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
-            }
-        });
-        let released = cx.observe_release_in(input, window, move |_, _, window, cx| {
-            cx.defer_in(window, move |this, w, cx| this.resume_delivery(key, w, cx));
-        });
-        self.tabs[&key].as_mut(cx).deferred_delivery = Some(Box::new(Deferred {
-            outcome,
-            blocked,
-            _events: events,
-            _changed: changed,
-            _released: released,
-        }));
-    }
-
+    /// One Session can already have a tab when its first receipt arrives. Decide
+    /// which tab keeps the draft, then let each update its own editor.
     pub(super) fn finish_delivery(
         &mut self,
         key: TabId,
@@ -550,13 +315,15 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self
-            .tab(key, cx)
-            .filter(|tab| tab.sending.as_deref() == Some(token))
+        let Some(view) = self
+            .tabs
+            .get(&key)
+            .filter(|view| view.read(cx).sending.as_deref() == Some(token))
+            .cloned()
         else {
             return;
         };
-        let first = tab.session.is_none();
+        let first = view.read(cx).session.is_none();
         let other = result
             .as_ref()
             .ok()
@@ -577,18 +344,20 @@ impl Desktop {
                         && (*id == key
                             || self.composers.first_destination_available(&outcome) == Ok(true))
                 }) {
-                    self.defer_delivery(key, blocked, outcome, window, cx);
+                    let input = self.tabs[&blocked].read(cx).input.clone();
+                    view.update(cx, |tab, cx| {
+                        tab.defer_delivery(blocked, &input, outcome, window, cx)
+                    });
                     return;
                 }
                 Ok(outcome)
             }
             other => other,
         };
-        let target = self.tabs[&key].update(cx, |tab, _| {
+        let target = view.update(cx, |tab, _| {
             tab.sending = None;
             tab.checking_delivery = false;
-            let target = tab.editor.clone();
-            target
+            tab.editor.clone()
         });
         // Flush edits made while the receipt was in flight before subtracting
         // the submitted text. Never install an acknowledgement for another id.
@@ -599,7 +368,7 @@ impl Desktop {
             {
                 return Err("Could not verify the message receipt.".into());
             }
-            if !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)) {
+            if !view.update(cx, |tab, cx| tab.persist(cx)) {
                 return Err("Save the draft before retrying delivery.".into());
             }
             if let Some(other) = other
@@ -608,143 +377,64 @@ impl Desktop {
             {
                 return Err("Could not save the destination draft.".into());
             }
-            let delivery = self.composers.received(&target, outcome)?;
-            Ok((delivery, other))
+            self.composers.received(&target, outcome)
         });
-        match resolved {
+        let edits::Delivered {
+            side_sent,
+            receipt,
+            next,
+            keep_editor,
+            unavailable,
+        } = match resolved {
+            Ok(delivery) => delivery,
             Err(error) => {
-                self.tabs[&key].update(cx, |tab, _| {
+                view.update(cx, |tab, _| {
                     tab.set_uncertain(true);
                     tab.fault = Some(error);
                 });
+                cx.notify();
+                return;
             }
-            Ok((delivery, other)) => {
-                let edits::Delivered {
-                    side_sent,
-                    receipt,
-                    next:
-                        edits::Opened {
-                            editor,
-                            draft,
-                            uncertain,
-                        },
-                    keep_editor,
-                    unavailable,
-                } = delivery;
-                let dest = if keep_editor {
-                    key
-                } else {
-                    other.unwrap_or(key)
-                };
-                let preserve_side = side_sent
-                    .is_some_and(|sent| self.finish_side_request(dest, &receipt, sent, cx));
-                self.tabs[&dest].update(cx, |tab, cx| {
-                    tab.editor = editor;
-                    tab.set_uncertain(uncertain);
-                    if receipt.accepted && preserve_side {
-                        tab.fault = None;
-                    } else if receipt.accepted {
-                        if tab.draft.text != draft.text {
-                            tab.input.update(cx, |input, cx| {
-                                input.set_value(navigation::editor_text(&draft.text), window, cx)
-                            });
-                        }
-                        tab.draft = draft;
-                        tab.draft_files
-                            .retain(|id, _| tab.draft.attachment_ids.contains(id));
-                        tab.fault = None;
-                    } else {
-                        tab.fault = Some(
-                            receipt
-                                .error
-                                .unwrap_or_else(|| "Your message was not accepted.".into()),
-                        );
-                    }
+        };
+        let dest = other.filter(|_| !keep_editor).unwrap_or(key);
+        let keep_draft =
+            side_sent.is_some_and(|sent| self.finish_side_request(dest, &receipt, sent, cx));
+        self.tabs[&dest].update(cx, |tab, cx| {
+            tab.install_delivery(next, &receipt, keep_draft, window, cx)
+        });
+        if first && receipt.accepted && !keep_draft {
+            if keep_editor {
+                // The corrected draft stays here for a separate Session.
+            } else if let Some(other) = other {
+                // The engine published this session before replying.
+                // It already has a tab: do not re-save that draft
+                // under the old new-session key on close.
+                self.forget_tab(key, Some(other), window, cx);
+            } else {
+                view.update(cx, |tab, cx| {
+                    tab.session = receipt.session_id;
+                    tab.input.update(cx, |input, cx| {
+                        input.set_placeholder("Message ByteBite Code", window, cx)
+                    });
                 });
-                if receipt.accepted && !preserve_side {
-                    if first && !keep_editor {
-                        if let Some(other) = other {
-                            // The engine published this session before replying.
-                            // It already has a tab: do not re-save that draft
-                            // under the old new-session key on close.
-                            self.forget_tab(key, Some(other), window, cx);
-                        } else {
-                            self.tabs[&dest].update(cx, |tab, cx| {
-                                tab.session = receipt.session_id;
-                                tab.input.update(cx, |input, cx| {
-                                    input.set_placeholder("Message ByteBite Code", window, cx)
-                                });
-                            });
-
-                            self.load(key, None, window, cx);
-                        }
-                    }
-                    if first {
-                        if unavailable {
-                            self.notices.show("The earlier message was sent. Its session is no longer in the active list.".into(), cx);
-                        } else if keep_editor {
-                            self.notices.show("The earlier message started a session. Your corrected draft is still here.".into(), cx);
-                        }
-                        self.session_started(cx);
-                        self.sync_surface(window, cx);
-                    }
-                }
+                self.load(key, None, window, cx);
             }
+            if unavailable {
+                self.notices.show(
+                    "The earlier message was sent. Its session is no longer in the active list."
+                        .into(),
+                    cx,
+                );
+            } else if keep_editor {
+                self.notices.show(
+                    "The earlier message started a session. Your corrected draft is still here."
+                        .into(),
+                    cx,
+                );
+            }
+            self.session_started(cx);
+            self.sync_surface(window, cx);
         }
         cx.notify();
-    }
-
-    pub(super) fn interrupt(&mut self, key: TabId, expected: &str, cx: &mut Cx) {
-        self.request_interrupt(key, expected, cx);
-    }
-
-    pub(super) fn request_interrupt(
-        &mut self,
-        key: TabId,
-        expected: &str,
-        cx: &mut Cx,
-    ) -> Option<String> {
-        let tab = self.tab(key, cx)?;
-        let session_id = tab.session.clone()?;
-        let turn = tab
-            .active_turn()
-            .filter(|turn| turn.id == expected)?
-            .clone();
-        let command_id = id();
-        if !self
-            .submissions
-            .update(cx, |s, _| s.stops.begin(&session_id, &turn, &command_id))
-        {
-            return None;
-        }
-        if !self.submissions.send_observed(
-            Purpose::Stop,
-            Command::Interrupt {
-                command_id: command_id.clone(),
-                session_id,
-                turn_id: expected.into(),
-            },
-            Some(LocalTarget::stop(&self.model.read(cx).snapshot.epoch)),
-            cx,
-        ) {
-            self.submissions
-                .update(cx, |s, _| s.stops.release(&command_id));
-            return None;
-        }
-        let token = command_id.clone();
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(bytebite_code_native::submissions::stops::ACK_TIMEOUT)
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.submissions.update(cx, |s, _| s.stops.release(&token)) {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        self.escape = None;
-        cx.notify();
-        Some(command_id)
     }
 }

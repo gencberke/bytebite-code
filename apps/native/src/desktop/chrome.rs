@@ -1424,7 +1424,7 @@ impl Desktop {
             .map(|turn| turn.id.clone())
         {
             if armed.is_some_and(|a| a.matches(target, &turn)) {
-                self.interrupt(target, &turn, cx);
+                self.tabs[&target].update(cx, |tab, cx| tab.interrupt(&turn, cx));
             } else {
                 self.escape = Some(StopConfirmation::arm(target, turn, cx));
             }

@@ -63,19 +63,10 @@ impl Conversation {
         retry.pending = None;
         true
     }
-}
-
-impl Desktop {
-    fn dispatch_retry(
-        &mut self,
-        key: TabId,
-        mut pending: Box<Pending>,
-        repeating: bool,
-        cx: &mut Cx,
-    ) {
-        let sent = self.submissions.read(cx).retry(&mut pending);
+    fn dispatch_retry(&mut self, mut pending: Box<Pending>, repeating: bool, cx: &mut ViewCx) {
+        let sent = self.services.submissions.read(cx).retry(&mut pending);
         if !sent {
-            self.notices.show(
+            self.services.notices.show(
                 if repeating {
                     "The engine is busy or disconnected. Could not check delivery.".into()
                 } else {
@@ -84,51 +75,46 @@ impl Desktop {
                 cx,
             );
         }
-        self.tabs[&key].update(cx, |tab, _| {
-            if sent {
-                tab.sending = Some(pending.token().to_owned());
-                tab.fault = None;
-                tab.list.scroll_to_end();
-            }
-            if sent || repeating {
-                tab.conversation.retry.pending = Some(pending);
-            }
-        });
-        cx.notify();
+        if sent {
+            self.sending = Some(pending.token().to_owned());
+            self.fault = None;
+            self.list.scroll_to_end();
+        }
+        if sent || repeating {
+            self.conversation.retry.pending = Some(pending);
+        }
+        self.changed(cx);
     }
 
-    pub(super) fn retry_target(&self, key: TabId, cx: &Cx) -> Option<Target> {
-        let tab = self.tab(key, cx)?;
-        let row = self.summary(key, cx)?;
-        let snapshot = &self.model.read(cx).snapshot;
-        if !self.submissions.read(cx).online
-            || self.closing()
-            || self.state(cx).covered()
-            || self.model.read(cx).storage_unavailable()
+    fn retry_target(&self, cx: &App) -> Option<Target> {
+        let row = self.summary(cx)?;
+        let state = self.state(cx);
+        let model = self.services.model.read(cx);
+        let snapshot = &model.snapshot;
+        let submissions = self.services.submissions.read(cx);
+        if !submissions.online
+            || submissions.closing()
+            || state.covered()
+            || state.attachment
+            || state.popover.is_some()
+            || state.checkout
+            || model.storage_unavailable()
             || snapshot.runtime_recovery_error.is_some()
-            || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
-            || !self.active_conversation(key, cx)
+            || self.is_side(cx)
+            || !self.active_conversation(cx)
             || self.pages.read(cx).is_expanded()
-            || self.attachment_open(cx)
-            || self.state(cx).popover.is_some()
-            || self.state(cx).checkout
-            || tab.archive.is_some()
-            || tab.opening.is_some()
-            || tab.sending.is_some()
-            || tab.uncertain
-            || tab.recalling()
-            || tab.pending_branch.is_some()
-            || tab.intake.busy()
-            || tab.conversation.queue.busy()
-            || tab.conversation.passage.is_some()
-            || tab.input.read(cx).is_composing()
-            || tab.media.read(cx).gallery_open()
-            || self
-                .submissions
-                .read(cx)
-                .configuration
-                .blocked(Some(&row.id))
-                .is_some()
+            || self.archive.is_some()
+            || self.opening.is_some()
+            || self.sending.is_some()
+            || self.uncertain
+            || self.recalling()
+            || self.pending_branch.is_some()
+            || self.intake.busy()
+            || self.conversation.queue.busy()
+            || self.conversation.passage.is_some()
+            || self.input.read(cx).is_composing()
+            || self.media.read(cx).gallery_open()
+            || submissions.configuration.blocked(Some(&row.id)).is_some()
             || snapshot.provider_updates.entries.iter().any(|e| {
                 e.provider_instance == row.provider_instance
                     && e.state == ProviderUpdateState::Updating
@@ -136,18 +122,16 @@ impl Desktop {
         {
             return None;
         }
-        let control = &tab.history.as_ref()?.control;
+        let control = &self.history.as_ref()?.control;
         let target = Target::from_control(control)?;
         (target.epoch == snapshot.epoch
             && target.matches(row)
             && LocalTarget::message(&target.epoch, row, control.latest_turn.as_ref()).as_ref()
                 == Some(&target.observed)
-            && self.tab(key, cx).and_then(|t| t.work_modes(cx)).as_ref() == Some(&target.modes)
-            && tab.conversation.retry.accepted.as_ref() != Some(&target.message.turn_id))
+            && self.work_modes(cx).as_ref() == Some(&target.modes)
+            && self.conversation.retry.accepted.as_ref() != Some(&target.message.turn_id))
         .then_some(target)
     }
-}
-impl Conversation {
     pub(super) fn try_again(&self, turn: &TurnOverview, cx: &ViewCx) -> Option<Stateful<Div>> {
         let key = self.key;
         if turn.status != TurnStatus::Failed || self.conversation.retry.preparing.is_some() {
@@ -156,7 +140,7 @@ impl Conversation {
         if self.is_side(cx) {
             return self.side_try_again(turn, transcript(Palette::current(cx)), cx);
         }
-        let target = self.controls.retry.clone()?;
+        let target = self.retry_target(cx)?;
         if target.message.turn_id != turn.id
             || target.message.session_id != turn.session_id
             || !turn.user_message.as_ref().is_some_and(|item| {
@@ -176,7 +160,7 @@ impl Conversation {
             "Try again",
             transcript(Palette::current(cx)),
             cx,
-            move |_, _, cx| cx.emit(Event::Retry(generation, target.clone())),
+            move |this, w, cx| this.retry_message(generation, &target, w, cx),
         )
         .self_start();
         #[cfg(feature = "driver")]
@@ -185,89 +169,69 @@ impl Conversation {
             .child(crate::desktop::acceptance::retry_target(key));
         Some(button)
     }
-}
-impl Desktop {
-    pub(super) fn retry_message(
+    fn retry_message(
         &mut self,
-        key: TabId,
         generation: u64,
         target: &Target,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &mut ViewCx,
     ) {
-        if self.retry_target(key, cx).as_ref() != Some(target)
+        if self.retry_target(cx).as_ref() != Some(target)
             || window.has_active_dialog(cx)
-            || self.tabs[&key].read(cx).generation != generation
-            || self.tabs[&key]
-                .read(cx)
-                .conversation
-                .retry
-                .preparing
-                .is_some()
+            || self.generation != generation
+            || self.retry_preparing()
         {
             return;
         }
-        if self.tabs[&key].read(cx).saving.pending()
-            && !self.tabs[&key].update(cx, |tab, cx| tab.persist(cx))
-        {
-            cx.notify();
+        if self.saving.pending() && !self.persist(cx) {
+            self.changed(cx);
             return;
         }
-        let previous = self.tabs[&key].as_mut(cx).conversation.retry.pending.take();
+        let previous = self.conversation.retry.pending.take();
         if let Some(pending) = previous.filter(|p| p.turn() == target.message.turn_id) {
-            self.dispatch_retry(key, pending, true, cx);
+            self.dispatch_retry(pending, true, cx);
             return;
         }
-        let engine = self.host.workspace.clone();
+        let engine = self.workspace.clone();
         let target = Arc::new(target.clone());
         let source = target.clone();
         let job = sent::CopyJob::start(
             window,
             cx,
             move |cancelled| source.prepare(engine, cancelled),
-            move |this, result, w, cx| {
-                let Some(view) = this.tabs.get(&key) else {
-                    return;
-                };
-                view.update(cx, |tab, _| tab.conversation.retry.preparing = None);
-                let _ = view.read(cx);
-                cx.notify();
-                let tab = view.read(cx);
-
-                if tab.generation != generation
-                    || tab.session.as_ref() != Some(&target.message.session_id)
-                    || this.model.read(cx).snapshot.epoch != target.epoch
+            move |this: &mut Self, result, w, cx| {
+                this.conversation.retry.preparing = None;
+                this.changed(cx);
+                if this.generation != generation
+                    || this.session.as_ref() != Some(&target.message.session_id)
+                    || this.services.model.read(cx).snapshot.epoch != target.epoch
                 {
                     return;
                 }
-                if this.retry_target(key, cx).as_ref() != Some(target.as_ref())
+                if this.retry_target(cx).as_ref() != Some(target.as_ref())
                     || w.has_active_dialog(cx)
                 {
-                    this.tabs[&key].update(cx, |tab, _| {
-                        if tab
-                            .history
-                            .as_ref()
-                            .and_then(|h| h.control.latest_turn.as_ref())
-                            .is_some_and(|turn| {
-                                turn.id == target.message.turn_id
-                                    && turn.status == TurnStatus::Failed
-                            })
-                        {
-                            tab.fault.get_or_insert_with(|| {
-                                "Message not sent. Review the conversation and try again.".into()
-                            });
-                        }
-                    });
+                    let latest = this
+                        .history
+                        .as_ref()
+                        .and_then(|h| h.control.latest_turn.as_ref());
+                    if latest.is_some_and(|turn| {
+                        turn.id == target.message.turn_id && turn.status == TurnStatus::Failed
+                    }) {
+                        this.fault.get_or_insert_with(|| {
+                            "Message not sent. Review the conversation and try again.".into()
+                        });
+                    }
                     return;
                 }
                 match result {
-                    Ok(prepared) => this.dispatch_retry(key, Box::new(prepared), false, cx),
-                    Err(error) => this.tabs[&key].as_mut(cx).fault = Some(error),
+                    Ok(prepared) => this.dispatch_retry(Box::new(prepared), false, cx),
+                    Err(error) => this.fault = Some(error),
                 }
             },
         );
-        self.tabs[&key].as_mut(cx).conversation.retry.preparing = Some(job);
-        cx.notify();
+        self.conversation.retry.preparing = Some(job);
+        self.changed(cx);
     }
 }
 

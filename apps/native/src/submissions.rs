@@ -9,7 +9,7 @@ use crate::{
     notices::{NoticeSink, Notices},
     workspace_access::{LocalTarget, retry::Retry},
 };
-use bytebite_code_contracts::Command;
+use bytebite_code_contracts::{Command, TurnOverview};
 use configuration::Configuration;
 use gpui::{App, Context, Entity};
 use restarts::Restarts;
@@ -111,6 +111,40 @@ impl Submissions {
 
     pub fn retry(&self, pending: &mut Retry) -> bool {
         self.online && !self.closing && pending.submit(&self.dispatch)
+    }
+
+    /// Ask the engine to stop this Turn. The hold outlives the tab that asked:
+    /// only the engine's answer or the deadline releases it.
+    pub fn interrupt(
+        &mut self,
+        turn: &TurnOverview,
+        epoch: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<String> {
+        let token = uuid::Uuid::new_v4().to_string();
+        if !self.stops.begin(&turn.session_id, turn, &token) {
+            return None;
+        }
+        let command = Command::Interrupt {
+            command_id: token.clone(),
+            session_id: turn.session_id.clone(),
+            turn_id: turn.id.clone(),
+        };
+        if !self.send_observed(Purpose::Stop, command, Some(LocalTarget::stop(epoch)), cx) {
+            self.stops.release(&token);
+            return None;
+        }
+        let held = token.clone();
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(stops::ACK_TIMEOUT).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.stops.release(&held) {
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        Some(token)
     }
 
     pub fn initial_provider(&mut self, command: Command) -> bool {

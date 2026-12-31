@@ -461,9 +461,10 @@ impl Conversation {
                 },
                 primary(!stopping),
                 cx,
-                move |_, _, cx| {
+                move |this, _, cx| {
                     if !stopping {
-                        cx.emit(Event::Stop(turn_id.clone()));
+                        this.interrupt(&turn_id, cx);
+                        cx.emit(Event::Stopped);
                     }
                 },
             )
@@ -629,7 +630,7 @@ impl Conversation {
                         },
                         p,
                         cx,
-                        |_, _, cx| cx.emit(Event::CheckDelivery),
+                        |this, w, cx| this.check_delivery(w, cx),
                     )),
             );
         }

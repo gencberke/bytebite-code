@@ -259,7 +259,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| {
                     if this.submissions.read(cx).online && this.active_conversation(key, cx) {
-                        this.check_delivery(key, w, cx);
+                        this.tabs[&key].update(cx, |tab, cx| tab.check_delivery(w, cx));
                         this.focus_conversation(key, w, cx);
                     }
                 },
@@ -290,7 +290,7 @@ impl Desktop {
                             .side_stop_turn(key, cx)
                             .is_some_and(|current| current.id == turn)
                     {
-                        this.interrupt(key, &turn, cx)
+                        this.tabs[&key].update(cx, |tab, cx| tab.interrupt(&turn, cx));
                     }
                 },
             ));

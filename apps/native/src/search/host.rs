@@ -330,7 +330,11 @@ impl Desktop {
                 };
                 let session_id = s.id.clone();
                 match action {
-                    Stop(turn) => self.interrupt(self.state(cx).active, turn, cx),
+                    Stop(turn) => {
+                        if let Some(view) = self.tabs.get(&self.state(cx).active) {
+                            view.update(cx, |tab, cx| tab.interrupt(turn, cx));
+                        }
+                    }
                     Find => self.show_search(true, window, cx),
                     Changes => self.toggle_changes(window, cx),
                     Files => {

@@ -9,6 +9,10 @@ mod attachments;
 pub(super) mod background;
 pub(super) use attachments::size_label;
 mod children;
+mod delivery;
+pub(super) use delivery::Deferred;
+mod delivery_check;
+pub(super) use delivery_check::receipt_hints;
 mod history_page;
 mod line;
 pub(super) use line::{duration, live_clock};
@@ -279,7 +283,6 @@ impl ConversationState {
 
 pub(super) type ViewCx<'a> = Context<'a, Conversation>;
 mod events;
-use bytebite_code_native_client::workspace_access::retry::Target as RetryTarget;
 pub(super) use events::Event;
 // Cross-tab and window inputs for the next paint. The window
 // validates the original targets again when the user acts.
@@ -291,7 +294,6 @@ pub(super) struct Controls {
     pub(super) deleted_forks: HashSet<String>,
     pub(super) side_retry: Option<String>,
     quotes: Vec<String>,
-    retry: Option<std::rc::Rc<RetryTarget>>,
     /// The Turn a second Escape would stop.
     pub(super) armed: Option<String>,
     pub(super) dropping: bool,
@@ -339,7 +341,6 @@ impl Desktop {
                 .collect(),
             side_retry: parent.and_then(|_| self.retryable_side_turn(key, cx)),
             quotes,
-            retry: self.retry_target(key, cx).map(std::rc::Rc::new),
             armed: self
                 .escape
                 .as_ref()

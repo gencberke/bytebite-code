@@ -130,7 +130,10 @@ struct Conversation {
     media: Entity<crate::media::Media>,
     conversation: conversation::ConversationState,
     sending: Option<String>,
-    deferred_delivery: Option<Box<delivery::Deferred>>,
+    deferred_delivery: Option<Box<conversation::Deferred>>,
+    // Held only until the window hears that a check or fork confirmed it.
+    proof: Option<Result<crate::connection::CommandOutcome, String>>,
+    fork_wait: Option<branches::binding::Wait>,
     saving: draft::DraftSave,
     intake: intake::Intake,
     draft_files: HashMap<String, edits::DraftFile>,
@@ -506,6 +509,7 @@ impl Desktop {
         let notices = cx.new(|_| Notices::default());
         cx.observe(&notices, |_, _, cx| cx.notify()).detach();
         let submissions = cx.new(|_| Submissions::new(dispatch.clone(), notices.clone()));
+        cx.observe(&submissions, |_, _, cx| cx.notify()).detach();
         let archive = cx.new(|_| LocalArchive::new(host.workspace.clone(), submissions.clone()));
         cx.observe(&archive, |_, _, cx| cx.notify()).detach();
         let preferences = cx.new(|cx| {

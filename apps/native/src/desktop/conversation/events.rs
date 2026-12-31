@@ -9,7 +9,6 @@ pub(in crate::desktop) enum Event {
     Quote(String, String),
     Fork(String, String),
     VisitFork(String, String, bytebite_code_contracts::ForkMarker),
-    Retry(u64, std::rc::Rc<RetryTarget>),
     RetrySide(u64, String),
     YieldFind,
     Changed,
@@ -40,8 +39,13 @@ pub(in crate::desktop) enum Event {
     Passage(String, selection::Choice),
     Navigate(navigator::Destination),
     Submit,
-    Stop(String),
-    CheckDelivery,
+    // Stop was requested from the composer.
+    Stopped,
+    BranchThenSend,
+    // `proof` holds the receipt a check or a fork confirmed.
+    Checked,
+    ForkBound,
+    ResumeDelivery,
     FocusEditor,
     FocusInput,
     QueueFocused,
@@ -148,7 +152,6 @@ impl Desktop {
             VisitFork(epoch, source, marker) => {
                 self.visit_fork(key, epoch.clone(), source.clone(), marker.clone(), w, cx)
             }
-            Retry(generation, target) => self.retry_message(key, *generation, target, w, cx),
             RetrySide(generation, turn) => {
                 if self
                     .tab(key, cx)
@@ -255,15 +258,26 @@ impl Desktop {
                 cx,
             ),
             Submit => self.submit(key, false, w, cx),
-            Stop(turn) => {
-                self.interrupt(key, turn, cx);
+            Stopped => {
                 if self.state(cx).active == key
                     && !self.tab(key, cx).is_some_and(|t| t.editing_queue())
                 {
                     self.focus_editor(w, cx);
                 }
             }
-            CheckDelivery => self.check_delivery(key, w, cx),
+            BranchThenSend => self.branch(key, true, w, cx),
+            Checked | ForkBound => {
+                let proof = self.tabs[&key].update(cx, |tab, _| tab.take_proof());
+                let Some((token, proof)) = proof else {
+                    return;
+                };
+                if matches!(event, Checked) {
+                    self.received(Purpose::Message, &token, proof, w, cx);
+                } else {
+                    self.finish_delivery(key, &token, proof, w, cx);
+                }
+            }
+            ResumeDelivery => self.resume_delivery(key, w, cx),
             FocusEditor => self.focus_editor(w, cx),
             FocusInput => self.focus_conversation(key, w, cx),
             QueueFocused => {

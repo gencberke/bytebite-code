@@ -9,7 +9,7 @@ use bytebite_code_native_client::{
     connection::CommandOutcome,
 };
 
-mod binding;
+pub(super) mod binding;
 mod close;
 mod control;
 pub(super) use control::matches_control;
@@ -19,7 +19,6 @@ mod relatives;
 mod side;
 
 pub(super) struct State {
-    waits: HashMap<TabId, binding::Wait>,
     lookup: Option<(String, String)>,
     pub(super) deleted_forks: HashSet<(String, String)>,
     client: Option<Branches>,
@@ -37,7 +36,6 @@ impl State {
             verifying: HashSet::new(),
             lookup: None,
             deleted_forks: HashSet::new(),
-            waits: HashMap::new(),
             cards: Default::default(),
             closing: HashMap::new(),
         }
