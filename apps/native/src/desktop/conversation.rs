@@ -371,7 +371,7 @@ impl Desktop {
         }
     }
 
-    pub(super) fn welcome(&self, key: TabId, width: f32, cx: &mut Cx) -> Div {
+    pub(super) fn welcome(&self, key: TabId, width: f32, window: &Window, cx: &mut Cx) -> Div {
         let controls = self.paint_controls(key, cx);
         self.tabs[&key].update(cx, |tab, _| tab.controls = controls);
         column()
@@ -380,22 +380,50 @@ impl Desktop {
             .relative()
             .overflow_hidden()
             .child(self.scene.clone())
-            .child(self.tab_content(key, width, cx))
+            .child(self.tab_content(key, width, window, cx))
     }
 }
 
-impl Render for Conversation {
-    fn render(&mut self, window: &mut Window, cx: &mut ViewCx) -> impl IntoElement {
+/// A field draws itself. The foot makes room for its lines, but not at each
+/// phase of the caret.
+pub(super) fn watch_growth(
+    field: &Entity<TextareaState>,
+    foot: EntityId,
+    cx: &mut Cx,
+) -> gpui::Subscription {
+    let mut last = field.read(cx).text().len();
+    cx.observe(field, move |_, field, cx| {
+        let now = field.read(cx).text().len();
+        if std::mem::replace(&mut last, now) != now {
+            App::notify(cx, foot);
+        }
+    })
+}
+
+/// The queue, a request, the composer and its notices under a transcript.
+#[derive(PartialEq)]
+pub(super) struct Foot {
+    key: TabId,
+    width: f32,
+}
+
+impl Conversation {
+    pub(super) fn draw_body(
+        &mut self,
+        &width: &f32,
+        window: &mut Window,
+        cx: &mut ViewCx,
+    ) -> AnyElement {
         if self.archive.is_some() {
             self.archive_timeline(cx)
         } else if self.session.is_none() {
-            self.welcome_content(self.width, window, cx)
+            self.welcome_content(width, window, cx)
         } else {
-            self.transcript_body(self.width, window, cx)
+            self.transcript_body(width, window, cx)
         }
+        .into_any_element()
     }
-}
-impl Conversation {
+
     pub(super) fn state<'a>(&self, cx: &'a App) -> &'a WindowState {
         self.services.window_state.read(cx)
     }
@@ -406,17 +434,11 @@ impl Desktop {
         &self,
         key: TabId,
         width: f32,
-        cx: &mut Cx,
-    ) -> impl IntoElement + use<> {
-        let view = &self.tabs[&key];
-
-        if view.read(cx).width != width {
-            view.update(cx, |view, cx| {
-                view.width = width;
-                cx.notify();
-            });
-        }
-        view.clone().cached(StyleRefinement::default().size_full())
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let style = StyleRefinement::default().size_full();
+        Region::mount(&self.tabs[&key].read(cx).body, width, style, window, cx)
     }
 }
 impl Conversation {
@@ -469,7 +491,9 @@ impl Desktop {
     ) -> Div {
         let p = Palette::current(cx);
         if self.tabs[&key].read(cx).archive.is_some() {
-            return column().size_full().child(self.tab_content(key, width, cx));
+            return column()
+                .size_full()
+                .child(self.tab_content(key, width, window, cx));
         }
         self.limit_hidden_documents(cx);
         // A settled turn folds its interim replies even without scrolling.
@@ -486,7 +510,6 @@ impl Desktop {
         if settled {
             self.prune_pages(key, cx);
         }
-        let request = self.tabs[&key].update(cx, |tab, cx| tab.request_card(window, cx));
         self.tabs[&key].update(cx, |tab, cx| {
             if let Some(history) = tab.history.as_ref()
                 && let Some(session) = tab
@@ -538,7 +561,7 @@ impl Desktop {
                         .map(|line| line.mx(px(12.))),
                 );
             } else {
-                area = area.child(self.tab_content(key, width, cx));
+                area = area.child(self.tab_content(key, width, window, cx));
             }
             let tab = self.tabs[&key].read(cx);
 
@@ -608,13 +631,49 @@ impl Desktop {
                 move |this, w, cx| this.tabs[&key].update(cx, |tab, cx| tab.load(w, cx)),
             ));
         }
-        let mut foot = column()
+        let foot = Foot { key, width };
+        let style = StyleRefinement::default()
             .w_full()
             .max_w(px(COLUMN + 24.))
-            .px(px(12.))
-            .gap(px(6.))
-            .pb(px(12.))
             .flex_shrink_0();
+        let foot = Region::mount(&self.tabs[&key].read(cx).foot, foot, style, window, cx);
+        let tab = self.tabs[&key].read(cx);
+        let mut pane = column().size_full().min_h_0().items_center();
+        // Empty forks and controls-only reads have no first list row.
+        if tab.history.as_ref().is_none_or(|h| h.turns.is_empty())
+            && let Some(notice) = self.tabs[&key].read(cx).workspace_notice(transcript(p), cx)
+        {
+            pane = pane.child(
+                column()
+                    .w_full()
+                    .items_center()
+                    .px(px(12.))
+                    .pt(px(32.))
+                    .pb(px(24.))
+                    .flex_shrink_0()
+                    .child(notice),
+            );
+        }
+        pane.child(area).child(foot)
+    }
+
+    pub(super) fn draw_foot(
+        &mut self,
+        foot: &Foot,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let &Foot { key, width } = foot;
+        if !self.tabs.contains_key(&key) {
+            return Empty.into_any_element();
+        }
+        let p = Palette::current(cx);
+        self.watch_second_field(key, window, cx);
+        self.tabs[&key]
+            .clone()
+            .update(cx, |tab, cx| tab.sync_composer_hint(window, cx));
+        let request = self.tabs[&key].update(cx, |tab, cx| tab.request_card(window, cx));
+        let mut foot = column().w_full().px(px(12.)).gap(px(6.)).pb(px(12.));
         if let Some(queue) = self.tabs[&key].update(cx, |tab, cx| tab.queue_view(cx)) {
             foot = foot.child(queue);
         }
@@ -669,23 +728,25 @@ impl Desktop {
         if let Some(edit) = self.edit_stopped(key, cx) {
             foot = foot.child(edit);
         }
-        let mut pane = column().size_full().min_h_0().items_center();
-        // Empty forks and controls-only reads have no first list row.
-        if tab.history.as_ref().is_none_or(|h| h.turns.is_empty())
-            && let Some(notice) = self.tabs[&key].read(cx).workspace_notice(transcript(p), cx)
-        {
-            pane = pane.child(
-                column()
-                    .w_full()
-                    .items_center()
-                    .px(px(12.))
-                    .pt(px(32.))
-                    .pb(px(24.))
-                    .flex_shrink_0()
-                    .child(notice),
-            );
+        foot.into_any_element()
+    }
+
+    /// A queue edit and a comment grow with their text too.
+    fn watch_second_field(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
+        use gpui_component::{WindowExt as _, input::AnyInputState};
+        let field = match window.focused_input(cx) {
+            Some(AnyInputState::Textarea(field)) => Some(field),
+            _ => None,
         }
-        pane.child(area).child(foot)
+        .filter(|field| !self.tabs.values().any(|tab| tab.read(cx).input == *field));
+        let id = field.as_ref().map(|field| field.entity_id());
+        let tab = self.tabs[&key].read(cx);
+        if tab.foot_field.as_ref().map(|(id, _)| *id) == id {
+            return;
+        }
+        let foot = tab.foot.entity_id();
+        let watch = field.map(|field| (field.entity_id(), watch_growth(&field, foot, cx)));
+        self.tabs[&key].update(cx, |tab, _| tab.foot_field = watch);
     }
 }
 impl Conversation {

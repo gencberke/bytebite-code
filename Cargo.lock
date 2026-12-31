@@ -1512,6 +1512,7 @@ dependencies = [
  "gpui-component",
  "gpui-kit-assets",
  "gpui_platform",
+ "gpui_platform_apple",
  "hayro",
  "html5ever 0.27.0",
  "icu_properties",

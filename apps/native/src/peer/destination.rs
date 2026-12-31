@@ -65,6 +65,15 @@ impl PeerView {
             })
     }
 
+    /// Selects the first Session of an overview that no host sent, and never
+    /// dials the host.
+    #[cfg(feature = "driver")]
+    pub fn driver_overview(&mut self, overview: bytebite_code_contracts::Snapshot) {
+        self.selected = overview.sessions.first().map(|row| row.id.clone());
+        self.snapshot = Some(overview);
+        self.lease = None;
+    }
+
     pub fn tab_title(&self) -> Option<&str> {
         if self.starting {
             return Some("New session");

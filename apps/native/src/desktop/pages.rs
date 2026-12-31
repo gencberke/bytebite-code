@@ -5,6 +5,7 @@ use super::*;
 
 mod file;
 use bytebite_code_native_client::page_recovery as recovery;
+pub(super) use file::FileCard;
 mod runner;
 use gpui_component::WindowExt;
 use recovery::{Pending, Recovery};

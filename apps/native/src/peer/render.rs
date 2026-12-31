@@ -413,7 +413,17 @@ impl Render for PeerView {
         if let Some(files) = &self.files {
             main = main.child(files.clone());
         } else if let Some(terminal) = &self.terminal {
-            main = main.child(terminal.clone());
+            // Only its own output and caret draw it again. A reused frame has
+            // no accessibility nodes, so their readers get a new one.
+            main = main.child(if window.is_a11y_active() {
+                terminal.clone().into_any_element()
+            } else {
+                let place = gpui::StyleRefinement::default();
+                terminal
+                    .clone()
+                    .cached(place.size_full().min_w_0().min_h_0())
+                    .into_any_element()
+            });
         } else if !self.disconnected {
             if self.session.is_some() {
                 let live = self.live_history();

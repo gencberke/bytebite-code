@@ -79,7 +79,7 @@ pub(super) struct StopConfirmation {
 impl StopConfirmation {
     const TIMEOUT: Duration = Duration::from_secs(2);
 
-    fn arm(tab: TabId, turn: String, cx: &mut Cx) -> Self {
+    pub(super) fn arm(tab: TabId, turn: String, cx: &mut Cx) -> Self {
         let at = Instant::now();
         let expiry = cx.spawn(async move |this, cx| {
             cx.background_executor().timer(Self::TIMEOUT).await;
@@ -136,7 +136,53 @@ fn insertion(pane: &Pane, dragged: TabId, x: Pixels) -> Option<TabId> {
     })
 }
 
+/// The bar at the top of the sidebar, or before the tabs without one.
+#[derive(PartialEq)]
+pub(super) struct Bar {
+    /// Zero without a sidebar.
+    sidebar: f32,
+    back: bool,
+    forward: bool,
+}
+
+#[derive(PartialEq)]
+pub(super) struct Strip {
+    slot: usize,
+    width: f32,
+    split: bool,
+}
+
+pub(super) struct TabStrip {
+    pub(super) region: Entity<Region<Desktop, Strip>>,
+    /// The next time one of its marks expires.
+    refresh: std::cell::Cell<i64>,
+    drag: region::DragArea,
+}
+
+impl TabStrip {
+    pub(super) fn new(cx: &mut Cx) -> Self {
+        Self {
+            region: Region::new(cx, Desktop::draw_strip),
+            refresh: std::cell::Cell::new(i64::MAX),
+            drag: Default::default(),
+        }
+    }
+
+    #[cfg(all(test, feature = "driver", target_os = "macos"))]
+    pub(super) fn deadline(&self) -> i64 {
+        self.refresh.get()
+    }
+}
+
+pub(super) type ShownPanel = Option<(EntityId, Option<pages::FileCard>)>;
+
 pub(super) const BAR: f32 = 36.;
+/// The width of the navigation bar without a sidebar.
+const COLLAPSED_BAR: f32 = if cfg!(target_os = "macos") {
+    186.
+} else {
+    104.
+};
 const MIN_CHAT: f32 = 240.;
 pub(super) const MIN_PANEL: f32 = 320.;
 
@@ -170,22 +216,35 @@ impl Desktop {
         self.focus_editor(w, cx);
     }
 
-    fn navigation_bar(&self, sidebar: f32, cx: &Cx) -> Div {
+    fn navigation_bar(&self, sidebar: f32, window: &Window, cx: &App) -> AnyElement {
+        // Several checks behind these change without an event.
+        let bar = Bar {
+            sidebar,
+            back: self.can_go_back(cx),
+            forward: self.navigation_target(false, cx).is_some(),
+        };
+        let width = if sidebar > 0. { sidebar } else { COLLAPSED_BAR };
+        let style = StyleRefinement::default()
+            .w(px(width))
+            .h(px(BAR))
+            .flex_shrink_0();
+        Region::mount(&self.bar, bar, style, window, cx)
+    }
+
+    pub(super) fn draw_bar(&mut self, bar: &Bar, _: &mut Window, cx: &mut Cx) -> AnyElement {
         let p = Palette {
             muted: Palette::current(cx).sidebar_secondary,
             ..Palette::current(cx)
         };
         let inset = if cfg!(target_os = "macos") { 90. } else { 8. };
-        let shown = sidebar > 0.;
+        let shown = bar.sidebar > 0.;
         let mut navigation = row()
-            .h(px(BAR))
+            .size_full()
             .pl(px(inset))
             .pr(px(8.))
             .gap(px(2.))
-            .flex_shrink_0()
             .when(shown, |el| {
-                el.w(px(sidebar))
-                    .bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
+                el.bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
             })
             .child(
                 icon(
@@ -205,13 +264,12 @@ impl Desktop {
                 .track_focus(&self.sidebar_toggle),
             );
         if shown {
-            navigation =
-                navigation.child(fill().h_full().window_control_area(WindowControlArea::Drag));
+            navigation = navigation.child(self.bar_drag.place());
         }
         navigation
             .child(
                 icon("back", "Back", "arrow-left", p, cx, Self::navigate_back)
-                    .when(!self.can_go_back(cx), |el| {
+                    .when(!bar.back, |el| {
                         el.tab_stop(false).cursor_default().opacity(0.5)
                     }),
             )
@@ -219,22 +277,28 @@ impl Desktop {
                 icon("forward", "Forward", "arrow-right", p, cx, |s, w, cx| {
                     s.navigate(false, w, cx)
                 })
-                .when(self.navigation_target(false, cx).is_none(), |el| {
+                .when(!bar.forward, |el| {
                     el.tab_stop(false).cursor_default().opacity(0.5)
                 }),
             )
+            .into_any_element()
     }
 
-    fn tab_strip(
-        &self,
-        pane: &Pane,
-        width: f32,
-        split: bool,
-        refresh: &std::cell::Cell<i64>,
-        cx: &Cx,
-    ) -> Div {
+    pub(super) fn draw_strip(&mut self, strip: &Strip, _: &mut Window, cx: &mut Cx) -> AnyElement {
+        let &Strip { slot, width, split } = strip;
+        // A reused strip keeps the deadline of its marks.
+        let refresh = &self.strips[slot].refresh;
+        refresh.set(i64::MAX);
+        let Some(pane) = self
+            .state(cx)
+            .layout
+            .panes
+            .iter()
+            .find(|pane| pane.slot == slot)
+        else {
+            return Empty.into_any_element();
+        };
         let p = Palette::current(cx);
-        let slot = pane.slot;
         let current = pane.current;
         let session_tools = !self.state(cx).library
             && !self.state(cx).settings
@@ -454,7 +518,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| this.draft_beside(current, w, cx),
             ))
-            .child(fill().h_full().window_control_area(WindowControlArea::Drag))
+            .child(self.strips[slot].drag.place())
             .on_drag_move(
                 cx.listener(move |this, event: &DragMoveEvent<TabDrag>, _, cx| {
                     let pos = event.event.position;
@@ -495,12 +559,7 @@ impl Desktop {
                 let drop = Placement::Strip(insertion(pane, id, w.mouse_position().x));
                 this.place_tab(drag, slot, drop, w, cx);
             }));
-        let mut controls = row()
-            .flex_1()
-            .h(px(BAR))
-            .px(px(8.))
-            .gap(px(4.))
-            .child(strip);
+        let mut controls = row().size_full().px(px(8.)).gap(px(4.)).child(strip);
         if session_tools {
             controls = controls
                 .child(
@@ -587,7 +646,7 @@ impl Desktop {
                 }),
             );
         }
-        controls
+        controls.into_any_element()
     }
 
     fn resize_bar(&self, slot: Option<usize>, width: f32, cx: &Cx) -> Div {
@@ -625,7 +684,7 @@ impl Desktop {
         status: bool,
         window: &mut Window,
         cx: &mut Cx,
-        header: impl Fn(&Self, f32, &Cx) -> Div,
+        header: impl Fn(&Self, f32, &Window, &App) -> Div,
     ) -> Div {
         let p = Palette::current(cx);
         let key = pane.current;
@@ -634,7 +693,7 @@ impl Desktop {
         let panel = self.panel_for(key, cx);
         let side = self.side_shown(key, cx);
         let replaces = Self::replaces_chat(width, split, panel.is_some(), side);
-        if replaces {
+        if replaces && self.pages.read(cx).active() {
             self.pages.update(cx, |pages, _| pages.cover_replies(key));
         }
         let right = if panel.is_none() && !side {
@@ -705,12 +764,9 @@ impl Desktop {
                         move |s, w, cx| s.focus_reader(key, w, cx),
                     ))
             } else if session {
-                self.tabs[&key]
-                    .clone()
-                    .update(cx, |tab, cx| tab.sync_composer_hint(window, cx));
                 self.conversation(key, width - right - rail - inset, window, cx)
             } else {
-                self.welcome(key, width - right - rail, cx)
+                self.welcome(key, width - right - rail, window, cx)
             };
             let bounds = pane.body.clone();
             let chat = column()
@@ -781,8 +837,13 @@ impl Desktop {
                     .flex_1()
                     .min_w_0()
                     .overflow_hidden()
-                    .child(header(self, width - right, cx))
-                    .child(self.status_body(chat.min_h_0().flex_1().mr(px(inset)), position, cx)),
+                    .child(header(self, width - right, window, cx))
+                    .child(self.status_body(
+                        chat.min_h_0().flex_1().mr(px(inset)),
+                        position,
+                        window,
+                        cx,
+                    )),
             );
         }
         if side {
@@ -801,6 +862,7 @@ impl Desktop {
                 body = body.child(self.resize_bar(Some(slot), right, cx));
             }
         } else if let Some(panel) = panel {
+            let panel = self.right_panel(slot, &panel, window, cx);
             body = body.child(div().h_full().flex_shrink_0().w(px(right)).child(panel));
             if !replaces {
                 body = body.child(self.resize_bar(Some(slot), right, cx));
@@ -812,11 +874,31 @@ impl Desktop {
         if replaces {
             column()
                 .size_full()
-                .child(header(self, width, cx))
-                .child(self.status_body(body, position, cx))
+                .child(header(self, width, window, cx))
+                .child(self.status_body(body, position, window, cx))
         } else {
             body
         }
+    }
+
+    /// The panel notifies what it changes itself, but the window owns the page
+    /// that runs in it.
+    fn right_panel(
+        &self,
+        slot: usize,
+        panel: &Entity<Inspector>,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let page = panel
+            .read(cx)
+            .html_id()
+            .and_then(|id| self.pages.read(cx).file_card(id));
+        let shown = Some((panel.entity_id(), page));
+        let keep = self.panel_pages.borrow()[slot] == shown;
+        self.panel_pages.borrow_mut()[slot] = shown;
+        let style = StyleRefinement::default().size_full();
+        region::show(panel, style, keep, window)
     }
 
     fn notice_text(message: &str) -> Stateful<Div> {
@@ -911,7 +993,7 @@ impl Desktop {
     }
 
     fn workbench(&mut self, window: &mut Window, cx: &mut Cx) -> Div {
-        if !cx.has_active_drag() {
+        if !cx.has_active_drag() && self.state(cx).layout.preview.is_some() {
             self.window_state
                 .update(cx, |state, _| state.layout.preview = None);
         }
@@ -924,7 +1006,7 @@ impl Desktop {
         let collapsed = sidebar == 0.;
         let listing = sidebar > 0. || self.state(cx).peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
-        let refresh = std::cell::Cell::new(i64::MAX);
+        let mut refresh = i64::MAX;
         if !listing {
             self.sidebar
                 .read(cx)
@@ -941,7 +1023,7 @@ impl Desktop {
                 let rows = self.sidebar.read(cx).session_rows.entity_id();
                 cx.defer(move |cx| cx.notify(rows));
             }
-            refresh.set(self.sidebar.read(cx).sidebar_state.refresh);
+            refresh = self.sidebar.read(cx).sidebar_state.refresh;
         }
         let surface = p
             .background
@@ -958,30 +1040,46 @@ impl Desktop {
                     .w(px(sidebar))
                     .h_full()
                     .flex_shrink_0()
-                    .child(self.navigation_bar(sidebar, cx))
+                    .child(self.navigation_bar(sidebar, window, cx))
+                    .child(self.bar_drag.mount())
                     .child(div().min_h_0().flex_1().child(sidebar::frame(
                         self.sidebar.read(cx).frame.clone(),
-                        self.status_controls(sidebar::StatusPosition::Sidebar, cx),
+                        self.status_bar(StatusPosition::Sidebar, window, cx),
                         cx,
                     ))),
             );
         }
         let frame_width = total - sidebar;
-        let header = |this: &Self, pane: Option<&Pane>, first: bool, width: f32, cx: &Cx| {
+        let mounted = std::cell::Cell::new([false; 2]);
+        let header = |this: &Self,
+                      pane: Option<&Pane>,
+                      first: bool,
+                      width: f32,
+                      window: &Window,
+                      cx: &App| {
             let inset = first && sidebar == 0.;
-            let room = if !inset {
-                0.
-            } else if cfg!(target_os = "macos") {
-                186.
-            } else {
-                104.
-            };
+            let room = if inset { COLLAPSED_BAR } else { 0. };
             let mut bar = row().w_full().h(px(BAR)).flex_shrink_0();
             if inset {
-                bar = bar.child(this.navigation_bar(0., cx));
+                bar = bar.child(this.navigation_bar(0., window, cx));
             }
             if let Some(pane) = pane {
-                bar = bar.child(this.tab_strip(pane, width - room, split, &refresh, cx));
+                let mut slots = mounted.get();
+                slots[pane.slot] = true;
+                mounted.set(slots);
+                let strip = &this.strips[pane.slot];
+                bar = bar.child(Region::mount(
+                    &strip.region,
+                    Strip {
+                        slot: pane.slot,
+                        width: width - room,
+                        split,
+                    },
+                    StyleRefinement::default().flex_1().min_w_0().h(px(BAR)),
+                    window,
+                    cx,
+                ));
+                bar = bar.child(strip.drag.mount());
             } else {
                 bar = bar.child(fill().h_full().window_control_area(WindowControlArea::Drag));
             }
@@ -1004,6 +1102,7 @@ impl Desktop {
                 pane,
                 true,
                 frame_width,
+                window,
                 cx,
             ));
             let position = collapsed.then(|| StatusPosition::collapsed(frame_width));
@@ -1027,7 +1126,7 @@ impl Desktop {
                         |s, w, cx| s.open(None, false, w, cx),
                     ))
             };
-            frame = frame.child(self.status_body(page, position, cx));
+            frame = frame.child(self.status_body(page, position, window, cx));
             main = main.child(frame);
         } else {
             let columns = if split && !stacked { 2. } else { 1. };
@@ -1059,7 +1158,9 @@ impl Desktop {
                         collapsed && i == usize::from(stacked),
                         window,
                         cx,
-                        |this, available, cx| header(this, Some(pane), i == 0, available, cx),
+                        |this, available, window, cx| {
+                            header(this, Some(pane), i == 0, available, window, cx)
+                        },
                     ));
                 groups = groups.child(frame);
             }
@@ -1087,22 +1188,21 @@ impl Desktop {
                     .child(groups),
             );
         }
-        // The virtual list builds its rows during layout. Collect their
-        // deadlines before arming one wakeup for rows, tabs and grouping.
+        // The virtual list builds its rows during layout, and the strips draw
+        // after it. Collect their deadlines before arming one wakeup for rows,
+        // tabs and grouping.
+        let mounted = mounted.get();
         cx.defer_in(window, move |this, window, cx| {
-            this.sidebar.update(cx, |rail, cx| {
-                rail.sync_activity_computers(observe && !this.closing(), cx)
-            });
-            if !listing {
-                this.sidebar.update(cx, activity::preview::dismiss);
-            }
-            let deadline = refresh
-                .get()
-                .min(this.sidebar.read(cx).sidebar_state.row_refresh.get());
+            // A page can cover a strip, which then keeps a deadline that only
+            // drawing it would move. It has no mark to refresh.
+            let strips = this.strips.iter().zip(mounted);
+            let refresh = strips
+                .filter(|(_, mounted)| *mounted)
+                .map(|(strip, _)| strip.refresh.get())
+                .fold(refresh, i64::min);
             let visible = this.usage_watch.visible && window.is_visible();
-            this.sidebar.update(cx, |s, cx| {
-                activity::sync_clock(s, |view| &mut view.sidebar_clock, visible, deadline, cx)
-            });
+            let observe = observe && !this.closing();
+            Sidebar::settle_frame(&this.sidebar, listing, observe, visible, refresh, cx);
         });
         let mut area = column()
             .size_full()
@@ -1181,7 +1281,12 @@ impl Desktop {
             );
         }
         if collapsed && !self.state(cx).sidebar {
-            let footer = self.status_controls(sidebar::StatusPosition::Sidebar, cx);
+            // One footer moves between the frame and the card.
+            let footer = if self.state(cx).peeking() {
+                self.status_bar(StatusPosition::Sidebar, window, cx)
+            } else {
+                Empty.into_any_element()
+            };
             area = self
                 .sidebar
                 .update(cx, |s, cx| s.sidebar_edge(area, footer, window, cx));
@@ -1606,9 +1711,11 @@ impl Desktop {
             let desktop = cx.entity_id();
             cx.defer(move |cx| cx.notify(desktop));
         }
-        self.pages.update(cx, |pages, cx| {
-            pages.retain_current(&self.tabs, self.model.read(cx), cx)
-        });
+        if self.pages.read(cx).active() {
+            self.pages.update(cx, |pages, cx| {
+                pages.retain_current(&self.tabs, self.model.read(cx), cx)
+            });
+        }
         self.prune_file_pages(cx);
     }
 }

@@ -38,10 +38,10 @@ Six rules keep updates from panicking or going stale:
    Children do not subscribe to `Model`.
 5. Answers are read where they are needed. `Desktop::sync_selection` is the
    one place that writes what tabs and panels show into `WindowState`.
-6. Whoever changes what a cached view draws notifies it. A conversation whose
-   change shows in the window's own tree emits `Event::Changed`. A notify of
-   `Desktop` refreshes every shown conversation and the Session list. A
-   change that only the window's own tree shows calls `Desktop::redraw`.
+6. Whoever changes what a cached view draws notifies it. A notify of a
+   `Conversation` draws that tab and everything around it. A notify of
+   `Desktop` refreshes the whole window. A change that neither a transcript
+   nor the Session list shows calls `Desktop::redraw`.
 
 `desktop/repaint.rs` decides what a batch of engine events draws again.
 `connection/changes.rs` places every event kind and every `SessionSummary`
@@ -51,9 +51,45 @@ menu or card. A kind that is not told apart reaches the whole window. A
 Session that nothing shows draws no frame.
 
 `Desktop` and `Sidebar` build their trees inside a `Frame` view, which holds
-its owner weakly. GPUI sends hover, focus and motion to the view that an
-element was drawn in, so these draw a frame without refreshing the cached
-views. Ages in the Session list change together, on the next whole minute.
+its owner weakly. The parts of these trees stand beside each other as cached
+regions (`desktop/region.rs`) and replay their last frame. GPUI sends hover,
+focus, clocks and motion to the view that an element was drawn in, so these
+draw one region. Streamed text draws one message or one transcript. Ages in
+the Session list change together, on the next whole minute.
+
+| Region | Draws | Notified by |
+| --- | --- | --- |
+| Navigation bar | Sidebar button, Back and Forward | `redraw`. Back and Forward are also its arguments |
+| Tab strip, one for each pane slot | Tabs, their marks and the pane controls | `redraw`, the Sidebar and its clock |
+| Status controls | Settings, updates, usage, Keep awake | `redraw`. The states of its timers are also arguments |
+| Sidebar head and archive tray | Everything above and below the rows | `redraw`, the Sidebar |
+| Transcript or new Session | The scrolling part of a tab | Its `Conversation`, its messages, streamed text |
+| Foot, one for each tab | Queue, request, composer and notices | `redraw`, its `Conversation`, a field that grows |
+| Right panel | `Inspector` | Its own notifies, `redraw`, the state of the page in it |
+| Terminal in a remote tab | `Terminal` | Its own notifies |
+
+Rules for a region:
+
+- Never put one cached view inside another. A cached view that is drawn again
+  also draws every cached view in it.
+- Pass what can change without a notify as an argument. Another value draws
+  the region in the same frame.
+- A region whose content decides its size is `fitted`. GPUI cannot measure a
+  cached view. A notify therefore lays it out with the window once and keeps
+  the size. A change of size without a notify shows one frame late.
+- A frame that is replayed has no accessibility nodes. While the platform asks
+  for them, `region::show` draws everything in each frame. That is not only a
+  screen reader: on macOS, any program that reads the focused element turns it
+  on until the window closes. The driver reports it as `accessibility_active`.
+- A frame that is replayed has no window controls. A part of a region that
+  moves the window is a `region::DragArea`, mounted beside the region.
+- A deadline that drawing a region sets counts only while it is mounted.
+- The window itself runs in every frame. Update an entity from there only if
+  something changed. `Sidebar::settle_frame` is the pattern.
+
+The tests in `desktop/region/tests.rs` draw the real window without a screen
+on macOS. They compare a replayed frame with a full one, pixel by pixel. Add
+a step there for a new kind of change.
 
 An event is lost when its sender is removed in the same update. Settle such
 work before removing the tab. `settle_frame` runs before each frame because

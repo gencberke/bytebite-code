@@ -1,7 +1,7 @@
-//! What a change draws again. The conversations and the Session list replay
-//! their last frame until something notifies them, and everything else the
-//! window draws is built with each frame. A notify of `Desktop` reaches all of
-//! it, so a change that touches less says so here.
+//! What a change draws again. The conversations, the Session list and the
+//! regions around them replay their last frame until something notifies them,
+//! and the little that is left is built with each frame. A notify of `Desktop`
+//! reaches all of it, so a change that touches less says so here.
 use super::*;
 use bytebite_code_native_client::connection::Drawn;
 
@@ -39,23 +39,61 @@ impl Desktop {
             // A second click can arrive before the frame that shows the first.
             this.sync_selection(cx);
             this.refreshed = true;
-            for main in this.state(cx).visible_tabs(&this.tabs) {
-                for key in std::iter::once(main).chain(this.side_of(main, cx)) {
-                    App::notify(cx, this.tabs[&key].entity_id());
-                }
+            for key in this.shown_tabs(cx) {
+                let body = this.tabs[&key].read(cx).body.entity_id();
+                App::notify(cx, body);
             }
-            this.redraw_rows(cx);
+            this.redraw(cx);
+            this.redraw_rail(cx);
         })
         .detach();
     }
 
-    /// Draw a frame. The cached views keep what they show.
-    pub(super) fn redraw(&self, cx: &mut App) {
-        App::notify(cx, self.frame.entity_id());
+    /// The tabs in the panes and the Side chats beside them.
+    pub(super) fn shown_tabs(&self, cx: &App) -> Vec<TabId> {
+        self.state(cx)
+            .visible_tabs(&self.tabs)
+            .flat_map(|main| std::iter::once(main).chain(self.side_of(main, cx)))
+            .collect()
     }
 
-    pub(super) fn redraw_rows(&self, cx: &mut App) {
-        App::notify(cx, self.sidebar.read(cx).session_rows.entity_id());
+    /// Draw everything around the transcripts and the Session list. Those two
+    /// keep what they show.
+    pub(super) fn redraw(&self, cx: &mut App) {
+        // Notifying a panel could come back here.
+        self.panel_pages.take();
+        let rail = self.sidebar.read(cx);
+        let mut regions = vec![
+            self.frame.entity_id(),
+            self.bar.entity_id(),
+            self.status.entity_id(),
+            rail.head.entity_id(),
+            rail.tray.entity_id(),
+        ];
+        regions.extend(self.strips.iter().map(|strip| strip.region.entity_id()));
+        regions.extend(
+            self.shown_tabs(cx)
+                .into_iter()
+                .map(|key| self.tabs[&key].read(cx).foot.entity_id()),
+        );
+        for region in regions {
+            App::notify(cx, region);
+        }
+    }
+
+    /// Draw what reads the Sidebar.
+    pub(super) fn redraw_rail(&self, cx: &mut App) {
+        let rail = self.sidebar.read(cx);
+        let regions = [
+            rail.session_rows.entity_id(),
+            rail.head.entity_id(),
+            rail.tray.entity_id(),
+            self.strips[0].region.entity_id(),
+            self.strips[1].region.entity_id(),
+        ];
+        for region in regions {
+            App::notify(cx, region);
+        }
     }
 
     /// The page in front takes the whole workspace. A dialog, the palette and
@@ -87,19 +125,17 @@ impl Desktop {
             });
         }
         if !drawn.sessions.is_empty() && !self.workspace_hidden(cx) {
-            for main in self.state(cx).visible_tabs(&self.tabs) {
-                for key in std::iter::once(main).chain(self.side_of(main, cx)) {
-                    let view = &self.tabs[&key];
-                    if view
-                        .read(cx)
-                        .session
-                        .as_ref()
-                        .is_some_and(|id| drawn.sessions.contains(id))
-                    {
-                        App::notify(cx, view.entity_id());
-                        // The composer and the tab strip read the same Session.
-                        frame = true;
-                    }
+            for key in self.shown_tabs(cx) {
+                let tab = self.tabs[&key].read(cx);
+                if tab
+                    .session
+                    .as_ref()
+                    .is_some_and(|id| drawn.sessions.contains(id))
+                {
+                    let body = tab.body.entity_id();
+                    App::notify(cx, body);
+                    // The composer and the tab strip read the same Session.
+                    frame = true;
                 }
             }
         }

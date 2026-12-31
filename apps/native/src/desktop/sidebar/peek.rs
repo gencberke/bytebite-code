@@ -184,7 +184,7 @@ impl Sidebar {
     pub(in crate::desktop) fn sidebar_edge(
         &self,
         area: Div,
-        footer: Div,
+        footer: AnyElement,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {

@@ -138,6 +138,15 @@ impl State {
 }
 
 impl Sidebar {
+    /// Whether [`Self::sync_activity_computers`] has nothing left to change.
+    pub(super) fn activity_computers_settled(&self, visible: bool, cx: &App) -> bool {
+        let tray_open =
+            self.archive.read(cx).tray().is_some() && !self.preferences.read(cx).signing_out();
+        self.sidebar_state.checkouts.active == (visible && self.activity)
+            && self.sidebar_state.computers.active == visible
+            && self.sidebar_state.peer_archives.is_some() == (visible && tray_open)
+    }
+
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
         self.watch_activity_checkouts(visible && self.activity, cx);
         let prefs = self.preferences.read(cx);

@@ -295,12 +295,7 @@ impl Conversation {
 
 impl Desktop {
     pub(super) fn limit_hidden_documents(&self, cx: &App) {
-        let shown: Vec<_> = self
-            .state(cx)
-            .visible_tabs(&self.tabs)
-            .flat_map(|main| [Some(main), self.side_of(main, cx)])
-            .flatten()
-            .collect();
+        let shown = self.shown_tabs(cx);
         let mut hidden: Vec<_> = self
             .tabs
             .iter()
@@ -321,14 +316,12 @@ impl Desktop {
         if arrivals.is_empty() || !window.is_visible() || self.workspace_hidden(cx) {
             return;
         }
-        for main in self.state(cx).visible_tabs(&self.tabs) {
-            for key in std::iter::once(main).chain(self.side_of(main, cx)) {
-                self.tabs[&key].update(cx, |tab, cx| {
-                    if tab.text_arrived(arrivals, cx) {
-                        cx.notify();
-                    }
-                });
-            }
+        for key in self.shown_tabs(cx) {
+            self.tabs[&key].update(cx, |tab, cx| {
+                if tab.text_arrived(arrivals, cx) {
+                    App::notify(cx, tab.body.entity_id());
+                }
+            });
         }
     }
 }

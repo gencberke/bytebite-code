@@ -18,6 +18,12 @@ pub fn shared_minute(deadline: i64) -> i64 {
         .saturating_mul(MINUTE)
 }
 
+/// Whether [`sync_clock`] would leave the wakeup as it is.
+pub fn clock_settled(current: &Wake, visible: bool, deadline: i64) -> bool {
+    let due = (visible && deadline != i64::MAX).then_some(deadline);
+    current.as_ref().map(|(at, _)| *at) == due
+}
+
 /// Keep the existing task across renders while its deadline is unchanged.
 /// Dropping the slot cancels the timer on hide, replacement or teardown.
 pub fn sync_clock<T: 'static>(
@@ -28,11 +34,11 @@ pub fn sync_clock<T: 'static>(
     cx: &mut Context<T>,
 ) {
     let current = slot(owner);
-    if !visible || deadline == i64::MAX {
-        *current = None;
+    if clock_settled(current, visible, deadline) {
         return;
     }
-    if current.as_ref().is_some_and(|(at, _)| *at == deadline) {
+    if !visible || deadline == i64::MAX {
+        *current = None;
         return;
     }
     let task = cx.spawn(async move |view, cx| {

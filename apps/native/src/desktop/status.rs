@@ -1,8 +1,47 @@
 use super::*;
 use bytebite_code_contracts::{KeepAwakeState, ProviderUpdateState};
 use sidebar::StatusPosition;
+
+/// What the controls show that can change without a notify of the window.
+#[derive(PartialEq)]
+pub(super) struct Footer {
+    position: StatusPosition,
+    updated: bool,
+    awaiting_sample: bool,
+    awake: bytebite_code_contracts::KeepAwakeStatus,
+}
+
 impl Desktop {
-    pub(super) fn status_controls(&self, position: StatusPosition, cx: &Cx) -> Div {
+    pub(super) fn status_bar(
+        &self,
+        position: StatusPosition,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let style = StyleRefinement::default().flex_shrink_0();
+        let style = match position {
+            StatusPosition::Rail => style.w(px(40.)),
+            StatusPosition::Bottom => style.absolute().left_0().bottom(px(8.)),
+            StatusPosition::Sidebar => style.w_full(),
+        };
+        let footer = Footer {
+            position,
+            updated: self.usage_watch.updated.showing(),
+            awaiting_sample: self.usage_watch.awaiting_sample,
+            awake: self.awake.status(),
+        };
+        Region::mount(&self.status, footer, style, window, cx)
+    }
+
+    pub(super) fn draw_status(
+        &mut self,
+        footer: &Footer,
+        _: &mut Window,
+        cx: &mut Cx,
+    ) -> AnyElement {
+        let &Footer {
+            position, updated, ..
+        } = footer;
         let p = if position == StatusPosition::Sidebar {
             sidebar::sidebar_palette(Palette::current(cx))
         } else {
@@ -14,10 +53,8 @@ impl Desktop {
         };
         let mut footer = match position {
             StatusPosition::Rail => column().items_center().pb(px(12.)).w(px(40.)),
-            StatusPosition::Bottom => row().h(px(36.)).absolute().left_0().bottom(px(8.)),
-            StatusPosition::Sidebar => row().h(px(36.)),
+            StatusPosition::Bottom | StatusPosition::Sidebar => row().h(px(36.)),
         }
-        .flex_shrink_0()
         .gap(px(2.))
         .px(px(8.))
         .child(
@@ -55,7 +92,7 @@ impl Desktop {
                     });
             let popup = popover.clone();
             let mut ink = p;
-            let glyph = if which == usage::Panel::Updates && self.usage_watch.updated.showing() {
+            let glyph = if which == usage::Panel::Updates && updated {
                 ink.muted = p.success;
                 "check-circle"
             } else {
@@ -145,13 +182,14 @@ impl Desktop {
                 gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
             }),
         );
-        footer
+        footer.into_any_element()
     }
     pub(in crate::desktop) fn status_body(
         &self,
         content: impl IntoElement,
         position: Option<StatusPosition>,
-        cx: &Cx,
+        window: &Window,
+        cx: &App,
     ) -> AnyElement {
         let Some(position) = position else {
             return content.into_any_element();
@@ -169,12 +207,12 @@ impl Desktop {
                     .flex_shrink_0()
                     .w(px(StatusPosition::reserved(Some(position))))
                     .justify_end()
-                    .when(show, |d| d.child(self.status_controls(position, cx))),
+                    .when(show, |d| d.child(self.status_bar(position, window, cx))),
             );
         }
         body.child(column().flex_1().min_h_0().child(content))
             .when(show && position == StatusPosition::Bottom, |d| {
-                d.child(self.status_controls(position, cx))
+                d.child(self.status_bar(position, window, cx))
             })
             .into_any_element()
     }

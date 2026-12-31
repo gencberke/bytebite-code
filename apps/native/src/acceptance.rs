@@ -2733,6 +2733,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     });
     if let Some(values) = state.as_object_mut() {
         values.extend([
+            // Nothing is kept between frames while this is on. Do not measure then.
+            ("accessibility_active".into(), json!(w.is_a11y_active())),
             ("transcript_renders".into(), json!(d.transcript_renders.get())),
             ("composer_renders".into(), json!(d.composer_renders.get())),
             ("receipts".into(),json!(d.receipt_log.iter().map(|(purpose,accepted)|format!("{purpose:?} {accepted}")).collect::<Vec<_>>())),

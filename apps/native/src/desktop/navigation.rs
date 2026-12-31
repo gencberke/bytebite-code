@@ -176,6 +176,8 @@ impl Desktop {
             },
         )
         .detach();
+        let foot = Region::fitted(cx, Self::draw_foot);
+        conversation::watch_growth(&input, foot.entity_id(), cx).detach();
         let view = cx.new(|cx| Conversation {
             _listen: cx.subscribe_in(&input, window, Conversation::input_event),
             composers: self.composers.clone(),
@@ -187,6 +189,9 @@ impl Desktop {
             controls: Default::default(),
             local_archive: self.archive.clone(),
             key,
+            body: Region::new(cx, Conversation::draw_body),
+            foot,
+            foot_field: None,
             services: Services {
                 model: self.model.clone(),
                 submissions: self.submissions.clone(),
@@ -194,7 +199,6 @@ impl Desktop {
                 notices: self.notices.clone(),
             },
             workspace: self.host.workspace.clone(),
-            width: 0.,
             #[cfg(feature = "driver")]
             transcript_renders: self.transcript_renders.clone(),
             editor_attempt: None,
@@ -239,6 +243,16 @@ impl Desktop {
                 }
             },
         )
+        .detach();
+        // Streamed text notifies the body alone. Any other change of a tab can
+        // show in its foot, in the strip and in the menus.
+        cx.observe(&view, move |this, view, cx| {
+            let body = view.read(cx).body.entity_id();
+            App::notify(cx, body);
+            if this.shown_tabs(cx).contains(&key) {
+                this.redraw(cx);
+            }
+        })
         .detach();
         view.update(cx, |tab, cx| tab.restore_draft_files(cx));
         self.tabs.insert(key, view);

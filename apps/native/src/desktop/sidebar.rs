@@ -32,6 +32,9 @@ pub(super) struct Sidebar {
     pub(super) sidebar_clock: Option<(i64, Task<()>)>,
     pub(super) sidebar_list: ListState,
     pub(super) session_rows: Entity<SessionRows>,
+    /// Everything above the rows, and the archive tray below them.
+    pub(super) head: Entity<Region<Self, Head>>,
+    pub(super) tray: Entity<Region<Self, ()>>,
     pub(super) frame: Entity<repaint::Frame<Self>>,
     pub(super) peek_focus: FocusHandle,
     pub(super) session_menu_rename: FocusHandle,
@@ -81,6 +84,39 @@ impl Sidebar {
         cx: &mut Cx,
     ) {
         cx.emit(SidebarEvent::Peer(peer, label, target));
+    }
+}
+/// Places of the window that the head marks as current.
+#[derive(PartialEq)]
+pub(super) struct Head {
+    new_session: bool,
+    library: bool,
+}
+
+impl Sidebar {
+    /// Matches the rail to what the frame showed: which computers it watches,
+    /// its row preview and its clock. A settled rail is only read.
+    pub(super) fn settle_frame(
+        rail: &Entity<Self>,
+        listing: bool,
+        observe: bool,
+        visible: bool,
+        refresh: i64,
+        cx: &mut App,
+    ) {
+        if !rail.read(cx).activity_computers_settled(observe, cx) {
+            rail.update(cx, |rail, cx| rail.sync_activity_computers(observe, cx));
+        }
+        if !listing && rail.read(cx).sidebar_state.preview.is_some() {
+            rail.update(cx, tip::dismiss);
+        }
+        let view = rail.read(cx);
+        let deadline = refresh.min(view.sidebar_state.row_refresh.get());
+        if !activity::clock_settled(&view.sidebar_clock, visible, deadline) {
+            rail.update(cx, |rail, cx| {
+                activity::sync_clock(rail, |view| &mut view.sidebar_clock, visible, deadline, cx)
+            });
+        }
     }
 }
 impl MenuHost for Sidebar {
@@ -1537,7 +1573,7 @@ impl Sidebar {
             .child(position(menu, 8.))
     }
 }
-pub(super) fn frame(sidebar: Entity<repaint::Frame<Sidebar>>, footer: Div, cx: &App) -> Div {
+pub(super) fn frame(sidebar: Entity<repaint::Frame<Sidebar>>, footer: AnyElement, cx: &App) -> Div {
     let p = sidebar_palette(Palette::current(cx));
     column()
         .size_full()
@@ -1549,11 +1585,9 @@ pub(super) fn frame(sidebar: Entity<repaint::Frame<Sidebar>>, footer: Div, cx: &
         .child(sidebar)
         .child(footer)
 }
-impl repaint::Framed for Sidebar {
-    fn frame(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
+impl Sidebar {
+    pub(super) fn draw_head(&mut self, head: &Head, _: &mut Window, cx: &mut Cx) -> AnyElement {
         let p = sidebar_palette(Palette::current(cx));
-        let new_session =
-            !self.state(cx).library && !self.state(cx).on_remote_tab() && self.state(cx).draft;
         let title = row()
             .h(px(36.))
             .pl(px(16.))
@@ -1595,7 +1629,7 @@ impl repaint::Framed for Sidebar {
                 .gap(px(8.))
                 .h(px(32.))
                 .rounded(px(8.))
-                .when(new_session, |d| d.bg(p.selected))
+                .when(head.new_session, |d| d.bg(p.selected))
                 .child(mark("square-pen", 16., p.sidebar_secondary))
                 .child(fill().child("New session"))
                 .child(caption(shortcut("N"), p).text_color(p.sidebar_secondary)),
@@ -1609,7 +1643,7 @@ impl repaint::Framed for Sidebar {
                 .gap(px(8.))
                 .h(px(32.))
                 .rounded(px(8.))
-                .when(self.state(cx).library, |d| d.bg(p.selected))
+                .when(head.library, |d| d.bg(p.selected))
                 .child(mark("blocks", 16., p.sidebar_secondary))
                 .child("Extensions"),
             );
@@ -1693,19 +1727,42 @@ impl repaint::Framed for Sidebar {
                 .size(px(24.)),
             )
         };
-        let sessions = self
-            .session_rows
-            .clone()
-            .cached(StyleRefinement::default().size_full());
+        column()
+            .child(title)
+            .child(top)
+            .child(switch)
+            .into_any_element()
+    }
 
-        let archive = self.archive_tray(p, window, cx);
+    pub(super) fn draw_tray(&mut self, _: &(), window: &mut Window, cx: &mut Cx) -> AnyElement {
+        let p = sidebar_palette(Palette::current(cx));
+        column()
+            .child(self.archive_tray(p, window, cx))
+            .into_any_element()
+    }
+}
+impl repaint::Framed for Sidebar {
+    fn frame(&mut self, window: &mut Window, cx: &mut Cx) -> AnyElement {
+        let p = sidebar_palette(Palette::current(cx));
+        let state = self.state(cx);
+        let head = Head {
+            new_session: !state.library && !state.on_remote_tab() && state.draft,
+            library: state.library,
+        };
+        let part = || StyleRefinement::default().w_full().flex_shrink_0();
+        let head = Region::mount(&self.head, head, part(), window, cx);
+        let archive = Region::mount(&self.tray, (), part(), window, cx);
+        let sessions = region::show(
+            &self.session_rows,
+            StyleRefinement::default().size_full(),
+            true,
+            window,
+        );
         column()
             .w_full()
             .flex_1()
             .min_h_0()
-            .child(title)
-            .child(top)
-            .child(switch)
+            .child(head)
             .child(column().flex_1().min_h_0().px(px(8.)).child(sessions))
             .when(
                 self.activity && (self.sidebar_state.empty || self.sidebar_state.hidden > 0),

@@ -36,7 +36,26 @@ impl Page {
     }
 }
 
+/// What the right panel shows of the page that runs in it.
+#[derive(Clone, PartialEq)]
+pub(in crate::desktop) struct FileCard {
+    ready: bool,
+    error: Option<String>,
+    host: Option<*const preview::PageHost>,
+    expanded: bool,
+}
+
 impl Cards {
+    pub(in crate::desktop) fn file_card(&self, key: &str) -> Option<FileCard> {
+        let card = self.entries.get(key)?;
+        Some(FileCard {
+            ready: card.ready,
+            error: card.error.clone(),
+            host: card.host.as_ref().map(std::rc::Rc::as_ptr),
+            expanded: self.is_expanded(),
+        })
+    }
+
     pub(in crate::desktop) fn close_files(&mut self) -> bool {
         let before = self.entries.len();
         self.entries.retain(|_, card| !card.page.is_file());

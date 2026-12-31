@@ -737,6 +737,10 @@ impl Inspector {
 
 impl Render for Inspector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        #[cfg(feature = "driver")]
+        {
+            self.renders += 1;
+        }
         let p = crate::theme::Palette::current(cx);
         let mut root = div()
             .id("inspector")

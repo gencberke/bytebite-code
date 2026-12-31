@@ -129,6 +129,7 @@ impl Desktop {
     }
 
     pub(super) fn observe_reader(&mut self, key: TabId, view: &Entity<PeerView>, cx: &mut Cx) {
+        let mut shown = view.read(cx).tab_title().map(str::to_owned);
         cx.observe(view, move |desktop, source, cx| {
             let Some(tab) = desktop
                 .readers
@@ -142,6 +143,12 @@ impl Desktop {
             let changed = next != tab.destination;
             if changed {
                 tab.destination = next;
+            }
+            // The tab strip keeps its last frame while only the page changes.
+            let title = source.read(cx).tab_title();
+            if shown.as_deref() != title {
+                shown = title.map(str::to_owned);
+                desktop.redraw(cx);
             }
             if desktop.state(cx).focused_tab() == key {
                 if changed {

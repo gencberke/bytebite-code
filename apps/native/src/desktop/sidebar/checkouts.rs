@@ -6,7 +6,7 @@ use bytebite_code_contracts::WorkspaceCheckout;
 #[derive(Default)]
 pub(super) struct Checkouts {
     pub(super) values: HashMap<String, WorkspaceCheckout>,
-    active: bool,
+    pub(super) active: bool,
     reading: bool,
     pending: bool,
 }

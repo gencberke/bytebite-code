@@ -319,6 +319,8 @@ pub struct Inspector {
     engine: LocalWorkspace,
     media: Entity<crate::media::Media>,
     measured_code_size: f32,
+    #[cfg(feature = "driver")]
+    pub renders: u64,
     session: Option<Selection>,
     tabs: tabs::Tabs,
     file_search: Option<files::Search>,
@@ -511,6 +513,8 @@ impl Inspector {
             engine,
             media,
             measured_code_size: 0.,
+            #[cfg(feature = "driver")]
+            renders: 0,
             session: None,
             tabs: Default::default(),
             file_search: None,

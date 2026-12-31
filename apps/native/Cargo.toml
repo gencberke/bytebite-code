@@ -82,6 +82,10 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "NSResponder", "NSApplication", "NSDockTile"] }
 objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "WKWebView", "WKUIDelegate", "WKOpenPanelParameters", "WKFrameInfo", "WKSecurityOrigin", "objc2-app-kit", "block2"] }
 
+# Real text for tests that compare whole frames.
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "=0.3.0", features = ["font-kit"] }
+
 [target.'cfg(target_os = "windows")'.dependencies]
 wry = { version = "=0.57.2", default-features = false }
 webview2-com = "0.39"

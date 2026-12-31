@@ -26,11 +26,13 @@ mod pages;
 mod primitives;
 mod readers;
 mod recovery;
+mod region;
 mod repaint;
 mod requests;
 mod sidebar;
 mod sidebar_events;
 mod status;
+use region::Region;
 use sidebar::{Sidebar, SidebarEvent};
 #[derive(Clone)]
 struct Services {
@@ -113,9 +115,14 @@ struct Conversation {
     controls: conversation::Controls,
     local_archive: Entity<LocalArchive>,
     key: TabId,
+    /// The scrolling part. Streamed text draws only this again.
+    body: Entity<Region<Self, f32>>,
+    /// Everything under it, up to the composer.
+    foot: Entity<Region<Desktop, conversation::Foot>>,
+    /// A second field in the foot that has the caret, such as a queue edit.
+    foot_field: Option<(EntityId, gpui::Subscription)>,
     services: Services,
     workspace: bytebite_code_native_client::workspace_access::LocalWorkspace,
-    width: f32,
     #[cfg(feature = "driver")]
     transcript_renders: std::rc::Rc<std::cell::Cell<u64>>,
     #[cfg(feature = "driver")]
@@ -287,6 +294,14 @@ pub struct Desktop {
     window_layout: window_layout::Store,
     sidebar: Entity<Sidebar>,
     frame: Entity<repaint::Frame<Self>>,
+    bar: Entity<Region<Self, chrome::Bar>>,
+    bar_drag: region::DragArea,
+    /// One for each pane slot.
+    strips: [chrome::TabStrip; 2],
+    status: Entity<Region<Self, status::Footer>>,
+    /// The right panel of each pane slot in its last frame, and its page.
+    /// Empty after a change that the panels can also show.
+    panel_pages: std::cell::RefCell<[chrome::ShownPanel; 2]>,
     /// The cached views were told of the changes in the next frame.
     refreshed: bool,
     covered_pages: bool,
@@ -538,6 +553,8 @@ impl Desktop {
             sidebar_state: sidebar::State::new(layout.filters),
             sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
             session_rows: sidebar::SessionRows::new(cx),
+            head: Region::fitted(cx, Sidebar::draw_head),
+            tray: Region::fitted(cx, Sidebar::draw_tray),
             frame: repaint::Frame::new(cx),
             peek_focus: cx.focus_handle(),
             session_menu_rename: cx.focus_handle().tab_stop(true),
@@ -547,9 +564,8 @@ impl Desktop {
             this.sidebar_event(event, w, cx)
         })
         .detach();
-        // The window reads the sidebar in every frame, so its own notify
-        // already draws one. Only the cached list has to be told.
-        cx.observe(&rail, |this, _, cx| this.redraw_rows(cx))
+        // Its clock also carries the marks in the tab strips.
+        cx.observe(&rail, |this, _, cx| this.redraw_rail(cx))
             .detach();
         Self::watch_changes(cx);
         let mut this = Self {
@@ -603,6 +619,11 @@ impl Desktop {
             window_layout: window_layout::Store::new(layout.saved.frame),
             sidebar: rail,
             frame: repaint::Frame::new(cx),
+            bar: Region::new(cx, Self::draw_bar),
+            bar_drag: Default::default(),
+            strips: std::array::from_fn(|_| chrome::TabStrip::new(cx)),
+            status: Region::fitted(cx, Self::draw_status),
+            panel_pages: Default::default(),
             refreshed: false,
             covered_pages: false,
             panel_width: layout.saved.panel_width,
