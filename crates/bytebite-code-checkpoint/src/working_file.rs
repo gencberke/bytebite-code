@@ -48,22 +48,57 @@ pub(crate) struct WorkingFile {
 
 #[cfg(unix)]
 /// The no-follow metadata of one workspace entry; any write changes it.
-#[derive(PartialEq, Eq)]
-pub(crate) struct Stamp([i128; 8]);
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct Stamp([i64; 8]);
 
 #[cfg(unix)]
 impl Stamp {
-    fn of(stat: &libc::stat) -> Self {
+    /// Casts keep every bit, so two stamps are equal only if all fields are.
+    #[allow(clippy::unnecessary_cast)] // The widths differ by platform.
+    pub(crate) fn of(stat: &libc::stat) -> Self {
         Self([
-            stat.st_dev as i128,
-            stat.st_ino as i128,
-            stat.st_size as i128,
-            stat.st_mtime as i128,
-            stat.st_mtime_nsec as i128,
-            stat.st_ctime as i128,
-            stat.st_ctime_nsec as i128,
-            stat.st_mode as i128,
+            stat.st_dev as i64,
+            stat.st_ino as i64,
+            stat.st_size as i64,
+            stat.st_mtime as i64,
+            stat.st_mtime_nsec as i64,
+            stat.st_ctime as i64,
+            stat.st_ctime_nsec as i64,
+            stat.st_mode as i64,
         ])
+    }
+
+    pub(crate) fn from_fields(fields: [i64; 8]) -> Self {
+        Self(fields)
+    }
+
+    pub(crate) fn fields(&self) -> &[i64; 8] {
+        &self.0
+    }
+
+    pub(crate) fn device(&self) -> i64 {
+        self.0[0]
+    }
+
+    pub(crate) fn size(&self) -> u64 {
+        self.0[2] as u64
+    }
+
+    /// The second of the last change. Any write sets it to the present, and
+    /// a program that restores the modification time cannot restore it.
+    pub(crate) fn changed_seconds(&self) -> i64 {
+        self.0[5]
+    }
+
+    /// The mode Git records for the entry, for a file or a symbolic link.
+    pub(crate) fn git_mode(&self) -> Option<u32> {
+        let mode = self.0[7] as libc::mode_t;
+        match mode & libc::S_IFMT {
+            libc::S_IFREG if mode & 0o111 == 0 => Some(0o100644),
+            libc::S_IFREG => Some(0o100755),
+            libc::S_IFLNK => Some(0o120000),
+            _ => None,
+        }
     }
 }
 

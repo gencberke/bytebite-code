@@ -73,7 +73,7 @@ impl OpenWorkspace {
     pub fn git_marks(
         &self,
         path: &str,
-        names: impl Iterator<Item = (String, bool)>,
+        names: impl Iterator<Item = String>,
         deadline: Instant,
     ) -> crate::Result<crate::WorkspaceGitMarks> {
         let (workspace, root) = self.git_root();
@@ -126,7 +126,7 @@ impl IgnoreReader<'_> {
         self.verify()?;
         let ignored = crate::working_changes::tree_ignored(
             &self.git,
-            names.iter().map(|(path, directory)| (path, *directory)),
+            names.iter().map(|(path, _)| path),
             self.deadline,
         );
         self.verify()?;

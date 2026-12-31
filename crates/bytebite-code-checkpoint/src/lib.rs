@@ -31,14 +31,20 @@ mod tree_git_directories;
 mod turn_budget;
 mod turn_capture;
 mod turn_checkpoint;
-pub use turn_budget::TurnCheckpointBudget;
+pub use turn_budget::{TurnCheckpointBudget, TurnWorker};
 pub use turn_checkpoint::{
     TurnChangesKind, TurnChangesSummary, TurnCheckpoint, TurnCheckpointStore, TurnFile,
     compare_turn_checkpoints, compare_turn_checkpoints_with_budget,
 };
+#[cfg(unix)]
+mod verified_files;
+#[cfg(windows)]
+#[path = "verified_files/windows.rs"]
+mod verified_files;
 mod working_changes;
 mod working_file;
 mod workspace;
+#[cfg(unix)]
 mod workspace_scan;
 pub mod workspace_tree;
 mod worktree_records;

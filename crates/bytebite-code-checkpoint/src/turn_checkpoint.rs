@@ -2,7 +2,8 @@ use crate::{
     CheckpointError, GitRepository, IgnoredFiles, Result, TurnCheckpointBudget, capture,
     git_process::{self, Location},
     repository_identity::Binding,
-    turn_budget,
+    turn_budget, turn_capture,
+    verified_files::{self, VerifiedFiles},
 };
 #[cfg(unix)]
 use std::os::unix::{
@@ -24,7 +25,9 @@ use std::{
 };
 
 const SCRATCH_PREFIX: &str = "attempt-";
-const MAX_ENDPOINTS: usize = 16;
+/// Turns whose first checkpoint is held at once. The second one exists only
+/// while its worker compares the two, so it needs no place of its own.
+const MAX_BASELINES: usize = 16;
 const MAX_HISTORY_COMMITS: usize = 256;
 /// Bounds on what one Turn's saved record names. Files beyond them count as ordinary changes.
 const MAX_FILES: usize = 24;
@@ -84,7 +87,7 @@ pub struct TurnCheckpointStore(Arc<Store>);
 struct Store {
     root: PathBuf,
     _lease: File,
-    endpoints: AtomicUsize,
+    baselines: AtomicUsize,
 }
 
 impl TurnCheckpointStore {
@@ -140,17 +143,41 @@ impl TurnCheckpointStore {
                 .map_err(|source| io("reap old Turn checkpoint", source))?;
             }
         }
+        verified_files::sweep(&root);
         Ok(Self(Arc::new(Store {
             root,
             _lease: lease,
-            endpoints: AtomicUsize::new(0),
+            baselines: AtomicUsize::new(0),
         })))
     }
 
+    /// The checkpoint a Turn is compared with later.
     pub fn capture(
         &self,
         repository: &GitRepository,
         budget: &TurnCheckpointBudget,
+    ) -> Result<TurnCheckpoint> {
+        self.capture_with(repository, budget, || {
+            BaselineSlot::reserve(&self.0).map(Some)
+        })
+    }
+
+    /// The checkpoint that ends the Turn `before` began. Every running Turn
+    /// can end, however many hold a baseline.
+    pub fn capture_after(
+        &self,
+        _before: &TurnCheckpoint,
+        repository: &GitRepository,
+        budget: &TurnCheckpointBudget,
+    ) -> Result<TurnCheckpoint> {
+        self.capture_with(repository, budget, || Ok(None))
+    }
+
+    fn capture_with(
+        &self,
+        repository: &GitRepository,
+        budget: &TurnCheckpointBudget,
+        slot: impl FnOnce() -> Result<Option<BaselineSlot>>,
     ) -> Result<TurnCheckpoint> {
         turn_budget::run(budget, || {
             repository.ensure_root_scope()?;
@@ -170,23 +197,30 @@ impl TurnCheckpointStore {
                 .try_into()
                 .map_err(|_| invalid("Turn checkpoint time is out of range"))?;
             let head = read_head(repository)?;
-            let slot = EndpointSlot::reserve(&self.0)?;
+            let slot = slot()?;
             let directory = self.0.scratch()?;
-            let tree = capture::capture_tree(
+            let (index, stages) = capture::read_index(repository, directory.path())?;
+            let mut verified = VerifiedFiles::open(&self.0.root, repository);
+            let tree = turn_capture::capture(
                 repository,
                 IgnoredFiles::RespectGitExcludes,
                 directory.path(),
-            )?;
+                &index,
+                &stages,
+                &mut verified,
+            );
+            verified.save(tree.is_ok());
+            let tree = tree?;
             if head != read_head(repository)? {
                 return Err(CheckpointError::WorkspaceChanged(
                     "HEAD moved while capturing a Turn checkpoint".into(),
                 ));
             }
-            fs::remove_file(directory.path().join("read-index"))
-                .map_err(|source| io("remove private Turn index", source))?;
+            fs::remove_file(index).map_err(|source| io("remove private Turn index", source))?;
             Ok(TurnCheckpoint {
                 directory,
-                slot,
+                _slot: slot,
+                store: Arc::clone(&self.0),
                 root: repository.root.clone(),
                 binding: repository.identity.binding.clone(),
                 tree,
@@ -207,23 +241,23 @@ impl Store {
 }
 
 #[derive(Debug)]
-struct EndpointSlot(Arc<Store>);
+struct BaselineSlot(Arc<Store>);
 
-impl EndpointSlot {
+impl BaselineSlot {
     fn reserve(store: &Arc<Store>) -> Result<Self> {
         store
-            .endpoints
+            .baselines
             .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
-                (count < MAX_ENDPOINTS).then_some(count + 1)
+                (count < MAX_BASELINES).then_some(count + 1)
             })
             .map_err(|_| turn_budget::limit("retained endpoint"))?;
         Ok(Self(Arc::clone(store)))
     }
 }
 
-impl Drop for EndpointSlot {
+impl Drop for BaselineSlot {
     fn drop(&mut self) {
-        self.0.endpoints.fetch_sub(1, Ordering::Release);
+        self.0.baselines.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -231,7 +265,8 @@ impl Drop for EndpointSlot {
 #[derive(Debug)]
 pub struct TurnCheckpoint {
     directory: tempfile::TempDir,
-    slot: EndpointSlot,
+    _slot: Option<BaselineSlot>,
+    store: Arc<Store>,
     root: PathBuf,
     binding: Binding,
     tree: String,
@@ -349,7 +384,7 @@ impl Comparison {
         before: &TurnCheckpoint,
         after: &TurnCheckpoint,
     ) -> Result<Self> {
-        let directory = before.slot.0.scratch()?;
+        let directory = before.store.scratch()?;
         let format = if before.tree.len() == 64 {
             "sha256"
         } else {

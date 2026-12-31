@@ -353,7 +353,9 @@ fn not_ignored(
         // ./ so even a name starting with : cannot introduce magic.
         input.extend_from_slice(b"./");
         input.extend_from_slice(candidate.path.as_bytes());
-        if candidate.folder_name {
+        // Git sees a plain folder itself, and a slash there would make a rule
+        // such as `folder/*` match the folder too.
+        if candidate.folder_name && !candidate.folder {
             input.push(b'/');
         }
         input.push(0);

@@ -1,4 +1,14 @@
 use crate::{CheckpointError, GitRepository, Result, git_process};
+#[cfg(unix)]
+use std::{
+    ffi::{CString, OsStr},
+    fs::File,
+    os::{
+        fd::{AsRawFd, FromRawFd},
+        unix::{ffi::OsStrExt, fs::MetadataExt},
+    },
+    path::Component,
+};
 use std::{io, path::Path, process::Stdio};
 #[cfg(windows)]
 mod windows;
@@ -27,55 +37,50 @@ pub(crate) fn hash_entry(
 }
 
 #[cfg(unix)]
+fn name(value: &OsStr) -> Result<CString> {
+    CString::new(value.as_bytes())
+        .map_err(|_| CheckpointError::Invalid("Invalid NUL in Git path".into()))
+}
+
+#[cfg(unix)]
+fn failure(action: &str, path: &Path, source: io::Error) -> CheckpointError {
+    CheckpointError::Io {
+        operation: format!("{action} {}", path.display()),
+        source,
+    }
+}
+
+#[cfg(unix)]
+fn status(parent: &File, name: &CString, path: &Path) -> Result<Option<libc::stat>> {
+    // SAFETY: `parent` is a live directory descriptor and the C string and
+    // stat buffer remain valid throughout the call.
+    let mut stat: libc::stat = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        libc::fstatat(
+            parent.as_raw_fd(),
+            name.as_ptr(),
+            &mut stat,
+            libc::AT_SYMLINK_NOFOLLOW,
+        )
+    };
+    if result == 0 {
+        return Ok(Some(stat));
+    }
+    let error = io::Error::last_os_error();
+    if error.kind() == io::ErrorKind::NotFound {
+        Ok(None)
+    } else {
+        Err(failure("inspect", path, error))
+    }
+}
+
+#[cfg(unix)]
 pub(crate) fn read_entry<T>(
     repository: &GitRepository,
     path: &Path,
     directory_entry: DirectoryEntry,
     read: impl FnOnce(&mut dyn io::Read) -> Result<T>,
 ) -> Result<Option<(u32, T)>> {
-    use std::{
-        ffi::{CString, OsStr},
-        fs::File,
-        os::{
-            fd::{AsRawFd, FromRawFd},
-            unix::{ffi::OsStrExt, fs::MetadataExt},
-        },
-        path::Component,
-    };
-
-    fn name(value: &OsStr) -> Result<CString> {
-        CString::new(value.as_bytes())
-            .map_err(|_| CheckpointError::Invalid("Invalid NUL in Git path".into()))
-    }
-    fn failure(action: &str, path: &Path, source: io::Error) -> CheckpointError {
-        CheckpointError::Io {
-            operation: format!("{action} {}", path.display()),
-            source,
-        }
-    }
-    fn status(parent: &File, name: &CString, path: &Path) -> Result<Option<libc::stat>> {
-        // SAFETY: `parent` is a live directory descriptor and the C string and
-        // stat buffer remain valid throughout the call.
-        let mut stat: libc::stat = unsafe { std::mem::zeroed() };
-        let result = unsafe {
-            libc::fstatat(
-                parent.as_raw_fd(),
-                name.as_ptr(),
-                &mut stat,
-                libc::AT_SYMLINK_NOFOLLOW,
-            )
-        };
-        if result == 0 {
-            return Ok(Some(stat));
-        }
-        let error = io::Error::last_os_error();
-        if error.kind() == io::ErrorKind::NotFound {
-            Ok(None)
-        } else {
-            Err(failure("inspect", path, error))
-        }
-    }
-
     let components: Vec<_> = path.components().collect();
     if components.is_empty()
         || components
@@ -118,8 +123,22 @@ pub(crate) fn read_entry<T>(
         }
         directory = unsafe { File::from_raw_fd(fd) };
     }
-    let leaf = name(components.last().unwrap().as_os_str())?;
-    let Some(before) = status(&directory, &leaf, path)? else {
+    read_child(&directory, path, directory_entry, read)
+}
+
+/// [`read_entry`] of a path whose folder is already open, reached without
+/// following a link.
+#[cfg(unix)]
+pub(crate) fn read_child<T>(
+    directory: &File,
+    path: &Path,
+    directory_entry: DirectoryEntry,
+    read: impl FnOnce(&mut dyn io::Read) -> Result<T>,
+) -> Result<Option<(u32, T)>> {
+    let leaf = name(path.file_name().ok_or_else(|| {
+        CheckpointError::Invalid(format!("Unsafe Git path: {}", path.display()))
+    })?)?;
+    let Some(before) = status(directory, &leaf, path)? else {
         return Ok(None);
     };
     match before.st_mode & libc::S_IFMT {
@@ -153,7 +172,7 @@ pub(crate) fn read_entry<T>(
             let end = file
                 .metadata()
                 .map_err(|error| failure("inspect", path, error))?;
-            let current = status(&directory, &leaf, path)?.ok_or_else(|| {
+            let current = status(directory, &leaf, path)?.ok_or_else(|| {
                 CheckpointError::WorkspaceChanged(format!(
                     "File changed while capturing: {}",
                     path.display()
@@ -214,7 +233,7 @@ pub(crate) fn read_entry<T>(
                 }
                 target.resize(target.len() * 2, 0);
             }
-            let after = status(&directory, &leaf, path)?.ok_or_else(|| {
+            let after = status(directory, &leaf, path)?.ok_or_else(|| {
                 CheckpointError::WorkspaceChanged(format!(
                     "Symlink changed while capturing: {}",
                     path.display()

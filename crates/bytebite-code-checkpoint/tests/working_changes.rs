@@ -907,12 +907,48 @@ fn a_copied_worktree_marker_is_refused_before_its_common_directory_is_read() {
         .unwrap()
         .git_marks(
             "",
-            [("local-only".to_string(), false)].into_iter(),
+            ["local-only".to_string()].into_iter(),
             std::time::Instant::now() + std::time::Duration::from_secs(5),
         );
     let marks = marks.unwrap_or_else(|error| panic!("the foreign commondir was read: {error}"));
     assert_eq!(marks.ignored, None);
     assert!(marks.deleted.is_empty());
+}
+
+/// `folder/*` leaves the folder itself in, so what a later rule keeps in it
+/// is not hidden with the folder.
+#[test]
+fn a_folder_with_only_its_contents_ignored_is_not_ignored_itself() {
+    let temp = repo();
+    let root = temp.path().canonicalize().unwrap();
+    for folder in ["partly", "ignored"] {
+        fs::create_dir(root.join(folder)).unwrap();
+        fs::write(root.join(folder).join("kept"), "").unwrap();
+        fs::write(root.join(folder).join("dropped"), "").unwrap();
+    }
+    fs::write(
+        root.join(".gitignore"),
+        "partly/*\n!partly/kept\nignored/\n",
+    )
+    .unwrap();
+    let marks = |folder: &str, names: &[&str]| {
+        let marks = bytebite_code_checkpoint::workspace_tree::OpenWorkspace::open(&root)
+            .unwrap()
+            .git_marks(
+                folder,
+                names.iter().map(ToString::to_string),
+                std::time::Instant::now() + std::time::Duration::from_secs(5),
+            )
+            .unwrap();
+        let mut ignored: Vec<_> = marks.ignored.unwrap().into_iter().collect();
+        ignored.sort();
+        ignored
+    };
+    assert_eq!(marks("", &["partly", "ignored"]), ["ignored"]);
+    assert_eq!(
+        marks("partly", &["partly/kept", "partly/dropped"]),
+        ["partly/dropped"]
+    );
 }
 
 #[test]

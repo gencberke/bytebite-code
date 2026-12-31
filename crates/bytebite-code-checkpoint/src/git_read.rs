@@ -18,8 +18,13 @@ use std::{
 use std::{
     io::Write,
     process::{Child, Stdio},
+    sync::mpsc,
     thread,
 };
+
+/// How often a running Git is checked for a cancellation and its scratch size.
+#[cfg(unix)]
+const CHECK_PAUSE: Duration = Duration::from_millis(50);
 
 pub(crate) enum OutputLimit {
     Strict(usize),
@@ -64,14 +69,15 @@ impl Drop for ReadChild {
     }
 }
 
-/// Reads a pipe to its end, keeping at most `limit` bytes and flagging any excess.
+/// Reads a pipe to its end, keeping at most `limit` bytes and reporting any excess.
 pub(crate) fn drain(
     mut reader: impl Read,
     limit: usize,
-    exceeded: Arc<AtomicBool>,
+    exceeded: impl Fn(),
 ) -> std::io::Result<Vec<u8>> {
     let mut result = Vec::new();
-    let mut chunk = [0; 8192];
+    // As much as a pipe holds, so a large output takes few wakeups.
+    let mut chunk = vec![0; 64 * 1024];
     loop {
         let count = reader.read(&mut chunk)?;
         if count == 0 {
@@ -80,7 +86,7 @@ pub(crate) fn drain(
         let keep = count.min(limit.saturating_sub(result.len()));
         result.extend_from_slice(&chunk[..keep]);
         if keep < count {
-            exceeded.store(true, Ordering::Release);
+            exceeded();
         }
     }
 }
@@ -174,6 +180,8 @@ pub(crate) fn execute_within(
         return Err(CheckpointError::Incomplete("Git preview timed out".into()));
     }
     command.args(args);
+    #[cfg(test)]
+    crate::turn_budget::count(1, 0);
     // The limit is fixed before Git is created, so it covers the creation.
     #[cfg(windows)]
     {
@@ -225,13 +233,32 @@ fn execute_in_group(
     };
     let stdout_exceeded = output_limit.clone();
     let error_limit = exceeded.clone();
-    let output = thread::spawn(move || drain(stdout, limit, output_limit));
-    let errors = thread::spawn(move || drain(stderr, 32 * 1024, error_limit));
+    // Woken when Git's output ends, which is as it exits, or passes a limit.
+    // This end stays open, so a wait after both readers are done still waits.
+    let (wake, woken) = mpsc::channel();
+    let over = |limit: Arc<AtomicBool>| {
+        let wake = wake.clone();
+        move || {
+            if !limit.swap(true, Ordering::AcqRel) {
+                let _ = wake.send(());
+            }
+        }
+    };
+    let output_over = over(output_limit);
+    let error_over = over(error_limit);
+    let output_end = wake.clone();
+    let output = thread::spawn(move || {
+        let read = drain(stdout, limit, output_over);
+        let _ = output_end.send(());
+        read
+    });
+    let errors = thread::spawn(move || drain(stderr, 32 * 1024, error_over));
     let writer = input.map(|data| {
         let mut stdin = child.stdin.take().unwrap();
         thread::spawn(move || stdin.write_all(&data))
     });
     let command_deadline = deadline.min(Instant::now() + command_limit);
+    let mut pause = CHECK_PAUSE;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break Ok(status),
@@ -256,7 +283,14 @@ fn execute_in_group(
         if let Err(error) = check() {
             break Err(error);
         }
-        thread::sleep(Duration::from_millis(2));
+        // While Git still writes there is only a cancellation to look for.
+        // Once its output ended it is exiting; one that ended its output
+        // early is looked at in growing steps.
+        let left = command_deadline.saturating_duration_since(Instant::now());
+        pause = match woken.recv_timeout(pause.min(left)) {
+            Ok(()) => Duration::from_micros(100),
+            Err(_) => (pause * 2).min(CHECK_PAUSE),
+        };
     };
     // Do not leave an inherited pipe or a descendant alive after the root exits.
     process.stop();

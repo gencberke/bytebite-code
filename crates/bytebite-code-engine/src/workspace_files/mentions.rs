@@ -216,10 +216,11 @@ mod tests {
         // Git refuses to follow this ignore file and warns on stderr.
         fs::create_dir(path.join("src/nested")).unwrap();
         std::os::unix::fs::symlink("../../.gitignore", path.join("src/nested/.gitignore")).unwrap();
+        fs::write(path.join("src/nested/unclassified"), "").unwrap();
         let index = collect(&root, Instant::now() + DEADLINE, Instant::now).unwrap();
         assert!(index.partial);
-        assert_eq!(index.files, [".gitignore", "visible"]);
-        assert_eq!(index.folders, ["src"]);
+        assert_eq!(index.files, [".gitignore", "visible", "src/pending"]);
+        assert_eq!(index.folders, ["src", "src/nested"]);
     }
 
     #[test]

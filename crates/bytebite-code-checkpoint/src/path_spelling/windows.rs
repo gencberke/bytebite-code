@@ -74,7 +74,7 @@ impl Candidate {
     /// starting with `:` literal, and a trailing `/` matches folder rules.
     fn query(&self) -> String {
         let mut query = format!("./{}", self.path);
-        if self.names_folder {
+        if self.names_folder && self.kind != EntryKind::Directory {
             query.push('/');
         }
         query

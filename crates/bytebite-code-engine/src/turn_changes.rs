@@ -407,7 +407,10 @@ impl Engine {
             }
             // A queued follow-up can reuse its predecessor's generation.
             window.generation = generation;
-            if stopping {
+            // With the measurement already lost, only the root is wanted, to
+            // tell which windows share a worktree. When it is known too, there
+            // is no Git to wait for.
+            if stopping || (window.outcome.is_some() && window.root.is_some()) {
                 window.discovering = false;
                 return;
             }
@@ -432,6 +435,9 @@ impl Engine {
         let worker_scope = (weak.clone(), turn.to_owned(), attempt.clone());
         let mut worker = tokio::task::spawn_blocking(move || {
             let (weak, turn, attempt) = worker_scope;
+            // Waited for before the read is registered, which a branch switch
+            // waits for, and kept from discovery to the end of the capture.
+            let _worker = worker_budget.worker().map_err(capture_reason)?;
             let _read = weak
                 .upgrade()
                 .map(Self)
@@ -607,13 +613,18 @@ impl Engine {
             let worker_scope = (weak.clone(), session.clone(), turn.clone(), attempt.clone());
             let mut worker = tokio::task::spawn_blocking(move || {
                 let (weak, session, turn, attempt) = worker_scope;
+                // One place for both steps: a finished capture is not lost
+                // because other Turns took the places before its comparison.
+                let _worker = worker_budget.worker().map_err(capture_reason)?;
                 let _read = weak
                     .upgrade()
                     .map(Self)
                     .ok_or(Reason::CaptureFailed)?
                     .begin_workspace_read(repo.workspace().to_str().ok_or(Reason::CaptureFailed)?)
                     .map_err(|_| Reason::BranchSwitch)?;
-                let after = store.capture(&repo, &worker_budget).map_err(capture_reason);
+                let after = store
+                    .capture_after(&before, &repo, &worker_budget)
+                    .map_err(capture_reason);
                 {
                     let engine = weak.upgrade().map(Self).ok_or(Reason::CaptureFailed)?;
                     let mut state = engine.0.lock_state().map_err(|_| Reason::CaptureFailed)?;

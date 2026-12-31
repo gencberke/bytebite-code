@@ -172,14 +172,26 @@ pub(crate) fn prepare<'a>(
     common_dir: &Path,
     deadline: Instant,
 ) -> Result<Prepared<'a>> {
-    let effective = entries(&git_read::checked(git_read::discover(
-        root,
-        &["config", "--null", "--list", "--show-scope"],
-        CONFIG_BYTES,
-        deadline,
-    )?)?)?;
+    let effective = entries(
+        &git_read::checked(git_read::discover(
+            root,
+            &[
+                "config",
+                "--null",
+                "--list",
+                "--show-scope",
+                "--show-origin",
+            ],
+            CONFIG_BYTES,
+            deadline,
+        )?)?,
+        true,
+    )?;
     let mut filters = BTreeSet::new();
-    for (scope, key, value) in &effective {
+    for Entry {
+        scope, key, value, ..
+    } in &effective
+    {
         let Some(driver) = filter_command(key) else {
             continue;
         };
@@ -191,29 +203,13 @@ pub(crate) fn prepare<'a>(
         }
         filters.insert(driver.to_owned());
     }
-    let repository_config = common_dir.join("config");
-    let repository_config = repository_config
-        .to_str()
-        .ok_or_else(|| invalid("Non-UTF-8 Git directory"))?;
     // Git reads the repository format from this file alone, without includes.
-    let format = pairs(&git_read::checked(git_read::discover(
-        root,
-        &[
-            "config",
-            "--file",
-            repository_config,
-            "--no-includes",
-            "--null",
-            "--list",
-        ],
-        CONFIG_BYTES,
-        deadline,
-    )?)?)?;
+    let format = repository_entries(&effective, root, git_dir, common_dir, deadline)?;
     let Some(format) = repository_format(&format) else {
         return Ok(Prepared::Unsupported(FORMAT));
     };
     let mut settings = BTreeMap::new();
-    for (_, key, value) in effective {
+    for Entry { key, value, .. } in effective {
         if is_read_setting(&key) {
             settings.insert(key, value);
         }
@@ -339,15 +335,18 @@ fn private_context<'a>(
     };
     // Refuse rather than trust the environment: a Git that still loads a
     // global or system file would not be isolated.
-    let loaded = entries(&git_read::checked(context.run(
-        &["config", "--null", "--list", "--show-scope"],
-        None,
-        CONFIG_BYTES,
-        deadline,
-    )?)?)?;
+    let loaded = entries(
+        &git_read::checked(context.run(
+            &["config", "--null", "--list", "--show-scope"],
+            None,
+            CONFIG_BYTES,
+            deadline,
+        )?)?,
+        false,
+    )?;
     if loaded
         .iter()
-        .any(|(scope, _, _)| !matches!(scope.as_str(), "local" | "command"))
+        .any(|entry| !matches!(entry.scope.as_str(), "local" | "command"))
     {
         return Ok(Prepared::Unsupported(ISOLATION));
     }
@@ -388,23 +387,94 @@ fn pairs(bytes: &[u8]) -> Result<Vec<(String, Value)>> {
         .collect()
 }
 
-/// Parse `git config --null --list --show-scope`.
-fn entries(bytes: &[u8]) -> Result<Vec<(String, String, Value)>> {
+/// One effective setting and where Git found it.
+struct Entry {
+    scope: String,
+    /// `file:<path>` for a file, with `--show-origin`.
+    origin: String,
+    key: String,
+    value: Value,
+}
+
+/// Parse `git config --null --list --show-scope`, `with_origin` also
+/// `--show-origin`.
+fn entries(bytes: &[u8], with_origin: bool) -> Result<Vec<Entry>> {
+    let text = |bytes| {
+        std::str::from_utf8(bytes)
+            .map(str::to_owned)
+            .map_err(|_| invalid("Git returned non-UTF-8 config"))
+    };
     let mut records = bytes.split(|byte| *byte == 0);
     let mut result = Vec::new();
     while let Some(scope) = records.next() {
         if scope.is_empty() {
             continue;
         }
-        let scope =
-            std::str::from_utf8(scope).map_err(|_| invalid("Git returned non-UTF-8 config"))?;
-        let record = records
-            .next()
-            .ok_or_else(|| invalid("Git returned an incomplete config entry"))?;
-        let (key, value) = pair(record)?;
-        result.push((scope.to_owned(), key, value));
+        let mut next = || {
+            records
+                .next()
+                .ok_or_else(|| invalid("Git returned an incomplete config entry"))
+        };
+        let origin = if with_origin {
+            text(next()?)?
+        } else {
+            String::new()
+        };
+        let (key, value) = pair(next()?)?;
+        result.push(Entry {
+            scope: text(scope)?,
+            origin,
+            key,
+            value,
+        });
     }
     Ok(result)
+}
+
+/// The settings the repository's own `config` file holds, without what it
+/// includes. They are among the `effective` ones, unless Git spells the file
+/// in a way this cannot follow; then Git is asked for the file alone.
+fn repository_entries(
+    effective: &[Entry],
+    root: &File,
+    git_dir: &Path,
+    common_dir: &Path,
+    deadline: Instant,
+) -> Result<Vec<(String, Value)>> {
+    let config = common_dir.join("config");
+    // Git names the config of a `.git` folder from the worktree it runs in.
+    let embedded = (git_dir == common_dir).then_some(Path::new(".git/config"));
+    let origin = |entry: &&Entry| {
+        entry.scope == "local"
+            && entry
+                .origin
+                .strip_prefix("file:")
+                .is_some_and(|file| Path::new(file) == config || embedded == Some(Path::new(file)))
+    };
+    let found: Vec<_> = effective
+        .iter()
+        .filter(origin)
+        .map(|entry| (entry.key.clone(), entry.value.clone()))
+        .collect();
+    if !found.is_empty() {
+        return Ok(found);
+    }
+    let config = config
+        .to_str()
+        .ok_or_else(|| invalid("Non-UTF-8 Git directory"))?;
+    pairs(&git_read::checked(git_read::discover(
+        root,
+        &[
+            "config",
+            "--file",
+            config,
+            "--no-includes",
+            "--null",
+            "--list",
+        ],
+        CONFIG_BYTES,
+        deadline,
+    )?)?)
 }
 
 /// The driver of a filter conversion command key (`filter.<driver>.clean` or

@@ -1,7 +1,10 @@
 use crate::{Checkpoint, CheckpointError, GitRepository, IgnoredFiles, Result, git_process};
 #[cfg(unix)]
 use crate::{object_store, path_spelling::PathSpellings, workspace, workspace_scan};
-use std::{collections::BTreeSet, path::Path};
+#[cfg(unix)]
+use std::collections::BTreeSet;
+use std::path::{Path, PathBuf};
+#[cfg(unix)]
 use uuid::Uuid;
 
 #[cfg(unix)]
@@ -12,7 +15,8 @@ pub(crate) fn capture(repository: &GitRepository, ignored: IgnoredFiles) -> Resu
         operation: "create private checkpoint index".into(),
         source,
     })?;
-    let tree = capture_tree(repository, ignored, temporary.path())?;
+    let (index, stages) = read_index(repository, temporary.path())?;
+    let tree = published_tree(repository, ignored, temporary.path(), &index, &stages)?;
     let reference = format!("refs/bytebite-code/checkpoints/{}", Uuid::new_v4());
     object_store::publish(
         repository,
@@ -58,11 +62,12 @@ pub(crate) fn check_repository_permissions(repository: &GitRepository) -> Result
     }
 }
 
-pub(crate) fn capture_tree(
+/// Copy the worktree's index into `directory` and list its entries as
+/// `git ls-files --stage -z` prints them.
+pub(crate) fn read_index(
     repository: &GitRepository,
-    ignored: IgnoredFiles,
     directory: &Path,
-) -> Result<String> {
+) -> Result<(PathBuf, Vec<u8>)> {
     let read_index = directory.join("read-index");
     if !repository.identity.copy_index(&read_index)? {
         git_process::checked(
@@ -72,36 +77,30 @@ pub(crate) fn capture_tree(
             &["read-tree", "--empty"],
         )?;
     }
-    if !git_process::checked(
-        repository,
-        git_process::Location::Worktree,
-        Some(&read_index),
-        &["ls-files", "--unmerged", "-z"],
-    )?
-    .is_empty()
-    {
-        return Err(CheckpointError::Unsupported(
-            "Cannot capture an unmerged Git index".into(),
-        ));
-    }
     let stages = git_process::checked(
         repository,
         git_process::Location::Worktree,
         Some(&read_index),
         &["ls-files", "--stage", "-z"],
     )?;
-    if stages
-        .split(|byte| *byte == 0)
-        .any(|entry| entry.starts_with(b"160000 "))
-    {
+    // `<mode> <object> <stage>`: a stage other than 0 is an unmerged path.
+    let headers = || {
+        stages
+            .split(|byte| *byte == 0)
+            .filter_map(|entry| entry.split(|byte| *byte == b'\t').next())
+            .filter(|header| !header.is_empty())
+    };
+    if headers().any(|header| !header.ends_with(b" 0")) {
+        return Err(CheckpointError::Unsupported(
+            "Cannot capture an unmerged Git index".into(),
+        ));
+    }
+    if headers().any(|header| header.starts_with(b"160000 ")) {
         return Err(CheckpointError::Unsupported(
             "Cannot capture a workspace containing Git submodules".into(),
         ));
     }
-    if crate::turn_budget::active() {
-        return crate::turn_capture::capture(repository, ignored, directory, &read_index, &stages);
-    }
-    published_tree(repository, ignored, directory, &read_index, &stages)
+    Ok((read_index, stages))
 }
 
 /// The tree of a checkpoint published into the repository itself, outside a
@@ -121,24 +120,24 @@ fn published_tree(
             .map(|position| &entry[position + 1..])
     });
     let mut spellings = PathSpellings::new(repository);
-    let mut physical_tracked = Vec::new();
-    for path in tracked {
-        let (path, _) = spellings.resolve(path)?;
-        physical_tracked.push(path);
-    }
-    let tracked_refs: Vec<&[u8]> = physical_tracked.iter().map(Vec::as_slice).collect();
-    workspace_scan::check(repository, read_index, ignored, &tracked_refs)?;
-    let paths = list_paths(repository, read_index, ignored, true)?;
+    let mut physical = BTreeSet::new();
     let mut selected = BTreeSet::new();
-    for path in paths
-        .split(|byte| *byte == 0)
-        .filter(|path| !path.is_empty())
-    {
+    for path in tracked {
         let (path, present) = spellings.resolve(path)?;
         if present {
-            selected.insert(path);
+            selected.insert(path.clone());
         }
+        physical.insert(path);
     }
+    let physical = physical.iter().map(Vec::as_slice).collect();
+    let untracked =
+        workspace_scan::untracked(repository, read_index, ignored, &physical, &mut spellings)?;
+    selected.extend(
+        untracked
+            .split(|byte| *byte == 0)
+            .filter(|path| !path.is_empty())
+            .map(<[u8]>::to_vec),
+    );
     let index = directory.join("index");
     let objects = create_objects(directory)?;
     git_process::checked(
@@ -171,51 +170,7 @@ fn published_tree(
     )?)
 }
 
-/// A published checkpoint writes into the repository, which is not available
-/// here; only bounded Turn checkpoints, which write into their own store.
-#[cfg(not(unix))]
-fn published_tree(
-    _repository: &GitRepository,
-    _ignored: IgnoredFiles,
-    _directory: &Path,
-    _read_index: &Path,
-    _stages: &[u8],
-) -> Result<String> {
-    Err(unsupported())
-}
-
-#[cfg(unix)]
-pub(crate) fn list_paths(
-    repository: &GitRepository,
-    index: &Path,
-    ignored: IgnoredFiles,
-    include_tracked: bool,
-) -> Result<Vec<u8>> {
-    let mut args = vec!["ls-files", "--others", "--full-name", "-z"];
-    if include_tracked {
-        args.push("--cached");
-    }
-    if ignored == IgnoredFiles::RespectGitExcludes {
-        args.push("--exclude-standard");
-    }
-    args.push("--");
-    let listing = git_process::output(
-        repository,
-        git_process::Location::Worktree,
-        Some(index),
-        &args,
-    )?;
-    let warning = String::from_utf8_lossy(&listing.stderr).trim().to_string();
-    let paths = git_process::check(args.join(" "), listing)?;
-    if !warning.is_empty() {
-        return Err(CheckpointError::Incomplete(format!(
-            "Git could not enumerate the workspace without warnings: {warning}"
-        )));
-    }
-    Ok(paths)
-}
-
-pub(crate) fn create_objects(directory: &Path) -> Result<std::path::PathBuf> {
+pub(crate) fn create_objects(directory: &Path) -> Result<PathBuf> {
     let objects = directory.join("objects");
     std::fs::create_dir(&objects).map_err(|source| CheckpointError::Io {
         operation: "create private Git object staging".into(),

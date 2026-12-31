@@ -242,16 +242,6 @@ fn verify_directory(path: &Path, expected: &Node) -> Result<()> {
     Ok(())
 }
 
-fn path_output(directory: &File, args: &[&str]) -> Result<PathBuf> {
-    let mut output = git_process::discovery_checked(directory, args)?;
-    if output.pop() != Some(b'\n') {
-        return Err(CheckpointError::Invalid(
-            "Git returned an invalid repository path".into(),
-        ));
-    }
-    Ok(PathBuf::from(git_process::os_string(output)?))
-}
-
 fn absolute(base: &Path, path: PathBuf) -> Result<PathBuf> {
     let path = if path.is_absolute() {
         path
@@ -262,6 +252,55 @@ fn absolute(base: &Path, path: PathBuf) -> Result<PathBuf> {
         operation: format!("open Git path {}", path.display()),
         source,
     })
+}
+
+/// The worktree root, Git directory, common directory and reference format Git
+/// reports from the pinned `folder`, or `None` outside a repository.
+fn locate(workspace: &Path, folder: &File) -> Result<Option<([PathBuf; 3], Vec<u8>)>> {
+    const PATHS: [&str; 3] = ["--show-toplevel", "--absolute-git-dir", "--git-common-dir"];
+    const FORMAT: &str = "--show-ref-format";
+    let args = [
+        "rev-parse",
+        "--path-format=absolute",
+        PATHS[0],
+        PATHS[1],
+        PATHS[2],
+        FORMAT,
+    ];
+    let output = git_process::discovery_output(folder, &args)?;
+    if git_process::outside_repository(&output) {
+        return Ok(None);
+    }
+    let output = git_process::check(args.join(" "), output)?;
+    let lines: Vec<&[u8]> = output.split(|byte| *byte == b'\n').collect();
+    let path = |line: &[u8]| {
+        let line = git_process::os_string(line.to_vec())?;
+        absolute(workspace, PathBuf::from(line))
+    };
+    if let [root, git, common, format, []] = lines.as_slice() {
+        return Ok(Some((
+            [path(root)?, path(git)?, path(common)?],
+            format.to_vec(),
+        )));
+    }
+    // A newline in one of the folders makes the combined output ambiguous.
+    let one = |arg| {
+        let mut output = git_process::discovery_checked(folder, &["rev-parse", arg])?;
+        if output.pop() != Some(b'\n') {
+            return Err(CheckpointError::Invalid(
+                "Git returned an invalid repository path".into(),
+            ));
+        }
+        Ok(output)
+    };
+    Ok(Some((
+        [
+            path(&one(PATHS[0])?)?,
+            path(&one(PATHS[1])?)?,
+            path(&one(PATHS[2])?)?,
+        ],
+        one(FORMAT)?,
+    )))
 }
 
 impl RepositoryIdentity {
@@ -275,30 +314,12 @@ impl RepositoryIdentity {
             })?;
         let workspace_fd = open_directory(&workspace)?;
         let workspace_id = node(&workspace_fd)?;
-        let output =
-            git_process::discovery_output(&workspace_fd, &["rev-parse", "--show-toplevel"])?;
-        if git_process::outside_repository(&output) {
+        let Some(([root, git_path, common_path], format)) = locate(&workspace, &workspace_fd)?
+        else {
             verify_directory(&workspace, &workspace_id)?;
             return Ok(None);
-        }
-        let mut root = git_process::check("rev-parse --show-toplevel".into(), output)?;
-        if root.pop() != Some(b'\n') {
-            return Err(CheckpointError::Invalid(
-                "Git returned an invalid repository root".into(),
-            ));
-        }
-        let root = absolute(&workspace, PathBuf::from(git_process::os_string(root)?))?;
-        let git_path = absolute(
-            &workspace,
-            path_output(&workspace_fd, &["rev-parse", "--absolute-git-dir"])?,
-        )?;
-        let common_path = absolute(
-            &workspace,
-            path_output(&workspace_fd, &["rev-parse", "--git-common-dir"])?,
-        )?;
-        let format =
-            git_process::discovery_checked(&workspace_fd, &["rev-parse", "--show-ref-format"])?;
-        if format != b"files\n" {
+        };
+        if format != b"files" {
             return Err(CheckpointError::Unsupported(
                 "Checkpoint capture requires Git's files reference backend".into(),
             ));
@@ -338,20 +359,11 @@ impl RepositoryIdentity {
         result.verify()?;
         // Re-read Git's mapping after pinning the descriptors; discovery itself
         // must not return a handle made from mismatched worktree/Git locations.
-        let root = absolute(
-            &result.workspace,
-            path_output(&result.workspace_fd, &["rev-parse", "--show-toplevel"])?,
-        )?;
-        let git = absolute(
-            &result.workspace,
-            path_output(&result.workspace_fd, &["rev-parse", "--absolute-git-dir"])?,
-        )?;
-        let common = absolute(
-            &result.workspace,
-            path_output(&result.workspace_fd, &["rev-parse", "--git-common-dir"])?,
-        )?;
+        let again = locate(&result.workspace, &result.workspace_fd)?;
         result.verify()?;
-        if root != result.root || git != result.git_path || common != result.common_path {
+        if again.is_none_or(|([root, git, common], _)| {
+            root != result.root || git != result.git_path || common != result.common_path
+        }) {
             return Err(CheckpointError::WorkspaceChanged(changed(
                 "Git directory mapping",
             )));

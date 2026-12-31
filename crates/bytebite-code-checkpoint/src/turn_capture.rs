@@ -1,14 +1,19 @@
 //! Build a Turn tree by updating the private copy of the workspace index.
+#[cfg(unix)]
+use crate::workspace_scan;
 use crate::{
     CheckpointError, GitRepository, IgnoredFiles, Result, capture,
     git_process::{self, Location},
     path_spelling::PathSpellings,
-    turn_budget, turn_checkpoint, workspace, workspace_scan,
+    turn_budget, turn_checkpoint,
+    verified_files::VerifiedFiles,
+    working_file::Stamp,
+    workspace,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -19,6 +24,10 @@ const BLOB_BATCH_BYTES: usize = 3 * 1024 * 1024;
 // Each batch still holds at most 3 MiB of uncompressed contents.
 const TOTAL_BLOB_BYTES: usize = 128 * 1024 * 1024;
 const BLOB_BATCH_ENTRIES: usize = 4096;
+/// Up to this many files, together within a batch's bytes, are hashed without
+/// reading their blobs first: the object id alone tells an equal file, and
+/// that saves two of the few Git processes a usual capture starts.
+const HASHED_ENTRIES: usize = 64;
 
 struct Tracked<'a> {
     path: &'a [u8],
@@ -26,6 +35,8 @@ struct Tracked<'a> {
     present: bool,
     mode: u32,
     oid: &'a str,
+    /// The file's metadata before the capture read it, where it is known.
+    stamp: Option<Stamp>,
 }
 
 fn invalid_index() -> CheckpointError {
@@ -42,8 +53,12 @@ pub(crate) fn capture(
     directory: &Path,
     index: &Path,
     stages: &[u8],
+    verified: &mut VerifiedFiles,
 ) -> Result<String> {
     repository.identity.verify()?;
+    if stages.iter().filter(|byte| **byte == 0).count() > TRACKED_LIMIT {
+        return Err(turn_budget::limit("tracked path"));
+    }
     let mut spellings = PathSpellings::new(repository);
     let mut tracked = Vec::new();
     for record in stages
@@ -51,9 +66,6 @@ pub(crate) fn capture(
         .filter(|row| !row.is_empty())
     {
         turn_budget::visit()?;
-        if tracked.len() == TRACKED_LIMIT {
-            return Err(turn_budget::limit("tracked path"));
-        }
         let split = record
             .iter()
             .position(|&byte| byte == b'\t')
@@ -74,48 +86,56 @@ pub(crate) fn capture(
             return Err(invalid_index());
         }
         let path = &record[split + 1..];
-        let (physical, present) = spellings.resolve(path)?;
+        #[cfg(unix)]
+        let (physical, stamp) = spellings.look(path)?;
+        #[cfg(unix)]
+        let present = stamp.is_some();
+        #[cfg(windows)]
+        let ((physical, present), stamp) = (spellings.resolve(path)?, None);
         tracked.push(Tracked {
             path,
             physical,
             present,
             mode,
             oid,
+            stamp,
         });
     }
     let physical: BTreeSet<&[u8]> = tracked
         .iter()
         .map(|entry| entry.physical.as_slice())
         .collect();
-    // Git for Windows enters a junction as if it were a folder, so there the
-    // workspace is listed through pinned handles instead of by Git
-    // (`path_spelling/windows.rs`).
     #[cfg(unix)]
-    let listing = {
-        workspace_scan::check(
-            repository,
-            index,
-            ignored,
-            &physical.iter().copied().collect::<Vec<_>>(),
-        )?;
-        capture::list_paths(repository, index, ignored, false)?
-    };
+    let listing = workspace_scan::untracked(repository, index, ignored, &physical, &mut spellings)?;
+    // Git for Windows enters a junction as if it were a folder, so there the
+    // workspace is listed through pinned handles (`path_spelling/windows.rs`).
     #[cfg(windows)]
     let listing = spellings.untracked(index, ignored, &physical)?;
     let mut untracked = BTreeSet::new();
+    let mut untracked_bytes = 0u64;
     for path in listing
         .split(|byte| *byte == 0)
         .filter(|path| !path.is_empty())
     {
         turn_budget::visit()?;
-        let (path, present) = spellings.resolve(path)?;
+        #[cfg(unix)]
+        let (path, found) = spellings.look(path)?;
+        #[cfg(unix)]
+        let (present, size) = (found.is_some(), found.map_or(0, |stamp| stamp.size()));
+        #[cfg(windows)]
+        let ((path, present), size) = (spellings.resolve(path)?, 0);
         if present && !physical.contains(path.as_slice()) {
-            untracked.insert(path);
+            if untracked.insert(path) {
+                untracked_bytes += size;
+            }
             if untracked.len() > CHANGED_LIMIT {
                 return Err(turn_budget::limit("changed path"));
             }
         }
     }
+    // Every untracked file is copied, so files past the budget would only fail
+    // the capture after the tracked ones were read.
+    turn_budget::fits(untracked_bytes)?;
 
     let objects = capture::create_objects(directory)?;
     let alternates = turn_checkpoint::quote_alternates([repository
@@ -133,18 +153,42 @@ pub(crate) fn capture(
     let staging = directory.join("files");
     fs::create_dir(&staging).map_err(stage_io)?;
     let mut entries = Entries {
+        #[cfg(windows)]
         repository,
+        #[cfg(unix)]
+        folders: spellings,
         staging,
         removals: BTreeMap::new(),
         updates: BTreeMap::new(),
         visited: 0,
         changed: 0,
+        copied: BTreeMap::new(),
+        verified,
     };
-    let sizes = blob_sizes(repository, &tracked)?;
+    let mut unverified = Vec::new();
+    for entry in &tracked {
+        if !entries.known(entry) {
+            unverified.push(entry);
+        }
+    }
+    let few = unverified.len() <= HASHED_ENTRIES
+        && unverified
+            .iter()
+            .try_fold(0, |bytes, entry| {
+                let size = entry.stamp.as_ref().map(size_on_disk);
+                Some(bytes + size.or((!entry.present).then_some(0))?)
+            })
+            .is_some_and(|bytes| bytes <= BLOB_BATCH_BYTES as u64);
+    let sizes = if few {
+        BTreeMap::new()
+    } else {
+        blob_sizes(repository, &unverified)?
+    };
     let mut blob_bytes_left = TOTAL_BLOB_BYTES;
     let mut batch = Vec::new();
     let mut batch_bytes = 0;
-    for entry in &tracked {
+    let mut copied = Vec::new();
+    for entry in unverified {
         let size = sizes.get(entry.oid).copied().filter(|_| entry.present);
         if let Some(size) =
             size.filter(|size| *size <= BLOB_BATCH_BYTES && *size <= blob_bytes_left)
@@ -158,10 +202,22 @@ pub(crate) fn capture(
             batch_bytes += size;
             blob_bytes_left -= size;
         } else {
-            entries.read(&entry.physical, Some(entry), None)?;
+            copied.push(entry);
         }
     }
     verify_batch(repository, &mut entries, &batch)?;
+    // Files with no blob to compare are copied and hashed. When they cannot
+    // all fit, the comparisons above are still kept for the next capture.
+    turn_budget::fits(
+        copied
+            .iter()
+            .filter_map(|entry| entry.stamp.as_ref())
+            .map(size_on_disk)
+            .sum(),
+    )?;
+    for entry in copied {
+        entries.read(&entry.physical, Some(entry), None)?;
+    }
     for path in untracked {
         entries.read(&path, None, None)?;
     }
@@ -179,9 +235,19 @@ pub(crate) fn capture(
     git_process::object_id(&tree)
 }
 
+#[cfg(unix)]
+fn size_on_disk(stamp: &Stamp) -> u64 {
+    stamp.size()
+}
+
+#[cfg(windows)]
+fn size_on_disk(stamp: &Stamp) -> u64 {
+    stamp.size
+}
+
 fn blob_sizes<'a>(
     repository: &GitRepository,
-    tracked: &[Tracked<'a>],
+    tracked: &[&Tracked<'a>],
 ) -> Result<BTreeMap<&'a str, usize>> {
     let oids: BTreeSet<_> = tracked
         .iter()
@@ -342,15 +408,51 @@ impl Write for ComparingWriter<'_> {
 }
 
 struct Entries<'a> {
+    #[cfg(windows)]
     repository: &'a GitRepository,
+    #[cfg(unix)]
+    folders: PathSpellings<'a>,
     staging: PathBuf,
     removals: BTreeMap<Vec<u8>, usize>,
     updates: BTreeMap<Vec<u8>, (u32, Blob)>,
     visited: usize,
     changed: usize,
+    /// Tracked files copied without a blob to compare: their object id tells.
+    copied: BTreeMap<Vec<u8>, (u32, String, Stamp)>,
+    verified: &'a mut VerifiedFiles,
 }
 
 impl Entries<'_> {
+    /// Whether an earlier capture proved that `entry` still holds exactly its
+    /// indexed blob, which leaves nothing to read.
+    #[cfg(unix)]
+    fn known(&mut self, entry: &Tracked<'_>) -> bool {
+        let Some(stamp) = &entry.stamp else {
+            return false;
+        };
+        let known = entry.physical == entry.path
+            && stamp.git_mode() == Some(entry.mode)
+            && self.verified.holds(entry.path, entry.oid, stamp);
+        if known && stamp.size() == 0 {
+            self.keep_empty(entry);
+        }
+        known
+    }
+
+    #[cfg(windows)]
+    fn known(&mut self, _entry: &Tracked<'_>) -> bool {
+        false
+    }
+
+    /// An intent-to-add entry uses the empty blob but write-tree omits it
+    /// until the index entry is replaced.
+    fn keep_empty(&mut self, entry: &Tracked<'_>) {
+        self.updates.insert(
+            entry.path.to_vec(),
+            (entry.mode, Blob::Indexed(entry.oid.to_owned())),
+        );
+    }
+
     fn read(
         &mut self,
         path: &[u8],
@@ -373,11 +475,11 @@ impl Entries<'_> {
                 && entry.mode == *mode
                 && entry.oid == oid
             {
-                // An intent-to-add entry uses the empty blob but write-tree
-                // omits it until the index entry is replaced.
+                if let Some(stamp) = &entry.stamp {
+                    self.verified.add(path, oid, stamp);
+                }
                 if blob == Some(b"") {
-                    self.updates
-                        .insert(path.to_vec(), (*mode, Blob::Indexed(oid.clone())));
+                    self.keep_empty(entry);
                 }
                 return Ok(());
             }
@@ -395,6 +497,14 @@ impl Entries<'_> {
                     .insert(path.to_vec(), captured.expect("a converted capture"));
                 return Ok(());
             }
+        }
+        if let Some(entry) = tracked
+            && blob.is_none()
+            && entry.path == path
+            && let Some(stamp) = &entry.stamp
+        {
+            let indexed = (entry.mode, entry.oid.to_owned(), stamp.clone());
+            self.copied.insert(path.to_vec(), indexed);
         }
         if captured.is_some() || tracked.is_some() {
             self.changed += 1;
@@ -424,7 +534,8 @@ impl Entries<'_> {
         } else {
             workspace::DirectoryEntry::Unsupported
         };
-        workspace::read_entry(self.repository, Path::new(&relative), directory, |reader| {
+        let relative = Path::new(&relative);
+        let read = |reader: &mut dyn Read| {
             let (bytes, indexed) = if let (Some(tracked), Some(blob)) = (tracked, blob) {
                 let Some(prefix) = turn_budget::changed_prefix(reader, blob)? else {
                     return Ok(Blob::Indexed(tracked.oid.to_owned()));
@@ -444,7 +555,18 @@ impl Entries<'_> {
                 converted: blob.is_some() && file.converted.complete(),
                 path: destination,
             })
-        })
+        };
+        #[cfg(unix)]
+        {
+            let Some(folder) = self.folders.parent(relative)? else {
+                return Ok(None);
+            };
+            workspace::read_child(folder, relative, directory, read)
+        }
+        #[cfg(windows)]
+        {
+            workspace::read_entry(self.repository, relative, directory, read)
+        }
     }
 
     fn finish(self, command: std::process::Command) -> Result<Vec<u8>> {
@@ -473,6 +595,12 @@ impl Entries<'_> {
                     git_process::object_id(hashes.next().ok_or_else(invalid_blob)?)?
                 }
             };
+            if let Some((indexed_mode, indexed, stamp)) = self.copied.get(&path)
+                && *indexed_mode == mode
+                && *indexed == oid
+            {
+                self.verified.add(&path, &oid, stamp);
+            }
             capture::append_index_entry(&mut entries, &path, mode, &oid);
         }
         if hashes.next().is_some() {
@@ -482,6 +610,9 @@ impl Entries<'_> {
         Ok(entries)
     }
 }
+
+#[cfg(all(test, unix))]
+mod cost_tests;
 
 #[cfg(test)]
 mod tests {

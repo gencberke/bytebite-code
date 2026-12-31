@@ -236,23 +236,23 @@ fn status_entries(bytes: &[u8], scope: &Path, limit: usize) -> Result<(Vec<Entry
 
 pub(crate) fn tree_ignored(
     git: &read_context::ReadContext<'_>,
-    names: impl Iterator<Item = (impl AsRef<str>, bool)>,
+    names: impl Iterator<Item = impl AsRef<str>>,
     deadline: Instant,
 ) -> Result<Option<std::collections::HashSet<String>>> {
     let mut input = Vec::new();
     const IGNORE_BYTES: usize = 32 * 1024 * 1024;
-    for (path, directory) in names {
+    for path in names {
         let path = path.as_ref();
-        if input.len() + path.len() + 3 + usize::from(directory) > IGNORE_BYTES {
+        if input.len() + path.len() + 3 > IGNORE_BYTES {
             return Err(invalid("Directory ignore input exceeds its budget"));
         }
         // check-ignore does not accept Git's literal-pathspec mode.
         // Prefix ./ so even a name starting with : cannot introduce magic.
+        // Git looks at the entry itself to see a folder: a trailing slash
+        // would make a rule such as `folder/*` hide the folder and with it
+        // what a later `!folder/kept` keeps.
         input.extend_from_slice(b"./");
         input.extend_from_slice(path.as_bytes());
-        if directory {
-            input.push(b'/');
-        }
         input.push(0);
     }
     let ignored = if input.is_empty() {
@@ -279,12 +279,7 @@ pub(crate) fn tree_ignored(
                 std::str::from_utf8(&out.stdout)
                     .ok()?
                     .split_terminator('\0')
-                    .map(|path| {
-                        path.strip_prefix("./")
-                            .unwrap_or(path)
-                            .trim_end_matches('/')
-                            .to_owned()
-                    })
+                    .map(|path| path.strip_prefix("./").unwrap_or(path).to_owned())
                     .collect(),
             )
         })
@@ -296,7 +291,7 @@ pub(crate) fn directory_git_marks(
     root: &File,
     workspace: &Path,
     folder: &str,
-    names: impl Iterator<Item = (String, bool)>,
+    names: impl Iterator<Item = String>,
     deadline: Instant,
 ) -> Result<WorkspaceGitMarks> {
     let Some(dirs) = crate::tree_git_directories::TreeGitDirectories::open(workspace, root)? else {
@@ -430,34 +425,33 @@ mod current {
             "Workspace changed while reading. Refresh to try again.".into(),
         )
     }
+    const DIRECTORIES: [&str; 2] = ["--absolute-git-dir", "--git-common-dir"];
+
+    fn git_directory(printed: &[u8]) -> Result<(PathBuf, Identity)> {
+        let path = bytebite_code_contracts::path_spelling::canonical(text(printed)?)
+            .map_err(|_| invalid("Git directory is unavailable"))?;
+        let identity = path_identity(&path).map_err(|_| invalid("Git directory is unavailable"))?;
+        Ok((path, identity))
+    }
+
     fn git_directories(root: &File, deadline: Instant) -> Result<Vec<(PathBuf, Identity)>> {
         let discover =
             |args: &[&str]| git_read::checked(git_read::discover(root, args, META, deadline)?);
-        let directory = |value: &[u8]| {
-            let path = bytebite_code_contracts::path_spelling::canonical(text(value)?)
-                .map_err(|_| invalid("Git directory is unavailable"))?;
-            let identity =
-                path_identity(&path).map_err(|_| invalid("Git directory is unavailable"))?;
-            Ok((path, identity))
-        };
         let paths = discover(&[
             "rev-parse",
             "--path-format=absolute",
-            "--absolute-git-dir",
-            "--git-common-dir",
+            DIRECTORIES[0],
+            DIRECTORIES[1],
         ])?;
-        let mut lines = paths.split(|byte| *byte == b'\n');
-        if let (Some(git), Some(common), Some([]), None) =
-            (lines.next(), lines.next(), lines.next(), lines.next())
-        {
-            return Ok(vec![directory(git)?, directory(common)?]);
+        if let [git, common, []] = *paths.split(|byte| *byte == b'\n').collect::<Vec<_>>() {
+            return Ok(vec![git_directory(git)?, git_directory(common)?]);
         }
         // A newline inside either directory makes the combined output ambiguous.
-        ["--absolute-git-dir", "--git-common-dir"]
+        DIRECTORIES
             .into_iter()
             .map(|arg| {
                 let value = discover(&["rev-parse", "--path-format=absolute", arg])?;
-                directory(value.strip_suffix(b"\n").unwrap_or(&value))
+                git_directory(value.strip_suffix(b"\n").unwrap_or(&value))
             })
             .collect()
     }
@@ -811,7 +805,13 @@ mod current {
             .ok_or_else(|| invalid("Workspace is not a directory"))?;
         let discovered = git_read::discover(
             &workspace_fd,
-            &["rev-parse", "--show-toplevel"],
+            &[
+                "rev-parse",
+                "--path-format=absolute",
+                "--show-toplevel",
+                DIRECTORIES[0],
+                DIRECTORIES[1],
+            ],
             META,
             deadline,
         )?;
@@ -821,7 +821,22 @@ mod current {
             return Ok(WorkspaceChangesData::NoGit);
         }
         let discovered = git_read::checked(discovered)?;
-        let root = worktree_root(text(discovered.strip_suffix(b"\n").unwrap_or(&discovered))?)
+        let printed: Vec<_> = discovered.split(|byte| *byte == b'\n').collect();
+        // A newline inside one of the folders makes the output ambiguous.
+        let (top, git) = if let [root, git, common, []] = *printed {
+            let git = vec![git_directory(git)?, git_directory(common)?];
+            (root.to_vec(), Some(git))
+        } else {
+            let mut root = git_read::checked(git_read::discover(
+                &workspace_fd,
+                &["rev-parse", "--show-toplevel"],
+                META,
+                deadline,
+            )?)?;
+            root.pop();
+            (root, None)
+        };
+        let root = worktree_root(text(&top)?)
             .and_then(|root| open_directory(&root).map(|root_fd| (root, root_fd)));
         let (root, root_fd) = root.map_err(|source| crate::CheckpointError::Io {
             operation: "open Git worktree".into(),
@@ -831,7 +846,10 @@ mod current {
             .ok()
             .flatten()
             .ok_or_else(|| invalid("Git worktree is unavailable"))?;
-        let git_identity = git_directories(&root_fd, deadline)?;
+        let git_identity = match git {
+            Some(git) => git,
+            None => git_directories(&root_fd, deadline)?,
+        };
         let scope = workspace
             .strip_prefix(&root)
             .map_err(|_| invalid("Git root does not contain the workspace"))?;

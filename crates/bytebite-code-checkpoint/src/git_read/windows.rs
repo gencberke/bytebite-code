@@ -321,7 +321,9 @@ impl Collector<Vec<u8>> {
     fn start(pipe: OwnedHandle, limit: usize, exceeded: Arc<AtomicBool>) -> Self {
         let (sender, receiver) = mpsc::channel();
         thread::spawn(move || {
-            let _ = sender.send(drain(File::from(pipe), limit, exceeded));
+            let _ = sender.send(drain(File::from(pipe), limit, || {
+                exceeded.store(true, Ordering::Release)
+            }));
         });
         Self(receiver)
     }

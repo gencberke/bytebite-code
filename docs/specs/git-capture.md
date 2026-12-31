@@ -31,6 +31,20 @@ The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from
   represented even on a case-insensitive filesystem. Ambiguous physical
   spelling fails capture. Empty files and executable modes are represented;
   Git does not represent empty directories.
+- On macOS and Linux a Turn checkpoint does not read a tracked file again
+  that an earlier one read in full and found equal to its indexed blob byte
+  for byte, while the blob, the mode and all metadata are unchanged. The
+  metadata includes the change time, which every write sets and a program
+  cannot set back, so a same-size edit with a restored modification time is
+  read. A file changed in the last seconds before a capture is never recorded,
+  because a second edit in the same clock tick would leave no trace. Git's own
+  index is not trusted for this: it calls a file clean after a filter or a
+  line-ending conversion. The record is kept per worktree in the app's
+  checkpoint store, bound to the repository identity, and ignored when it is
+  damaged. A capture that hits a limit keeps what it compared, so the next one
+  continues. File systems without a dependable change time (network, FAT) and
+  Windows read every file. A write through a shared memory mapping becomes
+  visible only when the system updates the file's times.
 - Discovery binds the workspace, worktree Git directory, common Git directory,
   object directory, reference directory and Git directory markers to their
   observed identities. Operations fail if these mappings change. Capture uses
@@ -48,13 +62,16 @@ The [inventory](../reference/t3code-inventory.md) and D-43 separate capture from
   including binary patches. An empty patch means those trees match; an error is
   not an empty patch.
 - Unmerged indexes, Git submodules, selected nested repositories, selected
-  non-file entries and unsafe workspace paths fail explicitly. A separate
-  no-symlink-follow directory scan detects special files that Git omits from
-  its listing, while respecting the caller's choice of ignored files. It also
-  inspects ignored directories that contain force-tracked files so a selected
-  nested repository cannot be hidden by an ignore rule. Nested `.git` marker
-  lookup follows the filesystem's case rules without following symlinks. A Git
-  enumeration warning, unreadable entry or failed command fails capture. A
+  non-file entries and unsafe workspace paths fail explicitly. One directory
+  walk that follows no symlink selects the untracked entries and finds special
+  files and nested repositories. Git does not list untracked files; it is only
+  asked which entries its ignore rules exclude, when the caller respects them.
+  On macOS a decomposed name is asked about in the composed form Git itself
+  matches when `core.precomposeunicode` is on; captured paths keep the spelling
+  on disk. The walk enters ignored directories that contain force-tracked files
+  so a selected nested repository cannot be hidden by an ignore rule. Nested
+  `.git` marker lookup follows the filesystem's case rules without following
+  symlinks. A Git warning about ignore rules, unreadable entry or failed command fails capture. A
   detected file mutation during reading fails capture. Git objects already
   published by a failed capture may remain unreachable. If cleanup fails after
   publication, the error identifies the reference that may remain. No automatic
@@ -79,9 +96,10 @@ are refused. Capture also refuses repositories configured with non-default
 direct publication path does not yet implement Git's shared-permission policy.
 Sparse or otherwise unmaterialized entries are not reconstructed; external
 repositories and submodule contents are not captured. The patch is currently
-returned in memory, and capturing invokes a Git process per file and ignore
-checks for directories. Large-file, workspace-size, latency and storage limits
-have not been established.
+returned in memory, and publishing a checkpoint invokes a Git process per file.
+A Turn checkpoint that reuses earlier comparisons starts about eight Git
+processes, whatever the number of files. Large-file, workspace-size, latency
+and storage limits have not been established.
 
 A caller must retain the chosen ignore policy and checkpoint identities with its
 own durable state. Comparing captures made with different policies can show

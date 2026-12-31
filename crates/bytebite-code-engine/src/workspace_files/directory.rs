@@ -66,9 +66,7 @@ pub(super) fn read(
         let git = workspace
             .git_marks(
                 &identity.path,
-                children
-                    .iter()
-                    .map(|entry| (entry.path.clone(), entry.kind == Kind::Directory)),
+                children.iter().map(|entry| entry.path.clone()),
                 deadline,
             )
             .unwrap_or_default();

@@ -937,6 +937,30 @@ impl Drop for LoggedGit {
 // The Git recorder uses a Unix shell wrapper.
 #[cfg(unix)]
 #[tokio::test]
+async fn a_turn_whose_measurement_is_already_lost_waits_for_no_git() {
+    let _exclusive = CHECKPOINT_TESTS.lock().await;
+    let mut h = Harness::new(true);
+    let (owner, first) = h.start("start task").await;
+    first.start_task();
+    finish(&h.engine, &owner, first).await;
+
+    let git = LoggedGit::install(h._root.path());
+    let (shared, second) = h.start("run while task is alive").await;
+    let calls = git.calls("rev-parse");
+    drop(git);
+    assert_eq!(calls, Vec::<String>::new());
+    assert_eq!(
+        finish(&h.engine, &shared, second).await,
+        TurnChanges::Unavailable {
+            reason: TurnChangesUnavailableReason::BackgroundWork,
+        }
+    );
+    h.engine.shutdown().await;
+}
+
+// The Git recorder uses a Unix shell wrapper.
+#[cfg(unix)]
+#[tokio::test]
 async fn idle_sessions_in_the_worktree_cost_a_switch_no_git_process_each() {
     let _exclusive = CHECKPOINT_TESTS.lock().await;
     let mut h = Harness::new(true);
