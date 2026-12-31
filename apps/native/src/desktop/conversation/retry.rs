@@ -111,7 +111,7 @@ impl Desktop {
             || self.pages.is_expanded()
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
-            || self.checkout.is_some()
+            || self.state(cx).checkout
             || tab.archive.is_some()
             || tab.opening.is_some()
             || tab.sending.is_some()

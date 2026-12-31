@@ -1430,7 +1430,7 @@ impl Desktop {
             && !self.attachment_open(cx)
             && (self.search.is_none() || self.visible_find(cx))
             && !self.expanded_preview(cx)
-            && !self.switching_peer
+            && !self.state(cx).switching_peer
             && (!self.state(cx).settings || self.preferences.read(cx).can_close())
     }
 

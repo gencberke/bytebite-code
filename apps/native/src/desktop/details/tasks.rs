@@ -28,7 +28,7 @@ impl Desktop {
         self.submissions.read(cx).online
             && !self.closing()
             && (!self.state(cx).covered() || self.visible_find(cx))
-            && !self.switching_peer
+            && !self.state(cx).switching_peer
             && self.state(cx).popover == Some(Popover::Detail)
             && state.agent_read.is_none()
             && state.agent_items.is_some()

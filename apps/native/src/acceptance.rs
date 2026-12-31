@@ -3767,7 +3767,7 @@ impl Control {
                 || d.state(cx).settings
                 || d.state(cx).library
                 || d.external.is_some()
-                || d.switching_peer
+                || d.state(cx).switching_peer
             {
                 return None;
             }

@@ -35,6 +35,18 @@ pub(super) struct WindowState {
 }
 
 impl Desktop {
+    // Any explicit move or edit outdates work that would steal the selection.
+    pub(super) fn moved(&self, cx: &mut App) {
+        self.window_state
+            .update(cx, |s, _| s.navigation_revision += 1);
+    }
+
+    pub(super) fn set_checkout(&mut self, view: Option<Entity<Checkout>>, cx: &mut App) {
+        self.window_state
+            .update(cx, |s, _| s.checkout = view.is_some());
+        self.checkout = view;
+    }
+
     pub(super) fn state<'a>(&self, cx: &'a App) -> &'a WindowState {
         self.window_state.read(cx)
     }

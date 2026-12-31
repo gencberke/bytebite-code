@@ -152,7 +152,7 @@ impl Desktop {
     }
     pub(super) fn settle_archive_undo(&mut self, window: &mut Window, cx: &mut Cx) {
         if let Some(session) = self.sidebar.update(cx, |s, cx| {
-            s.publish_undo(self.navigation.revision, window, cx)
+            s.publish_undo(self.state(cx).navigation_revision, window, cx)
         }) && self.submissions.read(cx).online
             && !self.closing()
             && !self.state(cx).covered()
@@ -209,16 +209,13 @@ impl Desktop {
 
             s.peer_selection = peer_selection;
             s.reader = reader;
-            s.navigation_revision = self.navigation.revision;
             s.find = find;
             s.visible = visible;
             s.active_views = active_views;
-            s.checkout = self.checkout.is_some();
             s.page_expanded = self.pages.is_expanded();
             s.attachment = attachment;
             s.expanded = expanded;
             s.gallery = gallery;
-            s.switching_peer = self.switching_peer;
         });
     }
     pub(super) fn rebuild_sidebar(&self, cx: &mut App) {

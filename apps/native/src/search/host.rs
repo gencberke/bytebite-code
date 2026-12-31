@@ -57,7 +57,7 @@ impl Desktop {
         }
         // While reading a peer, active is only the parked local cursor.
         let origin = self.state(cx).focused_tab();
-        let revision = self.navigation.revision;
+        let revision = self.state(cx).navigation_revision;
         let local = self.tab(origin, cx).filter(|_| !from_peer);
         let active = local.and_then(|t| t.session.clone());
         if current && active.is_none() {
@@ -112,7 +112,7 @@ impl Desktop {
                 // the accepted local destination, which now owns its events.
                 let stale = finding.is_none()
                     && (origin != focused
-                        || revision != this.navigation.revision
+                        || revision != this.state(cx).navigation_revision
                         || from_peer != peer);
                 if matches!(event, SearchEvent::Close)
                     || stale
@@ -224,7 +224,7 @@ impl Desktop {
         };
         if choice.expired
             || self.state(cx).focused_tab() != choice.origin
-            || self.navigation.revision != choice.revision
+            || self.state(cx).navigation_revision != choice.revision
             || choice.epoch != self.model.read(cx).snapshot.epoch
             || !SearchContext::available(&self.model.read(cx).snapshot, &choice.session)
         {

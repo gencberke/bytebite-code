@@ -15,7 +15,7 @@ pub(super) struct Origin {
 impl Origin {
     pub(super) fn current(&self, desktop: &Desktop, cx: &App) -> bool {
         self.key == desktop.state(cx).active
-            && self.revision == desktop.navigation.revision
+            && self.revision == desktop.state(cx).navigation_revision
             && self.epoch == desktop.model.read(cx).snapshot.epoch
             && desktop
                 .tab(self.key, cx)
@@ -104,7 +104,7 @@ impl Desktop {
             key: self.state(cx).active,
             session: tab.session.clone(),
             generation: tab.generation,
-            revision: self.navigation.revision,
+            revision: self.state(cx).navigation_revision,
             epoch: self.model.read(cx).snapshot.epoch.clone(),
         })
     }

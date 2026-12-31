@@ -46,7 +46,7 @@ impl Origin {
             && !d.closing()
             && d.state(cx).popover.is_none()
             && !d.modal_blocks_input(w, cx)
-            && d.navigation.revision == self.revision
+            && d.state(cx).navigation_revision == self.revision
             && self.prior == w.focused(cx)
             && d.model.read(cx).snapshot.epoch == self.address.epoch
             && d.summary(key, cx)
@@ -122,7 +122,7 @@ impl Desktop {
         let origin = Origin {
             address,
             prior: w.focused(cx),
-            revision: self.navigation.revision,
+            revision: self.state(cx).navigation_revision,
             focus: cx.focus_handle().tab_stop(true),
             located: false,
         };
@@ -294,7 +294,7 @@ impl Desktop {
     pub(super) fn stop_from_history(&mut self, key: TabId, address: &Address, cx: &mut Cx) {
         if !self.submissions.read(cx).online
             || self.closing()
-            || self.switching_peer
+            || self.state(cx).switching_peer
             || self.state(cx).workspace_covered()
             || !self.visible_conversation(key, cx)
             || self.model.read(cx).snapshot.epoch != address.epoch

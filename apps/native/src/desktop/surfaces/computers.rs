@@ -127,7 +127,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if self.closing()
-            || self.switching_peer
+            || self.state(cx).switching_peer
             || !self.dismiss(cx)
             || !self.preferences.read(cx).can_close()
         {
@@ -222,7 +222,7 @@ impl Desktop {
         };
         let origin = |this: &Desktop, cx: &Cx| {
             (
-                this.navigation.revision,
+                this.state(cx).navigation_revision,
                 this.state(cx).focused_tab(),
                 this.state(cx).settings,
                 this.preferences.read(cx).active_page(),
@@ -232,7 +232,7 @@ impl Desktop {
         };
         let start = origin(self, cx);
         let remote = self.remote.clone();
-        self.switching_peer = true;
+        self.window_state.update(cx, |s, _| s.switching_peer = true);
         cx.spawn_in(window, async move |this, cx| {
             let valid = |desktop: &Desktop, cx: &Cx| {
                 !desktop.closing()
@@ -335,7 +335,7 @@ impl Desktop {
                 Ok(Some((epoch, Some(choice))))
             }.await;
             let _ = this.update_in(cx, |desktop, window, cx| {
-                desktop.switching_peer = false;
+                desktop.window_state.update(cx, |s, _| s.switching_peer = false);
                 if let Ok(None) = result {
                     return;
                 }
@@ -504,7 +504,7 @@ impl Desktop {
                     }),
                     _ if this.state(cx).focused_tab() != key => return,
                     PeerEvent::Edited => {
-                        this.navigation.revision += 1;
+                        this.moved(cx);
                         this.supersede_traversal();
                     }
                     _ if !this.leave_peer(window, cx) => return,

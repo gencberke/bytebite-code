@@ -178,7 +178,7 @@ impl Desktop {
             || self.pages.is_expanded()
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
-            || self.checkout.is_some()
+            || self.state(cx).checkout
             || snapshot.runtime_recovery_error.is_some()
             || self
                 .submissions

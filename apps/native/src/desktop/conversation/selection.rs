@@ -114,7 +114,7 @@ impl Desktop {
             && !self.closing()
             && !self.state(cx).covered()
             && self.state(cx).popover.is_none()
-            && self.checkout.is_none()
+            && !self.state(cx).checkout
     }
 }
 impl Conversation {

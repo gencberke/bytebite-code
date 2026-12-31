@@ -145,7 +145,7 @@ impl Desktop {
             }
             if desktop.state(cx).focused_tab() == key {
                 if changed {
-                    desktop.navigation.revision += 1;
+                    desktop.moved(cx);
                     desktop.supersede_traversal();
                     desktop.rebuild_sidebar(cx);
                 }
@@ -382,7 +382,7 @@ impl Desktop {
     }
 
     pub(super) fn reader_focused(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        self.navigation.revision += 1;
+        self.moved(cx);
         self.supersede_traversal();
         self.branches.navigated();
         self.window_state.update(cx, |state, _| {
@@ -408,7 +408,7 @@ impl Desktop {
     }
 
     pub(super) fn leave_peer(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
-        if self.closing() || self.switching_peer {
+        if self.closing() || self.state(cx).switching_peer {
             return false;
         }
         if self.state(cx).remote.is_some() {

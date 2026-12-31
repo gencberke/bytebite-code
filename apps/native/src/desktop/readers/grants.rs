@@ -28,7 +28,7 @@ impl Desktop {
         if gone.is_empty() {
             return;
         }
-        self.navigation.revision += 1;
+        self.moved(cx);
         self.supersede_traversal();
         // A hash map must not decide which neighboring tab survives.
         gone.sort_unstable();

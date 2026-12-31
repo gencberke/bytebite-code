@@ -26,7 +26,6 @@ pub(super) enum TabDrag {
 #[derive(Default)]
 pub(super) struct Navigation {
     // An archive undo may return focus only while the user stays put.
-    pub(super) revision: u64,
     // Only defer an actual change. Re-selecting on every subscription
     // would mark a deliberately unread session as read.
     deferred_selection: bool,
@@ -592,7 +591,7 @@ impl Desktop {
         // New session (including a project shortcut) may reuse the active
         // draft. That is still an explicit choice after archiving a Session.
         if self.state(cx).active == key {
-            self.navigation.revision += 1;
+            self.moved(cx);
         }
         self.activate_place(key, activation, window, cx);
         self.focus_editor(window, cx);
@@ -654,7 +653,7 @@ impl Desktop {
             }
             self.clear_selection_bar(self.state(cx).active, cx);
             self.branches.navigated();
-            self.navigation.revision += 1;
+            self.moved(cx);
             let returning = self.state(cx).active != 0;
             self.window_state.update(cx, |state, _| state.active = key);
             // The rail opens and scrolls to the Session chosen in this update.
@@ -689,7 +688,7 @@ impl Desktop {
     // A fresh launch selects the session, a replayed receipt does not.
     // A newer Back or Forward is already in the FIFO and takes precedence.
     pub(super) fn session_started(&mut self, cx: &mut Cx) {
-        self.navigation.revision += 1;
+        self.moved(cx);
         let active = self.state(cx).active;
         let nav = &mut self.navigation;
         if let Some((_, Pending::History(traversal))) = &nav.pending {
@@ -714,9 +713,9 @@ impl Desktop {
 
     // Typing after clicking Back must not move later keystrokes to a
     // different editor. Reconcile only once, when the old selection settles.
-    pub(super) fn edit_in_place(&mut self, key: TabId, cx: &App) {
+    pub(super) fn edit_in_place(&mut self, key: TabId, cx: &mut App) {
         if self.active_conversation(key, cx) {
-            self.navigation.revision += 1;
+            self.moved(cx);
             self.supersede_traversal();
         }
     }
@@ -736,7 +735,7 @@ impl Desktop {
         if self.navigation.local_suspended == away || (!away && self.state(cx).covered()) {
             return;
         }
-        self.navigation.revision += 1;
+        self.moved(cx);
         self.navigation.local_suspended = away;
         // A peer round trip invalidates a pending Back or Close even if its
         // origin is once again visible when the old receipt arrives. Replace

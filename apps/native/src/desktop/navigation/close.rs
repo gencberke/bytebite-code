@@ -44,7 +44,7 @@ impl Desktop {
         };
         Some(Close {
             origin,
-            revision: self.navigation.revision,
+            revision: self.state(cx).navigation_revision,
             epoch: self.model.read(cx).snapshot.epoch.clone(),
             find: self
                 .search

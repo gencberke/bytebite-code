@@ -258,7 +258,6 @@ pub struct Desktop {
     readers: readers::ReaderTabs,
     remote_drafts: crate::peer::Parked,
     attachment_budget: crate::peer::WindowBudget,
-    switching_peer: bool,
     extensions: Entity<Extensions>,
     suggestions: Entity<Commands>,
     checkout: Option<Entity<Checkout>>,
@@ -676,7 +675,6 @@ impl Desktop {
             readers: Default::default(),
             remote_drafts: Default::default(),
             attachment_budget: Default::default(),
-            switching_peer: false,
             extensions,
             suggestions,
             checkout: None,
@@ -1234,12 +1232,11 @@ impl Desktop {
                 })
                 .collect();
             for k in gone {
-                let before = self.navigation.revision;
+                let before = self.state(cx).navigation_revision;
                 self.retire_tab(k, window, cx);
+                let after = self.state(cx).navigation_revision;
                 self.sidebar.update(cx, |s, _| {
-                    s.sidebar_state
-                        .undo
-                        .follow_close(k, before, self.navigation.revision)
+                    s.sidebar_state.undo.follow_close(k, before, after)
                 });
             }
             self.settle_archive_undo(window, cx);

@@ -123,7 +123,7 @@ impl Desktop {
 
     fn drop_destination(&self, w: &mut Window, cx: &mut Cx) -> Option<Destination> {
         if let Some(peer) = self.focused_peer(cx) {
-            if self.closing() || self.switching_peer || self.modal_blocks_input(w, cx) {
+            if self.closing() || self.state(cx).switching_peer || self.modal_blocks_input(w, cx) {
                 return None;
             }
             let (editor, revision) = peer.read(cx).file_destination()?;

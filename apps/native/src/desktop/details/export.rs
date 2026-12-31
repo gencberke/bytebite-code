@@ -119,7 +119,7 @@ impl Desktop {
         if !self.submissions.read(cx).online
             || self.state(cx).covered()
             || self.closing()
-            || self.switching_peer
+            || self.state(cx).switching_peer
             || self.storage_unavailable(cx)
             || tab.sending.is_some()
             || tab.uncertain

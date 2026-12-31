@@ -126,7 +126,7 @@ impl Desktop {
             || self.closing()
             || (back && self.state(cx).workspace_covered())
             || self.search.is_some()
-            || self.switching_peer
+            || self.state(cx).switching_peer
         {
             return None;
         }
@@ -196,7 +196,7 @@ impl Desktop {
         if !self.can_select_tab(cx) || !self.can_leave_page(cx) || !self.dismiss(cx) {
             return;
         }
-        self.navigation.revision += 1;
+        self.moved(cx);
         let visit = match self.navigation.places[index].clone() {
             Place::Local(session) => return self.request_selection(session, Some(index), cx),
             Place::Reader(visit) => visit,

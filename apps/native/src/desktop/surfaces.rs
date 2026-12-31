@@ -75,7 +75,7 @@ impl Desktop {
         self.dismiss_attachment(cx);
         self.sidebar.update(cx, |s, _| s.sidebar_state.dismiss());
         self.preparing = None;
-        self.checkout = None;
+        self.set_checkout(None, cx);
         match self.window_state.update(cx, |state, _| state.close_menu()) {
             Some(Popover::Detail) => self.details = None,
             Some(Popover::Model(_)) => self.model_picker = None,
@@ -344,7 +344,7 @@ impl Desktop {
                     return;
                 }
                 let prepared = this.preparing.take();
-                this.checkout = None;
+                this.set_checkout(None, cx);
                 this.window_state.update(cx, |state, _| state.close_menu());
                 match event {
                     CheckoutEvent::Switching | CheckoutEvent::Close => {}
@@ -420,7 +420,7 @@ impl Desktop {
         self.pages.cover();
         self.window_state
             .update(cx, |state, _| state.popover = Some(Popover::Checkout));
-        self.checkout = Some(editor.clone());
+        self.set_checkout(Some(editor.clone()), cx);
         if let Some(request) = request {
             editor.update(cx, |v, cx| v.prepare(request, cx));
         } else {

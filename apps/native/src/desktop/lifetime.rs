@@ -121,7 +121,7 @@ impl Desktop {
             cx.notify();
             return false;
         }
-        !self.switching_peer
+        !self.state(cx).switching_peer
             && !self.importing()
             && self.state(cx).layout
                 .keys()

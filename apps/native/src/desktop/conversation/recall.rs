@@ -36,7 +36,7 @@ impl Desktop {
             || !via.accepts(row)
             || self.is_side(key, cx)
             || self.composer_read_only(key, cx)
-            || self.checkout.is_some()
+            || self.state(cx).checkout
             || tab.archive.is_some()
             || tab.opening.is_some()
             || tab.pending_branch.is_some()
