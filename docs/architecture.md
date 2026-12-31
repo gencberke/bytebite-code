@@ -134,10 +134,13 @@ Any change to engine or host structure keeps these:
   [window rules](reference/native-rust-ownership.md#inside-the-window) explain
   why.
 
-Extract engine decisions one concrete command family at a time: give the
-decision only the inputs it needs and have it return proposed changes, receipt
-and effects, while admission revalidation, serialization, the writer and
-transition ordering stay where they are. Do not combine a feature with a
+Each engine command is decided once, by the file that owns its concept. It
+returns a `Decision` or a `Refused`: receipt ids, proposed changes, the effect
+and what follows the commit. `Engine::decide` routes to it. `dispatch_locked`
+keeps the sequence: saved receipt, common refusals, decision, admission,
+commit, follow-ups. A new command adds a route and a decision, not another
+check there. A caller that acts on a refusal reads `CommandReceipt.refusal`,
+never its sentence. Do not combine a feature with a
 concurrency rewrite, WAL/readers, an event bus or outbox framework, or unrelated platform and infrastructure work. Structural work
 continues when the next feature needs it; unneeded restructuring does not gate M1.
 
@@ -447,8 +450,8 @@ SQLite rows or the sequence itself outside the store. Only unit tests import
 the parent module wholesale.
 
 Start with the [engine entry point](../crates/bytebite-code-engine/src/lib.rs).
-Follow a command to its handler and transition, then the effect or event
-back to the caller. Check guards before asynchronous work and again when
+Follow a command through `decide` in `command_decision.rs` to its owner, then
+its commit, `after_commit` and the effect or event back to the caller. Check guards before asynchronous work and again when
 committing its result. The [queue](../crates/bytebite-code-queue/src/lib.rs)
 proposes changes from inputs. Observation, commit and execution stay in the engine.
 

@@ -655,9 +655,10 @@ weakened to make a number fit.
 
 ## Next step
 
-Continue with slice 5, commit 4 through the end of slice 6, then stop for
-review. The owner moved the implementation to the reviewing agent on
-31 December, so a separate reviewer takes that stop.
+All nine slices are implemented and reviewed. The owner decides what happens to
+rule 4, then [step 7](native-rust-desktop.md#7-prove-upgrades-and-obtain-acceptance)
+can start. Before it, compile Windows and Linux and clear the older Clippy
+findings that keep the full check red.
 
 ## Implementation review
 
@@ -770,3 +771,75 @@ popovers. The main agent wrote the rest and compared every moved condition.
   the provider. It passes before and after the move.
 - **Not covered:** the project default row, the folder prompt, the provider
   rail and the branch button in details have no journey.
+
+### Reviews of slices 5 to 9
+
+Three independent reviewers compared old and new code on 31 December.
+
+- **Slice 5, commits 4 to 6:** no lost or repeated message, draft or Stop. A
+  Stop sent by neither a key nor the mouse no longer cleared "Esc again to
+  stop". Corrected in `b77f8551`.
+- **Slice 6:** a model picker kept a closed tab's conversation alive until the
+  next popover. Corrected in `b77f8551`.
+- **Slices 7 and 8:** no difference found.
+- **Slice 9:** the main agent compared each shared part with its copies.
+
+### Slices 7 and 8
+
+Done on 31 December in `3e3a4509..0c434e6e`.
+
+- **Structure:** `dispatch_locked` fell from 1,838 to 297 lines. It holds the
+  sequence. `Engine::decide` routes 64 commands to the file that owns them and
+  `after_commit` runs the follow-ups in one fixed order.
+- **Differs from the plan:** the next selection is part of `AfterCommit`, which
+  keeps its place in the order. Idle compaction moved with the last family,
+  because it ends in the same start.
+- **Refusals:** `CommandReceipt.refusal` has 11 cases. Ordinary refusals are
+  saved, so an older build's receipt has no type. Repeating a Remote queue
+  action refused before the update now shows the general refusal. Remote wire
+  bytes are unchanged.
+- **Still compared as text:** "Session unavailable" in `peer/stream.rs` needs a
+  Remote contract change. `agent_messages.rs` looks for "worktree" and
+  `limit_recovery.rs` compares two sentences.
+- **`ingest_turn_event`:** the same form fits. It is still 930 lines, returns
+  early in 54 places and matches the event again before, during and after its
+  decision. It runs for every streamed event, so do it apart from tuning and
+  measure streaming before and after.
+
+### Slice 9
+
+Done on 31 December in `c8df67b9..ef90fed0`.
+
+- **Shared:** `SelectedExecutable` for Claude, Antigravity and OpenCode. Open
+  requests, token counts, the Stop wait and task lists in `bytebite-code-acp`.
+  One development-only endpoint suite for all four adapters.
+- **Kept apart:** Codex executable selection, both ACP `Turn` types and read
+  loops, steering, and what each provider calls a finished step.
+- **Tests:** the list of 700 test names is the same before and after.
+
+### The whole phase
+
+Measured from `d706b08e` to `0c434e6e`.
+
+| | Start | End |
+| --- | ---: | ---: |
+| Lines in `impl Desktop` | about 30,400 | 14,084 |
+| Methods on `Desktop` | 690 | 387 |
+| Lines in `dispatch_locked` | 1,838 | 297 |
+
+- **Rule 4 was not met.** Production Rust grew by about 2,555 lines: the native
+  app by 2,541 and its client by 229, while the engine fell by 243 and the
+  adapters by 13. Test code fell by 13. Slices 1 to 5 caused the growth, as the
+  first review explains. The owner decides whether to accept it.
+- **App evidence:** on `0c434e6e`, 442 native unit tests and 59 journeys
+  passed. `stream-reply`, `long-reply` and `tail-reply` copy text, and like the
+  focused journeys above they time out with `--background` on old and new builds.
+- **Suites on the merged tree:** client, contracts, queue, the in-crate engine
+  tests (502), nine engine targets, `engine_sessions` for Claude, OpenCode and
+  Antigravity, and `agent_endpoint` for Codex and Claude. The other targets
+  passed on the identical engine and adapter sources before the merge. No
+  native, client, engine or adapter test name was removed in the phase.
+- **Full check:** not run. Its Clippy step fails on findings older than this
+  phase: 102 in the native app and client, and `needless_bool` in the contracts
+  and Codex crates.
+- **Not covered:** Windows and Linux were not built.
