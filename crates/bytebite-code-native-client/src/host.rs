@@ -130,7 +130,8 @@ impl Host {
             (directory, owner)
         };
         // Only the profile owner may install process-wide diagnostics. A
-        // missing or redirected log folder must not block engine recovery.
+        // missing or redirected log folder must not block engine recovery. The
+        // hook then keeps its reports in the profile folder itself.
         if let Some(revision) = revision {
             crash::install(&directory, revision);
         }

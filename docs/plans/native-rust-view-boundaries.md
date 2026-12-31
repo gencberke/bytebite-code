@@ -254,7 +254,9 @@ for step 6. Motion and frame scheduling are unchanged.
 
 The process owner installs the hook after claiming the profile and before
 opening the engine. Only the last five panic reports belong in
-`diagnostics/crashes`. Diagnostics are local and best effort. Windows pins
+`diagnostics/crashes`. If that folder is unusable, a panic tries it once more and
+then keeps its report in the verified profile folder. Diagnostics are local and
+best effort. Windows pins
 the existing log parent and creates a private child without changing inherited
 permissions. Unix uses the open directory for creation, inspection and
 removal. The independent recovery review identified both issues. File type
