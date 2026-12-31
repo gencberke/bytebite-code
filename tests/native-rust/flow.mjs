@@ -581,7 +581,7 @@ try {
   const sideLock = name === 'side-stop-locked'
   const blockRead = sideLock || name === 'stop-before-receipt-locked'
   if (
-    (blockRead || name === 'draft-write-retry' || name === 'quit-composing') &&
+    (blockRead || name.startsWith('draft-write-') || name === 'quit-composing') &&
     (await observed(eventsFile, '"name":"begin-lock"'))
   ) {
     // Only the disposable composer is locked. IMMEDIATE permits draft reads.
@@ -595,7 +595,7 @@ try {
       db.exec(blockRead ? 'BEGIN EXCLUSIVE' : 'BEGIN IMMEDIATE')
       const read = db.prepare('SELECT target, draft, attempts FROM composer ORDER BY scope, target')
       const before = read.all()
-      if (sideLock) {
+      if (sideLock || name === 'draft-write-replaced') {
         assert.ok(before.length > 0)
         for (const row of before) assert.deepEqual(JSON.parse(row.attempts), [])
       } else {

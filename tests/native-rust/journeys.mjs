@@ -4324,6 +4324,24 @@ export const journeys = {
       capture
     ]
   },
+  // Selecting another Session replaces the tab whose draft just became saveable.
+  'draft-write-replaced': {
+    reply: 'Completed',
+    steps: [
+      ...twoListedSessions(),
+      { op: 'mark', name: 'begin-lock' },
+      { op: 'await_signal', name: 'locked' },
+      { op: 'text', text: 'Keep editing' },
+      wait({ fault: true, draft_bytes: 12 }),
+      { op: 'mark', name: 'refused' },
+      { op: 'await_signal', name: 'writable' },
+      press('session_up'),
+      wait({ turns: 2, editor: true, draft_bytes: 0, fault: false }),
+      press('session_down'),
+      wait({ draft_bytes: 12, fault: false }),
+      { op: 'check_draft', text: 'Keep editing' }
+    ]
+  },
   'history-race': {
     reply: 'Completed',
     steps: [

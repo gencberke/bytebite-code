@@ -866,12 +866,22 @@ impl Desktop {
             cx.notify();
             return false;
         }
-        self.allow_queue_close(key, cx)
+        self.can_leave_edits(key, cx)
     }
 
     fn can_remove_tab(&mut self, key: TabId, cx: &mut Cx) -> bool {
-        self.ready_to_remove(key, cx)
-            && (self.readers.contains(key) || self.tabs[&key].update(cx, |tab, cx| tab.persist(cx)))
+        if !self.ready_to_remove(key, cx) {
+            return false;
+        }
+        if self.readers.contains(key) {
+            return true;
+        }
+        let saved = self.tabs[&key].update(cx, |tab, cx| tab.persist(cx));
+        if saved {
+            // The tab can be gone before the window hears its own event.
+            self.settle_draft_notices(cx);
+        }
+        saved
     }
 
     pub(super) fn remove_tab(&mut self, key: TabId, cx: &mut App) -> Option<Entity<Conversation>> {
