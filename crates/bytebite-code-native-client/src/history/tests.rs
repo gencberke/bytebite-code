@@ -1146,3 +1146,121 @@ fn an_item_jump_keeps_requests_and_does_not_bridge_a_gap_during_replay() {
     );
     assert!(history.contains_item("s", "engine", "turn-1", "call"));
 }
+
+#[test]
+fn a_page_out_of_view_releases_old_turns_and_keeps_its_place_and_live_end() {
+    let mut h = view();
+    h.before = None;
+    let changed = |position, sequence| EngineEvent {
+        sequence,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(position)),
+        },
+    };
+    for position in 2..=20 {
+        h.apply(&changed(position, position + 20));
+    }
+    let held = h.weight();
+    let half = Weight {
+        bytes: held.bytes / 2,
+        entries: 0,
+    };
+    let window = h.window();
+    let kept = h.turns[15].id.clone();
+
+    // The reader needs everything from index 3 on, whatever the limit asks.
+    let left = h.release_older(3, half);
+    assert_eq!(h.turns.len(), 17);
+    assert!(!left.is_zero());
+    assert_eq!(h.window(), window.start + 3..window.end);
+    assert!(h.release_older(15, left).is_zero());
+    assert!(h.weight().bytes <= held.bytes - half.bytes);
+    assert!(h.turns.len() > 5 && h.turns.iter().any(|t| t.id == kept));
+    let first = &h.turns[0];
+    let anchor = Boundary::Anchor {
+        id: first.id.clone(),
+        position: first.position,
+    };
+    assert_eq!(h.before, Some(anchor.clone()));
+    assert!(!h.has_newer && !h.limited);
+
+    let older = |sequence| {
+        let position = first_position(&anchor) - 1;
+        let id = Some(format!("turn-{position}"));
+        Older {
+            cursor: Some(anchor.clone()),
+            turns: page(None, vec![turn(position)], sequence),
+            children: vec![(
+                page(id.clone(), vec![], sequence),
+                page(id, vec![], sequence),
+            )],
+        }
+    };
+    let end = h.window().end;
+    h.apply(&changed(21, 41));
+    assert_eq!(h.window().end, end + 1);
+    assert_eq!(h.try_prepend(older(39)), Err(PageError::Stale));
+    assert_eq!(h.try_prepend(older(41)), Ok(1));
+
+    // Even without a place to keep, the last Turn stays.
+    h.release_older(usize::MAX, h.weight());
+    assert_eq!(h.turns.last().unwrap().id, "turn-21");
+    assert_eq!(h.turns.len(), 1);
+}
+
+fn first_position(boundary: &Boundary) -> u32 {
+    match boundary {
+        Boundary::Anchor { position, .. } => *position,
+        _ => panic!("expected a retained row"),
+    }
+}
+
+#[test]
+fn replacing_an_item_drops_only_the_bytes_of_its_file_page() {
+    let mut h = view();
+    let descriptor: HistoryPage<bytebite_code_contracts::HistoryFileChange> =
+        page(Some("reply".into()), vec![], 12);
+    h.files.insert("reply".into(), descriptor);
+    h.recount();
+    let mut item = h.items["turn-1"][0].clone();
+    item.completed = true;
+    h.apply(&EngineEvent {
+        sequence: 30,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(item),
+        },
+    });
+    assert!(h.files.is_empty());
+    let counted = h.bytes;
+    h.recount();
+    // The key and its separator stay counted, never the other way around.
+    assert!(counted >= h.bytes && counted - h.bytes < 16);
+}
+
+#[test]
+fn text_reaches_an_item_in_any_resident_turn() {
+    let mut h = view();
+    h.apply(&EngineEvent {
+        sequence: 16,
+        update: EngineUpdate::TurnChanged {
+            session_id: "s".into(),
+            turn: Box::new(turn(2)),
+        },
+    });
+    let mut newer = h.items["turn-1"][0].clone();
+    newer.id = "newer".into();
+    newer.turn_id = "turn-2".into();
+    h.apply(&EngineEvent {
+        sequence: 17,
+        update: EngineUpdate::ItemChanged {
+            session_id: "s".into(),
+            item: Box::new(newer),
+        },
+    });
+    for (sequence, turn, id) in [(18, "turn-2", "newer"), (19, "turn-1", "reply")] {
+        h.apply(&outside_fragment(id, sequence));
+        assert_ne!(h.items[turn][0].text.text_ref.revision, "1", "{id}");
+    }
+}

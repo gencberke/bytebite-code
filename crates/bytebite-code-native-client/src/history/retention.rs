@@ -6,6 +6,45 @@ use super::{BYTE_LIMIT, Boundary, ENTRY_LIMIT, History, HistoryItem, encoded};
 // admission limit for explicit reads.
 const STREAM_TARGET: usize = BYTE_LIMIT - 512 * 1024;
 
+/// What loaded pages hold, for a limit over several of them.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Weight {
+    pub(super) entries: usize,
+    pub(super) bytes: usize,
+}
+
+impl Weight {
+    /// The most that one page may hold.
+    pub const PAGE: Self = Self {
+        entries: ENTRY_LIMIT,
+        bytes: BYTE_LIMIT,
+    };
+
+    pub fn over(self, limit: Self) -> Self {
+        Self {
+            entries: self.entries.saturating_sub(limit.entries),
+            bytes: self.bytes.saturating_sub(limit.bytes),
+        }
+    }
+
+    pub fn bytes(self) -> usize {
+        self.bytes
+    }
+
+    pub fn is_zero(self) -> bool {
+        self == Self::default()
+    }
+}
+
+impl std::iter::Sum for Weight {
+    fn sum<I: Iterator<Item = Self>>(weights: I) -> Self {
+        weights.fold(Self::default(), |a, b| Self {
+            entries: a.entries + b.entries,
+            bytes: a.bytes + b.bytes,
+        })
+    }
+}
+
 struct Budget {
     byte_limit: usize,
     entries: usize,
@@ -83,6 +122,43 @@ impl History {
         for item in &self.items[&turn.id] {
             self.release_item(budget, item);
         }
+    }
+
+    pub fn weight(&self) -> Weight {
+        Weight {
+            entries: self.entries(),
+            bytes: self.bytes,
+        }
+    }
+
+    /// Forget the oldest Turns of a page out of view, but none from index
+    /// `keep` on. Paging back reads them again, and live updates still land
+    /// at the end. Returns what is left of `excess`.
+    pub fn release_older(&mut self, keep: usize, excess: Weight) -> Weight {
+        let held = self.weight();
+        let target = held.over(excess);
+        let mut budget = Budget {
+            byte_limit: target.bytes,
+            entries: held.entries,
+            bytes: held.bytes,
+        };
+        let keep = keep.min(self.turns.len().saturating_sub(1));
+        let mut start = 0;
+        while start < keep && (budget.entries > target.entries || budget.bytes > target.bytes) {
+            self.release_turn(&mut budget, start);
+            start += 1;
+        }
+        if start > 0 {
+            self.forget_prefix(start);
+            // A page read before this point may join a boundary that is gone.
+            self.unseen = self.unseen.max(self.through);
+            self.bytes = budget.bytes;
+        }
+        Weight {
+            entries: budget.entries,
+            bytes: budget.bytes,
+        }
+        .over(target)
     }
 
     pub(super) fn trim(&mut self, following: bool) {

@@ -6,6 +6,7 @@ mod live;
 mod retention;
 mod tasks;
 pub use live::control_event;
+pub use retention::Weight;
 pub use tasks::TaskRoster;
 #[cfg(test)]
 mod tests;

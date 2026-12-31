@@ -166,11 +166,24 @@ impl History {
                 trim_start_bytes,
                 output_dropped_bytes,
             } if session_id == id => {
-                let Some(item) = self
-                    .items
-                    .values_mut()
-                    .find_map(|items| items.iter_mut().rev().find(|i| i.id == *item_id))
-                else {
+                // Streaming text belongs to the last Turn. Only text of older
+                // or unloaded Items has to look through the whole page.
+                let last = self.turns.last().map(|turn| turn.id.as_str());
+                let last = last.filter(|turn| {
+                    let rows = self.items.get(*turn);
+                    rows.is_some_and(|rows| rows.iter().rev().any(|i| i.id == *item_id))
+                });
+                let item = match last {
+                    Some(turn) => self
+                        .items
+                        .get_mut(turn)
+                        .and_then(|rows| rows.iter_mut().rev().find(|i| i.id == *item_id)),
+                    None => self
+                        .items
+                        .values_mut()
+                        .find_map(|rows| rows.iter_mut().rev().find(|i| i.id == *item_id)),
+                };
+                let Some(item) = item else {
                     self.mark_unseen(item_id, seq);
                     return;
                 };
@@ -369,8 +382,9 @@ impl History {
         // File descriptors have their own collection revision. Even an
         // otherwise identical Item update can replace a saved patch.
         self.item_reads.insert(item.id.clone(), seq);
-        if self.files.remove(&item.id).is_some() {
-            self.recount();
+        if let Some(page) = self.files.remove(&item.id) {
+            // Its key and separators stay counted until the next recount.
+            self.bytes = self.bytes.saturating_sub(encoded(&page));
         }
     }
 }
