@@ -58,7 +58,7 @@ impl Desktop {
         };
         let questions = &group.questions;
         let i = state.step;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let color = p.agent_question();
         if questions.len() != form.editors.len() || i >= questions.len() {
             return caption("This question could not be displayed.", p);

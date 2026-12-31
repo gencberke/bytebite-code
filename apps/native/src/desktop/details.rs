@@ -686,7 +686,7 @@ impl Desktop {
                 line()
                     .child(sidebar::provider_mark(
                         &session.provider,
-                        self.style.preferences.provider_colors,
+                        cx.global::<Appearance>().preferences.provider_colors,
                         p,
                     ))
                     .child(div().min_w_0().flex_1().child(name)),

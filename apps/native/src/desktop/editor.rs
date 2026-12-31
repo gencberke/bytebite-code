@@ -105,7 +105,7 @@ impl Desktop {
         }
         let desktop = cx.weak_entity();
         let retry = attempt.clone();
-        Some(attempt.view(self.palette, move |window, cx| {
+        Some(attempt.view(Palette::current(cx), move |window, cx| {
             let _ = desktop.update(cx, |this, cx| {
                 if !this.covered() && this.visible_tabs().any(|tab| tab == key) {
                     this.activate(key, window, cx);

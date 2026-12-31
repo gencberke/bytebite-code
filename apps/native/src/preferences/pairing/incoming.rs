@@ -81,16 +81,17 @@ impl Preferences {
         let seconds = remaining(request);
         let busy = !ready || !self.can_review_request() || seconds == 0;
         let mut card = self
-            .card()
+            .card(cx)
             .gap_2()
             .p_4()
             .child(format!("{} wants to use this computer", request.label))
             .child(self.note(
                 "Allow it only if you just asked from that device and it shows the same number.",
+                cx,
             ))
             .child(
                 div()
-                    .bg(self.palette.code)
+                    .bg(Palette::current(cx).code)
                     .p_3()
                     .rounded_md()
                     .text_center()
@@ -132,12 +133,13 @@ impl Preferences {
                         cx.notify();
                     }
                 }));
-            card = card.child(self.row(MANAGE_SESSIONS, MANAGE_DESCRIPTION, toggle));
+            card = card.child(self.row(MANAGE_SESSIONS, MANAGE_DESCRIPTION, toggle, cx));
             card = card.child(self.note(
                 "It sees your messages and changes, and agents it starts run commands here.",
+                cx,
             ));
         }
-        let mut buttons = actions().child(self.note(format!("Expires in {seconds}s")));
+        let mut buttons = actions().child(self.note(format!("Expires in {seconds}s"), cx));
         for (approve, label) in [(false, "Deny"), (true, "Numbers match, allow")] {
             let displayed = displayed.clone();
             buttons = buttons.child(

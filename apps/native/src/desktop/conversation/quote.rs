@@ -130,7 +130,7 @@ impl Saved {
 impl Desktop {
     pub(in crate::desktop) fn review_controls(&self, key: TabId, cx: &Cx) -> Vec<Stateful<Div>> {
         let tab = &self.tabs[&key];
-        let p = self.palette;
+        let p = Palette::current(cx);
         let entries: Rc<[ReviewComment]> = tab.draft.comments.clone().into();
         let editable = !self.composer_read_only(key, cx)
             && tab.archive.is_none()
@@ -281,7 +281,7 @@ impl Desktop {
         let parent = parent.clone();
         let turn_id = item.turn_id.clone();
         let revision = item.text.text_ref.clone();
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let label = if saved {
             "In main draft"
         } else {

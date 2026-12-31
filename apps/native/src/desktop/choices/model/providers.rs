@@ -54,8 +54,11 @@ impl Desktop {
                 continue;
             }
             let label = self.instance_label(check, cx);
-            let symbol =
-                sidebar::provider_mark(&check.provider, self.style.preferences.provider_colors, p);
+            let symbol = sidebar::provider_mark(
+                &check.provider,
+                cx.global::<Appearance>().preferences.provider_colors,
+                p,
+            );
             if locked {
                 rail = rail.child(
                     row()

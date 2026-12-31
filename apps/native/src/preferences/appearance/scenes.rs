@@ -35,7 +35,7 @@ impl Preferences {
             .look
             .stills_settings
             .as_ref()
-            .is_some_and(|(a, dark)| a == &self.appearance && *dark == self.palette.dark)
+            .is_some_and(|(a, dark)| a == &self.appearance && *dark == Palette::current(cx).dark)
         {
             return;
         }
@@ -60,14 +60,14 @@ impl Preferences {
             self.look.stills[index].update(cx, |still, cx| {
                 still.copy_custom_from(source.read(cx));
                 still.set_moment(Some(0), cx);
-                still.configure(&settings, self.palette.dark, true, cx);
+                still.configure(&settings, Palette::current(cx).dark, true, cx);
             });
         }
-        self.look.stills_settings = Some((self.appearance.clone(), self.palette.dark));
+        self.look.stills_settings = Some((self.appearance.clone(), Palette::current(cx).dark));
     }
 
     fn scene_picture(&self, cx: &Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let session = self.look.session;
         let width = (self.content_width() - 24.).max(1.);
         let mut mode = actions()
@@ -92,13 +92,15 @@ impl Preferences {
                             .border_1()
                             .border_color(p.border)
                     })
-                    .child(self.note(label).font_weight(FontWeight::MEDIUM).text_color(
-                        if session == next {
-                            p.foreground
-                        } else {
-                            p.muted
-                        },
-                    ))
+                    .child(
+                        self.note(label, cx)
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(if session == next {
+                                p.foreground
+                            } else {
+                                p.muted
+                            }),
+                    )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.look.session = next;
                         this.configure_scene(cx);
@@ -116,12 +118,12 @@ impl Preferences {
             .when(!session || self.appearance.scene_in_sessions, |frame| {
                 frame.child(self.scene.clone())
             })
-            .child(self.preview_message(width / 1200., !session, false))
+            .child(self.preview_message(width / 1200., !session, false, cx))
             .child(mode)
     }
 
     fn scene_picker(&self, cx: &Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut group = div()
             .flex()
             .flex_col()
@@ -174,7 +176,7 @@ impl Preferences {
                             .items_center()
                             .child(preview)
                             .child(
-                                self.note(label.clone())
+                                self.note(label.clone(), cx)
                                     .text_center()
                                     .w_full()
                                     .truncate()
@@ -239,26 +241,27 @@ impl Preferences {
                     .tooltip("Refresh scenes")
                     .on_click(cx.listener(|this, _, _, cx| this.enter_scene(cx))),
             );
-        let mut card = self.card().child(self.row(
+        let mut card = self.card(cx).child(self.row(
             "Create a scene",
             "Copy the prompt and give it to any coding agent. The scene it draws joins the list.",
             controls,
+            cx,
         ));
         if let NewSessionScene::Custom(file) = &self.appearance.new_session_scene
             && !source.custom_scenes().iter().any(|(f, _)| f == file)
         {
-            card = card.child(self.note(format!("{file} (unavailable)")).px_4().pb_2());
+            card = card.child(self.note(format!("{file} (unavailable)"), cx).px_4().pb_2());
         }
         for warning in source.problems() {
-            card = card.child(self.error(warning.clone()).px_4().pb_2());
+            card = card.child(self.error(warning.clone(), cx).px_4().pb_2());
         }
-        self.described_section("Your scenes", "", card)
+        self.described_section("Your scenes", "", card, cx)
     }
 
     pub(in crate::preferences) fn scene_page(&self, cx: &Context<Self>) -> Div {
         let a = &self.appearance;
         let drawn = a.new_session_scene != NewSessionScene::None;
-        let mut card = self.card().child(
+        let mut card = self.card(cx).child(
             div()
                 .flex()
                 .flex_col()
@@ -267,7 +270,7 @@ impl Preferences {
                 .py_2()
                 .child(self.scene_picture(cx))
                 .when(drawn && self.look.session && !a.scene_in_sessions, |el| {
-                    el.child(self.note("Turn on Show in sessions to see the scene here."))
+                    el.child(self.note("Turn on Show in sessions to see the scene here.", cx))
                 })
                 .child(self.scene_picker(cx)),
         );

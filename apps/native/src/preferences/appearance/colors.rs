@@ -146,7 +146,7 @@ impl Preferences {
                 WindowAppearance::Dark | WindowAppearance::VibrantDark
             ),
         };
-        let p = self.palette;
+        let p = Palette::current(cx);
         if let Some(fields) = &self.look.fields
             && fields.dark == dark
         {
@@ -217,7 +217,7 @@ impl Preferences {
                         }
                         return;
                     };
-                    if next != hex(kind.value(this.palette)) {
+                    if next != hex(kind.value(Palette::current(cx))) {
                         this.appearance_change(cx, |a| recolor(a, dark, kind, next.clone()));
                     }
                     if commit && text.as_str() != next {
@@ -271,7 +271,7 @@ impl Preferences {
         let own_sidebar = custom
             .as_ref()
             .is_some_and(|colors| colors.sidebar.is_some());
-        let mut card = self.card();
+        let mut card = self.card(cx);
         for Field {
             kind,
             picker,
@@ -280,7 +280,10 @@ impl Preferences {
         {
             let label = kind.label();
             let mut detail = kind.description(own_sidebar).to_owned();
-            let contrast = ratio(kind.value(self.palette), self.palette.background);
+            let contrast = ratio(
+                kind.value(Palette::current(cx)),
+                Palette::current(cx).background,
+            );
             match kind {
                 Color::Accent if contrast < 3. => {
                     detail.push_str(" Buttons and switches are hard to see on this background.")
@@ -320,7 +323,7 @@ impl Preferences {
                             .aria_label(format!("{label} color value")),
                     ),
                 );
-            card = card.child(self.row(label, &detail, control));
+            card = card.child(self.row(label, &detail, control, cx));
         }
         card = card
             .child(
@@ -337,9 +340,10 @@ impl Preferences {
                             div()
                                 .w(px(32.))
                                 .text_right()
-                                .text_color(self.palette.muted)
+                                .text_color(Palette::current(cx).muted)
                                 .child(format!("{:.0}", fields.contrast.read(cx).value().start())),
                         ),
+                    cx,
                 ),
             )
             .child(self.toggle(
@@ -357,14 +361,15 @@ impl Preferences {
                 "For light mode. Dark mode keeps its own."
             },
             card,
+            cx,
         )
     }
 
-    pub(super) fn shown_dark(&self) -> bool {
+    pub(super) fn shown_dark(&self, cx: &App) -> bool {
         self.look
             .fields
             .as_ref()
-            .map_or(self.palette.dark, |fields| fields.dark)
+            .map_or(Palette::current(cx).dark, |fields| fields.dark)
     }
 }
 

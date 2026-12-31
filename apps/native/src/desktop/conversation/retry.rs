@@ -150,7 +150,7 @@ impl Desktop {
             return None;
         }
         if self.is_side(key, cx) {
-            return self.side_try_again(key, turn, transcript(self.palette), cx);
+            return self.side_try_again(key, turn, transcript(Palette::current(cx)), cx);
         }
         let target = self.retry_target(key, cx)?;
         if target.message.turn_id != turn.id
@@ -170,7 +170,7 @@ impl Desktop {
         let button = button(
             format!("retry-turn-{key}-{}", turn.id),
             "Try again",
-            transcript(self.palette),
+            transcript(Palette::current(cx)),
             cx,
             move |this, w, cx| this.retry_message(key, generation, &target, w, cx),
         )

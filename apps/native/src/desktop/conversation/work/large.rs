@@ -181,7 +181,14 @@ impl Desktop {
             key, item, &id, index, count, raw, dropped, color, window, cx,
         );
         if count > 1 {
-            body = body.child(pager(&id, page, index, count, transcript(self.palette), cx));
+            body = body.child(pager(
+                &id,
+                page,
+                index,
+                count,
+                transcript(Palette::current(cx)),
+                cx,
+            ));
         }
         body
     }
@@ -214,7 +221,7 @@ impl Desktop {
         };
         let sequence = history.item_sequence(&item.turn_id, &item.id);
         let (page, index, state) = mounted_page(&id, sequence, count, window, cx);
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let mut body = column().w_full().gap(px(4.));
         let read = state.read(cx);
         if read.needs_page(value, dropped) {

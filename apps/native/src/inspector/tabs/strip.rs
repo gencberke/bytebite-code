@@ -156,7 +156,7 @@ impl Inspector {
         cx.stop_propagation();
     }
     pub fn tabs(&mut self, cx: &mut Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let generation = self.generation;
         self.tabs.sync_focus(cx);
         let deck = &self.tabs.deck;
@@ -509,13 +509,13 @@ impl Inspector {
             .min_w_0()
             .p(px(16.))
             .gap(px(8.))
-            .text_size(px(self.palette.ui_size))
+            .text_size(px(Palette::current(cx).ui_size))
             .line_height(px(20.));
         let (Some(input), Some(session)) = (&self.tabs.search, &self.session) else {
             return page;
         };
         let generation = self.generation;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let focus = input.clone();
         let escape = input.clone();
         page = page.child(

@@ -586,21 +586,22 @@ impl Preferences {
                 let name = profile
                     .as_ref()
                     .map_or("Claude Code", |p| p.display_name.as_str());
-                let card = self.card().child(
+                let card = self.card(cx).child(
                     self.row(
                         "Email (optional)",
                         &format!("Pre-fill the Claude sign-in page for {name}."),
                         div()
                             .w(px(240.))
                             .child(Input::new(email).aria_label("Account email")),
+                        cx,
                     ),
                 );
                 let available = self.can_prefill(instance, profile.as_ref());
                 let field = email.entity_id();
                 column()
-                    .child(self.section("Sign in to Claude Code", card))
+                    .child(self.section("Sign in to Claude Code", card, cx))
                     .when(!available, |el| {
-                        el.child(self.note("Sign-in is no longer available for this account."))
+                        el.child(self.note("Sign-in is no longer available for this account.", cx))
                     })
                     .child(
                         actions().child(cancel).child(
@@ -635,11 +636,12 @@ impl Preferences {
                 advanced,
             } => {
                 let busy = saving.is_some();
-                let mut card = self.card();
+                let mut card = self.card(cx);
                 card = card.child(self.row(
                     "Account name",
                     "",
                     div().w(px(240.)).child(Input::new(name).disabled(busy)),
+                    cx,
                 ));
                 if original.is_none() {
                     if *driver == ProviderDriver::Claude {
@@ -647,6 +649,7 @@ impl Preferences {
                             "Email (optional)",
                             "Pre-fills the Claude sign-in page.",
                             div().w(px(240.)).child(Input::new(email).disabled(busy)),
+                            cx,
                         ));
                     }
                     card = card.child(
@@ -680,6 +683,7 @@ impl Preferences {
                             "Configuration folder",
                             "Leave empty for a private folder managed by ByteBite Code.",
                             div().w(px(240.)).child(Input::new(home).disabled(busy)),
+                            cx,
                         ));
                     }
                 }
@@ -691,11 +695,12 @@ impl Preferences {
                             div()
                                 .w(px(240.))
                                 .child(Input::new(executable).disabled(busy)),
+                            cx,
                         ),
                     );
                 }
                 let section = if original.is_some() {
-                    self.section("Edit account", card)
+                    self.section("Edit account", card, cx)
                 } else {
                     let title = match driver {
                         ProviderDriver::Codex => "Add another Codex account",
@@ -705,6 +710,7 @@ impl Preferences {
                         title,
                         "You sign in with the provider in your browser next.",
                         card,
+                        cx,
                     )
                 };
                 column().child(section).child(
@@ -748,11 +754,11 @@ impl Preferences {
                         .any(|c| c.provider_instance == *instance && idle(c));
                 let instance = instance.clone();
                 let profile = profile.clone();
-                self.card()
+                self.card(cx)
                     .p_4()
                     .gap_3()
                     .child(format!("Remove {name}?"))
-                    .child(self.note(detail))
+                    .child(self.note(detail, cx))
                     .child(
                         actions().child(cancel).child(
                             button("confirm-remove", label, cx, move |this, _, cx| {
@@ -920,11 +926,11 @@ impl Preferences {
             .map(|p| p.display_name.clone())
             .unwrap_or_else(|| provider_name(&check.provider).to_owned());
         let in_setup = self.in_setup(instance);
-        let (label, icon, color) = status(check, self.onboarding, self.palette);
+        let (label, icon, color) = status(check, self.onboarding, Palette::current(cx));
         let label_color = if self.onboarding {
-            self.palette.muted
+            Palette::current(cx).muted
         } else {
-            self.palette.foreground
+            Palette::current(cx).foreground
         };
         let mut status_line = div()
             .flex()
@@ -938,12 +944,12 @@ impl Preferences {
                     .text_color(color)
                     .flex_shrink_0(),
             )
-            .child(self.note(label).flex_shrink_0().text_color(label_color));
+            .child(self.note(label, cx).flex_shrink_0().text_color(label_color));
         if !self.onboarding
             && let Some(version) = version_label(check)
         {
             status_line = status_line.child(
-                self.note(version.to_owned())
+                self.note(version.to_owned(), cx)
                     .flex_shrink_1()
                     .min_w_0()
                     .truncate(),
@@ -1145,7 +1151,7 @@ impl Preferences {
             |p| format!("{command} · {}", p.config_home),
         );
         let mut row = div().flex().flex_col().child(if in_setup {
-            self.setup_lines(check, name, controls)
+            self.setup_lines(check, name, controls, cx)
         } else if self.onboarding {
             div()
                 .flex()
@@ -1156,7 +1162,7 @@ impl Preferences {
                 .gap_2()
                 .px_4()
                 .py_2()
-                .child(self.settings_provider_mark(&check.provider))
+                .child(self.settings_provider_mark(&check.provider, cx))
                 .child(div().min_w_0().truncate().child(name))
                 .child(controls)
         } else {
@@ -1175,15 +1181,15 @@ impl Preferences {
                         .items_center()
                         .justify_center()
                         .rounded_md()
-                        .bg(self.palette.code)
-                        .child(self.settings_provider_mark(&check.provider)),
+                        .bg(Palette::current(cx).code)
+                        .child(self.settings_provider_mark(&check.provider, cx)),
                 )
                 .child(
                     div()
                         .flex_1()
                         .min_w_0()
                         .child(div().truncate().child(name))
-                        .child(self.note(command).truncate()),
+                        .child(self.note(command, cx).truncate()),
                 )
                 .child(controls)
         });
@@ -1203,10 +1209,10 @@ impl Preferences {
                 && Some(*reason) != setup_error
                 && !(setup_error.is_some() && check.failure == Some(Failure::SignedOut))
         }) {
-            row = row.child(self.note(reason.to_owned()).px_4().pb_2());
+            row = row.child(self.note(reason.to_owned(), cx).px_4().pb_2());
         }
         if let Some(reason) = setup_error {
-            row = row.child(self.note(reason.to_owned()).px_4().pb_2());
+            row = row.child(self.note(reason.to_owned(), cx).px_4().pb_2());
         }
         row = row.children(instructions);
         if !self.onboarding
@@ -1221,12 +1227,15 @@ impl Preferences {
         if let Some(form) = &self.profile_form {
             return self.profile_page(form, cx);
         }
-        let mut rows = self.card();
+        let mut rows = self.card(cx);
         if self.checks.is_empty() {
             rows = rows.child(
-                self.note("No agents in your list. Add one below or continue and add it later.")
-                    .px_4()
-                    .py_3(),
+                self.note(
+                    "No agents in your list. Add one below or continue and add it later.",
+                    cx,
+                )
+                .px_4()
+                .py_3(),
             );
         }
         let mut ordered = self.checks.iter().collect::<Vec<_>>();
@@ -1340,7 +1349,7 @@ impl Preferences {
             .gap_3()
             .px_4()
             .child(
-                self.note(intro)
+                self.note(intro, cx)
                     .flex_basis(px(192.))
                     .flex_grow(1.)
                     .min_w_0(),
@@ -1367,20 +1376,25 @@ impl Preferences {
                     }
                 }));
             let card = self
-                .card()
+                .card(cx)
                 .child(self.row(
                     "Check for provider updates",
                     "Checks automatically. You choose when to install.",
                     switch,
+                    cx,
                 ))
                 .child(self.provider_update_actions(updates, cx));
-            page = page.child(self.section("Provider updates", card));
+            page = page.child(self.section("Provider updates", card, cx));
         }
         page
     }
 
-    pub(super) fn settings_provider_mark(&self, name: &str) -> Div {
-        crate::provider_mark::provider_mark(name, self.appearance.provider_colors, self.palette)
+    pub(super) fn settings_provider_mark(&self, name: &str, cx: &App) -> Div {
+        crate::provider_mark::provider_mark(
+            name,
+            self.appearance.provider_colors,
+            Palette::current(cx),
+        )
     }
 }
 

@@ -46,7 +46,7 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<Stateful<Div>> {
         let child = h.child_line(id)?;
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let (anchor, label, color) = match line {
             Line::Work => match child.state {
                 SubagentState::Running => {
@@ -129,7 +129,7 @@ impl Desktop {
         .text_color(p.muted)
         .child(sidebar::provider_mark(
             provider,
-            self.style.preferences.provider_colors,
+            cx.global::<Appearance>().preferences.provider_colors,
             p,
         ))
         .child(div().min_w_0().truncate().child(title.to_owned()));
@@ -171,7 +171,7 @@ impl Desktop {
                 .map(|(n, label)| format!("{n} {label}"))
                 .collect::<Vec<_>>()
                 .join(", ");
-            let p = transcript(self.palette);
+            let p = transcript(Palette::current(cx));
             let name = format!("{} subagents", ids.len());
             let fold = format!("kept-children-{key}-{turn}");
             let open = self.tabs[&key].expanded.contains(&fold);
@@ -255,7 +255,7 @@ impl Desktop {
             column()
                 .w_full()
                 .child(self.child_row(key, h, id, Line::Report(&item.id, label), cx)?)
-                .child(caption(body.to_owned(), transcript(self.palette))),
+                .child(caption(body.to_owned(), transcript(Palette::current(cx)))),
         )
     }
 }

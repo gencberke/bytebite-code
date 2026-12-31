@@ -70,7 +70,6 @@ struct Setup {
 pub struct Extensions {
     engine: LocalWorkspace,
     focus: gpui::FocusHandle,
-    palette: Palette,
     scope: Scope,
     visible: bool,
     tab: Tab,
@@ -125,7 +124,7 @@ impl Extensions {
         Self {
             engine,
             focus: cx.focus_handle(),
-            palette: Palette::new(false, false),
+
             scope: Scope::default(),
             visible: false,
             tab: Tab::Discover,
@@ -172,16 +171,10 @@ impl Extensions {
         &mut self,
         model: &Entity<Model>,
         session: Option<&str>,
-        palette: Palette,
+
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let appearance = self.palette.background != palette.background
-            || self.palette.foreground != palette.foreground
-            || self.palette.accent != palette.accent
-            || self.palette.muted != palette.muted
-            || self.palette.ui_size != palette.ui_size;
-        self.palette = palette;
         let model = model.read(cx);
         let s = &model.snapshot;
         let session = session
@@ -198,9 +191,6 @@ impl Extensions {
                 .iter()
                 .eq(s.removed_providers.iter().map(|p| &p.provider_instance))
         {
-            if appearance {
-                cx.notify();
-            }
             return;
         }
         self.visible = true;

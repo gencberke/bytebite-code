@@ -135,7 +135,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Stateful<Div> {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let tab = &self.tabs[&key];
         let source = Source {
             key,

@@ -151,7 +151,7 @@ impl Desktop {
 
     pub(super) fn import_trigger(&self, key: TabId, cx: &Cx) -> Option<Stateful<Div>> {
         let shown = self.import_target(key, cx)?;
-        let p = self.palette;
+        let p = Palette::current(cx);
         Some(
             button(
                 format!("import-session-{key}"),
@@ -377,7 +377,7 @@ impl Desktop {
         Some(
             state
                 .dialog
-                .render(self.palette, w, cx, move |this, input, w, cx| {
+                .render(Palette::current(cx), w, cx, move |this, input, w, cx| {
                     this.import_action(generation, input, w, cx)
                 }),
         )

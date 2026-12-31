@@ -130,7 +130,7 @@ impl Inspector {
             return None;
         }
         let generation = self.generation;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut strip = div()
             .id("workbook-sheets")
             .track_scroll(&self.screen.office.as_ref()?.tabs)
@@ -222,7 +222,7 @@ impl Inspector {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let page = &self.screen.page;
         let Some(doc) = page.document.as_ref() else {
             return div().into_any_element();

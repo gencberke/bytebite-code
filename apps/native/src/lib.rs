@@ -6,6 +6,7 @@ pub use bytebite_code_native_client::{
 };
 
 pub mod activity;
+pub mod appearance;
 pub mod archive;
 pub mod message;
 pub mod render_process;

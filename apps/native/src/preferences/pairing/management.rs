@@ -190,7 +190,7 @@ impl Preferences {
         let card = if edit.revoking {
             card.child(self.note(format!(
                 "Stop access for {} on this computer? You will need to approve it again to reconnect.", device.label
-            )).px_4().py_2())
+            ), cx).px_4().py_2())
         } else {
             let label = format!(
                 "Allow {} to manage sessions on {}",
@@ -213,7 +213,7 @@ impl Preferences {
                         cx.notify();
                     }
                 }));
-            let row = self.row(label, MANAGE_DESCRIPTION, switch);
+            let row = self.row(label, MANAGE_DESCRIPTION, switch, cx);
             #[cfg(feature = "driver")]
             let row = row.key_context("DriverAccessToggle");
             card.child(row)

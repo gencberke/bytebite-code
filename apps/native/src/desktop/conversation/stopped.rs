@@ -31,7 +31,7 @@ impl Desktop {
     pub(super) fn edit_stopped(&self, key: TabId, cx: &Cx) -> Option<Stateful<Div>> {
         let item = self.stopped_message(key, cx)?;
         let revision = item.text.text_ref.clone();
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         Some(
             action(
                 format!("edit-stopped-{key}"),

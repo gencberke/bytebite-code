@@ -255,7 +255,7 @@ impl Preferences {
             .unwrap_or(Channel::Stable)
             .key();
         let card = self
-            .card()
+            .card(cx)
             .child(self.choices(
                 "Update channel",
                 "Beta includes early versions. Updates are disabled in this build.",
@@ -267,11 +267,12 @@ impl Preferences {
             .child(self.row(
                 "Release notes",
                 &format!("Installed version {}", env!("CARGO_PKG_VERSION")),
-                button("release-notes", "View changelog", cx, |this, window, cx| {
-                    Self::open_release_notes(this.palette, window, cx);
+                button("release-notes", "View changelog", cx, |_, window, cx| {
+                    Self::open_release_notes(Palette::current(cx), window, cx);
                 }),
+                cx,
             ));
-        self.section("App updates", card)
+        self.section("App updates", card, cx)
     }
 
     fn read_log(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -377,12 +378,13 @@ impl Preferences {
             let close = close.key_context("DriverCloseLog");
             commands = commands.child(close);
         }
-        let mut card = self.card().child(self.row(
+        let mut card = self.card(cx).child(self.row(
             "Local error log",
             "Application errors stored on this computer.",
             commands,
+            cx,
         ));
-        let accent = self.palette.accent;
+        let accent = Palette::current(cx).accent;
         let reader = div()
             .id("local-error-log")
             .role(Role::Region)
@@ -416,8 +418,8 @@ impl Preferences {
             }));
         card = match log {
             Log::Closed => card,
-            Log::Loading => card.child(reader.child(self.note("Reading log…"))),
-            Log::Read(Err(message)) => card.child(reader.child(self.error(message.clone()))),
+            Log::Loading => card.child(reader.child(self.note("Reading log…", cx))),
+            Log::Read(Err(message)) => card.child(reader.child(self.error(message.clone(), cx))),
             Log::Read(Ok(snapshot)) => {
                 let content = if !snapshot.content.is_empty() {
                     snapshot.content.clone()
@@ -426,11 +428,16 @@ impl Preferences {
                 } else {
                     "No errors recorded.".into()
                 };
-                card.child(self.note(snapshot.path.clone()).px_4().pb_2())
+                card.child(self.note(snapshot.path.clone(), cx).px_4().pb_2())
                     .when_some(snapshot.warning.clone(), |card, warning| {
-                        card.child(self.note(warning).px_4().pb_2())
+                        card.child(self.note(warning, cx).px_4().pb_2())
                     })
-                    .child(reader.bg(self.palette.code).text_sm().child(content))
+                    .child(
+                        reader
+                            .bg(Palette::current(cx).code)
+                            .text_sm()
+                            .child(content),
+                    )
             }
         };
         self.section(
@@ -441,15 +448,15 @@ impl Preferences {
                     Some(
                         column()
                             .gap_1()
-                            .child(
-                                self.note(
-                                    "Connection events and failures, without message content.",
-                                ),
-                            )
+                            .child(self.note(
+                                "Connection events and failures, without message content.",
+                                cx,
+                            ))
                             .when(matches!(state.folder, Folder::Failed), |detail| {
                                 detail.child(
                                     self.error(
                                         "Could not open the folder. Check access and try again.",
+                                        cx,
                                     )
                                     .id("provider-folder-error")
                                     .role(Role::Alert),
@@ -474,6 +481,7 @@ impl Preferences {
                     .disabled(matches!(state.folder, Folder::Opening)),
                 ),
             ),
+            cx,
         )
     }
 }

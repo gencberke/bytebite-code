@@ -9,7 +9,7 @@ use gpui_component::ActiveTheme;
 pub(super) struct SettingsSwitch {
     control: Switch,
     id: ElementId,
-    palette: Palette,
+
     motion: bytebite_code_contracts::MotionPreference,
     checked: bool,
     disabled: bool,
@@ -29,7 +29,7 @@ impl Preferences {
                 .accessibility_label(label)
                 .checked(checked),
             id,
-            palette: self.palette,
+
             motion: self.appearance.motion,
             checked,
             disabled: false,
@@ -62,7 +62,7 @@ impl SettingsSwitch {
 
 impl RenderOnce for SettingsSwitch {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let focus = window
             .use_keyed_state(self.id.clone(), cx, |_, cx| cx.focus_handle())
             .read(cx)

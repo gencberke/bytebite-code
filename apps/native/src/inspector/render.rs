@@ -45,7 +45,7 @@ fn child_probe(cx: &gpui::App, id: String) -> Option<AnyElement> {
 impl Inspector {
     fn navigation(&self, cx: &mut Context<Self>) -> Div {
         let page = &self.screen.page;
-        let p = self.palette;
+        let p = crate::theme::Palette::current(cx);
         let mut header = strip(p.border).text_size(px((p.ui_size - 1.).max(11.)));
         if matches!(self.screen.location, Location::Root(Tab::Files)) {
             return self.file_toolbar(header, cx);
@@ -287,7 +287,7 @@ impl Inspector {
 
     fn editor(&self, cx: &mut Context<Self>) -> Option<Div> {
         let editor = self.editor.as_ref()?;
-        let p = self.palette;
+        let p = crate::theme::Palette::current(cx);
         let selection = &editor.selection;
         let mut panel = div()
             .capture_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
@@ -393,7 +393,7 @@ impl Inspector {
     }
 
     fn row(&self, index: usize, row: &Row, cx: &mut Context<Self>) -> AnyElement {
-        let p = self.palette;
+        let p = crate::theme::Palette::current(cx);
         let is_code = self.screen.page.code;
         let wrap = self.screen.wrapped.is_some();
         let height = if is_code {
@@ -731,7 +731,7 @@ impl Inspector {
 
 impl Render for Inspector {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
+        let p = crate::theme::Palette::current(cx);
         let mut root = div()
             .id("inspector")
             .flex()

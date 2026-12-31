@@ -35,28 +35,28 @@ pub(super) fn button(
 }
 
 impl Preferences {
-    pub(super) fn note(&self, text: impl Into<SharedString>) -> Div {
+    pub(super) fn note(&self, text: impl Into<SharedString>, cx: &App) -> Div {
         div()
-            .text_size(px((self.palette.ui_size - 2.).max(10.)))
-            .line_height(px(self.palette.ui_size + 2.))
+            .text_size(px((Palette::current(cx).ui_size - 2.).max(10.)))
+            .line_height(px(Palette::current(cx).ui_size + 2.))
             .font_weight(FontWeight::NORMAL)
-            .text_color(self.palette.muted)
+            .text_color(Palette::current(cx).muted)
             .child(text.into())
     }
 
-    pub(super) fn heading(&self, text: &'static str) -> Div {
+    pub(super) fn heading(&self, text: &'static str, cx: &App) -> Div {
         div()
-            .text_size(px(self.palette.ui_size + 6.))
-            .line_height(px(self.palette.ui_size + 14.))
+            .text_size(px(Palette::current(cx).ui_size + 6.))
+            .line_height(px(Palette::current(cx).ui_size + 14.))
             .font_weight(FontWeight::MEDIUM)
             .child(text)
     }
 
-    pub(super) fn error(&self, text: impl Into<SharedString>) -> Div {
-        self.note(text).text_color(self.palette.danger)
+    pub(super) fn error(&self, text: impl Into<SharedString>, cx: &App) -> Div {
+        self.note(text, cx).text_color(Palette::current(cx).danger)
     }
 
-    pub(super) fn card(&self) -> Div {
+    pub(super) fn card(&self, cx: &App) -> Div {
         div()
             .flex()
             .flex_col()
@@ -64,11 +64,11 @@ impl Preferences {
             .min_w_0()
             .py_1()
             .rounded(px(12.))
-            .bg(self.palette.code)
+            .bg(Palette::current(cx).code)
     }
 
-    pub(super) fn section(&self, title: &'static str, contents: impl IntoElement) -> Div {
-        self.described_section(title, "", contents)
+    pub(super) fn section(&self, title: &'static str, contents: impl IntoElement, cx: &App) -> Div {
+        self.described_section(title, "", contents, cx)
     }
 
     pub(super) fn described_section(
@@ -76,6 +76,7 @@ impl Preferences {
         title: &'static str,
         detail: &str,
         contents: impl IntoElement,
+        cx: &App,
     ) -> Div {
         div()
             .flex()
@@ -91,7 +92,7 @@ impl Preferences {
                     .px_4()
                     .child(div().font_weight(FontWeight::MEDIUM).child(title))
                     .when(!detail.is_empty(), |el| {
-                        el.child(self.note(detail.to_string()))
+                        el.child(self.note(detail.to_string(), cx))
                     }),
             )
             .child(contents)
@@ -102,10 +103,11 @@ impl Preferences {
         title: impl Into<SharedString>,
         detail: &str,
         control: impl IntoElement,
+        cx: &App,
     ) -> Div {
         self.row_with_detail(
             title,
-            (!detail.is_empty()).then(|| self.note(detail.to_owned())),
+            (!detail.is_empty()).then(|| self.note(detail.to_owned(), cx)),
             control,
         )
     }
@@ -164,6 +166,7 @@ impl Preferences {
             self.switch(title, title, checked).on_change(
                 cx.listener(move |this, checked: &bool, _, cx| change(this, *checked, cx)),
             ),
+            cx,
         )
     }
 
@@ -178,7 +181,7 @@ impl Preferences {
         cx: &Context<Self>,
         change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
     ) -> AnyElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let current = choices
             .iter()
             .find(|(item, _, _)| *item == selected)
@@ -269,6 +272,7 @@ impl Preferences {
             title,
             detail,
             self.choice_control(title, selected, choices, cx, change),
+            cx,
         )
     }
 
@@ -281,7 +285,7 @@ impl Preferences {
         change: impl Fn(&mut Self, T, &mut Context<Self>) + Clone + 'static,
     ) -> AnyElement {
         if self.onboarding && self.step == onboarding::Step::Basics {
-            let p = self.palette;
+            let p = Palette::current(cx);
             let mut group = gpui_component::button::ButtonGroup::new(title)
                 .small()
                 .ghost()
@@ -300,7 +304,7 @@ impl Preferences {
                         .when(active, |b| b.bg(if p.dark { p.input } else { p.panel }))
                         .accessibility_label(format!("{title}, {label}"))
                         .child(
-                            self.note(*label)
+                            self.note(*label, cx)
                                 .when(active, |text| text.text_color(p.foreground)),
                         ),
                 );

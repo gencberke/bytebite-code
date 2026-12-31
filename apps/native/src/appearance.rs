@@ -1,27 +1,40 @@
 //! The same appearance preferences drive the frame, input controls and the
 //! document renderer. Resolve platform fonts only when the choices change.
-use super::*;
+use crate::theme::{self, Palette};
 use bytebite_code_contracts::{
     AppearancePreferences, CodeFont, ConversationFont, InterfaceFont, Translucency,
 };
+use gpui::*;
+use gpui_component::Theme;
 use std::borrow::Cow;
+use std::time::Duration;
 
-pub(super) struct Style {
-    pub(super) preferences: AppearancePreferences,
-    pub(super) conversation: SharedString,
-    pub(super) system: SharedString,
-    pub(super) mono: SharedString,
-    pub(super) surface_opacity: f32,
-    pub(super) sidebar_opacity: f32,
-    pub(super) composer_opacity: f32,
+pub struct Appearance {
+    pub palette: Palette,
+    pub preferences: AppearancePreferences,
+    pub conversation: SharedString,
+    pub system: SharedString,
+    pub mono: SharedString,
+    pub surface_opacity: f32,
+    pub sidebar_opacity: f32,
+    pub composer_opacity: f32,
     installed: bool,
     dark: Option<bool>,
 }
 
-impl Style {
-    pub(super) fn new(cx: &App) -> Self {
+impl Global for Appearance {}
+
+impl Palette {
+    pub fn current(cx: &App) -> Self {
+        cx.global::<Appearance>().palette
+    }
+}
+
+impl Appearance {
+    pub fn new(palette: Palette, cx: &App) -> Self {
         let current = Theme::global(cx);
         Self {
+            palette,
             preferences: AppearancePreferences::default(),
             conversation: current.font_family.clone(),
             system: current.font_family.clone(),
@@ -34,14 +47,14 @@ impl Style {
         }
     }
 
-    pub(super) fn sync(
+    pub fn sync(
         &mut self,
         value: AppearancePreferences,
         p: Palette,
         window: &Window,
-        cx: &mut Cx,
+        cx: &mut App,
     ) {
-        if self.dark == Some(p.dark) && value == self.preferences {
+        if self.palette == p && self.dark.is_some() && value == self.preferences {
             return;
         }
         if !self.installed
@@ -50,10 +63,10 @@ impl Style {
         {
             // Packaged from the same four @fontsource/geist weights as the beta.
             let fonts: Vec<Cow<'static, [u8]>> = vec![
-                Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-400.ttf")),
-                Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-500.ttf")),
-                Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-600.ttf")),
-                Cow::Borrowed(include_bytes!("../../assets/fonts/Geist-700.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/Geist-400.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/Geist-500.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/Geist-600.ttf")),
+                Cow::Borrowed(include_bytes!("../assets/fonts/Geist-700.ttf")),
             ];
             self.installed = cx.text_system().add_fonts(fonts).is_ok();
         }
@@ -123,6 +136,8 @@ impl Style {
             self.surface_opacity,
             self.composer_opacity,
         ) = opacity(value.translucency, cfg!(target_os = "macos"));
+        self.palette = p;
+        cx.refresh_windows();
         self.dark = Some(p.dark);
         self.preferences = value;
     }

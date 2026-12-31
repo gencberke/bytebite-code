@@ -136,7 +136,6 @@ pub struct Preferences {
     scene: Entity<Scene>,
     focus: FocusHandle,
     step_focus: [FocusHandle; 4],
-    palette: Palette,
     epoch: String,
     settings: SettingsSnapshot,
     sidebar_choice: Option<Value>,
@@ -223,7 +222,7 @@ impl Preferences {
             scene,
             focus: cx.focus_handle(),
             step_focus: std::array::from_fn(|_| cx.focus_handle()),
-            palette: Palette::new(false, false),
+
             sidebar_choice: None,
             epoch: String::new(),
             settings: SettingsSnapshot {
@@ -252,7 +251,7 @@ impl Preferences {
     pub fn sync(
         &mut self,
         source: &Entity<Model>,
-        palette: Palette,
+        dark_changed: bool,
         onboarding: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -260,8 +259,7 @@ impl Preferences {
         let model = source.read(cx);
         let opening = !self.visible || self.onboarding != onboarding;
         let changed = self.settings != model.settings;
-        let dark_changed = self.palette.dark != palette.dark;
-        self.palette = palette;
+
         self.visible = true;
         self.onboarding = onboarding;
         if changed {
@@ -378,16 +376,11 @@ impl Preferences {
             || self.page == Page::Appearance
             || (preview && (!self.look.session || self.appearance.scene_in_sessions));
         self.scene.update(cx, |scene, cx| {
-            scene.configure(&self.settings, self.palette.dark, visible, cx);
+            scene.configure(&self.settings, Palette::current(cx).dark, visible, cx);
             if preview && visible {
                 scene.set_preview(self.look.session, cx);
             }
         });
-    }
-
-    /// The pairing prompt also uses the current theme outside Settings.
-    pub fn sync_palette(&mut self, palette: Palette) {
-        self.palette = palette;
     }
 
     pub fn can_close(&self) -> bool {
@@ -545,7 +538,7 @@ impl Preferences {
     }
 
     fn navigation(&self, cx: &Context<Self>) -> AnyElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut nav = div()
             .id("preferences-navigation")
             .flex()
@@ -560,7 +553,7 @@ impl Preferences {
             .gap_4();
         for &(group, pages) in NAVIGATION {
             let mut section = div().flex().flex_col().flex_shrink_0().gap_0p5().child(
-                self.note(group)
+                self.note(group, cx)
                     .text_color(p.sidebar_secondary)
                     .px_2()
                     .pb_1()
@@ -643,7 +636,7 @@ impl Preferences {
                 |this, page, cx| this.select(page, cx),
             )
         } else {
-            self.heading(self.page.label()).into_any_element()
+            self.heading(self.page.label(), cx).into_any_element()
         };
         let notice = self
             .notice
@@ -661,7 +654,7 @@ impl Preferences {
         let heading_height = if compact {
             28.
         } else {
-            self.palette.ui_size + 14.
+            Palette::current(cx).ui_size + 14.
         };
         let measure = canvas(
             |_, _, _| (),
@@ -730,9 +723,9 @@ impl Preferences {
                             div()
                                 .w(px(self.content_width() + 16.))
                                 .px_2()
-                                .bg(self.palette.panel)
+                                .bg(Palette::current(cx).panel)
                                 .block_mouse_except_scroll()
-                                .child(self.app_picture()),
+                                .child(self.app_picture(cx)),
                         ),
                 )
             })
@@ -754,7 +747,7 @@ impl Preferences {
                                     .flex_col()
                                     .flex_shrink_0()
                                     .when_some(notice.clone(), |pane, message| {
-                                        pane.child(self.error(message).px(px(padding)).py_2())
+                                        pane.child(self.error(message, cx).px(px(padding)).py_2())
                                     })
                                     .when_some(self.transcript_error(), |pane, error| {
                                         pane.child(
@@ -765,7 +758,7 @@ impl Preferences {
                                                 .px(px(padding))
                                                 .py_2()
                                                 .child(
-                                                    self.error(format!("Transcript: {error}"))
+                                                    self.error(format!("Transcript: {error}"), cx)
                                                         .flex_1(),
                                                 )
                                                 .child(controls::button(
@@ -804,7 +797,7 @@ impl Preferences {
                             .items_center()
                             .h(px(41.))
                             .border_t_1()
-                            .border_color(self.palette.border)
+                            .border_color(Palette::current(cx).border)
                             .px(px(padding))
                             .child(self.note(
                                 if self.general_state.saving_settings() || self.saving_preferences()
@@ -813,6 +806,7 @@ impl Preferences {
                                 } else {
                                     "All changes saved"
                                 },
+                                cx,
                             )),
                     )
                 },
@@ -841,7 +835,7 @@ impl Render for Preferences {
         if self.page == Page::Scene && !self.onboarding {
             self.ensure_stills(cx);
         }
-        let p = self.palette;
+        let p = Palette::current(cx);
         let body = if self.onboarding {
             self.first_run(cx)
         } else {

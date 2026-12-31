@@ -2499,7 +2499,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .focused_peer()
         .and_then(|peer| peer.read(cx).driver_archived_page());
     let mut state = json!({
-        "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
+        "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":super::Palette::current(cx).dark,
         "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.read(cx).settings,cx.reduce_motion()),
         "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
         "reading_resources":d.usage_watch.reading_resources,
@@ -2507,7 +2507,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             "generation":s.generation,"sequence":s.sequence,"rows":s.rows.len(),
             "cpu":s.total.as_ref().is_some_and(|total| total.cpu_percent.is_some())
         })),
-        "text_sizes":[d.palette.ui_size as u8, d.palette.chat_size as u8, d.palette.code_size as u8],
+        "text_sizes":[super::Palette::current(cx).ui_size as u8, super::Palette::current(cx).chat_size as u8, super::Palette::current(cx).code_size as u8],
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
         "page_starts":d.pages.driver_starts,

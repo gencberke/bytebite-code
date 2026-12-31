@@ -147,14 +147,17 @@ impl Extensions {
             .skip(self.page * PAGE)
             .take(PAGE)
         {
-            let mut card = self.card().child(title(dest.label.clone()));
+            let mut card = self.card(cx).child(title(dest.label.clone()));
             card = match &dest.result {
-                Some(Ok(())) => card.child(self.note("Added")),
-                None => card.child(self.note("Not attempted")),
+                Some(Ok(())) => card.child(self.note("Added", cx)),
+                None => card.child(self.note("Not attempted", cx)),
                 Some(Err(error)) => {
-                    let card = card.child(self.note(error.clone()).text_color(self.palette.danger));
+                    let card = card.child(
+                        self.note(error.clone(), cx)
+                            .text_color(Palette::current(cx).danger),
+                    );
                     match report.retry(dest, &self.inventory, self.proposal.as_ref()) {
-                        Err(message) => card.child(self.note(message)),
+                        Err(message) => card.child(self.note(message, cx)),
                         Ok(_) => {
                             let generation = self.generation;
                             card.child(button(

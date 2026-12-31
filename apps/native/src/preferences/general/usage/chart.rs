@@ -59,8 +59,8 @@ fn tick(metric: Metric, value: f64, max: f64) -> String {
 }
 
 impl Preferences {
-    pub(super) fn series_ink(&self, name: &str) -> Hsla {
-        let [codex, claude, opencode, other] = chart_inks(self.palette);
+    pub(super) fn series_ink(&self, name: &str, cx: &App) -> Hsla {
+        let [codex, claude, opencode, other] = chart_inks(Palette::current(cx));
         match name {
             "Codex" => codex,
             "Claude" if self.appearance.provider_colors => rgb(0xd97757).into(),
@@ -76,6 +76,7 @@ impl Preferences {
         history: &UsageHistory,
         providers: &[&UsageProviderHistory],
         metric: Metric,
+        cx: &App,
     ) -> Div {
         const HEIGHT: f32 = 160.;
         let hourly = history.bucket_size == bytebite_code_contracts::UsageBucketSize::Hour;
@@ -113,15 +114,15 @@ impl Preferences {
                     .top(px(offset))
                     .w_full()
                     .h(px(1.))
-                    .bg(self.palette.border),
+                    .bg(Palette::current(cx).border),
             );
             let label = tick(metric, step * i as f64, max);
-            axis_width = axis_width.max(label.len() as f32 * self.palette.ui_size * 0.6);
+            axis_width = axis_width.max(label.len() as f32 * Palette::current(cx).ui_size * 0.6);
             axis = axis.child(
-                self.note(label)
+                self.note(label, cx)
                     .absolute()
                     .right_0()
-                    .top(px(offset - (self.palette.ui_size + 2.) / 2.)),
+                    .top(px(offset - (Palette::current(cx).ui_size + 2.) / 2.)),
             );
         }
         let mut labels = div().flex().justify_between().mr(px(axis_width + 8.));
@@ -129,7 +130,7 @@ impl Preferences {
             let last = buckets.len() - 1;
             for (i, bucket) in buckets.iter().enumerate() {
                 if i == 0 || i == last || i == last / 2 {
-                    labels = labels.child(self.note(period_label(bucket, hourly)));
+                    labels = labels.child(self.note(period_label(bucket, hourly), cx));
                 }
             }
         }
@@ -141,7 +142,7 @@ impl Preferences {
                         .iter()
                         .map(|bucket| point_value(bucket, &provider.provider, metric))
                         .collect();
-                    (self.series_ink(&provider.provider), values)
+                    (self.series_ink(&provider.provider, cx), values)
                 })
                 .collect();
             let count = buckets.len();

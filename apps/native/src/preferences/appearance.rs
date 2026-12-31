@@ -113,7 +113,7 @@ impl Preferences {
             (ColorTheme::Warm, "Warm"),
             (ColorTheme::Cool, "Cool"),
         ];
-        self.card()
+        self.card(cx)
             .child(
                 self.choices("Theme", "", selected.mode, &MODES, cx, |this, mode, cx| {
                     this.appearance_change(cx, |a| a.mode = mode)
@@ -131,7 +131,7 @@ impl Preferences {
     }
 
     fn swatches(&self, cx: &Context<Self>) -> Div {
-        let dark = self.shown_dark();
+        let dark = self.shown_dark(cx);
         let custom = if dark {
             self.appearance.dark_colors.is_some()
         } else {
@@ -144,7 +144,7 @@ impl Preferences {
             .chain(custom.then_some((None, "Custom")))
             .enumerate()
         {
-            let colors = theme.map_or(self.palette, |t| {
+            let colors = theme.map_or(Palette::current(cx), |t| {
                 Palette::from_theme(t, dark, self.appearance.contrast)
             });
             let chosen = theme == (!custom).then_some(self.appearance.color_theme);
@@ -156,9 +156,9 @@ impl Preferences {
                 .rounded(px(8.))
                 .selected(chosen)
                 .when(chosen, |b| {
-                    b.bg(self.palette.foreground.opacity(0.15))
+                    b.bg(Palette::current(cx).foreground.opacity(0.15))
                         .border_1()
-                        .border_color(self.palette.border)
+                        .border_color(Palette::current(cx).border)
                 })
                 .accessibility_label(name)
                 .child(
@@ -170,11 +170,11 @@ impl Preferences {
                         .gap_1p5()
                         .child(previews::swatch(colors))
                         .child(
-                            self.note(name)
+                            self.note(name, cx)
                                 .text_color(if chosen {
-                                    self.palette.foreground
+                                    Palette::current(cx).foreground
                                 } else {
-                                    self.palette.muted
+                                    Palette::current(cx).muted
                                 })
                                 .font_weight(FontWeight::MEDIUM),
                         ),
@@ -231,7 +231,7 @@ impl Preferences {
         let control = actions().child(font_choice).child(
             actions()
                 .gap_0()
-                .bg(self.palette.code)
+                .bg(Palette::current(cx).code)
                 .rounded_md()
                 .child(
                     button((title, 0usize), "−", cx, move |this, _, cx| {
@@ -261,7 +261,7 @@ impl Preferences {
                         .accessibility_label(format!("Larger {} text", title.to_lowercase())),
                 ),
         );
-        self.row(title, detail, control)
+        self.row(title, detail, control, cx)
     }
 
     pub(super) fn appearance_page(&self, cx: &Context<Self>) -> Div {
@@ -285,7 +285,7 @@ impl Preferences {
         .filter(|(v, _)| mac || !matches!(v, Min | MediumLow))
         .collect::<Vec<_>>();
         let theme = self
-            .card()
+            .card(cx)
             .child(self.swatches(cx))
             .child(self.choices(
                 "Mode",
@@ -319,7 +319,7 @@ impl Preferences {
         let mut typography =
             AppearancePreferences::from_setting(self.editing_value(APPEARANCE_SETTING_KEY));
         let text = self
-            .card()
+            .card(cx)
             .child(self.area(
                 "Sidebar",
                 "Sessions, tabs, menus and settings.",
@@ -366,11 +366,11 @@ impl Preferences {
                     .h(px(500. * self.content_width() / 1240. + 8.))
                     .flex_shrink_0()
             } else {
-                self.app_picture()
+                self.app_picture(cx)
             })
-            .child(self.section("Theme", theme))
+            .child(self.section("Theme", theme, cx))
             .child(self.color_panel(cx))
-            .child(self.section("Text", text))
+            .child(self.section("Text", text, cx))
     }
 }
 

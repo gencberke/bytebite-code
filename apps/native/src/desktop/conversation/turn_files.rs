@@ -53,7 +53,7 @@ impl Desktop {
         else {
             return body;
         };
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         // The Side reader has no independent Files destination.
         let side = !files.is_empty() && self.is_side(key, cx);
         if !files.is_empty() && !side {
@@ -155,7 +155,7 @@ impl Desktop {
         cx: &Cx,
     ) -> Div {
         let tab = &self.tabs[&key];
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let generation = tab.generation;
         let fold = format!("turn-files-{key}-{generation}-{}", turn.id);
         let shown = if tab.expanded.contains(&fold) {

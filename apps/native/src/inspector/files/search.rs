@@ -334,7 +334,7 @@ impl Inspector {
         if self.screen.file_query.trim().is_empty() {
             return None;
         }
-        let p = self.palette;
+        let p = crate::theme::Palette::current(cx);
         let generation = self.generation;
         let mut results = div().flex_1().min_h_0().flex().flex_col().p_1();
         let message = if search.results.failed {

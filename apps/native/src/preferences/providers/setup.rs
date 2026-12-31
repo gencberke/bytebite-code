@@ -217,7 +217,7 @@ impl Preferences {
     }
 
     pub(super) fn choose_provider(&self, busy: bool, cx: &Context<Self>) -> Div {
-        let mut choices = self.card();
+        let mut choices = self.card(cx);
         let order = ["Codex", "Claude", "Antigravity", "OpenCode"];
         for name in order {
             let Some(removed) = self.removed.iter().find(|p| p.provider == name).cloned() else {
@@ -258,6 +258,7 @@ impl Preferences {
                         },
                     )
                     .disabled(busy),
+                    cx,
                 ),
             );
         }
@@ -286,10 +287,14 @@ impl Preferences {
                 )
                 .disabled(busy || cfg!(feature = "acceptance"))
             });
-            choices =
-                choices.child(self.row(provider_name(name), detail, actions().children(action)));
+            choices = choices.child(self.row(
+                provider_name(name),
+                detail,
+                actions().children(action),
+                cx,
+            ));
         }
-        self.section("Add provider", choices)
+        self.section("Add provider", choices, cx)
     }
 
     pub(super) fn setup_page(&self, setup: &Setup, cx: &Context<Self>) -> Div {
@@ -301,7 +306,7 @@ impl Preferences {
         let contents = if let Some(check) = check {
             self.agent_row(check, cx)
         } else {
-            self.note("Checking the provider…").px_4().py_3()
+            self.note("Checking the provider…", cx).px_4().py_3()
         };
         let heading = if complete {
             "Provider ready"
@@ -314,7 +319,7 @@ impl Preferences {
             "Check the command-line tool and account on this computer."
         };
         column()
-            .child(self.described_section(heading, detail, self.card().child(contents)))
+            .child(self.described_section(heading, detail, self.card(cx).child(contents), cx))
             .child(
                 actions().child(
                     button(
@@ -334,8 +339,14 @@ impl Preferences {
             )
     }
 
-    pub(super) fn setup_lines(&self, check: &ProviderCheck, name: String, controls: Div) -> Div {
-        let (label, _, _) = status(check, false, self.palette);
+    pub(super) fn setup_lines(
+        &self,
+        check: &ProviderCheck,
+        name: String,
+        controls: Div,
+        cx: &App,
+    ) -> Div {
+        let (label, _, _) = status(check, false, Palette::current(cx));
         let broken = check
             .availability
             .as_ref()
@@ -376,10 +387,10 @@ impl Preferences {
             label
         };
         column().gap_0()
-            .child(actions().px_4().pt_2().child(self.settings_provider_mark(&check.provider)).child(div().truncate().child(name)))
-            .child(self.row("Command-line tool", "", self.note(tool)))
-            .child(self.row("Account", "", self.note(account)))
-            .when(missing_path, |row| row.child(self.note("Choose Finish later, then edit this account to correct or clear the executable path.").px_4().pb_2()))
+            .child(actions().px_4().pt_2().child(self.settings_provider_mark(&check.provider, cx)).child(div().truncate().child(name)))
+            .child(self.row("Command-line tool", "", self.note(tool, cx), cx))
+            .child(self.row("Account", "", self.note(account, cx), cx))
+            .when(missing_path, |row| row.child(self.note("Choose Finish later, then edit this account to correct or clear the executable path.", cx).px_4().pb_2()))
             .child(controls.px_4().pb_2())
     }
 }

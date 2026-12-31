@@ -95,7 +95,7 @@ impl Desktop {
     pub(super) fn menu(&mut self, window: &mut Window, cx: &mut Cx) -> Option<Div> {
         self.sync_model_picker(window, cx);
         let which = self.popover.as_ref()?;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let target = self.menu_anchor;
         let position = target.origin;
         let width = window.viewport_size().width.as_f32();

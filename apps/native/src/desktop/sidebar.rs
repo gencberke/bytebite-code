@@ -602,7 +602,7 @@ impl Desktop {
 
     fn sidebar_row(&self, index: usize, window: &mut Window, cx: &mut Cx) -> AnyElement {
         let slot = index;
-        let p = sidebar_palette(self.palette);
+        let p = sidebar_palette(Palette::current(cx));
         match self.sidebar_rows.get(index) {
             Some(Row::Computer { source }) => {
                 let (label, laptop) = match source {
@@ -973,7 +973,7 @@ impl Desktop {
         cx: &Cx,
     ) -> Div {
         let touch = window.last_input_was_touch();
-        let p = sidebar_palette(self.palette);
+        let p = sidebar_palette(Palette::current(cx));
         let selected = !self.library
             && match owner {
                 Some(computer) => self.focused_peer().is_some_and(|v| {
@@ -1349,9 +1349,9 @@ impl Desktop {
 
     fn status_controls(&self, position: StatusPosition, cx: &Cx) -> Div {
         let p = if position == StatusPosition::Sidebar {
-            sidebar_palette(self.palette)
+            sidebar_palette(Palette::current(cx))
         } else {
-            self.palette
+            Palette::current(cx)
         };
         let p = Palette {
             muted: p.sidebar_secondary,
@@ -1493,7 +1493,7 @@ impl Desktop {
     }
 
     pub(super) fn sidebar_view(&self, window: &mut Window, cx: &mut Cx) -> Div {
-        let p = sidebar_palette(self.palette);
+        let p = sidebar_palette(Palette::current(cx));
         let new_session = !self.library
             && !self.on_remote_tab()
             && self
@@ -1668,7 +1668,7 @@ impl Desktop {
             .h_full()
             .min_h_0()
             .flex_shrink_0()
-            .bg(p.sidebar.opacity(self.style.sidebar_opacity))
+            .bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
             .text_color(p.foreground)
             .text_size(px(p.ui_size))
             .child(title)
@@ -1754,7 +1754,7 @@ impl tip::List for Desktop {
                 session: row,
                 background: *background,
                 sequence: snapshot.sequence,
-                palette: self.palette,
+                palette: Palette::current(cx),
             },
         )
     }

@@ -140,7 +140,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> AnyElement {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let live = turn.status.is_active();
         let mut text = match turn.status {
             TurnStatus::Working

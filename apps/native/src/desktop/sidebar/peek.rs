@@ -222,8 +222,11 @@ impl Desktop {
             2. * chrome::BAR
         };
         let open = self.sidebar_state.peek == Peek::Open;
-        let travel =
-            open && !theme::motion_reduced(self.style.preferences.motion, cx.reduce_motion());
+        let travel = open
+            && !theme::motion_reduced(
+                cx.global::<Appearance>().preferences.motion,
+                cx.reduce_motion(),
+            );
         let offset = gpui_base::spring(
             ElementId::Name("sidebar-reveal".into()),
             px(if open { 0. } else { -width }),
@@ -241,7 +244,7 @@ impl Desktop {
             Peek::Open | Peek::Withdrawn => area.child(self.peek_events(width, top, cx)),
         };
         if !self.sidebar_peeking() {
-            let p = self.palette;
+            let p = Palette::current(cx);
             return area.child(
                 column()
                     .id("sidebar-edge")
@@ -289,12 +292,12 @@ impl Desktop {
                 .track_focus(&self.peek_focus)
                 .occlude()
                 .child(
-                    panel(self.palette)
+                    panel(Palette::current(cx))
                         .p_0()
                         .pt(px(4.))
                         .size_full()
                         .overflow_hidden()
-                        .bg(self.palette.sidebar)
+                        .bg(Palette::current(cx).sidebar)
                         .child(self.sidebar_view(window, cx).w_full()),
                 ),
         )

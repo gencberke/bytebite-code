@@ -48,7 +48,7 @@ pub const DEFAULT_CONTRAST: u8 = 50;
 /// The sidebar's own text overrides (`--theme-sidebar-text`), the warning text step
 /// (`--status-warning-text`) and link colors are not represented in this compact
 /// palette; derive them from these tokens when the sidebar or those states are built.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Palette {
     pub background: Hsla,
     pub sidebar: Hsla,

@@ -18,7 +18,7 @@ impl Extensions {
         choose: fn(&mut LibraryFilter, Option<T>),
         cx: &Context<Self>,
     ) -> AnyElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let weak = cx.weak_entity();
         let generation = self.generation;
         Button::new(title)

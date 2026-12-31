@@ -121,10 +121,10 @@ impl Preferences {
 
     pub(super) fn first_run(&self, cx: &Context<Self>) -> Div {
         use Step::*;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut steps = actions().gap_4().px_8().flex_shrink_0();
         for step in [Welcome, Agents, Account, Basics] {
-            steps = steps.child(self.note(step.label()).when(step == self.step, |text| {
+            steps = steps.child(self.note(step.label(), cx).when(step == self.step, |text| {
                 text.text_color(p.foreground)
                     .font_weight(FontWeight::MEDIUM)
             }));
@@ -179,7 +179,7 @@ impl Preferences {
                             .flex_col()
                             .gap_1()
                             .child(
-                                self.heading(title)
+                                self.heading(title, cx)
                                     .id(("setup-heading", self.step as usize))
                                     .track_focus(&self.step_focus[self.step as usize])
                                     .tab_stop(false)
@@ -195,7 +195,7 @@ impl Preferences {
             .notice
             .clone()
             .filter(|_| !self.setup_read_only)
-            .map(|message| self.error(message).px_8().flex_shrink_0());
+            .map(|message| self.error(message, cx).px_8().flex_shrink_0());
         div()
             .size_full()
             .flex()

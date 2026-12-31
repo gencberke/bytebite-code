@@ -332,7 +332,7 @@ impl Desktop {
                 }))
                 .child(sidebar::provider_mark(
                     &check.provider,
-                    self.style.preferences.provider_colors,
+                    cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ))
                 .child(
@@ -407,7 +407,7 @@ impl Desktop {
                     caption("Check provider availability before changing models.", p).p(px(12.)),
                 );
             } else if let Some(effort) = &picker.effort {
-                content = content.child(effort.panel(key, self, check, p, cx));
+                content = content.child(effort.panel(key, check, p, cx));
             } else {
                 content = content.child(self.model_list(key, picker, check, p, cx));
                 if locked {

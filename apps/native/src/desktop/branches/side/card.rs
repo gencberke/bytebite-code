@@ -70,7 +70,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return div();
         };
@@ -80,7 +80,7 @@ impl Desktop {
             .relative()
             .overflow_hidden()
             .bg(p.background)
-            .font_family(self.style.conversation.clone());
+            .font_family(cx.global::<Appearance>().conversation.clone());
         if let Some(focus) = self.branches.cards.focus.get(&parent) {
             card = card.track_focus(focus);
         }

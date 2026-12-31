@@ -47,18 +47,18 @@ pub(super) fn mark(name: &'static str, size: f32, color: Hsla) -> Svg {
 }
 
 impl Extensions {
-    pub(super) fn card(&self) -> Div {
+    pub(super) fn card(&self, cx: &gpui::App) -> Div {
         column()
             .rounded_lg()
             .p_3()
             .border_1()
-            .border_color(self.palette.border)
-            .bg(self.palette.panel)
+            .border_color(Palette::current(cx).border)
+            .bg(Palette::current(cx).panel)
     }
-    pub(super) fn note(&self, text: impl Into<String>) -> Div {
+    pub(super) fn note(&self, text: impl Into<String>, cx: &gpui::App) -> Div {
         div()
-            .text_size(px((self.palette.ui_size - 1.).max(11.)))
-            .text_color(self.palette.muted)
+            .text_size(px((Palette::current(cx).ui_size - 1.).max(11.)))
+            .text_color(Palette::current(cx).muted)
             .child(text.into())
     }
     pub(super) fn query(&self, cx: &Context<Self>) -> String {
@@ -74,11 +74,14 @@ impl Extensions {
                     cx.notify();
                 }));
             }
-            bar = bar.child(self.note(format!(
-                "{}–{} of {count}",
-                self.page * PAGE + 1,
-                ((self.page + 1) * PAGE).min(count)
-            )));
+            bar = bar.child(self.note(
+                format!(
+                    "{}–{} of {count}",
+                    self.page * PAGE + 1,
+                    ((self.page + 1) * PAGE).min(count)
+                ),
+                cx,
+            ));
             if (self.page + 1) * PAGE < count {
                 bar = bar.child(button("next", "Next", cx, |v, _, cx| {
                     v.page += 1;
@@ -102,7 +105,7 @@ impl Extensions {
                 format!("Find and set up {}.", query.trim())
             }
         };
-        let p = self.palette;
+        let p = Palette::current(cx);
         if self.tab != Tab::Discover {
             return row()
                 .child(
@@ -111,7 +114,7 @@ impl Extensions {
                     })
                     .icon(IconName::Bot),
                 )
-                .child(self.note("Prepare a draft for you to finish and send."));
+                .child(self.note("Prepare a draft for you to finish and send.", cx));
         }
         let mut bar = div()
             .flex()
@@ -163,7 +166,7 @@ impl Extensions {
         cx: &Context<Self>,
         action: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> Stateful<Div> {
-        let p = self.palette;
+        let p = Palette::current(cx);
         div()
             .id(id.into())
             .role(Role::Button)
@@ -192,7 +195,7 @@ impl Extensions {
     }
 
     fn header(&self, browsing: bool, cx: &Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let narrow = self.content_width() < 500.;
         let mut head = row()
             .gap(px(12.))
@@ -280,7 +283,7 @@ impl Extensions {
     }
 
     fn tabs(&self, cx: &Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut tabs = row().gap(px(4.)).mx(px(-4.));
         for (tab, name, count) in [
             (Tab::Discover, "Discover", None),
@@ -343,7 +346,7 @@ impl Extensions {
     fn installed(&self, cx: &Context<Self>) -> Div {
         let search = self.installed_search.read(cx).value();
         let query = search.trim().to_lowercase();
-        let mut body = column().child(self.filters(cx)).child(self.note("Local declarations show what a harness can read. They do not establish a live connection."));
+        let mut body = column().child(self.filters(cx)).child(self.note("Local declarations show what a harness can read. They do not establish a live connection.", cx));
         let matches = |p: &Product, (f, e): (usize, usize)| {
             self.filter.matches(
                 &self.inventory.files[f],
@@ -369,10 +372,10 @@ impl Extensions {
         if let Some(opening) = &self.opening {
             let same_project = self.filter.project.as_ref() == Some(&opening.project);
             if same_project && opening.project.is_empty() {
-                body =
-                    body.child(self.note(
-                        "This folder has no saved project match. Showing profile sources only.",
-                    ));
+                body = body.child(self.note(
+                    "This folder has no saved project match. Showing profile sources only.",
+                    cx,
+                ));
             }
             if same_project
                 && count > 0
@@ -380,7 +383,7 @@ impl Extensions {
                 && self.filter.harness.as_ref() == Some(&opening.harness)
                 && opening.missed.as_deref() == Some(search.as_ref())
             {
-                body = body.child(self.note(format!("{} returned no match for /{search} in this session. Select a local result to check access.", self.profile(&opening.harness))));
+                body = body.child(self.note(format!("{} returned no match for /{search} in this session. Select a local result to check access.", self.profile(&opening.harness)), cx));
             }
         }
         let mut last = None;
@@ -413,26 +416,29 @@ impl Extensions {
             let mut summary = column()
                 .flex_1()
                 .child(title(p.name.clone()))
-                .child(self.note(sources));
+                .child(self.note(sources, cx));
             if p.entries.len() == 1 {
                 let (f, e) = p.entries[0];
                 let file = &self.inventory.files[f];
                 let entry = &file.entries[e];
                 let scope = self.project_label(file);
                 if !file.library {
-                    summary = summary.child(self.note(format!(
-                        "{scope} · {}{}",
-                        file.source,
-                        match entry.enabled {
-                            Some(true) => " · On",
-                            Some(false) => " · Off",
-                            None => "",
-                        }
-                    )));
+                    summary = summary.child(self.note(
+                        format!(
+                            "{scope} · {}{}",
+                            file.source,
+                            match entry.enabled {
+                                Some(true) => " · On",
+                                Some(false) => " · Off",
+                                None => "",
+                            }
+                        ),
+                        cx,
+                    ));
                 }
             }
             body = body.child(
-                self.card().child(
+                self.card(cx).child(
                     row().child(summary).child(
                         button(("inspect", i), "Manage", cx, move |v, window, cx| {
                             v.detail = Some(i);
@@ -446,11 +452,14 @@ impl Extensions {
             );
         }
         if count == 0 {
-            body = body.child(self.note(if self.products.is_empty() {
-                "No extensions found in supported local sources."
-            } else {
-                "No matching installed extensions"
-            }));
+            body = body.child(self.note(
+                if self.products.is_empty() {
+                    "No extensions found in supported local sources."
+                } else {
+                    "No matching installed extensions"
+                },
+                cx,
+            ));
         }
         body.child(self.pager(count, cx)).child(self.ask(cx))
     }
@@ -466,9 +475,9 @@ impl Extensions {
                         .icon(IconName::ArrowLeft),
                     )
                     .child(title(product.name.clone()).text_lg())
-                    .child(self.note(kind_name(product.kind))),
+                    .child(self.note(kind_name(product.kind), cx)),
             )
-            .child(self.note("Review each change before it affects native settings. Project rules apply to all profiles reading the Project file."));
+            .child(self.note("Review each change before it affects native settings. Project rules apply to all profiles reading the Project file.", cx));
         let rows = self.access(product);
         let count = rows.len();
         for (index, entry) in rows
@@ -487,9 +496,9 @@ impl Extensions {
                 ));
             }
             body = body.child(
-                self.card()
+                self.card(cx)
                     .child(title(entry.target))
-                    .child(self.note(entry.status))
+                    .child(self.note(entry.status, cx))
                     .child(actions),
             );
         }
@@ -497,7 +506,7 @@ impl Extensions {
     }
 
     fn updates(&self, cx: &Context<Self>) -> Div {
-        let mut list = column().child(title("Local plugin versions")).child(self.note("Compared from the cache and local marketplace manifests. Running Sessions may have loaded a different version."));
+        let mut list = column().child(title("Local plugin versions")).child(self.note("Compared from the cache and local marketplace manifests. Running Sessions may have loaded a different version.", cx));
         let query = self.query(cx);
         let mut records = self
             .inventory
@@ -514,9 +523,9 @@ impl Extensions {
                 .and_then(|id| self.scope.projects.iter().find(|p| &p.id == id))
                 .map_or("Personal marketplace", |p| p.name.as_str());
             list = list.child(
-                self.card()
+                self.card(cx)
                     .child(title(record.name.clone()))
-                    .child(self.note(format!("{scope} · {}", self.profile(&record.instance))))
+                    .child(self.note(format!("{scope} · {}", self.profile(&record.instance)), cx))
                     .child(
                         row()
                             .child(format!(
@@ -526,7 +535,7 @@ impl Extensions {
                             .when(record.newer, |line| {
                                 line.child(
                                     div()
-                                        .text_color(self.palette.success)
+                                        .text_color(Palette::current(cx).success)
                                         .child("Update available"),
                                 )
                             }),
@@ -534,7 +543,7 @@ impl Extensions {
             );
         }
         if count == 0 {
-            list = list.child(self.note("No matching local versions to compare."));
+            list = list.child(self.note("No matching local versions to compare.", cx));
         }
         list.child(self.pager(count, cx))
     }
@@ -542,13 +551,13 @@ impl Extensions {
     fn setup_form(&self, setup: &Setup, cx: &Context<Self>) -> Div {
         let mut body = column()
             .child(title(format!("Set up {}", setup.name)).text_lg())
-            .child(self.note(setup.url.clone()))
+            .child(self.note(setup.url.clone(), cx))
             .child(self.note(if discovery::DIRECTORY.iter().any(|v| v.3 == setup.url) {
                 "Operator-documented address"
             } else {
                 "Not reviewed by ByteBite. Only add this server if you trust its publisher."
-            }))
-            .child(self.note("Select the exact profiles or Project files that should use this server. Project access affects every harness reading the file."));
+            }, cx))
+            .child(self.note("Select the exact profiles or Project files that should use this server. Project access affects every harness reading the file.", cx));
         let key = endpoint(&setup.url);
         let targets = self
             .inventory
@@ -566,7 +575,7 @@ impl Extensions {
             let id = file.id.clone();
             let mut item = row().child(div().flex_1().child(self.target(file)));
             if file.entries.iter().any(|entry| entry.endpoint == key) {
-                item = item.child(self.note("Already added"));
+                item = item.child(self.note("Already added", cx));
             } else {
                 let chosen = setup.selected.contains(&id);
                 let toggle = button(
@@ -584,10 +593,10 @@ impl Extensions {
                 );
                 item = item.child(if chosen { toggle.primary() } else { toggle });
             }
-            body = body.child(self.card().child(item));
+            body = body.child(self.card(cx).child(item));
         }
         if count == 0 {
-            body = body.child(self.note("No writable server destinations are available."));
+            body = body.child(self.note("No writable server destinations are available.", cx));
         }
         let mut buttons = row().child(button("cancel-setup", "Cancel", cx, |v, _, cx| {
             v.setup = None;
@@ -624,11 +633,11 @@ impl Extensions {
             ),
         };
         let mut card = self
-            .card()
-            .border_color(self.palette.accent)
+            .card(cx)
+            .border_color(Palette::current(cx).accent)
             .child(title(request));
         if let Some(reason) = &proposal.reason {
-            card = card.child(self.note(reason.clone()));
+            card = card.child(self.note(reason.clone(), cx));
         }
         let session = proposal.session_id.clone();
         let proposal = proposal.clone();
@@ -662,7 +671,7 @@ impl Extensions {
 
     fn confirmation(&self, review: &Review, cx: &Context<Self>) -> Div {
         let mut body = self
-            .card()
+            .card(cx)
             .child(title(review.title.clone()).text_lg())
             .child(review.note.clone());
         let mut action = "Confirm";
@@ -671,18 +680,18 @@ impl Extensions {
         {
             for change in changes {
                 if let Some(file) = self.inventory.files.iter().find(|f| f.id == change.id) {
-                    body = body.child(self.note(self.target(file)));
+                    body = body.child(self.note(self.target(file), cx));
                 }
             }
             if let Operation::SharedSkill { guards, .. } = &review.operation {
                 for (id, _) in guards {
                     if let Some(file) = self.inventory.files.iter().find(|f| f.id == *id) {
-                        body = body.child(self.note(self.target(file)));
+                        body = body.child(self.note(self.target(file), cx));
                     }
                 }
             }
             if !changes.is_empty() {
-                body = body.child(self.note("Native settings can also affect the CLI and other clients. Running Sessions may keep their current access."));
+                body = body.child(self.note("Native settings can also affect the CLI and other clients. Running Sessions may keep their current access.", cx));
             }
         } else if matches!(review.operation, Operation::SignIn { .. }) {
             action = "Sign in";
@@ -700,7 +709,7 @@ impl Extensions {
 
 impl Render for Extensions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let browsing = !self.writing
             && !self.loading
             && self.review.is_none()
@@ -729,9 +738,9 @@ impl Render for Extensions {
             ));
         }
         if self.writing {
-            body = body.child(self.note("Applying your decision…"));
+            body = body.child(self.note("Applying your decision…", cx));
         } else if self.loading {
-            body = body.child(self.note("Reading local extensions…"));
+            body = body.child(self.note("Reading local extensions…", cx));
         } else if let Some(review) = &self.review {
             body = body.child(self.confirmation(review, cx));
         } else if let Some(setup) = &self.setup {

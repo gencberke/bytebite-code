@@ -368,7 +368,7 @@ impl Preferences {
                 });
                 cx.notify();
             }));
-        let row = self.row(title, detail, toggle);
+        let row = self.row(title, detail, toggle, cx);
         #[cfg(feature = "driver")]
         let row = match field {
             Unattended::Continue => row.key_context("DriverContinue"),
@@ -428,7 +428,11 @@ impl Preferences {
                     .items_center()
                     .gap_2()
                     .py_2()
-                    .child(self.error(format!("{title}. {error}")).min_w_0().flex_1())
+                    .child(
+                        self.error(format!("{title}. {error}"), cx)
+                            .min_w_0()
+                            .flex_1(),
+                    )
                     .child(retry),
             );
         }

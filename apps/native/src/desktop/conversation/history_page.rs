@@ -208,7 +208,7 @@ impl Scope {
         + 'static,
         finish: impl FnOnce(&mut Desktop, T) -> U + 'static,
     ) -> Result<(Arc<U>, Option<Div>), Div> {
-        let p = transcript(desktop.palette);
+        let p = transcript(Palette::current(cx));
         // Do not mount a previous generation's page during a session change.
         let ready = self.ready(desktop, cx);
         if matches!(self.revision, Revision::TextPage { .. }) && !ready {
@@ -385,7 +385,7 @@ impl Scope {
         let toggle = button(
             format!("toggle-{id}"),
             if open { "Show less" } else { "Show full text" },
-            desktop.palette,
+            Palette::current(cx),
             cx,
             move |desktop, _, cx| {
                 if highlighted {
@@ -467,7 +467,7 @@ impl Scope {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(desktop.palette);
+        let p = transcript(Palette::current(cx));
         let id = match &self.revision {
             Revision::Message(item, field, _) => {
                 format!("text-{:?}-{:?}", self.location(), (item, &field.id))
@@ -612,7 +612,7 @@ impl Scope {
             },
             |_, page| page,
         );
-        let p = transcript(desktop.palette);
+        let p = transcript(Palette::current(cx));
         let navigate = |label: &str, target: HistoryWindow| {
             let state = state.clone();
             button(

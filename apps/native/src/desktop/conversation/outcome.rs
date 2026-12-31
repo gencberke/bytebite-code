@@ -20,7 +20,7 @@ impl Desktop {
         let error = turn.error.as_ref()?;
         let revision = Revision::Error(error.text_ref.clone(), error.byte_length.clone());
         let scope = Scope::new(self, key, turn, revision)?;
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let detail = turn.failure_detail.as_deref().filter(|s| !s.is_empty());
         let mut body = column()
             .w_full()

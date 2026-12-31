@@ -72,7 +72,7 @@ impl Desktop {
         if child_task(history, task) {
             return None;
         }
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let fold = format!("task-end-{key}-{}", task.id);
         let open = tab.expanded.contains(&fold);
         let glyph = if task.kind == BackgroundTaskKind::Command {

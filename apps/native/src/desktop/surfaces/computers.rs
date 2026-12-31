@@ -438,7 +438,7 @@ impl Desktop {
                 self.remote.clone(),
                 peer.clone(),
                 label.clone(),
-                self.palette,
+                Palette::current(cx),
                 retained,
                 self.attachment_budget.clone(),
                 cx,

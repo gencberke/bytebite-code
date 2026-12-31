@@ -33,7 +33,7 @@ impl Desktop {
             _ => return None,
         }
 
-        let p = self.palette;
+        let p = Palette::current(cx);
         let (icon, text) = match &wait.state {
             ArchiveWaitState::Waiting => {
                 let message = if session.running_delegated_tasks == Some(1) {

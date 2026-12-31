@@ -727,7 +727,7 @@ impl Preferences {
                 .child(Input::new(state).disabled(busy))
         };
         let mut form = if self.onboarding {
-            self.card().gap_3().p_4()
+            self.card(cx).gap_3().p_4()
         } else {
             div().flex().flex_col().gap_3()
         };
@@ -736,7 +736,7 @@ impl Preferences {
         } else {
             form = form.child(
                 actions()
-                    .child(self.note(a.server.read(cx).value()).truncate())
+                    .child(self.note(a.server.read(cx).value(), cx).truncate())
                     .child(
                         button("edit-server", "Change server", cx, |this, _, cx| {
                             this.account.editing_server = true;
@@ -767,7 +767,7 @@ impl Preferences {
             ));
         }
         if a.register && !google {
-            form = form.child(self.note("At least 12 characters"));
+            form = form.child(self.note("At least 12 characters", cx));
         }
         let suggested = a
             .status
@@ -777,7 +777,7 @@ impl Preferences {
         if self.onboarding {
             form = form
                 .child(field("Computer name", &a.name))
-                .child(self.note(format!("Leave blank to use {suggested}.")));
+                .child(self.note(format!("Leave blank to use {suggested}."), cx));
         }
         let primary = if busy {
             if a.register {
@@ -848,7 +848,10 @@ impl Preferences {
         form.child(links).when(
             !a.register && (google || a.google_available.is_some()),
             |form| {
-                form.child(self.note("Use an existing account linked to Google in your browser."))
+                form.child(self.note(
+                    "Use an existing account linked to Google in your browser.",
+                    cx,
+                ))
             },
         )
     }
@@ -874,7 +877,7 @@ impl Preferences {
         })
         .disabled(self.account.busy() || pending);
         let mut card = if blocked {
-            self.card().child(
+            self.card(cx).child(
                 actions()
                     .px_4()
                     .py_3()
@@ -900,10 +903,11 @@ impl Preferences {
                 .as_deref()
                 .or(status.host.username.as_deref())
                 .unwrap_or("Signed in");
-            let card = self.card().child(self.row(
+            let card = self.card(cx).child(self.row(
                 computer_name(status).to_owned(),
                 username,
                 button_start.ghost(),
+                cx,
             ));
             if pending || self.onboarding {
                 card
@@ -941,7 +945,7 @@ impl Preferences {
                             this.run_remote(Request::SignOut, cx);
                         }
                     }).danger().disabled(self.account.busy())),
-            ));
+             cx));
         }
         card
     }
@@ -953,7 +957,7 @@ impl Preferences {
         let separate_error = |message: &&String| !retry || message.as_str() != UNSAVED_ACCESS;
         if retry {
             page = page.child(
-                actions().child(self.error(UNSAVED_ACCESS)).child(
+                actions().child(self.error(UNSAVED_ACCESS, cx)).child(
                     super::pairing::decision_button(
                         "retry-access-save",
                         "Retry saving",
@@ -974,17 +978,17 @@ impl Preferences {
             );
         }
         if let Some(message) = a.error.as_ref().filter(separate_error) {
-            page = page.child(self.error(message.clone()));
+            page = page.child(self.error(message.clone(), cx));
         }
         if let Some(code) = &a.recovery {
             return page.child(
-                self.card()
+                self.card(cx)
                     .p_4()
                     .gap_3()
                     .child("Save your recovery code. It will only be shown once.")
                     .child(
                         div()
-                            .bg(self.palette.code)
+                            .bg(Palette::current(cx).code)
                             .rounded_md()
                             .p_3()
                             .child(code.clone()),
@@ -1018,8 +1022,9 @@ impl Preferences {
                 page.child(
                     self.section(
                         "This computer",
-                        self.card()
-                            .child(self.note("Checking your devices…").px_4().py_3()),
+                        self.card(cx)
+                            .child(self.note("Checking your devices…", cx).px_4().py_3()),
+                        cx,
                     ),
                 )
             };
@@ -1031,7 +1036,7 @@ impl Preferences {
             .or(status.host.message.as_ref())
             .filter(separate_error)
         {
-            page = page.child(self.error(message.clone()));
+            page = page.child(self.error(message.clone(), cx));
         }
         let Some(target) = SignOutTarget::current(status) else {
             return if self.onboarding {
@@ -1081,12 +1086,13 @@ impl Preferences {
                 .on_change(cx.listener(move |this, _, _, cx| {
                     this.run_remote(Request::Incoming(change.clone()), cx)
                 })),
+                cx,
             ),
         );
         if !self.onboarding {
             account = self.login_control(account, cx);
         }
-        page = page.child(self.section("This computer", account));
+        page = page.child(self.section("This computer", account, cx));
         self.devices(page, status, !self.onboarding, cx)
     }
 }

@@ -327,7 +327,7 @@ impl Desktop {
         let tab = &self.tabs[&key];
         let h = tab.history.as_ref().unwrap();
         let session = &h.control.session_id;
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let fold = format!("task-disclosure-{key}-{}", task.id);
         let open = tab.expanded.contains(&fold);
         let pending = self.task_stops.pending(session, &task.id);

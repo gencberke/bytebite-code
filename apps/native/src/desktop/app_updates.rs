@@ -99,7 +99,12 @@ impl Desktop {
                 cx,
                 move |this, window, cx| {
                     if this.dismiss(cx) {
-                        Preferences::open_update_notes(this.palette, notes.clone(), window, cx);
+                        Preferences::open_update_notes(
+                            Palette::current(cx),
+                            notes.clone(),
+                            window,
+                            cx,
+                        );
                     }
                 },
             )

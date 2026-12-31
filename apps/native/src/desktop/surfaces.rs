@@ -219,7 +219,7 @@ impl Desktop {
                     .and_then(|t| t.session.as_deref()),
                 text,
                 cursor,
-                self.palette,
+                Palette::current(cx),
                 window,
                 cx,
             ),
@@ -317,7 +317,7 @@ impl Desktop {
                 self.host.workspace.clone(),
                 target,
                 revision.clone(),
-                self.palette,
+                Palette::current(cx),
                 window,
                 cx,
             )

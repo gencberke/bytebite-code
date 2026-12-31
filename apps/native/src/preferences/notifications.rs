@@ -158,15 +158,15 @@ impl Preferences {
         };
         let categories_off = !options.enabled || denied || unavailable;
         let card = if unavailable && !options.enabled {
-            self.card()
-                .child(self.row("Notifications", description, div()))
+            self.card(cx)
+                .child(self.row("Notifications", description, div(), cx))
         } else {
             let pending = state.enabling.then(|| {
                 gpui_component::Icon::new(IconName::Clock)
                     .with_size(px(14.))
-                    .text_color(self.palette.muted)
+                    .text_color(Palette::current(cx).muted)
             });
-            self.card()
+            self.card(cx)
                 .child(
                     self.row(
                         "Notifications",
@@ -190,6 +190,7 @@ impl Preferences {
                                     }),
                                 ),
                             ),
+                        cx,
                     ),
                 )
                 .child(self.row(
@@ -200,6 +201,7 @@ impl Preferences {
                             this.save_notification(|options| options.work_completes = *value, cx)
                         }),
                     ),
+                    cx,
                 ))
                 .child(self.row(
                     "Input is needed",
@@ -209,6 +211,7 @@ impl Preferences {
                             this.save_notification(|options| options.input_needed = *value, cx)
                         }),
                     ),
+                    cx,
                 ))
         };
         self.section(
@@ -217,8 +220,9 @@ impl Preferences {
                 .flex()
                 .flex_col()
                 .gap_3()
-                .child(self.note("Shown only while ByteBite Code is in the background."))
+                .child(self.note("Shown only while ByteBite Code is in the background.", cx))
                 .child(card),
+            cx,
         )
     }
 }

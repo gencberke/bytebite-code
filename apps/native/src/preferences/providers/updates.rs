@@ -54,14 +54,17 @@ impl Preferences {
             );
         }
         if let Some(reason) = self.status_requests.read(cx).update_error() {
-            controls = controls.child(self.note(reason.to_owned()).text_color(self.palette.danger));
+            controls = controls.child(
+                self.note(reason.to_owned(), cx)
+                    .text_color(Palette::current(cx).danger),
+            );
         } else {
             controls = match updates.check_state {
                 Some(ProviderUpdateCheckState::Unavailable) => {
-                    controls.child(self.note("Could not check for updates."))
+                    controls.child(self.note("Could not check for updates.", cx))
                 }
                 Some(ProviderUpdateCheckState::Current) if updates.entries.is_empty() => {
-                    controls.child(self.note("Providers are up to date."))
+                    controls.child(self.note("Providers are up to date.", cx))
                 }
                 _ => controls,
             };
@@ -89,7 +92,8 @@ impl Preferences {
             Outdated if entry.current_version.is_none() => "Version unverified",
             Outdated => "Outdated",
         };
-        let mut line = actions().child(self.note(format!("{message} · {}", entry.latest_version)));
+        let mut line =
+            actions().child(self.note(format!("{message} · {}", entry.latest_version), cx));
         if matches!(entry.state, Available | Failed | Outdated)
             && entry.manual_command.is_none()
             && !cfg!(feature = "acceptance")
@@ -113,7 +117,7 @@ impl Preferences {
         }
         let mut detail = column().gap_2().px_4().pb_2().child(line);
         if let Some(output) = entry.output.as_deref().filter(|s| !s.is_empty()) {
-            detail = detail.child(usage::installer_output(output, self.palette));
+            detail = detail.child(usage::installer_output(output, Palette::current(cx)));
         }
         if !matches!(entry.state, Updating | Updated)
             && let Some(command) = entry
@@ -125,7 +129,7 @@ impl Preferences {
             let id = instance.clone();
             detail = detail.child(
                 actions()
-                    .child(self.note(command.clone()).min_w_0().flex_1())
+                    .child(self.note(command.clone(), cx).min_w_0().flex_1())
                     .child(
                         button(
                             format!("copy-update-{instance}"),

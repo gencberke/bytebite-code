@@ -73,7 +73,7 @@ impl Desktop {
                 self.remote.clone(),
                 context,
                 session,
-                self.palette,
+                Palette::current(cx),
                 window,
                 cx,
             )

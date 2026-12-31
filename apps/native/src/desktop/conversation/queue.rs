@@ -628,7 +628,7 @@ impl Desktop {
     pub(super) fn queue_view(&self, key: TabId, cx: &Cx) -> Option<AnyElement> {
         let tab = self.tabs.get(&key)?;
         let tray = &tab.conversation.queue;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let frame = column()
             .id(format!("queue-{key}"))
             .w_full()
@@ -878,7 +878,7 @@ impl Desktop {
     }
 
     fn queue_editor(&self, key: TabId, edit: &Edit, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let busy = self.tabs[&key].conversation.queue.pending.is_some();
         let current = self.summary(key, cx).is_some_and(|s| {
             s.id == edit.session

@@ -252,7 +252,7 @@ impl Desktop {
         label: &'static str,
         cx: &Cx,
     ) -> AnyElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         if !self.recovery_enabled(key, target, choice, cx) || !target.permits(choice, now_ms()) {
             return caption(label, p)
                 .opacity(0.65)
@@ -307,7 +307,7 @@ impl Desktop {
             return None;
         }
         let target = self.recovery_target(key, cx)?;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let now = now_ms();
         let mut body = column().gap(px(5.)).w_full();
         let mut controls = row().flex_wrap().gap(px(6.));
@@ -399,7 +399,7 @@ impl Desktop {
         {
             return None;
         }
-        let p = self.palette;
+        let p = Palette::current(cx);
         let now = now_ms();
         let mut next = None;
         let mut rows = column()

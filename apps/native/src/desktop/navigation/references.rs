@@ -79,7 +79,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn reference_target(&self, key: TabId, body: Div, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let (_, ids) = split_session_references(&self.tabs[&key].draft.text);
         let enabled = !self.is_side(key, cx);
         let mut content = column()

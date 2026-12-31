@@ -52,6 +52,7 @@ impl Preferences {
         selected: &str,
         saved: Option<&str>,
         full_access_possible: bool,
+        cx: &App,
     ) -> Div {
         let level = match selected {
             "read-only" => Some(PermissionLevel::ReadOnly),
@@ -60,9 +61,11 @@ impl Preferences {
             "full-access" => Some(PermissionLevel::FullAccess),
             _ => None,
         };
-        let mut lines = column().gap_1().child(self.note(description.to_owned()));
+        let mut lines = column()
+            .gap_1()
+            .child(self.note(description.to_owned(), cx));
         if let Some(saved) = saved {
-            lines = lines.child(self.note(format!("Last confirmed: {saved}.")));
+            lines = lines.child(self.note(format!("Last confirmed: {saved}."), cx));
         }
         let modes = ["Codex", "Claude", "Antigravity", "OpenCode"]
             .into_iter()
@@ -91,14 +94,17 @@ impl Preferences {
             .collect::<Vec<_>>();
         if !modes.is_empty() {
             let modes = modes.join(" · ");
-            lines = lines.child(self.note(if saved.is_some() {
-                format!("Preview: {modes}")
-            } else {
-                modes
-            }));
+            lines = lines.child(self.note(
+                if saved.is_some() {
+                    format!("Preview: {modes}")
+                } else {
+                    modes
+                },
+                cx,
+            ));
         }
         if level == Some(PermissionLevel::FullAccess) || full_access_possible {
-            lines = lines.child(self.note("With Full access, agents edit files and run commands without asking first. Use it only for workspaces you trust.").text_color(self.palette.warning));
+            lines = lines.child(self.note("With Full access, agents edit files and run commands without asking first. Use it only for workspaces you trust.", cx).text_color(Palette::current(cx).warning));
         }
         lines
     }
@@ -200,10 +206,11 @@ impl Preferences {
                 }
             },
         );
-        let mut card = self.card().child(self.row(
+        let mut card = self.card(cx).child(self.row(
             "Title model",
             "Names sessions. Your conversations keep their own model.",
             picker,
+            cx,
         ));
         if let (Some(model), Some(saved), Some(check)) = (selected, saved, check)
             && !model.efforts.is_empty()
@@ -246,11 +253,12 @@ impl Preferences {
                     );
                 },
             );
-            card = card.child(self.row("Title reasoning effort", "", effort));
+            card = card.child(self.row("Title reasoning effort", "", effort, cx));
         }
         self.section(
             "Session titles",
-            card.child(self.note(notice).px_4().py_2()),
+            card.child(self.note(notice, cx).px_4().py_2()),
+            cx,
         )
     }
 }

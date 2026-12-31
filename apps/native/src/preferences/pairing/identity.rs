@@ -253,7 +253,7 @@ impl Preferences {
                 Ok(None) => disabled = true,
                 Err(message) => {
                     disabled = true;
-                    card = card.child(self.error(message).px_4().pb_2());
+                    card = card.child(self.error(message, cx).px_4().pb_2());
                 }
             }
             "Save"
@@ -261,7 +261,7 @@ impl Preferences {
             card = card.child(self.note(format!(
                 "Remove {}? This signs the device out everywhere. To reconnect, it must sign in and be approved again.",
                 target.label
-            )).px_4().pb_2());
+            ), cx).px_4().pb_2());
             "Remove device"
         };
         let cancel = edit.clone();

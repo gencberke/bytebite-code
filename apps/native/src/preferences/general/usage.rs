@@ -158,7 +158,7 @@ impl Preferences {
         cx: &Context<Self>,
         change: impl Fn(&mut Self, T, &mut Context<Self>) + Copy + 'static,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut group = actions().gap_0p5().p_0p5().bg(p.code).rounded(px(12.));
         for (index, &(value, label)) in choices.iter().enumerate() {
             let selected = value == current;
@@ -232,7 +232,7 @@ impl Preferences {
             .child(div().flex_1());
         if limits {
             if let Some(label) = state.limits.as_ref().and_then(|v| v.updated_label.clone()) {
-                header = header.child(self.note(label));
+                header = header.child(self.note(label, cx));
             }
         } else {
             header = header.child(self.usage_choices(
@@ -284,24 +284,27 @@ impl Preferences {
         );
         let mut page = column().gap_8().child(header);
         if limits {
-            return page.child(self.limits_panel(state.limits.as_ref()));
+            return page.child(self.limits_panel(state.limits.as_ref(), cx));
         }
         let current = state.current();
         if state.failed && !state.reading {
             page = page.child(
                 actions()
-                    .child(self.error(if current.is_some() {
-                        "Usage history could not be read again. Figures are from the last read."
-                    } else {
-                        "Usage history could not be read."
-                    }))
+                    .child(self.error(
+                        if current.is_some() {
+                            "Usage history could not be read again. Figures are from the last read."
+                        } else {
+                            "Usage history could not be read."
+                        },
+                        cx,
+                    ))
                     .child(button("usage-retry", "Retry", cx, |this, _, cx| {
                         this.read_usage(cx)
                     })),
             );
         }
         if state.reading {
-            page = page.child(self.note("Reading usage…"));
+            page = page.child(self.note("Reading usage…", cx));
         }
         if let Some(history) = current {
             page = page.child(self.history_panel(history, state.metric, cx));
@@ -309,9 +312,9 @@ impl Preferences {
         page
     }
 
-    fn limits_panel(&self, view: Option<&UsageView>) -> Div {
+    fn limits_panel(&self, view: Option<&UsageView>, cx: &App) -> Div {
         let Some(view) = view.filter(|v| !v.providers.is_empty()) else {
-            return self.note(limits::no_provider_limits_label());
+            return self.note(limits::no_provider_limits_label(), cx);
         };
         let width = self.content_width();
         let card_width = if width >= 576. {
@@ -319,12 +322,12 @@ impl Preferences {
         } else {
             width
         };
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut grid = div().flex().flex_wrap().gap_6();
         for provider in &view.providers {
             let mut entry = column().gap_2().w(px(card_width)).child(
                 actions()
-                    .child(self.settings_provider_mark(&provider.provider))
+                    .child(self.settings_provider_mark(&provider.provider, cx))
                     .child(
                         div()
                             .flex_1()
@@ -332,19 +335,19 @@ impl Preferences {
                             .child(provider.provider.clone()),
                     )
                     .when_some(provider.plan.clone(), |row, plan| {
-                        row.child(self.note(plan))
+                        row.child(self.note(plan, cx))
                     }),
             );
             if let Some(reason) = &provider.unavailable {
-                entry = entry.child(self.note(reason.clone()));
+                entry = entry.child(self.note(reason.clone(), cx));
             }
             for window in &provider.windows {
-                let card = self.card().p_3().gap_3().child(
+                let card = self.card(cx).p_3().gap_3().child(
                     div()
                         .flex()
                         .items_baseline()
                         .gap_1p5()
-                        .child(self.note(window.label.clone()).flex_1())
+                        .child(self.note(window.label.clone(), cx).flex_1())
                         .child(
                             div()
                                 .text_size(px(p.ui_size + 6.))
@@ -353,7 +356,7 @@ impl Preferences {
                                 .when(window.lowest <= 0.1, |e| e.text_color(p.danger))
                                 .child(format!("{}%", limits::percent(window.left))),
                         )
-                        .child(self.note("left")),
+                        .child(self.note("left", cx)),
                 );
                 let mut meters = div()
                     .grid()
@@ -369,13 +372,17 @@ impl Preferences {
                         .gap_1p5()
                         .when_some(meter.label.clone(), |row, label| {
                             row.child(
-                                self.note(label)
+                                self.note(label, cx)
                                     .min_w_0()
                                     .truncate()
                                     .text_color(p.foreground),
                             )
                         })
-                        .child(self.note(format!("{share}%")).flex_none().text_color(color));
+                        .child(
+                            self.note(format!("{share}%"), cx)
+                                .flex_none()
+                                .text_color(color),
+                        );
                     if let Some(reset) = &meter.reset_label {
                         row = row.child(
                             div()
@@ -390,10 +397,10 @@ impl Preferences {
                                         .size(px(12.))
                                         .text_color(p.muted),
                                 )
-                                .child(self.note(reset.clone())),
+                                .child(self.note(reset.clone(), cx)),
                         );
                     } else if meter.awaiting_refresh {
-                        row = row.child(self.note(limits::awaiting_refresh_label()).ml_auto());
+                        row = row.child(self.note(limits::awaiting_refresh_label(), cx).ml_auto());
                     }
                     meters = meters.child(column().gap_1p5().child(row).child(limit_bar(
                         share,
@@ -424,9 +431,9 @@ impl Preferences {
             .unwrap_or_default();
         let mut panel = column().gap_8().child(self.note(format!(
             "{scanned}Includes local provider history from other apps. Saved Antigravity and OpenCode turn totals fill gaps and stay unpriced."
-        )));
+        ), cx));
         let coverage = priced_amount(totals);
-        let estimate = self.note(report.label).id("usage-estimate").when(
+        let estimate = self.note(report.label, cx).id("usage-estimate").when(
             metric == Metric::Cost && coverage.is_some(),
             |label| label.tooltip(|window, cx| {
                 gpui_component::tooltip::Tooltip::new(concat!(
@@ -440,7 +447,7 @@ impl Preferences {
                 .gap_1()
                 .child(
                     div()
-                        .text_size(px(self.palette.ui_size + 12.))
+                        .text_size(px(Palette::current(cx).ui_size + 12.))
                         .line_height(px(34.))
                         .font_weight(FontWeight::MEDIUM)
                         .child(report.total),
@@ -448,7 +455,7 @@ impl Preferences {
                 .child(estimate),
         );
         for notice in report.notices {
-            summary = summary.child(self.note(notice));
+            summary = summary.child(self.note(notice, cx));
         }
 
         // Named profiles can share a provider. Keep historical rows after
@@ -475,7 +482,7 @@ impl Preferences {
         let chart = (tokens.total_tokens > 0.
             && !history.buckets.is_empty()
             && (metric == Metric::Tokens || coverage.is_some()))
-        .then(|| self.history_chart(history, &active, metric));
+        .then(|| self.history_chart(history, &active, metric, cx));
         // Keep the chart in engine order even when ranking the legend by usage.
         let mut legend = active.clone();
         legend.sort_by(|a, b| {
@@ -502,8 +509,13 @@ impl Preferences {
                     .gap_1()
                     .child(
                         actions()
-                            .child(div().size(px(8.)).rounded_full().bg(self.series_ink(name)))
-                            .child(self.settings_provider_mark(name))
+                            .child(
+                                div()
+                                    .size(px(8.))
+                                    .rounded_full()
+                                    .bg(self.series_ink(name, cx)),
+                            )
+                            .child(self.settings_provider_mark(name, cx))
                             .child(div().flex_1().min_w_0().truncate().child(name.clone()))
                             .child(div().font_weight(FontWeight::MEDIUM).child(amount(
                                 metric,
@@ -511,7 +523,7 @@ impl Preferences {
                                 entry.tokens.total_tokens,
                             ))),
                     )
-                    .child(self.note(summary::provider_detail(metric, provider, totals))),
+                    .child(self.note(summary::provider_detail(metric, provider, totals), cx)),
             );
         }
         for provider in inactive {
@@ -520,10 +532,10 @@ impl Preferences {
                     .gap_1()
                     .child(
                         actions()
-                            .child(self.settings_provider_mark(provider))
+                            .child(self.settings_provider_mark(provider, cx))
                             .child(provider.to_owned()),
                     )
-                    .child(self.note("No usage reported in this period.")),
+                    .child(self.note("No usage reported in this period.", cx)),
             );
         }
         let width = self.content_width();
@@ -563,7 +575,7 @@ impl Preferences {
                 column()
                     .gap_1()
                     .w(px(((width + 24.) / columns - 24.).floor().max(1.)))
-                    .child(self.note(label))
+                    .child(self.note(label, cx))
                     .child(div().font_weight(FontWeight::MEDIUM).child(value)),
             );
         }
@@ -571,10 +583,10 @@ impl Preferences {
         if metric == Metric::Tokens
             && let Some(stats) = &history.claude_subagents
         {
-            values = values.child(self.note(summary::subagent_note(stats)));
+            values = values.child(self.note(summary::subagent_note(stats), cx));
         }
-        panel = panel.child(self.section("Totals", values));
-        if let Some(split) = self.type_split(metric, totals) {
+        panel = panel.child(self.section("Totals", values, cx));
+        if let Some(split) = self.type_split(metric, totals, cx) {
             panel = panel.child(split);
         }
         let by_time = self.general_state.usage.by_time;
@@ -592,9 +604,9 @@ impl Preferences {
             },
         );
         let table = if by_time {
-            self.time_table(history, &active, metric, hourly)
+            self.time_table(history, &active, metric, hourly, cx)
         } else {
-            self.model_table(history, metric)
+            self.model_table(history, metric, cx)
         };
         panel.child(
             column()

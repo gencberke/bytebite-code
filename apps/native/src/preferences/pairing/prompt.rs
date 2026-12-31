@@ -253,10 +253,11 @@ impl Preferences {
                 },
             )
             .disabled(self.account.busy());
-            page = page.child(self.card().child(self.row(
+            page = page.child(self.card(cx).child(self.row(
                 format!("{} wants to use this computer", request.label),
                 &format!("Expires in {}s", remaining(request)),
                 review,
+                cx,
             )));
         }
         page
@@ -282,12 +283,12 @@ impl Render for Prompt {
                     return div();
                 }
                 let mut body = div()
-                    .text_color(this.palette.foreground)
-                    .text_size(px(this.palette.ui_size));
+                    .text_color(Palette::current(cx).foreground)
+                    .text_size(px(Palette::current(cx).ui_size));
                 if let Some(message) = &this.incoming.failure {
                     return body
-                        .child(this.heading("Check the connection request"))
-                        .child(this.error(message.clone()))
+                        .child(this.heading("Check the connection request", cx))
+                        .child(this.error(message.clone(), cx))
                         .child(button(
                             "acknowledge-pairing",
                             "OK",
@@ -300,7 +301,7 @@ impl Render for Prompt {
                 if let Some(review) = &this.incoming.review {
                     if self.replaced {
                         body = body.child(
-                            this.note("The previous request ended. Compare the number again."),
+                            this.note("The previous request ended. Compare the number again.", cx),
                         );
                     }
                     // A click already in motion when another device replaces

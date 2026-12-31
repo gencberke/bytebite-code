@@ -411,7 +411,7 @@ impl Desktop {
         let left = ((width - COLUMN) / 2. - 48.).max(0.);
         let p = Palette {
             hover: transparent_black(),
-            ..self.palette
+            ..Palette::current(cx)
         };
         let mut marks = column()
             .id(format!("turn-nav-{key}"))

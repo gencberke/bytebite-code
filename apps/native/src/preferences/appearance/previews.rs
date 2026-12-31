@@ -89,8 +89,8 @@ impl Preferences {
         ((self.panel_width - nav).min(784.) - pad).max(1.)
     }
 
-    fn example_row(&self, index: usize, layout: &str, scale: f32) -> Div {
-        let p = self.palette;
+    fn example_row(&self, index: usize, layout: &str, scale: f32, cx: &App) -> Div {
+        let p = Palette::current(cx);
         let example = &EXAMPLES[index];
         let cards = &self.value("general.sidebar")["cards"];
         let project = layout == "projects";
@@ -226,19 +226,24 @@ impl Preferences {
             })
     }
 
-    pub(in crate::preferences) fn layout_tile(&self, layout: &str) -> Div {
+    pub(in crate::preferences) fn layout_tile(&self, layout: &str, cx: &App) -> Div {
         div()
             .w_full()
-            .bg(self.palette.sidebar)
+            .bg(Palette::current(cx).sidebar)
             .border_1()
-            .border_color(self.palette.border)
+            .border_color(Palette::current(cx).border)
             .rounded_md()
             .p_1()
-            .child(self.example_row(1, layout, 1.))
+            .child(self.example_row(1, layout, 1., cx))
     }
 
-    pub(in crate::preferences) fn sidebar_preview(&self, scale: f32, appearance: bool) -> Div {
-        let p = self.palette;
+    pub(in crate::preferences) fn sidebar_preview(
+        &self,
+        scale: f32,
+        appearance: bool,
+        cx: &App,
+    ) -> Div {
+        let p = Palette::current(cx);
         let mut panel = div()
             .w(px(280. * scale))
             .flex_shrink_0()
@@ -270,7 +275,7 @@ impl Preferences {
                         div()
                             .pl_6()
                             .h(px(32.))
-                            .child(self.example_row(index, "projects", 1.)),
+                            .child(self.example_row(index, "projects", 1., cx)),
                     );
                 }
                 panel = panel.child(group);
@@ -298,15 +303,15 @@ impl Preferences {
                                 .child(example.group)
                                 .when(index < 2, |heading| heading.child("1")),
                         )
-                        .child(self.example_row(index, layout, scale)),
+                        .child(self.example_row(index, layout, scale, cx)),
                 );
             }
         }
         panel
     }
 
-    pub(super) fn preview_message(&self, scale: f32, launch: bool, app: bool) -> Div {
-        let p = self.palette;
+    pub(super) fn preview_message(&self, scale: f32, launch: bool, app: bool, cx: &App) -> Div {
+        let p = Palette::current(cx);
         let mut view = div()
             .relative()
             .flex()
@@ -379,7 +384,7 @@ impl Preferences {
             );
             if app {
                 view = view
-                    .child(self.example_reply(scale))
+                    .child(self.example_reply(scale, cx))
                     .child("It now follows the queue itself and passed 200 runs in a row.");
             } else {
                 view=view.child("The test waits a fixed 200 ms for the second attempt. On a busy machine the attempt starts later than that, so the test reads the count too early and sees one request instead of two.")
@@ -426,8 +431,8 @@ impl Preferences {
         )
     }
 
-    fn example_reply(&self, scale: f32) -> Div {
-        let p = self.palette;
+    fn example_reply(&self, scale: f32, cx: &App) -> Div {
+        let p = Palette::current(cx);
         let mono = if cfg!(target_os = "windows") {
             "Consolas"
         } else if cfg!(target_os = "macos") {
@@ -535,7 +540,7 @@ impl Preferences {
             )
     }
 
-    pub(in crate::preferences) fn app_picture(&self) -> Div {
+    pub(in crate::preferences) fn app_picture(&self, cx: &App) -> Div {
         let scale = self.content_width() / 1240.;
         div().pb_2().child(
             div()
@@ -545,17 +550,17 @@ impl Preferences {
                 .h(px(500. * scale))
                 .rounded(px(12.))
                 .border_1()
-                .border_color(self.palette.border)
-                .bg(self.palette.background)
+                .border_color(Palette::current(cx).border)
+                .bg(Palette::current(cx).background)
                 .overflow_hidden()
-                .child(self.sidebar_preview(scale, true))
+                .child(self.sidebar_preview(scale, true, cx))
                 .child(
                     div()
                         .relative()
                         .flex_1()
                         .h_full()
                         .child(self.scene.clone())
-                        .child(self.preview_message(scale, false, true)),
+                        .child(self.preview_message(scale, false, true, cx)),
                 ),
         )
     }

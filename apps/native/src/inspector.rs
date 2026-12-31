@@ -310,7 +310,7 @@ struct CommentEditor {
 pub struct Inspector {
     engine: LocalWorkspace,
     media: Entity<crate::media::Media>,
-    palette: Palette,
+    measured_code_size: f32,
     session: Option<Selection>,
     tabs: tabs::Tabs,
     file_search: Option<files::Search>,
@@ -498,7 +498,7 @@ impl Inspector {
         Self {
             engine,
             media,
-            palette: Palette::new(false, false),
+            measured_code_size: 0.,
             session: None,
             tabs: Default::default(),
             file_search: None,
@@ -530,22 +530,17 @@ impl Inspector {
         model: &Entity<crate::connection::Model>,
         session: Option<&str>,
         saved: Option<&SavedPanel>,
-        palette: Palette,
+
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let changed = self.palette.background != palette.background
-            || self.palette.foreground != palette.foreground
-            || self.palette.accent != palette.accent
-            || self.palette.muted != palette.muted
-            || self.palette.ui_size != palette.ui_size
-            || self.palette.code_size != palette.code_size;
-        if self.palette.code_size != palette.code_size
+        let code_size = Palette::current(cx).code_size;
+        if self.measured_code_size != code_size
             && let Some(list) = &self.screen.wrapped
         {
             list.remeasure();
         }
-        self.palette = palette;
+        self.measured_code_size = code_size;
         let id = session;
         let Some(session) = id.and_then(|id| model.read(cx).session(id)) else {
             self.save_panel(cx);
@@ -601,7 +596,7 @@ impl Inspector {
             && matches!(self.screen.location, Location::Root(Tab::Session))
         {
             self.refresh_visible(window, cx);
-        } else if changed || read_only_changed {
+        } else if read_only_changed {
             cx.notify();
         }
     }

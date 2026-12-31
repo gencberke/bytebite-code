@@ -49,7 +49,7 @@ impl Preferences {
                 this.save(key, replace_field(this.editing_value(key), path, next), cx);
             }
         });
-        self.row(title, detail, control)
+        self.row(title, detail, control, cx)
     }
 
     pub(super) fn editor(&self, cx: &Context<Self>) -> Div {
@@ -61,9 +61,10 @@ impl Preferences {
             .child(
                 self.section(
                     "Workspace",
-                    self.card()
+                    self.card(cx)
                         .child(self.choice_row(Choice::FileLinks, "", cx))
                         .child(self.editor(cx)),
+                    cx,
                 ),
             )
             .child(self.release_notes(cx))
@@ -94,17 +95,17 @@ impl Preferences {
                     .px_2()
                     .border_1()
                     .border_color(if selected {
-                        self.palette.border
+                        Palette::current(cx).border
                     } else {
                         transparent_black()
                     })
                     .accessibility_label(label)
                     .selected(selected)
                     .when(selected, |button| {
-                        button.bg(if self.palette.dark {
-                            self.palette.foreground.opacity(0.15)
+                        button.bg(if Palette::current(cx).dark {
+                            Palette::current(cx).foreground.opacity(0.15)
                         } else {
-                            self.palette.background
+                            Palette::current(cx).background
                         })
                     })
                     .child(
@@ -114,12 +115,12 @@ impl Preferences {
                             .gap_1p5()
                             .w_full()
                             .min_w_0()
-                            .child(self.note(label).pl_1().text_color(if selected {
-                                self.palette.foreground
+                            .child(self.note(label, cx).pl_1().text_color(if selected {
+                                Palette::current(cx).foreground
                             } else {
-                                self.palette.muted
+                                Palette::current(cx).muted
                             }))
-                            .child(self.layout_tile(id)),
+                            .child(self.layout_tile(id, cx)),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.save(
@@ -133,7 +134,7 @@ impl Preferences {
         let controls = column()
             .flex_1()
             .min_w_0()
-            .child(self.card().child(self.setting_choices(
+            .child(self.card(cx).child(self.setting_choices(
                 "View",
                 if cfg!(target_os = "macos") {
                     "Switch with ⌘1 and ⌘2."
@@ -149,7 +150,7 @@ impl Preferences {
                 self.described_section(
                     "Session cards",
                     "How a session looks in Activity.",
-                    self.card()
+                    self.card(cx)
                         .child(cards)
                         .child(self.setting_choices(
                             "Harness icon",
@@ -167,6 +168,7 @@ impl Preferences {
                             &[("others", "Other computers"), ("every", "Every session")],
                             cx,
                         )),
+                    cx,
                 ),
             );
         div()
@@ -175,18 +177,18 @@ impl Preferences {
             .gap_6()
             .child(controls)
             .when(self.panel_width >= 768., |root| {
-                root.child(self.sidebar_preview(1., false).rounded(px(8.)))
+                root.child(self.sidebar_preview(1., false, cx).rounded(px(8.)))
             })
     }
 
     pub(super) fn sessions(&self, cx: &Context<Self>) -> Div {
-        let new = self.card().child(self.choice_row(
+        let new = self.card(cx).child(self.choice_row(
             Choice::Permissions,
             "You can still change them in the composer.",
             cx,
         ));
         let conversation = self
-            .card()
+            .card(cx)
             .child(self.choice_row(
                 Choice::FollowUp,
                 if cfg!(target_os="macos") { "Queue for the next turn or steer the current one. ⌘Enter does the other for one message." } else { "Queue for the next turn or steer the current one. Ctrl+Enter does the other for one message." },
@@ -197,7 +199,7 @@ impl Preferences {
                 "Compacts sessions over 200,000 tokens before their prompt cache expires, when you return, or never.",
                 cx,
             ));
-        let unattended = self.card()
+        let unattended = self.card(cx)
             .when(cfg!(target_os = "macos"), |card| card.child(self.unattended_switch(
                 Unattended::KeepRunning,
                 "Keep sessions running when the window closes",
@@ -217,9 +219,9 @@ impl Preferences {
                 cx,
             ));
         column()
-            .child(self.section("New sessions", new))
-            .child(self.section("Conversation", conversation))
-            .child(self.section("Unattended work", unattended))
+            .child(self.section("New sessions", new, cx))
+            .child(self.section("Conversation", conversation, cx))
+            .child(self.section("Unattended work", unattended, cx))
             .child(self.title_settings(cx))
     }
 
@@ -228,7 +230,7 @@ impl Preferences {
         self.described_section(
             "Detail level",
             "How much of the agent’s work opens by default.",
-            self.card()
+            self.card(cx)
                 .child(self.setting_choices(
                     "Thinking",
                     "Shown when the provider shares it.",
@@ -253,6 +255,7 @@ impl Preferences {
                     &options,
                     cx,
                 )),
+            cx,
         )
     }
 }

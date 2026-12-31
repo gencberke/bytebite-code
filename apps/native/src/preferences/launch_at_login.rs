@@ -116,10 +116,11 @@ impl Preferences {
                 LABEL,
                 "Other devices can only connect while it is open.",
                 switch,
+                cx,
             ));
         }
         if self.login.failed {
-            card = card.child(self.error("Could not confirm the sign-in setting. Check system settings before trying again.").px_4().pb_2());
+            card = card.child(self.error("Could not confirm the sign-in setting. Check system settings before trying again.", cx).px_4().pb_2());
         }
         card
     }

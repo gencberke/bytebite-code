@@ -123,24 +123,26 @@ impl Desktop {
         }
     }
 
-    fn composer_surface(&self) -> Hsla {
-        let p = self.palette;
+    fn composer_surface(&self, cx: &App) -> Hsla {
+        let p = Palette::current(cx);
         p.background
             .blend(p.foreground.opacity(if p.dark { 0.075 } else { 0.025 }))
     }
 
-    pub(super) fn composer_frame(&self) -> Div {
+    pub(super) fn composer_frame(&self, cx: &App) -> Div {
         column()
             .w_full()
             .rounded(px(23.))
-            .bg(self.composer_surface().opacity(self.style.composer_opacity))
+            .bg(self
+                .composer_surface(cx)
+                .opacity(cx.global::<Appearance>().composer_opacity))
             .border_1()
-            .border_color(self.palette.border)
+            .border_color(Palette::current(cx).border)
             .p(px(8.))
     }
 
     pub(super) fn composer(&self, key: TabId, narrow: bool, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         #[cfg(feature = "driver")]
         self.composer_renders.set(self.composer_renders.get() + 1);
         if let Some(side) = self.side_composer(key, p, cx) {
@@ -148,7 +150,7 @@ impl Desktop {
         }
         let tab = &self.tabs[&key];
         let mut body = self
-            .composer_frame()
+            .composer_frame(cx)
             .children(self.conversation_editor_notice(key, cx));
         if !tab.draft.comments.is_empty()
             || !tab.draft.attachment_ids.is_empty()
@@ -296,7 +298,7 @@ impl Desktop {
                         .appearance(false)
                         .bordered(false)
                         .text_size(px(reading))
-                        .font_family(self.style.conversation.clone())
+                        .font_family(cx.global::<Appearance>().conversation.clone())
                         .line_height(px(line))
                         .when(p.dark && tab.draft.text.is_empty(), |input| {
                             input.opacity(0.83)
@@ -406,7 +408,7 @@ impl Desktop {
                 .rounded_full()
                 .child(sidebar::provider_mark(
                     provider,
-                    self.style.preferences.provider_colors,
+                    cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ))
                 .child(div().truncate().min_w_0().child(model_name)),
@@ -423,7 +425,7 @@ impl Desktop {
             hover: p.accent.opacity(if enabled { 0.9 } else { 0.5 }),
             ..p
         };
-        let disabled_ink = self.composer_surface().blend(p.accent_text.opacity(0.5));
+        let disabled_ink = self.composer_surface(cx).blend(p.accent_text.opacity(0.5));
         // Keep Stop mounted, but leave the Session draft and all its controls
         // out of the edit. The queue field owns Enter until the edit ends.
         let editing_queue = self.editing_queue(key);
@@ -674,7 +676,7 @@ impl Desktop {
     }
 
     pub(super) fn welcome_content(&self, key: TabId, width: f32, window: &Window, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let draft = self.model.read(cx).snapshot.draft.as_ref();
         let place = draft
             .and_then(|d| d.project_id.as_ref())

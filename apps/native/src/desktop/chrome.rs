@@ -166,8 +166,8 @@ impl Desktop {
 
     fn navigation_bar(&self, sidebar: f32, cx: &Cx) -> Div {
         let p = Palette {
-            muted: self.palette.sidebar_secondary,
-            ..self.palette
+            muted: Palette::current(cx).sidebar_secondary,
+            ..Palette::current(cx)
         };
         let inset = if cfg!(target_os = "macos") { 90. } else { 8. };
         let shown = sidebar > 0.;
@@ -179,7 +179,7 @@ impl Desktop {
             .flex_shrink_0()
             .when(shown, |el| {
                 el.w(px(sidebar))
-                    .bg(p.sidebar.opacity(self.style.sidebar_opacity))
+                    .bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
             })
             .child(
                 icon(
@@ -227,7 +227,7 @@ impl Desktop {
         refresh: &std::cell::Cell<i64>,
         cx: &Cx,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let slot = pane.slot;
         let current = pane.current;
         let session_tools = !self.library && !self.settings && self.summary(current, cx).is_some();
@@ -327,7 +327,7 @@ impl Desktop {
             if let Some(s) = session {
                 tab = tab.child(sidebar::provider_mark(
                     &s.provider,
-                    self.style.preferences.provider_colors,
+                    cx.global::<Appearance>().preferences.provider_colors,
                     p,
                 ));
             } else {
@@ -582,7 +582,7 @@ impl Desktop {
     }
 
     fn resize_bar(&self, slot: Option<usize>, width: f32, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         div()
             .absolute()
             .top_0()
@@ -618,7 +618,7 @@ impl Desktop {
         cx: &mut Cx,
         header: impl Fn(&Self, f32, &Cx) -> Div,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let key = pane.current;
         let slot = pane.slot;
         let split = self.layout.split();
@@ -708,10 +708,11 @@ impl Desktop {
                 .relative()
                 .overflow_hidden()
                 .track_scroll(&bounds)
-                .font_family(self.style.conversation.clone())
-                .when(session && self.style.preferences.scene_in_sessions, |el| {
-                    el.child(self.scene.clone())
-                })
+                .font_family(cx.global::<Appearance>().conversation.clone())
+                .when(
+                    session && cx.global::<Appearance>().preferences.scene_in_sessions,
+                    |el| el.child(self.scene.clone()),
+                )
                 .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<TabDrag>, _, cx| {
                     if this.layout.shown(slot, key).is_none()
                         || !e.bounds.contains(&e.event.position)
@@ -816,7 +817,7 @@ impl Desktop {
     }
 
     fn connection_bar(&self, cx: &Cx) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let bar = row()
             .w_full()
             .h(px(BAR))
@@ -899,7 +900,7 @@ impl Desktop {
             self.layout.preview = None;
         }
         let total = window.viewport_size().width.as_f32();
-        let p = self.palette;
+        let p = Palette::current(cx);
         let sessions = !self.library && !self.settings;
         let split = sessions && self.layout.split();
         let stacked = split && self.layout.vertical;
@@ -921,7 +922,9 @@ impl Desktop {
             }
             refresh.set(self.sidebar_state.refresh);
         }
-        let surface = p.background.opacity(self.style.surface_opacity);
+        let surface = p
+            .background
+            .opacity(cx.global::<Appearance>().surface_opacity);
         let mut main = row()
             .w_full()
             .flex_1()
@@ -1116,7 +1119,11 @@ impl Desktop {
                                     |this, window, cx| {
                                         this.upgrade_notice = false;
                                         this.focus_editor(window, cx);
-                                        Preferences::open_release_notes(this.palette, window, cx);
+                                        Preferences::open_release_notes(
+                                            Palette::current(cx),
+                                            window,
+                                            cx,
+                                        );
                                         cx.notify();
                                     },
                                 )
@@ -1515,7 +1522,7 @@ impl Render for Desktop {
             self.sync_activity_computers(false, cx);
             // Unmount interactive descendants, including the platform input
             // handler. An overlay alone leaves focused editors accepting paste.
-            let p = self.palette;
+            let p = Palette::current(cx);
             return column()
                 .size_full()
                 .bg(p.background)
@@ -1536,7 +1543,7 @@ impl Render for Desktop {
         }
         self.pages.retain_current(&self.tabs, self.model.read(cx));
         self.prune_file_pages(cx);
-        let p = self.palette;
+        let p = Palette::current(cx);
         let mut root = crate::clipboard::capture_editor_copies(column())
             .size_full()
             .relative()

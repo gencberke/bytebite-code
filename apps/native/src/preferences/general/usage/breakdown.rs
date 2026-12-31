@@ -44,13 +44,13 @@ fn measures(metric: Metric, cost: String, tokens: String) -> (String, String) {
 }
 
 impl Preferences {
-    pub(super) fn type_split(&self, metric: Metric, totals: &UsageTotals) -> Option<Div> {
+    pub(super) fn type_split(&self, metric: Metric, totals: &UsageTotals, cx: &App) -> Option<Div> {
         let values = type_values(metric, totals);
         let total = values.iter().sum::<f64>();
         if total <= 0. {
             return None;
         }
-        let [output, write, input, read] = chart::chart_inks(self.palette);
+        let [output, write, input, read] = chart::chart_inks(Palette::current(cx));
         let mut bar = div().flex().gap_0p5().h(px(8.));
         let mut legend = actions().gap_x_4().gap_y_1();
         for ((name, value), color) in ["Input", "Cache read", "Cache write", "Output"]
@@ -80,8 +80,11 @@ impl Preferences {
                 actions()
                     .gap_1p5()
                     .child(div().size(px(8.)).rounded(px(2.)).bg(color))
-                    .child(self.note(name))
-                    .child(self.note(label).text_color(self.palette.foreground)),
+                    .child(self.note(name, cx))
+                    .child(
+                        self.note(label, cx)
+                            .text_color(Palette::current(cx).foreground),
+                    ),
             );
         }
         Some(self.section(
@@ -91,6 +94,7 @@ impl Preferences {
                 "Cost by type"
             },
             column().gap_2().child(bar).child(legend),
+            cx,
         ))
     }
 
@@ -100,20 +104,22 @@ impl Preferences {
         active: &[&UsageProviderHistory],
         metric: Metric,
         hourly: bool,
+        cx: &App,
     ) -> Div {
         let mut table = column().gap_3();
-        let wide = self.content_width() >= (active.len() + 3) as f32 * self.palette.ui_size * 7.;
+        let wide =
+            self.content_width() >= (active.len() + 3) as f32 * Palette::current(cx).ui_size * 7.;
         let cell = || div().flex_1().min_w_0().text_right();
         let row = || div().flex().gap_2();
         let (_, other) = measures(metric, "Cost".into(), "Tokens".into());
         if wide {
-            let mut head = row().child(self.note(if hourly { "Hour" } else { "Day" }).flex_1());
+            let mut head = row().child(self.note(if hourly { "Hour" } else { "Day" }, cx).flex_1());
             for provider in active {
-                head = head.child(cell().child(self.note(provider.provider.clone())));
+                head = head.child(cell().child(self.note(provider.provider.clone(), cx)));
             }
             table = table.child(
-                head.child(cell().child(self.note("Total")))
-                    .child(cell().child(self.note(other))),
+                head.child(cell().child(self.note("Total", cx)))
+                    .child(cell().child(self.note(other, cx))),
             );
         }
         for bucket in history
@@ -138,14 +144,14 @@ impl Preferences {
                 let text = chart::point_value(bucket, name, metric)
                     .map_or_else(|| "—".into(), |v| amount(metric, Some(v), v));
                 line = line.child(if wide {
-                    cell().child(self.note(text))
+                    cell().child(self.note(text, cx))
                 } else {
-                    self.note(format!("{name} {text}"))
+                    self.note(format!("{name} {text}"), cx)
                 });
             }
             table = table.child(if wide {
                 line.child(cell().child(total))
-                    .child(cell().child(self.note(secondary)))
+                    .child(cell().child(self.note(secondary, cx)))
             } else {
                 column()
                     .gap_1()
@@ -153,7 +159,7 @@ impl Preferences {
                         actions()
                             .child(div().flex_1().child(label))
                             .child(total)
-                            .child(self.note(secondary)),
+                            .child(self.note(secondary, cx)),
                     )
                     .child(line)
             });
@@ -161,7 +167,7 @@ impl Preferences {
         table
     }
 
-    pub(super) fn model_table(&self, history: &UsageHistory, metric: Metric) -> Div {
+    pub(super) fn model_table(&self, history: &UsageHistory, metric: Metric, cx: &App) -> Div {
         let mut models: Vec<_> = history.models.iter().collect();
         if metric == Metric::Tokens {
             models.sort_by(|a, b| b.tokens.total_tokens.total_cmp(&a.tokens.total_tokens));
@@ -169,25 +175,25 @@ impl Preferences {
         let (first, last) = measures(metric, "Cost".into(), "Tokens".into());
         let row = || div().flex().gap_3().items_start();
         let rank = || div().w(px(24.));
-        let cost_width = px(self.palette.ui_size * 8.);
-        let tokens_width = px(self.palette.ui_size * 5.);
+        let cost_width = px(Palette::current(cx).ui_size * 8.);
+        let tokens_width = px(Palette::current(cx).ui_size * 5.);
         let value = |is_cost| {
             div()
                 .w(if is_cost { cost_width } else { tokens_width })
                 .text_right()
         };
-        let percent = || div().w(px(self.palette.ui_size * 4.)).text_right();
+        let percent = || div().w(px(Palette::current(cx).ui_size * 4.)).text_right();
         let cost_first = metric == Metric::Cost;
-        let wide = self.content_width() >= self.palette.ui_size * 34.;
+        let wide = self.content_width() >= Palette::current(cx).ui_size * 34.;
         let mut table = column().gap_4();
         if wide {
             table = table.child(
                 row()
-                    .child(rank().child(self.note("#")))
-                    .child(self.note("Model").flex_1())
-                    .child(value(cost_first).child(self.note(first)))
-                    .child(percent().child(self.note("Share")))
-                    .child(value(!cost_first).child(self.note(last))),
+                    .child(rank().child(self.note("#", cx)))
+                    .child(self.note("Model", cx).flex_1())
+                    .child(value(cost_first).child(self.note(first, cx)))
+                    .child(percent().child(self.note("Share", cx)))
+                    .child(value(!cost_first).child(self.note(last, cx))),
             );
         }
         let peak = models.first().map_or(0., |m| {
@@ -212,7 +218,7 @@ impl Preferences {
             let share = part.map(|n| summary::share(n, whole)).unwrap_or_default();
             let mut name = column().gap_1p5().flex_1().child(
                 row()
-                    .child(self.settings_provider_mark(&model.provider))
+                    .child(self.settings_provider_mark(&model.provider, cx))
                     .child(div().min_w_0().flex_1().child(model.model.clone())),
             );
             if let Some(n) = part.filter(|&n| n > 0. && peak > 0.) {
@@ -223,23 +229,23 @@ impl Preferences {
                             .min_w(px(8.))
                             .w(relative((n / peak) as f32))
                             .rounded_full()
-                            .bg(self.series_ink(&model.provider)),
+                            .bg(self.series_ink(&model.provider, cx)),
                     ),
                 );
             }
             let line = row()
-                .child(rank().child(self.note((index + 1).to_string())))
+                .child(rank().child(self.note((index + 1).to_string(), cx)))
                 .child(name);
             table = table.child(if wide {
                 line.child(value(cost_first).child(primary))
-                    .child(percent().child(self.note(share)))
-                    .child(value(!cost_first).child(self.note(secondary)))
+                    .child(percent().child(self.note(share, cx)))
+                    .child(value(!cost_first).child(self.note(secondary, cx)))
             } else {
                 column().gap_1().child(line).child(
                     actions()
                         .child(primary)
-                        .child(self.note(share))
-                        .child(self.note(secondary)),
+                        .child(self.note(share, cx))
+                        .child(self.note(secondary, cx)),
                 )
             });
         }

@@ -111,7 +111,7 @@ impl Extensions {
     }
 
     pub(super) fn add(&self, cx: &Context<Self>) -> Div {
-        let mut body = column().child(title("Add a server or Skill")).child(self.note("Typing stays local. Searches send only the text below to the service you choose. Do not include credentials.")).child(Input::new(&self.source));
+        let mut body = column().child(title("Add a server or Skill")).child(self.note("Typing stays local. Searches send only the text below to the service you choose. Do not include credentials.", cx)).child(Input::new(&self.source));
         if !cfg!(feature = "acceptance") {
             body = body.child(
                 row()
@@ -155,9 +155,9 @@ impl Extensions {
         }
         body = body
             .child(
-                self.card()
+                self.card(cx)
                     .child(title("HTTPS server"))
-                    .child(self.note("Paste its address above and choose a local ID below."))
+                    .child(self.note("Paste its address above and choose a local ID below.", cx))
                     .child(
                         row()
                             .child(div().flex_1().child(Input::new(&self.name)))
@@ -169,17 +169,23 @@ impl Extensions {
                     ),
             )
             .child(
-                self.card().child(
+                self.card(cx).child(
                     row()
-                        .child(column().flex_1().child(title("Local Skill")).child(
-                            self.note("Link a folder containing SKILL.md to the ByteBite library."),
-                        ))
+                        .child(
+                            column()
+                                .flex_1()
+                                .child(title("Local Skill"))
+                                .child(self.note(
+                                    "Link a folder containing SKILL.md to the ByteBite library.",
+                                    cx,
+                                )),
+                        )
                         .child(button("folder", "Choose folder", cx, Self::choose_folder)),
                 ),
             );
         match &self.results {
             Some(Results::Registry(found)) => {
-                body = body.child(title(format!("{} servers · {} unsupported", found.servers.len(), found.unsupported))).child(self.note("The registry checked these publisher namespaces. ByteBite has not reviewed the servers."));
+                body = body.child(title(format!("{} servers · {} unsupported", found.servers.len(), found.unsupported))).child(self.note("The registry checked these publisher namespaces. ByteBite has not reviewed the servers.", cx));
                 for (index, server) in found
                     .servers
                     .iter()
@@ -194,22 +200,24 @@ impl Extensions {
                         .take(40)
                         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
                         .collect::<String>();
-                    body = body.child(
-                        self.card()
-                            .child(title(server.name.clone()))
-                            .child(
-                                self.note(format!("{} · {}", server.publisher, server.description)),
-                            )
-                            .child(self.note(url.clone()))
-                            .child(button(
-                                ("registry-item", index),
-                                "Review",
-                                cx,
-                                move |view, _, cx| {
-                                    view.setup_server(id.clone(), url.clone(), None, cx);
-                                },
-                            )),
-                    );
+                    body =
+                        body.child(
+                            self.card(cx)
+                                .child(title(server.name.clone()))
+                                .child(self.note(
+                                    format!("{} · {}", server.publisher, server.description),
+                                    cx,
+                                ))
+                                .child(self.note(url.clone(), cx))
+                                .child(button(
+                                    ("registry-item", index),
+                                    "Review",
+                                    cx,
+                                    move |view, _, cx| {
+                                        view.setup_server(id.clone(), url.clone(), None, cx);
+                                    },
+                                )),
+                        );
                 }
                 body = body.child(self.pager(found.servers.len(), cx));
             }
@@ -220,7 +228,7 @@ impl Extensions {
                         found.skills.len(),
                         found.repository
                     )))
-                    .child(self.note(found.commit.clone()));
+                    .child(self.note(found.commit.clone(), cx));
                 for (index, skill) in found
                     .skills
                     .iter()
@@ -241,13 +249,13 @@ impl Extensions {
                         },
                     };
                     body = body.child(
-                        self.card().child(
+                        self.card(cx).child(
                             row()
                                 .child(
                                     column()
                                         .flex_1()
                                         .child(title(skill.name.clone()))
-                                        .child(self.note(skill.path.clone())),
+                                        .child(self.note(skill.path.clone(), cx)),
                                 )
                                 .child(button(
                                     ("skill", index),
@@ -302,7 +310,7 @@ impl Extensions {
     }
 
     pub(super) fn market(&self, cx: &Context<Self>) -> Div {
-        let mut body = column().child(title("Plugin marketplaces")).child(self.note("Opening a catalog may run its CLI and use your account and network. No Project is selected for this command."));
+        let mut body = column().child(title("Plugin marketplaces")).child(self.note("Opening a catalog may run its CLI and use your account and network. No Project is selected for this command.", cx));
         let mut markets = row();
         for (i, market) in self.inventory.markets.iter().enumerate() {
             let target = market.clone();
@@ -333,7 +341,7 @@ impl Extensions {
             ));
         }
         if self.inventory.markets.is_empty() {
-            return body.child(self.note("No marketplace is available for these profiles."));
+            return body.child(self.note("No marketplace is available for these profiles.", cx));
         }
         body = body.child(markets);
         let Some(Results::Plugins(profile, entries)) = &self.results else {
@@ -346,11 +354,14 @@ impl Extensions {
         ) {
             let market = profile.clone();
             body = body
-                .child(self.note(if profile.market == PluginMarket::OpenCode {
-                    "Use an exact package version, such as package-name@1.2.3."
-                } else {
-                    "Use an exact ID from the official or partner registry."
-                }))
+                .child(self.note(
+                    if profile.market == PluginMarket::OpenCode {
+                        "Use an exact package version, such as package-name@1.2.3."
+                    } else {
+                        "Use an exact ID from the official or partner registry."
+                    },
+                    cx,
+                ))
                 .child(
                     row()
                         .child(div().flex_1().child(Input::new(&self.selector)))
@@ -409,14 +420,14 @@ impl Extensions {
                 ));
             }
             body = body.child(
-                self.card()
+                self.card(cx)
                     .child(title(item.selector.clone()))
-                    .child(self.note(info))
+                    .child(self.note(info, cx))
                     .child(actions),
             );
         }
         if count == 0 {
-            body = body.child(self.note("No matching plugins."));
+            body = body.child(self.note("No matching plugins.", cx));
         }
         body.child(self.pager(count, cx))
     }

@@ -204,7 +204,7 @@ impl Desktop {
         for target in &dock.targets {
             self.responses.prepare(target.clone(), root, window, cx);
         }
-        let p = self.palette;
+        let p = Palette::current(cx);
         let waiting = dock.waiting || !dock.missing.is_empty();
         self.read_children(dock.missing, cx);
         if dock.targets.is_empty() && !waiting && dock.failed.is_empty() {
@@ -326,7 +326,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let request = &target.request;
         let form = &self.responses.forms[&target.key];
         let slot = &form.instance;

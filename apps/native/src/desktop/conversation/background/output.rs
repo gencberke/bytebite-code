@@ -150,7 +150,7 @@ pub(super) fn details(
     window: &mut Window,
     cx: &mut Cx,
 ) -> Div {
-    let p = transcript(d.palette);
+    let p = transcript(Palette::current(cx));
     let Some(tab) = d
         .tabs
         .get(&key)

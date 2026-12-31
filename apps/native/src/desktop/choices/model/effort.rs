@@ -80,14 +80,7 @@ impl Effort {
         });
     }
 
-    pub(super) fn panel(
-        &self,
-        key: TabId,
-        desktop: &Desktop,
-        check: &ProviderCheck,
-        p: Palette,
-        cx: &Cx,
-    ) -> Div {
+    pub(super) fn panel(&self, key: TabId, check: &ProviderCheck, p: Palette, cx: &Cx) -> Div {
         let model = &self.model;
         let index = self.slider.read(cx).value().end() as usize;
         let title = effort_label(&model.efforts[index]);
@@ -108,7 +101,7 @@ impl Effort {
         .text_color(p.muted)
         .child(sidebar::provider_mark(
             &check.provider,
-            desktop.style.preferences.provider_colors,
+            cx.global::<Appearance>().preferences.provider_colors,
             p,
         ))
         .child(div().min_w_0().truncate().child(model.label.clone()))

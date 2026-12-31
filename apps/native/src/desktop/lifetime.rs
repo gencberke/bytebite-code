@@ -162,7 +162,7 @@ impl Desktop {
         } else {
             "Could not open saved history."
         };
-        let p = self.palette;
+        let p = Palette::current(cx);
         Some(row().absolute().top(px(42.)).left(px(16.)).right(px(16.)).occlude()
             .bg(p.panel).p(px(12.)).gap(px(12.)).rounded(px(12.)).border_1().border_color(p.warning)
             .child(column().flex_1().gap(px(3.))

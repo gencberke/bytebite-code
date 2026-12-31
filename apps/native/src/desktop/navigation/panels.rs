@@ -97,7 +97,6 @@ impl Desktop {
                 &self.model,
                 session,
                 session.and_then(|id| self.panel_store.get(id)),
-                self.palette,
                 window,
                 cx,
             )

@@ -4,7 +4,7 @@
 #[path = "acceptance.rs"]
 pub(crate) mod acceptance;
 mod app_updates;
-mod appearance;
+use bytebite_code_native::appearance::Appearance;
 mod branches;
 mod choices;
 mod chrome;
@@ -215,7 +215,7 @@ pub struct Desktop {
     focus_checks: choices::accounts::FocusChecks,
     model_picker: Option<choices::model::Picker>,
     projects: choices::workspace::Preferences,
-    style: appearance::Style,
+
     environment: choices::Environment,
     host: Arc<Host>,
     composers: Composers,
@@ -250,7 +250,7 @@ pub struct Desktop {
     #[cfg(feature = "driver")]
     editor_probe: Option<acceptance::EditorProbe>,
     notice: Option<String>,
-    palette: Palette,
+
     tabs: HashMap<TabId, Tab>,
     layout: navigation::Layout,
     active: TabId,
@@ -327,8 +327,8 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Self {
-        let mut style = appearance::Style::new(cx);
         let palette = Palette::from_settings(&model.settings, dark(window));
+        let mut style = Appearance::new(palette, cx);
         Theme::change(
             if palette.dark {
                 ThemeMode::Dark
@@ -346,6 +346,7 @@ impl Desktop {
             window,
             cx,
         );
+        cx.set_global(style);
         let (notifications, clicks) = bytebite_code_native::notifications::Notifications::new(
             window.is_window_active() && window.is_visible(),
         );
@@ -557,7 +558,6 @@ impl Desktop {
             focus_checks: Default::default(),
             model_picker: None,
             projects: choices::workspace::Preferences::new(host.workspace_preferences()),
-            style,
             environment: Default::default(),
             branches,
             stops: Default::default(),
@@ -599,7 +599,7 @@ impl Desktop {
             #[cfg(feature = "driver")]
             editor_probe: None,
             notice: None,
-            palette,
+
             tabs: HashMap::new(),
             layout: Default::default(),
             active: 0,
@@ -1192,7 +1192,8 @@ impl Desktop {
 
     fn sync_surface(&mut self, window: &mut Window, cx: &mut Cx) {
         let palette = Palette::from_settings(&self.model.read(cx).settings, dark(window));
-        if self.palette.dark != palette.dark {
+        let dark_changed = Palette::current(cx).dark != palette.dark;
+        if dark_changed {
             Theme::change(
                 if palette.dark {
                     ThemeMode::Dark
@@ -1203,13 +1204,8 @@ impl Desktop {
                 cx,
             );
         }
-        self.style.sync(
-            theme::appearance_from_settings(&self.model.read(cx).settings),
-            palette,
-            window,
-            cx,
-        );
-        self.palette = palette;
+        let preferences = theme::appearance_from_settings(&self.model.read(cx).settings);
+        cx.update_global::<Appearance, _>(|style, cx| style.sync(preferences, palette, window, cx));
         let finished_setup = self.setup_pending
             && self
                 .model
@@ -1252,7 +1248,7 @@ impl Desktop {
                 tab.pending_branch = None;
             }
         }
-        let new_session = self.style.preferences.scene_in_sessions
+        let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
             || self
                 .visible_tabs()
                 .any(|k| self.tabs.get(&k).is_some_and(|t| t.session.is_none()));
@@ -1277,11 +1273,10 @@ impl Desktop {
         }
         if self.settings || onboarding {
             self.preferences.update(cx, |prefs, cx| {
-                prefs.sync(&self.model, palette, onboarding, window, cx)
+                prefs.sync(&self.model, dark_changed, onboarding, window, cx)
             });
         } else {
             self.preferences.update(cx, |prefs, cx| {
-                prefs.sync_palette(palette);
                 prefs.hide(cx);
             });
             self.scene.update(cx, |scene, cx| {
@@ -1300,9 +1295,8 @@ impl Desktop {
             .get(&self.active)
             .and_then(|t| t.session.as_deref());
         if self.library {
-            self.extensions.update(cx, |view, cx| {
-                view.sync(&self.model, session, palette, window, cx)
-            });
+            self.extensions
+                .update(cx, |view, cx| view.sync(&self.model, session, window, cx));
         } else {
             self.extensions.update(cx, |view, cx| view.hide(cx));
         }
@@ -1322,7 +1316,6 @@ impl Desktop {
                     &self.model,
                     session,
                     session.and_then(|s| self.panel_store.get(s)),
-                    palette,
                     window,
                     cx,
                 )

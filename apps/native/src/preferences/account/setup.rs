@@ -94,8 +94,9 @@ impl Preferences {
         step: Stage,
         summary: Option<String>,
         content: Option<Div>,
+        cx: &App,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let (number, title) = match step {
             Stage::SignIn => ("1", "Sign in"),
             Stage::Name => ("2", "Name this computer"),
@@ -134,7 +135,7 @@ impl Preferences {
                     .child(title),
             )
             .when_some(summary, |el, text| {
-                el.child(self.note(text).min_w_0().truncate())
+                el.child(self.note(text, cx).min_w_0().truncate())
             });
         div().flex().px_4().py_3().gap_3().child(marker).child(
             div()
@@ -173,11 +174,11 @@ impl Preferences {
         self.described_section(
             "Set up remote access",
             "Open this computer’s sessions from your phone or another computer. Local work never needs an account.",
-            self.card()
-                .child(self.setup_step(stage, Stage::SignIn, username, (stage == Stage::SignIn).then(|| self.enrollment(cx))))
-                .child(self.setup_step(stage, Stage::Name, summary, (stage == Stage::Name).then(|| self.name_computer(cx))))
-                .child(self.setup_step(stage, Stage::Add, None, (stage == Stage::Add).then(|| self.add_device(status, cx))))
-        )
+            self.card(cx)
+                .child(self.setup_step(stage, Stage::SignIn, username, (stage == Stage::SignIn).then(|| self.enrollment(cx)), cx))
+                .child(self.setup_step(stage, Stage::Name, summary, (stage == Stage::Name).then(|| self.name_computer(cx)), cx))
+                .child(self.setup_step(stage, Stage::Add, None, (stage == Stage::Add).then(|| self.add_device(status, cx)), cx))
+        , cx)
     }
 
     fn continue_setup(&mut self, cx: &mut Context<Self>) {
@@ -261,6 +262,7 @@ impl Preferences {
                             .child("Allow connections to this computer")
                             .child(self.note(
                                 "You approve each device once. ByteBite Code must stay open.",
+                                cx,
                             )),
                     )
                     .child(toggle),
@@ -297,13 +299,15 @@ impl Preferences {
             .and_then(|value| origin(value).ok());
         if let Some(server) = server {
             let copy = server.clone();
-            let address = actions().child(self.note(server.clone()).truncate()).child(
-                button("copy-server", "Copy address", cx, move |_, _, cx| {
-                    crate::clipboard::write(copy.clone(), cx);
-                })
-                .ghost(),
-            );
-            let desktop = self.note("On another computer, open Settings → Remote access in ByteBite Code and sign in with the same account.");
+            let address = actions()
+                .child(self.note(server.clone(), cx).truncate())
+                .child(
+                    button("copy-server", "Copy address", cx, move |_, _, cx| {
+                        crate::clipboard::write(copy.clone(), cx);
+                    })
+                    .ghost(),
+                );
+            let desktop = self.note("On another computer, open Settings → Remote access in ByteBite Code and sign in with the same account.", cx);
             div().child(server_qr::Instructions {
                 server,
                 desktop,
@@ -312,6 +316,7 @@ impl Preferences {
         } else {
             self.error(
                 "The server address is unavailable. Check your connection before adding a device.",
+                cx,
             )
         }
     }
@@ -343,6 +348,7 @@ impl Preferences {
                     actions()
                         .child(self.note(
                             "Your devices can’t open this computer until you allow connections.",
+                            cx,
                         ))
                         .child(
                             button(

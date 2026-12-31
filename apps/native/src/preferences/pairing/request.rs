@@ -143,7 +143,7 @@ impl Preferences {
         let Some(target) = Target::new(device, status) else {
             return if awaiting_decision(device, status) {
                 card.child(
-                    self.note("Waiting for the other computer to decide.")
+                    self.note("Waiting for the other computer to decide.", cx)
                         .px_4()
                         .pb_2(),
                 )
@@ -186,7 +186,7 @@ impl Preferences {
                 },
             );
             card = card.child(
-                self.note(format!("You approve this on {}.", device.label))
+                self.note(format!("You approve this on {}.", device.label), cx)
                     .px_4()
                     .pb_1(),
             );

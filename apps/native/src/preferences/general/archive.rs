@@ -33,7 +33,7 @@ impl Preferences {
     pub(super) fn archived_sessions(&self, cx: &Context<Self>) -> Div {
         let archive = self.archive.read(cx);
         let state = archive.page();
-        let mut card = self.card();
+        let mut card = self.card(cx);
         let focused = self.general_state.restore_focus.as_ref().map(|focus| {
             let index = state
                 .rows
@@ -125,13 +125,13 @@ impl Preferences {
                     restore
                 }),
             );
-            card = card.child(self.row(row.details.title.clone(), &detail, group));
+            card = card.child(self.row(row.details.title.clone(), &detail, group, cx));
             if let Some(error) = state.restore_error(row) {
-                card = card.child(self.error(error.to_owned()).px_4().pb_2());
+                card = card.child(self.error(error.to_owned(), cx).px_4().pb_2());
             }
         }
         if state.loading {
-            card = card.child(self.note("Reading archived sessions…").px_4().py_2());
+            card = card.child(self.note("Reading archived sessions…", cx).px_4().py_2());
         } else if let Some(error) = &state.error {
             card = card.child(self.row(
                 error.clone(),
@@ -140,6 +140,7 @@ impl Preferences {
                     this.archive
                         .update(cx, |archive, cx| archive.read_page(None, cx))
                 }),
+                cx,
             ));
         } else if let Some(cursor) = state.next.clone() {
             card = card.child(div().px_4().py_2().child(button(
@@ -154,12 +155,12 @@ impl Preferences {
             )));
         } else if state.rows.is_empty() {
             card = card.child(
-                self.note("No archived sessions.")
+                self.note("No archived sessions.", cx)
                     .px_4()
                     .py_2()
                     .when_some(focused, |note, (_, handle)| note.track_focus(handle)),
             );
         }
-        self.described_section("Archived sessions","Restore a session to cancel its own timer. A subagent session is still deleted with its parent.",card)
+        self.described_section("Archived sessions","Restore a session to cancel its own timer. A subagent session is still deleted with its parent.",card, cx)
     }
 }

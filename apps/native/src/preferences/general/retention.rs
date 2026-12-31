@@ -330,7 +330,7 @@ impl Preferences {
             .gap_2()
             .px_4()
             .py_2()
-            .child(self.note(message))
+            .child(self.note(message, cx))
             .child(buttons)
     }
 
@@ -354,9 +354,9 @@ impl Preferences {
         div()
             .flex()
             .flex_col()
-            .child(self.row(title, description, picker))
+            .child(self.row(title, description, picker, cx))
             .when(self.general_state.saving(key), |row| {
-                row.child(self.note("Saving…").px_4().pb_2())
+                row.child(self.note("Saving…", cx).px_4().pb_2())
             })
             .when_some(
                 self.general_state
@@ -367,7 +367,7 @@ impl Preferences {
     }
 
     pub(in crate::preferences) fn archive(&self, cx: &Context<Self>) -> Div {
-        let mut card=self.card()
+        let mut card=self.card(cx)
             .child(self.period_row(INACTIVE,"Archive inactive sessions after","Applies immediately to inactive sessions. Pinned sessions and sessions with work in progress stay active.",ARCHIVE_OPTIONS,cx))
             .child(self.period_row(ARCHIVED,"Delete archived sessions after","Permanently deletes archived sessions, their subagent sessions, history and attachments without further confirmation. This includes manual archives and may happen immediately. Project files stay.",ARCHIVE_OPTIONS,cx))
             .child(self.period_row(OUTPUT,"Delete old command and tool output","Messages, file changes and what each command did stay. Deleted output cannot be restored.",OUTPUT_OPTIONS,cx));
@@ -380,11 +380,12 @@ impl Preferences {
                         this.refresh_deletion_periods(cx)
                     })
                     .disabled(self.general_state.periods.refreshing.is_some()),
+                    cx,
                 ),
             );
         }
         if let (Some(a), Some(b)) = (self.period(INACTIVE), self.period(ARCHIVED)) {
-            card=card.child(self.note(format!("After {a} {} of inactivity, a session moves to Archived. Unless restored, it is deleted {b} days later ({} days total).",if a==1{"day"}else{"days"},a+b)).px_4().py_2());
+            card=card.child(self.note(format!("After {a} {} of inactivity, a session moves to Archived. Unless restored, it is deleted {b} days later ({} days total).",if a==1{"day"}else{"days"},a+b), cx).px_4().py_2());
         }
         column().child(card).child(self.archived_sessions(cx))
     }

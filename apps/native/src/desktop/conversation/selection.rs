@@ -255,7 +255,7 @@ impl Desktop {
         {
             return None;
         }
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let control = |label: &'static str, choice: Choice| {
             let token = s.token.clone();
             button(

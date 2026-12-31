@@ -166,7 +166,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let color = faint(p);
         let id = format!("run-{key}-{}", items[0].id);
         let fold = self.tabs[&key]
@@ -277,7 +277,7 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<Div> {
         let mut row = row().gap(px(6.)).flex_wrap();
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let mut any = false;
         if let Some(ms) = action.duration_ms {
             let elapsed = if ms < 1000 {
@@ -546,7 +546,7 @@ impl Desktop {
             tab.generation, item.id
         );
         let state = window.use_keyed_state(id.clone(), cx, |_, _| DetailRead::default());
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let error = state.read(cx).error.clone();
         if label.is_none() && error.is_none() && state.read(cx).job.is_none() {
             self.start_tool_read(key, request.clone(), Action::Install, &state, window, cx);
@@ -584,7 +584,7 @@ impl Desktop {
         let Some(work) = &item.work else {
             return div();
         };
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let files = item.kind == ItemKind::FileChange;
         if files && work.status == WorkStatus::Succeeded && work.change_count <= 1 {
             return if work.change_count == 0 {
@@ -874,7 +874,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let starts = segments(text);
         let (page, index) = large::selection(&id, Some(starts.len()), window, cx);
         let slice = &text[starts[index]..starts.get(index + 1).copied().unwrap_or(text.len())];
@@ -903,7 +903,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         column().w_full().child(
             history_page::reader(format!("text-{id}-{index}"), p, window, cx)
                 .max_h(px(256.))
@@ -947,7 +947,7 @@ impl Desktop {
                 id,
                 label,
                 "copy",
-                transcript(self.palette),
+                transcript(Palette::current(cx)),
                 cx,
                 move |s, w, cx| {
                     crate::clipboard::cancel(cx);
@@ -998,59 +998,66 @@ impl Desktop {
             "Copy output"
         };
         let name = format!("copy-tool-{key}-{id}-{}", field.id);
-        icon(name, label, "copy", self.palette, cx, move |s, w, cx| {
-            let intent = crate::clipboard::CopyIntent::begin(cx);
-            if !w.is_window_active() || !w.is_visible() || !s.can_copy_conversation(key, cx) {
-                return;
-            }
-            let Some(tab) = s.tabs.get(&key).filter(|t| {
-                t.generation == generation
-                    && t.session.as_ref() == Some(&session)
-                    && t.opening.is_none()
-            }) else {
-                return;
-            };
-            let Some(h) = tab.history.as_ref().filter(|h| {
-                h.control.session_id == session && h.item_sequence(&turn, &id) == sequence
-            }) else {
-                return;
-            };
-            let Some(row) = h.items.get(&turn).and_then(|rows| {
-                rows.iter()
-                    .find(|i| i.id == id && i.turn_id == turn && i.session_id == session)
-            }) else {
-                return;
-            };
-            let literal = if let Some(file_id) = &file_id {
-                let Some(file) = h.changes(&id).and_then(|p| {
-                    p.entries.iter().find(|f| {
-                        f.id == *file_id
-                            && f.diff.complete
-                            && f.change.complete
-                            && f.diff.text_ref == field
-                    })
+        icon(
+            name,
+            label,
+            "copy",
+            Palette::current(cx),
+            cx,
+            move |s, w, cx| {
+                let intent = crate::clipboard::CopyIntent::begin(cx);
+                if !w.is_window_active() || !w.is_visible() || !s.can_copy_conversation(key, cx) {
+                    return;
+                }
+                let Some(tab) = s.tabs.get(&key).filter(|t| {
+                    t.generation == generation
+                        && t.session.as_ref() == Some(&session)
+                        && t.opening.is_none()
                 }) else {
                     return;
                 };
-                display::copy_diff(&file.change.preview, &file.diff.preview)
-            } else {
-                let Some(value) = tools::output(row).filter(|value| {
-                    value.complete
-                        && value.text_ref == field
-                        && row
-                            .work
-                            .as_ref()
-                            .is_some_and(|work| work.output_dropped_bytes == dropped)
+                let Some(h) = tab.history.as_ref().filter(|h| {
+                    h.control.session_id == session && h.item_sequence(&turn, &id) == sequence
                 }) else {
                     return;
                 };
-                tools::output_prefix(dropped) + &value.preview
-            };
-            if let Err(error) = intent.write(literal, cx) {
-                s.notice.get_or_insert(error);
-                cx.notify();
-            }
-        })
+                let Some(row) = h.items.get(&turn).and_then(|rows| {
+                    rows.iter()
+                        .find(|i| i.id == id && i.turn_id == turn && i.session_id == session)
+                }) else {
+                    return;
+                };
+                let literal = if let Some(file_id) = &file_id {
+                    let Some(file) = h.changes(&id).and_then(|p| {
+                        p.entries.iter().find(|f| {
+                            f.id == *file_id
+                                && f.diff.complete
+                                && f.change.complete
+                                && f.diff.text_ref == field
+                        })
+                    }) else {
+                        return;
+                    };
+                    display::copy_diff(&file.change.preview, &file.diff.preview)
+                } else {
+                    let Some(value) = tools::output(row).filter(|value| {
+                        value.complete
+                            && value.text_ref == field
+                            && row
+                                .work
+                                .as_ref()
+                                .is_some_and(|work| work.output_dropped_bytes == dropped)
+                    }) else {
+                        return;
+                    };
+                    tools::output_prefix(dropped) + &value.preview
+                };
+                if let Err(error) = intent.write(literal, cx) {
+                    s.notice.get_or_insert(error);
+                    cx.notify();
+                }
+            },
+        )
         .size(px(22.))
     }
 
@@ -1119,7 +1126,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let id = format!("patch-{key}-{}-{}", item.id, file.id);
         let fold = self.tabs[&key].conversation.detail(&id, false);
         let expanded = fold.open;

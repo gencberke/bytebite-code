@@ -125,7 +125,7 @@ impl Inspector {
     pub(super) fn editor_notice(&self, cx: &Context<Self>) -> Option<AnyElement> {
         let attempt = self.visible_editor_attempt()?.clone();
         let owner = cx.weak_entity();
-        Some(attempt.clone().view(self.palette, move |_, cx| {
+        Some(attempt.clone().view(Palette::current(cx), move |_, cx| {
             let _ = owner.update(cx, |this, cx| {
                 if this
                     .visible_editor_attempt()

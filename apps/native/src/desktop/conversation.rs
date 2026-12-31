@@ -396,7 +396,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         if self.tabs[&key].archive.is_some() {
             return self.archive_timeline(key, cx);
         }
@@ -658,7 +658,7 @@ impl Desktop {
         let Some(turn) = h.turns.get(index) else {
             return div().into_any_element();
         };
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let mut body = column()
             .w_full()
             .max_w(px(COLUMN))
@@ -998,7 +998,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let copy = self.message_copy(key, last, "Copy reply", String::new(), window, cx);
         #[cfg(feature = "driver")]
         let copy = copy.relative().child(acceptance::control_target(
@@ -1055,7 +1055,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> AnyElement {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let uid = format!("user-{key}-{}", item.id);
         let long = item.text.preview.lines().count() > 7
             || item.text.preview.chars().take(601).count() > 600;
@@ -1166,7 +1166,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Option<AnyElement> {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let tab = &self.tabs[&key];
         let id = format!("item-{key}-{}", item.id);
         let mut body = column().w_full().gap(px(5.));

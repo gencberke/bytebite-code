@@ -183,7 +183,7 @@ impl Preferences {
             let warn = form.committed == "full-access" || form.needs_write;
             self.row_with_detail(
                 title,
-                Some(self.permission_detail(detail, selected, saved, warn)),
+                Some(self.permission_detail(detail, selected, saved, warn, cx)),
                 control,
             )
         } else if selected.is_empty() {
@@ -191,9 +191,10 @@ impl Preferences {
                 title,
                 "The saved editor is unrecognized. Choose an editor.",
                 control,
+                cx,
             )
         } else {
-            self.row(title, detail, control)
+            self.row(title, detail, control, cx)
         }
     }
 
@@ -223,7 +224,7 @@ impl Preferences {
                     .items_center()
                     .gap_2()
                     .py_2()
-                    .child(self.error(message).min_w_0().flex_1())
+                    .child(self.error(message, cx).min_w_0().flex_1())
                     .child(button(TITLE, "Refresh", cx, move |this, _, cx| {
                         let form = &mut this.general_state.saves.title;
                         if form.revision == revision
@@ -270,7 +271,7 @@ impl Preferences {
                     .gap_2()
                     .py_2()
                     .child(
-                        self.error(format!("{title}: {name}. {error}"))
+                        self.error(format!("{title}: {name}. {error}"), cx)
                             .min_w_0()
                             .flex_1(),
                     )

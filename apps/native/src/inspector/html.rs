@@ -215,7 +215,7 @@ impl Inspector {
             .items_center()
             .justify_center()
             .gap_2()
-            .text_color(self.palette.muted);
+            .text_color(Palette::current(cx).muted);
         if let Some(error) = frame.error {
             body = body.p_3().child(error);
             if let (Some(id), Some(target)) =

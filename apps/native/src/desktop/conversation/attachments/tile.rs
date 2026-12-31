@@ -111,7 +111,7 @@ impl Desktop {
             engine: self.host.workspace.clone(),
             request,
             fallback,
-            number: number.map(|index| (index, self.palette)),
+            number: number.map(|index| (index, Palette::current(cx))),
         }
     }
 

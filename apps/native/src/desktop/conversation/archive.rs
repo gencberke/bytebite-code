@@ -5,7 +5,7 @@ use super::*;
 impl Desktop {
     pub(super) fn archive_timeline(&self, key: TabId, cx: &Cx) -> Div {
         let tab = &self.tabs[&key];
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let weak = cx.weak_entity();
         let mut body = column().size_full().min_w_0().overflow_hidden();
         if let Some(history) = &tab.history {
@@ -134,7 +134,7 @@ impl Desktop {
             }
         }
         let frame = self
-            .composer_frame()
+            .composer_frame(cx)
             .gap(px(8.))
             .child(
                 div()
@@ -168,7 +168,7 @@ impl Desktop {
             .turns
             .get(index)
             .filter(|t| &t.session_id == row_id)?;
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let mut body = column()
             .w_full()
             .max_w(px(COLUMN))

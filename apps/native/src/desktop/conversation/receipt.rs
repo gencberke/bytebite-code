@@ -113,7 +113,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let mut body = column()
             .w_full()
             .border_l_1()
@@ -213,7 +213,7 @@ impl Desktop {
         }
         body = body.child(self.receipt_field(scope, &answer.prompt, "", false, window, cx));
         if answer.skipped {
-            return body.child(caption("Skipped", transcript(self.palette)));
+            return body.child(caption("Skipped", transcript(Palette::current(cx))));
         }
         if answer.selection_count > 0 {
             let request_id = request.id.clone();
@@ -280,7 +280,7 @@ impl Desktop {
         row().child(button(
             format!("show-{:?}-{name}-{child}", scope.location()),
             format!("Show {name}"),
-            transcript(self.palette),
+            transcript(Palette::current(cx)),
             cx,
             move |_, _, cx| {
                 selected.update(cx, |s, _| *s = Some(child.clone()));
@@ -298,7 +298,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
-        let p = transcript(self.palette);
+        let p = transcript(Palette::current(cx));
         let id = format!(
             "receipt-{:?}-{:?}-{}",
             scope.location(),

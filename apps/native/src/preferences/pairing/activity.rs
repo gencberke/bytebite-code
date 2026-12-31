@@ -36,7 +36,7 @@ impl Preferences {
         if host.activity.is_empty() {
             return page;
         }
-        let mut card = self.card();
+        let mut card = self.card(cx);
         for item in &host.activity {
             let device = status
                 .client
@@ -75,9 +75,9 @@ impl Preferences {
             })
             .accessibility_label(format!("{action} · {}", item.label))
             .disabled(host.host_id.is_none() || self.pairing_status().is_none());
-            card = card.child(self.row(item.label.clone(), &detail(item, device), stop));
+            card = card.child(self.row(item.label.clone(), &detail(item, device), stop, cx));
         }
-        page.child(self.section("In use from other devices", card))
+        page.child(self.section("In use from other devices", card, cx))
     }
 }
 

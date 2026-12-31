@@ -422,7 +422,7 @@ impl Desktop {
     }
 
     pub(super) fn page_link(&self, page: Page, window: &Window, cx: &Cx) -> AnyElement {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let card = self.pages.entries.get(&page.id);
         let key = page.tab;
         let path = page.path.clone();
@@ -565,7 +565,7 @@ impl Desktop {
 
     pub(super) fn expanded_page(&self, cx: &Cx) -> Option<Div> {
         let card = self.pages.entries.get(self.pages.expanded.as_ref()?)?;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let host = card.host.as_ref()?;
         let content = column()
             .size_full()

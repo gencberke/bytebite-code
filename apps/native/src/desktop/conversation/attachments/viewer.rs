@@ -188,7 +188,7 @@ impl Desktop {
         let p = if image {
             Palette::new(true, false)
         } else {
-            self.palette
+            Palette::current(cx)
         };
         let mut detail = format!(
             "{} · {} · Saved with message",

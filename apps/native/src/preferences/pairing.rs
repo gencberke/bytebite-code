@@ -142,7 +142,7 @@ impl Preferences {
             disabled,
         } = choices;
         let change = std::rc::Rc::new(change);
-        card = card.child(self.note(label(Scope::Read)).px_4());
+        card = card.child(self.note(label(Scope::Read), cx).px_4());
         for &scope in offered.iter().filter(|item| **item != Scope::Read) {
             let change = change.clone();
             let disabled =
@@ -160,19 +160,22 @@ impl Preferences {
                         change(this, scope, *on, cx);
                     }
                 }));
-            card = card.child(self.row(label(scope), "", toggle));
+            card = card.child(self.row(label(scope), "", toggle, cx));
         }
         if selected.contains(&Scope::Terminal) {
             card = card.child(
-                self.note("A terminal can run any command and reach files outside your projects.")
-                    .px_4()
-                    .text_color(self.palette.warning),
+                self.note(
+                    "A terminal can run any command and reach files outside your projects.",
+                    cx,
+                )
+                .px_4()
+                .text_color(Palette::current(cx).warning),
             );
         } else if selected.contains(&Scope::FileWrite) {
             card = card.child(
-                self.note("Uploads can replace files in your projects.")
+                self.note("Uploads can replace files in your projects.", cx)
                     .px_4()
-                    .text_color(self.palette.warning),
+                    .text_color(Palette::current(cx).warning),
             );
         }
         card
@@ -237,13 +240,13 @@ impl Preferences {
                 }
             }
         }
-        let mut card = self.card();
-        card = card.child(self.row(device.label.clone(), presence, controls));
+        let mut card = self.card(cx);
+        card = card.child(self.row(device.label.clone(), presence, controls, cx));
         card = self.identity_card(card, &device, status, cx);
         if let Some(grant) = &device.grant {
             card = self.manage_card(card, &device, grant, status, cx);
             for &scope in &grant.scopes {
-                card = card.child(self.note(label(scope)).px_4().pb_1());
+                card = card.child(self.note(label(scope), cx).px_4().pb_1());
             }
         }
         if device.accepting && status.client.client_id.is_some() && !self.requesting_access() {
@@ -260,7 +263,7 @@ impl Preferences {
         cx: &Context<Self>,
     ) -> Div {
         if self.account.pairing.refreshing {
-            return page.child(self.note("Checking your devices…"));
+            return page.child(self.note("Checking your devices…", cx));
         }
         page = self.deferred_requests(page, status, cx);
         if let Some(request) =
@@ -272,13 +275,13 @@ impl Preferences {
             let client = request.client_id.clone();
             let host = request.host_id.clone();
             page = page.child(
-                self.card()
+                self.card(cx)
                     .p_4()
                     .gap_2()
                     .child("Compare this number on the other computer.")
                     .child(div().text_size(px(22.)).child(request.digits.clone()))
-                    .child(self.note(format!("Expires in {}s", remaining(request))))
-                    .child(self.note("Stopping here only hides this number. The other computer can still decide the request."))
+                    .child(self.note(format!("Expires in {}s", remaining(request)), cx))
+                    .child(self.note("Stopping here only hides this number. The other computer can still decide the request.", cx))
                     .child(actions().child(decision_button("stop-waiting", "Stop waiting", cx, move |this, cx| {
                         if this.pairing_status().is_some()
                             && this.account.outgoing.as_ref().is_some_and(|current| {
@@ -327,7 +330,7 @@ impl Preferences {
             );
             if adding {
                 list = list.child(
-                    self.card()
+                    self.card(cx)
                         .p_4()
                         .child(self.server_instructions(status, cx)),
                 );
@@ -336,20 +339,27 @@ impl Preferences {
         if status.host.pending_revocations > 0 && !self.account.unsaved_access {
             list = list.child(self.note(
                 "Access stopped on this computer. The server will receive the change when this computer reconnects.",
-            ));
+             cx));
         }
         let devices = status.access_devices();
         if devices.is_empty() && self.account.pairing.adding.is_none() {
-            list = list.child(self.note(if status.client.available {
-                "No other devices."
-            } else {
-                "Device list unavailable."
-            }));
+            list = list.child(self.note(
+                if status.client.available {
+                    "No other devices."
+                } else {
+                    "Device list unavailable."
+                },
+                cx,
+            ));
         }
         for device in devices {
             list = list.child(self.device_card(device, status, cx));
         }
-        self.remote_activity(page.child(self.section("Your devices", list)), status, cx)
+        self.remote_activity(
+            page.child(self.section("Your devices", list, cx)),
+            status,
+            cx,
+        )
     }
 }
 

@@ -71,7 +71,7 @@ fn logo(id: &str, small: bool, p: Palette) -> Div {
 
 impl Extensions {
     fn collection_card(&self, entry: Collection, cx: &Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let card_width = if self.panel_width >= 768. {
             (self.content_width() - 16.) / 2.
         } else {
@@ -129,7 +129,7 @@ impl Extensions {
                             .child(mark("chevron-right-md", 16., p.foreground)),
                     )
                     .child(
-                        self.note(format!("{} extensions", entry.services.len()))
+                        self.note(format!("{} extensions", entry.services.len()), cx)
                             .text_size(px(p.ui_size - 2.))
                             .line_height(px(16.)),
                     ),
@@ -143,7 +143,7 @@ impl Extensions {
         cx: &Context<Self>,
     ) -> Div {
         let (id, name, description, url) = entry;
-        let p = self.palette;
+        let p = Palette::current(cx);
         let current = self.products.iter().position(|product| {
             self.items(product)
                 .any(|(_, e)| e.service.as_deref() == Some(id))
@@ -183,7 +183,9 @@ impl Extensions {
                             .items_center()
                             .gap_2()
                             .child(title(name).truncate())
-                            .when(current.is_some(), |line| line.child(self.note("Installed"))),
+                            .when(current.is_some(), |line| {
+                                line.child(self.note("Installed", cx))
+                            }),
                     )
                     .child(div().truncate().text_color(p.muted).child(description)),
             );
@@ -206,7 +208,7 @@ impl Extensions {
     }
 
     pub(super) fn discover(&self, cx: &Context<Self>) -> Div {
-        let p = self.palette;
+        let p = Palette::current(cx);
         let query = self.query(cx);
         let mut body = column().gap(px(32.));
         if let Some(collection) = self.collection {
@@ -225,7 +227,7 @@ impl Extensions {
                         .icon(gpui_component::IconName::ArrowLeft),
                     )
                     .child(title(collection.title).text_size(px(p.ui_size + 6.)))
-                    .child(self.note(collection.description)),
+                    .child(self.note(collection.description, cx)),
             );
         } else if query.is_empty() {
             let stacked = self.panel_width < 768.;
@@ -259,7 +261,7 @@ impl Extensions {
                 column()
                     .items_center()
                     .py_8()
-                    .child(self.note("No matching extensions to install"))
+                    .child(self.note("No matching extensions to install", cx))
                     .child(super::render::button(
                         "clear-directory",
                         "Clear filters",

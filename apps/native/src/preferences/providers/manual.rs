@@ -141,7 +141,7 @@ impl Preferences {
         let inline = if automatic { None } else { guide.take() };
         let mut details = column().px_4().pb_2().gap_2().children(guide);
         if let Some(command) = manual.command {
-            let text = self.note(command.clone()).flex_1().min_w_0();
+            let text = self.note(command.clone(), cx).flex_1().min_w_0();
             let copy = button(
                 format!("setup-copy-{instance}"),
                 "Copy",
