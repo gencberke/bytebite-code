@@ -41,8 +41,13 @@ impl UpdateEntry {
 /// The provider updates a real instance can show; updates for an instance
 /// the snapshot no longer holds are not listed.
 pub(crate) fn view(snapshot: &Snapshot) -> UpdatesView {
-    let known = instances(snapshot);
     let updates = &snapshot.provider_updates;
+    // The status bar asks in every frame, mostly without an update to show.
+    let known = if updates.entries.is_empty() {
+        Vec::new()
+    } else {
+        instances(snapshot)
+    };
     let entries = updates
         .entries
         .iter()
