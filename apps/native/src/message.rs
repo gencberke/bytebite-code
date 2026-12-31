@@ -242,9 +242,10 @@ fn markdown(
     });
 
     if mode == Mode::Reply {
+        let extensions = reply_extensions(id, shared_text.clone(), palette, window, cx);
         view = view
             .shared_code_block_highlighter(syntax::highlighter(palette.dark))
-            .markdown_extensions(fences::extensions(id, shared_text.clone(), palette));
+            .markdown_extensions(extensions);
     }
 
     if completed {
@@ -270,6 +271,51 @@ fn markdown(
         .text_color(palette.foreground)
         .child(selection::attach(view, id, selection).w_full())
         .into_any_element()
+}
+
+#[derive(Default)]
+struct ReplyExtensionsCache {
+    built: bool,
+    text: SharedString,
+    palette: Option<crate::theme::Palette>,
+    extensions: MarkdownExtensions,
+}
+
+#[cfg(test)]
+static REPLY_EXTENSION_BUILDS: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+/// Rich reply extensions keyed by message, text and palette. Comparing the
+/// held `SharedString` uses pointer equality for the same allocation and only
+/// reads the bytes when the allocation changed.
+fn reply_extensions(
+    id: &str,
+    text: SharedString,
+    palette: crate::theme::Palette,
+    window: &mut Window,
+    cx: &mut App,
+) -> MarkdownExtensions {
+    let key = SharedString::from(format!("sphyrna.assistant.extensions/{id}"));
+    let cache: Entity<ReplyExtensionsCache> =
+        window.use_keyed_state(key, cx, |_, _| ReplyExtensionsCache::default());
+    let same = {
+        let cached = cache.read(cx);
+        cached.built && cached.text == text && cached.palette == Some(palette)
+    };
+    if !same {
+        #[cfg(test)]
+        REPLY_EXTENSION_BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let extensions = fences::extensions(id, text.clone(), palette);
+        cache.update(cx, |cache, _| {
+            *cache = ReplyExtensionsCache {
+                built: true,
+                text,
+                palette: Some(palette),
+                extensions,
+            };
+        });
+    }
+    cache.read(cx).extensions.clone()
 }
 
 fn secure_view(view: TextView, files: Option<std::sync::Arc<FileLinks>>) -> TextView {
@@ -765,6 +811,69 @@ mod tests {
                 Some("A")
             );
         }
+    }
+
+    struct ExtensionsView {
+        id: String,
+        text: SharedString,
+        palette: crate::theme::Palette,
+    }
+
+    impl gpui::Render for ExtensionsView {
+        fn render(
+            &mut self,
+            window: &mut Window,
+            cx: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            let _ = reply_extensions(&self.id, self.text.clone(), self.palette, window, cx);
+            div()
+        }
+    }
+
+    #[gpui::test]
+    fn rich_reply_extensions_are_reused_until_text_or_palette_changes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        cx.update(gpui_component::init);
+        let palette = crate::theme::Palette::from_preferences(&Default::default(), false);
+        let text: SharedString = "A reply with ~~~math\nx\n~~~ fences".into();
+        let (view, cx) = cx.add_window_view(|_, _| ExtensionsView {
+            id: "message".into(),
+            text: text.clone(),
+            palette,
+        });
+        cx.run_until_parked();
+        let start = REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed);
+
+        view.update(cx, |view, cx| {
+            view.text = text.clone();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed),
+            start,
+            "unchanged text and palette rebuilt the extensions"
+        );
+
+        view.update(cx, |view, cx| {
+            view.text = "A reply with ~~~math\ny\n~~~ fences".into();
+            cx.notify();
+        });
+        cx.run_until_parked();
+        let rebuilt = REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed);
+        assert_eq!(rebuilt, start + 1, "changed text reused stale extensions");
+
+        view.update(cx, |view, cx| {
+            view.palette = crate::theme::Palette::from_preferences(&Default::default(), true);
+            cx.notify();
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            REPLY_EXTENSION_BUILDS.load(std::sync::atomic::Ordering::Relaxed),
+            rebuilt + 1,
+            "changed palette reused stale extensions"
+        );
     }
 
     #[test]

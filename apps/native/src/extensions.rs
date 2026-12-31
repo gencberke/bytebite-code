@@ -462,7 +462,7 @@ impl Extensions {
                         }
                         match inventory {
                             Ok((inventory, products)) => {
-                                view.replace_inventory(inventory, products);
+                                view.replace_inventory(inventory, products, cx);
                             }
                             Err(error) => view.error = Some(error),
                         }
@@ -474,7 +474,12 @@ impl Extensions {
         }));
     }
 
-    fn replace_inventory(&mut self, inventory: ExtensionInventory, products: Vec<Product>) {
+    fn replace_inventory(
+        &mut self,
+        inventory: ExtensionInventory,
+        products: Vec<Product>,
+        cx: &Context<Self>,
+    ) {
         self.search_files = inventory
             .files
             .iter()
@@ -513,6 +518,7 @@ impl Extensions {
         }
         self.inventory = inventory;
         self.products = products;
+        self.clamp_page(cx);
     }
 
     fn project_label(&self, file: &ExtensionFile) -> &str {
@@ -621,7 +627,7 @@ mod tests {
             view.loading = false;
             let files = inventory(&["profile", "project"]);
             let products = access::group(&files);
-            view.replace_inventory(files, products);
+            view.replace_inventory(files, products, cx);
         });
         (view, cx)
     }
@@ -661,11 +667,11 @@ mod tests {
             // The same product keeps its page, and the review its file.
             let files = inventory(&["other", "project"]);
             let products = access::group(&files);
-            view.replace_inventory(files, products);
+            view.replace_inventory(files, products, cx);
             assert!(view.review.is_some() && view.detail == Some(0));
             let files = inventory(&["unrelated"]);
             let products = access::group(&files);
-            view.replace_inventory(files, products);
+            view.replace_inventory(files, products, cx);
             assert!(view.review.is_none() && view.detail.is_none());
             assert!(view.error.is_some());
         });
@@ -699,11 +705,11 @@ mod tests {
                 view.on_page(listed.len(), listed.into_iter()).count()
             };
             let (files, grouped) = products(30);
-            view.replace_inventory(files, grouped);
+            view.replace_inventory(files, grouped, cx);
             view.page = 1;
             assert_eq!(shown(view), 6);
             let (files, grouped) = products(10);
-            view.replace_inventory(files, grouped);
+            view.replace_inventory(files, grouped, cx);
             assert_eq!(shown(view), 10);
 
             let with = |id: Option<&str>| {
@@ -731,6 +737,50 @@ mod tests {
             view.follow(removed, window, cx);
             assert!(view.filter.harness.is_none());
             view.reading = None;
+        });
+    }
+
+    #[gpui::test]
+    fn a_shrunk_list_does_not_restore_a_stale_page_when_it_grows_again(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The worker's answer arrives from another thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), cx);
+        let products = |count: usize| {
+            let mut files = inventory(&["profile"]);
+            files.files[0].entries = (0..count)
+                .map(|n| {
+                    serde_json::from_value(serde_json::json!({
+                        "kind": "mcpServer", "name": format!("server-{n}"),
+                        "endpoint": format!("address-{n}"), "plain": true
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let products = access::group(&files);
+            (files, products)
+        };
+        view.update_in(cx, |view, _, cx| {
+            view.tab = Tab::Installed;
+            let (files, grouped) = products(60);
+            view.replace_inventory(files, grouped, cx);
+            view.page = 2;
+            let listed = view.listed("");
+            assert_eq!(view.on_page(listed.len(), listed.into_iter()).count(), 12);
+
+            let (files, grouped) = products(10);
+            view.replace_inventory(files, grouped, cx);
+            assert_eq!(view.page, 0);
+            let listed = view.listed("");
+            assert_eq!(view.on_page(listed.len(), listed.into_iter()).count(), 10);
+
+            let (files, grouped) = products(60);
+            view.replace_inventory(files, grouped, cx);
+            assert_eq!(view.page, 0);
+            let listed = view.listed("");
+            assert_eq!(view.on_page(listed.len(), listed.into_iter()).count(), 24);
         });
     }
 

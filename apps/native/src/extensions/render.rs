@@ -71,6 +71,68 @@ impl Extensions {
         self.page.min(count.saturating_sub(1) / PAGE)
     }
 
+    fn current_count(&self, cx: &Context<Self>) -> Option<usize> {
+        if self.writing || self.loading || self.review.is_some() {
+            return Some(0);
+        }
+        if self.setup.is_some() {
+            return Some(
+                self.inventory
+                    .files
+                    .iter()
+                    .filter(|file| accepts_servers(file))
+                    .count(),
+            );
+        }
+        if matches!(self.results, Some(Results::Servers(_))) {
+            // The report owns its destination list; its setup path starts at
+            // page zero and the report itself keeps a fixed length.
+            return None;
+        }
+        if let Some(product) = self.detail.and_then(|index| self.products.get(index)) {
+            return Some(self.access(product).len());
+        }
+        Some(match self.tab {
+            Tab::Discover => 0,
+            Tab::Installed => {
+                let search = self.installed_search.read(cx).value();
+                let query = search.trim().to_lowercase();
+                self.listed(&query).len()
+            }
+            Tab::Updates => {
+                let query = self.query(cx);
+                self.inventory
+                    .comparisons
+                    .iter()
+                    .filter(|record| record.name.to_lowercase().contains(&query))
+                    .count()
+            }
+            Tab::Market => match &self.results {
+                Some(Results::Plugins(_, entries)) => {
+                    let query = self.query(cx);
+                    entries
+                        .iter()
+                        .filter(|plugin| plugin.selector.to_lowercase().contains(&query))
+                        .count()
+                }
+                _ => 0,
+            },
+            Tab::Add => match &self.results {
+                Some(Results::Registry(found)) => found.servers.len(),
+                Some(Results::Skills(found)) => found.skills.len(),
+                _ => 0,
+            },
+        })
+    }
+
+    /// Persist the clamped page so a later regrowth cannot reopen a page that
+    /// the current list made unreachable.
+    pub(super) fn clamp_page(&mut self, cx: &Context<Self>) {
+        if let Some(count) = self.current_count(cx) {
+            self.page = self.page.min(count.saturating_sub(1) / PAGE);
+        }
+    }
+
     pub(super) fn on_page<I: Iterator>(
         &self,
         count: usize,
@@ -718,6 +780,7 @@ impl Extensions {
 
 impl Render for Extensions {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.clamp_page(cx);
         let p = Palette::current(cx);
         let browsing = !self.writing
             && !self.loading

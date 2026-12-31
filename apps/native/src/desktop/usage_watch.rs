@@ -4,6 +4,7 @@ use bytebite_code_native_client::local_settings::{UsageView, UsageWatch};
 
 pub(super) struct State {
     pub(super) visible: bool,
+    pub(super) active: bool,
     watch: UsageWatch,
     resource_tip: Option<EntityId>,
     pub(super) reading_resources: bool,
@@ -15,10 +16,17 @@ pub(super) struct State {
     updated_timer: Option<(Instant, Task<()>)>,
 }
 
+// Leaving the window behind another app is no different from hiding it for
+// sampling: neither limits nor resource watches should keep reading.
+fn shown_with_focus(visible: bool, active: bool) -> bool {
+    visible && active
+}
+
 impl State {
     pub(super) fn new(watch: UsageWatch, visible: bool) -> Self {
         Self {
             visible,
+            active: true,
             watch,
             resource_tip: None,
             reading_resources: false,
@@ -140,7 +148,8 @@ impl Desktop {
     }
 
     pub(super) fn sync_usage_watch(&mut self, cx: &mut Cx) {
-        if !self.usage_watch.visible
+        let shown = shown_with_focus(self.usage_watch.visible, self.usage_watch.active);
+        if !shown
             || !self.submissions.read(cx).online
             || self.closing()
             || self.state(cx).popover == Some(Popover::Updates)
@@ -156,14 +165,14 @@ impl Desktop {
             (false, false) => None,
         };
         let online = self.submissions.read(cx).online && !self.closing();
-        let reading = self.usage_watch.visible && online && resources;
+        let reading = shown && online && resources;
         if reading && !self.usage_watch.reading_resources {
             // Do not present the last closed generation as a current sample.
             self.usage_watch.awaiting_sample = true;
         }
         self.usage_watch.reading_resources = reading;
         self.usage_watch.watch.update(
-            self.usage_watch.visible,
+            shown,
             online,
             view,
             self.state(cx).settings && self.preferences.read(cx).showing_limits(),
@@ -173,7 +182,10 @@ impl Desktop {
 
     // A display deadline never opens a provider or changes the watch.
     fn sync_usage_clock(&mut self, tick: bool, cx: &mut Cx) {
-        if !self.usage_watch.visible || self.closing() || self.state(cx).onboarding() {
+        if !shown_with_focus(self.usage_watch.visible, self.usage_watch.active)
+            || self.closing()
+            || self.state(cx).onboarding()
+        {
             self.usage_watch.clock = None;
             self.usage_watch.settings_limits = false;
             return;
@@ -224,5 +236,18 @@ impl Desktop {
             });
             (at, task)
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[::core::prelude::v1::test]
+    fn leaving_a_visible_window_stops_watch_and_clock_sampling() {
+        assert!(shown_with_focus(true, true));
+        assert!(!shown_with_focus(true, false));
+        assert!(!shown_with_focus(false, true));
+        assert!(!shown_with_focus(false, false));
     }
 }

@@ -131,6 +131,38 @@ impl Overview {
     }
 }
 
+/// Only a settlement in the open Files panel's session or workspace may
+/// invalidate its preview and listing.
+fn files_panel_refreshed(
+    scope: Option<(&str, &str)>,
+    overview: &Overview,
+    snapshot: Option<&Snapshot>,
+) -> bool {
+    let Some((session, workspace)) = scope else {
+        return false;
+    };
+    let rows = match overview {
+        Overview::Full(next, _) => &next.sessions,
+        Overview::Rows { rows, .. } => rows,
+    };
+    let snapshot = match snapshot {
+        Some(snapshot) => snapshot,
+        None => return false,
+    };
+    rows.iter().any(|row| {
+        (row.id == session || row.workspace == workspace)
+            && !row.latest_turn_status.is_active()
+            && snapshot
+                .sessions
+                .iter()
+                .find(|old| old.id == row.id)
+                .is_some_and(|old| {
+                    old.latest_turn_status != row.latest_turn_status
+                        || old.latest_turn_started_at_ms != row.latest_turn_started_at_ms
+                })
+    })
+}
+
 impl PeerView {
     pub fn set_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.window_visible == visible {
@@ -390,6 +422,17 @@ impl PeerView {
         }));
     }
 
+    fn files_refreshed(&self, overview: &Overview, cx: &App) -> bool {
+        let scope = self.files_scope(cx);
+        files_panel_refreshed(
+            scope
+                .as_ref()
+                .map(|(session, workspace)| (session.as_str(), workspace.as_str())),
+            overview,
+            self.snapshot.as_ref(),
+        )
+    }
+
     pub(super) fn reload(&mut self, ids: Option<Vec<String>>, cx: &mut Context<Self>) {
         if self.disconnected {
             return;
@@ -401,6 +444,7 @@ impl PeerView {
         // One read at a time. The next covers every change since this one.
         if self.loading.is_some() || self.sending {
             self.due = Some(change);
+            cx.notify();
             return;
         }
         let ids = change.ids();
@@ -534,24 +578,7 @@ impl PeerView {
                     this.disconnect(cx);
                     return;
                 };
-                let refreshed = this.files.as_ref().is_some_and(|_| {
-                    let rows = match &overview {
-                        Overview::Full(next, _) => &next.sessions,
-                        Overview::Rows { rows, .. } => rows,
-                    };
-                    rows.iter().any(|row| {
-                        !row.latest_turn_status.is_active()
-                            && this
-                                .snapshot
-                                .as_ref()
-                                .and_then(|s| s.sessions.iter().find(|s| s.id == row.id))
-                                .is_some_and(|old| {
-                                    old.latest_turn_status != row.latest_turn_status
-                                        || old.latest_turn_started_at_ms
-                                            != row.latest_turn_started_at_ms
-                                })
-                    })
-                });
+                let refreshed = this.files_refreshed(&overview, cx);
                 // A restart can race the click, even after Desktop checked
                 // the parked work against the listed epoch. Preserve that
                 // work before applying a new store to the answer/queue state.
@@ -804,6 +831,94 @@ mod tests {
         let full = Change::new(Some(many));
         assert_ne!(full, Change::All);
         assert_eq!(full.and(some(&["another"])), Change::All);
+    }
+
+    #[::core::prelude::v1::test]
+    fn files_panel_only_invalidates_for_its_own_session_or_workspace() {
+        let snapshot = |rows: &[(&str, &str, &str, u32)]| -> Snapshot {
+            serde_json::from_value(serde_json::json!({
+                "epoch":"store","sequence":11,"providerUpdates":{"checksEnabled":false,"entries":[]},
+                "projects":[],"sessions":rows.iter().map(|(id, workspace, status, started)| serde_json::json!({
+                    "id":id,"title":id,"workspace":workspace,"provider":"test","providerInstance":"test",
+                    "createdAtMs":0,"lastActivityAtMs":0,"latestTurnStatus":status,
+                    "latestTurnStartedAtMs":started,
+                    "latestModelSelection":{"provider":"test","model":"test"},"pendingRequests":0
+                })).collect::<Vec<_>>()
+            }))
+            .unwrap()
+        };
+        let old = snapshot(&[
+            ("same", "/work", "completed", 0),
+            ("other", "/other", "working", 1),
+        ]);
+        let next = snapshot(&[
+            ("same", "/work", "completed", 0),
+            ("other", "/other", "completed", 2),
+        ]);
+        let overview = Overview::Rows {
+            ids: vec!["other".into()],
+            rows: vec![next.sessions[1].clone()],
+            sequence: 12,
+        };
+        assert!(!files_panel_refreshed(
+            Some(("same", "/work")),
+            &overview,
+            Some(&old)
+        ));
+        assert!(files_panel_refreshed(
+            Some(("other", "/other")),
+            &overview,
+            Some(&old)
+        ));
+        assert!(
+            files_panel_refreshed(Some(("another", "/other")), &overview, Some(&old)),
+            "the same workspace is in scope"
+        );
+        assert!(!files_panel_refreshed(
+            Some(("another", "/elsewhere")),
+            &overview,
+            Some(&old)
+        ));
+        assert!(!files_panel_refreshed(None, &overview, Some(&old)));
+    }
+
+    #[cfg(feature = "driver")]
+    #[gpui::test]
+    fn a_queued_reload_notifies_immediately_during_a_read(cx: &mut gpui::TestAppContext) {
+        use crate::peer::retention::tests::status;
+        Remote::with_local_account(|remote| {
+            let mut status = status("account", "host", "grant", &["read"]);
+            status.client.origin = Some("server".into());
+            remote.test_reader_directory(&status.client);
+            let peer = status.devices().pop().unwrap().peer.unwrap();
+            let draws = std::rc::Rc::new(std::cell::Cell::new(0));
+            let counted = draws.clone();
+            let view = cx.new(|cx| {
+                let mut view = PeerView::new(
+                    remote,
+                    peer,
+                    "Remote".into(),
+                    Palette::new(false, false),
+                    Retained::default(),
+                    Default::default(),
+                    cx,
+                );
+                view.lease = None;
+                view
+            });
+            cx.update(|cx| {
+                cx.observe(&view, move |_, _| counted.set(counted.get() + 1))
+                    .detach();
+            });
+            view.update(cx, |view, cx| {
+                view.loading = Some(cx.spawn(async |_, _| std::future::pending::<()>().await));
+                view.reload(Some(vec!["same".into()]), cx);
+                assert_eq!(view.due, Some(Change::Sessions(vec!["same".into()])));
+            });
+            cx.run_until_parked();
+            assert_eq!(draws.get(), 1, "the queued reload still paints its change");
+            drop(view);
+        });
     }
 
     #[cfg(feature = "driver")]

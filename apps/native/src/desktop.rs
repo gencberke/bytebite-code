@@ -176,6 +176,7 @@ impl Conversation {
     // Splice only the two changed edges. GPUI tracks the measured rows and
     // scroll anchor inside the overlap, even when the row count is unchanged.
     fn update_history(&mut self, update: impl FnOnce(&mut History)) {
+        self.invalidate_gallery();
         let Some(history) = self.history.as_mut() else {
             return;
         };
@@ -248,6 +249,7 @@ struct Batch {
     retry: HashSet<TabId>,
     controls: HashSet<TabId>,
     archived_while_loading: HashSet<TabId>,
+    histories: HashSet<TabId>,
 }
 
 pub struct Desktop {
@@ -780,6 +782,9 @@ impl Desktop {
                     .update(cx, |rail, cx| rail.dismiss_session_preview(cx));
                 this.sidebar
                     .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
+                this.settle_reveals(cx);
+                #[cfg(target_os = "linux")]
+                crate::preview::pause_all();
             }
             this.sync_window_reads(visible, cx);
             this.notifications
@@ -791,12 +796,14 @@ impl Desktop {
         cx.observe_window_activation(window, |this, window, cx| {
             this.notifications
                 .foreground(window.is_window_active() && window.is_visible());
+            this.sync_window_active(window.is_window_active(), cx);
             if !window.is_window_active() {
                 this.pause_updated_notice();
                 this.sidebar
                     .update(cx, |rail, cx| rail.dismiss_session_preview(cx));
                 this.sidebar
                     .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
+                this.settle_reveals(cx);
                 this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
@@ -1222,6 +1229,7 @@ impl Desktop {
                             };
                             let before = loaded(tab);
                             tab.update_history(|history| history.apply_visible(&event, following));
+                            batch.histories.insert(key);
                             if loaded(tab) != before {
                                 cx.notify();
                             }
@@ -1270,6 +1278,7 @@ impl Desktop {
             retry,
             controls,
             archived_while_loading,
+            histories,
         } = batch;
         let changed_workspaces = changes.workspaces;
         let mut drawn = changes.drawn;
@@ -1361,9 +1370,17 @@ impl Desktop {
                     .receipt_observed(self.model.read(cx).snapshot.sequence));
         if sync {
             self.sync_surface(window, cx);
-        } else if changes.membership && (self.state(cx).settings || self.state(cx).onboarding()) {
-            self.preferences
-                .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
+        } else {
+            if !histories.is_empty() {
+                let shown = self.shown_tabs(cx);
+                if histories.iter().any(|key| !shown.contains(key)) {
+                    self.limit_hidden_histories(cx);
+                }
+            }
+            if changes.membership && (self.state(cx).settings || self.state(cx).onboarding()) {
+                self.preferences
+                    .update(cx, |prefs, cx| prefs.recheck_removal(&self.model, cx));
+            }
         }
         self.sync_import(window, cx);
         drawn.window |= sync || stop_changed;
@@ -1396,6 +1413,7 @@ impl Desktop {
         let finished_setup = self.finish_setup(cx);
         self.sync_local_selection(cx);
         self.limit_hidden_histories(cx);
+        self.limit_hidden_documents(cx);
         let onboarding = self.state(cx).onboarding();
         let covered = self.state(cx).covered();
         if !covered {
@@ -1518,27 +1536,42 @@ impl Desktop {
         }
     }
 
+    fn settle_reveals(&mut self, cx: &mut Cx) {
+        for view in self.tabs.values() {
+            view.update(cx, |tab, cx| tab.settle_reveals(cx));
+        }
+    }
+
     fn sync_media(&mut self, cx: &mut Cx) {
         // Find and the palette leave the transcript in sight. Pictures stay
         // and a recording plays on, without reading either again.
         let hidden = self.workspace_replaced(cx);
+        let visible: HashSet<_> = if hidden {
+            HashSet::new()
+        } else {
+            self.state(cx).visible_tabs(&self.tabs).collect()
+        };
+        let model = self.model.clone();
         for (&key, view) in &self.tabs {
-            let tab = view.read(cx);
-            let session = if !hidden && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
-                tab.session.clone()
-            } else {
-                None
+            let (session, media) = {
+                let tab = view.read(cx);
+                let session = if visible.contains(&key) {
+                    tab.session.clone()
+                } else {
+                    None
+                };
+                (session, tab.media.clone())
             };
-            tab.media.clone().update(cx, |media, cx| {
-                match session
-                    .as_deref()
-                    .and_then(|id| self.model.read(cx).session(id))
-                    .map(|s| s.workspace.clone())
-                {
-                    Some(workspace) => media.begin(session.as_deref(), &workspace, cx),
-                    None => media.hide(cx),
-                }
+            let workspace = session
+                .as_deref()
+                .and_then(|id| model.read(cx).session(id))
+                .map(|s| s.workspace.clone());
+            media.update(cx, |media, cx| match &workspace {
+                Some(workspace) => media.begin(session.as_deref(), workspace, cx),
+                None => media.hide(cx),
             });
+            let source = session.zip(workspace);
+            view.update(cx, |tab, _| tab.sync_media_order_source(source));
         }
     }
 

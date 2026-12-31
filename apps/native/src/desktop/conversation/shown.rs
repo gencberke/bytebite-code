@@ -138,17 +138,38 @@ impl Shown {
             .sum()
     }
 
+    fn clear(&mut self) {
+        self.messages.clear();
+        self.cards.clear();
+        self.items.clear();
+    }
+
+    /// Show all text waiting in a paced reveal and drop its timer.
+    fn settle(&self, cx: &mut App) {
+        let documents: Vec<_> = self
+            .messages
+            .values()
+            .map(|message| message.document.clone())
+            .collect();
+        for document in documents {
+            let text = document.read(cx).text().to_owned();
+            document.update(cx, |document, cx| document.show(text.as_str(), cx));
+        }
+    }
+
     /// Keep the transcripts that were left last, up to the limit. The others
     /// parse their text again when they return.
     fn release_oldest(hidden: &mut [&RefCell<Self>], limit: usize, cx: &App) {
+        let total: usize = hidden.iter().map(|shown| shown.borrow().bytes(cx)).sum();
+        if total <= limit {
+            return;
+        }
         hidden.sort_by_key(|shown| std::cmp::Reverse(shown.borrow().drawn_at));
         let mut held = 0;
         for shown in hidden {
             held += shown.borrow().bytes(cx);
             if held > limit {
-                let mut shown = shown.borrow_mut();
-                shown.messages.clear();
-                shown.cards.clear();
+                shown.borrow_mut().clear();
             }
         }
     }
@@ -175,6 +196,12 @@ impl Conversation {
                     .update(cx, |document, cx| document.returned(cx));
             }
         }
+    }
+
+    /// Losing activation or visibility stops paced reveals: show all text now
+    /// and drop the reveal timer. Returning notifies the transcript again.
+    pub(in crate::desktop) fn settle_reveals(&mut self, cx: &mut ViewCx) {
+        self.conversation.shown.borrow().settle(cx);
     }
 
     /// The parsed text of one message, or of one part of it, in this frame.
@@ -289,15 +316,23 @@ impl Conversation {
     }
 }
 
+fn transcripts_visible(window: &Window, workspace_hidden: bool) -> bool {
+    window.is_visible() && window.is_window_active() && !workspace_hidden
+}
+
 impl Desktop {
-    pub(super) fn limit_hidden_documents(&self, cx: &App) {
+    pub(in crate::desktop) fn limit_hidden_documents(&self, cx: &App) {
         let shown = self.shown_tabs(cx);
-        let mut hidden: Vec<_> = self
-            .tabs
-            .iter()
-            .filter(|(key, _)| !shown.contains(key))
-            .map(|(_, view)| &view.read(cx).conversation.shown)
-            .collect();
+        let mut hidden = Vec::new();
+        for (key, view) in &self.tabs {
+            let tab = view.read(cx);
+            if tab.archive.is_some() {
+                // An archive tab draws its timeline, not its old documents.
+                tab.conversation.shown.borrow_mut().clear();
+            } else if !shown.contains(key) {
+                hidden.push(&tab.conversation.shown);
+            }
+        }
         Shown::release_oldest(&mut hidden, HIDDEN_BYTES, cx);
     }
 
@@ -309,7 +344,7 @@ impl Desktop {
         window: &Window,
         cx: &mut App,
     ) {
-        if arrivals.is_empty() || !window.is_visible() || self.workspace_hidden(cx) {
+        if arrivals.is_empty() || !transcripts_visible(window, self.workspace_hidden(cx)) {
             return;
         }
         for key in self.shown_tabs(cx) {
@@ -325,7 +360,9 @@ impl Desktop {
 #[cfg(all(test, feature = "driver"))]
 mod tests {
     // A glob would also import GPUI's own test attribute.
-    use super::{ContentField, Document, Effect, HistoryItem, Palette, Shown, message};
+    use super::{
+        ContentField, Document, Effect, HistoryItem, Palette, Shown, message, transcripts_visible,
+    };
     use gpui::{
         Context, Entity, IntoElement, ListAlignment, ListOffset, ListState, ParentElement, Render,
         Styled, TestAppContext, VisualTestContext, Window, div, list, px,
@@ -487,5 +524,42 @@ mod tests {
         cx.run_until_parked();
         let kept: Vec<_> = documents.iter().map(|d| d.upgrade().is_some()).collect();
         assert_eq!(kept, [false, true, true]);
+    }
+    #[gpui::test]
+    fn text_waits_for_an_active_visible_window(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| transcripts_visible(window, false)));
+        cx.deactivate_window();
+        assert!(!cx.update(|window, _| transcripts_visible(window, false)));
+        cx.update(|window, _| window.activate_window());
+        cx.run_until_parked();
+        assert!(cx.update(|window, _| transcripts_visible(window, false)));
+        cx.simulate_visibility_change(gpui::WindowVisibility::Hidden);
+        assert!(!cx.update(|window, _| transcripts_visible(window, false)));
+        assert!(!cx.update(|window, _| transcripts_visible(window, true)));
+    }
+
+    #[gpui::test]
+    fn settling_a_reveal_shows_all_its_text_at_once(cx: &mut TestAppContext) {
+        let mut shown = Shown::default();
+        shown.begin();
+        let text = "A paragraph that is long enough to wrap.\n\n".repeat(100);
+        let document = cx.update(|cx| shown.mount("row", "t", "", cx));
+        document.update(cx, |document, cx| document.reveal(text.as_str(), cx));
+        assert!(document.read_with(cx, |document, _| document.shown().len()) < text.len());
+        cx.update(|cx| shown.settle(cx));
+        assert_eq!(
+            document.read_with(cx, |document, _| document.shown().to_owned()),
+            text
+        );
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(
+            document.read_with(cx, |document, _| document.shown().to_owned()),
+            text
+        );
     }
 }

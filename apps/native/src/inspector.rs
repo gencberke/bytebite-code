@@ -472,29 +472,10 @@ impl Inspector {
         })
         .detach();
         cx.observe_window_activation(window, |view, window, cx| {
-            if !window.is_window_active() || !view.visible || view.side_selected() {
+            if !window.is_window_active() {
                 return;
             }
-            match view.screen.location {
-                Location::File { .. } => view.refresh_visible(window, cx),
-                Location::Root(Tab::New | Tab::Files) => view.refresh_on_focus(window, cx),
-                Location::Root(Tab::Changes) | Location::Diff(_) if !view.loading => {
-                    // Opening a patch from the list does not make the Git snapshot younger.
-                    let list = if matches!(view.screen.location, Location::Diff(_)) {
-                        view.back.last()
-                    } else {
-                        Some(&view.screen)
-                    };
-                    if view.error.is_some()
-                        || list
-                            .and_then(|s| s.page.changes_read_at)
-                            .is_none_or(|at| at.elapsed() >= Self::CHANGES_FRESH_FOR)
-                    {
-                        view.reload(window, cx);
-                    }
-                }
-                _ => {}
-            }
+            view.refresh_on_activation(window, cx);
         })
         .detach();
         let media = cx.new(|cx| crate::media::Media::new(engine.clone(), cx));
@@ -1202,6 +1183,7 @@ impl Inspector {
                         view.error = Some(error);
                     }
                 }
+                view.sync_hidden_document(window, cx);
                 if std::mem::take(&mut view.tabs.refresh) {
                     view.refresh_visible(window, cx);
                     cx.notify();

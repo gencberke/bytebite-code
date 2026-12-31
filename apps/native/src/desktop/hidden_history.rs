@@ -157,3 +157,234 @@ mod tests {
         assert_eq!(needed(&rows, true), Some(12 - ABOVE));
     }
 }
+
+#[cfg(all(test, feature = "driver", target_os = "macos"))]
+mod desktop_tests {
+    use super::super::*;
+    use crate::history::Weight;
+    use bytebite_code_contracts::SessionControl;
+    use core::prelude::v1::test;
+    use gpui::{HeadlessAppContext, WindowHandle};
+    use gpui_component::Root;
+    use serde_json::json;
+
+    const CHILD: &str = "BYTEBITE_CODE_HIDDEN_HISTORY_TEST";
+
+    struct Shown {
+        cx: HeadlessAppContext,
+        window: WindowHandle<Root>,
+        desktop: Entity<Desktop>,
+    }
+
+    impl Shown {
+        fn open() -> Self {
+            let (host, messages) = Host::open_or_activate("test").unwrap().unwrap();
+            std::panic::set_hook(Box::new(|panic| eprintln!("{panic}")));
+            let stream = host.connect().unwrap();
+            let remote = Remote::new(&host);
+            let layout = WindowLayout::load(&host.device_preferences());
+            let text = gpui_platform_apple::AppleTextSystem::new();
+            let mut cx = HeadlessAppContext::with_platform(
+                Arc::new(text),
+                Arc::new(crate::icons::DesktopIcons),
+                gpui_platform::current_headless_renderer,
+            );
+            cx.allow_parking();
+            cx.update(gpui_component::init);
+            let mut desktop = None;
+            let window = cx
+                .open_window(size(px(1200.), px(800.)), |window, cx| {
+                    let view = cx.new(|cx| {
+                        Desktop::new(Arc::new(host), messages, remote, stream, layout, window, cx)
+                    });
+                    desktop = Some(view.clone());
+                    cx.new(|cx| Root::new(view, window, cx))
+                })
+                .unwrap();
+            let mut shown = Self {
+                cx,
+                window,
+                desktop: desktop.unwrap(),
+            };
+            shown.act(|this, window, cx| {
+                window.activate_window();
+                this.window_state
+                    .update(cx, |state, _| state.setup_pending = false);
+                this.sync_surface(window, cx);
+            });
+            shown.settle();
+            shown
+        }
+
+        fn settle(&mut self) {
+            for _ in 0..8 {
+                self.cx.run_until_parked();
+                std::thread::sleep(Duration::from_millis(5));
+                self.cx.advance_clock(Duration::from_millis(60));
+            }
+            self.cx.run_until_parked();
+        }
+
+        fn act(&mut self, act: impl FnOnce(&mut Desktop, &mut Window, &mut Cx)) {
+            let desktop = self.desktop.clone();
+            self.window
+                .update(&mut self.cx, |_, window, cx| {
+                    desktop.update(cx, |this, cx| act(this, window, cx))
+                })
+                .unwrap();
+            self.settle();
+        }
+    }
+
+    fn in_child(name: &str) {
+        let root = tempfile::tempdir().unwrap();
+        let bin = root.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let exe = bin.join("native");
+        let this = std::env::current_exe().unwrap();
+        std::fs::hard_link(&this, &exe)
+            .or_else(|_| std::fs::copy(&this, &exe).map(drop))
+            .unwrap();
+        let peer = bin.join("bytebite-code-scripted-codex");
+        std::fs::File::create_new(&peer).unwrap();
+        let output = std::process::Command::new(exe)
+            .args(["--exact", "--nocapture", "--test-threads=1", name])
+            .env(CHILD, "1")
+            .env("BYTEBITE_CODE_DATA_DIR", root.path().join("store"))
+            .env("BYTEBITE_CODE_CODEX_EXECUTABLE", peer)
+            .output()
+            .unwrap();
+        let text =
+            String::from_utf8_lossy(&output.stdout) + String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "{text}");
+        assert!(text.contains("1 passed"), "{text}");
+    }
+
+    fn history(session: &str, epoch: &str) -> History {
+        let text = |preview: &str| {
+            json!({
+                "preview": preview, "complete": true, "byteLength": preview.len().to_string(),
+                "textRef": {"id": "field", "revision": "1"}
+            })
+        };
+        let turn = |position: u32| {
+            let text = text("test");
+            json!({
+                "id": format!("turn-{position}"), "sessionId": session, "position": position,
+                "origin": "user", "status": "completed", "startedAtMs": 1,
+                "modelProvider": text, "modelId": text, "runtimeMode": text,
+                "itemCount": 1, "requestCount": 0, "noticeCount": 0, "planCount": 0,
+                "hasUnfinishedContent": false, "hasUnfinishedMessageContent": false
+            })
+        };
+        let item: HistoryItem = serde_json::from_value(json!({
+            "id": "reply", "sessionId": session, "turnId": "turn-1", "position": 1,
+            "kind": "assistantMessage", "completed": true, "createdAtMs": 1,
+            "text": text("reply")
+        }))
+        .unwrap();
+        let control: SessionControl = serde_json::from_value(json!({
+            "epoch": epoch, "sequence": 15, "sessionId": session,
+            "summary": {
+                "id": session, "title": "Hidden", "workspace": "/test",
+                "provider": "test", "providerInstance": "test",
+                "createdAtMs": 0, "lastActivityAtMs": 0, "latestTurnStatus": "completed",
+                "latestModelSelection": {"provider": "test", "model": "test"},
+                "pendingRequests": 0
+            },
+            "latestTurn": turn(1), "runtimePresent": true, "pendingRequests": []
+        }))
+        .unwrap();
+        let mut history = History::fixture(control, serde_json::from_value(turn(1)).unwrap(), item);
+        history.before = None;
+        for position in 2..=300 {
+            history.apply_visible(
+                &EngineEvent {
+                    sequence: position + 20,
+                    update: EngineUpdate::TurnChanged {
+                        session_id: session.into(),
+                        turn: Box::new(serde_json::from_value(turn(position)).unwrap()),
+                    },
+                },
+                false,
+            );
+        }
+        history
+    }
+
+    #[test]
+    fn hidden_tabs_streaming_share_one_page_budget() {
+        if std::env::var_os(CHILD).is_none() {
+            return in_child(
+                "desktop::hidden_history::desktop_tests::hidden_tabs_streaming_share_one_page_budget",
+            );
+        }
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .unwrap();
+        let _guard = runtime.enter();
+        let mut shown = Shown::open();
+        let epoch = shown.desktop.read_with(&shown.cx, |desktop, cx| {
+            desktop.model.read(cx).snapshot.epoch.clone()
+        });
+        let mut keys = Vec::new();
+        shown.act(|this, window, cx| {
+            for index in 0..5 {
+                let session = format!("hidden-{index}");
+                let key = this.make_tab(None, window, cx).unwrap();
+                this.tabs[&key].update(cx, |tab, cx| {
+                    tab.session = Some(session.clone());
+                    tab.list.reset(300);
+                    tab.list.set_follow_mode(FollowMode::Normal);
+                    tab.list.scroll_to(ListOffset {
+                        item_ix: 283,
+                        offset_in_item: px(0.),
+                    });
+                    tab.history = Some(history(&session, &epoch));
+                    cx.notify();
+                });
+                keys.push(key);
+            }
+            cx.notify();
+        });
+        shown.act(|this, window, cx| {
+            let key = keys[0];
+            let session = this.tabs[&key].read(cx).session.clone().unwrap();
+            let event = EngineEvent {
+                sequence: 9999,
+                update: EngineUpdate::TurnChanged {
+                    session_id: session,
+                    turn: Box::new(serde_json::from_value(json!({
+                        "id": "turn-301", "sessionId": "hidden-0", "position": 301,
+                        "origin": "user", "status": "completed", "startedAtMs": 1,
+                        "modelProvider": {"preview":"x","complete":true,"byteLength":"1","textRef":{"id":"f","revision":"1"}},
+                        "modelId": {"preview":"x","complete":true,"byteLength":"1","textRef":{"id":"f","revision":"1"}},
+                        "runtimeMode": {"preview":"x","complete":true,"byteLength":"1","textRef":{"id":"f","revision":"1"}},
+                        "itemCount": 1, "requestCount": 0, "noticeCount": 0, "planCount": 0,
+                        "hasUnfinishedContent": false, "hasUnfinishedMessageContent": false
+                    })).unwrap()),
+                },
+            };
+            this.apply(vec![event], window, cx);
+        });
+        let total: Weight = shown.desktop.read_with(&shown.cx, |desktop, cx| {
+            keys.iter()
+                .map(|key| {
+                    desktop.tabs[key]
+                        .read(cx)
+                        .history
+                        .as_ref()
+                        .unwrap()
+                        .weight()
+                })
+                .sum()
+        });
+        assert!(
+            total.over(Weight::PAGE).is_zero(),
+            "hidden tabs hold {} bytes",
+            total.bytes()
+        );
+    }
+}

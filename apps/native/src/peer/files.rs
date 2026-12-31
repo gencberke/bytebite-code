@@ -149,6 +149,13 @@ impl PeerView {
             })
     }
 
+    /// The open Files panel's session and workspace scope row invalidation.
+    pub(super) fn files_scope(&self, cx: &App) -> Option<(String, String)> {
+        let panel = self.files.as_ref()?;
+        let panel = panel.read(cx);
+        Some((panel.route.session.clone(), panel.route.workspace.clone()))
+    }
+
     pub(super) fn sync_files(&mut self, settled: bool, cx: &mut Context<Self>) {
         if let Some(Paused { folder, transfer }) = self.paused_files.take() {
             if self.current_file_route(transfer.route()) {

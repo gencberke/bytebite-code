@@ -197,6 +197,17 @@ impl LocalWorkspace {
     ) -> Result<BackgroundTaskOutput, HistoryReadError> {
         self.engine.read_background_task_output(session_id, task_id)
     }
+
+    /// The output unless it still has the revision in `seen`.
+    pub fn read_background_task_output_after(
+        &self,
+        session_id: &str,
+        task_id: &str,
+        seen: Option<&str>,
+    ) -> Result<Option<BackgroundTaskOutput>, HistoryReadError> {
+        self.engine
+            .read_background_task_output_after(session_id, task_id, seen)
+    }
 }
 
 // Search, archive and deletion previews

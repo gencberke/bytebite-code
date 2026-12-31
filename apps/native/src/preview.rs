@@ -33,6 +33,14 @@ pub(crate) const SUPPORTED: bool = cfg!(any(
     target_os = "linux"
 ));
 
+/// Hide every live Linux preview worker when the host window is hidden or
+/// minimized. A visible draw afterwards sends `Size` and shows it again.
+#[cfg(target_os = "linux")]
+#[allow(dead_code)]
+pub(crate) fn pause_all() {
+    linux::pause_all();
+}
+
 impl PageHost {
     #[cfg(not(target_os = "windows"))]
     pub(crate) fn open(

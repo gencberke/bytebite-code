@@ -1319,3 +1319,96 @@ fn text_reaches_an_item_in_any_resident_turn() {
         assert_ne!(h.items[turn][0].text.text_ref.revision, "1", "{id}");
     }
 }
+
+fn many_turns(total: u32) -> History {
+    let mut h = view();
+    h.before = None;
+    for position in 2..=total {
+        h.apply(&EngineEvent {
+            sequence: position + 20,
+            update: EngineUpdate::TurnChanged {
+                session_id: "s".into(),
+                turn: Box::new(turn(position)),
+            },
+        });
+    }
+    h
+}
+
+#[test]
+fn hidden_tabs_share_one_page_budget() {
+    let mut tabs: Vec<History> = (0..5).map(|_| many_turns(300)).collect();
+    let held: Weight = tabs.iter().map(History::weight).sum();
+    let mut excess = held.over(Weight::PAGE);
+    assert!(!excess.is_zero());
+    let keep = tabs[0].turns.len() - 25;
+    let mut order: Vec<_> = (0..tabs.len()).collect();
+    order.sort_by_key(|&i| std::cmp::Reverse(tabs[i].weight().bytes()));
+    for i in order {
+        excess = tabs[i].release_older(keep, excess);
+        if excess.is_zero() {
+            break;
+        }
+    }
+    let remaining: Weight = tabs.iter().map(History::weight).sum();
+    assert!(remaining.bytes <= Weight::PAGE.bytes);
+    assert!(remaining.entries <= Weight::PAGE.entries);
+    // Every tab kept its live end.
+    assert!(tabs.iter().all(|tab| !tab.turns.is_empty()));
+    assert!(
+        tabs.iter()
+            .all(|tab| tab.turns.last().unwrap().id == "turn-300")
+    );
+}
+
+#[test]
+fn a_single_turn_can_release_older_items_and_report_the_true_residual() {
+    let mut h = view();
+    for position in 2..=11 {
+        let mut item = h.items["turn-1"][0].clone();
+        item.id = format!("item-{position}");
+        item.position = position;
+        item.created_at_ms = f64::from(position);
+        h.apply(&EngineEvent {
+            sequence: 100 + position,
+            update: EngineUpdate::ItemChanged {
+                session_id: "s".into(),
+                item: Box::new(item),
+            },
+        });
+    }
+    let before = h.weight();
+    assert_eq!(h.turns.len(), 1);
+    assert!(h.items["turn-1"].len() > 5);
+    let excess = Weight {
+        entries: 5,
+        bytes: 0,
+    };
+    let left = h.release_older(usize::MAX, excess);
+    assert!(left.is_zero());
+    assert_eq!(h.turns.len(), 1);
+    assert_eq!(h.turns[0].id, "turn-1");
+    let after = h.weight();
+    assert!(after.entries <= before.entries - 5);
+    let first = &h.items["turn-1"][0];
+    assert_eq!(
+        h.item_before.get("turn-1"),
+        Some(&Boundary::Anchor {
+            id: first.id.clone(),
+            position: first.position,
+        })
+    );
+
+    // Asking for more than this tab holds reports every unreleased entry,
+    // not only the quotient left after its one Turn.
+    let huge = Weight {
+        entries: before.entries + 50,
+        bytes: 0,
+    };
+    let residual = h.release_older(usize::MAX, huge);
+    let released = after.over(h.weight());
+    assert_eq!(residual, huge.over(released));
+    assert_eq!(residual.entries, huge.entries - released.entries);
+    assert_eq!(h.turns.len(), 1);
+    assert_eq!(h.turns[0].id, "turn-1");
+}

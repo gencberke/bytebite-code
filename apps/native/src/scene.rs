@@ -99,7 +99,7 @@ impl Picture {
 }
 
 /// Everything but its picture and time that decides how a scene looks.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 struct Shown {
     drawable: bool,
     preview: Option<bool>,
@@ -108,6 +108,7 @@ struct Shown {
     field: [f32; 3],
     field_strength: f32,
     ink_strength: f32,
+    mono_family: SharedString,
 }
 
 /// Driver-only cumulative work for the current scene, without per-cell timing.
@@ -231,6 +232,7 @@ impl Scene {
         let before = (self.shown(), self.visit);
         self.preview = None;
         self.follow_system = resolved.follow_system;
+        self.mono_family = art::mono_font_family(cx);
         let revealed = !self.visible && visible;
         self.visible = visible;
         self.ink = resolved.ink;
@@ -278,6 +280,7 @@ impl Scene {
             field: self.field_rgb,
             field_strength: (self.field_strength * weight).min(1.),
             ink_strength: (self.ink_strength * weight).min(1.),
+            mono_family: self.mono_family.clone(),
         }
     }
 
@@ -576,4 +579,39 @@ impl Render for Scene {
 /// Helper for callers that have an `App` and want the default monospace family as a `SharedString`.
 pub fn default_mono_family(cx: &App) -> SharedString {
     art::mono_font_family(cx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{AppContext, TestAppContext};
+
+    #[gpui::test]
+    fn a_code_font_change_refreshes_the_scene_family(cx: &mut TestAppContext) {
+        let scene = cx.update(|cx| {
+            gpui_component::init(cx);
+            cx.new(Scene::still)
+        });
+        let before = cx.update(|cx| scene.read(cx).mono_family.clone());
+        let next: SharedString = "Scene Test Mono".into();
+        cx.update(|cx| {
+            gpui_component::Theme::update(cx, |theme| {
+                theme.mono_font_family = next.clone();
+            });
+        });
+        let settings = SettingsSnapshot {
+            sequence: 0,
+            settings: Vec::new(),
+        };
+        scene.update(cx, |scene, cx| {
+            scene.configure_resolved(theme::resolve(&settings, false), true, cx);
+        });
+        let after = cx.update(|cx| scene.read(cx).mono_family.clone());
+        assert_ne!(before, after);
+        assert_eq!(after, next);
+        assert_eq!(
+            cx.update(|cx| scene.read(cx).shown().mono_family.clone()),
+            next
+        );
+    }
 }

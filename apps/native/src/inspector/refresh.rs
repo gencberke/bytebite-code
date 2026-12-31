@@ -82,25 +82,67 @@ impl Inspector {
         }
     }
 
-    /// Returning to the window rereads folders. Git status has its own age,
-    /// unless a Turn settled unseen. Focus can arrive before visibility.
-    pub(super) fn refresh_on_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let stale = std::mem::take(&mut self.tabs.stale);
-        if self.loading {
-            self.tabs.refresh = true;
-        } else if matches!(self.screen.location, Location::Root(Tab::New)) {
-            self.read_overview(!stale, window, cx);
-        } else {
-            let recent = !stale && self.screen.page.git_marks.recent();
-            self.reload(window, cx);
-            self.tabs.keep_git = recent;
+    /// Activation can arrive before the window is presented. Wait for the
+    /// visibility change rather than reading while still hidden.
+    pub(super) fn refresh_on_activation(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !window.is_visible() {
+            return;
         }
+        self.refresh_on_return(window, cx);
     }
 
     pub(super) fn keep_git_marks(&mut self, page: &mut Page) {
         self.tabs.keep_git &= page.binding.is_some() && page.binding == self.binding();
         if self.tabs.keep_git {
             page.git_marks = std::mem::take(&mut self.screen.page.git_marks);
+        }
+    }
+
+    /// Returning to the window rereads folders. Git status has its own age,
+    /// unless a Turn settled unseen.
+    fn refresh_on_return(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let stale = std::mem::take(&mut self.tabs.stale);
+        if !self.visible || self.side_selected() {
+            return;
+        }
+        if self.loading {
+            // Changes and Diff did not queue an extra read on focus; stale
+            // work still has to survive the in-flight read.
+            if stale
+                || !matches!(
+                    self.screen.location,
+                    Location::Root(Tab::Changes) | Location::Diff(_)
+                )
+            {
+                self.tabs.refresh = true;
+            }
+            return;
+        }
+        if matches!(self.screen.location, Location::Root(Tab::New)) {
+            self.read_overview(!stale, window, cx);
+        } else if matches!(self.screen.location, Location::Root(Tab::Files)) {
+            let recent = !stale && self.screen.page.git_marks.recent();
+            self.reload(window, cx);
+            self.tabs.keep_git = recent;
+        } else if matches!(self.screen.location, Location::File { .. }) {
+            self.refresh_visible(window, cx);
+        } else if matches!(
+            self.screen.location,
+            Location::Root(Tab::Changes) | Location::Diff(_)
+        ) {
+            let list = if matches!(self.screen.location, Location::Diff(_)) {
+                self.back.last()
+            } else {
+                Some(&self.screen)
+            };
+            let read = stale
+                || self.error.is_some()
+                || list
+                    .and_then(|s| s.page.changes_read_at)
+                    .is_none_or(|at| at.elapsed() >= Self::CHANGES_FRESH_FOR);
+            if read {
+                self.reload(window, cx);
+            }
         }
     }
 
@@ -115,21 +157,45 @@ impl Inspector {
             return;
         }
         if visibility == WindowVisibility::Visible {
-            if self.tabs.stale {
-                self.tabs.stale = false;
-                self.refresh_visible(window, cx);
-            }
+            self.refresh_on_return(window, cx);
             return;
         }
-        if self.screen.document_view.is_none() {
+        self.sync_hidden_document(window, cx);
+    }
+
+    /// A PDF can finish loading or reloading after the window hid. Arm the
+    /// release timer for whatever document is present now.
+    pub(super) fn sync_hidden_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hidden_document = None;
+        if window.is_visible()
+            || !self.visible
+            || self.side_selected()
+            || !self.hidden_document_present()
+        {
             return;
         }
-        let generation = self.generation;
+        self.arm_hidden_document(window, cx);
+    }
+
+    fn hidden_document_present(&self) -> bool {
+        self.screen.document_view.is_some()
+            || self
+                .screen
+                .page
+                .document
+                .as_ref()
+                .is_some_and(|doc| doc.holds_worker())
+            || (self.screen.page.document.is_some()
+                && matches!(&self.screen.location, Location::File { path, .. }
+                    if path.to_ascii_lowercase().ends_with(".pdf")))
+    }
+
+    fn arm_hidden_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hidden_document = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(HIDDEN_DOCUMENT).await;
             let _ = this.update_in(cx, |view, window, cx| {
-                if generation == view.generation && !window.is_visible() {
-                    view.release_hidden_document(cx);
+                if !window.is_visible() {
+                    view.release_hidden_document(window, cx);
                 }
             });
         }));
@@ -137,13 +203,25 @@ impl Inspector {
 
     // The worker holds the whole PDF and each nearby page its pixels. The tab
     // keeps its page, offset and zoom, as it does when it is parked.
-    fn release_hidden_document(&mut self, cx: &mut Context<Self>) {
+    fn release_hidden_document(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.hidden_document = None;
+        if window.is_visible()
+            || !self.visible
+            || self.side_selected()
+            || !self.hidden_document_present()
+        {
+            return;
+        }
+        if self.loading {
+            self.arm_hidden_document(window, cx);
+            return;
+        }
         let selected = self
             .screen
             .document_view
             .as_ref()
-            .is_none_or(|(view, _)| view.read(cx).has_selection());
-        if self.loading || self.document_expanded || selected {
+            .is_some_and(|(view, _)| view.read(cx).has_selection());
+        if self.document_expanded || selected {
             return;
         }
         self.invalidate(cx);
@@ -298,16 +376,181 @@ mod tests {
                 view.update_in(cx, |view, window, cx| {
                     view.refresh_changes_if(|_| true, window, cx);
                     assert!(!view.loading, "a hidden window reads nothing");
+                    view.refresh_on_activation(window, cx);
+                    assert!(!view.loading, "focus before visibility waits");
+                    assert!(view.tabs.stale);
+                });
+                cx.simulate_visibility_change(WindowVisibility::Visible);
+            } else {
+                view.update_in(cx, |view, window, cx| {
+                    view.refresh_on_activation(window, cx)
                 });
             }
-            view.update_in(cx, |view, window, cx| {
-                view.refresh_on_focus(window, cx);
+            view.read_with(cx, |view, _| {
                 assert!(view.loading);
                 assert_eq!(view.tabs.keep_git, !unseen);
+            });
+            view.update(cx, |view, cx| view.invalidate(cx));
+        }
+    }
+
+    fn pdf_page() -> Page {
+        use crate::inspector::document::Position;
+        use bytebite_code_contracts::{
+            WorkspaceFileContent, WorkspaceFileRead, WorkspacePreviewFormat,
+        };
+        let read = WorkspaceFileRead {
+            session_id: "session".into(),
+            path: "paper.pdf".into(),
+            workspace_binding: Some("root".into()),
+            revision: Some("one".into()),
+            size_bytes: Some(2048),
+            content: WorkspaceFileContent::Preview {
+                format: WorkspacePreviewFormat::Pdf,
+            },
+        };
+        let document = Position::first(read, WorkspacePreviewFormat::Pdf).unwrap();
+        Page {
+            title: "paper.pdf".into(),
+            checked: true,
+            document: Some(document),
+            ..Default::default()
+        }
+    }
+
+    #[gpui::test]
+    fn focus_before_visibility_waits_and_a_visible_return_consumes_stale_once(
+        cx: &mut TestAppContext,
+    ) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), file("clip.mp3"), cx);
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        view.update(cx, |view, _| view.tabs.stale = true);
+        view.update_in(cx, |view, window, cx| {
+            assert!(!window.is_visible());
+            view.refresh_on_activation(window, cx);
+            assert!(!view.loading, "a hidden activation reads nothing");
+            assert!(view.tabs.stale, "visibility still owns the stale return");
+            assert_eq!(view.generation, 0);
+        });
+        cx.simulate_visibility_change(WindowVisibility::Visible);
+        view.read_with(cx, |view, _| {
+            assert!(view.loading);
+            assert!(!view.tabs.stale);
+            assert!(!view.tabs.refresh);
+            assert_eq!(view.generation, 1, "the return starts one read");
+        });
+        view.update(cx, |view, cx| view.invalidate(cx));
+    }
+
+    #[gpui::test]
+    fn a_visible_return_consumes_stale_for_every_refreshable_panel(cx: &mut TestAppContext) {
+        use bytebite_code_contracts::{
+            WorkspaceChangeKind as Change, WorkspaceChangeLayer as Layer, WorkspaceFileChange,
+            WorkspacePatchAvailability as Availability,
+        };
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let diff = Location::Diff(Arc::new(WorkspaceFileChange {
+            path: "src/lib.rs".into(),
+            layer: Layer::Unstaged,
+            change: Change::Modified,
+            additions: 1,
+            deletions: 0,
+            availability: Availability::Ready,
+            patch: None,
+            message: None,
+        }));
+        let locations = [
+            file("src/lib.rs"),
+            Location::Root(Tab::New),
+            Location::Root(Tab::Files),
+            Location::Root(Tab::Changes),
+            diff,
+        ];
+        let (view, cx) = open(folder.path(), file("src/lib.rs"), cx);
+        for location in locations {
+            let loading = matches!(location, Location::Root(Tab::New));
+            view.update(cx, |view, cx| {
+                view.invalidate(cx);
+                view.screen = Screen::new(location);
+                view.tabs.stale = true;
+                view.loading = loading;
+            });
+            view.update_in(cx, |view, window, cx| {
+                view.refresh_on_activation(window, cx);
+                assert!(!view.tabs.stale);
                 view.invalidate(cx);
             });
-            cx.simulate_visibility_change(WindowVisibility::Visible);
         }
+    }
+
+    #[gpui::test]
+    fn a_pdf_installed_while_hidden_releases_its_worker_after_the_hidden_delay(
+        cx: &mut TestAppContext,
+    ) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), file("paper.pdf"), cx);
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        view.update_in(cx, |view, window, cx| {
+            assert!(!window.is_visible());
+            view.run(
+                window,
+                cx,
+                async { Ok::<_, String>(pdf_page()) },
+                |view, page| view.install_page(page),
+            );
+        });
+        settle(&view, cx, |view| !view.loading);
+        view.read_with(cx, |view, _| {
+            assert!(view.screen.page.document.is_some());
+            assert!(view.hidden_document.is_some());
+        });
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(HIDDEN_DOCUMENT + Duration::from_secs(1));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.screen.page.document.is_none());
+            assert!(view.tabs.stale);
+        });
+    }
+
+    #[gpui::test]
+    fn a_hidden_pdf_rearms_the_release_while_loading(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), file("paper.pdf"), cx);
+        view.update(cx, |view, _| view.screen.page = pdf_page());
+        cx.simulate_visibility_change(WindowVisibility::Hidden);
+        view.update(cx, |view, _| view.loading = true);
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(HIDDEN_DOCUMENT + Duration::from_secs(1));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.screen.page.document.is_some());
+            assert!(view.hidden_document.is_some());
+        });
+        cx.run_until_parked();
+        view.update(cx, |view, _| view.loading = false);
+        cx.executor()
+            .advance_clock(HIDDEN_DOCUMENT + Duration::from_secs(1));
+        cx.run_until_parked();
+        view.read_with(cx, |view, _| {
+            assert!(view.screen.page.document.is_none());
+            assert!(view.tabs.stale);
+        });
     }
 
     #[test]

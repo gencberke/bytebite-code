@@ -545,10 +545,13 @@ impl Inspector {
             cx.background_executor().timer(Duration::from_secs(1)).await;
             let result = worker(move || {
                 let output = engine
-                    .read_background_task_output(&header.target.session, &header.target.task)
+                    .read_background_task_output_after(
+                        &header.target.session,
+                        &header.target.task,
+                        Some(&header.task.output_revision),
+                    )
                     .map_err(|e| e.message)?;
-                Ok((output.revision != header.task.output_revision)
-                    .then(|| output_page(header, Some(Ok(output)))))
+                Ok(output.map(|output| output_page(header, Some(Ok(output)))))
             })
             .await;
             let _ = this.update_in(cx, |view, window, cx| {

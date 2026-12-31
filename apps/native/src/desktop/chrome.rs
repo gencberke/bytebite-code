@@ -1,6 +1,7 @@
 //! The native frame keeps controls, panes and transient surfaces in one
 //! dispatch tree. Child views keep their own focus and text input contexts.
 use super::*;
+use crate::scene::SceneBackdrop;
 use crate::{
     ActivityView, Back, CloseTab, Find, Forward, KeyboardShortcuts, NewSession, NewTab,
     NextSession, NextTab, PreviousSession, PreviousTab, ProjectsView, Quit, Search, Settings,
@@ -747,6 +748,9 @@ impl Desktop {
             } else {
                 0.
             };
+            let room = width - right - rail - inset;
+            let scene = session && cx.global::<Appearance>().preferences.scene_in_sessions;
+            let active_pane = key == self.state(cx).focused_tab();
             let view = if let Some(reader) = self.reader_for(key) {
                 fill().min_h_0().size_full().child(reader.clone())
             } else if self.readers.contains(key) {
@@ -764,7 +768,7 @@ impl Desktop {
                         move |s, w, cx| s.focus_reader(key, w, cx),
                     ))
             } else if session {
-                self.conversation(key, width - right - rail - inset, window, cx)
+                self.conversation(key, room, window, cx)
             } else {
                 self.welcome(key, width - right - rail, window, cx)
             };
@@ -778,10 +782,12 @@ impl Desktop {
                 .overflow_hidden()
                 .track_scroll(&bounds)
                 .font_family(cx.global::<Appearance>().conversation.clone())
-                .when(
-                    session && cx.global::<Appearance>().preferences.scene_in_sessions,
-                    |el| el.child(self.scene.clone()),
-                )
+                .when(scene, |el| {
+                    el.child(
+                        SceneBackdrop::new(&self.scene, conversation::pane_scene_place(true, room))
+                            .in_use(active_pane),
+                    )
+                })
                 .on_drag_move(cx.listener(move |this, e: &DragMoveEvent<TabDrag>, _, cx| {
                     if this.state(cx).layout.shown(slot, key).is_none()
                         || !e.bounds.contains(&e.event.position)

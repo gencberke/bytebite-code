@@ -122,10 +122,20 @@ impl Desktop {
             || self.external.is_some();
         let mut frame = drawn.readout || (listing && (drawn.lines || !drawn.sessions.is_empty()));
         if drawn.lines {
-            frame |= self.sidebar.update(cx, |rail, cx| {
-                rail.lines_moved(drawn.previews, drawn.ages, cx);
-                rail.previewing()
-            });
+            let sidebar_shown = sidebar_lines_shown(
+                self.usage_watch.visible,
+                self.state(cx).sidebar,
+                self.state(cx).peeking(),
+                self.sidebar.read(cx).mounted(),
+            );
+            if sidebar_shown {
+                frame |= self.sidebar.update(cx, |rail, cx| {
+                    rail.lines_moved(&drawn, cx);
+                    rail.previewing()
+                });
+            } else if self.sidebar.read(cx).activity {
+                self.sidebar.read(cx).mark_lines_stale();
+            }
         }
         if !drawn.sessions.is_empty() && !self.workspace_hidden(cx) {
             for key in self.shown_tabs(cx) {
@@ -148,9 +158,13 @@ impl Desktop {
     }
 }
 
+fn sidebar_lines_shown(window_visible: bool, sidebar: bool, peeking: bool, mounted: bool) -> bool {
+    window_visible && (sidebar || peeking) && mounted
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{Frame, Framed};
+    use super::{Frame, Framed, sidebar_lines_shown};
     use gpui::{
         AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, Modifiers,
         ParentElement, Render, StyleRefinement, Styled, TestAppContext, Window, black, div, point,
@@ -222,5 +236,14 @@ mod tests {
         view.update(cx, |_, cx| cx.notify());
         cx.run_until_parked();
         assert_eq!(drawn(cx), (frames + 2, cached + 1));
+    }
+    #[test]
+    fn a_hidden_window_or_unmounted_sidebar_skips_line_rebuilds() {
+        assert!(sidebar_lines_shown(true, true, false, true));
+        assert!(sidebar_lines_shown(true, false, true, true));
+        assert!(!sidebar_lines_shown(false, true, false, true));
+        assert!(!sidebar_lines_shown(true, false, false, true));
+        assert!(!sidebar_lines_shown(true, true, false, false));
+        assert!(!sidebar_lines_shown(false, false, true, true));
     }
 }

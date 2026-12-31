@@ -82,13 +82,10 @@ impl Watch {
                 let previous = seen.take();
                 let result = tokio::task::spawn_blocking(move || {
                     let _permit = permit;
-                    let output = engine
-                        .read_background_task_output(&session, &task)
-                        .map_err(|e| e.message)?;
-                    Ok::<_, String>(
-                        (previous.as_ref() != Some(&output.revision))
-                            .then(|| Arc::new(Tail::new(output, command))),
-                    )
+                    engine
+                        .read_background_task_output_after(&session, &task, previous.as_deref())
+                        .map(|output| output.map(|output| Arc::new(Tail::new(output, command))))
+                        .map_err(|e| e.message)
                 })
                 .await
                 .map_err(|e| e.to_string())

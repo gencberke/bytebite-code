@@ -2,6 +2,7 @@
 //! messages never promote Markdown references to live child views.
 use super::*;
 use crate::links::{self, Block};
+use crate::scene::{Place, SceneBackdrop};
 use bytebite_code_contracts::{ReasoningDetail, SessionViewPreferences, ToolDetail, WorkStatus};
 
 mod archive;
@@ -46,6 +47,9 @@ pub(super) struct ConversationState {
     passage: Option<selection::Passage>,
     attachment: Option<attachments::Viewer>,
     gallery: GalleryOrder,
+    gallery_generation: u64,
+    media_order: Option<Vec<String>>,
+    media_source: Option<(String, String)>,
     pub(super) navigator: navigator::State,
     live_turn: Option<String>,
     queue: queue::Tray,
@@ -82,12 +86,24 @@ impl ConversationState {
 
 // GPUI visits a virtual list in layout order. Image navigation instead follows
 // completed replies in history order, including turns represented by a summary.
-// The window asks on every frame, so an unchanged history only compares.
-#[derive(Default)]
+// The window asks on every frame, so an unchanged history only compares after
+// a mutation marked it dirty.
 struct GalleryOrder {
     workspace: String,
     replies: Vec<Pictures>,
     paths: Vec<String>,
+    dirty: bool,
+}
+
+impl Default for GalleryOrder {
+    fn default() -> Self {
+        Self {
+            workspace: String::new(),
+            replies: Vec::new(),
+            paths: Vec::new(),
+            dirty: true,
+        }
+    }
 }
 
 struct Pictures {
@@ -96,8 +112,21 @@ struct Pictures {
     paths: Vec<String>,
 }
 
+fn sync_media_order(cached: &mut Option<Vec<String>>, paths: &[String], rebuilt: bool) -> bool {
+    if rebuilt || cached.as_deref() != Some(paths) {
+        *cached = Some(paths.to_vec());
+        true
+    } else {
+        false
+    }
+}
+
 impl GalleryOrder {
-    fn paths(&mut self, history: &History, workspace: &str) -> &[String] {
+    fn invalidate(&mut self) {
+        self.dirty = true;
+    }
+
+    fn paths(&mut self, history: &History, workspace: &str) -> (&[String], bool) {
         let replies = || {
             history.turns.iter().filter_map(|turn| {
                 let items = history
@@ -110,22 +139,30 @@ impl GalleryOrder {
                     .map(|item| &item.text)
             })
         };
+        let mut changed = false;
         if self.workspace != workspace {
             self.workspace = workspace.to_owned();
             self.replies.clear();
             self.paths.clear();
+            self.dirty = true;
+            changed = true;
         }
+        if !self.dirty {
+            return (&self.paths, false);
+        }
+        self.dirty = false;
         if replies()
             .map(|text| (&text.text_ref.id, &text.text_ref.revision))
             .eq(self.replies.iter().map(|r| (&r.field, &r.revision)))
         {
-            return &self.paths;
+            return (&self.paths, changed);
         }
         let mut known: HashMap<_, _> = std::mem::take(&mut self.replies)
             .into_iter()
             .map(|reply| (reply.field.clone(), reply))
             .collect();
         self.paths.clear();
+        let mut seen = HashSet::new();
         for text in replies() {
             let reference = &text.text_ref;
             let reply = known
@@ -145,17 +182,26 @@ impl GalleryOrder {
                         .collect(),
                 });
             for path in &reply.paths {
-                if self.paths.len() < 512 && !self.paths.contains(path) {
+                if self.paths.len() < 512 && seen.insert(path.clone()) {
                     self.paths.push(path.clone());
                 }
             }
             self.replies.push(reply);
         }
-        &self.paths
+        (&self.paths, true)
     }
 }
 
 pub(super) const COLUMN: f32 = 736.;
+
+/// Where a pane's scene stands: behind the greeting, or around the transcript column.
+pub(super) fn pane_scene_place(session: bool, room: f32) -> Place {
+    if session {
+        Place::Conversation { room }
+    } else {
+        Place::Launch
+    }
+}
 
 // The conversation has its own base step. Reading prose is one pixel
 // larger, and code keeps the configured monospace size (main.css).
@@ -192,6 +238,14 @@ fn answer<'a>(turn: &'a TurnOverview, items: &'a [HistoryItem]) -> Option<&'a Hi
 }
 
 impl Conversation {
+    pub(super) fn invalidate_gallery(&mut self) {
+        self.conversation.gallery.invalidate();
+    }
+
+    pub(super) fn sync_media_order_source(&mut self, source: Option<(String, String)>) {
+        self.conversation.reset_media_source(source);
+    }
+
     pub(super) fn disclose_find(
         &mut self,
         history: &History,
@@ -258,6 +312,13 @@ fn can_enhance(session: &str, turn: &TurnOverview, item: &HistoryItem) -> bool {
 }
 
 impl ConversationState {
+    fn reset_media_source(&mut self, source: Option<(String, String)>) {
+        if self.media_source != source {
+            self.media_source = source;
+            self.media_order = None;
+        }
+    }
+
     pub(super) fn current_reply<'a>(
         &self,
         tab: &'a Conversation,
@@ -374,12 +435,13 @@ impl Desktop {
     pub(super) fn welcome(&self, key: TabId, width: f32, window: &Window, cx: &mut Cx) -> Div {
         let controls = self.paint_controls(key, cx);
         self.tabs[&key].update(cx, |tab, _| tab.controls = controls);
+        let active = key == self.state(cx).focused_tab();
         column()
             .flex_1()
             .min_h_0()
             .relative()
             .overflow_hidden()
-            .child(self.scene.clone())
+            .child(SceneBackdrop::new(&self.scene, pane_scene_place(false, width)).in_use(active))
             .child(self.tab_content(key, width, window, cx))
     }
 }
@@ -495,7 +557,6 @@ impl Desktop {
                 .size_full()
                 .child(self.tab_content(key, width, window, cx));
         }
-        self.limit_hidden_documents(cx);
         // A settled turn folds its interim replies even without scrolling.
         // Retire any embedded host hidden by that transition.
         let controls = self.paint_controls(key, cx);
@@ -518,9 +579,16 @@ impl Desktop {
                     .and_then(|id| self.model.read(cx).session(id))
                 && history.control.session_id == session.id
             {
-                let paths = tab.conversation.gallery.paths(history, &session.workspace);
-                tab.media
-                    .update(cx, |media, _| media.order(paths.iter().cloned()));
+                if tab.conversation.gallery_generation != tab.generation {
+                    tab.conversation.gallery_generation = tab.generation;
+                    tab.conversation.gallery.invalidate();
+                }
+                let (paths, rebuilt) = tab.conversation.gallery.paths(history, &session.workspace);
+                if sync_media_order(&mut tab.conversation.media_order, paths, rebuilt)
+                    && let Some(order) = tab.conversation.media_order.as_deref()
+                {
+                    tab.media.update(cx, |media, _| media.order_slice(order));
+                }
             }
         });
         let inherited = if self.tabs[&key]
@@ -1663,5 +1731,108 @@ mod detail_tests {
             assert_eq!(rows.detail("run", !initial).open, initial);
             rows.toggle_detail("run", rows.detail("run", !initial));
         }
+    }
+}
+
+#[cfg(test)]
+mod gallery_tests {
+    use super::{GalleryOrder, HistoryItem, TurnOverview, pane_scene_place, sync_media_order};
+    use crate::history::History;
+    use crate::scene::Place;
+    use serde_json::json;
+
+    fn gallery_history() -> History {
+        let preview = "![plot](plot.png)\n\n![plot](plot.png)\n\n![other](other.png)";
+        let text = json!({
+            "preview": preview,
+            "complete": true,
+            "byteLength": preview.len().to_string(),
+            "textRef": {"id": "field", "revision": "1"}
+        });
+        let item: HistoryItem = serde_json::from_value(json!({
+            "id": "reply", "sessionId": "s", "turnId": "turn", "position": 1,
+            "kind": "assistantMessage", "completed": true, "createdAtMs": 1, "text": text
+        }))
+        .unwrap();
+        let mut turn: TurnOverview = serde_json::from_value(json!({
+            "id": "turn", "sessionId": "s", "position": 1, "origin": "user",
+            "status": "completed", "startedAtMs": 1,
+            "modelProvider": text, "modelId": text, "runtimeMode": text,
+            "itemCount": 1, "requestCount": 0, "noticeCount": 0, "planCount": 0,
+            "hasUnfinishedContent": false, "hasUnfinishedMessageContent": false
+        }))
+        .unwrap();
+        turn.final_assistant_message = Some(item.clone());
+        let control = serde_json::from_value(json!({
+            "epoch": "engine", "sequence": 15, "sessionId": "s",
+            "summary": {
+                "id": "s", "title": "Current", "workspace": "/test",
+                "provider": "test", "providerInstance": "test",
+                "createdAtMs": 0, "lastActivityAtMs": 0, "latestTurnStatus": "completed",
+                "latestModelSelection": {"provider": "test", "model": "test"}, "pendingRequests": 0
+            },
+            "latestTurn": turn, "runtimePresent": true, "pendingRequests": []
+        }))
+        .unwrap();
+        History::fixture(control, turn, item)
+    }
+
+    #[test]
+    fn gallery_order_reuses_its_paths_and_reorders_only_when_cleared_or_changed() {
+        let mut history = gallery_history();
+        let mut gallery = GalleryOrder::default();
+        let mut cached = None;
+        let first_ptr = {
+            let (paths, rebuilt) = gallery.paths(&history, "/test");
+            assert!(rebuilt);
+            assert_eq!(paths, ["plot.png", "other.png"]);
+            assert!(sync_media_order(&mut cached, paths, rebuilt));
+            paths.as_ptr()
+        };
+        {
+            let (paths, rebuilt) = gallery.paths(&history, "/test");
+            assert!(!rebuilt);
+            assert_eq!(paths.as_ptr(), first_ptr);
+            assert!(!sync_media_order(&mut cached, paths, rebuilt));
+        }
+        // A cleared media host takes the same paths again, but only once.
+        cached = None;
+        {
+            let (paths, rebuilt) = gallery.paths(&history, "/test");
+            assert!(!rebuilt);
+            assert!(sync_media_order(&mut cached, paths, rebuilt));
+            assert!(!sync_media_order(&mut cached, paths, rebuilt));
+        }
+        // Invalidating still compares the reply revisions and keeps the paths.
+        gallery.invalidate();
+        {
+            let (paths, rebuilt) = gallery.paths(&history, "/test");
+            assert!(!rebuilt);
+            assert_eq!(paths.as_ptr(), first_ptr);
+        }
+        // A new reply revision rebuilds and dedupes its image paths.
+        let preview = "![plot](plot.png)\n\n![new](new.png)\n\n![plot](plot.png)";
+        for item in std::iter::once(&mut history.items.get_mut("turn").unwrap()[0]).chain(
+            history
+                .turns
+                .iter_mut()
+                .filter_map(|turn| turn.final_assistant_message.as_mut()),
+        ) {
+            item.text.preview = preview.to_owned();
+            item.text.text_ref.revision = "2".to_owned();
+        }
+        gallery.invalidate();
+        let (paths, rebuilt) = gallery.paths(&history, "/test");
+        assert!(rebuilt);
+        assert_eq!(paths, ["plot.png", "new.png"]);
+        assert!(sync_media_order(&mut cached, paths, rebuilt));
+    }
+    #[test]
+    fn session_panes_use_the_conversation_scene_place() {
+        assert_eq!(
+            pane_scene_place(true, 640.),
+            Place::Conversation { room: 640. }
+        );
+        assert_eq!(pane_scene_place(false, 640.), Place::Launch);
     }
 }

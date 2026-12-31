@@ -195,7 +195,9 @@ impl Preferences {
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
-            if window.is_window_active() {
+            let active = window.is_window_active();
+            this.set_account_window_active(active, cx);
+            if active {
                 this.refresh_login(cx);
                 this.enter_scene(cx);
             }

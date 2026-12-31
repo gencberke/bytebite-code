@@ -2,6 +2,7 @@
 //! borrowed facts expire before apply; only batch facts survive the event.
 use super::*;
 use crate::activity::age_with_deadline;
+use crate::activity::state::{is_working_state, session_state};
 use std::collections::HashSet;
 
 /// What a view may have to draw again after an event. A kind that is not told
@@ -14,8 +15,12 @@ enum Reach<'a> {
     Text,
     /// The history or control of one Session.
     Session(&'a str),
-    /// The list line of a Session at work: its preview, or its age.
-    Line { preview: bool, age: bool },
+    /// The list line of a Session at work: its preview, its age, or its place.
+    Line {
+        preview: bool,
+        age: bool,
+        place: bool,
+    },
     /// The resource sample that open readouts show.
     Readout,
 }
@@ -110,6 +115,12 @@ fn only_line_moved(old: &SessionSummary, next: &SessionSummary) -> bool {
         && *external_origin == old.external_origin
 }
 
+/// Whether a later activity time can move the row of a Session at work.
+/// Activity orders running Turns by their start and the other rows by this time.
+fn placed_by_activity(session: &SessionSummary) -> bool {
+    session.latest_turn_started_at_ms.is_none() || !is_working_state(session_state(session, false))
+}
+
 #[derive(Default)]
 pub struct Change<'a> {
     pub session: Option<&'a str>,
@@ -146,6 +157,8 @@ impl Model {
                     change.reach = Reach::Line {
                         preview: old.latest_turn_preview != session.latest_turn_preview,
                         age: age(old) != age(session),
+                        place: old.last_activity_at_ms != session.last_activity_at_ms
+                            && placed_by_activity(session),
                     };
                 } else {
                     change.summaries = true;
@@ -172,6 +185,7 @@ impl Model {
                 change.reach = Reach::Line {
                     preview: true,
                     age: false,
+                    place: false,
                 };
                 Some(session_id)
             }
@@ -281,6 +295,8 @@ pub struct Drawn {
     /// List lines of Sessions at work.
     pub previews: bool,
     pub ages: bool,
+    /// Such a line can have another place in Activity.
+    pub places: bool,
     /// Some line fact moved, even one no list shows.
     pub lines: bool,
 }
@@ -307,8 +323,13 @@ impl Changes {
                     self.drawn.sessions.insert(id.to_owned());
                 }
             }
-            Reach::Line { preview, age } => {
+            Reach::Line {
+                preview,
+                age,
+                place,
+            } => {
                 self.drawn.lines = true;
+                self.drawn.places |= place;
                 self.drawn.previews |= preview;
                 self.drawn.ages |= age;
             }

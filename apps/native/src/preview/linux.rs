@@ -65,6 +65,34 @@ pub(crate) struct PageHost {
     surface: Entity<Surface>,
 }
 
+thread_local! {
+    // Live workers on this UI thread; weak so closed cards leave on prune.
+    static LIVE: RefCell<Vec<std::rc::Weak<Card>>> = const { RefCell::new(Vec::new()) };
+}
+
+fn track(card: &Rc<Card>) {
+    LIVE.with(|live| {
+        let mut live = live.borrow_mut();
+        live.retain(|card| card.strong_count() > 0);
+        live.push(Rc::downgrade(card));
+    });
+}
+
+/// Tell every live Xvfb/WebKit card that its host window is hidden, so its
+/// worker stops painting and capturing frames until a visible draw resizes it.
+pub(super) fn pause_all() {
+    LIVE.with(|live| {
+        let mut live = live.borrow_mut();
+        live.retain(|weak| {
+            let Some(card) = weak.upgrade() else {
+                return false;
+            };
+            card.hide();
+            true
+        });
+    });
+}
+
 impl PageHost {
     pub(crate) fn new(
         window: &mut Window,
@@ -92,6 +120,7 @@ impl PageHost {
             frame: RefCell::new(None),
             playback: RefCell::new(None),
         });
+        track(&card);
         let host = Self {
             child: Some(child),
             surface: cx.new(|_| Surface(card.clone())),
@@ -215,6 +244,7 @@ impl PageHost {
         }
     }
 
+    /// Send `Input::Hide` to this card's live worker if it has a painted size.
     pub(crate) fn hide(&self) {
         self.card.hide();
     }

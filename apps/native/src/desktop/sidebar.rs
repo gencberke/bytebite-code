@@ -15,6 +15,7 @@ pub(super) use peek::{Peek, StatusPosition};
 mod projects;
 pub(super) mod sessions;
 use super::*;
+use bytebite_code_native_client::connection::Drawn;
 type Cx<'a> = Context<'a, Sidebar>;
 pub(super) struct Sidebar {
     pub(super) services: Services,
@@ -104,6 +105,14 @@ impl Sidebar {
         refresh: i64,
         cx: &mut App,
     ) {
+        rail.read(cx).sidebar_state.mounted.set(listing);
+        if listing && rail.read(cx).sidebar_state.lines_stale.replace(false) {
+            rail.update(cx, |rail, cx| {
+                if rail.rebuild_sidebar(cx) {
+                    App::notify(cx, rail.session_rows.entity_id());
+                }
+            });
+        }
         if !rail.read(cx).activity_computers_settled(observe, cx) {
             rail.update(cx, |rail, cx| rail.sync_activity_computers(observe, cx));
         }
@@ -203,6 +212,8 @@ pub(super) struct State {
     hidden: usize,
     pub(super) refresh: i64,
     pub(super) row_refresh: std::cell::Cell<i64>,
+    mounted: std::cell::Cell<bool>,
+    lines_stale: std::cell::Cell<bool>,
     empty: bool,
 }
 
@@ -659,13 +670,25 @@ impl Sidebar {
         changed
     }
 
-    /// A Session at work said more. Its line can move, and the cards show what
-    /// it said. Projects orders and draws neither.
-    pub(super) fn lines_moved(&mut self, previews: bool, ages: bool, cx: &mut Cx) {
+    /// Whether the sidebar frame was mounted by the last surface draw.
+    pub(super) fn mounted(&self) -> bool {
+        self.sidebar_state.mounted.get()
+    }
+
+    /// A line changed while the sidebar was not mounted; rebuild once shown.
+    pub(super) fn mark_lines_stale(&self) {
+        self.sidebar_state.lines_stale.set(true);
+    }
+
+    /// A Session at work said more. The cards show what it said, and its line
+    /// can move. A date filter lists it again on its first activity in days.
+    /// Projects orders and draws neither.
+    pub(super) fn lines_moved(&mut self, drawn: &Drawn, cx: &mut Cx) {
         if !self.activity {
             return;
         }
-        let moved = self.rebuild_sidebar(cx);
+        let regroup = drawn.places || !self.sidebar_state.filters.date.is_empty();
+        let moved = regroup && self.rebuild_sidebar(cx);
         let quoted = || {
             self.sidebar_rows.iter().any(|row| {
                 matches!(
@@ -677,7 +700,7 @@ impl Sidebar {
                 )
             })
         };
-        if moved || ages || (previews && quoted()) {
+        if moved || drawn.ages || (drawn.previews && quoted()) {
             App::notify(cx, self.session_rows.entity_id());
         }
     }

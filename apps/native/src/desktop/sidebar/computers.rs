@@ -137,6 +137,22 @@ impl State {
     }
 }
 
+fn peer_archives_settled(
+    visible: bool,
+    tray_open: bool,
+    visiting_archive: bool,
+    kept: bool,
+) -> bool {
+    if visible && tray_open {
+        kept
+    } else if !visible && visiting_archive && tray_open {
+        // The paused prefix stays while the reader owns the open tray.
+        true
+    } else {
+        !kept
+    }
+}
+
 impl Sidebar {
     /// Whether [`Self::sync_activity_computers`] has nothing left to change.
     pub(super) fn activity_computers_settled(&self, visible: bool, cx: &App) -> bool {
@@ -144,7 +160,12 @@ impl Sidebar {
             self.archive.read(cx).tray().is_some() && !self.preferences.read(cx).signing_out();
         self.sidebar_state.checkouts.active == (visible && self.activity)
             && self.sidebar_state.computers.active == visible
-            && self.sidebar_state.peer_archives.is_some() == (visible && tray_open)
+            && peer_archives_settled(
+                visible,
+                tray_open,
+                self.sidebar_state.visiting_archive,
+                self.sidebar_state.peer_archives.is_some(),
+            )
     }
 
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
@@ -506,7 +527,7 @@ impl Sidebar {
 
 #[cfg(test)]
 mod tests {
-    use super::Computers;
+    use super::{Computers, peer_archives_settled};
 
     fn linked(host: &str) -> crate::remote::Status {
         use serde_json::{from_value, json};
@@ -687,5 +708,21 @@ mod tests {
         both.extend(b);
         assert!(visit.should_wake(both, false));
         assert!(!visit.should_wake(a, false));
+    }
+    #[test]
+    fn retained_archive_sections_settle_while_hidden() {
+        // A hidden sidebar keeps the paused prefix while visiting an open tray.
+        assert!(peer_archives_settled(false, true, true, true));
+        assert!(peer_archives_settled(false, true, true, false));
+        // Without that preserved visit or a tray, absence is required.
+        assert!(!peer_archives_settled(false, true, false, true));
+        assert!(peer_archives_settled(false, true, false, false));
+        assert!(!peer_archives_settled(false, false, true, true));
+        assert!(peer_archives_settled(false, false, true, false));
+        // A visible open tray needs its sections loaded; no tray drops them.
+        assert!(peer_archives_settled(true, true, false, true));
+        assert!(!peer_archives_settled(true, true, false, false));
+        assert!(peer_archives_settled(true, false, false, false));
+        assert!(!peer_archives_settled(true, false, false, true));
     }
 }

@@ -87,6 +87,7 @@ pub(super) struct Account {
     google: Option<String>,
     busy: Option<Busy>,
     window_visible: bool,
+    window_active: bool,
     poll: Option<Task<()>>,
     /// When the account was last read over the network.
     client_read: Option<Instant>,
@@ -145,6 +146,7 @@ impl Account {
             google: None,
             busy: None,
             window_visible: window.visibility() == WindowVisibility::Visible,
+            window_active: true,
             poll: None,
             client_read: None,
             checking_reset: false,
@@ -268,6 +270,17 @@ fn needs_background_status(reset: bool, outgoing: Option<&RemotePairRequest>) ->
     reset || outgoing.is_some_and(|request| super::pairing::remaining(request) > 0)
 }
 
+// Ordinary polling needs a visible, focused window. A background exception
+// still finishes its confirmed reset or outgoing pairing lease.
+fn polls_status(
+    visible: bool,
+    active: bool,
+    reset: bool,
+    outgoing: Option<&RemotePairRequest>,
+) -> bool {
+    (visible && active) || needs_background_status(reset, outgoing)
+}
+
 fn reconcile_pairing(
     outgoing: &mut Option<RemotePairRequest>,
     client: &RemoteClientStatus,
@@ -360,6 +373,7 @@ impl Preferences {
         let account = &self.account;
         if !self.account_visible()
             || !account.window_visible
+            || !account.window_active
             || account.busy()
             || account.locked()
             || account.pairing.refreshing
@@ -372,6 +386,7 @@ impl Preferences {
 
     pub fn set_account_window_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         let showing = visible && !self.account.window_visible && self.account_visible();
+        let foreground = visible && self.account.window_active;
         let account = &mut self.account;
         account.window_visible = visible;
         if !visible {
@@ -385,7 +400,7 @@ impl Preferences {
         {
             return;
         }
-        if !visible {
+        if !foreground {
             account.poll = None;
         } else if self.account_visible() && !self.account.busy() {
             if self.account.signed_in() {
@@ -394,6 +409,35 @@ impl Preferences {
             self.refresh_account_if_visible(cx);
             cx.notify();
         }
+    }
+
+    /// Losing focus must stop ordinary account polling just like hiding the
+    /// window, and returning to a visible Remote access page reads at once.
+    pub fn set_account_window_active(&mut self, active: bool, cx: &mut Context<Self>) {
+        if self.account.window_active == active {
+            return;
+        }
+        self.account.window_active = active;
+        let foreground = self.account.window_visible && active;
+        if !foreground {
+            if self.account.poll.is_some()
+                && needs_background_status(
+                    self.account.checking_reset,
+                    self.account.outgoing.as_ref(),
+                )
+            {
+                return;
+            }
+            self.account.poll = None;
+            return;
+        }
+        if self.account_visible() && !self.account.busy() {
+            if self.account.signed_in() {
+                self.account.status = None;
+            }
+            self.refresh_account_if_visible(cx);
+        }
+        cx.notify();
     }
 
     pub(super) fn refresh_account_if_visible(&mut self, cx: &mut Context<Self>) {
@@ -409,8 +453,12 @@ impl Preferences {
     ) {
         if !self.account_visible()
             || self.account.busy()
-            || (!self.account.window_visible
-                && !needs_background_status(reset.is_some(), self.account.outgoing.as_ref()))
+            || !polls_status(
+                self.account.window_visible,
+                self.account.window_active,
+                reset.is_some(),
+                self.account.outgoing.as_ref(),
+            )
         {
             return;
         }
@@ -1279,6 +1327,27 @@ mod tests {
         assert!(needs_background_status(false, Some(&request)));
         request.expires_at_ms = 0;
         assert!(!needs_background_status(false, Some(&request)));
+    }
+
+    #[::core::prelude::v1::test]
+    fn inactive_account_stops_ordinary_polling_but_keeps_background_exceptions() {
+        assert!(polls_status(true, true, false, None));
+        assert!(!polls_status(true, false, false, None));
+        assert!(!polls_status(false, true, false, None));
+        assert!(!polls_status(false, false, false, None));
+        assert!(polls_status(true, false, true, None));
+        let mut request = RemotePairRequest {
+            request_id: "pair".into(),
+            client_id: "client".into(),
+            host_id: "host".into(),
+            label: "Desktop".into(),
+            digits: "123456".into(),
+            scopes: vec![RemoteScope::Read],
+            expires_at_ms: u64::MAX,
+        };
+        assert!(polls_status(true, false, false, Some(&request)));
+        request.expires_at_ms = 0;
+        assert!(!polls_status(true, false, false, Some(&request)));
     }
 
     #[::core::prelude::v1::test]

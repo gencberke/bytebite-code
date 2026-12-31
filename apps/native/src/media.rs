@@ -203,12 +203,54 @@ impl Media {
 
     /// The host may provide timeline order after prepending older Turns.
     pub fn order(&mut self, paths: impl IntoIterator<Item = String>) {
-        let mut seen = HashSet::new();
-        self.order = paths
-            .into_iter()
-            .filter(|p| local_path(p) && seen.insert(p.clone()))
-            .take(512)
-            .collect();
+        self.order_paths(paths);
+    }
+
+    /// Borrowed form for callers that already hold the order slice.
+    pub fn order_slice(&mut self, paths: &[String]) {
+        self.order_paths(paths.iter().map(String::as_str));
+    }
+
+    fn order_paths<S: AsRef<str>>(&mut self, paths: impl IntoIterator<Item = S>) {
+        let mut paths = paths.into_iter();
+        // Walk the incoming order against the stored one without cloning or
+        // hashing. Only a difference builds a replacement.
+        let mut index = 0usize;
+        while index < 512 {
+            let Some(path) = paths.next() else { break };
+            let path = path.as_ref();
+            if !local_path(path) {
+                continue;
+            }
+            if self.order.get(index).is_some_and(|current| current == path) {
+                index += 1;
+                continue;
+            }
+            // A duplicate of an earlier stored path is skipped, as the
+            // full rebuild would skip it.
+            if self.order[..index].iter().any(|seen| seen == path) {
+                continue;
+            }
+            // Anything else changes the stored order. Start from the matching
+            // stored prefix and filter the rest.
+            let mut next: Vec<String> = self.order[..index].to_vec();
+            let mut seen: HashSet<String> = next.iter().cloned().collect();
+            let mut push = |path: &str, next: &mut Vec<String>| {
+                if next.len() < 512 && local_path(path) && seen.insert(path.to_owned()) {
+                    next.push(path.to_owned());
+                }
+            };
+            push(path, &mut next);
+            while next.len() < 512 {
+                let Some(path) = paths.next() else { break };
+                push(path.as_ref(), &mut next);
+            }
+            self.order = next;
+            return;
+        }
+        if index != self.order.len() {
+            self.order.truncate(index);
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -349,6 +391,37 @@ mod tests {
         }
         media.read_with(cx, |media, _| {
             assert!(paths.iter().all(|path| media.failed.contains_key(*path)));
+        });
+    }
+
+    #[gpui::test]
+    fn unchanged_gallery_order_keeps_its_stored_paths(cx: &mut gpui::TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        cx.update(gpui_component::init);
+        let folder = tempfile::tempdir().unwrap();
+        let engine = LocalWorkspace::fixture(folder.path());
+        let cx = cx.add_empty_window();
+        let media = cx.update(|_, cx| cx.new(|cx| Media::new(engine, cx)));
+        media.update_in(cx, |media, _window, _cx| {
+            let fresh = || {
+                ["a.png", "https://x/y.png", "a.png", "b.mp3"]
+                    .map(String::from)
+                    .to_vec()
+            };
+            media.order(fresh());
+            assert_eq!(media.order, ["a.png", "b.mp3"]);
+            let stored: Vec<*const u8> = media.order.iter().map(|path| path.as_ptr()).collect();
+            media.order(fresh());
+            let now: Vec<*const u8> = media.order.iter().map(|path| path.as_ptr()).collect();
+            assert_eq!(stored, now, "unchanged order replaced its stored paths");
+
+            media.order_slice(&["b.mp3".to_owned(), "c.png".to_owned()]);
+            assert_eq!(media.order, ["b.mp3", "c.png"]);
+            media.order(Vec::<String>::new());
+            assert!(media.order.is_empty());
+            media.order((0..600).map(|index| format!("{index}.png")));
+            assert_eq!(media.order.len(), 512);
         });
     }
 
