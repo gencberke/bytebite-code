@@ -1,10 +1,11 @@
 use super::admission::{AdmissionPath, AdmissionVerdict, CheckedStart, Obstacle};
+use super::command_decision::{AfterCommit, Decision, QueuedAdmissions, Refused};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, Inner, PreparedVersion, State,
     StoreRuntimeRegistry, attachments, now, provider_checks, steering,
 };
-use bytebite_code_contracts::{CommandReceipt, EntityUpdate, SessionWorktreeState, TurnStatus};
+use bytebite_code_contracts::{EntityUpdate, SessionWorktreeState, TurnStatus};
 use bytebite_code_provider::RuntimeRegistry;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
@@ -96,29 +97,20 @@ impl Engine {
     pub(super) fn decide_queue_command(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: String,
         command: bytebite_code_queue::Command,
-    ) -> Option<Effect> {
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
+    ) -> Result<Decision, Refused> {
+        let session = state.sessions.get(&session_id).ok_or("Session not found")?;
         if state.deleting_sessions.contains(&session_id) {
-            receipt.error = Some("This session is being deleted".into());
-            return None;
+            return Err("This session is being deleted".into());
         }
         if session.summary.fork.is_some()
             && session.summary.provider_conversation_reference.is_none()
         {
-            receipt.error = Some("Wait until the fork has started to queue a message.".into());
-            return None;
+            return Err("Wait until the fork has started to queue a message.".into());
         }
         if session.summary.external_origin.is_some() {
-            receipt.error =
-                Some("This import has no confirmed provider connection for queued work".into());
-            return None;
+            return Err("This import has no confirmed provider connection for queued work".into());
         }
         // A queued message starts only in a ready worktree; one queued while it
         // is created would be stranded if creation failed or stopped (GEN-74).
@@ -129,14 +121,10 @@ impl Engine {
                 .as_ref()
                 .is_some_and(|worktree| worktree.state != SessionWorktreeState::Ready)
         {
-            receipt.error = Some("Wait until the worktree is created to queue a message".into());
-            return None;
+            return Err("Wait until the worktree is created to queue a message".into());
         }
-        if matches!(&command, bytebite_code_queue::Command::Enqueue { .. })
-            && let Err(error) = state.admit_while_updating(&session.summary.provider_instance)
-        {
-            receipt.error = Some(error);
-            return None;
+        if matches!(&command, bytebite_code_queue::Command::Enqueue { .. }) {
+            state.admit_while_updating(&session.summary.provider_instance)?;
         }
         // The saved binding's folders are checked by the queue head's
         // admission, off the engine lock; a stalled mount must not hold it.
@@ -148,15 +136,13 @@ impl Engine {
                 bytebite_code_queue::Command::Enqueue { .. } | bytebite_code_queue::Command::Resume
             )
         {
-            receipt.error = Some("The original provider instance is unavailable".into());
-            return None;
+            return Err("The original provider instance is unavailable".into());
         }
         if let bytebite_code_queue::Command::Remove { entry_id, .. }
         | bytebite_code_queue::Command::Edit { entry_id, .. } = &command
             && steering::pending_queue_message(&session.summary, entry_id)
         {
-            receipt.error = Some("Wait for the steering request for this message to settle".into());
-            return None;
+            return Err("Wait for the steering request for this message to settle".into());
         }
         let latest = session.detail.turns.last();
         if let bytebite_code_queue::Command::Remove { entry_id, .. } = &command
@@ -165,8 +151,7 @@ impl Engine {
                 &entry.id == entry_id && entry.delivery_turn_id.as_ref() == Some(&turn.id)
             })
         {
-            receipt.error = Some("This delivery is already starting".into());
-            return None;
+            return Err("This delivery is already starting".into());
         }
         if let bytebite_code_queue::Command::Enqueue {
             stopping_turn_id: Some(expected),
@@ -174,16 +159,13 @@ impl Engine {
         } = &command
             && latest.map(|turn| &turn.id) != Some(expected)
         {
-            receipt.error = Some("The active turn changed. Queue the message again.".into());
-            return None;
+            return Err("The active turn changed. Queue the message again.".into());
         }
         let models = if let Some(next) = &session.summary.next_model_selection {
             if let bytebite_code_queue::Command::Enqueue { selection, .. } = &command
                 && selection != next
             {
-                receipt.error =
-                    Some("The next model selection changed; queue the message again".into());
-                return None;
+                return Err("The next model selection changed; queue the message again".into());
             }
             provider_checks::session_catalog(state, &session.summary)
                 .map(|(availability, _)| availability.models.as_slice())
@@ -219,7 +201,16 @@ impl Engine {
         let label = modes
             .as_ref()
             .and_then(|modes| catalog.as_ref().and_then(|catalog| catalog.label(modes)));
-        let proposal = match bytebite_code_queue::decide(
+        // A paused, removed or edited message must not start from a check begun before.
+        let cancelled = match &command {
+            bytebite_code_queue::Command::Pause => Some(QueuedAdmissions::All),
+            bytebite_code_queue::Command::Remove { entry_id, .. }
+            | bytebite_code_queue::Command::Edit { entry_id, .. } => {
+                Some(QueuedAdmissions::Entry(entry_id.clone()))
+            }
+            _ => None,
+        };
+        let proposal = bytebite_code_queue::decide(
             bytebite_code_queue::Input {
                 queue: &session.summary.queue,
                 provider: &session.summary.provider,
@@ -231,13 +222,7 @@ impl Engine {
                 work_modes: modes.as_ref(),
             },
             command,
-        ) {
-            Ok(proposal) => proposal,
-            Err(error) => {
-                receipt.error = Some(error.into());
-                return None;
-            }
-        };
+        )?;
         if enqueue
             && state
                 .providers
@@ -249,20 +234,36 @@ impl Engine {
                 session.summary.next_work_modes.as_ref(),
             )
         {
-            receipt.error = Some("The selected work mode is no longer supported".into());
-            return None;
+            return Err("The selected work mode is no longer supported".into());
         }
         let mut summary = session.summary.clone();
         summary.queue = proposal.queue;
         if let Some(timestamp) = proposal.last_activity_at_ms {
             summary.last_activity_at_ms = timestamp;
         }
-        changes.push(EntityUpdate::SessionChanged { session: summary });
-        receipt.accepted = true;
-        receipt.session_id = Some(session_id.clone());
-        proposal.effect.map(|effect| match effect {
-            bytebite_code_queue::Effect::Kick => Effect::KickQueue { session_id },
+        Ok(Decision {
+            changes: vec![EntityUpdate::SessionChanged { session: summary }],
+            after: AfterCommit {
+                cancel_admissions: cancelled.map(|which| (session_id.clone(), which)),
+                ..Default::default()
+            },
+            effect: proposal.effect.map(|effect| match effect {
+                bytebite_code_queue::Effect::Kick => Effect::KickQueue { session_id },
+            }),
+            ..Default::default()
         })
+    }
+
+    /// Queue the user's own message, which is new work in its Session.
+    pub(super) fn queue_message(
+        &self,
+        state: &State,
+        session_id: String,
+        message: bytebite_code_queue::Command,
+    ) -> Result<Decision, Refused> {
+        let mut decision = self.decide_queue_command(state, session_id.clone(), message)?;
+        decision.after.new_work = Some(session_id);
+        Ok(decision)
     }
 
     pub(super) fn publish_queue_waiting_change(

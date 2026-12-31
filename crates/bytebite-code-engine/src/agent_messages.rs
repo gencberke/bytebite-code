@@ -615,37 +615,29 @@ impl Engine {
                 &session.summary.provider,
             ));
         }
-        let mut receipt = command_receipt(&send.session_id);
-        let mut changes = vec![];
-        let effect = self.steer(
-            state,
-            &mut receipt,
-            &mut changes,
-            SteerTarget {
-                session_id: send.session_id.clone(),
-                turn_id: turn.id.clone(),
-                provider_instance: session.summary.provider_instance.clone(),
-            },
-            SteerInput::AgentMessage {
-                text: send.message.clone(),
-                sender: scope.session_id.clone(),
-            },
-        );
-        if !receipt.accepted {
+        let mut decision = self
+            .steer(
+                state,
+                format!("agent-message-{}", id()),
+                SteerTarget {
+                    session_id: send.session_id.clone(),
+                    turn_id: turn.id.clone(),
+                    provider_instance: session.summary.provider_instance.clone(),
+                },
+                SteerInput::AgentMessage {
+                    text: send.message.clone(),
+                    sender: scope.session_id.clone(),
+                },
+            )
             // Chosen as steerable under this hold of the lock, so only a
             // limit of the history itself refuses it here.
-            return Err(AgentCallError::new(
-                AgentErrorCode::NotSteerable,
-                receipt
-                    .error
-                    .unwrap_or_else(|| "That Turn does not accept guidance now.".into()),
-            )
-            .into());
-        }
-        let message_id = attribute_item(&mut changes, &scope.session_id)?;
+            .map_err(|refused| {
+                AgentCallError::new(AgentErrorCode::NotSteerable, refused.error())
+            })?;
+        let message_id = attribute_item(&mut decision.changes, &scope.session_id)?;
         Ok(Prepared {
-            changes,
-            effect,
+            changes: decision.changes,
+            effect: decision.effect,
             reply: AgentSend {
                 session_id: send.session_id.clone(),
                 message_id,
@@ -700,12 +692,8 @@ impl Engine {
             return Err(endpoint_error());
         };
         let entry_id = id();
-        let mut receipt = command_receipt(&send.session_id);
-        let mut changes = vec![];
-        let effect = self.decide_queue_command(
+        let decided = self.decide_queue_command(
             state,
-            &mut receipt,
-            &mut changes,
             send.session_id.clone(),
             bytebite_code_queue::Command::Enqueue {
                 stopping_turn_id: None,
@@ -717,19 +705,19 @@ impl Engine {
                 timestamp: now(),
             },
         );
-        if !receipt.accepted {
-            // A worktree still being made, or a model or work mode the
-            // provider no longer offers.
-            let error = receipt.error.unwrap_or_default();
+        // A worktree still being made, or a model or work mode the
+        // provider no longer offers.
+        let mut decision = decided.map_err(|refused| {
+            let error = refused.error();
             let reason = if session.summary.worktree.is_some() && error.contains("worktree") {
                 AgentAdmissionReason::WorkspaceUnavailable
             } else {
                 AgentAdmissionReason::ProviderChanged
             };
-            return Err(not_admitted(error, reason));
-        }
+            not_admitted(error, reason)
+        })?;
         let mut held = None;
-        for change in &mut changes {
+        for change in &mut decision.changes {
             if let EntityUpdate::SessionChanged { session } = change
                 && session.id == send.session_id
             {
@@ -744,8 +732,8 @@ impl Engine {
             }
         }
         Ok(Prepared {
-            changes,
-            effect,
+            changes: decision.changes,
+            effect: decision.effect,
             reply: AgentSend {
                 session_id: send.session_id.clone(),
                 message_id: entry_id,

@@ -1,10 +1,10 @@
 use super::attachments::{self, LoadAttachments};
 use super::command_catalog::SkillResolution;
+use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, State, history_canonical, id, now};
 use bytebite_code_contracts::{
-    CommandReceipt, EntityUpdate, Item, ItemKind, RequestStatus, SessionSummary, SkillSelection,
-    SteerReceipt, SteerStatus, Turn, TurnChangesUnavailableReason, TurnOrigin, TurnStatus,
-    TurnUsage,
+    EntityUpdate, Item, ItemKind, RequestStatus, SessionSummary, SkillSelection, SteerReceipt,
+    SteerStatus, Turn, TurnChangesUnavailableReason, TurnOrigin, TurnStatus, TurnUsage,
 };
 use bytebite_code_provider::protocol::SteerResult;
 use bytebite_code_provider::{ProviderControl, RuntimeGeneration, SteerOrigin, SteerPermit};
@@ -70,20 +70,16 @@ impl Engine {
     pub(super) fn steer(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
+        command_id: String,
         target: SteerTarget,
         input: SteerInput<'_>,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         let SteerTarget {
             session_id,
             turn_id,
             provider_instance,
         } = target;
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
+        let session = state.sessions.get(&session_id).ok_or("Session not found")?;
         // Nothing steers into a compaction, nor stops it for a queued message:
         // the message waits until the compaction settles (GEN-73, the owner's
         // decision of 2026-12-08).
@@ -94,8 +90,7 @@ impl Engine {
                 .last()
                 .is_some_and(|turn| turn.id == turn_id && turn.compaction.is_some())
         {
-            receipt.error = Some(super::compaction::STEER_REFUSAL.into());
-            return None;
+            return Err(super::compaction::STEER_REFUSAL.into());
         }
         // `/compact` never steers: it waits in the queue for the Turn to end.
         if let SteerInput::Draft(text, None, skills) = &input
@@ -108,8 +103,6 @@ impl Engine {
                 .unwrap_or_else(|| session.summary.latest_model_selection.clone());
             return self.decide_queue_command(
                 state,
-                receipt,
-                changes,
                 session_id,
                 bytebite_code_queue::Command::Enqueue {
                     stopping_turn_id: None,
@@ -130,16 +123,11 @@ impl Engine {
             || session.summary.latest_turn_status != TurnStatus::Working
             || session.summary.steerable_turn_id.as_deref() != Some(&turn_id)
         {
-            receipt.error = Some("This turn no longer accepts steering".into());
-            return None;
+            return Err("This turn no longer accepts steering".into());
         }
-        if let Err(error) = state.admit_while_updating(&provider_instance) {
-            receipt.error = Some(error);
-            return None;
-        }
+        state.admit_while_updating(&provider_instance)?;
         if pending(&session.summary, &turn_id).is_some() {
-            receipt.error = Some("Wait for the current steering request to settle".into());
-            return None;
+            return Err("Wait for the current steering request to settle".into());
         }
         // A pushed delivery shows its entry's notice and gives the provider
         // the results, and a pushed Request notice shows who asked and gives
@@ -157,8 +145,7 @@ impl Engine {
                     .as_ref()
                     .is_some_and(|files| !can_steer(&files.metadata))
                 {
-                    receipt.error = Some("These attachments cannot steer this turn.".into());
-                    return None;
+                    return Err("These attachments cannot steer this turn.".into());
                 }
                 attached = prepared;
                 (text, skills, None, None)
@@ -173,8 +160,7 @@ impl Engine {
                     .find(|entry| entry.id == entry_id && entry.child_request_id.is_some())
                     .and_then(|entry| Some((entry, entry.child_request.clone()?)))
                 else {
-                    receipt.error = Some("Queued message not found or already dispatched".into());
-                    return None;
+                    return Err("Queued message not found or already dispatched".into());
                 };
                 pushed = Some((text, None));
                 let line = super::child_request_notices::visible_line(&notice);
@@ -194,8 +180,7 @@ impl Engine {
                     .iter()
                     .find(|entry| entry.id == entry_id && entry.delegated_task_ids.is_some())
                 else {
-                    receipt.error = Some("Queued message not found or already dispatched".into());
-                    return None;
+                    return Err("Queued message not found or already dispatched".into());
                 };
                 pushed = Some((
                     text,
@@ -211,8 +196,7 @@ impl Engine {
                     .iter()
                     .find(|entry| entry.id == message_id)
                 else {
-                    receipt.error = Some("Queued message not found or already dispatched".into());
-                    return None;
+                    return Err("Queued message not found or already dispatched".into());
                 };
                 if state.is_compaction(
                     &provider_instance,
@@ -220,24 +204,18 @@ impl Engine {
                     entry.attachments.as_deref().is_none_or(<[_]>::is_empty)
                         && entry.skills.as_deref().is_none_or(<[_]>::is_empty),
                 ) {
-                    receipt.error = Some(
+                    return Err(
                         "Compaction starts as its own Turn. The command remains queued.".into(),
                     );
-                    return None;
                 }
                 if entry.background_task_id.is_some() {
-                    receipt.error =
-                        Some("A background task continuation starts as its own Turn".into());
-                    return None;
+                    return Err("A background task continuation starts as its own Turn".into());
                 }
                 if entry.delegated_task_ids.is_some() {
-                    receipt.error = Some("A delegated task's result starts as its own Turn".into());
-                    return None;
+                    return Err("A delegated task's result starts as its own Turn".into());
                 }
                 if entry.child_request_id.is_some() {
-                    receipt.error =
-                        Some("A delegated task's Request notice starts as its own Turn".into());
-                    return None;
+                    return Err("A delegated task's Request notice starts as its own Turn".into());
                 }
                 if let Some(inputs) = entry
                     .attachments
@@ -245,45 +223,36 @@ impl Engine {
                     .filter(|inputs| !inputs.is_empty())
                 {
                     if !can_steer(inputs) {
-                        receipt.error = Some("These attachments cannot steer this turn. The message and attachments remain queued.".into());
-                        return None;
+                        return Err("These attachments cannot steer this turn. The message and attachments remain queued.".into());
                     }
-                    match attachments::load_queued(
+                    attached = Some(attachments::load_queued(
                         state,
                         &session_id,
                         &message_id,
                         inputs,
                         &entry.text,
                         images,
-                    ) {
-                        Ok(files) => attached = Some(files),
-                        Err(error) => {
-                            receipt.error = Some(error);
-                            return None;
-                        }
-                    }
+                    )?);
                 }
                 // Its Skills resolve in this Session's own instance and folder now.
                 let skills = match entry.skills.as_deref() {
                     None | Some([]) => Vec::new(),
-                    Some(chosen) => match state.resolve_skills(
-                        &session.summary.provider_instance,
-                        &session.summary.workspace,
-                        chosen,
-                    ) {
-                        SkillResolution::Ready(skills) => skills,
-                        SkillResolution::Loading => {
-                            receipt.error = Some(
-                                "The provider's Skills are still loading. Steer again in a moment."
-                                    .into(),
-                            );
-                            return None;
+                    Some(chosen) => {
+                        match state.resolve_skills(
+                            &session.summary.provider_instance,
+                            &session.summary.workspace,
+                            chosen,
+                        ) {
+                            SkillResolution::Ready(skills) => skills,
+                            SkillResolution::Loading => {
+                                return Err("The provider's Skills are still loading. Steer again in a moment."
+                                    .into());
+                            }
+                            SkillResolution::Refused(reason) => {
+                                return Err(reason.into());
+                            }
                         }
-                        SkillResolution::Refused(reason) => {
-                            receipt.error = Some(reason);
-                            return None;
-                        }
-                    },
+                    }
                 };
                 (
                     entry.text.clone(),
@@ -294,17 +263,15 @@ impl Engine {
             }
         };
         if text.trim().is_empty() && skills.is_empty() && attached.is_none() {
-            receipt.error = Some("Enter a message".into());
-            return None;
+            return Err("Enter a message".into());
         }
         let Ok(position) = u32::try_from(session.next_item) else {
-            receipt.error = Some("History position limit reached".into());
-            return None;
+            return Err("History position limit reached".into());
         };
         let mut summary = session.summary.clone();
         let item_id = id();
         let steer = SteerReceipt {
-            command_id: receipt.command_id.clone(),
+            command_id,
             turn_id: turn_id.clone(),
             item_id: item_id.clone(),
             queue_message_id,
@@ -379,18 +346,21 @@ impl Engine {
         };
         summary.last_activity_at_ms = timestamp;
         summary.latest_steer = Some(Box::new(steer));
-        changes.extend([
+        let changes = vec![
             EntityUpdate::ItemChanged {
                 session_id: session_id.clone(),
                 item,
             },
             EntityUpdate::SessionChanged { session: summary },
-        ]);
-        receipt.accepted = true;
-        receipt.turn_id = Some(turn_id);
-        Some(Effect::Steer {
-            session_id,
-            control,
+        ];
+        Ok(Decision {
+            turn_id: Some(turn_id),
+            changes,
+            effect: Some(Effect::Steer {
+                session_id,
+                control,
+            }),
+            ..Default::default()
         })
     }
 

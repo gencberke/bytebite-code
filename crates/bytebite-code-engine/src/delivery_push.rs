@@ -21,7 +21,7 @@ use super::delegated_tasks::{
 };
 use super::steering::{SteerInput, SteerTarget};
 use super::{Engine, State, id};
-use bytebite_code_contracts::{CommandReceipt, SteerStatus, TurnStatus};
+use bytebite_code_contracts::{SteerStatus, TurnStatus};
 
 /// The line that leads one pushed result, so that no provider takes it for
 /// the user's words.
@@ -270,17 +270,6 @@ impl Engine {
             turn_id: turn.id.clone(),
             provider_instance: summary.provider_instance.clone(),
         };
-        let mut receipt = CommandReceipt {
-            provider_profile_id: None,
-            project_id: None,
-            command_id: format!("delivery-push-{}", id()),
-            accepted: false,
-            session_id: Some(parent.to_string()),
-            turn_id: None,
-            error: None,
-            archive_blocker: None,
-        };
-        let mut changes = vec![];
         let input = match found {
             Pushable::Results {
                 entry_id,
@@ -292,14 +281,14 @@ impl Engine {
             },
             Pushable::Request { entry_id, text, .. } => SteerInput::ChildRequest { entry_id, text },
         };
-        let effect = self.steer(state, &mut receipt, &mut changes, target, input);
         // A Turn the steer checks refuse (its runtime gone, an update under
         // way) keeps the entry for a Turn of its own.
-        if !receipt.accepted {
+        let command_id = format!("delivery-push-{}", id());
+        let Ok(decision) = self.steer(state, command_id, target, input) else {
             return;
-        }
-        if self.transition(state, changes, None, true)
-            && let Some(effect) = effect
+        };
+        if self.transition(state, decision.changes, None, true)
+            && let Some(effect) = decision.effect
         {
             self.execute(state, effect, None);
         }

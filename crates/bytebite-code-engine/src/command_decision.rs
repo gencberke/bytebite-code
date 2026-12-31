@@ -12,6 +12,7 @@ pub(super) struct Decision {
     pub provider_profile_id: Option<String>,
     /// The Session the receipt names; `None` keeps the one the command names.
     pub session_id: Option<String>,
+    pub turn_id: Option<String>,
     pub changes: Vec<EntityUpdate>,
     /// Delegated tasks the same transaction cancels or disposes.
     pub tasks: Vec<DelegatedTask>,
@@ -32,8 +33,17 @@ pub(super) struct AfterCommit {
     /// The Session whose request to archive once its tasks end was dropped.
     pub archive_wait_cancelled: Option<String>,
     pub restored: bool,
+    /// The Session new work was given to.
+    pub new_work: Option<String>,
     pub cancel_title: Option<String>,
+    pub cancel_admissions: Option<(String, QueuedAdmissions)>,
     pub remove_worktree: Option<(String, SessionWorktree)>,
+}
+
+/// Which queued messages of a Session no longer start from the check they wait for.
+pub(super) enum QueuedAdmissions {
+    All,
+    Entry(String),
 }
 
 /// A refused command.
@@ -142,8 +152,20 @@ impl Engine {
         {
             self.sweep_inactive(state);
         }
+        if let Some(session_id) = &after.new_work {
+            self.remove_restart(state, session_id);
+            // New work in the Session ends a request to archive it.
+            self.end_archive_request(state, session_id);
+        }
         if let Some(session_id) = &after.cancel_title {
             state.cancel_title(session_id);
+        }
+        if let Some((session_id, which)) = &after.cancel_admissions {
+            let entry = match which {
+                QueuedAdmissions::All => None,
+                QueuedAdmissions::Entry(entry_id) => Some(entry_id.as_str()),
+            };
+            Self::cancel_queued_admissions(state, session_id, entry);
         }
         if let Some((session_id, binding)) = after.remove_worktree {
             self.remove_deleted_worktree(state, &session_id, binding);

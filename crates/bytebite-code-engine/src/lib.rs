@@ -2950,46 +2950,36 @@ impl Engine {
                     }
                 }
                 Command::SteerTurn {
+                    command_id,
                     session_id,
                     expected_turn_id,
                     expected_provider_instance,
                     text,
                     ..
                 } => {
-                    effect = self.steer(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        steering::SteerTarget {
-                            session_id,
-                            turn_id: expected_turn_id,
-                            provider_instance: expected_provider_instance,
-                        },
-                        steering::SteerInput::Draft(
-                            text,
-                            prepared_attachments,
-                            message_skills.clone().unwrap_or_default(),
-                        ),
-                    );
+                    let target = steering::SteerTarget {
+                        session_id,
+                        turn_id: expected_turn_id,
+                        provider_instance: expected_provider_instance,
+                    };
+                    let skills = message_skills.clone().unwrap_or_default();
+                    let input = steering::SteerInput::Draft(text, prepared_attachments, skills);
+                    decided = Some(self.steer(&state, command_id, target, input));
                 }
                 Command::SteerQueuedMessage {
+                    command_id,
                     session_id,
                     expected_turn_id,
                     expected_provider_instance,
                     message_id,
-                    ..
                 } => {
-                    effect = self.steer(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        steering::SteerTarget {
-                            session_id,
-                            turn_id: expected_turn_id,
-                            provider_instance: expected_provider_instance,
-                        },
-                        steering::SteerInput::Queued(message_id, images),
-                    );
+                    let target = steering::SteerTarget {
+                        session_id,
+                        turn_id: expected_turn_id,
+                        provider_instance: expected_provider_instance,
+                    };
+                    let input = steering::SteerInput::Queued(message_id, images);
+                    decided = Some(self.steer(&state, command_id, target, input));
                 }
                 Command::SendMessage {
                     session_id, text, ..
@@ -3084,39 +3074,29 @@ impl Engine {
                     model_selection,
                     ..
                 } => {
-                    effect = self.decide_queue_command(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        bytebite_code_queue::Command::Enqueue {
-                            stopping_turn_id,
-                            attachments: prepared_attachments
-                                .as_ref()
-                                .and_then(attachments::LoadAttachments::summaries),
-                            skills: message_skills.clone().unwrap_or_default(),
-                            entry_id: id(),
-                            text,
-                            selection: model_selection,
-                            timestamp: now(),
-                        },
-                    );
+                    let message = bytebite_code_queue::Command::Enqueue {
+                        stopping_turn_id,
+                        attachments: prepared_attachments
+                            .as_ref()
+                            .and_then(attachments::LoadAttachments::summaries),
+                        skills: message_skills.clone().unwrap_or_default(),
+                        entry_id: id(),
+                        text,
+                        selection: model_selection,
+                        timestamp: now(),
+                    };
+                    decided = Some(self.queue_message(&state, session_id, message));
                 }
                 Command::RemoveQueuedMessage {
                     session_id,
                     message_id,
                     ..
                 } => {
-                    effect = self.decide_queue_command(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        bytebite_code_queue::Command::Remove {
-                            entry_id: message_id,
-                            timestamp: now(),
-                        },
-                    );
+                    let command = bytebite_code_queue::Command::Remove {
+                        entry_id: message_id,
+                        timestamp: now(),
+                    };
+                    decided = Some(self.decide_queue_command(&state, session_id, command));
                 }
                 Command::EditQueuedMessage {
                     session_id,
@@ -3125,41 +3105,29 @@ impl Engine {
                     attachment_ids,
                     skills,
                     ..
-                } => match attachments::edited(&state, &session_id, &message_id, &attachment_ids) {
-                    Err(error) => receipt.error = Some(error),
-                    Ok(attachments) => {
-                        effect = self.decide_queue_command(
-                            &state,
-                            &mut receipt,
-                            &mut changes,
-                            session_id,
-                            bytebite_code_queue::Command::Edit {
-                                entry_id: message_id,
-                                text,
-                                attachments,
-                                skills,
-                                timestamp: now(),
-                            },
-                        );
-                    }
-                },
-                Command::PauseQueue { session_id, .. } => {
-                    effect = self.decide_queue_command(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        bytebite_code_queue::Command::Pause,
+                } => {
+                    decided = Some(
+                        attachments::edited(&state, &session_id, &message_id, &attachment_ids)
+                            .map_err(Refused::from)
+                            .and_then(|attachments| {
+                                let command = bytebite_code_queue::Command::Edit {
+                                    entry_id: message_id,
+                                    text,
+                                    attachments,
+                                    skills,
+                                    timestamp: now(),
+                                };
+                                self.decide_queue_command(&state, session_id, command)
+                            }),
                     );
                 }
+                Command::PauseQueue { session_id, .. } => {
+                    let command = bytebite_code_queue::Command::Pause;
+                    decided = Some(self.decide_queue_command(&state, session_id, command));
+                }
                 Command::ResumeQueue { session_id, .. } => {
-                    effect = self.decide_queue_command(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id,
-                        bytebite_code_queue::Command::Resume,
-                    );
+                    let command = bytebite_code_queue::Command::Resume;
+                    decided = Some(self.decide_queue_command(&state, session_id, command));
                 }
                 Command::StartSideChat {
                     session_id, text, ..
@@ -3538,6 +3506,7 @@ impl Engine {
             Some(Ok(decision)) => {
                 receipt.accepted = true;
                 receipt.project_id = decision.project_id;
+                receipt.turn_id = decision.turn_id;
                 if decision.session_id.is_some() {
                     receipt.session_id = decision.session_id;
                 }
@@ -3812,10 +3781,9 @@ impl Engine {
             changes.clear();
             receipt.accepted = false;
             receipt.turn_id = None;
-            effect = self.decide_queue_command(
+            effect = None;
+            match self.decide_queue_command(
                 &state,
-                &mut receipt,
-                &mut changes,
                 session_id.clone(),
                 bytebite_code_queue::Command::Enqueue {
                     stopping_turn_id: None,
@@ -3826,9 +3794,13 @@ impl Engine {
                     selection,
                     timestamp: now(),
                 },
-            );
-            if receipt.accepted {
-                effect = Some(Effect::HoldQueueForTasks { session_id });
+            ) {
+                Ok(decision) => {
+                    receipt.accepted = true;
+                    changes = decision.changes;
+                    effect = Some(Effect::HoldQueueForTasks { session_id });
+                }
+                Err(refused) => receipt.error = Some(refused.error()),
             }
         }
         let records = (!tasks.is_empty()).then_some(history_store::AgentRecords {
@@ -3904,8 +3876,7 @@ impl Engine {
         }
         if receipt.accepted {
             match operation.as_ref() {
-                Command::SendMessage { session_id, .. }
-                | Command::QueueMessage { session_id, .. } => {
+                Command::SendMessage { session_id, .. } => {
                     self.remove_restart(&mut state, session_id);
                     // New work in the Session ends a request to archive it.
                     self.end_archive_request(&mut state, session_id);
@@ -3916,29 +3887,13 @@ impl Engine {
                 }
                 _ => {}
             }
-            match operation.as_ref() {
-                Command::PauseQueue { session_id, .. } => {
-                    Self::cancel_queued_admissions(&state, session_id, None);
-                }
-                Command::RemoveQueuedMessage {
-                    session_id,
-                    message_id,
-                    ..
-                }
-                | Command::EditQueuedMessage {
-                    session_id,
-                    message_id,
-                    ..
-                } => Self::cancel_queued_admissions(&state, session_id, Some(message_id)),
-                Command::Interrupt { session_id, .. }
-                    if state
-                        .sessions
-                        .get(session_id)
-                        .is_some_and(|session| session.summary.queue.paused) =>
-                {
-                    Self::cancel_queued_admissions(&state, session_id, None);
-                }
-                _ => {}
+            if let Command::Interrupt { session_id, .. } = operation.as_ref()
+                && state
+                    .sessions
+                    .get(session_id)
+                    .is_some_and(|session| session.summary.queue.paused)
+            {
+                Self::cancel_queued_admissions(&state, session_id, None);
             }
         }
         // In the Stop's own hold of the lock, so no delegated descendant

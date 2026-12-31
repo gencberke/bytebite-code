@@ -15,13 +15,13 @@
 use super::agent_calls::cut;
 use super::agent_session_start::CHILD_REQUEST_RECEIPTS;
 use super::agent_task_requests::unanswered;
+use super::command_decision::Decision;
 use super::delegated_tasks::{DelegatedTask, running_of_child};
 use super::history_store::{AgentRecords, AgentRequestRecord};
 use super::{Engine, State, id, now};
 use bytebite_code_contracts::agent_calls::{AgentDecision, AgentTaskRequest};
 use bytebite_code_contracts::{
-    ApprovalRequest, ChildRequestKind, ChildRequestNotice, CommandReceipt, EntityUpdate,
-    QueuedMessage,
+    ApprovalRequest, ChildRequestKind, ChildRequestNotice, EntityUpdate, QueuedMessage,
 };
 
 /// What a notice says of the Request, at most.
@@ -319,21 +319,14 @@ impl Engine {
             return;
         };
         let entry_id = id();
-        let mut receipt = CommandReceipt {
-            provider_profile_id: None,
-            project_id: None,
-            command_id: format!("child-request-{}", id()),
-            accepted: false,
-            session_id: Some(parent.clone()),
-            turn_id: None,
-            error: None,
-            archive_blocker: None,
-        };
-        let mut changes = vec![];
-        let effect = self.decide_queue_command(
+        // A provider updating or a worktree not yet made: the Request is
+        // still shown and counted on the parent, and `task_status` lists it.
+        let Ok(Decision {
+            mut changes,
+            effect,
+            ..
+        }) = self.decide_queue_command(
             state,
-            &mut receipt,
-            &mut changes,
             parent.clone(),
             bytebite_code_queue::Command::Enqueue {
                 stopping_turn_id: None,
@@ -344,12 +337,10 @@ impl Engine {
                 selection,
                 timestamp: now(),
             },
-        );
-        // A provider updating or a worktree not yet made: the Request is
-        // still shown and counted on the parent, and `task_status` lists it.
-        if !receipt.accepted {
+        )
+        else {
             return;
-        }
+        };
         for change in &mut changes {
             if let EntityUpdate::SessionChanged { session } = change
                 && session.id == parent
