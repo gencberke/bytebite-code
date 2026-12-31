@@ -8,6 +8,7 @@ use bytebite_code_contracts::EntityUpdate;
 #[derive(Default)]
 pub(super) struct Decision {
     pub project_id: Option<String>,
+    pub provider_profile_id: Option<String>,
     pub changes: Vec<EntityUpdate>,
     pub effect: Option<Effect>,
 }

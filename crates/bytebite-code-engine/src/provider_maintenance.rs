@@ -1,7 +1,8 @@
-use super::{Engine, Inner, State, StoreRuntimeRegistry};
+use super::command_decision::{Decision, Refused};
+use super::{Effect, Engine, Inner, State, StoreRuntimeRegistry};
 use bytebite_code_contracts::{
     EngineEvent, EngineUpdate, EntityUpdate, ProviderCompatibility, ProviderManualUpdate,
-    ProviderUpdate, ProviderUpdateCheckState, ProviderUpdateState, ProviderUpdates,
+    ProviderUpdate, ProviderUpdateCheckState, ProviderUpdateState, ProviderUpdates, Setting,
 };
 use bytebite_code_provider::{Provider, RuntimeRegistry};
 use bytebite_code_provider::{
@@ -1347,8 +1348,12 @@ impl Engine {
         }
     }
 
-    pub(super) fn can_dismiss_provider_update(&self, state: &State, instance: &str) -> bool {
-        state.provider_updates().entries.iter().any(|entry| {
+    pub(super) fn accept_dismissal(
+        &self,
+        state: &State,
+        instance: String,
+    ) -> Result<Decision, Refused> {
+        let result = state.provider_updates().entries.iter().any(|entry| {
             entry.provider_instance == instance
                 && matches!(
                     entry.state,
@@ -1356,14 +1361,53 @@ impl Engine {
                         | ProviderUpdateState::Failed
                         | ProviderUpdateState::Outdated
                 )
+        });
+        if !result {
+            return Err("There is no update result to dismiss.".into());
+        }
+        Ok(Decision {
+            effect: Some(Effect::DismissProviderUpdate {
+                provider_instance: instance,
+            }),
+            ..Default::default()
         })
     }
 
-    pub(super) fn select_updates(
+    pub(super) fn set_update_checks(&self, state: &State, enabled: bool) -> Decision {
+        let changed = state.update_checks_enabled() != enabled;
+        let setting = Setting {
+            key: CHECKS_SETTING.into(),
+            value: enabled.into(),
+        };
+        Decision {
+            changes: changed
+                .then_some(EntityUpdate::SettingChanged { setting })
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    pub(super) fn accept_updates(
         &self,
         state: &State,
         instance: Option<&str>,
-    ) -> Vec<UpdateTarget> {
+    ) -> Result<Decision, Refused> {
+        if instance.is_none() && state.refreshing_provider_updates() {
+            return Err("Wait for the provider update check to finish.".into());
+        }
+        let targets = self.select_updates(state, instance);
+        // The running update installs for every instance of the kind.
+        if targets.is_empty() && !state.update_covers(instance) {
+            return Err("No eligible provider update is available.".into());
+        }
+        Ok(Decision {
+            effect: (!targets.is_empty()).then_some(Effect::UpdateProviders { targets }),
+            ..Default::default()
+        })
+    }
+
+    fn select_updates(&self, state: &State, instance: Option<&str>) -> Vec<UpdateTarget> {
         let mut targets = Vec::new();
         let mut kinds = HashSet::new();
         for entry in state.provider_updates().entries {

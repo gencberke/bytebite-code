@@ -10,8 +10,8 @@
 
 use super::{Engine, Inner, State, now};
 use bytebite_code_contracts::{
-    CommandReceipt, EngineUpdate, ResourceCoverage, ResourceFigures, ResourceRowSession,
-    ResourceUsageRow, ResourceUsageSample,
+    EngineUpdate, ResourceCoverage, ResourceFigures, ResourceRowSession, ResourceUsageRow,
+    ResourceUsageSample,
 };
 use bytebite_code_runtime::process_usage::{
     self, AppProcesses, PowerState, ProcessPass, ProcessReading,
@@ -280,13 +280,7 @@ pub(super) fn sample(
 impl Engine {
     /// The readout shows, or nothing shows it any more. Watching starts a generation and
     /// samples at once; unwatching stops the sampler, so nothing reads in between.
-    pub(super) fn watch_resource_usage(
-        &self,
-        state: &mut State,
-        receipt: &mut CommandReceipt,
-        watching: bool,
-    ) {
-        receipt.accepted = true;
+    pub(super) fn watch_resource_usage(&self, state: &mut State, watching: bool) {
         let sampling = state
             .resource_usage
             .sampler

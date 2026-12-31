@@ -1,7 +1,6 @@
+use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, State};
-use bytebite_code_contracts::{
-    CommandReceipt, EntityUpdate, PROVIDER_REMOVED_REASON as REMOVED_REASON,
-};
+use bytebite_code_contracts::{EntityUpdate, PROVIDER_REMOVED_REASON as REMOVED_REASON};
 
 /// The settings row that names the removed built-in instances. Like the named
 /// profiles' row, only provider commands read and write it.
@@ -18,30 +17,27 @@ impl Engine {
     pub(super) fn remove_provider(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         instance: String,
-    ) -> Option<Effect> {
-        let refusal = if !state.providers.is_built_in(&instance) {
-            Some("Provider not found")
-        } else if state.setup_jobs.contains_key(&instance) {
-            Some("Finish or cancel installation or sign-in before removing this provider.")
-        } else if state.provider_is_updating(&instance) {
-            Some("Wait for the provider update to finish before removing this provider.")
-        } else {
-            None
-        };
-        if let Some(error) = refusal {
-            receipt.error = Some(error.into());
-            return None;
+    ) -> Result<Decision, Refused> {
+        if !state.providers.is_built_in(&instance) {
+            return Err("Provider not found".into());
         }
-        receipt.accepted = true;
+        if state.setup_jobs.contains_key(&instance) {
+            return Err(
+                "Finish or cancel installation or sign-in before removing this provider.".into(),
+            );
+        }
+        if state.provider_is_updating(&instance) {
+            return Err(
+                "Wait for the provider update to finish before removing this provider.".into(),
+            );
+        }
         if state.providers.is_removed(&instance) {
-            return None;
+            return Ok(Decision::default());
         }
-        changes.push(EntityUpdate::RemovedProvidersChanged {
+        let mut changes = vec![EntityUpdate::RemovedProvidersChanged {
             removed: state.providers.removed_with(&instance, true),
-        });
+        }];
         for session in state
             .sessions
             .values()
@@ -54,10 +50,14 @@ impl Engine {
             summary.queue = bytebite_code_queue::hold_waiting(&summary.queue, REMOVED_REASON);
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
-        Some(Effect::RefreshProviderProfile {
-            previous: Some(instance),
-            current: None,
-            launch_changed: true,
+        Ok(Decision {
+            changes,
+            effect: Some(Effect::RefreshProviderProfile {
+                previous: Some(instance),
+                current: None,
+                launch_changed: true,
+            }),
+            ..Default::default()
         })
     }
 
@@ -66,13 +66,10 @@ impl Engine {
     pub(super) fn restore_provider(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         instance: String,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         if !state.providers.is_built_in(&instance) {
-            receipt.error = Some("Provider not found".into());
-            return None;
+            return Err("Provider not found".into());
         }
         let Some(removed) = state
             .providers
@@ -80,19 +77,17 @@ impl Engine {
             .into_iter()
             .find(|entry| entry.provider_instance == instance)
         else {
-            receipt.accepted = true;
-            return None;
+            return Ok(Decision::default());
         };
         // Another account of this provider is updating the CLI both run.
         if state.kind_is_updating(&removed.provider) {
-            receipt.error =
-                Some("Wait for the provider update to finish before adding this provider.".into());
-            return None;
+            return Err(
+                "Wait for the provider update to finish before adding this provider.".into(),
+            );
         }
-        receipt.accepted = true;
-        changes.push(EntityUpdate::RemovedProvidersChanged {
+        let mut changes = vec![EntityUpdate::RemovedProvidersChanged {
             removed: state.providers.removed_with(&instance, false),
-        });
+        }];
         for session in state.sessions.values().filter(|session| {
             session.summary.provider_instance == instance
                 && (session.summary.continuation_unavailable_reason.as_deref()
@@ -108,10 +103,14 @@ impl Engine {
             }
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
-        Some(Effect::RefreshProviderProfile {
-            previous: None,
-            current: Some(instance),
-            launch_changed: false,
+        Ok(Decision {
+            changes,
+            effect: Some(Effect::RefreshProviderProfile {
+                previous: None,
+                current: Some(instance),
+                launch_changed: false,
+            }),
+            ..Default::default()
         })
     }
 }

@@ -81,6 +81,7 @@ mod session_state;
 mod session_title;
 mod session_wake;
 mod session_worktrees;
+mod settings;
 mod shared_runtime;
 mod side_chat;
 mod steering;
@@ -2644,124 +2645,70 @@ impl Engine {
                     receipt.error = Some("Attached message was not prepared".into());
                 }
                 Command::OpenUsageLimits { .. } => {
-                    self.refresh_usage_limits(
+                    decided = Some(self.refresh_usage_limits(
                         &mut state,
-                        &mut receipt,
                         None,
                         bytebite_code_provider::diagnostics::Operation::LimitsOpen,
-                    );
+                    ));
                 }
                 Command::RefreshUsageLimits {
                     provider_instance, ..
                 } => {
-                    self.refresh_usage_limits(
+                    decided = Some(self.refresh_usage_limits(
                         &mut state,
-                        &mut receipt,
                         provider_instance,
                         bytebite_code_provider::diagnostics::Operation::LimitsManual,
-                    );
+                    ));
                 }
                 Command::WatchUsageLimits { watching, .. } => {
-                    self.watch_usage_limits(&mut state, &mut receipt, watching);
+                    self.watch_usage_limits(&mut state, watching);
+                    receipt.accepted = true;
                 }
                 Command::WatchResourceUsage { watching, .. } => {
-                    self.watch_resource_usage(&mut state, &mut receipt, watching);
+                    self.watch_resource_usage(&mut state, watching);
+                    receipt.accepted = true;
                 }
                 Command::RecheckProvider {
                     provider_instance, ..
                 } => {
-                    effect = self.recheck_provider(
-                        &mut state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_instance,
-                        reads,
-                    );
+                    decided = Some(self.recheck_provider(&mut state, provider_instance, reads));
                 }
                 Command::InstallProvider {
                     provider_instance, ..
                 } => {
-                    effect = self.accept_setup(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_instance,
-                        provider_setup::Setup::Install,
-                        reads,
-                    );
+                    let action = provider_setup::Setup::Install;
+                    decided = Some(self.accept_setup(&state, provider_instance, action, reads));
                 }
                 Command::SignInProvider {
                     provider_instance,
                     email,
                     ..
                 } => {
-                    effect = self.accept_setup(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_instance,
-                        provider_setup::Setup::SignIn(email),
-                        reads,
-                    );
+                    let action = provider_setup::Setup::SignIn(email);
+                    decided = Some(self.accept_setup(&state, provider_instance, action, reads));
                 }
                 Command::CancelProviderSignIn {
                     provider_instance, ..
-                } => self.cancel_setup(&mut state, &mut receipt, &provider_instance, false),
+                } => decided = Some(Ok(self.cancel_setup(&mut state, &provider_instance, false))),
                 Command::CancelProviderInstall {
                     provider_instance, ..
-                } => self.cancel_setup(&mut state, &mut receipt, &provider_instance, true),
+                } => decided = Some(Ok(self.cancel_setup(&mut state, &provider_instance, true))),
                 Command::RefreshProviderUpdates { .. } => {
                     receipt.accepted = true;
                     effect = Some(Effect::RefreshProviderUpdates);
                 }
                 Command::UpdateProviders {
                     provider_instance, ..
-                } => {
-                    if provider_instance.is_none() && state.refreshing_provider_updates() {
-                        receipt.error =
-                            Some("Wait for the provider update check to finish.".into());
-                    } else {
-                        let targets = self.select_updates(&state, provider_instance.as_deref());
-                        if targets.is_empty() && state.update_covers(provider_instance.as_deref()) {
-                            // The running update installs for every instance of the kind.
-                            receipt.accepted = true;
-                        } else if targets.is_empty() {
-                            receipt.error =
-                                Some("No eligible provider update is available.".into());
-                        } else {
-                            receipt.accepted = true;
-                            effect = Some(Effect::UpdateProviders { targets });
-                        }
-                    }
-                }
+                } => decided = Some(self.accept_updates(&state, provider_instance.as_deref())),
                 Command::DismissProviderUpdate {
                     provider_instance, ..
-                } => {
-                    if self.can_dismiss_provider_update(&state, &provider_instance) {
-                        receipt.accepted = true;
-                        effect = Some(Effect::DismissProviderUpdate { provider_instance });
-                    } else {
-                        receipt.error = Some("There is no update result to dismiss.".into());
-                    }
-                }
+                } => decided = Some(self.accept_dismissal(&state, provider_instance)),
                 Command::SetProviderUpdateChecks { enabled, .. } => {
-                    let setting = Setting {
-                        key: provider_maintenance::CHECKS_SETTING.into(),
-                        value: serde_json::Value::Bool(enabled),
-                    };
-                    if state.update_checks_enabled() != enabled {
-                        changes.push(EntityUpdate::SettingChanged { setting });
-                    }
-                    receipt.accepted = true;
+                    decided = Some(Ok(self.set_update_checks(&state, enabled)));
                 }
                 Command::AddProviderProfile { config, .. } => {
-                    effect = self.change_provider_profile(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_profiles::ProfileChange::Add(config),
-                        reads,
-                    );
+                    let change = provider_profiles::ProfileChange::Add(config);
+                    decided = Some(self.change_provider_profile(&state, change, reads));
                 }
                 Command::EditProviderProfile {
                     profile_id,
@@ -2769,110 +2716,32 @@ impl Engine {
                     config,
                     ..
                 } => {
-                    effect = self.change_provider_profile(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_profiles::ProfileChange::Edit {
-                            profile_id,
-                            expected_revision,
-                            config,
-                        },
-                        reads,
-                    );
+                    let change = provider_profiles::ProfileChange::Edit {
+                        profile_id,
+                        expected_revision,
+                        config,
+                    };
+                    decided = Some(self.change_provider_profile(&state, change, reads));
                 }
                 Command::RemoveProviderProfile {
                     profile_id,
                     expected_revision,
                     ..
                 } => {
-                    effect = self.change_provider_profile(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_profiles::ProfileChange::Remove {
-                            profile_id,
-                            expected_revision,
-                        },
-                        reads,
-                    );
+                    let change = provider_profiles::ProfileChange::Remove {
+                        profile_id,
+                        expected_revision,
+                    };
+                    decided = Some(self.change_provider_profile(&state, change, reads));
                 }
                 Command::RemoveProvider {
                     provider_instance, ..
-                } => {
-                    effect =
-                        self.remove_provider(&state, &mut receipt, &mut changes, provider_instance);
-                }
+                } => decided = Some(self.remove_provider(&state, provider_instance)),
                 Command::RestoreProvider {
                     provider_instance, ..
-                } => {
-                    effect = self.restore_provider(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_instance,
-                    );
-                }
-                Command::SaveSetting { setting, .. } => {
-                    if provider_profiles::owns_setting(&setting.key) {
-                        receipt.error = Some("Providers require a provider command".into());
-                    } else if setting.key == provider_maintenance::CHECKS_SETTING
-                        && !setting.value.is_boolean()
-                    {
-                        receipt.error =
-                            Some("Provider update checks require a boolean setting".into());
-                    } else if setting.key == restart_continuation::SETTING
-                        && !setting.value.is_boolean()
-                    {
-                        receipt.error =
-                            Some("Automatic continuation requires a boolean setting".into());
-                    } else if setting.key.trim().is_empty() {
-                        receipt.error = Some("Setting key must not be empty".into());
-                    } else if setting.key == default_runtime_mode::SETTING_KEY
-                        && let Err(error) = default_runtime_mode::validate(&setting)
-                    {
-                        receipt.error = Some(error);
-                    } else if matches!(
-                        setting.key.as_str(),
-                        INACTIVITY_ARCHIVE_SETTING_KEY | ARCHIVE_RETENTION_SETTING_KEY
-                    ) && let Err(error) =
-                        session_archive::validate_archive_setting(&setting)
-                    {
-                        receipt.error = Some(error);
-                    } else if setting.key == history_output_retention::KEY
-                        && history_output_retention::period(&setting.value).is_none()
-                    {
-                        receipt.error = Some("Choose 7, 14, 30 or 90 days".into());
-                    } else if setting.key == TITLE_MODEL_SETTING_KEY
-                        && state.settings.get(&setting.key) != Some(&setting)
-                        && let Err(error) = session_title::validate_title_setting(&state, &setting)
-                    {
-                        receipt.error = Some(error);
-                    } else {
-                        if state.settings.get(&setting.key) != Some(&setting) {
-                            if setting.key == default_runtime_mode::SETTING_KEY {
-                                default_runtime_mode::follow(&state, &mut changes, Some(&setting));
-                            }
-                            changes.push(EntityUpdate::SettingChanged { setting });
-                        }
-                        receipt.accepted = true;
-                    }
-                }
-                Command::ClearSetting { key, .. } => {
-                    if provider_profiles::owns_setting(&key) {
-                        receipt.error = Some("Providers require a provider command".into());
-                    } else if key.trim().is_empty() {
-                        receipt.error = Some("Setting key must not be empty".into());
-                    } else {
-                        if state.settings.contains_key(&key) {
-                            if key == default_runtime_mode::SETTING_KEY {
-                                default_runtime_mode::follow(&state, &mut changes, None);
-                            }
-                            changes.push(EntityUpdate::SettingRemoved { key });
-                        }
-                        receipt.accepted = true;
-                    }
-                }
+                } => decided = Some(self.restore_provider(&state, provider_instance)),
+                Command::SaveSetting { setting, .. } => decided = Some(state.save_setting(setting)),
+                Command::ClearSetting { key, .. } => decided = Some(state.clear_setting(key)),
                 Command::SelectProvider {
                     provider_instance, ..
                 } => {
@@ -3789,6 +3658,7 @@ impl Engine {
             Some(Ok(decision)) => {
                 receipt.accepted = true;
                 receipt.project_id = decision.project_id;
+                receipt.provider_profile_id = decision.provider_profile_id;
                 changes = decision.changes;
                 effect = decision.effect;
             }

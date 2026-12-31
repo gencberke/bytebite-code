@@ -1,6 +1,7 @@
+use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, SETUP_JOB_GRACE, State, StoreRuntimeRegistry};
 use bytebite_code_contracts::{
-    CommandReceipt, EntityUpdate, ProviderCheckFailure, ProviderInstall, ProviderSignIn,
+    EntityUpdate, ProviderCheckFailure, ProviderInstall, ProviderSignIn,
 };
 use bytebite_code_provider::{RuntimeRegistry, sign_in::SignInRequest};
 use std::sync::Arc;
@@ -118,47 +119,50 @@ impl Engine {
     pub(super) fn accept_setup(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         instance: String,
         action: Setup,
         reads: &super::folder_reads::FolderReads,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         let installing = matches!(action, Setup::Install);
-        let refusal = if let Some(error) = &state.runtime_recovery_error {
-            Some(error.to_string())
-        } else if !state.provider_checks.contains_key(&instance) {
-            Some("Provider instance not found".into())
-        } else if state
+        if let Some(error) = &state.runtime_recovery_error {
+            return Err(error.to_string().into());
+        }
+        let mut check = state
+            .provider_checks
+            .get(&instance)
+            .ok_or("Provider instance not found")?
+            .clone();
+        if state
             .providers
             .checked(&instance, |home| reads.home_unchanged(home))
             .is_none()
         {
-            Some("The provider configuration directory no longer exists or has changed".into())
-        } else if state.kind_installing(&state.provider_checks[&instance].provider) {
-            Some("An installation is already running for this provider.".into())
-        } else if installing
-            && (state.provider_checks[&instance].checking
-                || state.provider_checks[&instance].failure != Some(ProviderCheckFailure::Missing)
+            return Err(
+                "The provider configuration directory no longer exists or has changed".into(),
+            );
+        }
+        if state.kind_installing(&check.provider) {
+            return Err("An installation is already running for this provider.".into());
+        }
+        if installing
+            && (check.checking
+                || check.failure != Some(ProviderCheckFailure::Missing)
                 || state
                     .providers
                     .active_profiles
                     .iter()
                     .any(|p| p.provider_instance == instance && p.executable_path.is_some()))
         {
-            Some("Install is available only for a missing, automatically located provider.".into())
-        } else if state.setup_jobs.contains_key(&instance) {
-            Some("A sign-in is already running for this provider".into())
-        } else if state.provider_is_updating(&instance) {
-            Some("Wait for the provider update to finish before continuing setup.".into())
-        } else {
-            None
-        };
-        if let Some(error) = refusal {
-            receipt.error = Some(error);
-            return None;
+            return Err(
+                "Install is available only for a missing, automatically located provider.".into(),
+            );
         }
-        let mut check = state.provider_checks.get(&instance)?.clone();
+        if state.setup_jobs.contains_key(&instance) {
+            return Err("A sign-in is already running for this provider".into());
+        }
+        if state.provider_is_updating(&instance) {
+            return Err("Wait for the provider update to finish before continuing setup.".into());
+        }
         check.install = installing.then_some(ProviderInstall {
             running: true,
             error: None,
@@ -168,21 +172,22 @@ impl Engine {
             url: None,
             error: None,
         });
-        changes.push(EntityUpdate::ProviderCheckChanged { check });
-        receipt.accepted = true;
-        Some(Effect::Setup {
-            provider_instance: instance,
-            action,
+        Ok(Decision {
+            changes: vec![EntityUpdate::ProviderCheckChanged { check }],
+            effect: Some(Effect::Setup {
+                provider_instance: instance,
+                action,
+            }),
+            ..Default::default()
         })
     }
 
     pub(super) fn cancel_setup(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
         instance: &str,
         installing: bool,
-    ) {
+    ) -> Decision {
         if let Some(run) = state
             .setup_jobs
             .get_mut(instance)
@@ -190,7 +195,7 @@ impl Engine {
         {
             run.cancel();
         }
-        receipt.accepted = true;
+        Decision::default()
     }
 
     pub(super) fn run_setup(&self, state: &mut State, instance: String, action: Setup) {

@@ -1,9 +1,10 @@
+use super::command_decision::{Decision, Refused};
 use super::directory_identity;
 use super::folder_reads::FolderReads;
 use super::provider_registry::ProviderRegistry;
 use super::{Effect, Engine, State, id};
 use bytebite_code_contracts::{
-    CommandReceipt, EntityUpdate, PROFILE_RETIRED_REASON, ProviderProfile, ProviderProfileConfig,
+    EntityUpdate, PROFILE_RETIRED_REASON, ProviderProfile, ProviderProfileConfig,
 };
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
@@ -185,32 +186,9 @@ impl Engine {
     pub(super) fn change_provider_profile(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         change: ProfileChange,
         reads: &FolderReads,
-    ) -> Option<Effect> {
-        let proposal = self.propose_provider_profile(state, changes, change, reads);
-        match proposal {
-            Ok((profile_id, effect)) => {
-                receipt.accepted = true;
-                receipt.provider_profile_id = Some(profile_id);
-                effect
-            }
-            Err(error) => {
-                receipt.error = Some(error);
-                None
-            }
-        }
-    }
-
-    fn propose_provider_profile(
-        &self,
-        state: &State,
-        changes: &mut Vec<EntityUpdate>,
-        change: ProfileChange,
-        reads: &FolderReads,
-    ) -> Result<(String, Option<Effect>), String> {
+    ) -> Result<Decision, Refused> {
         if !state.providers.supports_named_profiles() {
             return Err("Named provider profiles are unavailable".into());
         }
@@ -277,7 +255,10 @@ impl Engine {
             && old.display_name == new.display_name
             && old.executable_path == new.executable_path
         {
-            return Ok((old.id.clone(), None));
+            return Ok(Decision {
+                provider_profile_id: Some(old.id.clone()),
+                ..Default::default()
+            });
         }
         if let Some(prior) = &previous
             && state.provider_is_updating(&prior.provider_instance)
@@ -308,6 +289,7 @@ impl Engine {
         let next_binding = profile
             .as_ref()
             .map(|profile| profile.provider_instance.clone());
+        let mut changes = vec![];
         if prior_binding != next_binding
             && let Some(previous) = previous
         {
@@ -336,14 +318,16 @@ impl Engine {
                 retired,
             },
         );
-        Ok((
-            profile_id,
-            Some(Effect::RefreshProviderProfile {
+        Ok(Decision {
+            provider_profile_id: Some(profile_id),
+            changes,
+            effect: Some(Effect::RefreshProviderProfile {
                 previous: prior_binding,
                 current: next_binding,
                 launch_changed,
             }),
-        ))
+            ..Default::default()
+        })
     }
 
     pub(super) fn refresh_provider_profile(

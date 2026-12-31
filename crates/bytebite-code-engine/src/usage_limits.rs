@@ -1,11 +1,12 @@
 //! Provider plan usage limits: bounded reads after a successful provider
 //! check, on request and on a refresh interval while something shows them,
 //! merged with the partial updates a running Turn reports. Nothing is saved.
+use super::command_decision::{Decision, Refused};
 use super::provider_checks::CheckDirectory;
 use super::{Engine, State, StoreRuntimeRegistry, now};
 use bytebite_code_contracts::{
-    CommandReceipt, EngineUpdate, ProviderUsageLimits, UsageLimitsReport, UsageLimitsUnavailable,
-    UsageWindow, UsageWindowKind,
+    EngineUpdate, ProviderUsageLimits, UsageLimitsReport, UsageLimitsUnavailable, UsageWindow,
+    UsageWindowKind,
 };
 use bytebite_code_provider::diagnostics::{LimitSource, Operation, Phase};
 use bytebite_code_provider::{Provider, RuntimeRegistry};
@@ -496,35 +497,27 @@ impl Engine {
     pub(super) fn refresh_usage_limits(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
         instance: Option<String>,
         operation: Operation,
-    ) {
+    ) -> Result<Decision, Refused> {
         let instances = match instance {
             Some(instance) if !state.provider_checks.contains_key(&instance) => {
-                receipt.error = Some("Provider instance not found".into());
-                return;
+                return Err("Provider instance not found".into());
             }
             Some(instance) => vec![instance],
             None => state.provider_checks.keys().cloned().collect(),
         };
-        receipt.accepted = true;
         for instance in instances {
             self.read_usage_limits(state, &instance, operation);
         }
         self.start_usage_refresh(state);
+        Ok(Decision::default())
     }
 
     /// The UI shows the limits, or stopped showing them: the interval refresh
     /// runs only in between. Watching reads nothing by itself; the view asks
     /// for a refresh when it opens.
-    pub(super) fn watch_usage_limits(
-        &self,
-        state: &mut State,
-        receipt: &mut CommandReceipt,
-        watching: bool,
-    ) {
-        receipt.accepted = true;
+    pub(super) fn watch_usage_limits(&self, state: &mut State, watching: bool) {
         state.usage.watched = watching;
         if watching {
             self.start_usage_refresh(state);

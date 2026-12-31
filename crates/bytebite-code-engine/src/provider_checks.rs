@@ -1,3 +1,4 @@
+use super::command_decision::{Decision, Refused};
 use super::directory_identity;
 use super::folder_reads::FolderReads;
 use super::local_errors::{ErrorProvider, LocalError};
@@ -6,7 +7,7 @@ use super::{
     model_memory, reported_model_options,
 };
 use bytebite_code_contracts::{
-    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
+    EngineEvent, EngineUpdate, EntityUpdate, ProviderAvailability, ProviderCatalog,
     ProviderCheckFailure, SessionSummary,
 };
 use bytebite_code_provider::{Provider, RuntimeRegistry};
@@ -452,58 +453,54 @@ impl Engine {
     pub(super) fn recheck_provider(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         instance: String,
         reads: &FolderReads,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         if state.installing(&instance) {
-            receipt.error = Some("Wait for installation to finish before checking.".into());
-            return None;
+            return Err("Wait for installation to finish before checking.".into());
         }
-        if let Err(error) = state.admit_while_updating(&instance) {
-            receipt.error = Some(error);
-            return None;
-        }
-        let Some(check) = state.provider_checks.get(&instance) else {
-            receipt.error = Some("Provider instance not found".into());
-            return None;
-        };
+        state.admit_while_updating(&instance)?;
+        let check = state
+            .provider_checks
+            .get(&instance)
+            .ok_or("Provider instance not found")?;
         if !check.check_required {
-            receipt.error = Some("This provider does not expose a passive check".into());
-            return None;
+            return Err("This provider does not expose a passive check".into());
         }
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(error.to_string());
-            return None;
+            return Err(error.to_string().into());
         }
-        receipt.accepted = true;
+        let secondary = || Decision {
+            effect: Some(Effect::RecheckSecondary {
+                provider_instance: instance.clone(),
+            }),
+            ..Default::default()
+        };
         let Some(mut draft) = state
             .draft
             .clone()
             .filter(|draft| draft.provider_instance == instance)
         else {
-            return Some(Effect::RecheckSecondary {
-                provider_instance: instance,
-            });
+            return Ok(secondary());
         };
         let workspace = reads.directory(&draft.workspace);
         if workspace.is_none() && !draft.workspace.is_empty() {
-            return Some(Effect::RecheckSecondary {
-                provider_instance: instance,
-            });
+            return Ok(secondary());
         }
         state.draft_generation += 1;
         draft.checking = true;
         draft.availability = None;
         draft.selection = None;
         draft.error = None;
-        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-        Some(Effect::Inspect {
-            generation: state.draft_generation,
-            workspace,
-            model: state.draft_model.clone(),
-            effort: state.draft_effort.clone(),
+        Ok(Decision {
+            changes: vec![EntityUpdate::DraftChanged { draft: Some(draft) }],
+            effect: Some(Effect::Inspect {
+                generation: state.draft_generation,
+                workspace,
+                model: state.draft_model.clone(),
+                effort: state.draft_effort.clone(),
+            }),
+            ..Default::default()
         })
     }
 
