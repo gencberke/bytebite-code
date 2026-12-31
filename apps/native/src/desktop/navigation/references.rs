@@ -47,7 +47,7 @@ impl Desktop {
         };
         let input = tab.input.read(cx);
         if tab.sending.is_some()
-            || !self.can_change_context(key)
+            || !self.can_change_context(key, cx)
             || tab.intake.busy()
             || input.is_composing()
             || input.value().as_ref() != split_session_references(&tab.draft.text).0
@@ -60,7 +60,12 @@ impl Desktop {
         }
         let text = if let Some(index) = remove_at {
             remove(&tab.draft.text, index, id)
-        } else if !self.is_side(key) && self.model.session(id).is_some_and(|s| s.archive.is_none())
+        } else if !self.is_side(key, cx)
+            && self
+                .model
+                .read(cx)
+                .session(id)
+                .is_some_and(|s| s.archive.is_none())
         {
             with_session_reference(&tab.draft.text, id)
         } else {
@@ -68,7 +73,7 @@ impl Desktop {
         };
         if let Some(text) = text {
             self.tabs.get_mut(&key).unwrap().draft.text = text;
-            self.persist(key);
+            self.persist(key, cx);
             cx.notify();
         }
     }
@@ -76,7 +81,7 @@ impl Desktop {
     pub(in crate::desktop) fn reference_target(&self, key: TabId, body: Div, cx: &Cx) -> Div {
         let p = self.palette;
         let (_, ids) = split_session_references(&self.tabs[&key].draft.text);
-        let enabled = !self.is_side(key);
+        let enabled = !self.is_side(key, cx);
         let mut content = column()
             .w_full()
             .gap(px(4.))
@@ -101,7 +106,7 @@ impl Desktop {
         if !ids.is_empty() {
             let mut tray = row().flex_wrap().gap(px(4.));
             for (index, id) in ids.into_iter().enumerate() {
-                let title = self.model.session(id).map_or_else(
+                let title = self.model.read(cx).session(id).map_or_else(
                     || format!("Unavailable session ({id})"),
                     |s| s.title.clone(),
                 );
@@ -109,7 +114,7 @@ impl Desktop {
                 let target = id.to_owned();
                 let remove = target.clone();
                 let mut chip = row().max_w_full().rounded(px(8.)).bg(p.selected).px(px(4.));
-                if self.model.session(id).is_some() {
+                if self.model.read(cx).session(id).is_some() {
                     chip = chip.child(
                         action(
                             name,

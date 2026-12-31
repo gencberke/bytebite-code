@@ -117,7 +117,12 @@ impl Desktop {
     }
 
     fn begin_session_action(&mut self, session: &str, action: SessionAction, cx: &mut Cx) {
-        let Some(s) = self.model.session(session).filter(|s| s.archive.is_none()) else {
+        let Some(s) = self
+            .model
+            .read(cx)
+            .session(session)
+            .filter(|s| s.archive.is_none())
+        else {
             return;
         };
         if !matches!(&self.popover,Some(Popover::Session(id)) if id==session) {
@@ -126,7 +131,7 @@ impl Desktop {
         self.sidebar_state.session_edit = Some(Edit {
             session: s.id.clone(),
             title: s.title.clone(),
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
             action,
             pending: None,
             error: None,
@@ -146,7 +151,7 @@ impl Desktop {
             return;
         };
         if edit.pending.is_some()
-            || !edit.current(&self.model)
+            || !edit.current(self.model.read(cx))
             || !matches!(&self.popover,Some(Popover::Session(id)) if id==&edit.session)
         {
             return;
@@ -267,7 +272,7 @@ impl Desktop {
                 this.focus_editor(w, cx);
             },
         );
-        if !edit.current(&self.model) {
+        if !edit.current(self.model.read(cx)) {
             return body
                 .child("The session changed. Reopen the menu to review it.")
                 .child(cancel);
@@ -330,7 +335,12 @@ impl Desktop {
                     } else {
                         format!("This session has {} delegated tasks running.", tasks.len())
                     });
-                    if self.model.session(&edit.session).is_some_and(waiting) {
+                    if self
+                        .model
+                        .read(cx)
+                        .session(&edit.session)
+                        .is_some_and(waiting)
+                    {
                         body = body.child(if one {
                             "Its archive already waits for it to end."
                         } else {
@@ -402,10 +412,11 @@ impl Desktop {
         body.child(footer)
     }
     fn rename_session_input(&mut self, target: &str, w: &mut Window, cx: &mut Cx) {
-        let Some(s) = self.model.session(target) else {
+        let Some(s) = self.model.read(cx).session(target) else {
             return;
         };
-        let field = cx.new(|cx| InputState::new(w, cx).default_value(s.title.clone()));
+        let title = s.title.clone();
+        let field = cx.new(|cx| InputState::new(w, cx).default_value(title));
         let listener = cx.subscribe(&field, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::PressEnter { .. }) {
                 this.submit_session_action(Submit::Rename, cx);
@@ -416,7 +427,7 @@ impl Desktop {
             input.select_all(w, cx);
         });
         self.unfold_session(target, w, cx);
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         self.begin_session_action(
             target,
             SessionAction::Rename {
@@ -541,10 +552,21 @@ impl Desktop {
             .gap_0()
             .p(px(4.))
             .font_weight(FontWeight::NORMAL);
-        let Some(s) = self.model.session(session) else {
+        let Some(s) = self.model.read(cx).session(session) else {
             return menu.child(caption("Session unavailable", p));
         };
-        let target = s.id.clone();
+        let pinned = s.pinned;
+        let unread = s.unread;
+        let fork = self.menu_fork_target(s, cx);
+        let folder = s.project_id.is_none().then(|| s.workspace.clone());
+        let thread = s.provider_conversation_reference.clone();
+        let cancel = self
+            .model
+            .read(cx)
+            .archive_wait_observed(session)
+            .filter(|_| waiting(s))
+            .map(|sequence| (sequence, self.cancel_wait(s, sequence, None, cx)));
+        let target = session.to_owned();
         let rename = action("session-rename", "Rename", p, cx, move |this, w, cx| {
             this.rename_session_input(&target, w, cx);
         })
@@ -556,8 +578,8 @@ impl Desktop {
         .child("Rename");
         let mut keys = keys::MenuKeys::new(window, p);
         menu = menu.child(keys.item(rename, "rename", Some(&self.session_menu_rename), cx));
-        let target = s.id.clone();
-        let pinned = s.pinned;
+        let target = session.to_owned();
+
         menu = menu.child(
             menu_item(
                 "session-pin",
@@ -580,8 +602,8 @@ impl Desktop {
             .h(px(28.))
             .map(|button| keys.item(button, "pin", None, cx)),
         );
-        let target = s.id.clone();
-        let unread = s.unread;
+        let target = session.to_owned();
+
         menu = menu.child(
             menu_item(
                 "session-mark",
@@ -609,7 +631,7 @@ impl Desktop {
             .map(|button| keys.item(button, "mark", None, cx)),
         );
 
-        if let Some(target) = self.menu_fork_target(s) {
+        if let Some(target) = fork {
             menu = menu.child(
                 menu_item(
                     "session-fork",
@@ -624,7 +646,7 @@ impl Desktop {
             );
         }
         if !from_tab {
-            let target = s.id.clone();
+            let target = session.to_owned();
             menu = menu.child(
                 menu_item(
                     "open-tab",
@@ -640,9 +662,9 @@ impl Desktop {
                 .map(|button| keys.item(button, "new-tab", None, cx)),
             );
         }
-        if s.project_id.is_none() {
-            let target = s.id.clone();
-            let folder = s.workspace.clone();
+        if let Some(folder) = folder {
+            let target = session.to_owned();
+
             menu = menu.child(
                 menu_item(
                     "session-promote",
@@ -653,6 +675,7 @@ impl Desktop {
                     move |this, _, cx| {
                         if this
                             .model
+                            .read(cx)
                             .session(&target)
                             .is_some_and(|s| s.project_id.is_none() && s.workspace == folder)
                         {
@@ -676,14 +699,10 @@ impl Desktop {
         }
         menu = menu.child(keys.separator());
         for (key, label, value) in [
-            ("copy-session", "Copy session ID", Some(&s.id)),
-            (
-                "copy-thread",
-                "Copy thread ID",
-                s.provider_conversation_reference.as_ref(),
-            ),
+            ("copy-session", "Copy session ID", Some(session)),
+            ("copy-thread", "Copy thread ID", thread.as_deref()),
         ] {
-            if let Some(value) = value.filter(|id| !id.is_empty()).cloned() {
+            if let Some(value) = value.filter(|id| !id.is_empty()).map(str::to_owned) {
                 menu = menu.child(
                     menu_item(key, label, "copy", p, cx, move |_, _, cx| {
                         crate::clipboard::write(value.clone(), cx)
@@ -694,27 +713,26 @@ impl Desktop {
             }
         }
         menu = menu.child(keys.separator());
-        if waiting(s)
-            && let Some(sequence) = self.model.archive_wait_observed(&s.id)
-        {
+        if let Some((sequence, cancel)) = cancel {
             menu = menu.child(
                 menu_item(
                     format!(
                         "cancel-archive-menu-{}-{}-{sequence}",
-                        self.model.snapshot.epoch, s.id
+                        self.model.read(cx).snapshot.epoch,
+                        session
                     ),
                     "Cancel archive",
                     "archive-restore",
                     p,
                     cx,
-                    self.cancel_wait(s, sequence, None),
+                    cancel,
                 )
                 .h(px(28.))
                 .map(|button| keys.item(button, "cancel-archive", None, cx)),
             );
         }
-        let target = s.id.clone();
-        let delete = s.id.clone();
+        let target = session.to_owned();
+        let delete = session.to_owned();
         let menu = menu
             .child(
                 action("session-archive", "Archive", p, cx, move |this, w, cx| {

@@ -125,13 +125,14 @@ impl Desktop {
                 });
                 let content = usage::panel(
                     kind,
-                    &self.model,
+                    self.usage_watch.awaiting_sample,
+                    self.model.read(cx),
                     p,
                     &self.status_requests,
                     cx,
                     |id, title| {
                         let session = id.to_owned();
-                        let epoch = self.model.snapshot.epoch.clone();
+                        let epoch = self.model.read(cx).snapshot.epoch.clone();
                         action(
                             format!("resources-session-{id}"),
                             title.to_owned(),
@@ -139,7 +140,7 @@ impl Desktop {
                             cx,
                             move |this, window, cx| {
                                 if this.popover == Some(Popover::Resources)
-                                    && this.model.snapshot.epoch == epoch
+                                    && this.model.read(cx).snapshot.epoch == epoch
                                     && !this.closing()
                                 {
                                     this.open(Some(session.clone()), false, window, cx);

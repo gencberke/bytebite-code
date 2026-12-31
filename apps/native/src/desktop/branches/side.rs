@@ -29,7 +29,7 @@ impl Desktop {
     }
 
     // Initial and follow-up editors are deliberately window-local.
-    pub(in crate::desktop) fn unsaved_side_drafts(&self) -> HashMap<String, Draft> {
+    pub(in crate::desktop) fn unsaved_side_drafts(&self, cx: &App) -> HashMap<String, Draft> {
         let initial = self
             .branches
             .cards
@@ -42,7 +42,7 @@ impl Desktop {
             .iter()
             .filter(|(key, tab)| {
                 tab.archive.is_none()
-                    && self.is_side(**key)
+                    && self.is_side(**key, cx)
                     && ((tab.sending.is_none() && !tab.uncertain)
                         || tab.session.as_ref().is_some_and(|id| {
                             self.branches
@@ -65,8 +65,13 @@ impl Desktop {
             .collect()
     }
 
-    pub(super) fn side_row(&self, parent: &str, closed: bool) -> Option<&SessionSummary> {
-        relative(&self.model.snapshot.sessions, parent, closed)
+    pub(super) fn side_row<'a>(
+        &self,
+        parent: &str,
+        closed: bool,
+        cx: &'a App,
+    ) -> Option<&'a SessionSummary> {
+        relative(&self.model.read(cx).snapshot.sessions, parent, closed)
     }
 
     #[cfg(feature = "driver")]
@@ -75,43 +80,47 @@ impl Desktop {
         if self.covered() || self.popover.is_some() || !self.side_focused(w, cx) {
             return false;
         }
-        if let Some(side) = self.side_of(key) {
+        if let Some(side) = self.side_of(key, cx) {
             return self
                 .tabs
                 .get(&side)
                 .is_some_and(|tab| tab.input.focus_handle(cx).is_focused(w));
         }
-        self.summary(key)
+        self.summary(key, cx)
             .and_then(|s| self.branches.cards.drafts.get(&s.id))
             .is_some_and(|editor| editor.input.focus_handle(cx).is_focused(w))
     }
 
-    pub(in crate::desktop) fn side_tool_available(&self, key: TabId) -> bool {
-        self.summary(key).is_some_and(|row| {
+    pub(in crate::desktop) fn side_tool_available(&self, key: TabId, cx: &App) -> bool {
+        self.summary(key, cx).is_some_and(|row| {
             row.side_chat_parent_id.is_none()
                 && row.archive.is_none()
-                && (self.side_row(&row.id, false).is_some() || self.can_side(key))
+                && (self.side_row(&row.id, false, cx).is_some() || self.can_side(key, cx))
         })
     }
 
-    pub(super) fn can_side(&self, key: TabId) -> bool {
-        self.summary(key)
-            .is_some_and(|s| ready(s) && !self.ambiguous_side(&s.id))
+    pub(super) fn can_side(&self, key: TabId, cx: &App) -> bool {
+        self.summary(key, cx)
+            .is_some_and(|s| ready(s) && !self.ambiguous_side(&s.id, cx))
             && self
-                .check(key)
+                .check(key, cx)
                 .is_some_and(|p| p.capabilities.interrupt && p.capabilities.continuation)
     }
 
     // None is unavailable, Some(None) is the first side question.
-    pub(in crate::desktop) fn quote_side_target(&self, key: TabId) -> Option<Option<String>> {
-        let parent = &self.summary(key)?.id;
-        if !self.can_side(key)
+    pub(in crate::desktop) fn quote_side_target(
+        &self,
+        key: TabId,
+        cx: &App,
+    ) -> Option<Option<String>> {
+        let parent = &self.summary(key, cx)?.id;
+        if !self.can_side(key, cx)
             || self.restoring_side(parent)
             || self.branches.pending(parent, false).is_some()
         {
             return None;
         }
-        match self.side_row(parent, false) {
+        match self.side_row(parent, false, cx) {
             Some(side) if side.archive.is_none() && !self.closing_side(&side.id) => {
                 Some(Some(side.id.clone()))
             }
@@ -123,7 +132,7 @@ impl Desktop {
     // Follow-ups go through the existing durable composer journal. Never let
     // its general queue/steer fallback redirect a side-chat submission.
     pub(in crate::desktop) fn block_side_send(&mut self, key: TabId, cx: &mut Cx) -> bool {
-        let Some(chat) = self.summary(key) else {
+        let Some(chat) = self.summary(key, cx) else {
             return false;
         };
         let Some(parent) = &chat.side_chat_parent_id else {
@@ -137,7 +146,7 @@ impl Desktop {
         }
         let allowed = !self.closing_side(&chat.id)
             && self.branches.pending(parent, false).is_none()
-            && self.active_conversation(key)
+            && self.active_conversation(key, cx)
             && !self.covered()
             && !tab.uncertain
             && tab.active_turn().is_none()
@@ -151,7 +160,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn side_composer(&self, key: TabId, p: Palette, cx: &Cx) -> Option<Div> {
-        let chat = self.summary(key)?;
+        let chat = self.summary(key, cx)?;
         let parent = chat.side_chat_parent_id.as_deref()?;
         let pending = self.branches.pending(parent, false).is_some();
         let tab = &self.tabs[&key];
@@ -184,7 +193,7 @@ impl Desktop {
                         p,
                         cx,
                         move |this, _, cx| {
-                            if this.active_conversation(key)
+                            if this.active_conversation(key, cx)
                                 && let Some(tab) = this.tabs.get_mut(&key)
                                 && !tab.uncertain
                                 && tab.sending.is_none()
@@ -233,14 +242,14 @@ impl Desktop {
                 p,
                 cx,
                 move |this, w, cx| {
-                    if this.online && this.active_conversation(key) {
+                    if this.online && this.active_conversation(key, cx) {
                         this.check_delivery(key, w, cx);
                         this.focus_conversation(key, w, cx);
                     }
                 },
             ));
         }
-        let active = self.side_stop_turn(key);
+        let active = self.side_stop_turn(key, cx);
         if active.is_some_and(|turn| {
             self.stops
                 .stopping_turn_id(&turn.session_id, turn)
@@ -258,9 +267,9 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    if this.active_conversation(key)
+                    if this.active_conversation(key, cx)
                         && this
-                            .side_stop_turn(key)
+                            .side_stop_turn(key, cx)
                             .is_some_and(|current| current.id == turn)
                     {
                         this.interrupt(key, &turn, cx)
@@ -274,7 +283,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, w, cx| {
-                    if this.active_conversation(key) {
+                    if this.active_conversation(key, cx) {
                         this.read_fallback_control(key, w, cx);
                     }
                 },
@@ -299,21 +308,21 @@ impl Desktop {
                 .text_color(p.accent_text),
             );
         }
-        Some(body.child(self.side_settings(key, p)).child(controls))
+        Some(body.child(self.side_settings(key, p, cx)).child(controls))
     }
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn side_shown(&self, key: TabId) -> bool {
-        self.summary(key).is_some_and(|s| {
+    pub(in crate::desktop) fn side_shown(&self, key: TabId, cx: &App) -> bool {
+        self.summary(key, cx).is_some_and(|s| {
             s.side_chat_parent_id.is_none()
                 && s.archive.is_none()
                 && self.branches.cards.shown.contains(&s.id)
-        }) && self.panel_for(key).is_none()
+        }) && self.panel_for(key, cx).is_none()
     }
 
-    fn side_key(&self, parent: &str) -> Option<TabId> {
-        let chat = self.side_row(parent, false)?;
+    fn side_key(&self, parent: &str, cx: &App) -> Option<TabId> {
+        let chat = self.side_row(parent, false, cx)?;
         if chat.archive.is_some() {
             return None;
         }
@@ -323,26 +332,27 @@ impl Desktop {
         })
     }
 
-    pub(in crate::desktop) fn side_of(&self, key: TabId) -> Option<TabId> {
-        if !self.side_shown(key) {
+    pub(in crate::desktop) fn side_of(&self, key: TabId, cx: &App) -> Option<TabId> {
+        if !self.side_shown(key, cx) {
             return None;
         }
-        self.side_key(&self.summary(key)?.id)
+        self.side_key(&self.summary(key, cx)?.id, cx)
     }
 
-    pub(in crate::desktop) fn active_conversation(&self, key: TabId) -> bool {
+    pub(in crate::desktop) fn active_conversation(&self, key: TabId, cx: &App) -> bool {
         !self.on_remote_tab()
-            && ((self.active == key && !self.side_replaces(key))
-                || self.side_of(self.active) == Some(key))
+            && ((self.active == key && !self.side_replaces(key, cx))
+                || self.side_of(self.active, cx) == Some(key))
     }
 
-    pub(in crate::desktop) fn visible_conversation(&self, key: TabId) -> bool {
+    pub(in crate::desktop) fn visible_conversation(&self, key: TabId, cx: &App) -> bool {
         self.visible_tabs()
-            .any(|k| (k == key && !self.side_replaces(k)) || self.side_of(k) == Some(key))
+            .any(|k| (k == key && !self.side_replaces(k, cx)) || self.side_of(k, cx) == Some(key))
     }
 
-    fn ambiguous_side(&self, parent: &str) -> bool {
+    fn ambiguous_side(&self, parent: &str, cx: &App) -> bool {
         self.model
+            .read(cx)
             .snapshot
             .sessions
             .iter()
@@ -354,31 +364,31 @@ impl Desktop {
             .is_some()
     }
 
-    pub(in crate::desktop) fn side_replaces(&self, key: TabId) -> bool {
-        self.branches.cards.narrow.contains(&key) && self.side_shown(key)
+    pub(in crate::desktop) fn side_replaces(&self, key: TabId, cx: &App) -> bool {
+        self.branches.cards.narrow.contains(&key) && self.side_shown(key, cx)
     }
 
-    pub(in crate::desktop) fn reopen_side(&self, key: TabId) -> bool {
-        self.summary(key).is_some_and(|s| {
+    pub(in crate::desktop) fn reopen_side(&self, key: TabId, cx: &App) -> bool {
+        self.summary(key, cx).is_some_and(|s| {
             (self.branches.cards.reopen.contains(&s.id)
                 || self
                     .panel_store
                     .get(&s.id)
                     .is_some_and(|saved| saved.side()))
-                && self.side_tool_available(key)
+                && self.side_tool_available(key, cx)
         })
     }
 
-    pub(in crate::desktop) fn side_needs_answer(&self, key: TabId) -> bool {
-        self.summary(key)
-            .and_then(|s| self.side_row(&s.id, false))
+    pub(in crate::desktop) fn side_needs_answer(&self, key: TabId, cx: &App) -> bool {
+        self.summary(key, cx)
+            .and_then(|s| self.side_row(&s.id, false, cx))
             .is_some_and(|chat| chat.pending_requests > 0)
     }
 
     pub(in crate::desktop) fn side_focused(&self, w: &Window, cx: &gpui::App) -> bool {
-        self.side_shown(self.active)
+        self.side_shown(self.active, cx)
             && self
-                .summary(self.active)
+                .summary(self.active, cx)
                 .and_then(|s| self.branches.cards.focus.get(&s.id))
                 .is_some_and(|focus| focus.contains_focused(w, cx))
     }
@@ -387,7 +397,7 @@ impl Desktop {
         if self.modal_blocks_input(w, cx) {
             return;
         }
-        if self.active_conversation(key)
+        if self.active_conversation(key, cx)
             && !self.covered()
             && !self.pages.is_expanded()
             && let Some(tab) = self.tabs.get(&key)
@@ -401,24 +411,24 @@ impl Desktop {
             return;
         }
         let Some(parent) = self
-            .summary(key)
+            .summary(key, cx)
             .filter(|s| s.side_chat_parent_id.is_none() && s.archive.is_none())
             .map(|s| s.id.clone())
         else {
             return;
         };
-        if self.restoring_side(&parent) || self.ambiguous_side(&parent) {
+        if self.restoring_side(&parent) || self.ambiguous_side(&parent, cx) {
             return;
         }
         if self.branches.pending(&parent, false).is_none()
-            || self.side_row(&parent, false).is_some()
+            || self.side_row(&parent, false, cx).is_some()
         {
-            if self.side_row(&parent, false).is_some() {
+            if self.side_row(&parent, false, cx).is_some() {
                 if !self.ensure_side(&parent, w, cx) {
                     return;
                 }
             } else if !self.branches.cards.drafts.contains_key(&parent) {
-                if !self.can_side(key) {
+                if !self.can_side(key, cx) {
                     self.notice = Some("Side chat is unavailable for this session.".into());
                     cx.notify();
                     return;
@@ -428,7 +438,7 @@ impl Desktop {
                 }
             }
         }
-        if let Some(chat) = self.side_row(&parent, false).map(|row| row.id.clone()) {
+        if let Some(chat) = self.side_row(&parent, false, cx).map(|row| row.id.clone()) {
             self.branches.cards.bound.insert(parent.clone(), chat);
         } else {
             self.branches.cards.bound.remove(&parent);
@@ -445,7 +455,7 @@ impl Desktop {
             .or_insert_with(|| cx.focus_handle());
         self.sync_surface(w, cx);
         self.suggestions.update(cx, |list, cx| list.hide(cx));
-        if let Some(chat) = self.side_key(&parent) {
+        if let Some(chat) = self.side_key(&parent, cx) {
             self.focus_conversation(chat, w, cx);
         } else if let Some(editor) = self.branches.cards.drafts.get(&parent)
             && self.branches.pending(&parent, false).is_none()
@@ -463,19 +473,19 @@ impl Desktop {
 
     pub(in crate::desktop) fn close_side_tab(&mut self, parent: &str, w: &mut Window, cx: &mut Cx) {
         let key = self.active;
-        if self.summary(key).is_none_or(|s| s.id != parent)
+        if self.summary(key, cx).is_none_or(|s| s.id != parent)
             || self.branches.pending(parent, false).is_some()
             || self.covered()
         {
             return;
         }
-        if !self.side_shown(key) {
+        if !self.side_shown(key, cx) {
             self.open_side(key, w, cx);
         }
-        if !self.side_shown(key) {
+        if !self.side_shown(key, cx) {
             return;
         }
-        if let Some(child) = self.side_of(key) {
+        if let Some(child) = self.side_of(key, cx) {
             self.ask_close_side(child, w, cx);
         } else {
             self.close_initial_side(key, w, cx);
@@ -483,7 +493,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn hide_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+        let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return;
         };
         if self.branches.cards.shown.remove(&parent) {
@@ -496,7 +506,7 @@ impl Desktop {
         self.sync_surface(w, cx);
     }
 
-    pub(in crate::desktop) fn forget_side(&mut self, session: &str) {
+    pub(in crate::desktop) fn forget_side(&mut self, session: &str, cx: &App) {
         let cards = &mut self.branches.cards;
         cards
             .sent
@@ -513,6 +523,7 @@ impl Desktop {
         cards.retired.remove(session);
         if let Some(parent) = self
             .model
+            .read(cx)
             .session(session)
             .filter(|s| s.side_chat_expires_at_ms.is_none())
             .and_then(|s| s.side_chat_parent_id.as_ref())
@@ -541,13 +552,13 @@ impl Cards {
 impl Desktop {
     fn ensure_side(&mut self, parent: &str, w: &mut Window, cx: &mut Cx) -> bool {
         let Some(chat) = self
-            .side_row(parent, false)
+            .side_row(parent, false, cx)
             .filter(|s| s.archive.is_none())
             .map(|s| s.id.clone())
         else {
             return false;
         };
-        if self.side_key(parent).is_some() {
+        if self.side_key(parent, cx).is_some() {
             self.branches.cards.bound.insert(parent.to_owned(), chat);
             return true;
         }
@@ -572,14 +583,16 @@ impl Desktop {
     }
 
     pub(super) fn mount_sent_side(&mut self, parent: &str, w: &mut Window, cx: &mut Cx) {
-        if !self.branches.cards.shown.contains(parent) || self.side_key(parent).is_some() {
+        if !self.branches.cards.shown.contains(parent) || self.side_key(parent, cx).is_some() {
             return;
         }
         let focused = self.side_focused(w, cx);
         if self.ensure_side(parent, w, cx)
             && focused
-            && self.summary(self.active).is_some_and(|s| s.id == parent)
-            && let Some(child) = self.side_of(self.active)
+            && self
+                .summary(self.active, cx)
+                .is_some_and(|s| s.id == parent)
+            && let Some(child) = self.side_of(self.active, cx)
         {
             self.focus_conversation(child, w, cx);
         }
@@ -592,7 +605,12 @@ impl Desktop {
         self.panel_store.close_side(parent);
         self.save_panels(cx);
         self.closed_side_panel(parent);
-        if shown && self.summary(self.active).is_some_and(|s| s.id == parent) && !self.covered() {
+        if shown
+            && self
+                .summary(self.active, cx)
+                .is_some_and(|s| s.id == parent)
+            && !self.covered()
+        {
             self.focus_editor(w, cx);
         }
         self.sync_surface(w, cx);
@@ -618,7 +636,7 @@ impl Desktop {
         if self.active != key {
             return;
         }
-        if self.side_shown(key) && self.branches.cards.narrow.contains(&key) {
+        if self.side_shown(key, cx) && self.branches.cards.narrow.contains(&key) {
             self.hide_side(key, w, cx);
         }
         self.focus_editor(w, cx);

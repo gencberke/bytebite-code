@@ -324,7 +324,7 @@ impl Desktop {
                 .flex_none()
                 .when(code, |el| {
                     el.text_color(faint(p)).font_family(
-                        theme::Fonts::from_settings(&self.model.settings)
+                        theme::Fonts::from_settings(&self.model.read(cx).settings)
                             .code
                             .families[0],
                     )

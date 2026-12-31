@@ -34,8 +34,13 @@ impl Style {
         }
     }
 
-    pub(super) fn sync(&mut self, model: &Model, p: Palette, window: &Window, cx: &mut Cx) {
-        let value = theme::appearance_from_settings(&model.settings);
+    pub(super) fn sync(
+        &mut self,
+        value: AppearancePreferences,
+        p: Palette,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
         if self.dark == Some(p.dark) && value == self.preferences {
             return;
         }

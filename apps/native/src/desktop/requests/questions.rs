@@ -114,8 +114,8 @@ impl Prompt {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Option<&'a mut Form> {
-        if !d.active_conversation(self.tab)
-            || !d.displayed_target(self.tab, &self.target)
+        if !d.active_conversation(self.tab, cx)
+            || !d.displayed_target(self.tab, &self.target, cx)
             || d.pages_covered(w, cx)
             || d.pages.is_expanded()
         {
@@ -170,10 +170,10 @@ impl Prompt {
     }
 
     fn retry(&self, id: &str, d: &mut Desktop, w: &mut Window, cx: &mut Cx) {
-        if !d.active_conversation(self.tab)
+        if !d.active_conversation(self.tab, cx)
             || d.pages_covered(w, cx)
             || d.pages.is_expanded()
-            || !d.live_target(self.tab, &self.target)
+            || !d.live_target(self.tab, &self.target, cx)
         {
             return;
         }
@@ -244,7 +244,7 @@ impl Desktop {
         if let Some(retired) = self.responses.observe(event)
             && let Some(state) = retired.question
             && let Some(tab) = state.pane
-            && self.active_conversation(tab)
+            && self.active_conversation(tab, cx)
             && state.focus.contains_focused(w, cx)
             && self.tabs.get(&tab).is_some_and(|t| t.empty_composer(cx))
             && !self.pages_covered(w, cx)
@@ -259,7 +259,7 @@ impl Desktop {
         w: &Window,
         cx: &App,
     ) -> Option<acceptance::QuestionState> {
-        let control = self.request_control(self.active)?;
+        let control = self.request_control(self.active, cx)?;
         let dock = self.responses.dock(control);
         let target = dock.targets.first()?;
         if dock.targets.len() != 1 {
@@ -337,8 +337,8 @@ impl Desktop {
                 index,
             };
             cx.defer_in(w, move |this, w, cx| {
-                if !this.active_conversation(key)
-                    || !this.request_control(key).is_some_and(|control| {
+                if !this.active_conversation(key, cx)
+                    || !this.request_control(key, cx).is_some_and(|control| {
                         this.responses.dock(control).targets.first() == Some(&first.target)
                     })
                     || !this.tabs.get(&key).is_some_and(|tab| {

@@ -29,13 +29,13 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<&HistoryItem> {
         let tab = self.tabs.get(&key)?;
-        let row = self.summary(key)?;
+        let row = self.summary(key, cx)?;
         let control = &tab.history.as_ref()?.control;
         if !self.online
             || self.closing()
             || !via.accepts(row)
-            || self.is_side(key)
-            || self.composer_read_only(key)
+            || self.is_side(key, cx)
+            || self.composer_read_only(key, cx)
             || self.checkout.is_some()
             || tab.archive.is_some()
             || tab.opening.is_some()
@@ -51,7 +51,7 @@ impl Desktop {
             || (via == Recall::Up
                 && (!tab.draft.skills.is_empty() || !tab.draft.comments.is_empty()))
             || tab.session.as_ref() != Some(&row.id)
-            || !branches::matches_control(control, row, &self.model.snapshot.epoch, None)
+            || !branches::matches_control(control, row, &self.model.read(cx).snapshot.epoch, None)
         {
             return None;
         }
@@ -70,7 +70,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> Option<&HistoryItem> {
-        if !self.active_conversation(key)
+        if !self.active_conversation(key, cx)
             || self.pages.is_expanded()
             || self.pages_covered(w, cx)
             || !self.tabs.get(&key)?.input.focus_handle(cx).is_focused(w)
@@ -111,9 +111,9 @@ impl Desktop {
         }
         let source = Arc::new(item.clone());
         self.tabs.get_mut(&key).unwrap().cancel_recall();
-        self.edit_in_place(key);
+        self.edit_in_place(key, cx);
         let item = source.clone();
-        let epoch = self.model.snapshot.epoch.clone();
+        let epoch = self.model.read(cx).snapshot.epoch.clone();
         let engine = self.host.workspace.clone();
         if item.text.complete && item.attachments.as_ref().is_none_or(Vec::is_empty) {
             self.install_recall(key, via.prepare(engine, &epoch, &item, || false), w, cx);
@@ -132,11 +132,12 @@ impl Desktop {
                 tab.cancel_recall();
                 cx.notify();
                 if tab.generation == generation
-                    && this.model.snapshot.epoch == epoch
+                    && this.model.read(cx).snapshot.epoch == epoch
                     && this.recall_source(key, via, w, cx) == Some(item.as_ref())
                 {
                     this.install_recall(key, result, w, cx);
-                } else if this.active_conversation(key) && this.tabs[&key].draft == Draft::default()
+                } else if this.active_conversation(key, cx)
+                    && this.tabs[&key].draft == Draft::default()
                 {
                     this.notice = Some(
                         "The session changed. Review the latest message before trying again."

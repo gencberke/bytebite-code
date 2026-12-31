@@ -334,7 +334,7 @@ impl Desktop {
                 session.clone(),
                 Child::Loading {
                     token: token.clone(),
-                    through: self.model.snapshot.sequence,
+                    through: self.model.read(cx).snapshot.sequence,
                 },
             );
             let engine = self.host.workspace.clone();
@@ -344,8 +344,12 @@ impl Desktop {
             cx.spawn(async move |this, cx| {
                 let result = task.await.ok().flatten();
                 let _ = this.update(cx, |this, cx| {
-                    this.responses
-                        .finish(session, &token, &this.model.snapshot.epoch, result);
+                    this.responses.finish(
+                        session,
+                        &token,
+                        &this.model.read(cx).snapshot.epoch,
+                        result,
+                    );
                     cx.notify();
                 });
             })

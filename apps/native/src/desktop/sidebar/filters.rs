@@ -182,7 +182,7 @@ impl Desktop {
             );
         }
         self.collapsed.retain(|key| !key.starts_with("activity:"));
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         cx.notify();
     }
 
@@ -223,7 +223,7 @@ impl Desktop {
                 .max_h(px(344.))
                 .overflow_y_scroll();
             let selected = field.values(&state.filters);
-            let mut options = field.options(&self.model, &state.computers);
+            let mut options = field.options(self.model.read(cx), &state.computers);
             for key in selected {
                 if !options.iter().any(|(id, _)| id == key) {
                     options.push((key.clone(), "Unavailable".into()));
@@ -295,7 +295,7 @@ impl Desktop {
         menu = menu
             .child(separator(p))
             .child(caption("Group by", p).px_2().py_1());
-        let grouping = self.sidebar_state.grouping(&self.model);
+        let grouping = self.sidebar_state.grouping(self.model.read(cx));
         for (attention, label, enabled) in [
             (true, "Attention", grouping.attention),
             (false, "Last activity", grouping.last_activity),
@@ -307,7 +307,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        let mut next = this.sidebar_state.grouping(&this.model);
+                        let mut next = this.sidebar_state.grouping(this.model.read(cx));
                         if attention {
                             next.attention = !enabled;
                         } else {
@@ -398,7 +398,7 @@ impl Desktop {
                 .child("All computers"),
             )
             .child(separator(p));
-        for (i, (id, _, _)) in state.computers.inputs(&self.model).enumerate() {
+        for (i, (id, _, _)) in state.computers.inputs(self.model.read(cx)).enumerate() {
             let item = state.computers.source(i);
             let label = item
                 .map_or("This computer", |c| c.label.as_str())

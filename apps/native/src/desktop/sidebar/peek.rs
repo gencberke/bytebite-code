@@ -88,7 +88,7 @@ impl Desktop {
             && self.popover != Some(Popover::Shortcuts)
             && w.is_visible()
             && w.is_window_active()
-            && !self.attachment_open()
+            && !self.attachment_open(cx)
             && !self.modal_blocks_input(w, cx)
             && !self.visible_tabs().any(|key| {
                 self.tabs

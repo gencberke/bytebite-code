@@ -86,7 +86,7 @@ impl Desktop {
                 self.resume_local_selection(cx);
             }
         }
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         self.sync_surface(window, cx);
         if changed && self.popover.is_none() && self.search.is_none() {
             self.focus_editor(window, cx);

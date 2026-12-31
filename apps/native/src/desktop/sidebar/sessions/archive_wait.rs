@@ -11,11 +11,11 @@ impl Desktop {
     ) -> Option<Div> {
         let tab = self.tabs.get(&key)?;
         let history = tab.history.as_ref()?;
-        let session = self.summary(key)?;
+        let session = self.summary(key, cx)?;
         let wait = session.archive_wait.as_deref()?;
         if tab.archive.is_some()
             || session.archive.is_some()
-            || history.control.epoch != self.model.snapshot.epoch
+            || history.control.epoch != self.model.read(cx).snapshot.epoch
             || history.control.session_id != session.id
         {
             return None;
@@ -59,17 +59,18 @@ impl Desktop {
                 .text_size(px((p.chat_size - 2.).max(10.))),
         );
         if waiting(session) {
-            let sequence = self.model.archive_wait_observed(&session.id)?;
+            let sequence = self.model.read(cx).archive_wait_observed(&session.id)?;
             line = line.child(
                 action(
                     format!(
                         "cancel-archive-{key}-{}-{}-{sequence}",
-                        self.model.snapshot.epoch, session.id
+                        self.model.read(cx).snapshot.epoch,
+                        session.id
                     ),
                     "Cancel archive",
                     p,
                     cx,
-                    self.cancel_wait(session, sequence, Some((key, tab.generation))),
+                    self.cancel_wait(session, sequence, Some((key, tab.generation)), cx),
                 )
                 .h(px(24.))
                 .px_1()
@@ -85,9 +86,10 @@ impl Desktop {
         session: &SessionSummary,
         sequence: u32,
         pane: Option<(TabId, u64)>,
+        cx: &App,
     ) -> impl Fn(&mut Desktop, &mut Window, &mut Cx) + use<> {
         let session_id = session.id.clone();
-        let epoch = self.model.snapshot.epoch.clone();
+        let epoch = self.model.read(cx).snapshot.epoch.clone();
         let turn = session
             .archive_wait
             .as_ref()
@@ -96,16 +98,16 @@ impl Desktop {
             // The engine compares the wait observed here with the one it
             // still owns at admission, even across a same-Turn rearm.
             if this.modal_blocks_input(window, cx)
-                || this.model.snapshot.epoch != epoch
-                || this.model.archive_wait_observed(&session_id) != Some(sequence)
-                || !this.model.session(&session_id).is_some_and(|s| {
+                || this.model.read(cx).snapshot.epoch != epoch
+                || this.model.read(cx).archive_wait_observed(&session_id) != Some(sequence)
+                || !this.model.read(cx).session(&session_id).is_some_and(|s| {
                     s.archive.is_none()
                         && s.archive_wait.as_ref().is_some_and(|wait| {
                             wait.state == ArchiveWaitState::Waiting && wait.turn_id == turn
                         })
                 })
                 || pane.is_some_and(|(key, generation)| {
-                    !this.visible_conversation(key)
+                    !this.visible_conversation(key, cx)
                         || (this.covered() && !this.visible_find(cx))
                         || this.tabs.get(&key).is_none_or(|tab| {
                             tab.generation != generation

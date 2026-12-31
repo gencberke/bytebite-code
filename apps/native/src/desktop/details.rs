@@ -102,11 +102,11 @@ impl State {
             self.tasks.change(task, sequence);
         }
     }
-    fn matches(&self, desktop: &Desktop) -> bool {
+    fn matches(&self, desktop: &Desktop, cx: &App) -> bool {
         desktop.active == self.key
-            && desktop.model.snapshot.epoch == self.epoch
+            && desktop.model.read(cx).snapshot.epoch == self.epoch
             && desktop
-                .summary(self.key)
+                .summary(self.key, cx)
                 .is_some_and(|s| s.id == self.session && s.workspace == self.workspace)
     }
 }
@@ -171,7 +171,7 @@ enum Destination {
 impl Desktop {
     #[cfg(feature = "driver")]
     pub(super) fn details_ready(&self, cx: &App) -> bool {
-        self.valid_details().is_some_and(|s| {
+        self.valid_details(cx).is_some_and(|s| {
             self.detail_changes(cx).is_some()
                 && s.tasks.ready()
                 && s.agent_read.is_none()
@@ -180,27 +180,27 @@ impl Desktop {
     }
 
     pub(super) fn detail_changes<'a>(&'a self, cx: &'a App) -> Option<&'a str> {
-        let state = self.valid_details()?;
+        let state = self.valid_details(cx)?;
         self.inspector
             .read(cx)
-            .changes_summary(self.summary(state.key)?)
+            .changes_summary(self.summary(state.key, cx)?)
             .or(state.changes.as_deref())
     }
 
     #[cfg(feature = "driver")]
-    pub(super) fn details_files(&self) -> Option<usize> {
-        self.valid_details().map(|s| s.files.entries.len())
+    pub(super) fn details_files(&self, cx: &App) -> Option<usize> {
+        self.valid_details(cx).map(|s| s.files.entries.len())
     }
 
-    fn valid_details(&self) -> Option<&State> {
+    fn valid_details(&self, cx: &App) -> Option<&State> {
         self.details
             .as_ref()
-            .filter(|details| details.matches(self))
+            .filter(|details| details.matches(self, cx))
     }
 
     pub(super) fn read_details(&mut self, cx: &mut Cx) {
         let key = self.active;
-        let Some(summary) = self.summary(key) else {
+        let Some(summary) = self.summary(key, cx) else {
             return;
         };
         let session = summary.id.clone();
@@ -211,7 +211,7 @@ impl Desktop {
             key,
             session,
             workspace,
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
             changes: None,
             agents: String::new(),
             agent_items: None,
@@ -236,8 +236,8 @@ impl Desktop {
 
     // A changed subscription can omit the last task event. Retire a pre-gap
     // read, but keep this popover's files, export and focus intact.
-    pub(super) fn invalidate_detail_tasks(&mut self) {
-        if self.popover != Some(Popover::Detail) || self.valid_details().is_none() {
+    pub(super) fn invalidate_detail_tasks(&mut self, cx: &App) {
+        if self.popover != Some(Popover::Detail) || self.valid_details(cx).is_none() {
             return;
         }
         if let Some(state) = &mut self.details {
@@ -253,7 +253,7 @@ impl Desktop {
     pub(super) fn resume_detail_tasks(&mut self, key: TabId, cx: &mut Cx) {
         if self.usage_watch.visible
             && self.popover == Some(Popover::Detail)
-            && self.valid_details().is_some_and(|state| {
+            && self.valid_details(cx).is_some_and(|state| {
                 state.key == key && state.status.is_none() && !state.tasks.ready()
             })
             && self.tabs.get(&key).is_some_and(|tab| tab.opening.is_none())
@@ -302,11 +302,11 @@ impl Desktop {
     }
 
     pub(super) fn refresh_detail_changes(&mut self, focus: bool, cx: &mut Cx) {
-        let Some(state) = self.valid_details() else {
+        let Some(state) = self.valid_details(cx) else {
             return;
         };
         if self
-            .summary(state.key)
+            .summary(state.key, cx)
             .is_some_and(|s| self.inspector.read(cx).changes_summary(s).is_some())
         {
             // The visible inspector already owns this read.
@@ -351,12 +351,12 @@ impl Desktop {
         }));
     }
 
-    pub(super) fn detail_workspace(&self) -> Option<&str> {
-        self.valid_details().map(|s| s.workspace.as_str())
+    pub(super) fn detail_workspace(&self, cx: &App) -> Option<&str> {
+        self.valid_details(cx).map(|s| s.workspace.as_str())
     }
 
     pub(super) fn update_detail_agents(&mut self, events: &[EngineEvent], cx: &mut Cx) {
-        if self.valid_details().is_some()
+        if self.valid_details(cx).is_some()
             && let Some(state) = &mut self.details
             && state.agent_changes.changed(&state.session, events)
         {
@@ -403,7 +403,7 @@ impl Desktop {
     }
 
     fn read_detail_files(&mut self, cx: &mut Cx) {
-        let Some(state) = self.valid_details().filter(|s| !s.files.busy) else {
+        let Some(state) = self.valid_details(cx).filter(|s| !s.files.busy) else {
             return;
         };
         let id = state.session.clone();
@@ -427,7 +427,7 @@ impl Desktop {
     }
 
     fn detail_target(&mut self, target: Destination, w: &mut Window, cx: &mut Cx) {
-        let Some(state) = self.valid_details() else {
+        let Some(state) = self.valid_details(cx) else {
             return;
         };
         let key = state.key;
@@ -470,12 +470,12 @@ impl Desktop {
         if !self.dismiss(cx) {
             return false;
         }
-        if self.side_shown(key) {
+        if self.side_shown(key, cx) {
             self.hide_side(key, w, cx);
         }
         if self.active != key
-            || self.side_shown(key)
-            || self.summary(key).is_none_or(|s| s.id != id)
+            || self.side_shown(key, cx)
+            || self.summary(key, cx).is_none_or(|s| s.id != id)
         {
             return false;
         }
@@ -497,7 +497,7 @@ impl Desktop {
         for (item, file) in &files.entries {
             let name = file.name.clone();
             let preview = if file.kind == MessageAttachmentKind::Image {
-                self.detail_tile(key, &state.session, item, file, p)
+                self.detail_tile(key, &state.session, item, file, p, cx)
             } else {
                 div().flex_none().child(mark("file-document", 16., p.muted))
             };
@@ -568,11 +568,11 @@ impl Desktop {
             .w(px((width - 16.).clamp(96., 288.)))
             .gap_0()
             .bg(p.background);
-        let Some(state) = self.valid_details() else {
+        let Some(state) = self.valid_details(cx) else {
             return menu.child(caption("Session unavailable", p).p(px(8.)));
         };
         let key = state.key;
-        let Some(session) = self.summary(key) else {
+        let Some(session) = self.summary(key, cx) else {
             return menu;
         };
         let control = self.tabs[&key].control();
@@ -673,7 +673,7 @@ impl Desktop {
                     ),
             );
         }
-        let model = self.model_name(key, false);
+        let model = self.model_name(key, false, cx);
         let usage = control
             .and_then(|c| c.latest_turn.as_ref())
             .and_then(|t| t.progress.as_ref())

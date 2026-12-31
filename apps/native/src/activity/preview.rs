@@ -29,11 +29,11 @@ pub struct Row<'a> {
 
 pub trait List: Sized + 'static {
     fn preview(&mut self) -> &mut Option<Preview>;
-    fn row<'a>(&'a self, key: &Key, w: &mut Window, cx: &mut Context<Self>) -> Option<Row<'a>>;
+    fn row<'a>(&'a self, key: &Key, w: &mut Window, cx: &'a mut Context<Self>) -> Option<Row<'a>>;
     fn request(&self, key: &Key, row: &Row<'_>) -> Request;
 }
 
-struct Trigger {
+pub struct Trigger {
     key: Key,
     focus: FocusHandle,
     bounds: Cell<Bounds<Pixels>>,
@@ -150,15 +150,14 @@ fn end<V: List>(list: &mut V, row: &Rc<Trigger>, keyboard: bool, cx: &mut Contex
     }
 }
 
-pub fn trigger<V: List>(
-    button: Stateful<Div>,
+pub fn mount<V: List>(
     id: String,
-    key: impl FnOnce() -> Key,
+    key: impl FnOnce(&App) -> Key,
     w: &mut Window,
     cx: &mut Context<V>,
-) -> (Stateful<Div>, PeerRow) {
+) -> Entity<Rc<Trigger>> {
     let owner = cx.weak_entity();
-    let anchor = w.use_keyed_state(id, cx, |w, cx: &mut Context<Rc<Trigger>>| {
+    w.use_keyed_state(id, cx, |w, cx: &mut Context<Rc<Trigger>>| {
         let focus = cx.focus_handle().tab_stop(true);
         let enter = owner.clone();
         cx.on_focus(&focus, w, move |row, w, cx| {
@@ -172,11 +171,17 @@ pub fn trigger<V: List>(
         })
         .detach();
         Rc::new(Trigger {
-            key: key(),
+            key: key(cx),
             focus,
             bounds: Cell::default(),
         })
-    });
+    })
+}
+pub fn trigger<V: List>(
+    button: Stateful<Div>,
+    anchor: Entity<Rc<Trigger>>,
+    cx: &Context<V>,
+) -> (Stateful<Div>, PeerRow) {
     let row = anchor.read(cx).clone();
     let measured = row.clone();
     let click = row.clone();
@@ -230,7 +235,7 @@ fn current<'a, V: List>(
     row: &Trigger,
     keyboard: bool,
     w: &mut Window,
-    cx: &mut Context<V>,
+    cx: &'a mut Context<V>,
 ) -> Option<Row<'a>> {
     if !mounted(row, w, cx)
         || (keyboard && !row.focus.is_focused(w))

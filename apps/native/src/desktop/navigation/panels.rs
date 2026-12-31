@@ -34,8 +34,8 @@ impl Desktop {
         panel.slot = current;
     }
 
-    pub(in crate::desktop) fn panel_for(&self, key: TabId) -> Option<Entity<Inspector>> {
-        self.summary(key)?;
+    pub(in crate::desktop) fn panel_for(&self, key: TabId, cx: &App) -> Option<Entity<Inspector>> {
+        self.summary(key, cx)?;
         if key == self.active {
             return self.show_inspector.then(|| self.inspector.clone());
         }
@@ -53,7 +53,7 @@ impl Desktop {
     ) {
         let key = self.other_tab();
         let owner = key
-            .and_then(|k| self.summary(k))
+            .and_then(|k| self.summary(k, cx))
             .filter(|s| {
                 s.side_chat_parent_id.is_none() && s.remote_fork.is_none() && s.archive.is_none()
             })
@@ -82,9 +82,10 @@ impl Desktop {
             return;
         }
         let view = other.view.clone();
-        let summary = key.and_then(|id| self.summary(id));
-        let side = key.is_some_and(|key| self.side_shown(key) || self.side_tool_available(key));
-        let side_status = key.map_or("New", |key| self.side_status(key));
+        let session = key.and_then(|id| self.tabs.get(&id)?.session.as_deref());
+        let side =
+            key.is_some_and(|key| self.side_shown(key, cx) || self.side_tool_available(key, cx));
+        let side_status = key.map_or("New", |key| self.side_status(key, cx));
         view.update(cx, |panel, cx| {
             panel.set_tools(side, side_status, cx);
             panel.set_editor_attempt(
@@ -93,8 +94,9 @@ impl Desktop {
                 cx,
             );
             panel.sync(
-                summary,
-                summary.and_then(|s| self.panel_store.get(&s.id)),
+                &self.model,
+                session,
+                session.and_then(|id| self.panel_store.get(id)),
                 self.palette,
                 window,
                 cx,
@@ -139,7 +141,7 @@ impl Desktop {
             }
             self.activate(key, window, cx);
         }
-        (self.show_inspector || self.side_shown(self.active)) && &self.inspector == source
+        (self.show_inspector || self.side_shown(self.active, cx)) && &self.inspector == source
     }
 }
 
@@ -157,7 +159,7 @@ impl Desktop {
         // Panel settings can outlive a launch. Check only their owners, never
         // infer deletion from an incomplete page of archived Sessions.
         if check_owners {
-            for id in self.panel_store.unknown(&self.model) {
+            for id in self.panel_store.unknown(self.model.read(cx)) {
                 if self.composers.confirmed_missing(&id) == Ok(true) {
                     self.panel_store.remove(&id);
                 }
@@ -190,7 +192,7 @@ impl Desktop {
 
     pub(in crate::desktop) fn sync_panel_owner(&mut self, w: &mut Window, cx: &mut Cx) {
         let owner = self
-            .summary(self.active)
+            .summary(self.active, cx)
             .filter(|s| {
                 s.side_chat_parent_id.is_none() && s.remote_fork.is_none() && s.archive.is_none()
             })
@@ -209,12 +211,12 @@ impl Desktop {
             self.panel_side = saved.is_some_and(|p| p.open && p.side());
             self.save_panels(cx);
         }
-        let side = self.side_shown(self.active);
+        let side = self.side_shown(self.active, cx);
         if self.panel_side
             && !side
             && !self.show_inspector
             && changed
-            && self.side_tool_available(self.active)
+            && self.side_tool_available(self.active, cx)
         {
             let active = self.active;
             cx.defer_in(w, move |this, w, cx| {
@@ -223,9 +225,9 @@ impl Desktop {
                     && !this.show_inspector
                     && !this.covered()
                     && this
-                        .summary(active)
+                        .summary(active, cx)
                         .is_some_and(|s| s.id == id && s.workspace == workspace)
-                    && this.side_tool_available(active)
+                    && this.side_tool_available(active, cx)
                 {
                     this.open_side(active, w, cx);
                 }
@@ -258,7 +260,7 @@ impl Desktop {
         }
         let valid = self.visible_tabs().any(|key| {
             self.strip_for(key).as_ref() == Some(source)
-                && self.summary(key).is_some_and(|s| {
+                && self.summary(key, cx).is_some_and(|s| {
                     s.id == id
                         && s.workspace == workspace
                         && s.side_chat_parent_id.is_none()
@@ -288,6 +290,7 @@ impl Desktop {
     pub(in crate::desktop) fn save_panels(&mut self, cx: &mut Cx) {
         if self
             .model
+            .read(cx)
             .snapshot
             .storage
             .as_ref()

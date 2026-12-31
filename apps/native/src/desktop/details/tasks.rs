@@ -76,8 +76,8 @@ impl State {
 
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_detail_tasks(&self) -> Option<&[BackgroundTask]> {
-        self.valid_details()
+    pub(in crate::desktop) fn driver_detail_tasks(&self, cx: &App) -> Option<&[BackgroundTask]> {
+        self.valid_details(cx)
             .filter(|s| {
                 self.popover == Some(Popover::Detail) && s.tasks.ready() && !s.tasks.failed()
             })
@@ -94,12 +94,14 @@ impl Desktop {
             && state.agent_items.is_some()
             && state.tasks.ready()
             && !state.tasks.failed()
-            && self.summary(state.key).is_some_and(|s| s.archive.is_none())
+            && self
+                .summary(state.key, cx)
+                .is_some_and(|s| s.archive.is_none())
     }
 
     fn show_detail_task(&mut self, panel: Uuid, id: &str, w: &mut Window, cx: &mut Cx) {
         let Some(state) = self
-            .valid_details()
+            .valid_details(cx)
             .filter(|s| s.panel == panel && self.popover == Some(Popover::Detail))
         else {
             return;
@@ -118,7 +120,7 @@ impl Desktop {
 
     fn stop_detail_task(&mut self, panel: Uuid, task_id: &str, cx: &mut Cx) {
         let Some(state) = self
-            .valid_details()
+            .valid_details(cx)
             .filter(|s| s.panel == panel && self.task_controls_ready(s, cx))
         else {
             return;

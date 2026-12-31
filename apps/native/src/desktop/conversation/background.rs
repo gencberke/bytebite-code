@@ -40,15 +40,15 @@ impl Origin {
         cx: &mut Cx,
     ) -> bool {
         d.active == key
-            && d.active_conversation(key)
+            && d.active_conversation(key, cx)
             && !d.covered()
             && !d.closing()
             && d.popover.is_none()
             && !d.modal_blocks_input(w, cx)
             && d.navigation.revision == self.revision
             && self.prior == w.focused(cx)
-            && d.model.snapshot.epoch == self.address.epoch
-            && d.summary(key)
+            && d.model.read(cx).snapshot.epoch == self.address.epoch
+            && d.summary(key, cx)
                 .is_some_and(|s| s.id == self.address.session && s.archive.is_none())
     }
 
@@ -91,14 +91,15 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        let (Some(turn), Some(item), Some(row)) = (&task.turn_id, &task.item_id, self.summary(key))
+        let (Some(turn), Some(item), Some(row)) =
+            (&task.turn_id, &task.item_id, self.summary(key, cx))
         else {
             self.notice = Some("The original task activity is unavailable.".into());
             cx.notify();
             return;
         };
         let address = Address {
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
             session: row.id.clone(),
             turn: turn.clone(),
             item: item.clone(),
@@ -107,10 +108,10 @@ impl Desktop {
         if !self.allow_passage_close(key, cx) || !self.dismiss(cx) {
             return;
         }
-        if self.side_shown(key) {
+        if self.side_shown(key, cx) {
             self.hide_side(key, w, cx);
         }
-        if self.side_shown(key) || self.active != key {
+        if self.side_shown(key, cx) || self.active != key {
             return;
         }
         self.close_search(w, cx);
@@ -286,10 +287,10 @@ impl Desktop {
             || self.closing()
             || self.switching_peer
             || self.workspace_covered()
-            || !self.visible_conversation(key)
-            || self.model.snapshot.epoch != address.epoch
+            || !self.visible_conversation(key, cx)
+            || self.model.read(cx).snapshot.epoch != address.epoch
             || !self
-                .summary(key)
+                .summary(key, cx)
                 .is_some_and(|s| s.id == address.session && s.archive.is_none())
             || !self
                 .tabs

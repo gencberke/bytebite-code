@@ -73,6 +73,7 @@ impl Desktop {
         key: TabId,
         receipt: &CommandReceipt,
         sent: Draft,
+        cx: &App,
     ) -> bool {
         let tab = &self.tabs[&key];
         let Some(session) = tab.session.as_deref() else {
@@ -80,6 +81,7 @@ impl Desktop {
         };
         let Some(parent) = self
             .model
+            .read(cx)
             .session(session)
             .and_then(|s| s.side_chat_parent_id.as_deref())
         else {
@@ -98,7 +100,7 @@ impl Desktop {
         cx: &Cx,
     ) -> Option<&Request> {
         let tab = self.tabs.get(&key)?;
-        let row = self.summary(key)?;
+        let row = self.summary(key, cx)?;
         let parent = row.side_chat_parent_id.as_deref()?;
         let request = self.branches.cards.sent.get(&row.id)?;
         let control = &tab.history.as_ref()?.control;
@@ -110,13 +112,13 @@ impl Desktop {
             || request.retry.is_some()
             || !self.online
             || self.closing()
-            || !self.active_conversation(key)
-            || self.composer_read_only(key)
+            || !self.active_conversation(key, cx)
+            || self.composer_read_only(key, cx)
             || self.closing_side(&row.id)
             || self.branches.pending(parent, false).is_some()
-            || !self.model.session(parent).is_some_and(ready)
+            || !self.model.read(cx).session(parent).is_some_and(ready)
             || self
-                .side_row(parent, false)
+                .side_row(parent, false, cx)
                 .is_none_or(|chat| chat.id != row.id)
             || tab.opening.is_some()
             || tab.intake.busy()
@@ -125,7 +127,12 @@ impl Desktop {
             || tab.sending.is_some()
             || tab.uncertain
             || tab.input.read(cx).is_composing()
-            || !matches_control(control, row, &self.model.snapshot.epoch, Some(parent))
+            || !matches_control(
+                control,
+                row,
+                &self.model.read(cx).snapshot.epoch,
+                Some(parent),
+            )
             || !can_follow_up(row, &request.draft)
             || original(control).is_none()
         {
@@ -155,10 +162,10 @@ impl Desktop {
         let request = self.side_request(key, turn, TurnStatus::Failed, cx)?;
         let control = &self.tabs[&key].history.as_ref()?.control;
         let latest = control.latest_turn.as_ref()?;
-        let row = self.summary(key)?;
-        let snapshot = &self.model.snapshot;
+        let row = self.summary(key, cx)?;
+        let snapshot = &self.model.read(cx).snapshot;
         if !self
-            .check(key)
+            .check(key, cx)
             .is_some_and(|check| check.capabilities.continuation)
             || latest.error.is_none()
             || latest.limit.is_some()
@@ -169,7 +176,7 @@ impl Desktop {
             || control.waiting_for_background_tasks == Some(true)
             || self.covered()
             || self.pages.is_expanded()
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.popover.is_some()
             || self.checkout.is_some()
             || snapshot.runtime_recovery_error.is_some()
@@ -223,7 +230,7 @@ impl Desktop {
             return;
         };
         let tab = &self.tabs[&key];
-        let row = self.summary(key).unwrap();
+        let row = self.summary(key, cx).unwrap();
         let control = &tab.history.as_ref().unwrap().control;
         let Some(target) = LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
         else {

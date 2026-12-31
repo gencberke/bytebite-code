@@ -56,12 +56,12 @@ impl Desktop {
                     let editor = this.branches.cards.drafts.get_mut(&owner).unwrap();
                     if editor.draft.text != text {
                         editor.draft.text = text;
-                        this.retire_undo(&owner);
+                        this.retire_undo(&owner, cx);
                         cx.notify();
                     }
                 }
                 InputEvent::PressEnter { shift: false, .. }
-                    if this.summary(key).is_some_and(|s| s.id == owner)
+                    if this.summary(key, cx).is_some_and(|s| s.id == owner)
                         && input.focus_handle(cx).is_focused(w) =>
                 {
                     this.start_side(key, w, cx)
@@ -85,9 +85,9 @@ impl Desktop {
         true
     }
 
-    fn retire_undo(&mut self, parent: &str) {
+    fn retire_undo(&mut self, parent: &str, cx: &App) {
         self.branches.cards.undo.remove(parent);
-        if let Some(chat) = self.side_row(parent, true).map(|s| s.id.clone()) {
+        if let Some(chat) = self.side_row(parent, true, cx).map(|s| s.id.clone()) {
             self.branches.cards.retired.insert(chat);
         }
     }
@@ -99,20 +99,20 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        let Some(expected) = self.quote_side_target(key) else {
+        let Some(expected) = self.quote_side_target(key, cx) else {
             return false;
         };
         self.open_side(key, w, cx);
-        if !self.side_shown(key) || self.active != key || self.covered() {
+        if !self.side_shown(key, cx) || self.active != key || self.covered() {
             return false;
         }
-        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+        let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return false;
         };
         let result = if let Some(chat) = expected {
             let Some(target) = self
-                .side_key(&parent)
-                .filter(|id| self.summary(*id).is_some_and(|row| row.id == chat))
+                .side_key(&parent, cx)
+                .filter(|id| self.summary(*id, cx).is_some_and(|row| row.id == chat))
             else {
                 return false;
             };
@@ -133,21 +133,21 @@ impl Desktop {
             cx.notify();
             return false;
         }
-        self.retire_undo(&parent);
+        self.retire_undo(&parent, cx);
         cx.notify();
         true
     }
 
     pub(super) fn start_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
         if self.active != key
-            || !self.side_shown(key)
+            || !self.side_shown(key, cx)
             || self.popover.is_some()
             || self.pages.is_expanded()
-            || self.quote_side_target(key) != Some(None)
+            || self.quote_side_target(key, cx) != Some(None)
         {
             return;
         }
-        let Some(session_id) = self.summary(key).map(|s| s.id.clone()) else {
+        let Some(session_id) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return;
         };
         let Some(editor) = self.branches.cards.drafts.get(&session_id) else {
@@ -183,13 +183,13 @@ impl Desktop {
     }
 
     pub(super) fn close_initial_side(&mut self, key: TabId, w: &mut Window, cx: &mut Cx) {
-        if !self.side_shown(key) || self.active != key || self.covered() {
+        if !self.side_shown(key, cx) || self.active != key || self.covered() {
             return;
         }
-        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+        let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return;
         };
-        if self.side_row(&parent, false).is_some()
+        if self.side_row(&parent, false, cx).is_some()
             || self.branches.pending(&parent, false).is_some()
         {
             return;
@@ -233,17 +233,22 @@ impl Desktop {
         self.side_closed(&parent, w, cx);
     }
 
-    pub(in crate::desktop::branches) fn can_undo_side(&self, parent: &str, chat: &str) -> bool {
+    pub(in crate::desktop::branches) fn can_undo_side(
+        &self,
+        parent: &str,
+        chat: &str,
+        cx: &App,
+    ) -> bool {
         !self.branches.cards.retired.contains(chat)
             && self.branches.pending(parent, false).is_none()
-            && self.side_row(parent, false).is_none()
+            && self.side_row(parent, false, cx).is_none()
             && self
                 .branches
                 .cards
                 .drafts
                 .get(parent)
                 .is_none_or(|e| e.draft == Draft::default())
-            && self.side_row(parent, true).is_some_and(|s| {
+            && self.side_row(parent, true, cx).is_some_and(|s| {
                 s.id == chat
                     && s.side_chat_expires_at_ms.is_some_and(|deadline| {
                         deadline > chrono::Utc::now().timestamp_millis() as f64
@@ -252,8 +257,8 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn side_undo_available(&self) -> bool {
-        let Some(parent) = self.summary(self.active).map(|s| &s.id) else {
+    pub(in crate::desktop) fn side_undo_available(&self, cx: &App) -> bool {
+        let Some(parent) = self.summary(self.active, cx).map(|s| &s.id) else {
             return false;
         };
         !self.branches.closing.contains_key(parent)
@@ -264,8 +269,8 @@ impl Desktop {
                 .get(parent)
                 .is_some_and(|(until, _)| *until > Instant::now())
                 || self
-                    .side_row(parent, true)
-                    .is_some_and(|s| self.can_undo_side(parent, &s.id)))
+                    .side_row(parent, true, cx)
+                    .is_some_and(|s| self.can_undo_side(parent, &s.id, cx)))
     }
 
     pub(in crate::desktop::branches) fn undo_side_draft(
@@ -274,7 +279,7 @@ impl Desktop {
         p: Palette,
         cx: &Cx,
     ) -> Option<Stateful<Div>> {
-        let parent = self.summary(key)?.id.clone();
+        let parent = self.summary(key, cx)?.id.clone();
         let until = self.branches.cards.undo.get(&parent)?.0;
         if until <= Instant::now() {
             return None;
@@ -287,8 +292,8 @@ impl Desktop {
             move |s, w, cx| {
                 if s.active != key
                     || s.covered()
-                    || s.summary(key).is_none_or(|row| row.id != parent)
-                    || s.side_row(&parent, false).is_some()
+                    || s.summary(key, cx).is_none_or(|row| row.id != parent)
+                    || s.side_row(&parent, false, cx).is_some()
                     || s.branches.pending(&parent, false).is_some()
                     || s.branches
                         .cards
@@ -332,8 +337,8 @@ impl Desktop {
                         cx,
                         move |s, _, cx| {
                             if s.active == key
-                                && s.side_shown(key)
-                                && s.summary(key).is_some_and(|row| row.id == owner)
+                                && s.side_shown(key, cx)
+                                && s.summary(key, cx).is_some_and(|row| row.id == owner)
                                 && s.branches.pending(&owner, false).is_none()
                                 && let Some(e) = s.branches.cards.drafts.get_mut(&owner)
                                 && e.draft.comments.get(index) == Some(&expected)
@@ -345,7 +350,9 @@ impl Desktop {
                     )),
             );
         }
-        let mut controls = row().gap(px(4.)).child(self.side_settings(key, p).flex_1());
+        let mut controls = row()
+            .gap(px(4.))
+            .child(self.side_settings(key, p, cx).flex_1());
         if let Some(reason) = self.configuration.blocked(Some(parent)) {
             controls = controls.child(caption(reason, p));
         } else if !editor.draft.outgoing_text().trim().is_empty() {

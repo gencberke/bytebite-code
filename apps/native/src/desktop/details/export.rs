@@ -112,22 +112,22 @@ pub(super) struct Feedback {
 }
 
 impl Desktop {
-    fn export_target(&self) -> Option<Export> {
-        let state = self.valid_details()?;
+    fn export_target(&self, cx: &App) -> Option<Export> {
+        let state = self.valid_details(cx)?;
         let tab = self.tabs.get(&state.key)?;
         let control = tab.control()?;
         if !self.online
             || self.covered()
             || self.closing()
             || self.switching_peer
-            || self.storage_unavailable()
+            || self.storage_unavailable(cx)
             || tab.sending.is_some()
             || tab.uncertain
             || tab.opening.is_some()
             || tab.loading.behind
             || tab.archive.is_some()
             || control.epoch != state.epoch
-            || &control.summary != self.summary(state.key)?
+            || &control.summary != self.summary(state.key, cx)?
             || !state.agents_idle
             || !state.tasks.ready()
             || state.tasks.failed()
@@ -143,7 +143,7 @@ impl Desktop {
     }
 
     fn check_messages(&mut self, target: &Export, cx: &mut Cx) {
-        if !target.refresh || self.export_target().as_ref() != Some(target) {
+        if !target.refresh || self.export_target(cx).as_ref() != Some(target) {
             return;
         }
         let Some(state) = self.details.as_mut() else {
@@ -159,7 +159,7 @@ impl Desktop {
             let session = target.session.clone();
             let result = external::update_history(
                 || {
-                    this.update(cx, |s, _| s.export_target().as_ref() == Some(&target))
+                    this.update(cx, |s, cx| s.export_target(cx).as_ref() == Some(&target))
                         .unwrap_or(false)
                 },
                 move |cancelled| {
@@ -180,7 +180,7 @@ impl Desktop {
     }
 
     fn copy_export(&mut self, expected: &Export, label: &'static str, text: &str, cx: &mut Cx) {
-        if self.export_target().as_ref() != Some(expected) {
+        if self.export_target(cx).as_ref() != Some(expected) {
             return;
         }
         let Some(state) = self.details.as_mut() else {
@@ -213,8 +213,8 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn export_state(&self) -> Option<(bool, bool, Option<u32>)> {
-        let target = self.export_target()?;
+    pub(in crate::desktop) fn export_state(&self, cx: &App) -> Option<(bool, bool, Option<u32>)> {
+        let target = self.export_target(cx)?;
         let feedback = &self.details.as_ref()?.export;
         let manual =
             matches!(&feedback.copied, Some((last, CopyNotice::Manual(_))) if *last == target);
@@ -227,17 +227,17 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn export_command_digest(&self) -> Option<String> {
+    pub(in crate::desktop) fn export_command_digest(&self, cx: &App) -> Option<String> {
         use sha2::{Digest, Sha256};
         let (last, CopyNotice::Manual(text)) = self.details.as_ref()?.export.copied.as_ref()?
         else {
             return None;
         };
-        (last == &self.export_target()?).then(|| format!("{:x}", Sha256::digest(text.as_bytes())))
+        (last == &self.export_target(cx)?).then(|| format!("{:x}", Sha256::digest(text.as_bytes())))
     }
 
     pub(super) fn detail_export(&self, state: &State, p: Palette, cx: &Cx) -> Option<Div> {
-        let target = self.export_target()?;
+        let target = self.export_target(cx)?;
         let feedback = &state.export;
         let copy = |label: &'static str, text: &str| {
             let expected = target.clone();

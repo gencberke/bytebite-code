@@ -85,11 +85,17 @@ impl Destination {
         self.same_session(h) && h.turns.iter().any(|t| self.matches(t))
     }
 
-    pub(in crate::desktop) fn valid(&self, desktop: &Desktop, key: TabId, generation: u64) -> bool {
+    pub(in crate::desktop) fn valid(
+        &self,
+        desktop: &Desktop,
+        key: TabId,
+        generation: u64,
+        cx: &App,
+    ) -> bool {
         !desktop.covered()
-            && desktop.visible_conversation(key)
-            && desktop.model.snapshot.epoch == self.epoch
-            && desktop.summary(key).is_some_and(|row| {
+            && desktop.visible_conversation(key, cx)
+            && desktop.model.read(cx).snapshot.epoch == self.epoch
+            && desktop.summary(key, cx).is_some_and(|row| {
                 row.id == self.session
                     && row.archive.is_none()
                     && row.side_chat_expires_at_ms.is_none()
@@ -269,7 +275,7 @@ impl Desktop {
         window: &Window,
         cx: &mut Cx,
     ) {
-        if self.covered() || !self.visible_conversation(key) || delta == px(0.) {
+        if self.covered() || !self.visible_conversation(key, cx) || delta == px(0.) {
             return;
         }
         let Some(tab) = self.tabs.get(&key).filter(|t| t.generation == generation) else {
@@ -294,7 +300,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if !target.valid(self, key, generation) || !self.allow_passage_close(key, cx) {
+        if !target.valid(self, key, generation, cx) || !self.allow_passage_close(key, cx) {
             return;
         }
         let tab = self.tabs.get_mut(&key).unwrap();
@@ -344,7 +350,7 @@ impl Desktop {
                 .await;
             let engine = this.update_in(cx, |this, _, cx| {
                 let state = weak.upgrade()?;
-                if !target.valid(this, key, generation) {
+                if !target.valid(this, key, generation, cx) {
                     return None;
                 }
                 state.update(cx, |s, _| s.open = true);
@@ -377,7 +383,7 @@ impl Desktop {
             .flatten();
             let _ = this.update_in(cx, |this, _, cx| {
                 if let Some(state) = weak.upgrade()
-                    && target.valid(this, key, generation)
+                    && target.valid(this, key, generation, cx)
                 {
                     state.update(cx, |s, _| s.result = Some(result));
                     cx.notify();
@@ -458,7 +464,7 @@ impl Desktop {
             };
             let active = position == reading;
             let label = turn_label(position, title, active);
-            if hover.open && target.valid(self, key, generation) {
+            if hover.open && target.valid(self, key, generation, cx) {
                 let prompt = title
                     .map(str::to_owned)
                     .unwrap_or_else(|| turn_label(position, None, false));

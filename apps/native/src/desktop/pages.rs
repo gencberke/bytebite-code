@@ -231,7 +231,7 @@ impl Desktop {
             || self.covered()
             || self.sidebar_peeking()
             || self.expanded_preview(cx)
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.popover.is_some()
             || window.has_active_dialog(cx)
             || self.visible_tabs().any(|key| {
@@ -246,7 +246,7 @@ impl Desktop {
             && (!page.is_file() || (window.is_window_active() && self.file_selected(page, cx)))
             && self.visible_tabs().any(|key| key == page.tab)
             && self.pages.expanded.as_ref().is_none_or(|id| id == &page.id)
-            && self.summary(page.tab).is_some_and(|s| {
+            && self.summary(page.tab, cx).is_some_and(|s| {
                 s.id == page.session && s.archive.is_none() && s.workspace == page.workspace
             })
             && self
@@ -354,7 +354,7 @@ impl Desktop {
                 // can replace this chat entirely, or omit the original Turn.
                 self.prune_pages(key, cx);
                 if let Some(card) = self.pages.entries.get(&id)
-                    && !self.panel_covers_chat(key, window)
+                    && !self.panel_covers_chat(key, window, cx)
                 {
                     card.expand.focus(window, cx);
                 } else {

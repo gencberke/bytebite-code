@@ -210,27 +210,32 @@ impl Tab {
 }
 
 impl Desktop {
-    pub(super) fn side_turn(&self, key: TabId) -> Option<&TurnOverview> {
+    pub(super) fn side_turn(&self, key: TabId, cx: &App) -> Option<&TurnOverview> {
         // Closing a side chat also needs a fresh background-task and approval state.
         if !self.online || self.tabs.get(&key)?.control().is_none() {
             return None;
         }
-        self.side_stop_turn(key)
+        self.side_stop_turn(key, cx)
     }
 
-    pub(in crate::desktop) fn side_stop_turn(&self, key: TabId) -> Option<&TurnOverview> {
-        let row = self.summary(key)?;
+    pub(in crate::desktop) fn side_stop_turn(&self, key: TabId, cx: &App) -> Option<&TurnOverview> {
+        let row = self.summary(key, cx)?;
         let parent = row.side_chat_parent_id.as_deref()?;
         let tab = self.tabs.get(&key)?;
         if let Some(control) = tab.control() {
-            if !matches_control(control, row, &self.model.snapshot.epoch, Some(parent)) {
+            if !matches_control(
+                control,
+                row,
+                &self.model.read(cx).snapshot.epoch,
+                Some(parent),
+            ) {
                 return None;
             }
             return control.latest_turn.as_ref();
         }
         tab.retained_stop
             .as_deref()
-            .filter(|stop| stop.matches(row, &self.model.snapshot.epoch))
+            .filter(|stop| stop.matches(row, &self.model.read(cx).snapshot.epoch))
             .map(|stop| &stop.turn)
     }
 
@@ -244,7 +249,9 @@ impl Desktop {
     }
 
     fn start_control_read(&mut self, key: TabId, retry: bool, window: &Window, cx: &mut Cx) {
-        let Some(row) = self.summary(key) else { return };
+        let Some(row) = self.summary(key, cx) else {
+            return;
+        };
         let parent = row.side_chat_parent_id.clone();
         if row.archive.is_some()
             || row.side_chat_expires_at_ms.is_some()
@@ -255,7 +262,7 @@ impl Desktop {
             return;
         }
         let session = row.id.clone();
-        let epoch = self.model.snapshot.epoch.clone();
+        let epoch = self.model.read(cx).snapshot.epoch.clone();
         let tab = self.tabs.get_mut(&key).unwrap();
         if tab.control_reading || tab.history.is_some() || tab.archive.is_some() {
             return;
@@ -274,7 +281,8 @@ impl Desktop {
                 if tab.history.is_some() || tab.archive.is_some() {
                     return;
                 }
-                let changed = tab.generation != generation || this.model.snapshot.epoch != epoch;
+                let changed =
+                    tab.generation != generation || this.model.read(cx).snapshot.epoch != epoch;
                 let mut missed = changed;
                 let fresh = result.ok().and_then(Result::ok).and_then(|mut control| {
                     if changed || tab.session.as_ref() != Some(&control.session_id) {
@@ -293,7 +301,7 @@ impl Desktop {
                         missed = true;
                         return None;
                     }
-                    let row = this.model.session(&control.session_id)?;
+                    let row = this.model.read(cx).session(&control.session_id)?;
                     matches_control(&control, row, &epoch, parent.as_deref()).then_some(control)
                 });
                 let Some(control) = fresh else {

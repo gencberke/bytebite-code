@@ -63,13 +63,13 @@ impl Saved {
         self.index < self.entries.len() && draft.comments.starts_with(&self.entries)
     }
 
-    pub(super) fn current(&self, desktop: &Desktop, key: TabId) -> bool {
+    pub(super) fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
         desktop.tabs.get(&key).is_some_and(|tab| {
             tab.generation == self.generation
                 && tab.session == self.session
                 && tab.archive.is_none()
                 && self.session.as_ref().is_none_or(|id| {
-                    desktop.summary(key).is_some_and(|row| {
+                    desktop.summary(key, cx).is_some_and(|row| {
                         &row.id == id && row.archive.is_none() && row.side_chat_parent_id.is_none()
                     })
                 })
@@ -132,10 +132,10 @@ impl Desktop {
         let tab = &self.tabs[&key];
         let p = self.palette;
         let entries: Rc<[ReviewComment]> = tab.draft.comments.clone().into();
-        let editable = !self.composer_read_only(key)
+        let editable = !self.composer_read_only(key, cx)
             && tab.archive.is_none()
             && tab.sending.is_none()
-            && self.can_change_context(key)
+            && self.can_change_context(key, cx)
             && !self.editing_queue(key)
             && !self.editing_passage(key);
         let excerpt = |text: &str| {
@@ -228,7 +228,7 @@ impl Desktop {
             || tab.archive.is_some()
             || self.editing_queue(key)
             || tab.sending.is_some()
-            || !self.can_change_context(key)
+            || !self.can_change_context(key, cx)
             || tab.intake.busy()
             || tab.pending_branch.is_some()
             || tab.input.read(cx).is_composing()
@@ -240,7 +240,7 @@ impl Desktop {
         }
         let mut next = tab.draft.clone();
         if edit(&mut next)? {
-            if !self.is_side(key) {
+            if !self.is_side(key, cx) {
                 self.composers
                     .edit(&tab.editor, &next)
                     .map_err(|err| format!("Could not save the draft. {err}"))?;
@@ -258,7 +258,7 @@ impl Desktop {
         item: &HistoryItem,
         cx: &Cx,
     ) -> Option<Stateful<Div>> {
-        let chat = self.summary(key)?;
+        let chat = self.summary(key, cx)?;
         let parent = chat.side_chat_parent_id.as_ref()?;
         if chat.side_chat_expires_at_ms.is_some()
             || !item.completed
@@ -266,7 +266,12 @@ impl Desktop {
             || item.session_id != chat.id
             || item.child_item_id.is_some()
             || item.text.preview.trim().is_empty()
-            || self.model.session(parent)?.side_chat_parent_id.is_some()
+            || self
+                .model
+                .read(cx)
+                .session(parent)?
+                .side_chat_parent_id
+                .is_some()
         {
             return None;
         }
@@ -290,13 +295,13 @@ impl Desktop {
                 cx,
                 move |this, w, cx| {
                     if this.covered()
-                        || !this.active_conversation(key)
+                        || !this.active_conversation(key, cx)
                         || this.closing()
                         || !this.online
                     {
                         return;
                     }
-                    let Some(chat) = this.summary(key).filter(|s| {
+                    let Some(chat) = this.summary(key, cx).filter(|s| {
                         s.side_chat_parent_id.as_ref() == Some(&parent)
                             && s.side_chat_expires_at_ms.is_none()
                     }) else {
@@ -327,6 +332,7 @@ impl Desktop {
                     };
                     let Some(target) = this
                         .model
+                        .read(cx)
                         .session(&parent)
                         .filter(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
                     else {

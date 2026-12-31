@@ -292,10 +292,10 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
 
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(super) fn driver_sibling_row(&self, id: &str) -> Option<String> {
+    pub(super) fn driver_sibling_row(&self, id: &str, cx: &App) -> Option<String> {
         let owner = self.sidebar_state.computers.source(1)?;
         let epoch = &owner.snapshot.epoch;
-        self.listed_peer(&owner.peer, epoch, id).then(|| {
+        self.listed_peer(&owner.peer, epoch, id, cx).then(|| {
             format!(
                 "remote-session-{}",
                 json!([owner.peer.activity_id(), epoch, id])
@@ -386,17 +386,17 @@ impl Desktop {
         Some((0, self.tabs.get(&self.active)?.ordinary_session()?))
     }
 
-    pub(super) fn rebuild_sidebar(&mut self) {
+    pub(super) fn rebuild_sidebar(&mut self, cx: &App) {
         self.activity = self
             .sidebar_state
-            .preference(&self.model)
+            .preference(self.model.read(cx))
             .is_some_and(|s| s["view"] == "activity");
         self.sidebar_state.provider_colors =
-            theme::appearance_from_settings(&self.model.settings).provider_colors;
+            theme::appearance_from_settings(&self.model.read(cx).settings).provider_colors;
         let layout = if self.activity {
             match self
                 .sidebar_state
-                .preference(&self.model)
+                .preference(self.model.read(cx))
                 .and_then(|s| s["cards"]["layout"].as_str())
             {
                 Some("compact") => "compact",
@@ -412,7 +412,7 @@ impl Desktop {
             .map(|(source, id)| (source, id.to_owned()));
         let selected = selected.as_ref().map(|(source, id)| (*source, id.as_str()));
         let sections = self.sidebar_state.grouped(
-            &self.model,
+            self.model.read(cx),
             self.activity,
             selected.filter(|s| s.0 == 0).map(|s| s.1),
         );
@@ -446,7 +446,7 @@ impl Desktop {
     }
 
     fn unfold_session(&mut self, id: &str, window: &Window, cx: &mut Cx) {
-        if let Some(session) = self.model.session(id)
+        if let Some(session) = self.model.read(cx).session(id)
             && !self.activity
         {
             let group = if session.pinned {
@@ -472,7 +472,7 @@ impl Desktop {
                     .any(|row| matches!(row,Row::Session{source: 0,session,..} if session==id))
             });
         }
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         if let Some(id) = selected
             && let Some(i) = self
                 .sidebar_rows
@@ -484,12 +484,12 @@ impl Desktop {
     }
 
     // The local command palette can only dispatch local Session IDs.
-    pub(super) fn adjacent_session(&self, direction: i8) -> Option<String> {
-        self.adjacent_target(direction, true).map(|(_, id)| id)
+    pub(super) fn adjacent_session(&self, direction: i8, cx: &App) -> Option<String> {
+        self.adjacent_target(direction, true, cx).map(|(_, id)| id)
     }
 
     pub(super) fn step_sidebar(&mut self, direction: i8, window: &mut Window, cx: &mut Cx) {
-        let Some((source, session)) = self.adjacent_target(direction, false) else {
+        let Some((source, session)) = self.adjacent_target(direction, false, cx) else {
             return;
         };
         if source == 0 {
@@ -501,10 +501,15 @@ impl Desktop {
         }
     }
 
-    fn adjacent_target(&self, direction: i8, local_only: bool) -> Option<(usize, String)> {
+    fn adjacent_target(
+        &self,
+        direction: i8,
+        local_only: bool,
+        cx: &App,
+    ) -> Option<(usize, String)> {
         let selected = self.selected_sidebar_entry().map(|(source, id)| {
             let session = if source == 0 {
-                self.selection_target(Some(id.to_owned()))
+                self.selection_target(Some(id.to_owned()), cx)
                     .unwrap_or_else(|| id.to_owned())
             } else {
                 id.to_owned()
@@ -515,11 +520,11 @@ impl Desktop {
         let mut ids: Vec<(usize, String)> = if !self.activity && direction != 0 {
             self.sidebar_state
                 .computers
-                .inputs(&self.model)
+                .inputs(self.model.read(cx))
                 .enumerate()
                 .take_while(|(source, _)| !local_only || *source == 0)
                 .flat_map(|(source, (_, snapshot, _))| {
-                    activity::groups(snapshot, &self.model.settings, false, now)
+                    activity::groups(snapshot, &self.model.read(cx).settings, false, now)
                         .into_iter()
                         .flat_map(|group| group.sessions)
                         .map(move |id| (source, id))
@@ -534,7 +539,7 @@ impl Desktop {
                 .map(|id| ("local", id));
             let all = activity::ActivityFilters::default();
             activity::merged_with_checkouts(
-                state.computers.inputs(&self.model),
+                state.computers.inputs(self.model.read(cx)),
                 activity::ActivityGrouping::default(),
                 now,
                 if self.activity { &state.filters } else { &all },
@@ -573,7 +578,7 @@ impl Desktop {
     ) {
         let mut setting = self
             .sidebar_state
-            .preference(&self.model)
+            .preference(self.model.read(cx))
             .filter(|s| s.is_object())
             .cloned()
             .unwrap_or_else(|| json!({}));
@@ -706,7 +711,7 @@ impl Desktop {
                                 if group.starts_with("projects:") {
                                     this.schedule_layout(window, cx);
                                 }
-                                this.rebuild_sidebar();
+                                this.rebuild_sidebar(cx);
                                 cx.notify();
                             },
                         )
@@ -777,6 +782,7 @@ impl Desktop {
                                 }
                                 let Some(root) = this
                                     .model
+                                    .read(cx)
                                     .snapshot
                                     .projects
                                     .iter()
@@ -857,17 +863,51 @@ impl Desktop {
             }) => {
                 let owner = self.sidebar_state.computers.source(*source);
                 let snapshot = match (source, owner) {
-                    (0, _) => &self.model.snapshot,
+                    (0, _) => &self.model.read(cx).snapshot,
                     (_, Some(owner)) => &owner.snapshot,
                     _ => return div().into_any_element(),
                 };
+                let control_id = owner.map_or_else(
+                    || format!("session-{session}"),
+                    |o| {
+                        format!(
+                            "remote-session-{}",
+                            json!([o.peer.activity_id(), o.snapshot.epoch, session])
+                        )
+                    },
+                );
+                let identity = format!("preview-{}-{}-{control_id}", self.activity, snapshot.epoch);
+                let anchor = tip::mount(
+                    identity,
+                    |cx| tip::Key {
+                        slot: slot.into(),
+                        session: session.clone(),
+                        epoch: owner
+                            .map_or(&self.model.read(cx).snapshot, |o| &o.snapshot)
+                            .epoch
+                            .clone(),
+                        peer: owner.map(|o| o.peer.clone()),
+                        activity: self.activity,
+                    },
+                    window,
+                    cx,
+                );
+                let snapshot = owner.map_or(&self.model.read(cx).snapshot, |o| &o.snapshot);
                 let Some(s) = snapshot.sessions.get(*index).filter(|s| s.id == *session) else {
                     return div().into_any_element();
                 };
                 column()
                     .w_full()
                     .pb(px(2.))
-                    .child(self.sidebar_session(s, owner, (*background, layout), slot, window, cx))
+                    .child(self.sidebar_session(
+                        s,
+                        owner,
+                        (*background, layout),
+                        control_id,
+                        anchor,
+                        window,
+                        cx,
+                    ))
                     .into_any_element()
             }
             Some(Row::Page {
@@ -888,7 +928,7 @@ impl Desktop {
                             cx,
                             move |this, _, cx| {
                                 this.show_counts.insert(group.clone(), next);
-                                this.rebuild_sidebar();
+                                this.rebuild_sidebar(cx);
                                 cx.notify();
                             },
                         )
@@ -905,7 +945,7 @@ impl Desktop {
                             cx,
                             move |this, _, cx| {
                                 this.show_counts.remove(&group);
-                                this.rebuild_sidebar();
+                                this.rebuild_sidebar(cx);
                                 cx.notify();
                             },
                         )
@@ -927,9 +967,10 @@ impl Desktop {
         s: &SessionSummary,
         owner: Option<&crate::peer::ActivityComputer>,
         (background, layout): (bool, &str),
-        slot: usize,
+        control_id: String,
+        anchor: Entity<std::rc::Rc<tip::Trigger>>,
         window: &mut Window,
-        cx: &mut Cx,
+        cx: &Cx,
     ) -> Div {
         let touch = window.last_input_was_touch();
         let p = sidebar_palette(self.palette);
@@ -950,14 +991,14 @@ impl Desktop {
         let (age, next_age) = activity::age_with_deadline(s.last_activity_at_ms, now);
         let cards = self
             .sidebar_state
-            .preference(&self.model)
+            .preference(self.model.read(cx))
             .map(|setting| &setting["cards"])
             .unwrap_or(&Value::Null);
         let compact = layout == "compact";
         use SessionState::*;
-        let reads = owner.map_or(&self.model.reads, |o| &o.reads);
+        let reads = owner.map_or(&self.model.read(cx).reads, |o| &o.reads);
         let status = Indicator::for_session(s, background, now, reads, p);
-        let snapshot = owner.map_or(&self.model.snapshot, |o| &o.snapshot);
+        let snapshot = owner.map_or(&self.model.read(cx).snapshot, |o| &o.snapshot);
         let project = s
             .project_id
             .as_ref()
@@ -1140,16 +1181,6 @@ impl Desktop {
         };
         let target = s.id.clone();
         let remote = owner.map(|o| (o.peer.clone(), o.snapshot.epoch.clone()));
-        let control_id = owner.map_or_else(
-            || format!("session-{target}"),
-            |o| {
-                format!(
-                    "remote-session-{}",
-                    json!([o.peer.activity_id(), o.snapshot.epoch, target])
-                )
-            },
-        );
-        let identity = format!("preview-{}-{}-{control_id}", self.activity, snapshot.epoch);
         let mut control = action(control_id, label, p, cx, move |this, w, cx| {
             if let Some((peer, epoch)) = &remote {
                 this.open_listed_peer(peer, epoch, &target, w, cx);
@@ -1179,19 +1210,7 @@ impl Desktop {
         let control = control.when(owner.is_none() && !selected, |d| {
             d.key_context("DriverOtherSession")
         });
-        let (control, mounted) = tip::trigger(
-            control,
-            identity,
-            || tip::Key {
-                slot: slot.into(),
-                session: s.id.clone(),
-                epoch: snapshot.epoch.clone(),
-                peer: owner.map(|o| o.peer.clone()),
-                activity: self.activity,
-            },
-            window,
-            cx,
-        );
+        let (control, mounted) = tip::trigger(control, anchor, cx);
         let position = |button: Stateful<Div>, right: f32| {
             button
                 .size(px(24.))
@@ -1271,7 +1290,7 @@ impl Desktop {
         let archive = quick_archive.then(|| {
             let target = s.id.clone();
             let title = s.title.clone();
-            let epoch = self.model.snapshot.epoch.clone();
+            let epoch = self.model.read(cx).snapshot.epoch.clone();
             let button = icon(
                 format!("session-archive-{target}"),
                 format!("Archive {title}"),
@@ -1284,9 +1303,10 @@ impl Desktop {
                         || !this.activity
                         || this.closing()
                         || this.popover.is_some()
-                        || this.model.snapshot.epoch != epoch
+                        || this.model.read(cx).snapshot.epoch != epoch
                         || !this
                             .model
+                            .read(cx)
                             .session(&target)
                             .is_some_and(|row| row.archive.is_none() && row.title == title)
                     {
@@ -1367,6 +1387,7 @@ impl Desktop {
             let highlight = which == usage::Panel::Updates
                 && self
                     .model
+                    .read(cx)
                     .snapshot
                     .provider_updates
                     .entries
@@ -1385,7 +1406,8 @@ impl Desktop {
             } else {
                 glyph
             };
-            let mut label = usage::label(which, &self.model);
+            let mut label =
+                usage::label(which, self.model.read(cx), self.usage_watch.awaiting_sample);
             if which == usage::Panel::Usage
                 && let Some((hint, critical)) = &self.usage_watch.closest
             {
@@ -1678,14 +1700,14 @@ impl tip::List for Desktop {
         &mut self.sidebar_state.preview
     }
 
-    fn row<'a>(&'a self, key: &tip::Key, w: &mut Window, cx: &mut Cx) -> Option<tip::Row<'a>> {
+    fn row<'a>(&'a self, key: &tip::Key, w: &mut Window, cx: &'a mut Cx) -> Option<tip::Row<'a>> {
         if self.activity != key.activity
             || (self.covered() && !self.on_remote_tab())
             || self.search.is_some()
             || self.closing()
             || self.popover.is_some()
             || self.sidebar_state.session_edit.is_some()
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.expanded_preview(cx)
             || (!self.sidebar && self.sidebar_state.peek != peek::Peek::Open)
             || self.modal_blocks_input(w, cx)
@@ -1699,7 +1721,7 @@ impl tip::List for Desktop {
         }
         let (computer, snapshot) =
             match &key.peer {
-                None if self.online => (0, &self.model.snapshot),
+                None if self.online => (0, &self.model.read(cx).snapshot),
                 Some(peer) => {
                     let (slot, owner) =
                         self.sidebar_state.computers.items.iter().enumerate().find(

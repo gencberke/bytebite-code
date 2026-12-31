@@ -59,7 +59,7 @@ impl Source {
             || tab.generation != self.generation
             || tab.opening.is_some()
             || tab.session.as_ref() != Some(&self.session)
-            || desktop.model.snapshot.epoch != self.epoch
+            || desktop.model.read(cx).snapshot.epoch != self.epoch
             || history.control.epoch != self.epoch
             || history.control.session_id != self.session
         {
@@ -140,7 +140,7 @@ impl Desktop {
         let source = Source {
             key,
             generation: tab.generation,
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
             session: item.session_id.clone(),
             turn: item.turn_id.clone(),
             item: item.id.clone(),

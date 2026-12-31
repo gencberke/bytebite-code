@@ -86,27 +86,33 @@ fn ready(row: &SessionSummary) -> bool {
 }
 
 impl Desktop {
-    pub(super) fn selection_target(&self, session: Option<String>) -> Option<String> {
+    pub(super) fn selection_target(&self, session: Option<String>, cx: &App) -> Option<String> {
         let id = session?;
         self.model
+            .read(cx)
             .session(&id)
             .and_then(|s| s.side_chat_parent_id.clone())
             .or(Some(id))
     }
 
-    pub(super) fn is_side(&self, key: TabId) -> bool {
-        self.summary(key)
+    pub(super) fn is_side(&self, key: TabId, cx: &App) -> bool {
+        self.summary(key, cx)
             .is_some_and(|s| s.side_chat_parent_id.is_some())
     }
 
-    pub(super) fn fork_point(&self, key: TabId, turn: Option<&TurnOverview>) -> Option<String> {
-        let source = self.summary(key)?;
+    pub(super) fn fork_point(
+        &self,
+        key: TabId,
+        turn: Option<&TurnOverview>,
+        cx: &App,
+    ) -> Option<String> {
+        let source = self.summary(key, cx)?;
         if !ready(source)
             || source
                 .provider_conversation_reference
                 .as_deref()?
                 .is_empty()
-            || !self.check(key)?.capabilities.fork
+            || !self.check(key, cx)?.capabilities.fork
         {
             return None;
         }
@@ -139,7 +145,7 @@ impl Desktop {
     ) {
         if self.covered()
             || self.active != key
-            || self.summary(key).is_none_or(|s| s.id != source)
+            || self.summary(key, cx).is_none_or(|s| s.id != source)
             || self.branches.pending(source, true).is_some()
         {
             return;
@@ -149,9 +155,9 @@ impl Desktop {
                 .history
                 .as_ref()
                 .and_then(|h| h.turns.iter().find(|t| t.id == point))
-                .and_then(|t| self.fork_point(key, Some(t)))
+                .and_then(|t| self.fork_point(key, Some(t), cx))
         } else {
-            self.fork_point(key, None)
+            self.fork_point(key, None, cx)
         };
         if now.as_deref() != Some(point) {
             self.notice =
@@ -198,12 +204,17 @@ impl Desktop {
         // Read-only checks remain available when launch settings have
         // changed. Only a new menu fork can originate from another tab.
         if !matches!(&fresh, Some(Intent::Fork { .. }))
-            && self.summary(key).is_none_or(|s| s.id != parent)
+            && self.summary(key, cx).is_none_or(|s| s.id != parent)
         {
             return;
         }
         if fresh.is_some() {
-            if self.model.session(parent).is_none_or(|s| !ready(s)) {
+            if self
+                .model
+                .read(cx)
+                .session(parent)
+                .is_none_or(|s| !ready(s))
+            {
                 return;
             }
             if let Err(reason) = authorize(parent, &self.configuration) {
@@ -221,7 +232,7 @@ impl Desktop {
                 return;
             }
         }
-        let origin = self.branch_origin();
+        let origin = self.branch_origin(cx);
         let result = self.branches.client_mut().and_then(|client| match fresh {
             Some(intent) => client.start(id.into(), intent),
             None => client.check(id).map(|()| id.to_owned()),
@@ -292,7 +303,7 @@ impl Desktop {
     }
 
     pub(super) fn sync_branches(&mut self, window: &mut Window, cx: &mut Cx) {
-        self.sync_fork_reads();
+        self.sync_fork_reads(cx);
         self.sync_close(window, cx);
         // A Session event can arrive before a launch receipt. Keep its own
         // interrupt and requests available while the original Send is checked.
@@ -303,7 +314,7 @@ impl Desktop {
             .filter(|op| {
                 !op.fork()
                     && op.destination().is_none()
-                    && self.side_row(op.source(), false).is_some()
+                    && self.side_row(op.source(), false, cx).is_some()
             })
             .map(|op| op.source().to_owned())
             .collect::<Vec<_>>();
@@ -317,7 +328,12 @@ impl Desktop {
             };
             // A removed destination has no projected row. Its durable
             // opening can still be verified against the surviving source.
-            if self.model.session(dest).is_some_and(|row| !op.matches(row)) {
+            if self
+                .model
+                .read(cx)
+                .session(dest)
+                .is_some_and(|row| !op.matches(row))
+            {
                 self.notice = Some("The created session does not match its source.".into());
                 continue;
             }
@@ -342,7 +358,9 @@ impl Desktop {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.branches.verifying.remove(&token);
                     match result {
-                        Ok(Ok(checked)) if checked.epoch() == this.model.snapshot.epoch => {
+                        Ok(Ok(checked))
+                            if checked.epoch() == this.model.read(cx).snapshot.epoch =>
+                        {
                             this.open_verified_branch(&token, checked, window, cx);
                         }
                         // A later model update can retry verification. Never spin
@@ -389,7 +407,10 @@ impl Desktop {
             });
             return;
         }
-        let Some(row) = op.destination().and_then(|dest| self.model.session(dest)) else {
+        let Some(row) = op
+            .destination()
+            .and_then(|dest| self.model.read(cx).session(dest))
+        else {
             return;
         };
         if !op.matches(row) {
@@ -400,13 +421,14 @@ impl Desktop {
             .branches
             .origins
             .get(token)
-            .is_some_and(|o| o.current(self))
+            .is_some_and(|o| o.current(self, cx))
             && !self.covered()
             && !self.closing()
             && self.popover.is_none()
             && row.side_chat_expires_at_ms.is_none()
             && self
                 .model
+                .read(cx)
                 .session(op.source())
                 .is_some_and(|s| ready(s) && (!op.fork() || relatives::child_of(s, row)));
         let op = match self
@@ -432,7 +454,7 @@ impl Desktop {
 
     pub(super) fn branch_actions(&self, key: TabId, p: Palette, cx: &Cx) -> Div {
         let mut buttons = row().gap(px(2.));
-        let Some(source) = self.summary(key) else {
+        let Some(source) = self.summary(key, cx) else {
             return buttons;
         };
         if let Some(parent) = &source.side_chat_parent_id {
@@ -448,6 +470,7 @@ impl Desktop {
         if let Some(fork) = &source.fork
             && self
                 .model
+                .read(cx)
                 .session(&fork.source_id)
                 .is_some_and(|s| relatives::child_of(s, source))
         {
@@ -458,8 +481,9 @@ impl Desktop {
                 p,
                 cx,
                 move |this, w, cx| {
-                    if this.summary(key).is_some_and(|child| {
+                    if this.summary(key, cx).is_some_and(|child| {
                         this.model
+                            .read(cx)
                             .session(&parent)
                             .is_some_and(|s| relatives::child_of(s, child))
                     }) {
@@ -481,7 +505,7 @@ impl Desktop {
                     move |this, _, cx| this.check_launch(key, &token, cx),
                 ));
             }
-        } else if let Some(point) = self.fork_point(key, None) {
+        } else if let Some(point) = self.fork_point(key, None, cx) {
             let source = source.id.clone();
             buttons = buttons.child(icon(
                 format!("fork-session-{key}"),
@@ -496,15 +520,15 @@ impl Desktop {
     }
 
     pub(super) fn side_undo_toast(&self, key: TabId, p: Palette, cx: &Cx) -> Option<Div> {
-        let parent = &self.summary(key)?.id;
+        let parent = &self.summary(key, cx)?.id;
         if self.active != key || self.branches.closing.contains_key(parent) {
             return None;
         }
         let undo = if let Some(undo) = self.undo_side_draft(key, p, cx) {
             undo
         } else {
-            let chat = self.side_row(parent, true)?.id.clone();
-            if !self.can_undo_side(parent, &chat) {
+            let chat = self.side_row(parent, true, cx)?.id.clone();
+            if !self.can_undo_side(parent, &chat, cx) {
                 return None;
             }
             button(
@@ -535,13 +559,13 @@ impl Desktop {
     ) -> Div {
         let mut buttons = row().gap(px(4.)).flex_wrap();
         let Some(source) = self
-            .summary(key)
+            .summary(key, cx)
             .filter(|s| s.id == turn.session_id && s.side_chat_parent_id.is_none())
         else {
             return buttons;
         };
         if self.branches.pending(&source.id, true).is_none()
-            && let Some(point) = self.fork_point(key, Some(turn))
+            && let Some(point) = self.fork_point(key, Some(turn), cx)
         {
             let source = source.id.clone();
             buttons = buttons.child(icon(

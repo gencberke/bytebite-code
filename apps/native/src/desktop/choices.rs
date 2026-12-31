@@ -9,11 +9,11 @@ use super::*;
 use bytebite_code_contracts::ProviderCheck;
 
 impl Desktop {
-    pub(super) fn check_accounts_on_focus(&mut self) {
-        let snapshot = &self.model.snapshot;
+    pub(super) fn check_accounts_on_focus(&mut self, cx: &App) {
+        let snapshot = &self.model.read(cx).snapshot;
         if !self.online
             || self.closing()
-            || self.storage_unavailable()
+            || self.storage_unavailable(cx)
             || snapshot.runtime_recovery_error.is_some()
             || self.configuration.changing_draft()
         {
@@ -51,7 +51,7 @@ impl Desktop {
     }
 
     pub(super) fn sync_initial_provider(&mut self, cx: &mut Cx) {
-        if let Some(draft) = &self.model.snapshot.draft
+        if let Some(draft) = &self.model.read(cx).snapshot.draft
             && self.projects.pinned(draft)
         {
             self.initial_provider.picked();
@@ -64,8 +64,13 @@ impl Desktop {
             || self.initial_provider.confirming_permissions;
         let can_select = self.online
             && !self.closing()
-            && !self.storage_unavailable()
-            && self.model.snapshot.runtime_recovery_error.is_none()
+            && !self.storage_unavailable(cx)
+            && self
+                .model
+                .read(cx)
+                .snapshot
+                .runtime_recovery_error
+                .is_none()
             && self.configuration.blocked(None).is_none()
             && !self.initial_provider.deferred
             && self.tabs.get(&self.active).is_some_and(|tab| {
@@ -79,7 +84,7 @@ impl Desktop {
             });
         let Some(selection) = self
             .initial_provider
-            .observe(can_select, &self.model.snapshot)
+            .observe(can_select, &self.model.read(cx).snapshot)
         else {
             return;
         };
@@ -100,34 +105,51 @@ impl Desktop {
         }
     }
 
-    pub(super) fn summary(&self, key: TabId) -> Option<&SessionSummary> {
-        self.model.session(self.tabs.get(&key)?.session.as_deref()?)
+    pub(super) fn summary<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a SessionSummary> {
+        self.model
+            .read(cx)
+            .session(self.tabs.get(&key)?.session.as_deref()?)
     }
 
-    pub(super) fn check(&self, key: TabId) -> Option<&ProviderCheck> {
+    pub(super) fn check<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a ProviderCheck> {
         let instance = match self.tabs.get(&key)?.session.as_ref() {
-            Some(session) => &self.model.session(session)?.provider_instance,
-            None => &self.model.snapshot.draft.as_ref()?.provider_instance,
+            Some(session) => &self.model.read(cx).session(session)?.provider_instance,
+            None => {
+                &self
+                    .model
+                    .read(cx)
+                    .snapshot
+                    .draft
+                    .as_ref()?
+                    .provider_instance
+            }
         };
-        self.model.check(instance)
+        self.model.read(cx).check(instance)
     }
 
-    pub(super) fn selection(&self, key: TabId) -> Option<&ModelSelection> {
+    pub(super) fn selection<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a ModelSelection> {
         match self.tabs.get(&key)?.session.as_ref() {
             Some(session) => {
-                let s = self.model.session(session)?;
+                let s = self.model.read(cx).session(session)?;
                 Some(
                     s.next_model_selection
                         .as_ref()
                         .unwrap_or(&s.latest_model_selection),
                 )
             }
-            None => self.model.snapshot.draft.as_ref()?.selection.as_ref(),
+            None => self
+                .model
+                .read(cx)
+                .snapshot
+                .draft
+                .as_ref()?
+                .selection
+                .as_ref(),
         }
     }
 
-    pub(super) fn work_modes(&self, key: TabId) -> Option<WorkModes> {
-        if let Some(s) = self.summary(key) {
+    pub(super) fn work_modes(&self, key: TabId, cx: &App) -> Option<WorkModes> {
+        if let Some(s) = self.summary(key, cx) {
             s.next_work_modes.clone().or_else(|| {
                 self.tabs[&key]
                     .history
@@ -140,13 +162,14 @@ impl Desktop {
             })
         } else {
             self.model
+                .read(cx)
                 .snapshot
                 .draft
                 .as_ref()
                 .and_then(|d| d.work_modes.clone())
         }
         .or_else(|| {
-            self.check(key)?
+            self.check(key, cx)?
                 .work_mode_catalog
                 .as_ref()
                 .map(|m| m.default_modes.clone())
@@ -196,9 +219,14 @@ impl Desktop {
         .detach();
     }
 
-    fn selection_command(&self, key: TabId, selection: ModelSelection) -> Option<Command> {
+    fn selection_command(
+        &self,
+        key: TabId,
+        selection: ModelSelection,
+        cx: &App,
+    ) -> Option<Command> {
         if let Some(session_id) = self.tabs[&key].session.clone() {
-            let check = self.check(key)?;
+            let check = self.check(key, cx)?;
             Some(Command::ConfigureSessionModel {
                 command_id: id(),
                 session_id,
@@ -207,7 +235,7 @@ impl Desktop {
                 model_selection: selection,
             })
         } else {
-            let d = self.model.snapshot.draft.as_ref()?;
+            let d = self.model.read(cx).snapshot.draft.as_ref()?;
             Some(Command::Configure {
                 command_id: id(),
                 workspace: d.workspace.clone(),

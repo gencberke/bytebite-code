@@ -527,7 +527,8 @@ impl Inspector {
 
     pub fn sync(
         &mut self,
-        session: Option<&SessionSummary>,
+        model: &Entity<crate::connection::Model>,
+        session: Option<&str>,
         saved: Option<&SavedPanel>,
         palette: Palette,
         window: &mut Window,
@@ -545,7 +546,8 @@ impl Inspector {
             list.remeasure();
         }
         self.palette = palette;
-        let Some(session) = session else {
+        let id = session;
+        let Some(session) = id.and_then(|id| model.read(cx).session(id)) else {
             self.save_panel(cx);
             self.visible = false;
             self.suspend_editor();
@@ -568,6 +570,11 @@ impl Inspector {
             .is_some_and(|old| old.archived != archived);
         if switching {
             self.save_panel(cx);
+        }
+        let session = id
+            .and_then(|id| model.read(cx).session(id))
+            .expect("saving the panel cannot change the projection");
+        if switching {
             self.restore_panel(session);
             self.suspend_editor();
             self.editor = self

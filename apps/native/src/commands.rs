@@ -266,8 +266,8 @@ impl Commands {
     #[allow(clippy::too_many_arguments)]
     pub fn sync(
         &mut self,
-        model: &Model,
-        session: Option<&SessionSummary>,
+        source: &gpui::Entity<Model>,
+        session: Option<&str>,
         text: &str,
         cursor_byte: usize,
         palette: Palette,
@@ -285,7 +285,8 @@ impl Commands {
             self.hide(cx);
             return;
         };
-        let target = Target::read(model, session);
+        let model = source.read(cx);
+        let target = Target::read(model, session.and_then(|id| model.session(id)));
         if !token.files && (target.instance.is_empty() || target.workspace.is_empty()) {
             self.hide(cx);
             return;

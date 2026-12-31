@@ -300,7 +300,7 @@ impl Desktop {
             && item.work.as_ref().is_some_and(|w| w.change_count <= 1)
             && matches!(action.kind, Read | Edit | Create)
             && let Some(path) = action.path.as_deref().filter(|path| !path.contains("://"))
-            && let Some(summary) = self.summary(key).filter(|s| s.id == item.session_id)
+            && let Some(summary) = self.summary(key, cx).filter(|s| s.id == item.session_id)
             && let Some(reference) = links::reference(path, &summary.workspace)
         {
             let session = item.session_id.clone();
@@ -383,7 +383,7 @@ impl Desktop {
         };
         let Some(history) = tab.history.as_ref().filter(|h| {
             tab.opening.is_none()
-                && (!copy || h.control.epoch == self.model.snapshot.epoch)
+                && (!copy || h.control.epoch == self.model.read(cx).snapshot.epoch)
                 && (h.current_tool(&request) || (snapshot && h.current_output_prefix(&request)))
         }) else {
             if copy {
@@ -461,7 +461,7 @@ impl Desktop {
                     .filter(|t| t.generation == generation && t.opening.is_none())
                     .and_then(|t| t.history.as_mut())
                     .filter(|h| {
-                        (!copy || h.control.epoch == this.model.snapshot.epoch)
+                        (!copy || h.control.epoch == this.model.read(cx).snapshot.epoch)
                             && (h.current_tool(&request)
                                 || (snapshot && h.current_output_prefix(&request)))
                     })
@@ -910,7 +910,7 @@ impl Desktop {
                 .text_size(px(p.code_size))
                 .text_color(color)
                 .font_family(
-                    theme::Fonts::from_settings(&self.model.settings)
+                    theme::Fonts::from_settings(&self.model.read(cx).settings)
                         .code
                         .families[0],
                 )
@@ -1185,7 +1185,7 @@ impl Desktop {
         if self.tabs[&key].archive.is_none()
             && kind != "delete"
             && !path.contains("://")
-            && let Some(summary) = self.summary(key).filter(|s| s.id == item.session_id)
+            && let Some(summary) = self.summary(key, cx).filter(|s| s.id == item.session_id)
             && let Some(reference) = links::reference(path, &summary.workspace)
         {
             let session = item.session_id.clone();
@@ -1289,7 +1289,7 @@ impl Desktop {
                         .bg(p.code)
                         .text_size(px(p.code_size))
                         .font_family(
-                            theme::Fonts::from_settings(&self.model.settings)
+                            theme::Fonts::from_settings(&self.model.read(cx).settings)
                                 .code
                                 .families[0],
                         )

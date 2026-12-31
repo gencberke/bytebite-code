@@ -50,7 +50,7 @@ mod definition;
 mod fields;
 mod frame;
 mod shapes;
-mod theme;
+pub mod theme;
 mod worm_road;
 
 pub use art::{
@@ -223,8 +223,16 @@ impl Scene {
         visible: bool,
         cx: &mut Context<Self>,
     ) {
+        self.configure_resolved(theme::resolve(settings, dark), visible, cx);
+    }
+
+    pub fn configure_resolved(
+        &mut self,
+        resolved: theme::ResolvedSettings,
+        visible: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.preview = None;
-        let resolved = theme::resolve(settings, dark);
         self.follow_system = resolved.follow_system;
         let revealed = !self.visible && visible;
         self.visible = visible;

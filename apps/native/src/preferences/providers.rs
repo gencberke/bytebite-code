@@ -218,7 +218,7 @@ impl Preferences {
     pub fn review_removal(
         &mut self,
         request: &RemovalRequest,
-        model: &Model,
+        model: &Entity<Model>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -246,7 +246,7 @@ impl Preferences {
         {
             return;
         }
-        let reviewed = self.affected_sessions(model, instance);
+        let reviewed = self.affected_sessions(model.read(cx), instance);
         if self.onboarding && request.profile.is_none() && reviewed.is_empty() {
             window.focus(&self.step_focus[self.step as usize], cx);
             self.send_to(
@@ -288,14 +288,14 @@ impl Preferences {
             .collect()
     }
 
-    pub fn recheck_removal(&mut self, model: &Model, cx: &mut Context<Self>) {
+    pub fn recheck_removal(&mut self, model: &Entity<Model>, cx: &mut Context<Self>) {
         if let Some(ProfileForm::Remove {
             instance,
             reviewed,
             saving: None,
             ..
         }) = &self.profile_form
-            && self.affected_sessions(model, instance) != **reviewed
+            && self.affected_sessions(model.read(cx), instance) != **reviewed
         {
             self.profile_form = None;
             cx.notify();

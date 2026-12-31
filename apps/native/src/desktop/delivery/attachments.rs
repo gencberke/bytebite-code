@@ -31,10 +31,11 @@ impl Tab {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn can_change_context(&self, key: TabId) -> bool {
+    pub(in crate::desktop) fn can_change_context(&self, key: TabId, cx: &App) -> bool {
         let tab = &self.tabs[&key];
         tab.editor.loaded()
-            && (!tab.uncertain || (!self.is_side(key) && tab.receipts.independent_edit(&tab.draft)))
+            && (!tab.uncertain
+                || (!self.is_side(key, cx) && tab.receipts.independent_edit(&tab.draft)))
     }
 
     /// An explicit receipt check never dispatches the saved message. Stay on
@@ -48,9 +49,9 @@ impl Desktop {
         if self.closing()
             || self.covered()
             || self.pages.is_expanded()
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.popover.is_some()
-            || !self.visible_conversation(key)
+            || !self.visible_conversation(key, cx)
             || !self.tabs.get(&key).is_some_and(|tab| {
                 tab.uncertain
                     && !tab.checking_delivery
@@ -61,7 +62,7 @@ impl Desktop {
         {
             return;
         }
-        if !self.persist(key) {
+        if !self.persist(key, cx) {
             cx.notify();
             return;
         }

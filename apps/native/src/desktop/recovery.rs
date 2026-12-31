@@ -158,7 +158,7 @@ impl Desktop {
     fn replace_snapshot(&mut self, mut model: Model, window: &mut Window, cx: &mut Cx) {
         // A subscription gap does not cancel an interrupt in the local
         // engine. Hold duplicate clicks until its normal deadline or rejection.
-        if self.model.snapshot.epoch != model.snapshot.epoch {
+        if self.model.read(cx).snapshot.epoch != model.snapshot.epoch {
             self.cancel_pending_copies(cx);
             self.stops.clear();
             self.task_stops = Default::default();
@@ -168,16 +168,18 @@ impl Desktop {
         self.responses.reconnect(&model.snapshot.epoch);
 
         self.notifications.connected(&model);
-        if self.model.snapshot.epoch == model.snapshot.epoch
+        if self.model.read(cx).snapshot.epoch == model.snapshot.epoch
             && let Some(next) = &model.snapshot.draft
         {
-            self.reconcile_branch(next);
+            self.reconcile_branch(next, cx);
         }
         let was_offline = !self.online;
-        let settings_changed = self.model.settings.sequence != model.settings.sequence;
-        model.reads = std::mem::take(&mut self.model.reads);
+        let settings_changed = self.model.read(cx).settings.sequence != model.settings.sequence;
+        model.reads = self
+            .model
+            .update(cx, |old, _| std::mem::take(&mut old.reads));
         model.reads.reconcile(
-            &self.model.snapshot,
+            &self.model.read(cx).snapshot,
             &model.snapshot,
             chrono::Utc::now().timestamp_millis(),
         );
@@ -187,7 +189,8 @@ impl Desktop {
         self.reconcile_removals(&model, window, cx);
         // A new Session can still be waiting for its first listing. Only
         // retire ordinary tabs and selections that were previously listed.
-        let gone = |id: &str| self.model.session(id).is_some() && model.session(id).is_none();
+        let gone =
+            |id: &str| self.model.read(cx).session(id).is_some() && model.session(id).is_none();
         let active = self
             .tabs
             .get(&self.focused_tab())
@@ -203,25 +206,27 @@ impl Desktop {
             })
             .collect();
         let reload_history = !missing.is_empty()
-            || self.model.snapshot.epoch != model.snapshot.epoch
-            || self.model.snapshot.sequence != model.snapshot.sequence;
+            || self.model.read(cx).snapshot.epoch != model.snapshot.epoch
+            || self.model.read(cx).snapshot.sequence != model.snapshot.sequence;
         // An unchanged subscription cannot hide a different archive occurrence.
         if reload_history {
             self.release_undo_focus(window, cx);
             self.sidebar_state.undo = Default::default();
         }
-        let new_epoch = self.model.snapshot.epoch != model.snapshot.epoch;
-        self.model = model;
+        let new_epoch = self.model.read(cx).snapshot.epoch != model.snapshot.epoch;
+        self.model.update(cx, |current, _| *current = model);
         self.observe_app_channel(window, cx);
         if new_epoch {
             self.pause_updated_notice();
             self.usage_watch.updated = Default::default();
         }
         self.observe_status_requests(new_epoch, cx);
-        self.task_stops.observed(self.model.snapshot.sequence);
+        self.task_stops
+            .observed(self.model.read(cx).snapshot.sequence);
         let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
         self.refresh_activity_checkouts(cx);
-        self.awake.sync(&self.model.settings, &self.model.snapshot);
+        self.awake
+            .sync(&self.model.read(cx).settings, &self.model.read(cx).snapshot);
         self.reconcile_panels(!new_epoch, cx);
         self.online = true;
         self.reconcile_queue_edits(window, cx);
@@ -230,11 +235,11 @@ impl Desktop {
         // transcript revision is unchanged. Preserve the pending read,
         // scroll anchor and live page in that case.
         if reload_history || settings_changed || sidebar_changed {
-            self.rebuild_sidebar();
+            self.rebuild_sidebar(cx);
         }
         if reload_history {
             self.pages.clear();
-            self.invalidate_detail_tasks();
+            self.invalidate_detail_tasks(cx);
             for reader in
                 std::iter::once(&self.inspector).chain(self.other_panel.as_ref().map(|p| &p.view))
             {
@@ -266,16 +271,18 @@ impl Desktop {
                         && tab
                             .session
                             .as_deref()
-                            .and_then(|id| self.model.session(id))
+                            .and_then(|id| self.model.read(cx).session(id))
                             .is_some_and(|s| s.archive.is_none())
                     {
                         tab.archive = None;
                     }
                     tab.archive_restore = None;
                     tab.retain_stop(
-                        tab.session.as_deref().and_then(|id| self.model.session(id)),
-                        &self.model.snapshot.epoch,
-                        self.model.snapshot.sequence,
+                        tab.session
+                            .as_deref()
+                            .and_then(|id| self.model.read(cx).session(id)),
+                        &self.model.read(cx).snapshot.epoch,
+                        self.model.read(cx).snapshot.sequence,
                     );
                     if let Some(history) = &mut tab.history {
                         // Never offer Stop from an old roster during recovery,

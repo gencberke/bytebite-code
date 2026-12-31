@@ -88,11 +88,11 @@ impl Desktop {
         true
     }
 
-    fn available_place(&self, index: usize) -> bool {
+    fn available_place(&self, index: usize, cx: &App) -> bool {
         match self.navigation.places.get(index) {
             Some(Place::Local(session)) => {
                 if session.as_deref().is_some_and(|id| {
-                    self.model.session(id).is_none_or(|row| {
+                    self.model.read(cx).session(id).is_none_or(|row| {
                         row.archive.is_some() || row.side_chat_parent_id.is_some()
                     })
                 }) {
@@ -110,7 +110,7 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn navigation_target(&self, back: bool) -> Option<usize> {
+    pub(in crate::desktop) fn navigation_target(&self, back: bool, cx: &App) -> Option<usize> {
         let nav = &self.navigation;
         if !self.online
             || nav.deferred_selection
@@ -133,7 +133,7 @@ impl Desktop {
                 }
                 Place::Reader(r) => self.readers.selected() == Some((&r.peer, &r.target)),
             };
-            !current && self.available_place(index)
+            !current && self.available_place(index, cx)
         };
         // An archived or unconfirmed tab has no visit of its own.
         let index = if back {
@@ -173,7 +173,7 @@ impl Desktop {
             && !self.pages.is_expanded()
             && !self.modal_blocks_input(w, cx)
             && self.can_select_tab(cx)
-            && self.available_place(index)
+            && self.available_place(index, cx)
     }
 
     fn can_leave_page(&self, cx: &App) -> bool {
@@ -181,7 +181,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn navigate(&mut self, back: bool, w: &mut Window, cx: &mut Cx) {
-        let Some(index) = self.navigation_target(back) else {
+        let Some(index) = self.navigation_target(back, cx) else {
             return;
         };
         if !self.can_select_tab(cx) || !self.can_leave_page(cx) || !self.dismiss(cx) {

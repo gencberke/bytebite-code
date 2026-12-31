@@ -1,12 +1,12 @@
 use super::*;
 
 impl Desktop {
-    pub(super) fn side_settings(&self, key: TabId, p: Palette) -> Div {
-        let Some(s) = self.summary(key) else {
+    pub(super) fn side_settings(&self, key: TabId, p: Palette, cx: &App) -> Div {
+        let Some(s) = self.summary(key, cx) else {
             return div();
         };
         let active = s.latest_turn_status.is_active();
-        let check = self.check(key);
+        let check = self.check(key, cx);
         let catalog = check.and_then(|c| c.work_mode_catalog.as_ref());
         let modes = if active {
             self.tabs[&key]
@@ -71,7 +71,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let p = self.palette;
-        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+        let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return div();
         };
         let mut card = column()
@@ -84,7 +84,7 @@ impl Desktop {
         if let Some(focus) = self.branches.cards.focus.get(&parent) {
             card = card.track_focus(focus);
         }
-        let child = self.side_key(&parent);
+        let child = self.side_key(&parent, cx);
         if let Some(inspector) = self.strip_for(key) {
             card = card.child(inspector.update(cx, |view, cx| view.tabs(cx)));
         }
@@ -109,11 +109,11 @@ impl Desktop {
                         p,
                         cx,
                         move |s, w, cx| {
-                            if s.active == key && s.side_shown(key) {
+                            if s.active == key && s.side_shown(key, cx) {
                                 s.check_launch(key, &token, cx);
                                 // The check button leaves the tree immediately.
                                 // Keep focus in this card without stealing it on a late reply.
-                                if let Some(child) = s.side_of(key) {
+                                if let Some(child) = s.side_of(key, cx) {
                                     s.focus_conversation(child, w, cx);
                                 } else if let Some(focus) = s.branches.cards.focus.get(&parent_id) {
                                     focus.focus(w, cx);
@@ -129,7 +129,7 @@ impl Desktop {
         }
         if let Some(child) = child {
             let time = self
-                .summary(child)
+                .summary(child, cx)
                 .and_then(|s| chrono::DateTime::from_timestamp_millis(s.created_at_ms as i64))
                 .map(|date| {
                     date.with_timezone(&chrono::Local)
@@ -152,7 +152,7 @@ impl Desktop {
                     .child(self.conversation(child, width, w, cx)),
             );
         }
-        if self.side_row(&parent, false).is_some() {
+        if self.side_row(&parent, false, cx).is_some() {
             return card.child(button(
                 format!("reload-side-{key}"),
                 "Open side chat",
@@ -176,12 +176,12 @@ impl Desktop {
 }
 
 impl Desktop {
-    pub(in crate::desktop) fn side_status(&self, key: TabId) -> &'static str {
-        let Some(row) = self.summary(key) else {
+    pub(in crate::desktop) fn side_status(&self, key: TabId, cx: &App) -> &'static str {
+        let Some(row) = self.summary(key, cx) else {
             return "New";
         };
         let parent = &row.id;
-        let child = self.side_row(parent, false);
+        let child = self.side_row(parent, false, cx);
         let draft = if let Some(chat) = child {
             self.tabs
                 .values()
@@ -209,8 +209,8 @@ impl Desktop {
         p: Palette,
         cx: &Cx,
     ) -> Option<Stateful<Div>> {
-        let parent = &self.summary(key)?.id;
-        let child = self.side_row(parent, false);
+        let parent = &self.summary(key, cx)?.id;
+        let child = self.side_row(parent, false, cx);
         let opening = self.branches.pending(parent, false);
         let draft = if let Some(chat) = child {
             self.tabs
@@ -223,7 +223,7 @@ impl Desktop {
         if draft.is_none() && child.is_none() && opening.is_none() {
             return None;
         }
-        let status = self.side_status(key);
+        let status = self.side_status(key, cx);
         let preview = draft
             .and_then(|d| {
                 if !d.text.trim().is_empty() {

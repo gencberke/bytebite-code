@@ -26,7 +26,7 @@ impl Desktop {
         !self.conversation_replaced()
             && self
                 .visible_tabs()
-                .filter_map(|key| self.panel_for(key))
+                .filter_map(|key| self.panel_for(key, cx))
                 .any(|panel| panel.read(cx).expanded_file())
     }
 
@@ -64,7 +64,7 @@ impl Desktop {
                 .search
                 .as_ref()
                 .is_none_or(|search| search.read(cx).is_find())
-            && self.visible_conversation(key)
+            && self.visible_conversation(key, cx)
     }
 
     pub(super) fn dismiss(&mut self, cx: &mut Cx) -> bool {
@@ -187,7 +187,7 @@ impl Desktop {
                     tab.input.update(cx, |input, cx| {
                         input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
                     });
-                    self.persist(self.active);
+                    self.persist(self.active, cx);
                 }
             }
         }
@@ -201,8 +201,8 @@ impl Desktop {
             .get(&self.active)
             .filter(|_| {
                 !self.covered()
-                    && !self.composer_read_only(self.active)
-                    && !self.is_side(self.active)
+                    && !self.composer_read_only(self.active, cx)
+                    && !self.is_side(self.active, cx)
                     && !self.side_focused(window, cx)
                     && self.popover.is_none()
             })
@@ -214,7 +214,9 @@ impl Desktop {
         self.suggestions.update(cx, |list, cx| match editor {
             Some((text, cursor)) => list.sync(
                 &self.model,
-                self.summary(self.active),
+                self.tabs
+                    .get(&self.active)
+                    .and_then(|t| t.session.as_deref()),
                 text,
                 cursor,
                 self.palette,
@@ -257,7 +259,7 @@ impl Desktop {
                     input.set_value(navigation::editor_text(text), window, cx);
                     input.set_selected_range(*cursor_byte..*cursor_byte, cx);
                 });
-                self.persist(self.active);
+                self.persist(self.active, cx);
             }
             CommandsEvent::Manage {
                 instance,
@@ -292,6 +294,7 @@ impl Desktop {
             .unwrap_or(BranchTarget::Draft);
         let revision = if tab.session.is_none() {
             self.model
+                .read(cx)
                 .snapshot
                 .draft
                 .as_ref()
@@ -348,10 +351,16 @@ impl Desktop {
                     CheckoutEvent::Notice(message) => this.notice = Some(message.clone()),
                     CheckoutEvent::Pending(request) => {
                         if !this.configuration.changing_draft()
-                            && this.model.snapshot.draft.as_ref().is_some_and(|draft| {
-                                Some(&draft.work_mode_revision) == revision.as_ref()
-                                    && draft.workspace_choice.is_none()
-                            })
+                            && this
+                                .model
+                                .read(cx)
+                                .snapshot
+                                .draft
+                                .as_ref()
+                                .is_some_and(|draft| {
+                                    Some(&draft.work_mode_revision) == revision.as_ref()
+                                        && draft.workspace_choice.is_none()
+                                })
                             && let Some(tab) =
                                 this.tabs.get_mut(&key).filter(|tab| tab.session.is_none())
                         {
@@ -375,6 +384,7 @@ impl Desktop {
                                     .is_some_and(|tab| tab.session.is_none() && tab.draft == draft)
                                 && this
                                     .model
+                                    .read(cx)
                                     .snapshot
                                     .draft
                                     .as_ref()

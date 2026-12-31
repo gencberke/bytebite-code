@@ -10,14 +10,15 @@ pub(super) struct Wait {
 }
 
 impl Desktop {
-    pub(super) fn sync_fork_reads(&mut self) {
+    pub(super) fn sync_fork_reads(&mut self, cx: &App) {
         self.branches.inherited.retain(|key, view| {
             self.tabs
                 .get(key)
                 .and_then(|tab| tab.session.as_deref())
-                .and_then(|id| self.model.session(id))
+                .and_then(|id| self.model.read(cx).session(id))
                 .is_some_and(|row| {
-                    view.matches(row, &self.model.snapshot.epoch) && view.visible(&self.model)
+                    view.matches(row, &self.model.read(cx).snapshot.epoch)
+                        && view.visible(self.model.read(cx))
                 })
         });
         self.branches.waits.retain(|key, wait| {
@@ -28,11 +29,15 @@ impl Desktop {
             else {
                 return false;
             };
-            let session = tab.session.as_deref().and_then(|id| self.model.session(id));
+            let session = tab
+                .session
+                .as_deref()
+                .and_then(|id| self.model.read(cx).session(id));
             if session.is_none_or(|s| {
                 !s.latest_turn_status.is_active() || s.provider_conversation_reference.is_some()
             }) || self
                 .model
+                .read(cx)
                 .snapshot
                 .storage
                 .as_ref()
@@ -94,13 +99,14 @@ impl Desktop {
                 let outcome = if !this.online
                     || this
                         .model
+                        .read(cx)
                         .snapshot
                         .storage
                         .as_ref()
                         .is_some_and(|s| s.error.is_some())
                     || this
-                        .summary(key)
-                        .is_none_or(|s| !opening.matches(s, &this.model.snapshot.epoch))
+                        .summary(key, cx)
+                        .is_none_or(|s| !opening.matches(s, &this.model.read(cx).snapshot.epoch))
                 {
                     Err(UNKNOWN.into())
                 } else {
@@ -128,7 +134,7 @@ impl Desktop {
         failed: Restoration,
         cx: &mut Cx,
     ) -> Result<(), String> {
-        if !self.persist(key) {
+        if !self.persist(key, cx) {
             return Err(RESTORE.into());
         }
         let tab = self.tabs.get_mut(&key).unwrap();

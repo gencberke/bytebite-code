@@ -145,7 +145,7 @@ impl Desktop {
         let mut text = match turn.status {
             TurnStatus::Working
                 if self
-                    .summary(key)
+                    .summary(key, cx)
                     .and_then(|s| s.worktree.as_ref())
                     .is_some_and(|t| {
                         t.state == bytebite_code_contracts::SessionWorktreeState::Provisioning
@@ -186,7 +186,7 @@ impl Desktop {
             let model = &turn.model_id.preview;
             if !model.is_empty() {
                 let label = self
-                    .check(key)
+                    .check(key, cx)
                     .and_then(|c| c.availability.as_ref())
                     .and_then(|a| a.models.iter().find(|m| m.id == *model))
                     .map_or(model, |m| &m.label);

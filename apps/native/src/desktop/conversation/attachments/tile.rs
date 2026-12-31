@@ -84,6 +84,7 @@ impl Desktop {
         request: Request,
         fallback: Div,
         number: Option<usize>,
+        cx: &App,
     ) -> impl IntoElement + use<> {
         let tab = &self.tabs[&key];
         let scope = match &request {
@@ -104,7 +105,8 @@ impl Desktop {
         Tile {
             key: format!(
                 "thumb/{key}/{}/{:?}/{scope}",
-                tab.generation, self.model.snapshot.epoch
+                tab.generation,
+                self.model.read(cx).snapshot.epoch
             ),
             engine: self.host.workspace.clone(),
             request,
@@ -120,6 +122,7 @@ impl Desktop {
         label: String,
         index: usize,
         p: Palette,
+        cx: &App,
     ) -> Div {
         let fallback = column()
             .items_center()
@@ -139,14 +142,14 @@ impl Desktop {
         if !self.online
             || self.closing()
             || self.covered()
-            || !self.visible_conversation(key)
-            || self.attachment_open()
+            || !self.visible_conversation(key, cx)
+            || self.attachment_open(cx)
             || tab.archive.is_some()
             || id.is_empty()
             || tab
                 .session
                 .as_deref()
-                .is_some_and(|session| !self.local_attachment_session(key, session))
+                .is_some_and(|session| !self.local_attachment_session(key, session, cx))
         {
             return frame.child(fallback);
         }
@@ -158,6 +161,7 @@ impl Desktop {
             },
             fallback,
             Some(index),
+            cx,
         ))
     }
 
@@ -168,12 +172,13 @@ impl Desktop {
         item: &str,
         file: &MessageAttachment,
         p: Palette,
+        cx: &App,
     ) -> Div {
         let frame = div().size(px(16.)).flex_none();
         let fallback = div().child(mark("image-square", 16., p.muted));
         if self.active != key
-            || !self.local_attachment_session(key, session)
-            || self.attachment_open()
+            || !self.local_attachment_session(key, session, cx)
+            || self.attachment_open(cx)
             || item.is_empty()
             || file.id.is_empty()
         {
@@ -188,6 +193,7 @@ impl Desktop {
             }),
             fallback,
             None,
+            cx,
         ))
     }
 }

@@ -7,6 +7,7 @@ pub(super) struct State {
     watch: UsageWatch,
     resource_tip: Option<EntityId>,
     pub(super) reading_resources: bool,
+    pub(super) awaiting_sample: bool,
     pub(super) closest: Option<(String, bool)>,
     settings_limits: bool,
     clock: Option<(i64, Task<()>)>,
@@ -21,6 +22,7 @@ impl State {
             watch,
             resource_tip: None,
             reading_resources: false,
+            awaiting_sample: false,
             closest: None,
             settings_limits: false,
             clock: None,
@@ -38,7 +40,11 @@ impl Desktop {
         let tip = cx.new(|_| {
             gpui_component::tooltip::Tooltip::element(move |_, cx| {
                 reader.upgrade().map_or_else(String::new, |desktop| {
-                    usage::label(usage::Panel::Resources, &desktop.read(cx).model)
+                    usage::label(
+                        usage::Panel::Resources,
+                        desktop.read(cx).model.read(cx),
+                        desktop.read(cx).usage_watch.awaiting_sample,
+                    )
                 })
             })
         });
@@ -64,7 +70,7 @@ impl Desktop {
     pub(super) fn observe_status_requests(&self, reset: bool, cx: &mut Cx) {
         if reset || self.status_requests.read(cx).has_pending() {
             self.status_requests.update(cx, |requests, cx| {
-                if requests.observed(self.model.snapshot.sequence, reset) {
+                if requests.observed(self.model.read(cx).snapshot.sequence, reset) {
                     cx.notify();
                 }
             });
@@ -90,7 +96,9 @@ impl Desktop {
         let visible = self.update_visible(window);
         let now = Instant::now();
         let state = &mut self.usage_watch;
-        let deadline = state.updated.observe(&self.model.snapshot, visible, now);
+        let deadline = state
+            .updated
+            .observe(&self.model.read(cx).snapshot, visible, now);
         if state.updated_timer.as_ref().map(|(at, _)| *at) == deadline {
             return;
         }
@@ -104,11 +112,12 @@ impl Desktop {
                     this.usage_watch.updated_timer = None;
                     let now = Instant::now();
                     let visible = this.update_visible(window);
-                    let snapshot = &this.model.snapshot;
+                    let snapshot = &this.model.read(cx).snapshot;
                     let notice = &mut this.usage_watch.updated;
                     notice.observe(snapshot, visible, now);
                     for id in notice.take_due(now) {
                         let queued = this.status_requests.update(cx, |requests, cx| {
+                            let snapshot = &this.model.read(cx).snapshot;
                             let queued = requests.dismiss_success(
                                 &snapshot.epoch,
                                 &snapshot.provider_updates,
@@ -150,7 +159,7 @@ impl Desktop {
         let reading = self.usage_watch.visible && online && resources;
         if reading && !self.usage_watch.reading_resources {
             // Do not present the last closed generation as a current sample.
-            self.model.resources = None;
+            self.usage_watch.awaiting_sample = true;
         }
         self.usage_watch.reading_resources = reading;
         self.usage_watch.watch.update(
@@ -174,7 +183,7 @@ impl Desktop {
         self.usage_watch.settings_limits = settings;
         let popup = self.popover == Some(Popover::Usage);
         let cards = settings || popup;
-        if !cards && self.model.snapshot.usage_limits.is_empty() {
+        if !cards && self.model.read(cx).snapshot.usage_limits.is_empty() {
             if self.usage_watch.closest.take().is_some() {
                 cx.notify();
             }
@@ -182,7 +191,7 @@ impl Desktop {
             return;
         }
         let now = chrono::Utc::now().timestamp_millis();
-        let limits = usage::UsageView::at(&self.model, now);
+        let limits = usage::UsageView::at(self.model.read(cx), now);
         let deadline = limits.deadline(now, cards);
         let closest = limits.closest();
         // Snapshot changes already refresh Settings. Only reproject on entry

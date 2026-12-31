@@ -191,7 +191,12 @@ impl Desktop {
         if tab.history.is_none() {
             tab.loading.behind = false;
         }
-        tab.enqueue(&self.model.snapshot.epoch, position, destination, false);
+        tab.enqueue(
+            &self.model.read(cx).snapshot.epoch,
+            position,
+            destination,
+            false,
+        );
         if let Some(intent) = &mut tab.loading.pending
             && intent.position.is_some()
             && intent.destination.is_none()
@@ -224,7 +229,7 @@ impl Desktop {
             _ => None,
         };
         #[cfg(feature = "driver")]
-        let fail_history = if self.is_side(key) {
+        let fail_history = if self.is_side(key, cx) {
             acceptance::side_history_fault()
         } else {
             acceptance::main_history_fault()
@@ -276,12 +281,12 @@ impl Desktop {
     ) {
         // An event subscription failure does not invalidate a bounded read
         // from this same local engine. Admission and answers remain offline.
-        let valid = self.model.snapshot.epoch == intent.epoch;
+        let valid = self.model.read(cx).snapshot.epoch == intent.epoch;
         let can_retry = self.online && !self.closing();
         let abandoned = intent.reveal.as_ref().is_some_and(|request| {
             key != self.active
                 || !self.visible_find(cx)
-                || !self.visible_conversation(key)
+                || !self.visible_conversation(key, cx)
                 || !self
                     .search
                     .as_ref()
@@ -289,7 +294,7 @@ impl Desktop {
                     .is_some_and(|live| request.as_ptr() == std::rc::Rc::as_ptr(live))
         });
         let destination_valid = intent.destination.as_ref().is_none_or(|d| match d {
-            Destination::Turn(turn) => turn.valid(self, key, intent.generation),
+            Destination::Turn(turn) => turn.valid(self, key, intent.generation, cx),
             Destination::Task(task) => task.valid(self, key, window, cx),
         });
         let Some(tab) = self.tabs.get_mut(&key) else {
@@ -401,7 +406,7 @@ impl Desktop {
         // Re-read the current scroll anchor, not the original destination.
         let generation = tab.generation;
         let session = tab.session.clone();
-        let epoch = self.model.snapshot.epoch.clone();
+        let epoch = self.model.read(cx).snapshot.epoch.clone();
         let archive = tab.archive.as_ref().map(|row| row.details.archived_at_ms);
         tab.loading.wake = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor()
@@ -413,13 +418,13 @@ impl Desktop {
                         && t.loading.behind
                         && this.online
                         && t.session == session
-                        && this.model.snapshot.epoch == epoch
+                        && this.model.read(cx).snapshot.epoch == epoch
                         && t.archive.as_ref().map(|row| row.details.archived_at_ms) == archive
                 }) else {
                     return;
                 };
                 tab.enqueue(
-                    &this.model.snapshot.epoch,
+                    &this.model.read(cx).snapshot.epoch,
                     tab.reader_anchor().map(|a| a.0),
                     None,
                     true,

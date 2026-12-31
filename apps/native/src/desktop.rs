@@ -224,7 +224,7 @@ pub struct Desktop {
     task_stops: details::TaskStops,
     restarts: conversation::restart::Restarts,
     notifications: bytebite_code_native::notifications::Notifications,
-    model: Model,
+    model: Entity<Model>,
     _connection: Connection,
     _receive: Task<()>,
     dispatch: bytebite_code_native::dispatch::Dispatch,
@@ -307,12 +307,12 @@ pub struct Desktop {
 }
 
 impl Desktop {
-    pub(crate) fn prepare_for_quit(&mut self) {
+    pub(crate) fn prepare_for_quit(&mut self, cx: &App) {
         if self.close_phase == lifetime::Phase::Restarting {
             // The history and application locks may already belong to the new process.
             return;
         }
-        self.flush_drafts();
+        self.flush_drafts(cx);
         self.flush_layout();
         self.pages.clear();
         self.awake.end();
@@ -340,7 +340,12 @@ impl Desktop {
         );
         // Inputs read their caret policy at construction. Their theme observers
         // activate after this update, too late to see the initial theme change.
-        style.sync(&model, palette, window, cx);
+        style.sync(
+            theme::appearance_from_settings(&model.settings),
+            palette,
+            window,
+            cx,
+        );
         let (notifications, clicks) = bytebite_code_native::notifications::Notifications::new(
             window.is_window_active() && window.is_visible(),
         );
@@ -571,7 +576,7 @@ impl Desktop {
             upgrade_notice: host.show_upgrade_notice(),
             host,
             composers,
-            model,
+            model: cx.new(|_| model),
             _connection: connection,
             _receive: receive,
             dispatch,
@@ -649,8 +654,8 @@ impl Desktop {
             archive_heading: cx.focus_handle().tab_stop(true),
             focus,
         };
-        this.rebuild_sidebar();
-        this.panel_store.connect(&this.model);
+        this.rebuild_sidebar(cx);
+        this.panel_store.connect(this.model.read(cx));
         this.reconcile_panels(true, cx);
         this.open(None, true, window, cx);
         this.restore_project(true, cx);
@@ -690,7 +695,7 @@ impl Desktop {
             }
             if window.is_window_active() {
                 this.refresh_detail_changes(true, cx);
-                this.check_accounts_on_focus();
+                this.check_accounts_on_focus(cx);
                 this.refresh_activity_checkouts(cx);
             }
             if window.is_window_active() && !cfg!(feature = "acceptance") {
@@ -749,7 +754,11 @@ impl Desktop {
                                     .get(&this.active)
                                     .and_then(|tab| tab.session.as_deref())
                                     == Some(id)
-                                    && this.model.session(id).is_some_and(|s| s.archive.is_none())
+                                    && this
+                                        .model
+                                        .read(cx)
+                                        .session(id)
+                                        .is_some_and(|s| s.archive.is_none())
                             });
                         if !allowed || !this.send(Purpose::StopTask, command.clone(), cx) {
                             this.inspector.update(cx, |view, cx| {
@@ -766,8 +775,8 @@ impl Desktop {
                     InspectorEvent::ExpandHtml(id) => this.expand_file(id, window, cx),
                     InspectorEvent::SideChat(id) => {
                         let key = this.active;
-                        if this.summary(key).is_some_and(|s| &s.id == id)
-                            && this.side_tool_available(key)
+                        if this.summary(key, cx).is_some_and(|s| &s.id == id)
+                            && this.side_tool_available(key, cx)
                         {
                             this.open_side(key, window, cx);
                         }
@@ -780,7 +789,7 @@ impl Desktop {
                         comment,
                     } => {
                         let key = this.active;
-                        let matches = this.summary(key).is_some_and(|session| {
+                        let matches = this.summary(key, cx).is_some_and(|session| {
                             &session.id == session_id
                                 && &session.workspace == workspace
                                 && session.archive.is_none()
@@ -823,11 +832,11 @@ impl Desktop {
                         let valid = this.online
                             && !this.closing()
                             && this.show_inspector
-                            && &this.model.snapshot.epoch == epoch
+                            && &this.model.read(cx).snapshot.epoch == epoch
                             && this
-                                .summary(this.active)
+                                .summary(this.active, cx)
                                 .is_some_and(|s| &s.id == parent && s.archive.is_none())
-                            && this.model.session(child).is_some_and(|s| {
+                            && this.model.read(cx).session(child).is_some_and(|s| {
                                 s.archive.is_none()
                                     && s.delegated_by
                                         .as_ref()
@@ -873,8 +882,8 @@ impl Desktop {
                 .update(cx, |v, cx| v.forget_session(session_id, cx));
         }
         self.configuration.remove(session_id);
-        self.forget_inherited_source(session_id);
-        self.forget_side(session_id);
+        self.forget_inherited_source(session_id, cx);
+        self.forget_side(session_id, cx);
         if let Some(key) = self
             .tabs
             .iter()
@@ -912,13 +921,13 @@ impl Desktop {
         }
         let mut batch = Batch::default();
         for event in events {
-            let change = self.model.change(&event);
+            let change = self.model.read(cx).change(&event);
             self.observe_request_change(&event, window, cx);
             self.sidebar_state.undo.observe(&event);
             use EngineUpdate::*;
             match &event.update {
                 CheckoutSwitched { .. } => self.before_checkout(cx),
-                DraftChanged { draft: Some(next) } => self.reconcile_branch(next),
+                DraftChanged { draft: Some(next) } => self.reconcile_branch(next, cx),
                 BackgroundTaskChanged { session_id, task } => {
                     if let Some(details) = &mut self.details {
                         details.task_changed(session_id, task, event.sequence);
@@ -960,7 +969,8 @@ impl Desktop {
             }
             if let Some(session) = change.active_summary {
                 if change.appeared || change.restored || change.moved {
-                    batch.new_activity_workspace |= self.new_activity_workspace(&session.workspace);
+                    batch.new_activity_workspace |=
+                        self.new_activity_workspace(&session.workspace, cx);
                 }
                 if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
                     t.archive
@@ -1014,7 +1024,7 @@ impl Desktop {
                         tab.loading.behind = false;
                     }
                     tab.loading.record(&event);
-                    if tab.observe_fallback(&event, &self.model) {
+                    if tab.observe_fallback(&event, self.model.read(cx)) {
                         batch.controls.insert(key);
                     }
                     if tab.loading.behind {
@@ -1027,7 +1037,10 @@ impl Desktop {
                     }
                 }
             }
-            if self.notifications.event(&event, &self.model.settings) {
+            if self
+                .notifications
+                .event(&event, &self.model.read(cx).settings)
+            {
                 if self.preferences.read(cx).showing_notifications() {
                     self.preferences.update(cx, |_, cx| cx.notify());
                 }
@@ -1036,15 +1049,20 @@ impl Desktop {
             let panels = change.setting == Some(crate::inspector::PANEL_SETTING);
             let updates_changed = change.provider_updates;
             batch.changes.record(change);
-            self.model.apply(event);
+            if matches!(event.update, EngineUpdate::ResourceUsageChanged { .. }) {
+                self.usage_watch.awaiting_sample = false;
+            }
+            self.model.update(cx, |model, _| model.apply(event));
             if updates_changed {
                 // Updating and Updated for the same version can arrive in a
                 // single batch. Retire the old deadline before the next paint.
-                self.usage_watch
-                    .updated
-                    .observe(&self.model.snapshot, false, Instant::now());
+                self.usage_watch.updated.observe(
+                    &self.model.read(cx).snapshot,
+                    false,
+                    Instant::now(),
+                );
             }
-            if panels && self.panel_store.setting(&self.model) {
+            if panels && self.panel_store.setting(self.model.read(cx)) {
                 self.reset_panels(cx);
             }
         }
@@ -1085,7 +1103,7 @@ impl Desktop {
         }
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
-        self.pages.retain_current(&self.tabs, &self.model);
+        self.pages.retain_current(&self.tabs, self.model.read(cx));
         let redraw = !text_only || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.load(key, None, window, cx);
@@ -1094,8 +1112,9 @@ impl Desktop {
             self.read_fallback_control(key, window, cx);
         }
         if sidebar {
-            self.awake.sync(&self.model.settings, &self.model.snapshot);
-            self.rebuild_sidebar();
+            self.awake
+                .sync(&self.model.read(cx).settings, &self.model.read(cx).snapshot);
+            self.rebuild_sidebar(cx);
             let gone: Vec<_> = self
                 .tabs
                 .iter()
@@ -1104,7 +1123,7 @@ impl Desktop {
                         .as_ref()
                         .filter(|s| {
                             t.archive.is_none()
-                                && self.model.session(s).is_none()
+                                && self.model.read(cx).session(s).is_none()
                                 && (t.history.is_some() || archived_while_loading.contains(&k))
                                 && self.composers.confirmed_archived(s)
                         })
@@ -1120,7 +1139,9 @@ impl Desktop {
             }
             self.settle_archive_undo(window, cx);
         }
-        let stop_changed = self.task_stops.observed(self.model.snapshot.sequence);
+        let stop_changed = self
+            .task_stops
+            .observed(self.model.read(cx).snapshot.sequence);
         self.observe_status_requests(false, cx);
         if changes.checkout_or_terminal_turn || new_activity_workspace {
             self.refresh_activity_checkouts(cx);
@@ -1134,7 +1155,7 @@ impl Desktop {
                 && self
                     .preferences
                     .read(cx)
-                    .receipt_observed(self.model.snapshot.sequence));
+                    .receipt_observed(self.model.read(cx).snapshot.sequence));
         if sync {
             self.sync_surface(window, cx);
         } else if changes.membership && (self.settings || self.onboarding()) {
@@ -1160,7 +1181,7 @@ impl Desktop {
                 view.refresh_changes_if(&affected, window, cx)
             });
         }
-        if self.detail_workspace().is_some_and(affected) {
+        if self.detail_workspace(cx).is_some_and(affected) {
             self.refresh_detail_changes(false, cx);
         }
     }
@@ -1170,7 +1191,7 @@ impl Desktop {
     }
 
     fn sync_surface(&mut self, window: &mut Window, cx: &mut Cx) {
-        let palette = Palette::from_settings(&self.model.settings, dark(window));
+        let palette = Palette::from_settings(&self.model.read(cx).settings, dark(window));
         if self.palette.dark != palette.dark {
             Theme::change(
                 if palette.dark {
@@ -1182,17 +1203,24 @@ impl Desktop {
                 cx,
             );
         }
-        self.style.sync(&self.model, palette, window, cx);
+        self.style.sync(
+            theme::appearance_from_settings(&self.model.read(cx).settings),
+            palette,
+            window,
+            cx,
+        );
         self.palette = palette;
         let finished_setup = self.setup_pending
             && self
                 .model
+                .read(cx)
                 .setting("firstRun.completed")
                 .and_then(|v| v.as_bool())
                 == Some(true);
         if finished_setup
             || self
                 .model
+                .read(cx)
                 .snapshot
                 .storage
                 .as_ref()
@@ -1210,6 +1238,7 @@ impl Desktop {
         self.retain_inherited();
         let revision = self
             .model
+            .read(cx)
             .snapshot
             .draft
             .as_ref()
@@ -1232,13 +1261,18 @@ impl Desktop {
         }
         for (&key, tab) in &self.tabs {
             let session = if !covered && self.visible_tabs().any(|k| k == key) {
-                self.summary(key)
+                tab.session.as_deref()
             } else {
                 None
             };
-            tab.media.update(cx, |media, cx| match session {
-                Some(s) => media.begin(Some(&s.id), &s.workspace, cx),
-                None => media.hide(cx),
+            tab.media.update(cx, |media, cx| {
+                match session
+                    .and_then(|id| self.model.read(cx).session(id))
+                    .map(|s| s.workspace.clone())
+                {
+                    Some(workspace) => media.begin(session, &workspace, cx),
+                    None => media.hide(cx),
+                }
             });
         }
         if self.settings || onboarding {
@@ -1251,29 +1285,31 @@ impl Desktop {
                 prefs.hide(cx);
             });
             self.scene.update(cx, |scene, cx| {
-                scene.configure(
-                    &self.model.settings,
-                    palette.dark,
+                scene.configure_resolved(
+                    bytebite_code_native::scene::theme::resolve(
+                        &self.model.read(cx).settings,
+                        palette.dark,
+                    ),
                     new_session && !covered,
                     cx,
                 )
             });
         }
-        let summary = self
+        let session = self
             .tabs
             .get(&self.active)
-            .and_then(|t| t.session.as_deref())
-            .and_then(|s| self.model.session(s));
+            .and_then(|t| t.session.as_deref());
         if self.library {
             self.extensions.update(cx, |view, cx| {
-                view.sync(&self.model, summary, palette, window, cx)
+                view.sync(&self.model, session, palette, window, cx)
             });
         } else {
             self.extensions.update(cx, |view, cx| view.hide(cx));
         }
-        if (self.show_inspector || self.side_shown(self.active)) && !covered {
-            let side = self.side_shown(self.active) || self.side_tool_available(self.active);
-            let side_status = self.side_status(self.active);
+        if (self.show_inspector || self.side_shown(self.active, cx)) && !covered {
+            let side =
+                self.side_shown(self.active, cx) || self.side_tool_available(self.active, cx);
+            let side_status = self.side_status(self.active, cx);
             self.inspector.update(cx, |view, cx| {
                 view.set_tools(side, side_status, cx);
                 view.set_editor_attempt(
@@ -1283,8 +1319,9 @@ impl Desktop {
                     cx,
                 );
                 view.sync(
-                    summary,
-                    summary.and_then(|s| self.panel_store.get(&s.id)),
+                    &self.model,
+                    session,
+                    session.and_then(|s| self.panel_store.get(s)),
                     palette,
                     window,
                     cx,
@@ -1305,7 +1342,7 @@ impl Desktop {
     fn send(&mut self, purpose: Purpose, command: Command, cx: &mut Cx) -> bool {
         let target = matches!(&command, Command::Interrupt { .. }).then(|| {
             bytebite_code_native_client::workspace_access::LocalTarget::stop(
-                &self.model.snapshot.epoch,
+                &self.model.read(cx).snapshot.epoch,
             )
         });
         self.send_observed(purpose, command, target, cx)

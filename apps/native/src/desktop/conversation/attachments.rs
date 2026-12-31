@@ -95,13 +95,13 @@ fn adjacent(history: &History, current: &Target, forward: bool) -> Option<Target
 }
 
 impl Desktop {
-    fn local_attachment_session(&self, key: TabId, session: &str) -> bool {
+    fn local_attachment_session(&self, key: TabId, session: &str, cx: &App) -> bool {
         self.online
             && !self.closing()
             && !self.covered()
-            && self.visible_conversation(key)
+            && self.visible_conversation(key, cx)
             && self
-                .summary(key)
+                .summary(key, cx)
                 .is_some_and(|s| s.id == session && s.archive.is_none() && s.remote_fork.is_none())
             && self
                 .tabs
@@ -126,10 +126,10 @@ impl Desktop {
             .gap(px(8.));
         let local = item.kind == ItemKind::UserMessage
             && item.child_item_id.is_none()
-            && self.local_attachment_session(key, &item.session_id)
+            && self.local_attachment_session(key, &item.session_id, cx)
             && self.tabs[&key].history.as_ref().is_some_and(|h| {
                 h.control.session_id == item.session_id
-                    && h.control.epoch == self.model.snapshot.epoch
+                    && h.control.epoch == self.model.read(cx).snapshot.epoch
             });
         for file in files {
             if !local {
@@ -141,7 +141,7 @@ impl Desktop {
                 item: item.id.clone(),
                 file: file.clone(),
             };
-            let epoch = self.model.snapshot.epoch.clone();
+            let epoch = self.model.read(cx).snapshot.epoch.clone();
             let generation = self.tabs[&key].generation;
             let name = format!("sent-{key}-{generation}-{}-{}", item.id, file.id);
             let detail = format!("{} · {}", file.name, size_label(file.size_bytes));
@@ -152,7 +152,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, w, cx| {
-                    if this.model.snapshot.epoch == epoch
+                    if this.model.read(cx).snapshot.epoch == epoch
                         && this
                             .tabs
                             .get(&key)
@@ -175,9 +175,14 @@ impl Desktop {
                     .gap(px(8.))
                     .child(mark("image-square", 16., p.muted))
                     .child(caption(file.name.clone(), p).truncate());
-                if w.visibility() == WindowVisibility::Visible && !self.attachment_open() {
-                    card =
-                        card.child(self.image_tile(key, Request::Message(target), fallback, None));
+                if w.visibility() == WindowVisibility::Visible && !self.attachment_open(cx) {
+                    card = card.child(self.image_tile(
+                        key,
+                        Request::Message(target),
+                        fallback,
+                        None,
+                        cx,
+                    ));
                 } else {
                     card = card.child(fallback);
                 }
@@ -215,20 +220,20 @@ impl Desktop {
             || item.is_empty()
             || file.id.is_empty()
             || w.visibility() != WindowVisibility::Visible
-            || !self.local_attachment_session(key, session)
+            || !self.local_attachment_session(key, session, cx)
             || !self.dismiss(cx)
         {
             return;
         }
-        if !self.active_conversation(key) {
+        if !self.active_conversation(key, cx) {
             let parent = self
                 .visible_tabs()
-                .find(|k| *k == key || self.side_of(*k) == Some(key));
+                .find(|k| *k == key || self.side_of(*k, cx) == Some(key));
             if let Some(parent) = parent {
                 self.activate(parent, w, cx);
             }
         }
-        if !self.active_conversation(key) || !self.local_attachment_session(key, session) {
+        if !self.active_conversation(key, cx) || !self.local_attachment_session(key, session, cx) {
             return;
         }
         self.pages.cover();
@@ -259,7 +264,7 @@ impl Desktop {
         let observe = cx.observe(&sample, |_, _, cx| cx.notify());
         focus.focus(w, cx);
         tab.conversation.attachment = Some(Viewer {
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
             generation: tab.generation,
             target,
             sample,
@@ -272,25 +277,25 @@ impl Desktop {
         cx.notify();
     }
 
-    fn viewing(&self) -> Option<(TabId, &Viewer)> {
+    fn viewing(&self, cx: &App) -> Option<(TabId, &Viewer)> {
         let main = self.tabs.get(&self.active)?;
         if let Some(view) = main.conversation.attachment.as_ref() {
             return Some((self.active, view));
         }
-        let side = self.side_of(self.active)?;
+        let side = self.side_of(self.active, cx)?;
         Some((
             side,
             self.tabs.get(&side)?.conversation.attachment.as_ref()?,
         ))
     }
 
-    pub(in crate::desktop) fn attachment_open(&self) -> bool {
-        self.viewing().is_some()
+    pub(in crate::desktop) fn attachment_open(&self, cx: &App) -> bool {
+        self.viewing(cx).is_some()
     }
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn attachment_content(&self, cx: &App) -> Option<&'static str> {
-        let (_, v) = self.viewing()?;
+        let (_, v) = self.viewing(cx)?;
         Some(match &v.sample.read(cx).content {
             Content::Loading => "loading",
             Content::Picture(..) => "image",
@@ -302,7 +307,7 @@ impl Desktop {
 
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn driver_saved_image(&self, cx: &App, state: &mut serde_json::Value) {
-        let Some((key, view)) = self.viewing() else {
+        let Some((key, view)) = self.viewing(cx) else {
             return;
         };
         let Some(item) = self
@@ -315,7 +320,7 @@ impl Desktop {
             return;
         };
         let target = &view.target;
-        if !self.current_attachment(key, view)
+        if !self.current_attachment(key, view, cx)
             || item.id != target.item
             || item.session_id != target.session
             || target.file.name != "Chart.png"
@@ -336,21 +341,22 @@ impl Desktop {
         }
     }
 
-    fn current_attachment(&self, key: TabId, view: &Viewer) -> bool {
+    fn current_attachment(&self, key: TabId, view: &Viewer, cx: &App) -> bool {
         self.popover.is_none()
-            && self.active_conversation(key)
-            && self.model.snapshot.epoch == view.epoch
+            && self.active_conversation(key, cx)
+            && self.model.read(cx).snapshot.epoch == view.epoch
             && self
                 .tabs
                 .get(&key)
                 .is_some_and(|tab| tab.generation == view.generation)
-            && self.local_attachment_session(key, &view.target.session)
+            && self.local_attachment_session(key, &view.target.session, cx)
     }
 
     pub(in crate::desktop) fn sync_attachments(&mut self, w: &mut Window, cx: &mut Cx) {
         if self.tabs.iter().any(|(&key, tab)| {
             tab.conversation.attachment.as_ref().is_some_and(|view| {
-                w.visibility() != WindowVisibility::Visible || !self.current_attachment(key, view)
+                w.visibility() != WindowVisibility::Visible
+                    || !self.current_attachment(key, view, cx)
             })
         }) {
             self.dismiss_attachment(cx);
@@ -369,10 +375,10 @@ impl Desktop {
     }
 
     fn attachment_command(&mut self, key: &str, w: &mut Window, cx: &mut Cx) {
-        let Some((tab, view)) = self.viewing() else {
+        let Some((tab, view)) = self.viewing(cx) else {
             return;
         };
-        if !self.current_attachment(tab, view) || w.visibility() != WindowVisibility::Visible {
+        if !self.current_attachment(tab, view, cx) || w.visibility() != WindowVisibility::Visible {
             self.dismiss_attachment(cx);
             return;
         }
@@ -427,7 +433,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) -> bool {
-        let Some((_, view)) = self.viewing() else {
+        let Some((_, view)) = self.viewing(cx) else {
             return false;
         };
         let mods = &event.keystroke.modifiers;

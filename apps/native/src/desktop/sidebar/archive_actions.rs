@@ -39,7 +39,7 @@ impl Desktop {
             || self.closing()
             || self.popover.is_some()
             || !peer.manage()
-            || !self.listed_peer(peer, &candidate.epoch, session)
+            || !self.listed_peer(peer, &candidate.epoch, session, cx)
             || !self
                 .sidebar_state
                 .computers
@@ -193,6 +193,7 @@ impl Desktop {
     pub(in crate::desktop) fn driver_activity_archive(
         &self,
         owner: Option<&str>,
+        cx: &App,
     ) -> Option<(String, &str)> {
         let computers = self.sidebar_state.computers.items.as_slice();
         let computer = match (owner, computers) {
@@ -209,7 +210,7 @@ impl Desktop {
         let epoch = &computer.snapshot.epoch;
         let peer = &computer.peer;
         ((owner.is_some() || self.activity)
-            && self.listed_peer(peer, epoch, &row.id)
+            && self.listed_peer(peer, epoch, &row.id, cx)
             && peer.manage())
         .then(|| {
             let id = if owner.is_some() {

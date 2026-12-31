@@ -72,9 +72,9 @@ impl Desktop {
                             return;
                         };
                         if this.archive.read(cx).restoring(&archive.details.session_id)
-                            || archive.epoch != this.model.snapshot.epoch
+                            || archive.epoch != this.model.read(cx).snapshot.epoch
                             || history.control.session_id != archive.details.session_id
-                            || history.control.epoch != this.model.snapshot.epoch
+                            || history.control.epoch != this.model.read(cx).snapshot.epoch
                             || history
                                 .control
                                 .summary
@@ -199,7 +199,7 @@ impl Desktop {
             .map(|first| items.iter().find(|r| r.id == first.id).unwrap_or(first))
             .or_else(|| items.iter().find(|r| r.kind == ItemKind::UserMessage));
         let reply = answer(turn, items);
-        let view = SessionViewPreferences::from_setting(self.model.setting("sessionView"));
+        let view = SessionViewPreferences::from_setting(self.model.read(cx).setting("sessionView"));
         let fold = disclosure(key, &turn.id);
         let expanded = tab.expanded.contains(&fold);
         let text = |item: &HistoryItem, label: String, window: &mut Window, cx: &mut Cx| {

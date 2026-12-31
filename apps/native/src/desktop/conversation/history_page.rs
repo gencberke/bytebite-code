@@ -189,8 +189,8 @@ impl Scope {
             }
     }
 
-    fn ready(&self, desktop: &Desktop) -> bool {
-        desktop.model.snapshot.epoch == self.epoch
+    fn ready(&self, desktop: &Desktop, cx: &App) -> bool {
+        desktop.model.read(cx).snapshot.epoch == self.epoch
             && desktop
                 .tabs
                 .get(&self.key)
@@ -210,7 +210,7 @@ impl Scope {
     ) -> Result<(Arc<U>, Option<Div>), Div> {
         let p = transcript(desktop.palette);
         // Do not mount a previous generation's page during a session change.
-        let ready = self.ready(desktop);
+        let ready = self.ready(desktop, cx);
         if matches!(self.revision, Revision::TextPage { .. }) && !ready {
             let message = if desktop
                 .tabs
@@ -288,7 +288,7 @@ impl Scope {
                 .and_then(|r| r);
                 let _ = this.update_in(cx, |desktop, _, cx| {
                     if let Some(state) = weak.upgrade() {
-                        let current = scope.ready(desktop) && scope.mounted(desktop);
+                        let current = scope.ready(desktop, cx) && scope.mounted(desktop);
                         state.update(cx, |s, _| {
                             s.job = None;
                             if current {
@@ -371,7 +371,7 @@ impl Scope {
             && desktop.search.as_ref().is_some_and(|s| {
                 s.read(cx).reveal().is_some_and(|hit| {
                     self.key == desktop.active
-                        && self.ready(desktop)
+                        && self.ready(desktop, cx)
                         && hit.references(&self.turn, item, field)
                 })
             });
@@ -486,7 +486,7 @@ impl Scope {
                 .max_h(px(256.))
                 .when(code, |el| {
                     el.text_color(faint(p)).font_family(
-                        theme::Fonts::from_settings(&desktop.model.settings)
+                        theme::Fonts::from_settings(&desktop.model.read(cx).settings)
                             .code
                             .families[0],
                     )

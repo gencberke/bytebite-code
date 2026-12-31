@@ -25,8 +25,8 @@ pub(super) struct Closing {
 
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn side_confirming(&self) -> bool {
-        self.summary(self.active)
+    pub(in crate::desktop) fn side_confirming(&self, cx: &App) -> bool {
+        self.summary(self.active, cx)
             .and_then(|row| self.branches.closing.get(&row.id))
             .is_some_and(|job| job.phase == Phase::Confirm)
     }
@@ -38,8 +38,9 @@ impl Desktop {
             .is_some_and(|job| job.phase == Phase::Restoring)
     }
 
-    fn side_background(&self, id: &str) -> bool {
+    fn side_background(&self, id: &str, cx: &App) -> bool {
         self.model
+            .read(cx)
             .snapshot
             .background_task_sessions
             .iter()
@@ -52,10 +53,12 @@ impl Desktop {
     }
 
     pub(super) fn ask_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if !self.active_conversation(key) || self.covered() || !self.online || self.closing() {
+        if !self.active_conversation(key, cx) || self.covered() || !self.online || self.closing() {
             return;
         }
-        let Some(row) = self.summary(key) else { return };
+        let Some(row) = self.summary(key, cx) else {
+            return;
+        };
         let Some(parent) = row.side_chat_parent_id.clone() else {
             return;
         };
@@ -72,13 +75,13 @@ impl Desktop {
         {
             return;
         }
-        let Some(turn) = self.side_turn(key) else {
+        let Some(turn) = self.side_turn(key, cx) else {
             self.read_fallback_control(key, window, cx);
             self.notice = Some("Checking this side chat. Review its status before closing.".into());
             cx.notify();
             return;
         };
-        let background = self.side_background(&row.id);
+        let background = self.side_background(&row.id, cx);
         let confirm = row.latest_turn_status.is_active()
             || background
             || row.pending_requests > 0
@@ -119,7 +122,7 @@ impl Desktop {
         }
         let busy = job.background
             || self
-                .summary(key)
+                .summary(key, cx)
                 .is_some_and(|row| row.latest_turn_status.is_active() || row.pending_requests > 0);
         let label = if busy {
             "Stop and close"
@@ -165,11 +168,11 @@ impl Desktop {
     }
 
     fn confirm_close_side(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
-        if !self.active_conversation(key) || self.covered() {
+        if !self.active_conversation(key, cx) || self.covered() {
             return;
         }
         let Some(parent) = self
-            .summary(key)
+            .summary(key, cx)
             .and_then(|row| row.side_chat_parent_id.clone())
         else {
             return;
@@ -182,14 +185,14 @@ impl Desktop {
         }
         let mut job = self.branches.closing.remove(&parent).unwrap();
         let Some(row) = self
-            .summary(key)
+            .summary(key, cx)
             .filter(|s| s.id == job.chat && s.side_chat_expires_at_ms.is_none())
         else {
             return;
         };
         let tab = &self.tabs[&key];
-        let current = self.side_turn(key);
-        let background = self.side_background(&job.chat);
+        let current = self.side_turn(key, cx);
+        let background = self.side_background(&job.chat, cx);
         if current.map(|t| &t.id) != job.turn.as_ref()
             || (background && !job.background)
             || tab.sending.is_some()
@@ -242,10 +245,10 @@ impl Desktop {
         if self.active != key || self.covered() {
             return;
         }
-        let Some(parent) = self.summary(key).map(|s| s.id.clone()) else {
+        let Some(parent) = self.summary(key, cx).map(|s| s.id.clone()) else {
             return;
         };
-        if self.branches.closing.contains_key(&parent) || !self.can_undo_side(&parent, chat) {
+        if self.branches.closing.contains_key(&parent) || !self.can_undo_side(&parent, chat, cx) {
             return;
         }
         let command_id = id();
@@ -355,13 +358,14 @@ impl Desktop {
     fn advance_close(&mut self, mut job: Closing, window: &mut Window, cx: &mut Cx) {
         let Some(row) = self
             .model
+            .read(cx)
             .session(&job.chat)
             .filter(|s| s.side_chat_parent_id.as_ref() == Some(&job.parent))
         else {
             return;
         };
         if job.phase == Phase::Confirm {
-            if self.active_conversation(job.key) && row.side_chat_expires_at_ms.is_none() {
+            if self.active_conversation(job.key, cx) && row.side_chat_expires_at_ms.is_none() {
                 self.branches.closing.insert(job.parent.clone(), job);
             }
             return;
@@ -381,7 +385,7 @@ impl Desktop {
                 if current.map(|t| &t.id) != job.turn.as_ref()
                     || (row.latest_turn_status == TurnStatus::Failed && !job.failed)
                     || row.side_chat_expires_at_ms.is_some()
-                    || (!job.background && self.side_background(&job.chat))
+                    || (!job.background && self.side_background(&job.chat, cx))
                 {
                     self.notice =
                         Some("Side chat changed while stopping. Check it before closing.".into());
@@ -390,7 +394,7 @@ impl Desktop {
                 if !row.latest_turn_status.is_active()
                     && !current.is_some_and(|t| t.status.is_active())
                     && row.pending_requests == 0
-                    && !self.side_background(&job.chat)
+                    && !self.side_background(&job.chat, cx)
                     && row.queue.entries.is_empty()
                     && row.running_delegated_tasks.is_none()
                 {
@@ -419,7 +423,9 @@ impl Desktop {
             Phase::Restoring if row.side_chat_expires_at_ms.is_none() => {
                 if self.active == job.key
                     && !self.covered()
-                    && self.summary(job.key).is_some_and(|s| s.id == job.parent)
+                    && self
+                        .summary(job.key, cx)
+                        .is_some_and(|s| s.id == job.parent)
                 {
                     self.open_side(job.key, window, cx);
                 }

@@ -40,15 +40,15 @@ struct Target {
 }
 
 impl Target {
-    fn read(desktop: &Desktop, key: TabId) -> Option<Self> {
+    fn read(desktop: &Desktop, key: TabId, cx: &App) -> Option<Self> {
         let tab = desktop.tabs.get(&key)?;
-        let check = desktop.check(key)?;
+        let check = desktop.check(key, cx)?;
         let catalog = check.work_mode_catalog.as_ref()?;
         if catalog.runtime_modes.is_empty() || tab.archive.is_some() {
             return None;
         }
         Some(Self {
-            epoch: desktop.model.snapshot.epoch.clone(),
+            epoch: desktop.model.read(cx).snapshot.epoch.clone(),
             active: desktop.active,
             generation: tab.generation,
             session: tab.session.clone(),
@@ -57,6 +57,7 @@ impl Target {
                 None => Some(
                     desktop
                         .model
+                        .read(cx)
                         .snapshot
                         .draft
                         .as_ref()?
@@ -65,15 +66,15 @@ impl Target {
                 ),
                 Some(_) => None,
             },
-            current: desktop.work_modes(key)?,
+            current: desktop.work_modes(key, cx)?,
             catalog: catalog.clone(),
         })
     }
 
     fn apply(&self, desktop: &mut Desktop, key: TabId, modes: WorkModes, cx: &mut Cx) {
         if desktop.covered()
-            || !desktop.visible_conversation(key)
-            || Self::read(desktop, key).as_ref() != Some(self)
+            || !desktop.visible_conversation(key, cx)
+            || Self::read(desktop, key, cx).as_ref() != Some(self)
         {
             desktop.notice = Some("Work settings changed. Choose permissions again.".into());
             cx.notify();
@@ -149,7 +150,7 @@ impl Desktop {
         cx: &mut Cx,
     ) -> Div {
         let note = |text| choice_panel(p).child(caption(text, p).p(px(8.)));
-        let target = Target::read(self, key);
+        let target = Target::read(self, key, cx);
         let saved = window.use_keyed_state(format!("permissions-target-{key}"), cx, |_, _| {
             target.clone()
         });

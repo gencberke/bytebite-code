@@ -61,7 +61,7 @@ impl Desktop {
         self.active == page.tab
             && self.show_inspector
             && self.online
-            && self.model.snapshot.epoch == file.epoch
+            && self.model.read(cx).snapshot.epoch == file.epoch
             && self.inspector.entity_id() == file.panel
             && self.inspector.read(cx).html_id() == Some(page.id.as_str())
             && self.inspector.read(cx).html_target().as_ref() == Some(&file.target)
@@ -106,12 +106,12 @@ impl Desktop {
             id: format!("file-{}", id()),
             origin: Origin::File(Selection {
                 panel: self.inspector.entity_id(),
-                epoch: self.model.snapshot.epoch.clone(),
+                epoch: self.model.read(cx).snapshot.epoch.clone(),
                 target: file.clone(),
             }),
         };
         if !page.current_file(tab)
-            || !self.summary(self.active).is_some_and(|s| {
+            || !self.summary(self.active, cx).is_some_and(|s| {
                 s.id == file.session && s.workspace == file.workspace && s.archive.is_none()
             })
         {

@@ -16,7 +16,7 @@ use bytebite_code_contracts::{
     ExtensionChange, ExtensionEdit, ExtensionFile, ExtensionInventory, ExtensionKind,
     ExtensionProposal, ExtensionWriter, LocalExtension, MarketPlugin, MarketProfile,
     MarketplaceRequest, PluginAction, PluginChange, PluginMarket, Project, ProposedChange,
-    ProviderProfile, RegistrySearch, ServerAction, ServerSignIn, SessionSummary, SkillRepository,
+    ProviderProfile, RegistrySearch, ServerAction, ServerSignIn, SkillRepository,
 };
 use bytebite_code_native_client::workspace_access::LocalWorkspace;
 use gpui::{Context, Entity, EventEmitter, Task, Window, prelude::*};
@@ -170,8 +170,8 @@ impl Extensions {
 
     pub fn sync(
         &mut self,
-        model: &Model,
-        session: Option<&SessionSummary>,
+        model: &Entity<Model>,
+        session: Option<&str>,
         palette: Palette,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -182,8 +182,11 @@ impl Extensions {
             || self.palette.muted != palette.muted
             || self.palette.ui_size != palette.ui_size;
         self.palette = palette;
+        let model = model.read(cx);
         let s = &model.snapshot;
-        let session = session.map(|s| s.id.as_str());
+        let session = session
+            .and_then(|id| model.session(id))
+            .map(|s| s.id.as_str());
         if self.visible
             && self.scope.session.as_deref() == session
             && self.scope.epoch == s.epoch

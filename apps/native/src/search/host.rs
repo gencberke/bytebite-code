@@ -49,17 +49,17 @@ impl Desktop {
         if current && active.is_none() {
             return;
         }
-        let epoch = self.model.snapshot.epoch.clone();
+        let epoch = self.model.read(cx).snapshot.epoch.clone();
         let turn = local
             .and_then(Tab::active_turn)
             .filter(|turn| turn.status == TurnStatus::Working)
             .map(|turn| turn.id.clone());
         let mut context = SearchContext::new(
-            &self.model,
+            self.model.read(cx),
             active.clone(),
-            local.and_then(|_| self.adjacent_session(0)),
+            local.and_then(|_| self.adjacent_session(0, cx)),
             turn,
-            local.and_then(|_| self.fork_point(origin, None)),
+            local.and_then(|_| self.fork_point(origin, None, cx)),
             sidebar::provider_mark,
             self.search_picks.clone(),
         );
@@ -103,7 +103,7 @@ impl Desktop {
                         || from_peer != peer);
                 if matches!(event, SearchEvent::Close)
                     || stale
-                    || epoch != this.model.snapshot.epoch
+                    || epoch != this.model.read(cx).snapshot.epoch
                     || selected != finding.or(active.as_deref())
                 {
                     this.close_search(window, cx);
@@ -132,7 +132,7 @@ impl Desktop {
                         turn_position,
                         hit,
                     } => {
-                        if !SearchContext::available(&this.model.snapshot, session_id)
+                        if !SearchContext::available(&this.model.read(cx).snapshot, session_id)
                             || finding.is_some_and(|id| id != session_id)
                         {
                             source.update(cx, |view, cx| view.unavailable(window, cx));
@@ -212,8 +212,8 @@ impl Desktop {
         if choice.expired
             || self.focused_tab() != choice.origin
             || self.navigation.revision != choice.revision
-            || choice.epoch != self.model.snapshot.epoch
-            || !SearchContext::available(&self.model.snapshot, &choice.session)
+            || choice.epoch != self.model.read(cx).snapshot.epoch
+            || !SearchContext::available(&self.model.read(cx).snapshot, &choice.session)
         {
             source.update(cx, |view, cx| view.unavailable(window, cx));
             return false;
@@ -252,7 +252,7 @@ impl Desktop {
         use PaletteAction::*;
         match action {
             Waiting(session) => {
-                if self.adjacent_session(0).as_ref() == Some(session) {
+                if self.adjacent_session(0, cx).as_ref() == Some(session) {
                     self.open(Some(session.clone()), false, window, cx);
                 }
             }
@@ -260,6 +260,7 @@ impl Desktop {
             Project(project) => {
                 let Some(root) = self
                     .model
+                    .read(cx)
                     .snapshot
                     .projects
                     .iter()
@@ -303,7 +304,10 @@ impl Desktop {
             Sidebar(activity) => self.sidebar_setting(*activity, None, cx),
             Shortcuts => self.toggle(Popover::Shortcuts, window, cx),
             _ => {
-                let Some(s) = self.summary(self.active).filter(|s| s.archive.is_none()) else {
+                let Some(s) = self
+                    .summary(self.active, cx)
+                    .filter(|s| s.archive.is_none())
+                else {
                     return;
                 };
                 let session_id = s.id.clone();

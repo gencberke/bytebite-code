@@ -55,7 +55,7 @@ impl Desktop {
         };
         let p = transcript(self.palette);
         // The Side reader has no independent Files destination.
-        let side = !files.is_empty() && self.is_side(key);
+        let side = !files.is_empty() && self.is_side(key, cx);
         if !files.is_empty() && !side {
             body = body.child(self.turn_files(key, turn, files, width, cx));
         }
@@ -99,7 +99,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, w, cx| {
-                        if !this.visible_conversation(key)
+                        if !this.visible_conversation(key, cx)
                             || this.covered()
                             || this.modal_blocks_input(w, cx)
                             || !this.tabs.get(&key).is_some_and(|tab| {
@@ -165,6 +165,7 @@ impl Desktop {
         };
         let destination = if self
             .model
+            .read(cx)
             .setting("general.fileLinkTarget")
             .and_then(|v| v.as_str())
             == Some("editor")
@@ -189,19 +190,19 @@ impl Desktop {
                 let target = file.clone();
                 let session = turn.session_id.clone();
                 let id = turn.id.clone();
-                let epoch = self.model.snapshot.epoch.clone();
+                let epoch = self.model.read(cx).snapshot.epoch.clone();
                 let card = action(
                     format!("{fold}-{}", file.path),
                     format!("Open {name} {destination}, {detail}"),
                     p,
                     cx,
                     move |this, w, cx| {
-                        if this.model.snapshot.epoch != epoch
+                        if this.model.read(cx).snapshot.epoch != epoch
                             || this.covered()
                             || this.modal_blocks_input(w, cx)
-                            || this.attachment_open()
+                            || this.attachment_open(cx)
                             || this.pages.is_expanded()
-                            || !this.visible_conversation(key)
+                            || !this.visible_conversation(key, cx)
                         {
                             return;
                         }

@@ -105,9 +105,9 @@ impl Desktop {
             cx,
             move |this, w, cx| {
                 if this.covered()
-                    || !this.visible_conversation(key)
+                    || !this.visible_conversation(key, cx)
                     || this.modal_blocks_input(w, cx)
-                    || this.model.snapshot.epoch != epoch
+                    || this.model.read(cx).snapshot.epoch != epoch
                     || !this.tabs.get(&key).is_some_and(|tab| {
                         tab.generation == generation
                             && tab.session.as_ref() == Some(&session)

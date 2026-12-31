@@ -649,7 +649,7 @@ impl Plan {
                     cx.update(|w, cx| -> Result<()> {
                         ensure!(!w.is_visible() && !w.is_window_active());
                         desktop.read_with(cx, |d, _| {
-                            if !d.storage_unavailable() && !d.closing() {
+                            if !d.storage_unavailable(cx) && !d.closing() {
                                 d.host.window_ready();
                             }
                         })?;
@@ -695,8 +695,8 @@ impl Plan {
                     let (workspace, session, job) = cx.update(|_, cx| -> Result<_> {
                         desktop.read_with(cx, |d, _| -> Result<_> {
                             ensure!(!d.online, "expected a disconnected window");
-                            let [first, _] = task_pair(d).context("expected two tasks")?;
-                            let id = d.summary(d.active).context("missing session")?.id.clone();
+                            let [first, _] = task_pair(d, cx).context("expected two tasks")?;
+                            let id = d.summary(d.active, cx).context("missing session")?.id.clone();
                             Ok((d.host.workspace.clone(), id, first.id.clone()))
                         })?
                     })??;
@@ -749,7 +749,7 @@ impl Plan {
                     // Exercise the desktop route after OS activation without stealing focus.
                     cx.update(|window,cx| -> Result<()> {
                         desktop.update(cx, |d,cx| -> Result<()> {
-                            let [session] = d.model.snapshot.sessions.as_slice() else {
+                            let [session] = d.model.read(cx).snapshot.sessions.as_slice() else {
                                 anyhow::bail!("expected one local session")
                             };
                             let id = if *missing { "deleted-session".to_owned() } else { session.id.clone() };
@@ -926,7 +926,7 @@ impl Plan {
                     };
                     while !cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| {
-                            d.model
+                            d.model.read(cx)
                                 .session(session)
                                 .is_some_and(|row| row.latest_turn_status == expected)
                         })
@@ -961,7 +961,7 @@ impl Plan {
                     let (workspace, id) = cx.update(|_, cx| {
                         desktop.read_with(cx, |d, _| -> Result<_> {
                             ensure!(!d.online && !d.recovery.connecting(), "expected an offline window");
-                            let [row] = d.model.snapshot.sessions.as_slice() else {
+                            let [row] = d.model.read(cx).snapshot.sessions.as_slice() else {
                                 anyhow::bail!("expected one local session")
                             };
                             ensure!(
@@ -979,7 +979,7 @@ impl Plan {
                     loop {
                         let settled = cx.update(|_, cx| {
                             desktop.read_with(cx, |d, _| -> Result<bool> {
-                                ensure!(d.online && d.model.session(id).is_none(), "stale subscription");
+                                ensure!(d.online && d.model.read(cx).session(id).is_none(), "stale subscription");
                                 ensure!(
                                     d.tabs.values().all(|tab| tab.session.as_deref() != Some(id)),
                                     "deleted session still open"
@@ -989,7 +989,7 @@ impl Plan {
                                     "deleted session retained its saved draft or pending delivery"
                                 );
                                 Ok(!d.panel_store.unsaved() && d.panel_store.get(id).is_none()
-                                    && d.model.setting(crate::inspector::PANEL_SETTING)
+                                    && d.model.read(cx).setting(crate::inspector::PANEL_SETTING)
                                         .is_none_or(|panels| panels.get(id).is_none()))
                             })
                         })???;
@@ -1240,7 +1240,7 @@ impl Plan {
                 Step::QuoteSidePassage { passage } => cx.update(|w, cx| -> Result<()> {
                     desktop.update(cx, |d, cx| -> Result<()> {
                         let key = d.active;
-                        ensure!(d.driver_side_editor(w, cx) && d.side_of(key).is_none(),
+                        ensure!(d.driver_side_editor(w, cx) && d.side_of(key, cx).is_none(),
                             "expected a focused new Side chat");
                         let history = d.tabs[&key].history.as_ref().context("missing main history")?;
                         let turn = history.control.latest_turn.as_ref().context("missing main Turn")?;
@@ -1253,7 +1253,7 @@ impl Plan {
                 })??,
                 Step::CheckSideDraft { text, quote } => cx.update(|_, cx| -> Result<()> {
                     desktop.read_with(cx, |d, cx| -> Result<()> {
-                        let key = d.side_of(d.active).context("missing Side chat")?;
+                        let key = d.side_of(d.active, cx).context("missing Side chat")?;
                         let tab = d.tabs.get(&key).context("missing Side editor")?;
                         let mut expected = super::Draft { text: text.clone(), ..Default::default() };
                         if let Some(quote) = quote {
@@ -1300,7 +1300,7 @@ impl Plan {
                             let tab = d.tabs.get(&d.active).context("missing active tab")?;
                             ensure!(tab.session.is_none() == *new_session, "wrong draft target");
                             if let Some(queued) = queued_text {
-                                let session = d.summary(d.active).context("missing queue owner")?;
+                                let session = d.summary(d.active, cx).context("missing queue owner")?;
                                 ensure!(
                                     matches!(session.queue.entries.as_slice(), [entry]
                                         if entry.delivery_turn_id.is_none() && &entry.text == queued),
@@ -1549,14 +1549,14 @@ impl Plan {
                                 position: point, button: MouseButton::Left, click_count: 1, ..Default::default()
                             }), cx);
                             desktop.read_with(cx, |d, _| {
-                                let parent = d.summary(d.active).context("missing parent")?;
+                                let parent = d.summary(d.active, cx).context("missing parent")?;
                                 Ok((d.host.workspace.clone(), parent.id.clone()))
                             })?
                         })??;
                         let through = tokio::task::spawn_blocking(move || {
                             workspace.replace_archive_wait(&session).map_err(anyhow::Error::msg)
                         }).await??;
-                        while cx.update(|_, cx| desktop.read_with(cx, |d, _| d.model.snapshot.sequence))?? < through {
+                        while cx.update(|_, cx| desktop.read_with(cx, |d, _| d.model.read(cx).snapshot.sequence))?? < through {
                             ensure!(Instant::now() < deadline, "replacement wait not observed");
                             pause(cx).await;
                         }
@@ -2469,17 +2469,17 @@ fn sibling_editors<'a>(d: &'a Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
 fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let tab = d.tabs.get(&d.active);
     let history = tab.and_then(|t| t.history.as_ref());
-    let side = d.side_of(d.active).and_then(|key| d.tabs.get(&key));
+    let side = d.side_of(d.active, cx).and_then(|key| d.tabs.get(&key));
     let turn = tab.and_then(|t| {
         let control = t.control()?;
         control.latest_turn.as_ref().filter(|turn| {
             t.session.as_ref() == Some(&control.session_id) && turn.session_id == control.session_id
         })
     });
-    let session = turn.and_then(|t| d.model.session(&t.session_id));
+    let session = turn.and_then(|t| d.model.read(cx).session(&t.session_id));
     let undo = &d.sidebar_state.undo;
     let offer = d.driver_offer();
-    let active_peer = d.driver_activity_archive(None);
+    let active_peer = d.driver_activity_archive(None, cx);
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -2500,10 +2500,10 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .and_then(|peer| peer.read(cx).driver_archived_page());
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":d.palette.dark,
-        "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.settings,cx.reduce_motion()),
+        "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.read(cx).settings,cx.reduce_motion()),
         "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
         "reading_resources":d.usage_watch.reading_resources,
-        "resource_sample":d.model.resources.as_ref().map(|s| json!({
+        "resource_sample":d.model.read(cx).resources.as_ref().filter(|_| !d.usage_watch.awaiting_sample).map(|s| json!({
             "generation":s.generation,"sequence":s.sequence,"rows":s.rows.len(),
             "cpu":s.total.as_ref().is_some_and(|total| total.cpu_percent.is_some())
         })),
@@ -2511,28 +2511,28 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "scene":d.scene.read(cx).measurements(), "activity":d.activity,
         "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
         "page_starts":d.pages.driver_starts,
-        "panel_covers_editor":d.panel_covers_editor(w),
+        "panel_covers_editor":d.panel_covers_editor(w, cx),
         "focus_rendered":w.focused(cx).is_some_and(|focus| focus.is_rendered(w)),
         "reply_expand_focused":w.context_stack().iter().any(|c| c.contains("DriverExpandReply")),
         "target_blocked":d.configuration.blocked(tab.and_then(|tab|tab.session.as_deref())).is_some(),
-        "project_selected":d.model.snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
-        "projects":d.model.snapshot.projects.len(),
-        "model_ready":d.selection(d.active).is_some() && d.check(d.active).is_some_and(|c|c.availability.is_some()),
-        "draft_provider":d.model.snapshot.draft.as_ref().map(|draft|draft.provider_instance.as_str()),
-        "session_provider":d.summary(d.active).map(|session|session.provider_instance.as_str()),
-        "primary_signed_out":d.model.check("default").is_some_and(|c|!c.checking && c.failure==Some(bytebite_code_contracts::ProviderCheckFailure::SignedOut)),
-        "second_ready":d.model.check("second").is_some_and(|c|!c.checking && c.error.is_none() && c.availability.is_some()),
+        "project_selected":d.model.read(cx).snapshot.draft.as_ref().is_some_and(|draft|draft.project_id.is_some()),
+        "projects":d.model.read(cx).snapshot.projects.len(),
+        "model_ready":d.selection(d.active, cx).is_some() && d.check(d.active, cx).is_some_and(|c|c.availability.is_some()),
+        "draft_provider":d.model.read(cx).snapshot.draft.as_ref().map(|draft|draft.provider_instance.as_str()),
+        "session_provider":d.summary(d.active, cx).map(|session|session.provider_instance.as_str()),
+        "primary_signed_out":d.model.read(cx).check("default").is_some_and(|c|!c.checking && c.failure==Some(bytebite_code_contracts::ProviderCheckFailure::SignedOut)),
+        "second_ready":d.model.read(cx).check("second").is_some_and(|c|!c.checking && c.error.is_none() && c.availability.is_some()),
         "width":f32::from(viewport.width).round() as u32,
         "height":f32::from(viewport.height).round() as u32,
         "online":d.online,"onboarding":d.onboarding(),"settings":d.settings,
         "setup_step":d.onboarding().then(||d.preferences.read(cx).onboarding_step()),
         "setup_focused":d.onboarding() && d.preferences.read(cx).setup_heading_focused(w),
-        "storage_blocked":d.storage_unavailable(),
+        "storage_blocked":d.storage_unavailable(cx),
         "removing_provider":d.preferences.read(cx).removing_provider(),
         "reviewed_sessions":d.preferences.read(cx).reviewed_session_count(),
-        "default_removed":d.model.snapshot.removed_providers.iter().any(|p|p.provider_instance=="default"),
-        "setup_dark":d.model.setting(bytebite_code_contracts::APPEARANCE_SETTING_KEY).and_then(|v|v.get("mode")).and_then(Value::as_str)==Some("dark"),
-        "cursor_editor":d.model.setting("editor").and_then(Value::as_str)==Some("cursor"),
+        "default_removed":d.model.read(cx).snapshot.removed_providers.iter().any(|p|p.provider_instance=="default"),
+        "setup_dark":d.model.read(cx).setting(bytebite_code_contracts::APPEARANCE_SETTING_KEY).and_then(|v|v.get("mode")).and_then(Value::as_str)==Some("dark"),
+        "cursor_editor":d.model.read(cx).setting("editor").and_then(Value::as_str)==Some("cursor"),
         "settings_page":d.settings.then(||d.preferences.read(cx).active_page().label()),
         "menu":d.popover.as_ref().map(|menu|match menu{
             super::Popover::Model(_)=>"model",super::Popover::Permissions(_)=>"permissions",
@@ -2632,13 +2632,13 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("tray_restoring".into(), json!(d.archive.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.archive.read(cx).restoring(&row.details.session_id))))),
             ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
             ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
-                .iter().all(|label| d.driver_activity_archive(Some(label)).is_some()))),
+                .iter().all(|label| d.driver_activity_archive(Some(label), cx).is_some()))),
             ("peer_active".into(),json!(active_peer.is_some())),
             ("peer_view".into(), json!(d.on_remote_tab())),
             ("selecting".into(), json!(d.navigation.selecting())),
             ("palette_retry".into(), json!(d.search.as_ref().is_some_and(|s| s.read(cx).driver_palette_retry()))),
             ("palette_messages".into(), json!(d.search.as_ref().and_then(|s| s.read(cx).driver_palette_messages()))),
-            ("only_session_unread".into(), json!(match d.model.snapshot.sessions.as_slice() {
+            ("only_session_unread".into(), json!(match d.model.read(cx).snapshot.sessions.as_slice() {
                 [row] => Some(row.unread), _ => None
             })),
             ("host_a_project_unread".into(), json!(d.driver_project_heading(desktop_pair::HOST).map(|(_, unread)| unread))),
@@ -2665,7 +2665,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("local_attachment_copies".into(), json!(d.focused_peer().and_then(|p| p.read(cx).driver_local_files()))),
             ("peer_archive_turns".into(), json!(remote_page.map(|(_,turns)| turns))),
             ("peer_archive_open_id".into(), json!(remote_page.map(|(id,_)| id))),
-            ("only_session".into(),json!(match d.model.snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
+            ("only_session".into(),json!(match d.model.read(cx).snapshot.sessions.as_slice() { [row] => Some(&row.id), _ => None })),
             ("archived_rows".into(), json!(d.archive.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
             ("archived_id".into(), json!(d.archive.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.details.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
@@ -2700,14 +2700,14 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 "sending".into(),
                 json!(tab.is_some_and(|t| t.sending.is_some())),
             ),
-            ("can_go_back".into(), json!(d.can_go_back())),
+            ("can_go_back".into(), json!(d.can_go_back(cx))),
             (
                 "can_go_forward".into(),
-                json!(d.navigation_target(false).is_some()),
+                json!(d.navigation_target(false, cx).is_some()),
             ),
             (
                 "queued".into(),
-                json!(d.summary(d.active).map(|s| s.queue.entries.len())),
+                json!(d.summary(d.active, cx).map(|s| s.queue.entries.len())),
             ),
             (
                 "queue_editor".into(),
@@ -2717,12 +2717,12 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("stop_armed".into(), json!(d.escape.is_some())),
             (
                 "queued_id".into(),
-                json!(d.summary(d.active).and_then(|s| s.queue.entries.first()).map(|m| &m.id)),
+                json!(d.summary(d.active, cx).and_then(|s| s.queue.entries.first()).map(|m| &m.id)),
             ),
             (
                 "queued_bytes".into(),
                 json!(
-                    d.summary(d.active)
+                    d.summary(d.active, cx)
                         .and_then(|s| s.queue.entries.first())
                         .map(|m| m.text.len())
                 ),
@@ -2758,11 +2758,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("import".into(), json!(d.import_state())),
             (
                 "permission".into(),
-                json!(d.work_modes(d.active).map(|m| m.runtime_mode)),
+                json!(d.work_modes(d.active, cx).map(|m| m.runtime_mode)),
             ),
-            ("read_only".into(), json!(d.composer_read_only(d.active))),
+            ("read_only".into(), json!(d.composer_read_only(d.active, cx))),
             ("file_drag".into(), json!(d.file_drag_over(d.active))),
-            ("details_files".into(), json!(d.details_files())),
+            ("details_files".into(), json!(d.details_files(cx))),
             (
                 "workspace_ready".into(),
                 json!(
@@ -2791,7 +2791,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             (
                 "worktree_base".into(),
                 json!(
-                    d.model
+                    d.model.read(cx)
                         .snapshot
                         .draft
                         .as_ref()
@@ -2803,7 +2803,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                         })
                 ),
             ),
-            ("export".into(), json!(d.export_state())),
+            ("export".into(), json!(d.export_state(cx))),
             ("attachment_content".into(), json!(d.attachment_content(cx))),
             ("reply_thumbnail".into(), json!(tab.is_some_and(|t| t.media.read(cx).driver_thumbnail.get().is_some()))),
             ("thumbnail_focus".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverReplyImage")))),
@@ -2872,19 +2872,19 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "side_input_bytes": side.map(|t| t.input.read(cx).value().len()),
         "side_history":side.is_some_and(|t|t.history.is_some()),
         "side_status":side.and_then(|t|t.control()?.latest_turn.as_ref().map(|turn|turn.status)),
-        "details_ready":d.details_ready(cx), "attachment_open":d.attachment_open(),
-        "side_confirm":d.side_confirming(), "side_undo":d.side_undo_available(),
+        "details_ready":d.details_ready(cx), "attachment_open":d.attachment_open(cx),
+        "side_confirm":d.side_confirming(cx), "side_undo":d.side_undo_available(cx),
         "composing":composing,
         "search_match":d.search.as_ref().is_some_and(|s|s.read(cx).driver_match()),
         "search_field":d.search.as_ref().is_some_and(|s|s.read(cx).focused(w,cx)),
         "panel_saved": !d.panel_store.unsaved() && tab.and_then(|t| t.session.as_deref())
-            .is_some_and(|id| d.model.setting(crate::inspector::PANEL_SETTING)
+            .is_some_and(|id| d.model.read(cx).setting(crate::inspector::PANEL_SETTING)
                 .is_some_and(|panels| panels.get(id).is_some())),
-        "inspector":d.show_inspector,"side_chat":d.side_shown(d.active),
+        "inspector":d.show_inspector,"side_chat":d.side_shown(d.active, cx),
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.library,
         "extension_page":d.library.then(|| d.extensions.read(cx).driver_page()),
         "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
-        "sessions":d.model.snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.layout.panes.len(),
+        "sessions":d.model.read(cx).snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.layout.panes.len(),
         "active":d.active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
         "saved_review_bytes":d.driver_saved_review_bytes(w, cx),
@@ -2904,9 +2904,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     if let Some(exchanges) = history.and_then(files::sample_exchanges) {
         state["sample_exchanges"] = json!(exchanges.len());
         state["sample_ids"] = json!(exchanges);
-        state["sample_command_sha256"] = json!(d.export_command_digest());
+        state["sample_command_sha256"] = json!(d.export_command_digest(cx));
     }
-    if let Some(token) = d.driver_question_retry() {
+    if let Some(token) = d.driver_question_retry(cx) {
         state["question_retry"] = json!(true);
         state["question_retry_token"] = json!(token);
     }
@@ -2915,6 +2915,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     }) {
         let children: Vec<_> = d
             .model
+            .read(cx)
             .snapshot
             .sessions
             .iter()
@@ -2936,7 +2937,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     }
     if state["working_children"] == 2
         && env::var("BYTEBITE_CODE_CODEX_SCENARIO").as_deref() == Ok("delegate-approvals")
-        && let Some(cards) = d.driver_child_approvals()
+        && let Some(cards) = d.driver_child_approvals(cx)
     {
         state["open_child_approvals"] = json!(cards.len());
         state["child_approvals"] = Value::Array(
@@ -2976,7 +2977,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         );
     }
     state["approval"] = Value::Null;
-    if let Some((_, request)) = d.driver_approval() {
+    if let Some((_, request)) = d.driver_approval(cx) {
         state["approval_id"] = json!(request.id);
         state["approval"] = json!(if bytebite_code_native::answers::actionable(request) {
             "open"
@@ -3007,7 +3008,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         state["saved_approval"] = json!(label.preview);
         state["saved_approval_id"] = json!(row.id);
     }
-    if let Some([one, two]) = task_pair(d) {
+    if let Some([one, two]) = task_pair(d, cx) {
         use bytebite_code_contracts::{BackgroundTaskEnd, BackgroundTaskState};
         state["task_ids"] = json!([one.id, two.id]);
         state["task_items"] = json!([one.item_id, two.item_id]);
@@ -3030,7 +3031,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ) && matches!(two.state, BackgroundTaskState::Running)
         );
     }
-    if d.attachment_open() {
+    if d.attachment_open(cx) {
         d.driver_saved_image(cx, &mut state);
         let stack = w.context_stack();
         let focused = [
@@ -3057,7 +3058,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         && d.sidebar
         && !d.activity
         && d.tabs.len() == 1
-        && d.model.snapshot.sessions.len() == 1
+        && d.model.read(cx).snapshot.sessions.len() == 1
     {
         use super::sidebar::Row;
         if matches!(d.layout.panes.as_slice(),
@@ -3111,8 +3112,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
                 .map(|turn| &turn.id)
         );
         state["side_queued"] = json!(
-            d.side_of(d.active)
-                .and_then(|key| d.summary(key))
+            d.side_of(d.active, cx)
+                .and_then(|key| d.summary(key, cx))
                 .map(|s| s.queue.entries.len())
         );
         state["side_sending"] = json!(t.sending.is_some());
@@ -3150,19 +3151,19 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     state["checking_delivery"] = json!(tab.is_some_and(|t| t.checking_delivery));
     state["delivery_token"] = json!(tab.and_then(|t| t.sending.as_deref()));
     state["distinct_modes"] = json!(tab.is_some_and(|_| {
-        let (primary, modified) = d.follow_up_modes(d.active);
+        let (primary, modified) = d.follow_up_modes(d.active, cx);
         primary != modified
     }));
     visible::inspect(d, w, cx, &mut state);
-    let shown = d.sidebar_state.grouping(&d.model);
-    let saved = crate::activity::sidebar_grouping(&d.model.settings);
+    let shown = d.sidebar_state.grouping(d.model.read(cx));
+    let saved = crate::activity::sidebar_grouping(&d.model.read(cx).settings);
     state["activity_groups"] = json!([shown.attention, shown.last_activity]);
     state["dragging"] = json!(cx.has_active_drag());
     state["sidebar_peek"] = json!(d.sidebar_peeking() && d.sidebar_state.peek_visible.get());
-    state["saved_activity"] = json!(super::sidebar::activity_view(&d.model));
+    state["saved_activity"] = json!(super::sidebar::activity_view(d.model.read(cx)));
     state["saved_groups"] = json!([saved.attention, saved.last_activity]);
     state["activity_worktree"] = json!(
-        d.summary(d.active)
+        d.summary(d.active, cx)
             .and_then(|session| d.activity_worktree(&session.workspace))
     );
     state
@@ -3413,8 +3414,11 @@ pub(super) enum TaskControl {
 
 // The scripted peer names its jobs. The task IDs and their display order
 // are assigned at runtime. Reject missing or ambiguous origins.
-fn task_pair(d: &Desktop) -> Option<[&bytebite_code_contracts::BackgroundTask; 2]> {
-    let tasks = d.driver_detail_tasks()?;
+fn task_pair<'a>(
+    d: &'a Desktop,
+    cx: &App,
+) -> Option<[&'a bytebite_code_contracts::BackgroundTask; 2]> {
+    let tasks = d.driver_detail_tasks(cx)?;
     if tasks.len() != 2 {
         return None;
     }
@@ -3480,7 +3484,7 @@ impl Control {
                 use bytebite_code_contracts::ApprovalOptionKind::{AllowOnce, Deny};
                 let (slot, request) = match action {
                     ApprovalControl::ChildOnce | ApprovalControl::ChildDeny => {
-                        let cards = d.driver_child_approvals()?;
+                        let cards = d.driver_child_approvals(cx)?;
                         let expected = if action == ApprovalControl::ChildOnce {
                             2
                         } else {
@@ -3492,7 +3496,7 @@ impl Control {
                         let card = cards.last()?;
                         (card.slot, card.request)
                     }
-                    _ => d.driver_approval()?,
+                    _ => d.driver_approval(cx)?,
                 };
                 let key = d.active;
                 if action == ApprovalControl::Details {
@@ -3536,7 +3540,7 @@ impl Control {
                 return Some(format!("task-end-{}-{}", d.active, job.id));
             }
             Self::TaskRow(action) => {
-                let [first, second] = task_pair(d)?;
+                let [first, second] = task_pair(d, cx)?;
                 let job = if action == TaskControl::Show {
                     second
                 } else {
@@ -3554,12 +3558,14 @@ impl Control {
             }
             Self::CheckDelivery => return Some(format!("check-attachment-delivery-{}", d.active)),
             Self::CheckSide => return Some(format!("check-side-{}", d.active)),
-            Self::ReopenSideDraft => return Some(format!("reopen-draft-{}", d.side_of(d.active)?)),
-            Self::SideStop => return Some(format!("side-stop-{}", d.side_of(d.active)?)),
-            Self::SideDelivery => return Some(format!("side-retry-{}", d.side_of(d.active)?)),
-            Self::SideEdit => return Some(format!("edit-stopped-{}", d.side_of(d.active)?)),
+            Self::ReopenSideDraft => {
+                return Some(format!("reopen-draft-{}", d.side_of(d.active, cx)?));
+            }
+            Self::SideStop => return Some(format!("side-stop-{}", d.side_of(d.active, cx)?)),
+            Self::SideDelivery => return Some(format!("side-retry-{}", d.side_of(d.active, cx)?)),
+            Self::SideEdit => return Some(format!("edit-stopped-{}", d.side_of(d.active, cx)?)),
             Self::SideRetry => {
-                let key = d.side_of(d.active)?;
+                let key = d.side_of(d.active, cx)?;
                 let turn = d.tabs.get(&key)?.control()?.latest_turn.as_ref()?;
                 return Some(format!("retry-turn-{key}-{}", turn.id));
             }
@@ -3637,12 +3643,16 @@ impl Control {
                     ChildControl::Open => "open-child",
                     ChildControl::Agents => unreachable!(),
                 };
-                return Some(format!("{prefix}-{}-{}", d.model.snapshot.epoch, item.id));
+                return Some(format!(
+                    "{prefix}-{}-{}",
+                    d.model.read(cx).snapshot.epoch,
+                    item.id
+                ));
             }
             Self::Archive(ArchiveControl::StopTasks) => return Some("stop-and-archive".into()),
             Self::Archive(ArchiveControl::AfterTasks) => return Some("archive-after".into()),
             Self::Archive(ArchiveControl::CancelWait) => {
-                let session = d.summary(d.active)?;
+                let session = d.summary(d.active, cx)?;
                 let wait = session.archive_wait.as_ref()?;
                 let anchor = wait.turn_id.as_deref();
                 if wait.state != bytebite_code_contracts::ArchiveWaitState::Waiting
@@ -3660,9 +3670,9 @@ impl Control {
                 return Some(format!(
                     "cancel-archive-{}-{}-{}-{}",
                     d.active,
-                    d.model.snapshot.epoch,
+                    d.model.read(cx).snapshot.epoch,
                     session.id,
-                    d.model.archive_wait_observed(&session.id)?
+                    d.model.read(cx).archive_wait_observed(&session.id)?
                 ));
             }
             Self::Sidebar(control) => control,
@@ -3683,7 +3693,7 @@ impl Control {
                 return None;
             }
             let sessions = sibling_rows(d)?;
-            return d.driver_sibling_row(sessions[usize::from(control == OpenSiblingB)]);
+            return d.driver_sibling_row(sessions[usize::from(control == OpenSiblingB)], cx);
         }
         if control == LocalDrafts {
             let reader = d.focused_peer()?;
@@ -3701,7 +3711,7 @@ impl Control {
             return None;
         }
         let tab = d.tabs.get(&d.active)?;
-        let rows = &d.model.snapshot.sessions;
+        let rows = &d.model.read(cx).snapshot.sessions;
         match control {
             Activity | HoverActivity if !d.activity && d.popover.is_none() => {
                 Some("sidebar-Activity".into())
@@ -3743,7 +3753,7 @@ impl Control {
                 Some(format!("undo-archive-{token}"))
             }
             QuickPeerArchive if d.activity && d.popover.is_none() => {
-                Some(d.driver_activity_archive(None)?.0)
+                Some(d.driver_activity_archive(None, cx)?.0)
             }
             SourceMenu | MarkSourceUnread if d.activity && tab.session.is_none() => {
                 let [row] = rows.as_slice() else { return None };
@@ -3768,7 +3778,7 @@ impl Control {
                 } else {
                     desktop_pair::OTHER
                 };
-                let row = d.driver_activity_archive(Some(label))?.0;
+                let row = d.driver_activity_archive(Some(label), cx)?.0;
                 if control == HostBMenu {
                     Some(format!(
                         "session-menu-peer-{}",
@@ -3831,13 +3841,13 @@ impl Control {
                 !d.covered()
                     && !d.on_remote_tab()
                     && d.popover.is_none()
-                    && d.summary(d.active).is_some()
+                    && d.summary(d.active, cx).is_some()
             }
             Self::Fork => {
                 matches!(&d.popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     && !d.covered()
-                    && d.summary(d.active)
-                        .and_then(|s| d.menu_fork_target(s))
+                    && d.summary(d.active, cx)
+                        .and_then(|s| d.menu_fork_target(s, cx))
                         .is_some()
             }
             Self::WorkspaceNotice => {
@@ -3859,7 +3869,7 @@ impl Control {
                 d.online
                     && !d.covered()
                     && tab.archive.is_none()
-                    && d.summary(d.active).is_some_and(|s| {
+                    && d.summary(d.active, cx).is_some_and(|s| {
                         s.archive.is_none() && s.running_delegated_tasks == Some(2)
                     })
                     && if self != Self::Archive(ArchiveControl::CancelWait) {
@@ -3943,7 +3953,7 @@ impl Control {
                     && tab.active_turn().is_some()
             }
             Self::Question(QuestionControl::Retry) => {
-                !d.covered() && d.popover.is_none() && d.driver_question_retry().is_some()
+                !d.covered() && d.popover.is_none() && d.driver_question_retry(cx).is_some()
             }
             Self::Question(_) => {
                 d.popover.is_none() && !d.covered() && d.online && tab.session.is_some()
@@ -3952,25 +3962,25 @@ impl Control {
                 !d.covered() && d.popover.is_none() && tab.uncertain && tab.sending.is_none()
             }
             Self::CheckSide => {
-                !d.covered() && d.popover.is_none() && d.side_shown(d.active) && d.online
+                !d.covered() && d.popover.is_none() && d.side_shown(d.active, cx) && d.online
             }
             Self::SideStop | Self::SideEdit | Self::SideDelivery | Self::SideRetry => {
                 !d.covered()
                     && d.popover.is_none()
-                    && d.side_shown(d.active)
+                    && d.side_shown(d.active, cx)
                     && self.action_id(d, cx).is_some()
             }
             Self::ReopenSideDraft => {
                 !d.covered()
                     && d.popover.is_none()
-                    && d.side_of(d.active)
+                    && d.side_of(d.active, cx)
                         .and_then(|k| d.tabs.get(&k))
                         .is_some_and(|t| !t.editor.loaded())
             }
             Self::EditStopped => {
                 !d.covered()
                     && d.popover.is_none()
-                    && !d.composer_read_only(d.active)
+                    && !d.composer_read_only(d.active, cx)
                     && tab
                         .control()
                         .and_then(|c| c.latest_turn.as_ref())
@@ -3988,13 +3998,13 @@ impl Control {
             Self::EditReview | Self::RemoveReview => {
                 !d.covered()
                     && d.popover.is_none()
-                    && !d.composer_read_only(d.active)
+                    && !d.composer_read_only(d.active, cx)
                     && self.action_id(d, cx).is_some()
             }
             Self::EditQueued | Self::RemoveQueued => {
                 d.popover.is_none()
                     && tab.sending.is_none()
-                    && d.summary(d.active).is_some_and(|s| {
+                    && d.summary(d.active, cx).is_some_and(|s| {
                         s.queue.entries.len() == 1 && s.queue.entries[0].delivery_turn_id.is_none()
                     })
             }
@@ -4012,7 +4022,7 @@ impl Control {
             }
             Self::ExportCommand | Self::HistoryCheck => {
                 d.popover == Some(super::Popover::Detail)
-                    && d.export_state().is_some_and(|(can_refresh, _, _)| {
+                    && d.export_state(cx).is_some_and(|(can_refresh, _, _)| {
                         self == Self::ExportCommand || can_refresh
                     })
             }

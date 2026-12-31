@@ -53,14 +53,14 @@ impl Desktop {
         .detach();
     }
 
-    fn removable_file(&self, key: TabId, file: &str) -> Option<&Tab> {
+    fn removable_file(&self, key: TabId, file: &str, cx: &App) -> Option<&Tab> {
         if self.closing()
             || self.covered()
             || self.pages.is_expanded()
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.popover.is_some()
-            || !self.visible_conversation(key)
-            || self.is_side(key)
+            || !self.visible_conversation(key, cx)
+            || self.is_side(key, cx)
         {
             return None;
         }
@@ -79,7 +79,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        let Some(tab) = self.removable_file(key, file) else {
+        let Some(tab) = self.removable_file(key, file, cx) else {
             return;
         };
         if !tab.uncertain {
@@ -101,7 +101,7 @@ impl Desktop {
                 return;
             }
             let _ = this.update_in(cx, |this, _, cx| {
-                if this.removable_file(key, &file).is_some_and(|tab| {
+                if this.removable_file(key, &file, cx).is_some_and(|tab| {
                     tab.uncertain && tab.editor.same_editor(&target) && tab.draft == draft
                 }) {
                     this.remove_chip(key, &file, cx);
@@ -112,7 +112,7 @@ impl Desktop {
     }
 
     fn remove_chip(&mut self, key: TabId, file: &str, cx: &mut Cx) {
-        if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) && !self.persist(key) {
+        if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) && !self.persist(key, cx) {
             cx.notify();
             return;
         }

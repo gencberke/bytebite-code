@@ -158,8 +158,8 @@ pub(super) fn details(
     else {
         return div();
     };
-    let epoch = &d.model.snapshot.epoch;
-    if !d.visible_conversation(key)
+    let epoch = &d.model.read(cx).snapshot.epoch;
+    if !d.visible_conversation(key, cx)
         || task.id.is_empty()
         || !tab
             .history
@@ -190,6 +190,7 @@ pub(super) fn details(
     );
     let id = format!("task-output-{scope:?}");
     let expected = task.output_revision.clone();
+    let epoch = epoch.clone();
     let state = window.use_keyed_state(id.clone(), cx, move |w, cx| Watch::new(expected, w, cx));
     if state.read(cx).revision != task.output_revision {
         state.update(cx, |watch, _| {
@@ -301,7 +302,6 @@ pub(super) fn details(
     let failed = matches!(task.state, Status::Ended { reason: BackgroundTaskEnd::Exited, exit_code: Some(code), .. } if code != 0);
     let color = if failed { p.danger } else { p.muted };
     let copy = state.downgrade();
-    let epoch = epoch.clone();
     let session = session.to_owned();
     let revision = tail.output.revision.clone();
     well.child(
@@ -315,7 +315,7 @@ pub(super) fn details(
                 if !w.is_window_active()
                     || !w.is_visible()
                     || !s.can_copy_conversation(key, cx)
-                    || s.model.snapshot.epoch != epoch
+                    || s.model.read(cx).snapshot.epoch != epoch
                     || !s.tabs.get(&key).is_some_and(|t| {
                         t.generation == generation
                             && t.session.as_ref() == Some(&session)

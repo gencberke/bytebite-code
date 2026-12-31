@@ -205,7 +205,7 @@ impl Desktop {
         navigation
             .child(
                 icon("back", "Back", "arrow-left", p, cx, Self::navigate_back)
-                    .when(!self.can_go_back(), |el| {
+                    .when(!self.can_go_back(cx), |el| {
                         el.tab_stop(false).cursor_default().opacity(0.5)
                     }),
             )
@@ -213,7 +213,7 @@ impl Desktop {
                 icon("forward", "Forward", "arrow-right", p, cx, |s, w, cx| {
                     s.navigate(false, w, cx)
                 })
-                .when(self.navigation_target(false).is_none(), |el| {
+                .when(self.navigation_target(false, cx).is_none(), |el| {
                     el.tab_stop(false).cursor_default().opacity(0.5)
                 }),
             )
@@ -230,7 +230,7 @@ impl Desktop {
         let p = self.palette;
         let slot = pane.slot;
         let current = pane.current;
-        let session_tools = !self.library && !self.settings && self.summary(current).is_some();
+        let session_tools = !self.library && !self.settings && self.summary(current, cx).is_some();
         let (tasks, children) = self
             .tabs
             .get(&current)
@@ -270,7 +270,7 @@ impl Desktop {
         let now = chrono::Utc::now().timestamp_millis();
         for &key in &pane.tabs {
             let selected = key == current && !self.library && !self.settings;
-            let session = self.summary(key);
+            let session = self.summary(key, cx);
             let title = self
                 .reader_title(key, cx)
                 .or_else(|| session.map(|s| s.title.clone()))
@@ -286,11 +286,12 @@ impl Desktop {
             let status = session.and_then(|s| {
                 let background = self
                     .model
+                    .read(cx)
                     .snapshot
                     .background_task_sessions
                     .as_ref()
                     .is_some_and(|ids| ids.contains(&s.id));
-                sidebar::Indicator::for_session(s, background, now, &self.model.reads, p)
+                sidebar::Indicator::for_session(s, background, now, &self.model.read(cx).reads, p)
             });
             if let Some(at) = status.and_then(|mark| mark.expires) {
                 refresh.set(refresh.get().min(at));
@@ -453,7 +454,7 @@ impl Desktop {
                     if !event.bounds.contains(&pos) {
                         return;
                     }
-                    let Some(id) = this.drag_key(event.drag(cx)) else {
+                    let Some(id) = this.drag_key(event.drag(cx), cx) else {
                         return;
                     };
                     let Some(pane) = this.layout.shown(slot, current) else {
@@ -477,7 +478,7 @@ impl Desktop {
                 }),
             )
             .on_drop(cx.listener(move |this, drag: &TabDrag, w, cx| {
-                let Some(id) = this.drag_key(drag) else {
+                let Some(id) = this.drag_key(drag, cx) else {
                     return;
                 };
                 let Some(pane) = this.layout.shown(slot, current) else {
@@ -529,12 +530,12 @@ impl Desktop {
                 .child(
                     icon(
                         format!("side-panel-{slot}"),
-                        if self.side_needs_answer(current) {
+                        if self.side_needs_answer(current, cx) {
                             "Side chat needs your answer"
                         } else {
                             "Toggle side panel"
                         },
-                        if self.side_needs_answer(current) {
+                        if self.side_needs_answer(current, cx) {
                             "badge-alert"
                         } else {
                             "panel-right"
@@ -545,7 +546,7 @@ impl Desktop {
                             if s.focused_tab() != current {
                                 s.activate(current, w, cx);
                             }
-                            if !s.side_shown(current) && s.side_needs_answer(current) {
+                            if !s.side_shown(current, cx) && s.side_needs_answer(current, cx) {
                                 s.open_side(current, w, cx);
                             } else {
                                 s.toggle_panel(w, cx);
@@ -553,7 +554,7 @@ impl Desktop {
                         },
                     )
                     .when(
-                        self.panel_for(current).is_some() || self.side_shown(current),
+                        self.panel_for(current, cx).is_some() || self.side_shown(current, cx),
                         |el| el.bg(p.selected),
                     ),
                 );
@@ -621,8 +622,8 @@ impl Desktop {
         let key = pane.current;
         let slot = pane.slot;
         let split = self.layout.split();
-        let panel = self.panel_for(key);
-        let side = self.side_shown(key);
+        let panel = self.panel_for(key, cx);
+        let side = self.side_shown(key, cx);
         let replaces = Self::replaces_chat(width, split, panel.is_some(), side);
         self.side_width_changed(key, side && replaces);
         if replaces {
@@ -718,7 +719,7 @@ impl Desktop {
                         return;
                     }
                     let drag = e.drag(cx);
-                    let Some(id) = this.drag_key(drag) else {
+                    let Some(id) = this.drag_key(drag, cx) else {
                         return;
                     };
                     let drop = edge(e.bounds, e.event.position);
@@ -840,11 +841,11 @@ impl Desktop {
         }
     }
 
-    fn sidebar_extent(&self, total: f32, sessions: bool, split: bool) -> f32 {
+    fn sidebar_extent(&self, total: f32, sessions: bool, split: bool, cx: &App) -> f32 {
         let single_panel = !split
             && sessions
             && !self.on_remote_tab()
-            && (self.panel_for(self.active).is_some() || self.side_shown(self.active));
+            && (self.panel_for(self.active, cx).is_some() || self.side_shown(self.active, cx));
         let min = if !sessions {
             400.
         } else if single_panel {
@@ -873,20 +874,20 @@ impl Desktop {
 
     // A hidden editor cannot receive the next shortcut. Use the same
     // geometry as the frame, including the sidebar and stacked panes.
-    pub(super) fn panel_covers_editor(&self, window: &Window) -> bool {
-        self.panel_covers_chat(self.active, window)
+    pub(super) fn panel_covers_editor(&self, window: &Window, cx: &App) -> bool {
+        self.panel_covers_chat(self.active, window, cx)
     }
 
-    pub(super) fn panel_covers_chat(&self, key: TabId, window: &Window) -> bool {
-        let panel = self.panel_for(key).is_some();
-        let side = self.side_shown(key);
+    pub(super) fn panel_covers_chat(&self, key: TabId, window: &Window, cx: &App) -> bool {
+        let panel = self.panel_for(key, cx).is_some();
+        let side = self.side_shown(key, cx);
         if !panel && !side {
             return false;
         }
         let split = self.layout.split();
         let total = window.viewport_size().width.as_f32();
         let width = Self::pane_width(
-            total - self.sidebar_extent(total, true, split),
+            total - self.sidebar_extent(total, true, split, cx),
             split,
             self.layout.vertical,
         );
@@ -902,7 +903,7 @@ impl Desktop {
         let sessions = !self.library && !self.settings;
         let split = sessions && self.layout.split();
         let stacked = split && self.layout.vertical;
-        let sidebar = self.sidebar_extent(total, sessions, split);
+        let sidebar = self.sidebar_extent(total, sessions, split, cx);
         let collapsed = sidebar == 0.;
         let listing = sidebar > 0. || self.sidebar_peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
@@ -912,7 +913,7 @@ impl Desktop {
         }
         if listing && self.activity {
             if self.sidebar_state.refresh <= chrono::Utc::now().timestamp_millis() {
-                self.rebuild_sidebar();
+                self.rebuild_sidebar(cx);
                 // A scene tick may reach the grouping deadline before the
                 // clock notifies the desktop. Refresh those rows as well.
                 let rows = self.session_rows.entity_id();
@@ -1313,8 +1314,8 @@ impl Desktop {
         if self.covered() || event.keystroke.modifiers.modified() {
             return;
         }
-        let target = if self.side_replaces(self.active) || self.side_focused(window, cx) {
-            let Some(side) = self.side_of(self.active) else {
+        let target = if self.side_replaces(self.active, cx) || self.side_focused(window, cx) {
+            let Some(side) = self.side_of(self.active, cx) else {
                 return;
             };
             side
@@ -1343,8 +1344,8 @@ impl Desktop {
             return;
         } else if let Some(tab) = self.tabs.get(&target)
             && tab.input.focus_handle(cx).is_focused(window)
-            && let Some(turn) = (if self.is_side(target) {
-                self.side_stop_turn(target)
+            && let Some(turn) = (if self.is_side(target, cx) {
+                self.side_stop_turn(target, cx)
             } else {
                 tab.active_turn()
             })
@@ -1366,7 +1367,7 @@ impl Desktop {
     pub(super) fn can_select_tab(&self, cx: &Cx) -> bool {
         self.external.is_none()
             && !self.onboarding()
-            && !self.attachment_open()
+            && !self.attachment_open(cx)
             && (self.search.is_none() || self.visible_find(cx))
             && !self.expanded_preview(cx)
             && !self.switching_peer
@@ -1392,7 +1393,10 @@ impl Desktop {
     }
 
     fn ready_for_navigation(&mut self, cx: &mut Cx) -> bool {
-        !self.covered() && !self.attachment_open() && !self.expanded_preview(cx) && self.dismiss(cx)
+        !self.covered()
+            && !self.attachment_open(cx)
+            && !self.expanded_preview(cx)
+            && self.dismiss(cx)
     }
 
     fn ready_for_window_navigation(&mut self, cx: &mut Cx) -> bool {
@@ -1403,11 +1407,11 @@ impl Desktop {
         }
     }
 
-    pub(super) fn can_go_back(&self) -> bool {
+    pub(super) fn can_go_back(&self, cx: &App) -> bool {
         self.settings
             || self.library
             || self.search.is_some()
-            || self.navigation_target(true).is_some()
+            || self.navigation_target(true, cx).is_some()
     }
 
     fn navigate_back(&mut self, window: &mut Window, cx: &mut Cx) {
@@ -1530,7 +1534,7 @@ impl Render for Desktop {
         if self.pages.active() && self.pages_covered(window, cx) {
             self.pages.cover();
         }
-        self.pages.retain_current(&self.tabs, &self.model);
+        self.pages.retain_current(&self.tabs, self.model.read(cx));
         self.prune_file_pages(cx);
         let p = self.palette;
         let mut root = crate::clipboard::capture_editor_copies(column())
@@ -1607,7 +1611,7 @@ impl Render for Desktop {
                 }
             }))
             .on_action(frame_action(cx, |s, _: &TogglePanel, w, cx| {
-                if s.ready_for_navigation(cx) && s.summary(s.active).is_some() {
+                if s.ready_for_navigation(cx) && s.summary(s.active, cx).is_some() {
                     s.toggle_changes(w, cx);
                 }
             }))
@@ -1636,7 +1640,7 @@ impl Render for Desktop {
                     return;
                 }
                 if s.visible_find(cx)
-                    && !s.attachment_open()
+                    && !s.attachment_open(cx)
                     && s.popover.is_none()
                     && let Some(search) = &s.search
                 {

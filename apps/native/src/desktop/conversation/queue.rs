@@ -135,7 +135,7 @@ impl Desktop {
             return true;
         }
         let title = self
-            .summary(key)
+            .summary(key, cx)
             .map_or("this session", |s| s.title.as_str());
         self.notice = Some(format!(
             "Finish the queued edit in {title} before closing. Save, keep it in the draft or cancel."
@@ -148,7 +148,7 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&key) else {
             return;
         };
-        let Some(session) = self.summary(key) else {
+        let Some(session) = self.summary(key, cx) else {
             return;
         };
         if tab.conversation.queue.pending.is_some()
@@ -210,13 +210,13 @@ impl Desktop {
                     && expected_provider_instance == &session.provider_instance
                     && session.queue.entries.iter().any(|m| {
                         m.id == *message_id
-                            && self.queue_steer_target(key, session, m)
+                            && self.queue_steer_target(key, session, m, cx)
                                 == Some(expected_turn_id.as_str())
                     })
             }
             _ => false,
         };
-        if !current || self.model.queue_target(&session.id) != Some(observed) {
+        if !current || self.model.read(cx).queue_target(&session.id) != Some(observed) {
             self.notice =
                 Some("The queue changed. Review the current message before trying again.".into());
             cx.notify();
@@ -266,7 +266,11 @@ impl Desktop {
                         // An accepted edit can already be running by the time
                         // the receipt arrives. Keep the user's work once, just
                         // as when the queue changes before they press Save.
-                        if left_queue(self.model.session(session_id), session_id, message_id) {
+                        if left_queue(
+                            self.model.read(cx).session(session_id),
+                            session_id,
+                            message_id,
+                        ) {
                             // Keep the acknowledgement with the edit if marked input delays the merge.
                             if let Some(edit) = &mut tray.edit {
                                 edit.save = EditSave::Accepted;
@@ -340,7 +344,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let Some(session) = self.summary(key).filter(|s| s.archive.is_none()) else {
+        let Some(session) = self.summary(key, cx).filter(|s| s.archive.is_none()) else {
             return;
         };
         let Some(entry) = session
@@ -388,7 +392,7 @@ impl Desktop {
                     && this.popover.is_none()
                     && !this.pages.is_expanded()
                     && !this.modal_blocks_input(window, cx)
-                    && this.active_conversation(key)
+                    && this.active_conversation(key, cx)
                     && this
                         .tabs
                         .get(&key)
@@ -491,7 +495,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let Some(observed) = self.model.queue_target(&edit.session).cloned() else {
+        let Some(observed) = self.model.read(cx).queue_target(&edit.session).cloned() else {
             self.notice =
                 Some("The queue changed. Check the current message before trying again.".into());
             cx.notify();
@@ -534,10 +538,15 @@ impl Desktop {
         if let Some(edit) = &tray.edit
             && tray.pending.is_none()
             && self.online
-            && !self.storage_unavailable()
-            && self.model.snapshot.runtime_recovery_error.is_none()
+            && !self.storage_unavailable(cx)
+            && self
+                .model
+                .read(cx)
+                .snapshot
+                .runtime_recovery_error
+                .is_none()
             && !edit.input.read(cx).is_composing()
-            && left_queue(self.summary(key), &edit.session, &edit.original.id)
+            && left_queue(self.summary(key, cx), &edit.session, &edit.original.id)
         {
             self.keep_queue_edit(key, true, window, cx);
         }
@@ -578,7 +587,7 @@ impl Desktop {
         tab.input.update(cx, |input, cx| {
             input.set_value(navigation::editor_text(&tab.draft.text), window, cx)
         });
-        if self.persist(key) {
+        if self.persist(key, cx) {
             self.notice = Some(
                 if edit.save == EditSave::Unconfirmed {
                     "Save unconfirmed. Your edit is in the draft. Check whether it already ran before sending."
@@ -600,12 +609,13 @@ impl Desktop {
         key: TabId,
         session: &'a SessionSummary,
         message: &QueuedMessage,
+        cx: &App,
     ) -> Option<&'a str> {
         let turn = self.tabs.get(&key)?.active_turn()?;
         if !waiting(message) || steering(session, message) {
             return None;
         }
-        self.model.queued_steer_target(
+        self.model.read(cx).queued_steer_target(
             session,
             turn,
             self.stops.stopping_turn_id(&session.id, turn).is_some(),
@@ -636,7 +646,7 @@ impl Desktop {
                     .into_any_element(),
             );
         }
-        let session = self.summary(key)?;
+        let session = self.summary(key, cx)?;
         let paused = session.queue.paused;
         let entries: Vec<_> = session
             .queue
@@ -648,7 +658,7 @@ impl Desktop {
             return None;
         }
         let busy = tray.pending.is_some();
-        let managed = self.model.queue_target(&session.id).filter(|_| {
+        let managed = self.model.read(cx).queue_target(&session.id).filter(|_| {
             !busy
                 && session.archive.is_none()
                 && tab.opening.is_none()
@@ -769,7 +779,7 @@ impl Desktop {
                 } else if entry.delivery_turn_id.is_some() {
                     line = line.child(caption("Sending…", p));
                 } else if let Some(observed) = managed {
-                    if let Some(target) = self.queue_steer_target(key, session, entry) {
+                    if let Some(target) = self.queue_steer_target(key, session, entry, cx) {
                         let observed = observed.clone();
                         let cmd = Command::SteerQueuedMessage {
                             command_id: id(),
@@ -828,14 +838,14 @@ impl Desktop {
                 if let Some(sender) = entry
                     .sender_session_id
                     .as_deref()
-                    .and_then(|id| self.model.session(id))
+                    .and_then(|id| self.model.read(cx).session(id))
                 {
                     details.push(format!("From {}", sender.title));
                 }
                 let (_, refs) = crate::commands::split_session_references(&entry.text);
                 details.extend(
                     refs.into_iter()
-                        .filter_map(|id| self.model.session(id))
+                        .filter_map(|id| self.model.read(cx).session(id))
                         .map(|s| format!("@{}", s.title)),
                 );
                 details.extend(entry.attachments.iter().flatten().map(|f| f.name.clone()));
@@ -870,7 +880,7 @@ impl Desktop {
     fn queue_editor(&self, key: TabId, edit: &Edit, cx: &Cx) -> Div {
         let p = self.palette;
         let busy = self.tabs[&key].conversation.queue.pending.is_some();
-        let current = self.summary(key).is_some_and(|s| {
+        let current = self.summary(key, cx).is_some_and(|s| {
             s.id == edit.session
                 && s.archive.is_none()
                 && s.queue.entries.contains(&edit.original)

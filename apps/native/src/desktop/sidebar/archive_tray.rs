@@ -577,7 +577,7 @@ impl Desktop {
         let page = archive.tray()?;
         if !(self.sidebar || self.sidebar_peeking())
             || self.closing()
-            || self.model.session(session).is_some()
+            || self.model.read(cx).session(session).is_some()
             || page.loading
         {
             return None;

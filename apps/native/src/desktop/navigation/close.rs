@@ -45,7 +45,7 @@ impl Desktop {
         Some(Close {
             origin,
             revision: self.navigation.revision,
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
             find: self
                 .search
                 .as_ref()

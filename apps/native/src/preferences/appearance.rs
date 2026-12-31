@@ -65,10 +65,11 @@ impl Preferences {
     /// Share pending writes and use the live snapshot when the page is hidden.
     pub fn choose_theme(
         &mut self,
-        model: &Model,
+        model: &Entity<Model>,
         mode: AppearanceMode,
         cx: &mut Context<Self>,
     ) -> bool {
+        let model = model.read(cx);
         self.general_state.observe_changes(model);
         let mut value = self
             .pending_value(APPEARANCE_SETTING_KEY)

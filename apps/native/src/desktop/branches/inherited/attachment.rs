@@ -97,7 +97,7 @@ impl Page {
 
 impl Desktop {
     fn preview_inherited(&mut self, key: TabId, ticket: &str, item: &str, file: &str, cx: &mut Cx) {
-        let Some(reading) = self.reading(key).filter(|r| r.ticket == ticket) else {
+        let Some(reading) = self.reading(key, cx).filter(|r| r.ticket == ticket) else {
             return;
         };
         let session = reading.place.source.anchor().source_id.clone();
@@ -138,7 +138,7 @@ impl Desktop {
         cx.spawn(async move |this, cx| {
             let content = job.await.unwrap_or(Content::Unavailable);
             let _ = this.update(cx, |s, cx| {
-                if !s.reading(key).is_some_and(|r| r.ticket == ticket) {
+                if !s.reading(key, cx).is_some_and(|r| r.ticket == ticket) {
                     return;
                 }
                 if let Some(open) = s

@@ -97,8 +97,11 @@ impl Desktop {
         });
     }
 
-    pub(in crate::desktop) fn remember_session_project(&mut self) {
-        if let Some(project) = self.summary(self.active).and_then(|s| s.project_id.clone()) {
+    pub(in crate::desktop) fn remember_session_project(&mut self, cx: &App) {
+        if let Some(project) = self
+            .summary(self.active, cx)
+            .and_then(|s| s.project_id.clone())
+        {
             self.projects.saved.remember_session(&project);
         }
     }
@@ -110,7 +113,7 @@ impl Desktop {
             return;
         };
         let edited = tab.draft != Draft::default();
-        let Some(draft) = self.model.snapshot.draft.as_ref() else {
+        let Some(draft) = self.model.read(cx).snapshot.draft.as_ref() else {
             return;
         };
         if self.configuration.blocked(None).is_some()
@@ -126,6 +129,7 @@ impl Desktop {
         };
         if let Some(project) = self
             .model
+            .read(cx)
             .snapshot
             .projects
             .iter()
@@ -143,7 +147,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         self.projects.target_generation += 1;
-        let draft = self.model.snapshot.draft.as_ref();
+        let draft = self.model.read(cx).snapshot.draft.as_ref();
         let same = draft.is_some_and(|d| d.workspace == workspace && d.project_id == project_id);
         // A no-model Configure on the same target would force another CLI check.
         // A default is a launch preference, not a command to edit the active draft.
@@ -158,14 +162,15 @@ impl Desktop {
         if !same && let Some(project) = &project_id {
             if let Some(pinned) = self.projects.saved.project_default(project) {
                 self.initial_provider.picked();
-                if self.model.check(&pinned.instance).is_some() {
+                if self.model.read(cx).check(&pinned.instance).is_some() {
                     choice = Some(pinned.clone());
                 } else {
                     self.notice=Some("Project provider unavailable. Clear the project default or choose another provider.".into());
                 }
-            } else if let Some(last) = latest(&self.model.snapshot.sessions, project)
+            } else if let Some(last) = latest(&self.model.read(cx).snapshot.sessions, project)
                 && self
                     .model
+                    .read(cx)
                     .check(&last.instance)
                     .is_some_and(|check| usable(check, &last.model))
             {
@@ -217,8 +222,8 @@ impl Desktop {
 
     /// Both contiguous updates and a replacement snapshot can deliver the
     /// permission edit. A confirmation never belongs to the new revision.
-    pub(in crate::desktop) fn reconcile_branch(&mut self, next: &DraftState) {
-        let Some(old) = &self.model.snapshot.draft else {
+    pub(in crate::desktop) fn reconcile_branch(&mut self, next: &DraftState, cx: &App) {
+        let Some(old) = &self.model.read(cx).snapshot.draft else {
             return;
         };
         if !self.configuration.draft_changed(old, next) {
@@ -236,7 +241,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn sync_configuration(&mut self, cx: &mut Cx) {
-        let snapshot = &self.model.snapshot;
+        let snapshot = &self.model.read(cx).snapshot;
         let draft = snapshot.draft.as_ref().map(|d| {
             (
                 d.provider_instance.as_str(),
@@ -277,7 +282,7 @@ impl Desktop {
         if self.configuration.blocked(None).is_some() {
             return None;
         }
-        let draft = self.model.snapshot.draft.as_ref()?;
+        let draft = self.model.read(cx).snapshot.draft.as_ref()?;
         let project = draft.project_id.as_ref()?;
         let saved = self.projects.saved.project_default(project);
         let value = current(draft);
@@ -308,7 +313,7 @@ impl Desktop {
                 action(label, label, p, cx, move |this, _, cx| {
                     if this.configuration.blocked(None).is_some()
                         || this.projects.saved.project_default(&project) != previous.as_ref()
-                        || this.model.snapshot.draft.as_ref().is_none_or(|d| {
+                        || this.model.read(cx).snapshot.draft.as_ref().is_none_or(|d| {
                             d.project_id.as_ref() != Some(&project) || current(d) != reviewed
                         })
                     {
@@ -407,7 +412,13 @@ impl Desktop {
             return vec![];
         };
         let query = picker.input.read(cx).value().to_lowercase();
-        let mut projects = self.model.snapshot.projects.iter().collect::<Vec<_>>();
+        let mut projects = self
+            .model
+            .read(cx)
+            .snapshot
+            .projects
+            .iter()
+            .collect::<Vec<_>>();
         projects
             .sort_by(|a, b| (!a.pinned, a.position, &a.id).cmp(&(!b.pinned, b.position, &b.id)));
         let mut places = projects
@@ -418,6 +429,7 @@ impl Desktop {
         if !managed() {
             let mut folders = self
                 .model
+                .read(cx)
                 .snapshot
                 .sessions
                 .iter()
@@ -451,7 +463,7 @@ impl Desktop {
         }
         self.focus_editor(window, cx);
         match place {
-            Place::Project(p) if self.model.snapshot.projects.contains(p) => {
+            Place::Project(p) if self.model.read(cx).snapshot.projects.contains(p) => {
                 self.configure_workspace(p.root.clone(), Some(p.id.clone()), cx)
             }
             Place::Project(_) => {
@@ -529,11 +541,12 @@ impl Desktop {
             );
         }
         let mut names = HashMap::new();
-        for project in &self.model.snapshot.projects {
+        for project in &self.model.read(cx).snapshot.projects {
             *names.entry(&project.name).or_insert(0usize) += 1;
         }
         let current = self
             .model
+            .read(cx)
             .snapshot
             .draft
             .as_ref()

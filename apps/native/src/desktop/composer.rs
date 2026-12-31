@@ -29,9 +29,9 @@ impl Desktop {
         false
     }
 
-    pub(super) fn model_name(&self, key: TabId, narrow: bool) -> String {
-        let provider = self.check(key);
-        self.selection(key)
+    pub(super) fn model_name(&self, key: TabId, narrow: bool, cx: &App) -> String {
+        let provider = self.check(key, cx);
+        self.selection(key, cx)
             .map(|s| {
                 let label = provider
                     .and_then(|c| c.availability.as_ref())
@@ -47,14 +47,15 @@ impl Desktop {
             .unwrap_or_else(|| "Choose model".to_string())
     }
 
-    pub(super) fn continuation_block(&self, key: TabId) -> Option<&str> {
-        let row = self.summary(key)?;
+    pub(super) fn continuation_block<'a>(&self, key: TabId, cx: &'a App) -> Option<&'a str> {
+        let row = self.summary(key, cx)?;
         let reason = row.continuation_unavailable_reason.as_deref()?;
         // A new provider conversation may still be awaiting its reference.
         let confirming = row.provider_conversation_reference.is_none()
             && row.latest_turn_status.is_active()
             && !self
                 .model
+                .read(cx)
                 .snapshot
                 .removed_providers
                 .iter()
@@ -76,10 +77,10 @@ impl Desktop {
             ))
     }
 
-    pub(super) fn composer_read_only(&self, key: TabId) -> bool {
-        self.storage_unavailable()
+    pub(super) fn composer_read_only(&self, key: TabId, cx: &App) -> bool {
+        self.storage_unavailable(cx)
             || self.tabs.get(&key).is_none_or(|tab| !tab.editor.loaded())
-            || self.continuation_block(key).is_some()
+            || self.continuation_block(key, cx).is_some()
             || self.editing_saved_comment(key)
             || self.editing_queue(key)
     }
@@ -106,13 +107,13 @@ impl Desktop {
 
     pub(super) fn sync_composer_hint(&self, key: TabId, window: &mut Window, cx: &mut Cx) {
         let tab = &self.tabs[&key];
-        if self.is_side(key) || tab.archive.is_some() {
+        if self.is_side(key, cx) || tab.archive.is_some() {
             return;
         }
         let hint = match tab.active_turn() {
             None => "Message ByteBite Code",
             Some(turn) if self.composer_stopping(turn) => "Queue a message, then choose Resume",
-            Some(_) if self.follow_up_modes(key).0 == Mode::Steer => "Steer the current turn",
+            Some(_) if self.follow_up_modes(key, cx).0 == Mode::Steer => "Steer the current turn",
             Some(_) => "Queue a message",
         };
         // set_placeholder notifies the view. Only a transition needs an update.
@@ -170,7 +171,7 @@ impl Desktop {
                     .unwrap_or_else(|| format!("Attachment {}", index + 1));
                 let file = file.clone();
                 let remove = format!("Remove {label}");
-                let tile = self.draft_tile(key, &file, label.clone(), index + 1, p);
+                let tile = self.draft_tile(key, &file, label.clone(), index + 1, p, cx);
                 tray = tray.child(
                     div()
                         .relative()
@@ -227,7 +228,7 @@ impl Desktop {
                                     && index < tab.draft.skills.len()
                                 {
                                     tab.draft.skills.remove(index);
-                                    this.persist(key);
+                                    this.persist(key, cx);
                                     cx.notify();
                                 }
                             },
@@ -236,7 +237,7 @@ impl Desktop {
             }
             body = body.child(tray);
         }
-        let read_only = self.composer_read_only(key);
+        let read_only = self.composer_read_only(key, cx);
         let desktop = cx.weak_entity();
         let reading = p.chat_size + 1.;
         let line = reading * 1.4;
@@ -302,10 +303,10 @@ impl Desktop {
                         }),
                 ),
         );
-        let selected = self.selection(key);
-        let provider = self.check(key);
-        let model_name = self.model_name(key, narrow);
-        let permission = self.work_modes(key).and_then(|modes| {
+        let selected = self.selection(key, cx);
+        let provider = self.check(key, cx);
+        let model_name = self.model_name(key, narrow, cx);
+        let permission = self.work_modes(key, cx).and_then(|modes| {
             let catalog = provider?.work_mode_catalog.as_ref()?;
             let mode = catalog
                 .runtime_modes
@@ -415,7 +416,7 @@ impl Desktop {
             || !tab.draft.attachment_ids.is_empty()
             || !tab.draft.comments.is_empty()
             || !tab.draft.skills.is_empty();
-        let keys = self.delivery_keys(key);
+        let keys = self.delivery_keys(key, cx);
         let primary_check = keys.primary.checking;
         let blocked = self.configuration.blocked(tab.session.as_deref());
         let primary = |enabled| Palette {
@@ -674,11 +675,12 @@ impl Desktop {
 
     pub(super) fn welcome_content(&self, key: TabId, width: f32, window: &Window, cx: &Cx) -> Div {
         let p = self.palette;
-        let draft = self.model.snapshot.draft.as_ref();
+        let draft = self.model.read(cx).snapshot.draft.as_ref();
         let place = draft
             .and_then(|d| d.project_id.as_ref())
             .and_then(|id| {
                 self.model
+                    .read(cx)
                     .snapshot
                     .projects
                     .iter()
@@ -693,6 +695,7 @@ impl Desktop {
             .or_else(|| choices::workspace::managed().then(|| "without a project".to_owned()));
         let waiting: Vec<_> = self
             .model
+            .read(cx)
             .snapshot
             .sessions
             .iter()

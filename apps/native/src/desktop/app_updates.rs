@@ -5,7 +5,7 @@ use bytebite_code_native_client::app_updates::{CHANNEL, Channel, Job, Phase, Ste
 
 impl Desktop {
     pub(super) fn observe_app_channel(&mut self, window: &Window, cx: &mut Cx) {
-        let saved = Channel::saved(self.model.setting(CHANNEL));
+        let saved = Channel::saved(self.model.read(cx).setting(CHANNEL));
         if let Some(job) = self.app_updates.observe(saved) {
             self.run_update(job, window, cx);
         }
@@ -35,6 +35,7 @@ impl Desktop {
             || self.preferences.read(cx).saving_channel()
             || self
                 .model
+                .read(cx)
                 .snapshot
                 .provider_updates
                 .entries

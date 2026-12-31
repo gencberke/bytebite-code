@@ -90,7 +90,7 @@ impl Picker {
                     }
                     InputEvent::PressEnter { shift: false, .. } => {
                         let index = picker.cursor;
-                        if let Some(check) = this.check(key)
+                        if let Some(check) = this.check(key, cx)
                             && let Some(picker) = this.model_picker.as_ref()
                             && let Some(model) = picker.results(check, cx).get(index)
                         {
@@ -147,15 +147,15 @@ impl Desktop {
         };
         let mut picker = self.model_picker.take().unwrap_or_else(|| {
             let mut picker = Picker::new(key, window, cx);
-            let searchable = self.check(key).filter(|check| {
+            let searchable = self.check(key, cx).filter(|check| {
                 unavailable(check).is_none()
                     && self.tabs.get(&key).is_some_and(|tab| {
                         tab.session.is_none()
                             || (check.catalog_revision.is_some()
-                                && self.summary(key).is_none_or(|s| s.archive.is_none()))
+                                && self.summary(key, cx).is_none_or(|s| s.archive.is_none()))
                     })
             });
-            if let (Some(check), Some(selection)) = (searchable, self.selection(key))
+            if let (Some(check), Some(selection)) = (searchable, self.selection(key, cx))
                 && check.availability.as_ref().is_some_and(|a| {
                     a.models
                         .iter()
@@ -180,16 +180,24 @@ impl Desktop {
         if let Some(instance) = &picker.preview
             && self
                 .model
+                .read(cx)
                 .check(instance)
                 .is_none_or(|check| unavailable(check).is_none())
         {
             picker.show_models(window, cx);
         }
         if let (Some(target), Some(check), Some(selection)) =
-            (&picker.target, self.check(key), self.selection(key))
+            (&picker.target, self.check(key, cx), self.selection(key, cx))
             && let Some(model) = target.settings(check, selection)
         {
-            Effort::sync(&mut picker.effort, key, model, selection, window, cx);
+            Effort::sync(
+                &mut picker.effort,
+                key,
+                &model.clone(),
+                &selection.clone(),
+                window,
+                cx,
+            );
         } else if picker.effort.is_some() {
             picker.show_models(window, cx);
         }
@@ -197,7 +205,7 @@ impl Desktop {
     }
 
     fn pick_model(&mut self, key: TabId, target: &Target, window: &mut Window, cx: &mut Cx) {
-        let (Some(check), Some(picker)) = (self.check(key), self.model_picker.as_ref()) else {
+        let (Some(check), Some(picker)) = (self.check(key, cx), self.model_picker.as_ref()) else {
             return;
         };
         if unavailable(check).is_some() || picker.preview.is_some() || picker.effort.is_some() {
@@ -211,7 +219,7 @@ impl Desktop {
             return;
         };
         let settings = model.efforts.len() > 1;
-        if !self.selection(key).is_some_and(|s| s.model == model.id)
+        if !self.selection(key, cx).is_some_and(|s| s.model == model.id)
             || self
                 .configuration
                 .blocked(self.tabs[&key].session.as_deref())
@@ -223,7 +231,7 @@ impl Desktop {
                 model: model.id.clone(),
                 effort: None,
             };
-            let Some(command) = self.selection_command(key, selection) else {
+            let Some(command) = self.selection_command(key, selection, cx) else {
                 return;
             };
             if !self.send(Purpose::WorkSettings, command, cx) {
@@ -284,7 +292,7 @@ impl Desktop {
             list = list.child(row().justify_center().h(px(64.)).child(empty));
         } else {
             list = list.child(
-                caption(self.instance_label(check), p)
+                caption(self.instance_label(check, cx), p)
                     .h(px(26.))
                     .pt(px(6.))
                     .px(px(8.))
@@ -292,7 +300,7 @@ impl Desktop {
                     .flex_shrink_0(),
             );
         }
-        let selected = self.selection(key);
+        let selected = self.selection(key, cx);
         for (index, model) in models.into_iter().enumerate() {
             let target = Target {
                 instance: check.provider_instance.clone(),
@@ -383,15 +391,15 @@ impl Desktop {
         let preview = picker
             .preview
             .as_deref()
-            .and_then(|id| self.model.check(id));
-        if let Some(check) = preview.or_else(|| self.check(key)) {
+            .and_then(|id| self.model.read(cx).check(id));
+        if let Some(check) = preview.or_else(|| self.check(key, cx)) {
             if let Some(reason) = unavailable(check) {
                 content = content
                     .p(px(12.))
                     .gap(px(4.))
-                    .child(self.instance_label(check))
+                    .child(self.instance_label(check, cx))
                     .child(caption(reason.to_owned(), p));
-            } else if self.summary(key).is_some_and(|s| s.archive.is_some()) {
+            } else if self.summary(key, cx).is_some_and(|s| s.archive.is_some()) {
                 content = content
                     .child(caption("Restore this session to change its model.", p).p(px(12.)));
             } else if locked && check.catalog_revision.is_none() {

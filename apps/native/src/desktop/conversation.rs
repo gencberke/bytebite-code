@@ -314,18 +314,17 @@ impl Desktop {
     pub(super) fn notify_transcripts(&self, events: &[EngineEvent], cx: &mut App) {
         // Notifications invalidate a later frame. Apply the whole batch before
         // the window can read the projection again.
-        for key in self
-            .visible_tabs()
-            .flat_map(|key| std::iter::once(key).chain(self.side_of(key)))
-        {
-            let tab = &self.tabs[&key];
-            if let Some(view) = tab.conversation.content.get()
+        for main in self.visible_tabs() {
+            for key in std::iter::once(main).chain(self.side_of(main, cx)) {
+                let tab = &self.tabs[&key];
+                if let Some(view) = tab.conversation.content.get()
                 && let Some(session) = &tab.session
                 && events.iter().any(|event| matches!(
                     &event.update, EngineUpdate::ContentAppended { session_id, .. } if session == session_id
                 ))
             {
                 cx.notify(view.entity_id());
+}
             }
         }
     }
@@ -413,7 +412,10 @@ impl Desktop {
         let request = self.request_card(key, window, cx);
         if let Some(tab) = self.tabs.get_mut(&key)
             && let Some(history) = tab.history.as_ref()
-            && let Some(session) = tab.session.as_deref().and_then(|id| self.model.session(id))
+            && let Some(session) = tab
+                .session
+                .as_deref()
+                .and_then(|id| self.model.read(cx).session(id))
             && history.control.session_id == session.id
         {
             let paths = tab.conversation.gallery.paths(history, &session.workspace);
@@ -478,7 +480,7 @@ impl Desktop {
                                 p,
                                 cx,
                                 move |this, w, cx| {
-                                    if !this.visible_conversation(key)
+                                    if !this.visible_conversation(key, cx)
                                         || (this.covered() && !this.visible_find(cx))
                                         || this
                                             .tabs
@@ -548,7 +550,7 @@ impl Desktop {
                 ));
             }
         }
-        if let Some(reason) = self.continuation_block(key) {
+        if let Some(reason) = self.continuation_block(key, cx) {
             foot = foot.child(caption(reason.to_owned(), p).text_color(p.warning));
         }
         if self.active == key && self.suggestions.read(cx).is_open() {
@@ -560,7 +562,7 @@ impl Desktop {
         if tab.history.is_none()
             && tab.active_turn().is_none()
             && self
-                .summary(key)
+                .summary(key, cx)
                 .is_some_and(|s| s.latest_turn_status == TurnStatus::Working)
         {
             foot = foot.child(button(
@@ -762,7 +764,7 @@ impl Desktop {
                 self.more_text(key, notice, &notice.text, preview, window, cx)
             });
         }
-        let pref = SessionViewPreferences::from_setting(self.model.setting("sessionView"));
+        let pref = SessionViewPreferences::from_setting(self.model.read(cx).setting("sessionView"));
         let live = turn.status.is_active();
         let fold = disclosure(key, &turn.id);
         let expanded = tab.expanded.contains(&fold);
@@ -1034,7 +1036,7 @@ impl Desktop {
             || tab.opening.is_some()
             || !self.visible_find(cx)
             || tab.session.as_ref() != Some(&item.session_id)
-            || tab.history.as_ref()?.control.epoch != self.model.snapshot.epoch
+            || tab.history.as_ref()?.control.epoch != self.model.read(cx).snapshot.epoch
         {
             return None;
         }
@@ -1080,7 +1082,7 @@ impl Desktop {
                 caption(skills.clone(), p)
                     .text_size(px(p.code_size))
                     .font_family(
-                        theme::Fonts::from_settings(&self.model.settings)
+                        theme::Fonts::from_settings(&self.model.read(cx).settings)
                             .code
                             .families[0],
                     ),
@@ -1201,7 +1203,7 @@ impl Desktop {
                         h.control.session_id == item.session_id
                             && h.control.summary.id == item.session_id
                             && self
-                                .summary(key)
+                                .summary(key, cx)
                                 .is_some_and(|s| s.workspace == h.control.summary.workspace)
                     });
                 if !item.text.complete {
@@ -1224,7 +1226,8 @@ impl Desktop {
                 }
                 let selection = self.passage_handler(key, item, cx);
                 if text.contains(']') {
-                    let workspace = self.summary(key)?.workspace.as_str();
+                    let workspace = self.summary(key, cx)?.workspace.clone();
+                    let workspace = workspace.as_str();
                     for (index, block) in links::blocks(text, workspace).into_iter().enumerate() {
                         let node = format!(
                             "{id}-{}-{}-{index}",
@@ -1404,7 +1407,7 @@ impl Desktop {
                             .bg(p.code)
                             .text_size(px(p.code_size))
                             .font_family(
-                                theme::Fonts::from_settings(&self.model.settings)
+                                theme::Fonts::from_settings(&self.model.read(cx).settings)
                                     .code
                                     .families[0],
                             )

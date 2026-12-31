@@ -44,6 +44,7 @@ pub fn submit(requests: &Entity<StatusRequests>, action: StatusAction, cx: &mut 
 /// The inner content of one status bar popover.
 pub fn panel(
     which: Panel,
+    awaiting_sample: bool,
     model: &Model,
     p: Palette,
     requests: &Entity<StatusRequests>,
@@ -53,15 +54,17 @@ pub fn panel(
     match which {
         Panel::Usage => ui::usage_panel(model, p, requests, cx),
         Panel::Updates => ui::updates_panel(model, p, requests, cx),
-        Panel::Resources => ui::resources_panel(model, p, session_button),
+        Panel::Resources => ui::resources_panel(model, awaiting_sample, p, session_button),
     }
 }
 
 /// The accessible label of one status bar icon, in the installed beta's words.
-pub fn label(which: Panel, model: &Model) -> String {
+pub fn label(which: Panel, model: &Model, awaiting_sample: bool) -> String {
     match which {
         Panel::Usage => "Usage".into(),
         Panel::Updates => updates::label(&updates::view(&model.snapshot)),
-        Panel::Resources => resources::label(model.resources.as_deref()),
+        Panel::Resources => {
+            resources::label(model.resources.as_deref().filter(|_| !awaiting_sample))
+        }
     }
 }

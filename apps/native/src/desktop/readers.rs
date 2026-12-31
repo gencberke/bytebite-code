@@ -155,7 +155,7 @@ impl Desktop {
                 if changed {
                     desktop.navigation.revision += 1;
                     desktop.supersede_traversal();
-                    desktop.rebuild_sidebar();
+                    desktop.rebuild_sidebar(cx);
                 }
                 if desktop.record_reader_place(cx) {
                     cx.notify();
@@ -381,7 +381,7 @@ impl Desktop {
         self.sidebar_state.visiting_archive = self
             .reader_for(key)
             .is_some_and(|v| v.read(cx).destination().archived);
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         let rows = self.session_rows.entity_id();
         cx.defer(move |cx| cx.notify(rows));
         self.focus.focus(w, cx);

@@ -31,10 +31,11 @@ fn neighbor<'a>(projects: &'a [Project], current: &Project, up: bool) -> Option<
 }
 
 impl Desktop {
-    fn project_current(&self, project: &Project) -> bool {
+    fn project_current(&self, project: &Project, cx: &App) -> bool {
         self.popover.as_ref() == Some(&Popover::Project(project.id.clone()))
             && self
                 .model
+                .read(cx)
                 .snapshot
                 .projects
                 .iter()
@@ -42,7 +43,7 @@ impl Desktop {
     }
 
     fn apply_project(&mut self, project: &Project, command: Command, cx: &mut Cx) {
-        if !self.project_current(project) {
+        if !self.project_current(project, cx) {
             self.notice = Some("The project changed. Reopen its menu and try again.".into());
             self.dismiss(cx);
         } else if self.send(Purpose::Other, command, cx) {
@@ -98,6 +99,7 @@ impl Desktop {
         let menu = panel(p).w(px(292.)).max_h(px(410.));
         let Some(item) = self
             .model
+            .read(cx)
             .snapshot
             .projects
             .iter()
@@ -139,6 +141,7 @@ impl Desktop {
                 Edit::Remove { project } => {
                     let active = self
                         .model
+                        .read(cx)
                         .snapshot
                         .sessions
                         .iter()
@@ -149,6 +152,7 @@ impl Desktop {
                                     || !s.queue.entries.is_empty()
                                     || self
                                         .model
+                                        .read(cx)
                                         .snapshot
                                         .background_task_sessions
                                         .as_ref()
@@ -191,7 +195,7 @@ impl Desktop {
             p,
             cx,
             move |this, window, cx| {
-                if !this.project_current(&project) {
+                if !this.project_current(&project, cx) {
                     return;
                 }
                 let field =
@@ -236,14 +240,17 @@ impl Desktop {
             (true, "Move up", "arrow-up"),
             (false, "Move down", "arrow-down"),
         ] {
-            let Some(other) = neighbor(&self.model.snapshot.projects, item, up).cloned() else {
+            let Some(other) = neighbor(&self.model.read(cx).snapshot.projects, item, up).cloned()
+            else {
                 continue;
             };
             let project = item.clone();
             menu =
                 menu.child(
                     self.project_action(glyph, label, glyph, p, cx, move |this, _, cx| {
-                        if neighbor(&this.model.snapshot.projects, &project, up) != Some(&other) {
+                        if neighbor(&this.model.read(cx).snapshot.projects, &project, up)
+                            != Some(&other)
+                        {
                             this.notice =
                                 Some("Project order changed. Please choose again.".into());
                             this.dismiss(cx);
@@ -270,7 +277,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    if this.project_current(&project) {
+                    if this.project_current(&project, cx) {
                         this.sidebar_state.edit = Some(Edit::Remove {
                             project: project.clone(),
                         });

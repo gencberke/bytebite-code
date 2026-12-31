@@ -86,13 +86,13 @@ impl Desktop {
         true
     }
 
-    fn import_target(&self, key: TabId) -> Option<Target> {
-        let snapshot = &self.model.snapshot;
+    fn import_target(&self, key: TabId, cx: &App) -> Option<Target> {
+        let snapshot = &self.model.read(cx).snapshot;
         let draft = snapshot.draft.as_ref()?;
         let tab = self.tabs.get(&key)?;
         if !self.online
             || self.closing()
-            || self.storage_unavailable()
+            || self.storage_unavailable(cx)
             || self.on_remote_tab()
             || self.settings
             || self.library
@@ -150,7 +150,7 @@ impl Desktop {
     }
 
     pub(super) fn import_trigger(&self, key: TabId, cx: &Cx) -> Option<Stateful<Div>> {
-        let shown = self.import_target(key)?;
+        let shown = self.import_target(key, cx)?;
         let p = self.palette;
         Some(
             button(
@@ -160,7 +160,7 @@ impl Desktop {
                 cx,
                 move |this, w, cx| {
                     if this.external.is_some()
-                        || this.import_target(key).as_ref() != Some(&shown)
+                        || this.import_target(key, cx).as_ref() != Some(&shown)
                         || !this.dismiss(cx)
                     {
                         return;
@@ -168,7 +168,7 @@ impl Desktop {
                     if this.active != key {
                         this.activate(key, w, cx);
                     }
-                    if this.import_target(key).as_ref() != Some(&shown) {
+                    if this.import_target(key, cx).as_ref() != Some(&shown) {
                         return;
                     }
                     this.suggestions.update(cx, |v, cx| v.hide(cx));
@@ -200,11 +200,11 @@ impl Desktop {
         }
     }
 
-    fn current_import(&self, generation: Uuid) -> bool {
+    fn current_import(&self, generation: Uuid, cx: &App) -> bool {
         self.external.as_ref().is_some_and(|state| {
             state.generation == generation
                 && state.target.key == self.active
-                && self.import_target(state.target.key).as_ref() == Some(&state.target)
+                && self.import_target(state.target.key, cx).as_ref() == Some(&state.target)
         })
     }
 
@@ -222,7 +222,7 @@ impl Desktop {
                     // Keep the permit in the worker even if the dialog times out or closes.
                     let permit = HISTORY.lock().await;
                     if !this
-                        .update(cx, |s, _| s.current_import(generation))
+                        .update(cx, |s, cx| s.current_import(generation, cx))
                         .unwrap_or(false)
                     {
                         return Err("Import destination changed.".into());
@@ -240,7 +240,7 @@ impl Desktop {
                 let result = tokio::time::timeout(HISTORY_WAIT, read).await;
                 if !this
                     .update_in(cx, |s, w, cx| {
-                        if !s.current_import(generation) {
+                        if !s.current_import(generation, cx) {
                             s.sync_import(w, cx);
                             return false;
                         }
@@ -264,7 +264,7 @@ impl Desktop {
     }
 
     fn import_action(&mut self, generation: Uuid, input: Input, w: &mut Window, cx: &mut Cx) {
-        if !self.current_import(generation) {
+        if !self.current_import(generation, cx) {
             self.sync_import(w, cx);
             return;
         }
@@ -290,7 +290,7 @@ impl Desktop {
                 state.job = Some(cx.spawn_in(w, async move |this, cx| {
                     let reviewed = choice.clone();
                     let result = update_history(
-                        || this.update(cx, |s, _| s.current_import(generation)).unwrap_or(false),
+                        || this.update(cx, |s, cx| s.current_import(generation, cx)).unwrap_or(false),
                         move |cancelled| engine.import_external_session_until_cancelled(
                             &project, &reviewed.instance, &reviewed.revision, cancelled,
                         ),
@@ -331,7 +331,7 @@ impl Desktop {
         let Some(state) = &self.external else {
             return;
         };
-        if !self.current_import(state.generation) {
+        if !self.current_import(state.generation, cx) {
             let message = if state.opening.is_some() {
                 "Session imported. Open it from the original project."
             } else if state.dialog.busy() {
@@ -347,7 +347,7 @@ impl Desktop {
         let Some((choice, id)) = &state.opening else {
             return;
         };
-        let Some(session) = self.model.session(id) else {
+        let Some(session) = self.model.read(cx).session(id) else {
             return;
         };
         let matches = session.workspace == state.target.root

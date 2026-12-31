@@ -13,10 +13,10 @@ pub(super) struct Origin {
 }
 
 impl Origin {
-    pub(super) fn current(&self, desktop: &Desktop) -> bool {
+    pub(super) fn current(&self, desktop: &Desktop, cx: &App) -> bool {
         self.key == desktop.active
             && self.revision == desktop.navigation.revision
-            && self.epoch == desktop.model.snapshot.epoch
+            && self.epoch == desktop.model.read(cx).snapshot.epoch
             && desktop
                 .tabs
                 .get(&self.key)
@@ -99,20 +99,24 @@ impl MenuFork {
 }
 
 impl Desktop {
-    pub(super) fn branch_origin(&self) -> Option<Origin> {
+    pub(super) fn branch_origin(&self, cx: &App) -> Option<Origin> {
         let tab = self.tabs.get(&self.active)?;
         Some(Origin {
             key: self.active,
             session: tab.session.clone(),
             generation: tab.generation,
             revision: self.navigation.revision,
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
         })
     }
 
-    pub(in crate::desktop) fn menu_fork_target(&self, row: &SessionSummary) -> Option<MenuFork> {
+    pub(in crate::desktop) fn menu_fork_target(
+        &self,
+        row: &SessionSummary,
+        cx: &App,
+    ) -> Option<MenuFork> {
         let reference = row.provider_conversation_reference.as_ref()?;
-        let check = self.model.check(&row.provider_instance)?;
+        let check = self.model.read(cx).check(&row.provider_instance)?;
         if self.covered()
             || !self.online
             || !ready(row)
@@ -138,11 +142,13 @@ impl Desktop {
             .values()
             .find(|tab| tab.session.as_ref() == Some(&row.id))
             .and_then(Tab::control)
-            .filter(|control| matches_control(control, row, &self.model.snapshot.epoch, None))
+            .filter(|control| {
+                matches_control(control, row, &self.model.read(cx).snapshot.epoch, None)
+            })
             .and_then(|control| control.latest_turn.as_ref())
             .map(|t| t.id.clone());
         Some(MenuFork::capture(
-            self.branch_origin()?,
+            self.branch_origin(cx)?,
             row,
             reference,
             known_turn,
@@ -155,13 +161,13 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if !target.origin.current(self) {
+        if !target.origin.current(self, cx) {
             return;
         }
         let target = target.clone();
         self.read_branch(target.source.clone(), w, cx, move |this, control, _, cx| {
-            let point = this.model.session(&target.source).and_then(|row| {
-                let current = this.menu_fork_target(row)?;
+            let point = this.model.read(cx).session(&target.source).and_then(|row| {
+                let current = this.menu_fork_target(row, cx)?;
                 let point = target.point(&control, row)?;
                 (current.point(&control, row)? == point).then_some(point)
             });
@@ -191,10 +197,10 @@ impl Desktop {
         if !self.online || self.covered() || self.closing() || session.trim().is_empty() {
             return;
         }
-        let Some(origin) = self.branch_origin() else {
+        let Some(origin) = self.branch_origin(cx) else {
             return;
         };
-        let floor = self.model.snapshot.sequence;
+        let floor = self.model.read(cx).snapshot.sequence;
         let ticket = id();
         self.branches.lookup = Some((ticket.clone(), session.clone()));
         let workspace = self.host.workspace.clone();
@@ -212,7 +218,7 @@ impl Desktop {
                     return;
                 }
                 this.branches.lookup = None;
-                if !origin.current(this)
+                if !origin.current(this, cx)
                     || !this.online
                     || this.covered()
                     || this.closing()

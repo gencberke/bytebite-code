@@ -114,45 +114,46 @@ pub(in crate::desktop) struct ChildApproval<'a> {
 }
 
 impl Desktop {
-    fn request_control(&self, key: TabId) -> Option<&SessionControl> {
+    fn request_control(&self, key: TabId, cx: &App) -> Option<&SessionControl> {
         let tab = self.tabs.get(&key)?;
         let control = tab.control()?;
         (self.online
             && !self.closing()
             && tab.archive.is_none()
             && tab.opening.is_none()
-            && self.visible_conversation(key)
+            && self.visible_conversation(key, cx)
             && !self
                 .model
+                .read(cx)
                 .snapshot
                 .storage
                 .as_ref()
                 .is_some_and(|s| s.error.is_some())
             && tab.session.as_ref() == Some(&control.session_id)
             && control.session_id == control.summary.id
-            && self.model.session(&control.session_id).is_some()
-            && control.epoch == self.model.snapshot.epoch)
+            && self.model.read(cx).session(&control.session_id).is_some()
+            && control.epoch == self.model.read(cx).snapshot.epoch)
             .then_some(control)
     }
 
-    fn current(&self, key: TabId, expected: &Target) -> bool {
+    fn current(&self, key: TabId, expected: &Target, cx: &App) -> bool {
         self.responses
             .forms
             .get(&expected.key)
             .is_some_and(|form| form.submitted.is_none())
-            && self.live_target(key, expected)
+            && self.live_target(key, expected, cx)
     }
 
-    fn live_target(&self, key: TabId, expected: &Target) -> bool {
-        actionable(&expected.request) && self.displayed_target(key, expected)
+    fn live_target(&self, key: TabId, expected: &Target, cx: &App) -> bool {
+        actionable(&expected.request) && self.displayed_target(key, expected, cx)
     }
 
-    fn displayed_target(&self, key: TabId, expected: &Target) -> bool {
+    fn displayed_target(&self, key: TabId, expected: &Target, cx: &App) -> bool {
         self.responses
             .forms
             .get(&expected.key)
             .is_some_and(|form| form.target.request == expected.request)
-            && self.request_control(key).is_some_and(|control| {
+            && self.request_control(key, cx).is_some_and(|control| {
                 self.responses
                     .dock(control)
                     .targets
@@ -162,7 +163,7 @@ impl Desktop {
     }
 
     fn answer(&mut self, key: TabId, expected: &Target, option: Option<String>, cx: &mut Cx) {
-        if !self.current(key, expected) {
+        if !self.current(key, expected, cx) {
             self.notice =
                 Some("This request changed. Review the current request before answering.".into());
             cx.notify();
@@ -196,7 +197,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) -> Option<AnyElement> {
-        let control = self.request_control(key)?;
+        let control = self.request_control(key, cx)?;
         let dock = self.responses.dock(control);
         let root = self.tabs[&key].control()?;
         self.responses.reconcile(root);
@@ -217,7 +218,7 @@ impl Desktop {
             .w_full()
             .gap(px(8.));
         for (index, target) in dock.targets.iter().enumerate() {
-            if self.active_conversation(key) && target.request.question.is_some() {
+            if self.active_conversation(key, cx) && target.request.question.is_some() {
                 self.mount_question(key, target, index == 0, window, cx);
             }
             let card = if target.request.question.is_some() {
@@ -252,8 +253,8 @@ impl Desktop {
     }
 
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_approval(&self) -> Option<(&str, &ApprovalRequest)> {
-        let root = self.request_control(self.active)?;
+    pub(in crate::desktop) fn driver_approval(&self, cx: &App) -> Option<(&str, &ApprovalRequest)> {
+        let root = self.request_control(self.active, cx)?;
         let [request] = root.pending_requests.as_slice() else {
             return None;
         };
@@ -272,8 +273,11 @@ impl Desktop {
     // Match the rendered cards in dock order, including their actual action targets.
     // An incomplete read or pending submission is never an empty dock.
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_child_approvals(&self) -> Option<Vec<ChildApproval<'_>>> {
-        let root = self.request_control(self.active)?;
+    pub(in crate::desktop) fn driver_child_approvals(
+        &self,
+        cx: &App,
+    ) -> Option<Vec<ChildApproval<'_>>> {
+        let root = self.request_control(self.active, cx)?;
         if !root.pending_requests.is_empty() {
             return None;
         }
@@ -347,15 +351,14 @@ impl Desktop {
         if let Some(child) = &request.child_title {
             card = card.child(caption(child.clone(), p));
         }
+        let code_font = theme::Fonts::from_settings(&self.model.read(cx).settings)
+            .code
+            .families[0];
         let code = |text: &str| {
             div()
                 .w_full()
                 .whitespace_normal()
-                .font_family(
-                    theme::Fonts::from_settings(&self.model.settings)
-                        .code
-                        .families[0],
-                )
+                .font_family(code_font)
                 .bg(p.code)
                 .rounded(px(7.))
                 .p(px(8.))

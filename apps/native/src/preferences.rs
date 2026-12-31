@@ -251,12 +251,13 @@ impl Preferences {
 
     pub fn sync(
         &mut self,
-        model: &Model,
+        source: &Entity<Model>,
         palette: Palette,
         onboarding: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let model = source.read(cx);
         let opening = !self.visible || self.onboarding != onboarding;
         let changed = self.settings != model.settings;
         let dark_changed = self.palette.dark != palette.dark;
@@ -339,7 +340,8 @@ impl Preferences {
             redraw = true;
         }
         redraw |= self.sync_setup(snapshot.sequence, reset, cx);
-        self.recheck_removal(model, cx);
+        self.recheck_removal(source, cx);
+        let snapshot = &source.read(cx).snapshot;
         if self.updates.as_ref() != Some(&snapshot.provider_updates) {
             self.updates = Some(snapshot.provider_updates.clone());
             redraw = true;
@@ -365,7 +367,7 @@ impl Preferences {
         }
         self.sync_archive(cx);
         if redraw {
-            self.sync_limits(model);
+            self.sync_limits(source.read(cx));
             cx.notify();
         }
     }

@@ -95,17 +95,17 @@ impl Desktop {
 
     fn retry_target(&self, key: TabId, cx: &Cx) -> Option<Target> {
         let tab = self.tabs.get(&key)?;
-        let row = self.summary(key)?;
-        let snapshot = &self.model.snapshot;
+        let row = self.summary(key, cx)?;
+        let snapshot = &self.model.read(cx).snapshot;
         if !self.online
             || self.closing()
             || self.covered()
-            || self.storage_unavailable()
+            || self.storage_unavailable(cx)
             || snapshot.runtime_recovery_error.is_some()
-            || self.is_side(key)
-            || !self.active_conversation(key)
+            || self.is_side(key, cx)
+            || !self.active_conversation(key, cx)
             || self.pages.is_expanded()
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.popover.is_some()
             || self.checkout.is_some()
             || tab.archive.is_some()
@@ -133,7 +133,7 @@ impl Desktop {
             && target.matches(row)
             && LocalTarget::message(&target.epoch, row, control.latest_turn.as_ref()).as_ref()
                 == Some(&target.observed)
-            && self.work_modes(key).as_ref() == Some(&target.modes)
+            && self.work_modes(key, cx).as_ref() == Some(&target.modes)
             && tab.conversation.retry.accepted.as_ref() != Some(&target.message.turn_id))
         .then_some(target)
     }
@@ -149,7 +149,7 @@ impl Desktop {
         {
             return None;
         }
-        if self.is_side(key) {
+        if self.is_side(key, cx) {
             return self.side_try_again(key, turn, transcript(self.palette), cx);
         }
         let target = self.retry_target(key, cx)?;
@@ -197,7 +197,7 @@ impl Desktop {
         {
             return;
         }
-        if self.tabs[&key].saving.pending() && !self.persist(key) {
+        if self.tabs[&key].saving.pending() && !self.persist(key, cx) {
             cx.notify();
             return;
         }
@@ -228,7 +228,7 @@ impl Desktop {
                 cx.notify();
                 if tab.generation != generation
                     || tab.session.as_ref() != Some(&target.message.session_id)
-                    || this.model.snapshot.epoch != target.epoch
+                    || this.model.read(cx).snapshot.epoch != target.epoch
                 {
                     return;
                 }

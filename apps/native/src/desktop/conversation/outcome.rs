@@ -77,7 +77,7 @@ impl Desktop {
                         .p(px(8.))
                         .text_size(px(p.code_size))
                         .font_family(
-                            theme::Fonts::from_settings(&self.model.settings)
+                            theme::Fonts::from_settings(&self.model.read(cx).settings)
                                 .code
                                 .families[0],
                         )

@@ -87,14 +87,14 @@ impl Desktop {
     fn intake_target(&self, key: TabId, w: &mut Window, cx: &mut App) -> Option<Target> {
         let tab = self.tabs.get(&key)?;
         if self.closing()
-            || self.composer_read_only(key)
+            || self.composer_read_only(key, cx)
             || self.covered()
             || self.popover.is_some()
             || self.pages.is_expanded()
             || self.modal_blocks_input(w, cx)
-            || self.attachment_open()
-            || !self.active_conversation(key)
-            || self.is_side(key)
+            || self.attachment_open(cx)
+            || !self.active_conversation(key, cx)
+            || self.is_side(key, cx)
             || self.side_focused(w, cx)
             || self.editing_queue(key)
             || tab.archive.is_some()
@@ -103,16 +103,16 @@ impl Desktop {
             || tab.intake.busy()
             // A removed attachment may no longer have a recoverable receipt.
             // New handles are distinct. Admission still forbids reusing old ids.
-            || (!tab.receipts.has_files() && !self.can_change_context(key))
+            || (!tab.receipts.has_files() && !self.can_change_context(key, cx))
             || tab.media.read(cx).gallery_open()
-            || tab.session.is_some() && self.summary(key).is_none_or(|s| s.archive.is_some())
+            || tab.session.is_some() && self.summary(key, cx).is_none_or(|s| s.archive.is_some())
         {
             return None;
         }
         Some(Target {
             key,
             session: tab.session.clone(),
-            epoch: self.model.snapshot.epoch.clone(),
+            epoch: self.model.read(cx).snapshot.epoch.clone(),
         })
     }
 
@@ -248,7 +248,7 @@ impl Desktop {
         let Some(target) = self.intake_target(key, window, cx) else {
             return;
         };
-        self.edit_in_place(key);
+        self.edit_in_place(key, cx);
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -296,7 +296,7 @@ impl Desktop {
         if sources.is_empty() || self.intake_target(key, window, cx).as_ref() != Some(&target) {
             return;
         }
-        self.edit_in_place(key);
+        self.edit_in_place(key, cx);
         let tab = self.tabs.get_mut(&key).unwrap();
         if sources.len() + tab.draft.attachment_ids.len() > 100 {
             tab.fault = Some("Attach up to 100 files per message.".into());
@@ -337,9 +337,9 @@ impl Desktop {
         cx.notify();
     }
 
-    fn file_intent(&self, key: TabId, alternate: bool) -> Intent {
+    fn file_intent(&self, key: TabId, alternate: bool, cx: &App) -> Intent {
         let tab = &self.tabs[&key];
-        let (action, alternate) = self.delivery_keys(key).select(alternate);
+        let (action, alternate) = self.delivery_keys(key, cx).select(alternate);
         Intent {
             alternate,
             action,
@@ -355,26 +355,32 @@ impl Desktop {
             queue: tab
                 .session
                 .as_deref()
-                .and_then(|id| self.model.queue_target(id))
+                .and_then(|id| self.model.read(cx).queue_target(id))
                 .cloned(),
-            last_started: self.summary(key).and_then(|s| s.latest_turn_started_at_ms),
+            last_started: self
+                .summary(key, cx)
+                .and_then(|s| s.latest_turn_started_at_ms),
             generation: tab.generation,
-            workspace: self.summary(key).map(|s| s.workspace.clone()).or_else(|| {
-                self.model.snapshot.draft.as_ref().map(|d| {
-                    d.launch_workspace
-                        .clone()
-                        .unwrap_or_else(|| d.workspace.clone())
-                })
-            }),
-            selection: self.selection(key).cloned(),
-            modes: self.work_modes(key),
+            workspace: self
+                .summary(key, cx)
+                .map(|s| s.workspace.clone())
+                .or_else(|| {
+                    self.model.read(cx).snapshot.draft.as_ref().map(|d| {
+                        d.launch_workspace
+                            .clone()
+                            .unwrap_or_else(|| d.workspace.clone())
+                    })
+                }),
+            selection: self.selection(key, cx).cloned(),
+            modes: self.work_modes(key, cx),
             provider: self
-                .check(key)
+                .check(key, cx)
                 .map(|provider| provider.provider_instance.clone()),
             revision: if tab.session.is_some() {
                 None
             } else {
                 self.model
+                    .read(cx)
                     .snapshot
                     .draft
                     .as_ref()
@@ -388,7 +394,7 @@ impl Desktop {
         if !matches!(&self.tabs[&key].intake, Intake::Preparing(None)) {
             return;
         }
-        let intended = self.file_intent(key, alternate);
+        let intended = self.file_intent(key, alternate, cx);
         self.tabs.get_mut(&key).unwrap().intake = Intake::Preparing(Some(Box::new(intended)));
         cx.notify();
     }
@@ -430,7 +436,7 @@ impl Desktop {
         let waiting = self.take_intake(key);
         cx.notify();
         if !matches!(waiting, Some(Intake::Preparing(_)))
-            || self.model.snapshot.epoch != target.epoch
+            || self.model.read(cx).snapshot.epoch != target.epoch
             || self
                 .tabs
                 .get(&key)
@@ -445,7 +451,7 @@ impl Desktop {
         let unchanged = request.as_deref().is_some_and(|intent| {
             self.online
                 && self.intake_target(key, w, cx).as_ref() == Some(&target)
-                && self.file_intent(key, intent.alternate) == *intent
+                && self.file_intent(key, intent.alternate, cx) == *intent
         });
         let tab = self.tabs.get_mut(&key).unwrap();
         for file in files.adopt() {
@@ -456,14 +462,14 @@ impl Desktop {
         if !errors.is_empty() {
             tab.fault = Some(errors.join("\n"));
         }
-        if !self.persist(key) {
+        if !self.persist(key, cx) {
             return;
         }
         if errors.is_empty()
             && let Some(intent) = request
         {
             if unchanged
-                && self.delivery_keys(key).select(intent.alternate)
+                && self.delivery_keys(key, cx).select(intent.alternate)
                     == (intent.action, intent.alternate)
             {
                 self.submit(key, intent.alternate, w, cx);

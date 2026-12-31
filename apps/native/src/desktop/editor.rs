@@ -45,6 +45,7 @@ impl Desktop {
         self.activate(key, window, cx);
         if self
             .model
+            .read(cx)
             .setting("general.fileLinkTarget")
             .and_then(|v| v.as_str())
             == Some("editor")
@@ -133,7 +134,7 @@ impl Desktop {
     fn publish_attempt(&mut self, key: TabId, attempt: Rc<EditorAttempt>, cx: &mut Cx) {
         if let Some(tab) = self.tabs.get_mut(&key) {
             tab.editor_attempt = Some(attempt.clone());
-            if let Some(panel) = self.panel_for(key) {
+            if let Some(panel) = self.panel_for(key, cx) {
                 panel.update(cx, |panel, cx| panel.set_editor_attempt(Some(&attempt), cx));
             }
             cx.notify();

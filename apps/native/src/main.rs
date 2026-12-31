@@ -294,7 +294,7 @@ fn main() -> anyhow::Result<()> {
                 let _ = handle.update(cx, |_, window, cx| {
                     let _ = desktop.update(cx, |this, cx| this.capture_frame(window, cx));
                 });
-                let _ = desktop.update(cx, |this, _| this.prepare_for_quit());
+                let _ = desktop.update(cx, |this, cx| this.prepare_for_quit(cx));
             }
             tokio::runtime::Handle::current().block_on(quit_host.shutdown());
             std::future::ready(())

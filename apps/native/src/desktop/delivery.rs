@@ -48,7 +48,7 @@ impl Desktop {
                     .notice
                     .as_deref()
                     .is_some_and(|s| s.starts_with(SAVE_FAILURE));
-                if this.tabs.contains_key(&key) && (!this.persist(key) || warned) {
+                if this.tabs.contains_key(&key) && (!this.persist(key, cx) || warned) {
                     cx.notify();
                 }
                 if key == this.active
@@ -67,8 +67,8 @@ impl Desktop {
         }
     }
 
-    pub(super) fn persist(&mut self, key: TabId) -> bool {
-        if self.is_side(key) {
+    pub(super) fn persist(&mut self, key: TabId, cx: &App) -> bool {
+        if self.is_side(key, cx) {
             return true;
         }
         let Some(tab) = self.tabs.get_mut(&key) else {
@@ -100,18 +100,18 @@ impl Desktop {
         true
     }
 
-    pub(super) fn flush_drafts(&mut self) -> bool {
+    pub(super) fn flush_drafts(&mut self, cx: &App) -> bool {
         let mut saved = true;
         for key in self.layout.keys() {
             // Try every modified tab even if another write failed.
             if self.tabs.get(&key).is_some_and(|tab| tab.saving.pending()) {
-                saved &= self.persist(key);
+                saved &= self.persist(key, cx);
             }
         }
         saved
     }
 
-    pub(super) fn follow_up_modes(&self, key: TabId) -> (Mode, Mode) {
+    pub(super) fn follow_up_modes(&self, key: TabId, cx: &App) -> (Mode, Mode) {
         let tab = &self.tabs[&key];
         let turn = tab.active_turn();
         let stopping = turn.is_some_and(|turn| {
@@ -119,8 +119,8 @@ impl Desktop {
                 .stopping_turn_id(&turn.session_id, turn)
                 .is_some()
         });
-        self.model.follow_up_modes(
-            self.summary(key),
+        self.model.read(cx).follow_up_modes(
+            self.summary(key, cx),
             turn,
             stopping,
             &tab.draft,
@@ -128,18 +128,19 @@ impl Desktop {
         )
     }
 
-    pub(super) fn delivery_keys(&self, key: TabId) -> edits::Shortcuts {
+    pub(super) fn delivery_keys(&self, key: TabId, cx: &App) -> edits::Shortcuts {
         let tab = &self.tabs[&key];
-        let (primary, modified) = self.follow_up_modes(key);
+        let (primary, modified) = self.follow_up_modes(key, cx);
         tab.receipts
             .shortcuts(&tab.draft, tab.latest_delivery_turn(), primary, modified)
     }
 
-    fn proposal(&self, key: TabId, mode: Mode) -> Result<Command, String> {
+    fn proposal(&self, key: TabId, mode: Mode, cx: &App) -> Result<Command, String> {
         let tab = &self.tabs[&key];
         let destination = if let Some(session) = tab.session.as_deref() {
             let summary = self
                 .model
+                .read(cx)
                 .session(session)
                 .ok_or("This session is unavailable.")?;
             if tab.opening.is_some() || tab.history.is_none() {
@@ -156,19 +157,20 @@ impl Desktop {
             edits::Destination::New
         };
         self.model
+            .read(cx)
             .propose_message(id(), &tab.draft, mode, destination, &tab.draft_files)
     }
 
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
         if !self.online
-            || self.composer_read_only(key)
+            || self.composer_read_only(key, cx)
             || self.closing()
             || self.pages.is_expanded()
             || self.modal_blocks_input(window, cx)
-            || self.attachment_open()
+            || self.attachment_open(cx)
             || self.covered()
             || self.popover.is_some()
-            || !self.visible_conversation(key)
+            || !self.visible_conversation(key, cx)
             || !self.tabs.get(&key).is_some_and(|t| {
                 t.archive.is_none() && t.sending.is_none() && !t.input.read(cx).is_composing()
             })
@@ -185,16 +187,16 @@ impl Desktop {
         }
         // A failed-Turn retry may have a different payload from the Side
         // draft. Check the durable command, never submit the visible text.
-        if self.is_side(key) && self.tabs[&key].uncertain {
+        if self.is_side(key, cx) && self.tabs[&key].uncertain {
             self.check_delivery(key, window, cx);
             return;
         }
-        self.edit_in_place(key);
+        self.edit_in_place(key, cx);
         if self.tabs[&key].intake.busy() {
             self.wait_for_intake(key, alternate, cx);
             return;
         }
-        if !self.persist(key) {
+        if !self.persist(key, cx) {
             cx.notify();
             return;
         }
@@ -208,7 +210,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        let (action, alternate) = self.delivery_keys(key).select(alternate);
+        let (action, alternate) = self.delivery_keys(key, cx).select(alternate);
         let retry = if self.tabs[&key].uncertain {
             match self.composers.earlier_message(
                 &editor,
@@ -236,7 +238,7 @@ impl Desktop {
             return;
         }
         if self.tabs[&key].pending_branch.is_some() && retry.is_none() {
-            if let Err(error) = self.proposal(key, action.mode) {
+            if let Err(error) = self.proposal(key, action.mode, cx) {
                 self.tabs.get_mut(&key).unwrap().fault = Some(error);
                 cx.notify();
                 return;
@@ -249,7 +251,7 @@ impl Desktop {
             let prior = retry.is_some();
             let command = match retry {
                 Some(command) => command,
-                None => self.proposal(key, action.mode)?,
+                None => self.proposal(key, action.mode, cx)?,
             };
             if let Some(session) = tab.session.as_deref()
                 && let Some(turn) = tab.active_turn()
@@ -269,11 +271,14 @@ impl Desktop {
             let observed = if let Some(session) = tab.session.as_deref() {
                 let row = self
                     .model
+                    .read(cx)
                     .session(session)
                     .ok_or("This session is unavailable.")?;
                 let control = tab
                     .control()
-                    .filter(|c| c.epoch == self.model.snapshot.epoch && c.session_id == session)
+                    .filter(|c| {
+                        c.epoch == self.model.read(cx).snapshot.epoch && c.session_id == session
+                    })
                     .ok_or("Check the latest turn before sending.")?;
                 Some(
                     LocalTarget::message(&control.epoch, row, control.latest_turn.as_ref())
@@ -334,7 +339,7 @@ impl Desktop {
             .map(|r| r.receipt().clone())
             .map_err(Clone::clone);
         use Purpose::*;
-        let waiting = (through > self.model.snapshot.sequence).then_some(through);
+        let waiting = (through > self.model.read(cx).snapshot.sequence).then_some(through);
         // Reconcile every result, after any configuration/sidebar changes
         // and before selection or other consumers can submit follow-up work.
         match purpose {
@@ -371,8 +376,12 @@ impl Desktop {
                 return self.close_receipt(token, &result, window, cx);
             }
             StopTask => {
-                self.task_stops
-                    .receipt(token, &result, through, self.model.snapshot.sequence);
+                self.task_stops.receipt(
+                    token,
+                    &result,
+                    through,
+                    self.model.read(cx).snapshot.sequence,
+                );
                 self.sync_configuration(cx);
                 self.inspector
                     .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
@@ -405,7 +414,13 @@ impl Desktop {
                 self.sync_configuration(cx);
                 if !matches!(purpose, SidebarSetting { preferences: false })
                     && self.preferences.update(cx, |prefs, cx| {
-                        prefs.receipt(token, &result, waiting, self.model.settings.sequence, cx)
+                        prefs.receipt(
+                            token,
+                            &result,
+                            waiting,
+                            self.model.read(cx).settings.sequence,
+                            cx,
+                        )
                     })
                 {
                     cx.notify();
@@ -539,7 +554,8 @@ impl Desktop {
                 tab.sending.is_none()
                     && !tab.uncertain
                     && tab.ordinary_session().is_some_and(|s| {
-                        self.model.session(s).is_none() && self.composers.confirmed_archived(s)
+                        self.model.read(cx).session(s).is_none()
+                            && self.composers.confirmed_archived(s)
                     })
             }) {
                 self.retire_tab(id, window, cx);
@@ -643,12 +659,12 @@ impl Desktop {
             {
                 return Err("Could not verify the message receipt.".into());
             }
-            if !self.persist(key) {
+            if !self.persist(key, cx) {
                 return Err("Save the draft before retrying delivery.".into());
             }
             if let Some(other) = other
                 && self.composers.first_destination_available(&outcome)?
-                && !self.persist(other)
+                && !self.persist(other, cx)
             {
                 return Err("Could not save the destination draft.".into());
             }
@@ -679,8 +695,8 @@ impl Desktop {
                 } else {
                     other.unwrap_or(key)
                 };
-                let preserve_side =
-                    side_sent.is_some_and(|sent| self.finish_side_request(dest, &receipt, sent));
+                let preserve_side = side_sent
+                    .is_some_and(|sent| self.finish_side_request(dest, &receipt, sent, cx));
                 let tab = self.tabs.get_mut(&dest).unwrap();
                 tab.editor = editor;
                 tab.set_uncertain(uncertain, &self.composers);

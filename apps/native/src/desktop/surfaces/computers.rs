@@ -42,7 +42,7 @@ impl Listed {
 
     fn current(&self, desktop: &Desktop, peer: &crate::remote::Peer, cx: &Cx) -> bool {
         match self {
-            Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session),
+            Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session, cx),
             Self::Project(start) => desktop.listed_project(peer, start),
             Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
             Self::Search(hit) => {

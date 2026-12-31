@@ -31,8 +31,8 @@ impl Navigation {
 
 impl Desktop {
     #[cfg(feature = "driver")]
-    pub(in crate::desktop) fn driver_question_retry(&self) -> Option<&str> {
-        let control = self.request_control(self.active)?;
+    pub(in crate::desktop) fn driver_question_retry(&self, cx: &App) -> Option<&str> {
+        let control = self.request_control(self.active, cx)?;
         let [request] = control.pending_requests.as_slice() else {
             return None;
         };
@@ -40,7 +40,7 @@ impl Desktop {
             form.target.driver_owner() == control.session_id && form.target.request.id == request.id
         })?;
         let original = form.submitted.as_ref()?.retry()?;
-        self.live_target(self.active, &form.target)
+        self.live_target(self.active, &form.target, cx)
             .then(|| original.id())
     }
 
@@ -66,7 +66,7 @@ impl Desktop {
         let q = &questions[i];
         // The same child request can also appear in an inactive parent pane.
         // Only one view may own the answer field and its keyboard route.
-        let active = self.active_conversation(key);
+        let active = self.active_conversation(key, cx);
         let locked = form.submitted.is_some() || !actionable(&target.request);
         let retry = form
             .submitted

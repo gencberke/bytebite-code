@@ -127,7 +127,7 @@ impl Desktop {
         if !self.start_pending
             || !window.is_visible()
             || self.closing()
-            || self.storage_unavailable()
+            || self.storage_unavailable(cx)
         {
             return;
         }
@@ -135,7 +135,7 @@ impl Desktop {
         let this = cx.weak_entity();
         window.on_next_frame(move |window, cx| {
             let _ = this.update(cx, |s, cx| {
-                if window.is_visible() && !s.closing() && !s.storage_unavailable() {
+                if window.is_visible() && !s.closing() && !s.storage_unavailable(cx) {
                     s.host.window_ready();
                 } else {
                     s.start_pending = true;
@@ -145,8 +145,9 @@ impl Desktop {
         });
     }
 
-    pub(super) fn storage_unavailable(&self) -> bool {
+    pub(super) fn storage_unavailable(&self, cx: &App) -> bool {
         self.model
+            .read(cx)
             .snapshot
             .storage
             .as_ref()
@@ -154,7 +155,7 @@ impl Desktop {
     }
 
     pub(super) fn storage_notice(&self, cx: &Cx) -> Option<Div> {
-        let storage = self.model.snapshot.storage.as_ref()?;
+        let storage = self.model.read(cx).snapshot.storage.as_ref()?;
         let message = storage.error.as_ref()?;
         let title = if storage.fault == Some(bytebite_code_contracts::StorageFault::WriteFailed) {
             "History is read-only. New work is paused."
@@ -183,6 +184,7 @@ impl Desktop {
             && !quit
             && self
                 .model
+                .read(cx)
                 .setting("general.keepRunning")
                 .and_then(|v| v.as_bool())
                 != Some(false);
@@ -195,7 +197,7 @@ impl Desktop {
         }
         self.end_import(window, cx);
         if hide {
-            if !self.flush_drafts() {
+            if !self.flush_drafts(cx) {
                 cx.notify();
                 return;
             }

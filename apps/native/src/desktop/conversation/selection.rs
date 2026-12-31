@@ -15,11 +15,11 @@ struct Source {
 }
 
 impl Source {
-    fn current(&self, desktop: &Desktop, key: TabId) -> bool {
+    fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
         let Some(tab) = desktop.tabs.get(&key) else {
             return false;
         };
-        let Some(summary) = desktop.summary(key) else {
+        let Some(summary) = desktop.summary(key, cx) else {
             return false;
         };
         if tab.generation != self.generation
@@ -73,13 +73,13 @@ enum Origin {
 }
 
 impl Origin {
-    fn current(&self, desktop: &Desktop, key: TabId) -> bool {
+    fn current(&self, desktop: &Desktop, key: TabId, cx: &App) -> bool {
         match self {
-            Self::Selection(source, _) => source.current(desktop, key),
+            Self::Selection(source, _) => source.current(desktop, key, cx),
             Self::Saved(saved) => {
-                saved.current(desktop, key)
-                    && !desktop.storage_unavailable()
-                    && desktop.continuation_block(key).is_none()
+                saved.current(desktop, key, cx)
+                    && !desktop.storage_unavailable(cx)
+                    && desktop.continuation_block(key, cx).is_none()
             }
         }
     }
@@ -109,8 +109,8 @@ enum Choice {
 }
 
 impl Desktop {
-    fn passage_ready(&self, key: TabId) -> bool {
-        self.active_conversation(key)
+    fn passage_ready(&self, key: TabId, cx: &App) -> bool {
+        self.active_conversation(key, cx)
             && self.online
             && !self.closing()
             && !self.covered()
@@ -124,7 +124,7 @@ impl Desktop {
         item: &HistoryItem,
         cx: &Cx,
     ) -> Option<message::selection::Handler> {
-        if self.composer_read_only(key)
+        if self.composer_read_only(key, cx)
             || self.editing_queue(key)
             || !item.completed
             || !item.text.complete
@@ -135,7 +135,7 @@ impl Desktop {
         }
         let source = Source {
             session: item.session_id.clone(),
-            parent: self.summary(key)?.side_chat_parent_id.clone(),
+            parent: self.summary(key, cx)?.side_chat_parent_id.clone(),
             generation: self.tabs[&key].generation,
             item: item.id.clone(),
             turn: item.turn_id.clone(),
@@ -144,10 +144,10 @@ impl Desktop {
         let weak = cx.weak_entity();
         Some(std::rc::Rc::new(move |node, text, _, cx| {
             let _ = weak.update(cx, |this, cx| {
-                if !this.passage_ready(key)
-                    || this.composer_read_only(key)
+                if !this.passage_ready(key, cx)
+                    || this.composer_read_only(key, cx)
                     || this.editing_queue(key)
-                    || !source.current(this, key)
+                    || !source.current(this, key, cx)
                 {
                     return;
                 }
@@ -209,7 +209,7 @@ impl Desktop {
             })
         {
             let title = self
-                .summary(key)
+                .summary(key, cx)
                 .map_or("this session", |s| s.title.as_str());
             self.notice = Some(format!(
                 "Save or cancel your comment in {title} before closing."
@@ -245,13 +245,13 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn passage_bar(&self, key: TabId, cx: &Cx) -> Option<Div> {
-        if !self.active_conversation(key) {
+        if !self.active_conversation(key, cx) {
             return None;
         }
         let s = self.tabs.get(&key)?.conversation.passage.as_ref()?;
-        let current = s.source.current(self, key);
+        let current = s.source.current(self, key, cx);
         if s.editor.is_none()
-            && (!current || self.composer_read_only(key) || self.editing_queue(key))
+            && (!current || self.composer_read_only(key, cx) || self.editing_queue(key))
         {
             return None;
         }
@@ -318,7 +318,7 @@ impl Desktop {
             actions = actions.child(control("Add to main draft", Choice::Main));
         } else {
             actions = actions.child(control("Ask in chat", Choice::Edit));
-            if let Some(target) = self.quote_side_target(key) {
+            if let Some(target) = self.quote_side_target(key, cx) {
                 actions = actions.child(control("Ask in side chat", Choice::Side(target)));
             }
         }
@@ -362,10 +362,10 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if !self.passage_ready(key)
-            || self.composer_read_only(key)
+        if !self.passage_ready(key, cx)
+            || self.composer_read_only(key, cx)
             || self.editing_passage(key)
-            || !saved.current(self, key)
+            || !saved.current(self, key, cx)
         {
             return;
         }
@@ -427,7 +427,7 @@ impl Desktop {
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if !self.active_conversation(key) {
+        if !self.active_conversation(key, cx) {
             return;
         }
         let Some(s) = self
@@ -439,17 +439,17 @@ impl Desktop {
             return;
         };
         if matches!(choice, Choice::Cancel) {
-            if self.is_side(key) {
+            if self.is_side(key, cx) {
                 self.clear_selection_bar(key, cx);
             } else {
                 self.escape_passage(w, cx);
             }
             return;
         }
-        if !self.passage_ready(key)
-            || !s.source.current(self, key)
+        if !self.passage_ready(key, cx)
+            || !s.source.current(self, key, cx)
             || (matches!(&s.source, Origin::Selection(..))
-                && (self.composer_read_only(key) || self.editing_queue(key)))
+                && (self.composer_read_only(key, cx) || self.editing_queue(key)))
         {
             return;
         }
@@ -491,7 +491,7 @@ impl Desktop {
                 let destination = match choice {
                     Choice::Main => {
                         let Some(parent) = s.source.parent().filter(|id| {
-                            self.model.session(id).is_some_and(|row| {
+                            self.model.read(cx).session(id).is_some_and(|row| {
                                 row.archive.is_none() && row.side_chat_parent_id.is_none()
                             })
                         }) else {
@@ -501,7 +501,7 @@ impl Desktop {
                     }
                     Choice::Side(expected)
                         if s.source.parent().is_none()
-                            && self.quote_side_target(key).as_ref() == Some(&expected) =>
+                            && self.quote_side_target(key, cx).as_ref() == Some(&expected) =>
                     {
                         if self.start_side_quote(key, &text, w, cx) {
                             self.clear_selection_bar(key, cx);

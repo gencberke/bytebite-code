@@ -61,10 +61,10 @@ impl Desktop {
         cx: &mut Cx,
         adjust: impl FnOnce(&mut Picture),
     ) {
-        let Some((key, view)) = self.viewing() else {
+        let Some((key, view)) = self.viewing(cx) else {
             return;
         };
-        if !self.current_attachment(key, view) || view.target.file.kind != Kind::Image {
+        if !self.current_attachment(key, view, cx) || view.target.file.kind != Kind::Image {
             return;
         }
         if let Some(view) = self
@@ -178,8 +178,8 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn attachment_overlay(&self, w: &Window, cx: &Cx) -> Option<AnyElement> {
-        let (key, view) = self.viewing()?;
-        if !self.current_attachment(key, view) || w.visibility() != WindowVisibility::Visible {
+        let (key, view) = self.viewing(cx)?;
+        if !self.current_attachment(key, view, cx) || w.visibility() != WindowVisibility::Visible {
             return None;
         }
         let file = &view.target.file;

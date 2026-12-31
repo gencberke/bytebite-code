@@ -134,12 +134,15 @@ impl Desktop {
             editor,
             draft,
             uncertain,
-        } = match self.composers.open_editor(session.as_deref(), &self.model) {
+        } = match self
+            .composers
+            .open_editor(session.as_deref(), self.model.read(cx))
+        {
             Ok(state) => state,
             Err(error) => {
                 let Some(controls) = session
                     .as_deref()
-                    .and_then(|id| self.composers.active_controls(id, &self.model))
+                    .and_then(|id| self.composers.active_controls(id, self.model.read(cx)))
                 else {
                     self.notice = Some(format!("Could not open the saved draft. {error}"));
                     cx.notify();
@@ -191,8 +194,8 @@ impl Desktop {
                                     editor.set_value(visible.to_owned(), window, cx)
                                 });
                             }
-                            this.edit_in_place(key);
-                            if !this.is_side(key) {
+                            this.edit_in_place(key, cx);
+                            if !this.is_side(key, cx) {
                                 this.schedule_save(key, window, cx);
                             }
                             if this.active == key {
@@ -203,14 +206,14 @@ impl Desktop {
                         }
                     }
                     InputEvent::PressEnter { secondary, shift }
-                        if !shift && this.active_conversation(key) =>
+                        if !shift && this.active_conversation(key, cx) =>
                     {
                         if !this.covered()
                             && !this.pages.is_expanded()
                             && this.popover.is_none()
                             && !this.suggestions.read(cx).is_open()
                         {
-                            this.submit(key, *secondary && !this.is_side(key), window, cx);
+                            this.submit(key, *secondary && !this.is_side(key, cx), window, cx);
                         }
                     }
                     InputEvent::Blur
@@ -219,7 +222,7 @@ impl Desktop {
                         this.escape = None;
                         cx.notify();
                     }
-                    InputEvent::Focus if this.is_side(key) => {
+                    InputEvent::Focus if this.is_side(key, cx) => {
                         this.suggestions.update(cx, |list, cx| list.hide(cx))
                     }
                     InputEvent::Focus
@@ -259,7 +262,7 @@ impl Desktop {
             window,
             move |this, _, event: &crate::media::MediaEvent, window, cx| {
                 let crate::media::MediaEvent::OpenFile { session_id, path } = event;
-                if this.summary(key).is_some_and(|s| &s.id == session_id) {
+                if this.summary(key, cx).is_some_and(|s| &s.id == session_id) {
                     this.inspect(key, path.clone(), window, cx);
                 }
             },
@@ -290,7 +293,7 @@ impl Desktop {
                 history: None,
                 fallback_control: None,
                 control_reading: false,
-                control_floor: self.model.snapshot.sequence,
+                control_floor: self.model.read(cx).snapshot.sequence,
                 retained_stop: None,
                 generation: 0,
                 opening: None,
@@ -315,7 +318,7 @@ impl Desktop {
         };
         let state = match self
             .composers
-            .open_editor(tab.session.as_deref(), &self.model)
+            .open_editor(tab.session.as_deref(), self.model.read(cx))
         {
             Ok(state) => state,
             Err(error) => {
@@ -357,14 +360,14 @@ impl Desktop {
         if self.covered() || self.pages.is_expanded() {
             return;
         }
-        if self.panel_covers_editor(window) {
+        if self.panel_covers_editor(window, cx) {
             self.focus.focus(window, cx);
             return;
         }
         if let Some(tab) = self
             .tabs
             .get(&self.active)
-            .filter(|tab| tab.archive.is_none() && !self.composer_read_only(self.active))
+            .filter(|tab| tab.archive.is_none() && !self.composer_read_only(self.active, cx))
         {
             tab.input.update(cx, |editor, cx| editor.focus(window, cx));
         } else {
@@ -398,7 +401,7 @@ impl Desktop {
         if !self.online || !self.dismiss(cx) {
             return;
         }
-        if self.model.session(&session).is_some() {
+        if self.model.read(cx).session(&session).is_some() {
             self.archive.update(cx, |archive, cx| archive.refresh(cx));
             self.notice = Some("This session has already been restored.".into());
             self.sync_surface(w, cx);
@@ -448,7 +451,7 @@ impl Desktop {
         if !self.leave_peer(window, cx) {
             return;
         }
-        if self.model.session(&session).is_some() {
+        if self.model.read(cx).session(&session).is_some() {
             self.open(Some(session), false, window, cx);
         } else {
             self.open(None, false, window, cx);
@@ -488,12 +491,13 @@ impl Desktop {
         }
         if let Some(parent) = session
             .as_deref()
-            .and_then(|s| self.model.session(s))
+            .and_then(|s| self.model.read(cx).session(s))
             .filter(|s| s.side_chat_expires_at_ms.is_none())
             .and_then(|s| s.side_chat_parent_id.clone())
         {
             if self
                 .model
+                .read(cx)
                 .session(&parent)
                 .is_some_and(|s| s.side_chat_parent_id.is_none() && s.archive.is_none())
             {
@@ -505,7 +509,10 @@ impl Desktop {
                     window,
                     cx,
                 );
-                if self.summary(self.active).is_some_and(|s| s.id == parent) {
+                if self
+                    .summary(self.active, cx)
+                    .is_some_and(|s| s.id == parent)
+                {
                     self.open_side(self.active, window, cx);
                 }
             }
@@ -513,13 +520,14 @@ impl Desktop {
         }
         if session
             .as_deref()
-            .and_then(|s| self.model.session(s))
+            .and_then(|s| self.model.read(cx).session(s))
             .is_some_and(|s| s.side_chat_parent_id.is_some())
         {
             return;
         }
         if session.as_ref().is_some_and(|s| {
             self.model
+                .read(cx)
                 .session(s)
                 .is_none_or(|row| row.archive.is_some())
         }) {
@@ -622,7 +630,7 @@ impl Desktop {
             self.reveal_sidebar_selection(window, cx);
             self.escape = None;
             if session_id.is_some() {
-                self.remember_session_project();
+                self.remember_session_project(cx);
             } else if returning {
                 // Explicit project buttons choose their target in this same turn.
                 self.restore_when_returning(key, window, cx);
@@ -637,7 +645,7 @@ impl Desktop {
                     if !returning && self.navigation.places.is_empty() {
                         self.record_active_place();
                     }
-                    self.request_selection(self.selection_target(session_id), None, cx);
+                    self.request_selection(self.selection_target(session_id, cx), None, cx);
                 }
             }
         }
@@ -671,8 +679,8 @@ impl Desktop {
 
     // Typing after clicking Back must not move later keystrokes to a
     // different editor. Reconcile only once, when the old selection settles.
-    pub(super) fn edit_in_place(&mut self, key: TabId) {
-        if self.active_conversation(key) {
+    pub(super) fn edit_in_place(&mut self, key: TabId, cx: &App) {
+        if self.active_conversation(key, cx) {
             self.navigation.revision += 1;
             self.supersede_traversal();
         }
@@ -729,7 +737,7 @@ impl Desktop {
         let Some(tab) = self.tabs.get(&self.active) else {
             return;
         };
-        self.request_selection(self.selection_target(tab.session.clone()), None, cx);
+        self.request_selection(self.selection_target(tab.session.clone(), cx), None, cx);
     }
 
     fn record_active_place(&mut self) {
@@ -916,7 +924,7 @@ impl Desktop {
     }
 
     fn can_remove_tab(&mut self, key: TabId, cx: &mut Cx) -> bool {
-        self.ready_to_remove(key, cx) && (self.readers.contains(key) || self.persist(key))
+        self.ready_to_remove(key, cx) && (self.readers.contains(key) || self.persist(key, cx))
     }
 
     pub(super) fn forget_tab(
@@ -993,6 +1001,7 @@ impl Desktop {
                 None
             } else if let Some(session) = self
                 .model
+                .read(cx)
                 .snapshot
                 .sessions
                 .iter()
@@ -1024,11 +1033,12 @@ impl Desktop {
         self.activate(self.focused_tab(), window, cx);
     }
 
-    pub(super) fn drag_key(&self, drag: &TabDrag) -> Option<TabId> {
+    pub(super) fn drag_key(&self, drag: &TabDrag, cx: &App) -> Option<TabId> {
         match drag {
             TabDrag::Tab(key) => self.layout.pane(*key).map(|_| *key),
             TabDrag::Sidebar(session) => {
                 self.model
+                    .read(cx)
                     .session(session)
                     .filter(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())?;
                 Some(
@@ -1052,7 +1062,7 @@ impl Desktop {
         if !self.can_select_tab(cx) || !self.dismiss(cx) {
             return;
         }
-        let Some(key) = self.drag_key(drag) else {
+        let Some(key) = self.drag_key(drag, cx) else {
             return;
         };
         let sidebar = matches!(drag, TabDrag::Sidebar(_));
@@ -1098,12 +1108,12 @@ impl Desktop {
     }
 
     pub(super) fn toggle_panel(&mut self, window: &mut Window, cx: &mut Cx) {
-        if self.side_shown(self.active) {
+        if self.side_shown(self.active, cx) {
             self.hide_side(self.active, window, cx);
             return;
         }
         if !self.show_inspector
-            && (self.reopen_side(self.active) || self.side_needs_answer(self.active))
+            && (self.reopen_side(self.active, cx) || self.side_needs_answer(self.active, cx))
         {
             self.open_side(self.active, window, cx);
             return;

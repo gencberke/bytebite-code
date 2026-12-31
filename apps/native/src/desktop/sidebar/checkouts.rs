@@ -25,11 +25,12 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn new_activity_workspace(&self, workspace: &str) -> bool {
+    pub(in crate::desktop) fn new_activity_workspace(&self, workspace: &str, cx: &App) -> bool {
         self.sidebar_state.checkouts.active
             && !workspace.is_empty()
             && !self
                 .model
+                .read(cx)
                 .snapshot
                 .sessions
                 .iter()
@@ -68,7 +69,7 @@ impl Desktop {
                         .collect::<HashMap<_, _>>();
                     if state.values != values {
                         state.values = values;
-                        this.rebuild_sidebar();
+                        this.rebuild_sidebar(cx);
                         cx.notify();
                     }
                 }

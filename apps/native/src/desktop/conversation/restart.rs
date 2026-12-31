@@ -163,7 +163,7 @@ fn refresh_at(name: String, at: i64, window: &mut Window, cx: &mut Cx) {
 }
 
 impl Desktop {
-    fn recovery_target(&self, key: TabId) -> Option<Target> {
+    fn recovery_target(&self, key: TabId, cx: &App) -> Option<Target> {
         let tab = self.tabs.get(&key)?;
         let control = tab.control()?;
         let turn = control.latest_turn.as_ref()?;
@@ -202,10 +202,16 @@ impl Desktop {
             session: turn.session_id.clone(),
             offer,
         };
-        target.current(&self.model).then_some(target)
+        target.current(self.model.read(cx)).then_some(target)
     }
 
-    fn recovery_enabled(&self, key: Option<TabId>, target: &Target, choice: Choice) -> bool {
+    fn recovery_enabled(
+        &self,
+        key: Option<TabId>,
+        target: &Target,
+        choice: Choice,
+        cx: &App,
+    ) -> bool {
         if !self.online || self.closing() || self.restarts.busy(target) {
             return false;
         }
@@ -215,7 +221,7 @@ impl Desktop {
         let Some(key) = key else {
             return false;
         };
-        let Some(row) = self.summary(key) else {
+        let Some(row) = self.summary(key, cx) else {
             return false;
         };
         let tab = &self.tabs[&key];
@@ -227,6 +233,7 @@ impl Desktop {
             && (choice != Choice::Schedule || row.side_chat_parent_id.is_none())
             && !self
                 .model
+                .read(cx)
                 .snapshot
                 .provider_updates
                 .entries
@@ -246,7 +253,7 @@ impl Desktop {
         cx: &Cx,
     ) -> AnyElement {
         let p = self.palette;
-        if !self.recovery_enabled(key, target, choice) || !target.permits(choice, now_ms()) {
+        if !self.recovery_enabled(key, target, choice, cx) || !target.permits(choice, now_ms()) {
             return caption(label, p)
                 .opacity(0.65)
                 .px(px(9.))
@@ -255,19 +262,19 @@ impl Desktop {
         let target = target.clone();
         let name = format!("recovery-{key:?}-{}-{label}", target.session);
         button(name, label, p, cx, move |this, _, cx| {
-            if !this.recovery_enabled(key, &target, choice) {
+            if !this.recovery_enabled(key, &target, choice, cx) {
                 return;
             }
             let current = match key {
                 Some(key)
                     if !this.covered()
-                        && this.visible_conversation(key)
-                        && !this.attachment_open()
+                        && this.visible_conversation(key, cx)
+                        && !this.attachment_open(cx)
                         && !this.pages.is_expanded() =>
                 {
-                    this.recovery_target(key)
+                    this.recovery_target(key, cx)
                 }
-                None if choice == Choice::Cancel && target.current(&this.model) => {
+                None if choice == Choice::Cancel && target.current(this.model.read(cx)) => {
                     Some(target.clone())
                 }
                 _ => None,
@@ -299,7 +306,7 @@ impl Desktop {
         {
             return None;
         }
-        let target = self.recovery_target(key)?;
+        let target = self.recovery_target(key, cx)?;
         let p = self.palette;
         let now = now_ms();
         let mut body = column().gap(px(5.)).w_full();
@@ -324,7 +331,7 @@ impl Desktop {
                 }
             }
             Offer::Limit(l, _) if l.turn_id == turn.id && turn.session_id == target.session => {
-                let summary = self.summary(key)?;
+                let summary = self.summary(key, cx)?;
                 let armed = l.auto_resume_at_ms.is_some();
                 let paused = summary.queue.paused && !summary.queue.entries.is_empty();
                 let label = match (paused, armed) {
@@ -380,8 +387,16 @@ impl Desktop {
     pub(in crate::desktop) fn restart_alert(&mut self, w: &mut Window, cx: &mut Cx) -> Option<Div> {
         self.restarts
             .pending
-            .retain(|_, target| target.current(&self.model));
-        if self.closing() || !self.online || self.model.snapshot.restart_continuations.is_empty() {
+            .retain(|_, target| target.current(self.model.read(cx)));
+        if self.closing()
+            || !self.online
+            || self
+                .model
+                .read(cx)
+                .snapshot
+                .restart_continuations
+                .is_empty()
+        {
             return None;
         }
         let p = self.palette;
@@ -393,19 +408,19 @@ impl Desktop {
             .overflow_y_scroll()
             .gap(px(4.));
         let mut count = 0;
-        for offer in &self.model.snapshot.restart_continuations {
+        for offer in &self.model.read(cx).snapshot.restart_continuations {
             let Some(at) = offer.auto_continue_at else {
                 continue;
             };
             let target = Target {
-                epoch: self.model.snapshot.epoch.clone(),
+                epoch: self.model.read(cx).snapshot.epoch.clone(),
                 session: offer.session_id.clone(),
                 offer: Offer::Restart(offer.clone()),
             };
-            if !target.current(&self.model) {
+            if !target.current(self.model.read(cx)) {
                 continue;
             }
-            let summary = self.model.session(&target.session)?;
+            let summary = self.model.read(cx).session(&target.session)?;
             count += 1;
             next = next.into_iter().chain(countdown(at, now).1).min();
             let title = if summary.title.is_empty() {
@@ -421,7 +436,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, w, cx| {
-                        if this.can_select_tab(cx) && shown.current(&this.model) {
+                        if this.can_select_tab(cx) && shown.current(this.model.read(cx)) {
                             this.pages.collapse();
                             this.open(Some(shown.session.clone()), true, w, cx);
                         }

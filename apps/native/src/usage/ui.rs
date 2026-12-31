@@ -946,10 +946,15 @@ pub(crate) fn installer_output(output: &str, p: Palette) -> Div {
 
 pub(crate) fn resources_panel(
     model: &Model,
+    awaiting_sample: bool,
     p: Palette,
     session_button: impl Fn(&str, &str) -> Stateful<Div>,
 ) -> AnyElement {
-    let view = model.resources.as_deref().map(resources::view);
+    let view = model
+        .resources
+        .as_deref()
+        .filter(|_| !awaiting_sample)
+        .map(resources::view);
     let colors = crate::theme::appearance_from_settings(&model.settings).provider_colors;
     let mut header = div()
         .flex()

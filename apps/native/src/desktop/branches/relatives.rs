@@ -59,6 +59,7 @@ impl Desktop {
         let row = &control.summary;
         let project_name = self
             .model
+            .read(cx)
             .snapshot
             .projects
             .iter()
@@ -87,7 +88,7 @@ impl Desktop {
         p: Palette,
         cx: &Cx,
     ) -> Div {
-        let child = self.model.session(&marker.fork_id);
+        let child = self.model.read(cx).session(&marker.fork_id);
         if marker.fork_id.trim().is_empty()
             || marker.fork_id == source.id
             || !local(source)
@@ -99,7 +100,7 @@ impl Desktop {
         {
             return caption("Could not verify this fork.", p);
         }
-        let epoch = self.model.snapshot.epoch.clone();
+        let epoch = self.model.read(cx).snapshot.epoch.clone();
         if child.is_none()
             && self
                 .branches
@@ -112,10 +113,10 @@ impl Desktop {
         let marker = marker.clone();
         let title = child.map_or_else(|| "Find fork".to_owned(), |c| c.title.clone());
         let expected = marker.clone();
-        let current = move |s: &Desktop| {
-            s.model.snapshot.epoch == epoch
-                && s.visible_conversation(key)
-                && s.summary(key).is_some_and(|row| {
+        let current = move |s: &Desktop, cx: &App| {
+            s.model.read(cx).snapshot.epoch == epoch
+                && s.visible_conversation(key, cx)
+                && s.summary(key, cx).is_some_and(|row| {
                     row.id == source_id
                         && row
                             .fork_markers
@@ -131,12 +132,12 @@ impl Desktop {
                 p,
                 cx,
                 move |s, w, cx| {
-                    if !current(s) || s.covered() || !s.online {
+                    if !current(s, cx) || s.covered() || !s.online {
                         return;
                     }
-                    if let Some(child) = s.model.session(&dest) {
+                    if let Some(child) = s.model.read(cx).session(&dest) {
                         if child.archive.is_none()
-                            && s.summary(key)
+                            && s.summary(key, cx)
                                 .is_some_and(|row| linked(row, &marker, child))
                         {
                             s.open(Some(dest.clone()), true, w, cx);
@@ -146,10 +147,10 @@ impl Desktop {
                     let current = current.clone();
                     let marker = marker.clone();
                     s.read_branch(dest.clone(), w, cx, move |s, control, w, cx| {
-                        if !current(s) {
+                        if !current(s, cx) {
                             return;
                         }
-                        if s.summary(key)
+                        if s.summary(key, cx)
                             .is_some_and(|row| linked(row, &marker, &control.summary))
                         {
                             s.open_archived_relative(&control, w, cx);

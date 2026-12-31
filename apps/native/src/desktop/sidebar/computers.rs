@@ -162,7 +162,7 @@ impl Desktop {
         let computers = &mut self.sidebar_state.computers;
         if !visible {
             if computers.active && computers.reset(false) {
-                self.rebuild_sidebar();
+                self.rebuild_sidebar(cx);
             }
             return;
         }
@@ -184,7 +184,7 @@ impl Desktop {
         // Keep the visit open without starting another read on the next paint.
         let had_rows = computers.reset(computers.active);
         if had_rows {
-            self.rebuild_sidebar();
+            self.rebuild_sidebar(cx);
         }
         cx.notify();
     }
@@ -263,7 +263,7 @@ impl Desktop {
         }
         if changed {
             computers.order_items();
-            self.rebuild_sidebar();
+            self.rebuild_sidebar(cx);
             cx.notify();
         }
     }
@@ -320,7 +320,7 @@ impl Desktop {
                 cx,
             );
         }
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         cx.notify();
         keep
     }
@@ -355,7 +355,7 @@ impl Desktop {
         }
         if computers.watchers.len() != old || (!directory.has_bindings() && computers.incomplete) {
             computers.incomplete = directory.has_bindings();
-            self.rebuild_sidebar();
+            self.rebuild_sidebar(cx);
             cx.notify();
         }
         // An independently verified transition may wake an idle visit. A
@@ -365,7 +365,13 @@ impl Desktop {
         }
     }
 
-    pub(in crate::desktop) fn listed_peer(&self, peer: &Peer, epoch: &str, session: &str) -> bool {
+    pub(in crate::desktop) fn listed_peer(
+        &self,
+        peer: &Peer,
+        epoch: &str,
+        session: &str,
+        cx: &App,
+    ) -> bool {
         let computers = &self.sidebar_state.computers;
         if !computers.active {
             return false;
@@ -385,7 +391,7 @@ impl Desktop {
             matches!(r, Row::Session {source, session: id, ..} if *source == i + 1 && id == session)
         });
         let adjacent = |direction| {
-            self.adjacent_target(direction, false)
+            self.adjacent_target(direction, false, cx)
                 .is_some_and(|(source, id)| source == i + 1 && id == session)
         };
         // Projects keyboard navigation also crosses folded and paged shelves.
@@ -465,7 +471,7 @@ impl Desktop {
         window: &mut Window,
         cx: &mut Cx,
     ) {
-        if !self.listed_peer(peer, epoch, session) {
+        if !self.listed_peer(peer, epoch, session, cx) {
             self.notice = Some("This remote session is no longer available.".into());
             cx.notify();
             return;

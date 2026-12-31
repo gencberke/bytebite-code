@@ -81,7 +81,7 @@ impl Desktop {
     }
 
     pub(super) fn quit_risks(&mut self, raced: bool, cx: &Cx) -> QuitRisks {
-        self.flush_drafts();
+        self.flush_drafts(cx);
         let failed = self
             .tabs
             .iter()
@@ -105,7 +105,7 @@ impl Desktop {
                 .mounted_readers()
                 .any(|peer| peer.read(cx).upload_at_risk(cx)),
             failed,
-            side: self.unsaved_side_drafts(),
+            side: self.unsaved_side_drafts(cx),
             comments: std::iter::once(&self.inspector)
                 .chain(self.other_panel.iter().map(|other| &other.view))
                 .flat_map(|panel| panel.read(cx).pending_comments(cx))

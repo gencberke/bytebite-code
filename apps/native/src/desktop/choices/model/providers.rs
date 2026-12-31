@@ -14,8 +14,8 @@ pub(super) fn unavailable(check: &ProviderCheck) -> Option<&str> {
 }
 
 impl Desktop {
-    pub(super) fn instance_label(&self, check: &ProviderCheck) -> String {
-        let snapshot = &self.model.snapshot;
+    pub(super) fn instance_label(&self, check: &ProviderCheck, cx: &App) -> String {
+        let snapshot = &self.model.read(cx).snapshot;
         let name = provider_label(&check.provider);
         if snapshot.provider_checks.iter().any(|other| {
             other.provider == check.provider && other.provider_instance != check.provider_instance
@@ -32,7 +32,7 @@ impl Desktop {
     }
 
     pub(super) fn instance_rail(&self, key: TabId, locked: bool, p: Palette, cx: &Cx) -> Div {
-        let current = self.check(key);
+        let current = self.check(key, cx);
         let mut rail = column()
             .w(px(44.))
             .flex_shrink_0()
@@ -42,6 +42,7 @@ impl Desktop {
             .gap(px(4.));
         let mut instances = self
             .model
+            .read(cx)
             .snapshot
             .provider_checks
             .iter()
@@ -52,7 +53,7 @@ impl Desktop {
             if locked && !active {
                 continue;
             }
-            let label = self.instance_label(check);
+            let label = self.instance_label(check, cx);
             let symbol =
                 sidebar::provider_mark(&check.provider, self.style.preferences.provider_colors, p);
             if locked {
@@ -110,7 +111,7 @@ impl Desktop {
         if self.tabs.get(&key).is_none_or(|tab| tab.session.is_some()) {
             return;
         }
-        let Some(check) = self.model.check(instance) else {
+        let Some(check) = self.model.read(cx).check(instance) else {
             return;
         };
         self.initial_provider.picked();
@@ -124,7 +125,7 @@ impl Desktop {
             return;
         }
         if self
-            .check(key)
+            .check(key, cx)
             .is_some_and(|c| c.provider_instance == instance)
             && !self.configuration.retry_provider()
         {

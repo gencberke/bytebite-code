@@ -215,8 +215,8 @@ impl Desktop {
     fn set_effort(&mut self, key: TabId, index: usize, cx: &mut Cx) {
         let (Some(picker), Some(check), Some(selection)) = (
             self.model_picker.as_ref(),
-            self.check(key),
-            self.selection(key),
+            self.check(key, cx),
+            self.selection(key, cx),
         ) else {
             return;
         };
@@ -235,7 +235,7 @@ impl Desktop {
             effort: Some(effort.clone()),
             ..selection.clone()
         };
-        if let Some(command) = self.selection_command(key, next) {
+        if let Some(command) = self.selection_command(key, next, cx) {
             self.send(Purpose::WorkSettings, command, cx);
         }
     }

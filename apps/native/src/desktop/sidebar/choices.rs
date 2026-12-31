@@ -57,7 +57,7 @@ impl Desktop {
         let choice = self.sidebar_state.choices.latest();
         self.preferences
             .update(cx, |prefs, cx| prefs.pending_sidebar(choice, cx));
-        self.rebuild_sidebar();
+        self.rebuild_sidebar(cx);
         cx.notify();
     }
 
@@ -88,7 +88,7 @@ impl Desktop {
         if self.sidebar_state.choices.receipt(
             token,
             accepted.then_some(through),
-            self.model.snapshot.sequence,
+            self.model.read(cx).snapshot.sequence,
         ) {
             self.show_sidebar_choice(cx);
         }
@@ -101,7 +101,7 @@ impl Desktop {
         let changed = if reset {
             !std::mem::take(&mut choices.pending).is_empty()
         } else {
-            choices.observe(self.model.snapshot.sequence)
+            choices.observe(self.model.read(cx).snapshot.sequence)
         };
         if changed {
             self.preferences

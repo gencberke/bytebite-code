@@ -292,8 +292,8 @@ impl Desktop {
             });
         let Some(target) = self.sidebar_state.undo.begin_archive(
             &command,
-            &self.model.snapshot.epoch,
-            self.model.snapshot.sequence,
+            &self.model.read(cx).snapshot.epoch,
+            self.model.read(cx).snapshot.sequence,
             title,
             selected.then_some((self.active, self.navigation.revision)),
         ) else {
@@ -354,6 +354,7 @@ impl Desktop {
             && self.can_select_tab(cx)
             && self
                 .model
+                .read(cx)
                 .session(&session)
                 .is_some_and(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
         {
@@ -384,7 +385,7 @@ impl Desktop {
         let Some(offer) = undo.offered(now).filter(|p| p.token == expected) else {
             return;
         };
-        if self.model.session(&offer.session).is_some()
+        if self.model.read(cx).session(&offer.session).is_some()
             || self.archive.read(cx).restoring(&offer.session)
         {
             return;
@@ -396,7 +397,7 @@ impl Desktop {
         }
         let session = offer.session.clone();
         if let Some((command, target)) =
-            undo.begin_restore(expected, &self.model.snapshot.epoch, now)
+            undo.begin_restore(expected, &self.model.read(cx).snapshot.epoch, now)
         {
             let token = command.id().to_owned();
             let sent = self.send_observed(Purpose::UndoArchive, command, Some(target), cx);
