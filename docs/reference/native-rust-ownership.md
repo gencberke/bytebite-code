@@ -349,3 +349,127 @@ linkage, delivery behavior and operating system coverage.
   matched its pinned input, provider trace and final database state.
   These runs predate later changes to the archive controls. They establish
   the package split on Linux, leaving those newer flows to their own checks.
+
+## Step 6 review
+
+The starting point is `b4b8f01e`. Reopen a workflow where a failure was
+reproduced or a measured cost warrants a change. Keep Full Motion, the
+provider lifetime rules and synchronous draft durability.
+
+### Where decisions live
+
+| Concern | Owner and reason |
+| --- | --- |
+| Delivery after Stop | Engine queue. Only evidence for this delivery window and Turn can consume its head. Stop may be in flight when that evidence arrives. |
+| Reciprocal agent starts | Session. Two starts outlive idle provider eviction without keeping a process alive. A new user input still breaks the chain. No transcript scan at startup. |
+| Claude tool output | Adapter. The active Turn and idle reader share a bounded map keyed by child and tool. A result can arrive on either reader. |
+| Missing Side chat receipt | Engine. An explicit check can retire a missing ID for the same open Side chat under the admission lock. Verify the saved refusal before freeing the editor. It prevents late admission in this history. It cannot prove what ran before a backup was restored. Keep the text and warn before a manual resend. |
+| Attachment cleanup | Client journal. A removed chip may still belong to a pending edit. Return unclaimed local handles only after commit. The engine still checks file ownership. |
+| Archive retention | Engine. Once an expiring Side chat is removed, recheck the archived parent under the current policy. Undo, work and storage failure still block deletion. |
+| First usable window | Host. Prepare and sync the version marker during startup. Publish it at window readiness so a failed launch does not consume the upgrade notice. |
+| Desktop operations | `bytebite-code-desktop-platform` owns catalog reads and OS browser and folder opening. Both shells call it. Tauri keeps IPC, GPUI keeps interaction, and only the engine writes the Skill library. The provider crate owns the file value shared by the downloader and library. |
+
+An explicit check takes a consistent snapshot of the local v1 row.
+The window still copies the serialized row. A blocking worker validates
+the target and all command identities, prioritizes visible attachment
+conflicts and selects the next 16 commands. Decoding cannot issue an
+engine request. Only a caller still waiting within the original deadline
+can enqueue the page. The existing editor and cursor checks reject stale
+replies. Ordinary reads borrow SQLite text. A write still validates and
+stores its complete journal. The v1 schema and paired recovery counters
+remain compatible with older builds.
+
+### Step 6 evidence on macOS
+
+The local logs are in `artifacts/gen-410/step6`. These are separate
+experiments. The scene timings exclude painting. The draft timings
+exclude UI layout and provider work.
+
+* The Mac release driver `71271b71` (SHA-256 prefix in `final-build2.log`)
+  passed 20 background journeys in 721 steps. See `last_flows.log` and
+  `more_flows.log` for the two groups. They include lost receipts, Stop,
+  crash recovery, archive, delegated approvals and delivery. The 22
+  focused release tests for import, inspector tabs and scenes passed.
+  Visible-window behavior and paired resource targets remain open.
+* The focused suites passed 72 engine, 87 client, four desktop-platform
+  and nine dependency-rule tests. Stage the Claude integration binary
+  beside its scripted peer and launcher outside Documents on macOS.
+  The child tool started during the parent Turn and finished while idle,
+  retaining its label and output. No live account was used.
+* A dropped first window left the upgrade pending. The next usable
+  window consumed it once. A corrupt marker remained untouched.
+* The old queue and runtime code admitted a repeat after eviction or
+  left work queued after a confirmed reply during Stop. The regressions
+  now reject the repeat and consume only the confirmed delivery.
+* The pre-fix archive deadline expired without a second sweep. A Side
+  follow-up stayed stuck across launches. A late receipt ate indentation
+  and removing a chip left an unclaimed file. All four failed before
+  their fixes and passed afterwards.
+* Dependency and platform checks passed. The platform inventory now
+  also covers existing descriptor-relative attachment publication and
+  removal, crash reports, and the supported-OS Skill link tests.
+
+#### Synchronous local edits
+
+A temporary Rust probe used the real paired v1 store, a fresh directory
+per cell and the same single-job test profile. Append one two-byte
+character, synchronously save, repeat 65 times, exclude two warm-ups
+and take the 60th of the remaining 63 times. Reopen and verify the
+text and pending count. The only variable was legal trailing JSON
+whitespace after large local drafts. Rounding to 256-byte lengths
+keeps SQLite from shifting the following journal on most keystrokes
+at a cost of up to 255 bytes per large draft. Crossing a boundary
+can still cost the full write. No schema or sync setting changed.
+
+| Draft and pending corrections | Before p95 | After p95 |
+| --- | ---: | ---: |
+| 1 KiB, 32 (unchanged path) | 0.718 ms | 0.713 ms |
+| 64 KiB, 0 | 1.494 ms | 1.412 ms |
+| 64 KiB, 16 | 6.060 ms | 3.321 ms |
+| 64 KiB, 32 | 12.981 ms | 5.651 ms |
+
+The last case peaked at 12.476 ms after the change. See
+`edit-probe.rs`, `editbase.log` and `editpad.log`. Repeat on Windows
+and Linux before applying the Mac difference to other filesystems.
+
+#### Scene computation
+
+The native backdrop reuses one grid and quiet mask across ticks, keyed
+by cell metrics and quiet zone. Orbit skips cells known to have zero
+density. Compare the original and current Rust functions with identical
+built-in shapes, times, viewport changes, quiet areas and opacity.
+All 4,398,240 glyph, ink and tone tuples matched bit for bit.
+For five interleaved batches of 64 frames per version at 1536 × 960,
+median compute time fell 4.0% for Ocean, 18.8% for Orbit, 2.3% for
+Koi Pond and 1.8% for Migration. Meadow took 0.8% longer. See
+`scene.rs` and `bench.log`. This says nothing about GPU time.
+
+#### Explicit receipt checks
+
+Compare the original `b4b8f01e` selection with the new path in the
+same unoptimized Rust test binary. Use 1 KiB messages, 25 repetitions
+per depth, discard four warm-ups, then take the 20th of 21 timings.
+All 16 returned commands matched on every iteration. The middle column
+includes the original synchronous read, validation and selection. The
+next is just the row snapshot still needed on the window thread.
+The last includes decoding and selection, excluding thread scheduling,
+engine lookup and UI notification. See `page-probe.rs` and `pagecheck.log`.
+
+| Pending commands | Before p95 | Window snapshot p95 | Through selection p95 |
+| ---: | ---: | ---: | ---: |
+| 16 | 0.326 ms | 0.034 ms | 0.294 ms |
+| 256 | 3.015 ms | 0.186 ms | 2.754 ms |
+| 1,024 | 11.987 ms | 0.723 ms | 10.927 ms |
+
+At depth 1,024 the snapshot still copied a 2,290,413-byte journal.
+This is a window latency improvement, not constant-time storage.
+A timed-out Side chat check left the original ID unresolved and the
+cursor in place. A subsequent explicit check retired it once.
+
+#### Rejected optimization
+
+A trial isolated the toolbar during an active Turn. The window received
+roughly 130 composer renders per stream. Two background runs per build
+did not establish lower streaming cost. Remove the cache and its extra
+observer. The files `controls-trial.patch` and `candidate.log` identify
+the discarded experiment. The background runs are diagnostics only.

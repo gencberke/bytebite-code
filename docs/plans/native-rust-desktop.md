@@ -22,7 +22,7 @@ Use clearly fewer resources than the beta, against the
 
 **Order.** Reconcile, list the gaps, set the package boundaries, then move
 and complete one workflow at a time. Audit the integrated architecture
-after step 4. Pause before step 6. Reopen affected workflows for a
+after step 4. Reopen affected workflows for a
 defect, an optimization or a substantiated cross-workflow finding. Rewrite
 a part only when a recorded finding shows that moving it is not enough.
 
@@ -56,7 +56,9 @@ patch or rerunning a check.
 GEN-410 tracks seven numbered steps and a separate
 [architecture audit](#architecture-audit-before-step-5). Finish all seven
 local workflows in step 4, then proceed directly to the audit and its fixes.
-**Step 5 is closed. Stop before step 6 until the owner approves it.** This limit also applies on resume and to delegated work.
+**Step 5 is closed. Step 6 is in progress.** On 31 December the owner
+authorized optimization, reliability fixes and the follow-up architecture
+review. Keep step 7 and publication separate.
 Update **Now** and leave a signed comment at each transition,
 handoff or pause. Record progress within long steps at completed batches.
 
@@ -428,6 +430,10 @@ and missing evidence before claiming parity. Preserve the tested revision
 and identify exactly which results a subsequent fix invalidates.
 
 ## 6. Meet the resource targets
+
+The [step 6 review](../reference/native-rust-ownership.md#step-6-review)
+starts at `b4b8f01e`. Compare the same scripted workload before and after
+tuning. Keep idle animation separate from a settled conversation.
 
 The owner set these on 30 December. Matching the beta is not enough. Use the
 paired workload from step 2 with Full Motion and transparency unchanged.
