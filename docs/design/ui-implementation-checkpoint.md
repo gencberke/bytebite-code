@@ -37,6 +37,29 @@ neutral, 2×, in [dark](../images/details-glass-dark.png) and
 [light](../images/details-glass-light.png). Use `session-view/details-glass:approvedCard`
 over the strongest scene, `standardScene` for the usual one and `today` to compare.
 
+**Model picker and effort ([D-106](../decisions.md#d-106-the-model-picker-keeps-two-steps-and-draws-effort-as-a-current)).**
+On 2026-12-31 the owner approved the two-step picker and the effort current. This
+approves the design; the app does not have it yet. Pin `154e74db`, neutral, 2×: the
+picker in [dark](../images/model-picker-dark.png) and [light](../images/model-picker-light.png),
+the effort at every Codex level in [dark](../images/effort-current-dark.png) and
+[light](../images/effort-current-light.png). Use `composer/model-picker-steps` and
+`composer/model-picker-parts`. The slider's keyboard focus has no visible ring in
+the preview; the app needs one. `composer/shown-models-draft` is not approved.
+
+**Open Session details ([D-107](../decisions.md#d-107-session-details-stay-open-beside-the-conversation)).**
+On 2026-12-31 the owner approved the card that stays open. This approves the
+design; the app does not have it yet. Pin `154e74db`, neutral, 2×, in
+[dark](../images/open-details-dark.png) and [light](../images/open-details-light.png).
+Use `session-inspector/open-details:besideBusy`, `besideQuiet` and `narrow`. Take
+the surface from D-105.
+
+**Project rows ([D-108](../decisions.md#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits)).**
+On 2026-12-31 the owner approved rows without an indent. This approves the design;
+the app does not have it yet. Pin `154e74db`, neutral, 2×, in
+[dark](../images/project-rows-dark.png) and [light](../images/project-rows-light.png):
+today at the left, the approved rows at the right. Use
+`session-list/project-rows:comparison` and `inApp`.
+
 **Activity filters and cards ([GEN-407](https://linear.app/gencberke/issue/GEN-407)).**
 On 2026-12-27 the owner approved the right sidebar in the
 [comparison](../images/activity-compact.png) and the [narrow layout](../images/activity-narrow.png).

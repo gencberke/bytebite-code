@@ -17,7 +17,7 @@ The linked entries carry the decision, its status and any later corrections.
 | Engine, shell and storage | [Rust (D-1)](#d-1-the-engine-is-written-in-rust), [desktop shell (D-2)](#d-2-desktop-shell-is-tauri-2-ui-is-react-tailwind-4-and-shadcn), [engine boundary (D-3)](#d-3-the-engine-is-a-ui-independent-core-behind-a-typed-protocol), [SQLite (D-14)](#d-14-sqlite-for-local-durable-storage) |
 | Sessions and recovery | [Provider identity (D-6)](#d-6-sessions-stay-with-their-provider), [completed messages (D-24)](#d-24-persist-completed-messages-with-truthful-recovery), [workspace ownership (D-30)](#d-30-one-active-turn-per-workspace-in-m1), [runtime lifetime (D-64)](#d-64-a-provider-runtime-outlives-its-turn), [paging (D-34)](#d-34-page-saved-history-and-detect-cold-corruption-on-access), [consolidation before M2 (D-62)](#d-62-daily-one-session-work-is-consolidated-before-m2) |
 | Provider setup and work controls | [Claude integration (D-44)](#d-44-claude-code-integration-modes-and-sign-in), [queue (D-51)](#d-51-queued-work-pauses-on-stop-and-recovery), [provider login (D-52)](#d-52-a-provider-login-belongs-to-its-configuration-directory), [versions and updates (D-54)](#d-54-provider-versions-follow-t3-code), [OpenCode in Full access only (D-76)](#d-76-opencode-offers-only-full-access-and-stop-closes-its-process), [no Compact/Keep choice (D-78)](#d-78-no-compact-or-keep-choice-on-the-composer) |
-| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [filled state marks (D-104)](#d-104-state-marks-are-filled), [glass Session details (D-105)](#d-105-only-session-details-are-glass-over-the-scene), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session), [New session scenes (D-98)](#d-98-new-session-offers-five-scenes), [app icon (D-87)](#d-87-the-high-contrast-hammerhead-icon), [fixture history (D-75)](#d-75-fixtures-show-todays-design) |
+| UI scope and appearance | [Deferred Project move and Revert (D-41)](#d-41-defer-session-to-project-move-and-exact-revert-beyond-m1), [workspace Changes (D-43)](#d-43-current-uncommitted-changes-and-a-quieter-composer), [design baseline (D-53)](#d-53-capys-frame-and-a-tone-based-design-system), [parity choices (D-55)](#d-55-design-parity-choices-from-the-first-native-comparison), [no Plan control (D-60)](#d-60-no-plan-control-the-models-own-task-list-sits-on-the-composer), [no per-word fade (D-61)](#d-61-replies-stream-without-a-per-word-fade), [transparency levels without Liquid Glass (D-66)](#d-66-retire-liquid-glass-and-keep-three-transparency-levels), [Codex icon family (D-67)](#d-67-codexs-icon-family-replaces-lucide), [filled state marks (D-104)](#d-104-state-marks-are-filled), [glass Session details (D-105)](#d-105-only-session-details-are-glass-over-the-scene), [model picker and effort (D-106)](#d-106-the-model-picker-keeps-two-steps-and-draws-effort-as-a-current), [open Session details (D-107)](#d-107-session-details-stay-open-beside-the-conversation), [Project rows (D-108)](#d-108-project-rows-lose-their-indent-and-folded-projects-say-what-waits), [ocean scene (D-68)](#d-68-the-ocean-scene-replaces-the-turn-sketch-behind-new-session), [New session scenes (D-98)](#d-98-new-session-offers-five-scenes), [app icon (D-87)](#d-87-the-high-contrast-hammerhead-icon), [fixture history (D-75)](#d-75-fixtures-show-todays-design) |
 | Implementation, checks and evidence | [Real-app-first (D-42)](#d-42-real-application-first-development-and-two-stage-recovery), [completion (D-48)](#d-48-agents-carry-work-to-the-end-the-owner-tries-the-app), [evidence (D-49)](#d-49-evidence-is-three-lines-in-the-issue), [Original T3 Code default (D-50, superseded)](#d-50-t3-code-is-the-default-for-unspecified-behavior), [hardening and mock retirement (D-56)](#d-56-hardening-round-choices-before-the-critique), [standing live runs (D-63)](#d-63-live-runs-with-claude-haiku-55-and-gpt-6-luna-at-medium-need-no-further-permission) |
 
 ## D-1: The engine is written in Rust
@@ -2365,3 +2365,63 @@ it lighter, so it drew attention from the text, and on the app's dark gray the
 added light read as fog. Windows, Linux and the GPU cost over a moving scene have
 not been checked. The [checkpoint](design/ui-implementation-checkpoint.md#surface-references)
 pins the approved preview.
+
+## D-106: The model picker keeps two steps and draws effort as a current
+
+Status: accepted
+
+Owner, 2026-12-31 (GEN-414). The design is locked and not yet built. The owner
+compared tabs, one list that holds the effort, and today's two steps.
+
+- The picker opens on the model's effort. The model's name opens the list, and
+  choosing a model leads to its effort. The list holds every provider's models.
+- The provider column waits behind the card. A small tab outside the card's left
+  edge opens it by hover, click, keyboard or touch, and filters stack.
+- Effort is a current of characters in the accent color, on the app's slider. It
+  widens from one line to five and splashes against a wall at the chosen level.
+  Every level is a dot, and there is no handle.
+- Persistent is the last stop, marked ∞, because Codex reports it as an effort
+  value. Ultracode and Fast are switches, shown as words with a plus or a check.
+  Their cost is in the tooltip. Changing the model turns all three off.
+
+Why: changing effort alone needs only a small card, and no row moves under the
+pointer. A pufferfish and a hammerhead as the handle hid the stops. Which models
+the picker offers is still open on the issue. The
+[checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins the
+approved preview.
+
+## D-107: Session details stay open beside the conversation
+
+Status: accepted
+
+Owner, 2026-12-31 (GEN-413). The design is locked and not yet built.
+
+- A click in the conversation no longer closes the card; its button or Escape
+  does. It opens close to the right edge, so the conversation keeps more width.
+- In a narrow window the card lies over the conversation.
+- Its facts stand in named sections with one row shape, and an empty section is
+  hidden. Outputs, servers and connectors are left out, because no reliable
+  source per Session was found.
+
+Why: the app already makes room for the card, so a side panel tab would add
+nothing and would hide Changes. The surface follows
+[D-105](#d-105-only-session-details-are-glass-over-the-scene), which this preview
+does not draw. The [checkpoint](design/ui-implementation-checkpoint.md#surface-references)
+pins it.
+
+## D-108: Project rows lose their indent and folded Projects say what waits
+
+Status: accepted
+
+Owner, 2026-12-31 (GEN-412). The design is locked and not yet built.
+
+- A Session under a Project starts at the folder's edge. The Project name is
+  medium weight in the secondary color. Rows show no time.
+- A folded Project shows how many Sessions wait on the user and its most
+  pressing state. Folded Projects in a row stand together.
+- The first five Sessions are chosen by last activity and keep their creation
+  order. Show more lines up with the titles.
+
+Why: titles gain the indent's width, and folding no longer hides work that waits.
+The [checkpoint](design/ui-implementation-checkpoint.md#surface-references) pins
+the approved preview.
