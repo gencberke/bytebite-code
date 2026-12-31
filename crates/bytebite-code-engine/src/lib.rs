@@ -2744,15 +2744,7 @@ impl Engine {
                 Command::ClearSetting { key, .. } => decided = Some(state.clear_setting(key)),
                 Command::SelectProvider {
                     provider_instance, ..
-                } => {
-                    effect = self.select_provider(
-                        &mut state,
-                        &mut receipt,
-                        &mut changes,
-                        provider_instance,
-                        reads,
-                    );
-                }
+                } => decided = Some(self.select_provider(&mut state, provider_instance, reads)),
                 Command::ConfigureSessionModel {
                     session_id,
                     expected_provider_instance,
@@ -2760,18 +2752,13 @@ impl Engine {
                     model_selection,
                     ..
                 } => {
-                    if let Err(error) = self.configure_session_model(
+                    decided = Some(self.configure_session_model(
                         &state,
-                        &mut changes,
                         &session_id,
                         &expected_provider_instance,
                         &expected_catalog_revision,
                         model_selection,
-                    ) {
-                        receipt.error = Some(error);
-                    } else {
-                        receipt.accepted = true;
-                    }
+                    ));
                 }
                 Command::ConfigureWorkModes {
                     session_id,
@@ -2780,73 +2767,26 @@ impl Engine {
                     expected_draft_revision,
                     ..
                 } => {
-                    let instance = match &session_id {
-                        Some(id) => state
-                            .sessions
-                            .get(id)
-                            .map(|s| s.summary.provider_instance.clone()),
-                        None => state.draft.as_ref().map(|s| s.provider_instance.clone()),
-                    };
-                    let target_matches = instance.as_deref()
-                        == Some(expected_provider_instance.as_str())
-                        && match &session_id {
-                            Some(_) => expected_draft_revision.is_none(),
-                            None => state.draft.as_ref().is_some_and(|draft| {
-                                expected_draft_revision.as_deref()
-                                    == Some(draft.work_mode_revision.as_str())
-                            }),
-                        };
-                    let catalog = instance
-                        .as_ref()
-                        .and_then(|id| state.providers.adapter(id))
-                        .and_then(|p| p.work_mode_catalog());
-                    if !target_matches {
-                        receipt.error =
-                            Some("Work mode target changed; choose the mode again".into());
-                    } else if let Some(catalog) = catalog.filter(|c| {
-                        let delegated = session_id.as_ref().and_then(|id| state.sessions.get(id))
-                            .is_some_and(|s| s.summary.delegated_by.is_some());
-                        c.runtime_modes.iter().any(|m| m.id == modes.runtime_mode
-                            && !(delegated && m.level == bytebite_code_contracts::PermissionLevel::ApprovalRequired))
-                            && (modes.interaction_mode != InteractionMode::Plan || c.supports_plan)
-                    }) {
-                        if let Some(id) = session_id {
-                            if let Some(session) = state.sessions.get(&id) {
-                                let mut summary = session.summary.clone();
-                                summary.next_work_modes = Some(modes);
-                                changes.push(EntityUpdate::SessionChanged { session: summary });
-                                receipt.session_id = Some(id);
-                                receipt.accepted = true;
-                            } else {
-                                receipt.error = Some("Session not found".into());
-                            }
-                        } else if let Some(label) = catalog.label(&modes) {
-                            if let Some(mut draft) = state.draft.clone() {
-                                draft.runtime_mode = label;
-                                draft.work_mode_revision = id();
-                                draft.work_modes = Some(modes);
-                                changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-                            }
-                            receipt.accepted = true;
-                        } else {
-                            receipt.error = Some("Unsupported work mode".into());
-                        }
-                    } else {
-                        receipt.error = Some("Unsupported work mode".into());
-                    }
+                    decided = Some(self.configure_work_modes(
+                        &state,
+                        session_id,
+                        modes,
+                        &expected_provider_instance,
+                        expected_draft_revision.as_deref(),
+                    ));
                 }
                 Command::ChooseDraftWorkspace {
                     choice,
                     expected_draft_revision,
                     ..
-                } => self.choose_draft_workspace(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    reads,
-                    choice,
-                    &expected_draft_revision,
-                ),
+                } => {
+                    decided = Some(self.choose_draft_workspace(
+                        &state,
+                        reads,
+                        choice,
+                        &expected_draft_revision,
+                    ));
+                }
                 Command::Configure {
                     workspace,
                     model,
@@ -2854,22 +2794,12 @@ impl Engine {
                     project_id,
                     ..
                 } => {
-                    if let Some(error) = &state.runtime_recovery_error {
-                        receipt.error = Some(error.to_string());
-                    } else {
-                        effect = self.configure(
-                            &mut state,
-                            &mut receipt,
-                            &mut changes,
-                            draft::DraftTarget {
-                                workspace,
-                                project_id,
-                                reads,
-                            },
-                            model,
-                            effort,
-                        );
-                    }
+                    let target = draft::DraftTarget {
+                        workspace,
+                        project_id,
+                        reads,
+                    };
+                    decided = Some(self.configure(&mut state, target, model, effort));
                 }
                 Command::AddProject { folder, .. } => {
                     decided = Some(self.add_project(&state, folder, false, reads));
@@ -3658,11 +3588,20 @@ impl Engine {
             Some(Ok(decision)) => {
                 receipt.accepted = true;
                 receipt.project_id = decision.project_id;
+                if decision.session_id.is_some() {
+                    receipt.session_id = decision.session_id;
+                }
                 receipt.provider_profile_id = decision.provider_profile_id;
                 changes = decision.changes;
                 effect = decision.effect;
             }
-            Some(Err(Refused::Recorded { error })) => receipt.error = Some(error),
+            Some(Err(Refused::Recorded {
+                error,
+                changes: refused,
+            })) => {
+                receipt.error = Some(error);
+                changes = refused;
+            }
         }
         let start = match &effect {
             Some(Effect::Start {

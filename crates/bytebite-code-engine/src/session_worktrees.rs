@@ -7,14 +7,15 @@
 //! message are saved first with the binding `provisioning`; the Turn's provider
 //! start waits here, parked with its admission, until Git has made the
 //! worktree and the binding is saved `ready`.
+use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, PreparedVersion, State, folder_reads::FolderReads, id, now};
 use bytebite_code_checkpoint::worktrees::{
     self, CreateFailure, Discard, LinkedWorktree, NewWorktree, RepositoryLocation,
 };
 use bytebite_code_contracts::{
-    CommandReceipt, EngineUpdate, EntityUpdate, SessionDeletionPreview, SessionSummary,
-    SessionWorktree, SessionWorktreeState, TurnStatus, WorkspaceChoice, WorktreeDeletionPreview,
-    WorktreeEntry, WorktreeList, WorktreeProvenance, WorktreeRemovalOutcome, path_spelling,
+    EngineUpdate, EntityUpdate, SessionDeletionPreview, SessionSummary, SessionWorktree,
+    SessionWorktreeState, TurnStatus, WorkspaceChoice, WorktreeDeletionPreview, WorktreeEntry,
+    WorktreeList, WorktreeProvenance, WorktreeRemovalOutcome, path_spelling,
 };
 use bytebite_code_provider::{RuntimeLaunch, TurnRequest};
 use std::{
@@ -986,27 +987,20 @@ impl Engine {
     pub(super) fn choose_draft_workspace(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         reads: &FolderReads,
         choice: WorkspaceChoice,
         expected_draft_revision: &str,
-    ) {
-        let Some(mut draft) = state.draft.clone() else {
-            receipt.error = Some("New session has no draft".into());
-            return;
-        };
+    ) -> Result<Decision, Refused> {
+        let mut draft = state.draft.clone().ok_or("New session has no draft")?;
         if draft.work_mode_revision != expected_draft_revision {
-            receipt.error = Some(
+            return Err(
                 "New session changed before the workspace was chosen. Choose it again.".into(),
             );
-            return;
         }
         if choice != WorkspaceChoice::Checkout
             && let Some(reason) = &draft.worktrees_unavailable
         {
-            receipt.error = Some(reason.clone());
-            return;
+            return Err(reason.clone().into());
         }
         let project_checkout = || reads.checkout(&draft.workspace);
         match &choice {
@@ -1016,39 +1010,26 @@ impl Engine {
                 draft.checkout = project_checkout().or(draft.checkout.take());
             }
             WorkspaceChoice::NewWorktree { base } => {
-                if draft.checkout.is_none() || base.is_empty() {
-                    receipt.error = Some(UNAVAILABLE.into());
-                    return;
-                }
-                if self.0.worktree_root.is_none() {
-                    receipt.error = Some(UNAVAILABLE.into());
-                    return;
+                if draft.checkout.is_none() || base.is_empty() || self.0.worktree_root.is_none() {
+                    return Err(UNAVAILABLE.into());
                 }
                 draft.workspace_choice = Some(choice.clone());
                 draft.launch_workspace = None;
             }
             WorkspaceChoice::ExistingWorktree { .. } => {
-                match reads.launch_checkout(Path::new(&draft.workspace), &choice) {
-                    Ok(Some(LaunchCheckout::Existing { worktree, .. }))
+                match reads.launch_checkout(Path::new(&draft.workspace), &choice)? {
+                    Some(LaunchCheckout::Existing { worktree, .. })
                         if state.unfinished_worktree(&worktree.path) =>
                     {
-                        receipt.error = Some(UNFINISHED.into());
-                        return;
+                        return Err(UNFINISHED.into());
                     }
-                    Ok(Some(LaunchCheckout::Existing {
+                    Some(LaunchCheckout::Existing {
                         session_workspace, ..
-                    })) => {
+                    }) => {
                         draft.launch_workspace =
                             Some(session_workspace.to_string_lossy().into_owned());
                     }
-                    Ok(_) => {
-                        receipt.error = Some(UNAVAILABLE.into());
-                        return;
-                    }
-                    Err(error) => {
-                        receipt.error = Some(error);
-                        return;
-                    }
+                    _ => return Err(UNAVAILABLE.into()),
                 }
                 // The draft's checkout stays the project's: Current checkout's
                 // branches belong to it, not to the chosen worktree.
@@ -1056,8 +1037,10 @@ impl Engine {
             }
         }
         draft.work_mode_revision = id();
-        receipt.accepted = true;
-        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+        Ok(Decision {
+            changes: vec![EntityUpdate::DraftChanged { draft: Some(draft) }],
+            ..Default::default()
+        })
     }
 
     /// What deleting a Session would affect beyond its history.

@@ -1,9 +1,8 @@
+use super::command_decision::{Decision, Refused};
 use super::folder_reads::FolderReads;
 use super::provider_registry::ProviderRegistry;
 use super::{Effect, Engine, State, default_runtime_mode, id, model_memory};
-use bytebite_code_contracts::{
-    CommandReceipt, DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout,
-};
+use bytebite_code_contracts::{DraftState, EntityUpdate, ModelSelection, WorkspaceCheckout};
 use std::path::Path;
 
 pub(super) struct DraftTarget<'a> {
@@ -125,26 +124,22 @@ impl Engine {
     pub(super) fn select_provider(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         instance: String,
         reads: &FolderReads,
-    ) -> Option<Effect> {
-        let Some(descriptor) = state.providers.descriptor(&instance) else {
-            receipt.error = Some("Provider instance not found".into());
-            return None;
-        };
+    ) -> Result<Decision, Refused> {
+        let descriptor = state
+            .providers
+            .descriptor(&instance)
+            .ok_or("Provider instance not found")?;
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(error.to_string());
-            return None;
+            return Err(error.to_string().into());
         }
         if state
             .draft
             .as_ref()
             .is_some_and(|draft| draft.provider_instance == instance)
         {
-            receipt.accepted = true;
-            return None;
+            return Ok(Decision::default());
         }
         state.draft_generation += 1;
         state.draft_model = None;
@@ -177,57 +172,53 @@ impl Engine {
             runtime_mode: descriptor.runtime_mode,
         };
         default_runtime_mode::start(&mut draft, &state.providers, &state.settings);
-        receipt.accepted = true;
-        if !descriptor.requires_setup {
-            changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-            return None;
+        let mut effect = None;
+        if descriptor.requires_setup && !apply_cached_check(state, &mut draft, None, None) {
+            draft.checking = true;
+            effect = Some(Effect::Inspect {
+                generation: state.draft_generation,
+                workspace: path,
+                model: None,
+                effort: None,
+            });
         }
-        if apply_cached_check(state, &mut draft, None, None) {
-            changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-            return None;
-        }
-        draft.checking = true;
-        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-        Some(Effect::Inspect {
-            generation: state.draft_generation,
-            workspace: path,
-            model: None,
-            effort: None,
+        Ok(Decision {
+            changes: vec![EntityUpdate::DraftChanged { draft: Some(draft) }],
+            effect,
+            ..Default::default()
         })
     }
 
     pub(super) fn configure(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         target: DraftTarget<'_>,
         model: Option<String>,
         effort: Option<String>,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         let DraftTarget {
             workspace,
             project_id,
             reads,
         } = target;
+        if let Some(error) = &state.runtime_recovery_error {
+            return Err(error.to_string().into());
+        }
         let Some(current_draft) = &state.draft else {
-            receipt.error = Some("This provider does not require setup".into());
-            return None;
+            return Err("This provider does not require setup".into());
         };
         if state
             .providers
             .descriptor(&current_draft.provider_instance)
             .is_none()
         {
-            receipt.error = Some(super::provider_profiles::CHOOSE_PROVIDER.into());
-            return None;
+            return Err(super::provider_profiles::CHOOSE_PROVIDER.into());
         }
         let target = if let Some(project_id) = &project_id {
             match state.projects.get(project_id) {
                 Some(project) => project.root.clone(),
                 None => {
-                    receipt.error = Some("Project not found".into());
-                    return None;
+                    return Err("Project not found".into());
                 }
             }
         } else {
@@ -242,19 +233,16 @@ impl Engine {
                 Some(path) => Some(path),
                 None => {
                     let error = format!("Choose an existing workspace directory: {target}");
-                    self.invalid_target(state, changes, target, project_id, error.clone());
-                    receipt.error = Some(error);
-                    return None;
+                    let changes = self.invalid_target(state, target, project_id, error.clone());
+                    return Err(Refused::Recorded { error, changes });
                 }
             }
         };
         if project_id.is_none() && path.is_some() && self.requires_managed_workspace() {
-            receipt.error = Some("Choose a Project or use a managed workspace".into());
-            return None;
+            return Err("Choose a Project or use a managed workspace".into());
         }
         let Some(mut draft) = state.draft.clone() else {
-            receipt.error = Some("This provider does not use a draft setup".into());
-            return None;
+            return Err("This provider does not use a draft setup".into());
         };
         let workspace = path
             .as_deref()
@@ -270,6 +258,7 @@ impl Engine {
         draft.project_id = project_id;
         draft.workspace = workspace;
         draft.checkout = reads.checkout(&draft.workspace);
+        let mut changes = vec![];
 
         let cached_availability = draft.availability.clone().or_else(|| {
             state
@@ -290,14 +279,14 @@ impl Engine {
                 effort,
             );
             let selected = select(&availability, &draft.provider, model, effort);
-            match selected {
+            let refusal = match selected {
                 Ok(selection) => {
                     // A model that comes with another Project or folder is its default or a
                     // suggestion, not a choice the user made for this provider.
                     if !target_changed {
                         model_memory::remember(
                             state,
-                            changes,
+                            &mut changes,
                             &draft.provider_instance,
                             &selection,
                         );
@@ -307,12 +296,18 @@ impl Engine {
                     draft.selection = Some(selection);
                     draft.availability = Some(availability);
                     draft.error = None;
-                    receipt.accepted = true;
+                    None
                 }
-                Err(e) => receipt.error = Some(e),
-            }
+                Err(error) => Some(error),
+            };
             changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-            return None;
+            return match refusal {
+                None => Ok(Decision {
+                    changes,
+                    ..Default::default()
+                }),
+                Some(error) => Err(Refused::Recorded { error, changes }),
+            };
         }
 
         // Switching projects/workspaces reuses the cached provider check so composer changes
@@ -336,9 +331,10 @@ impl Engine {
                 }
             });
             if apply_cached_check(state, &mut draft, preserved_model, preserved_effort) {
-                receipt.accepted = true;
-                changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-                return None;
+                return Ok(Decision {
+                    changes: vec![EntityUpdate::DraftChanged { draft: Some(draft) }],
+                    ..Default::default()
+                });
             }
         }
 
@@ -350,27 +346,29 @@ impl Engine {
         draft.selection = None;
         draft.availability = None;
         draft.error = None;
-        receipt.accepted = true;
-        changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
-        Some(Effect::Inspect {
-            generation,
-            workspace: path,
-            model,
-            effort,
+        Ok(Decision {
+            changes: vec![EntityUpdate::DraftChanged { draft: Some(draft) }],
+            effect: Some(Effect::Inspect {
+                generation,
+                workspace: path,
+                model,
+                effort,
+            }),
+            ..Default::default()
         })
     }
 
     fn invalid_target(
         &self,
         state: &mut State,
-        changes: &mut Vec<EntityUpdate>,
         workspace: String,
         project_id: Option<String>,
         error: String,
-    ) {
+    ) -> Vec<EntityUpdate> {
         let Some(mut draft) = state.draft.clone() else {
-            return;
+            return vec![];
         };
+        let mut changes = vec![];
         state.draft_generation += 1;
         let instance = draft.provider_instance.clone();
         *state
@@ -401,6 +399,7 @@ impl Engine {
         draft.selection = None;
         draft.error = Some(error);
         changes.push(EntityUpdate::DraftChanged { draft: Some(draft) });
+        changes
     }
 }
 

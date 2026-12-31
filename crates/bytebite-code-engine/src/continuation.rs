@@ -1,8 +1,10 @@
 use super::admission::Obstacle;
+use super::command_decision::{Decision, Refused};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
-use super::{Effect, Engine, State, attachments, draft, model_memory, now, provider_checks};
+use super::{Effect, Engine, State, attachments, draft, id, model_memory, now, provider_checks};
 use bytebite_code_contracts::{
-    CommandReceipt, CompactionTrigger, EntityUpdate, ModelSelection, TurnStatus,
+    CommandReceipt, CompactionTrigger, EntityUpdate, InteractionMode, ModelSelection,
+    PermissionLevel, TurnStatus, WorkModes,
 };
 use std::path::PathBuf;
 
@@ -26,12 +28,11 @@ impl Engine {
     pub(super) fn configure_session_model(
         &self,
         state: &State,
-        changes: &mut Vec<EntityUpdate>,
         session_id: &str,
         expected_provider_instance: &str,
         expected_catalog_revision: &str,
         selection: ModelSelection,
-    ) -> Result<(), String> {
+    ) -> Result<Decision, Refused> {
         let session = state.sessions.get(session_id).ok_or("Session not found")?;
         // In-memory under the engine lock; the next send's admission checks
         // the saved binding's folders.
@@ -61,13 +62,73 @@ impl Engine {
             selection.effort,
         );
         let selection = draft::select(availability, &session.summary.provider, model, effort)?;
-        model_memory::remember(state, changes, expected_provider_instance, &selection);
+        let mut changes = vec![];
+        model_memory::remember(state, &mut changes, expected_provider_instance, &selection);
         if session.summary.next_model_selection.as_ref() != Some(&selection) {
             let mut summary = session.summary.clone();
             summary.next_model_selection = Some(selection);
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
-        Ok(())
+        Ok(Decision {
+            changes,
+            ..Default::default()
+        })
+    }
+
+    /// Choose the work modes of a Session's next Turn, or of the draft.
+    pub(super) fn configure_work_modes(
+        &self,
+        state: &State,
+        session_id: Option<String>,
+        modes: WorkModes,
+        expected_provider_instance: &str,
+        expected_draft_revision: Option<&str>,
+    ) -> Result<Decision, Refused> {
+        let session = session_id.as_ref().and_then(|id| state.sessions.get(id));
+        let target = match &session_id {
+            Some(_) => session
+                .filter(|_| expected_draft_revision.is_none())
+                .map(|session| session.summary.provider_instance.as_str()),
+            None => state
+                .draft
+                .as_ref()
+                .filter(|draft| expected_draft_revision == Some(draft.work_mode_revision.as_str()))
+                .map(|draft| draft.provider_instance.as_str()),
+        };
+        if target != Some(expected_provider_instance) {
+            return Err("Work mode target changed; choose the mode again".into());
+        }
+        let delegated = session.is_some_and(|session| session.summary.delegated_by.is_some());
+        let catalog = state
+            .providers
+            .adapter(expected_provider_instance)
+            .and_then(|provider| provider.work_mode_catalog())
+            .filter(|catalog| {
+                catalog.runtime_modes.iter().any(|mode| {
+                    mode.id == modes.runtime_mode
+                        && !(delegated && mode.level == PermissionLevel::ApprovalRequired)
+                }) && (modes.interaction_mode != InteractionMode::Plan || catalog.supports_plan)
+            })
+            .ok_or("Unsupported work mode")?;
+        let change = if let Some(session) = session {
+            let mut summary = session.summary.clone();
+            summary.next_work_modes = Some(modes);
+            EntityUpdate::SessionChanged { session: summary }
+        } else {
+            let label = catalog.label(&modes).ok_or("Unsupported work mode")?;
+            let mut draft = state.draft.clone();
+            if let Some(draft) = &mut draft {
+                draft.runtime_mode = label;
+                draft.work_mode_revision = id();
+                draft.work_modes = Some(modes);
+            }
+            EntityUpdate::DraftChanged { draft }
+        };
+        Ok(Decision {
+            session_id,
+            changes: vec![change],
+            ..Default::default()
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
