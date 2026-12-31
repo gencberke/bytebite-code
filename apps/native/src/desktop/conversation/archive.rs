@@ -89,7 +89,12 @@ impl Desktop {
                             command_id: token.clone(),
                             session_id: session.clone(),
                         };
-                        if this.send_observed(command, Some(archive.restore_target()), cx) {
+                        if this.send_observed(
+                            Purpose::TranscriptRestore,
+                            command,
+                            Some(archive.restore_target()),
+                            cx,
+                        ) {
                             this.archive.update(cx, |archive, cx| {
                                 archive.track_external_restore(token.clone(), &session, cx)
                             });

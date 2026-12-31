@@ -226,7 +226,7 @@ impl Desktop {
             let Some(command) = self.selection_command(key, selection) else {
                 return;
             };
-            if !self.send(command, cx) {
+            if !self.send(Purpose::WorkSettings, command, cx) {
                 return;
             }
         }

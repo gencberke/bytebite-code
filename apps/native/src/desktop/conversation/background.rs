@@ -306,6 +306,7 @@ impl Desktop {
             return;
         }
         self.send(
+            Purpose::StopTask,
             Command::StopBackgroundTask {
                 command_id: id(),
                 session_id: address.session.clone(),

@@ -173,7 +173,9 @@ impl Preferences {
             if form.revision != revision {
                 return;
             }
-            form.select(next, |command| this.dispatch.send(command));
+            form.select(next, |command| {
+                this.dispatch.send(Purpose::Preferences, command)
+            });
             cx.notify();
         });
         if field == Choice::Permissions {
@@ -251,9 +253,9 @@ impl Preferences {
                 if form.sequence != sequence {
                     return;
                 }
-                if let Some(token) =
-                    form.retry_choice(revision, target, |command| this.dispatch.send(command))
-                {
+                if let Some(token) = form.retry_choice(revision, target, |command| {
+                    this.dispatch.send(Purpose::Preferences, command)
+                }) {
                     this.refresh_preference(token, cx);
                 } else {
                     cx.notify();

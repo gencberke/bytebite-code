@@ -1,6 +1,6 @@
 # Give native state and engine commands clear owners
 
-Status: queued
+Status: active
 
 [GEN-410](https://linear.app/gencberke/issue/GEN-410) ·
 [Native desktop plan](native-rust-desktop.md) ·
@@ -262,9 +262,9 @@ the result falls through to the shared notice, as it does today. The arms:
 | Archive tray restore | `archive`, then the settings page if it is open | If unshown and no settings page |
 | Transcript restore | `archive`, then the tab's `archive_restore` | No, it sets the tab's fault |
 | Undo archive | `archive` when tracked, then `undo` and `settle_archive_undo` | Yes |
-| Session action | `session_action_receipt` | No, the dialog shows it |
+| Session action | For a tracked archive, `undo` and `settle_archive_undo` first, then `session_action_receipt` | Unless the dialog took it |
 | Queue | `queue_receipt` | No, it writes its own |
-| Answer | `responses` | No |
+| Answer | `responses` | Unless an unconfirmed question still offers Retry |
 | Restart choice | `restarts` | Yes |
 | Other | None | Yes |
 
@@ -626,8 +626,8 @@ weakened to make a number fit.
 
 ## Next step
 
-Take ownership in GEN-410, confirm the base revision, run the structure script
-and start slice 1 with the comparison patch.
+Review slice 1 against the original chain at `d706b08e` and the comparison
+run recorded on GEN-410 before starting slice 2.
 
 ## Implementation review
 

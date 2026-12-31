@@ -1051,14 +1051,18 @@ impl Preferences {
                         {
                             return;
                         }
-                        let attempt = if this.dispatch.submit(command.clone(), None) {
-                            SetupAttempt::Pending(command.id().to_owned(), None)
-                        } else {
-                            SetupAttempt::Refused(
+                        let attempt =
+                            if this
+                                .dispatch
+                                .submit(Purpose::Preferences, command.clone(), None)
+                            {
+                                SetupAttempt::Pending(command.id().to_owned(), None)
+                            } else {
+                                SetupAttempt::Refused(
                                 "The application is busy. Your request was not sent. Try again."
                                     .into(),
                             )
-                        };
+                            };
                         this.setup_attempts.insert(selected.clone(), attempt);
                         cx.notify();
                     },

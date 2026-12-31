@@ -768,9 +768,9 @@ impl Desktop {
         // and retry only the current one when the ordinary lane has room.
         // Back and Forward still require admission before moving the cursor.
         let sent = if destination.is_none() {
-            self.online && !self.closing() && self.dispatch.send(command)
+            self.online && !self.closing() && self.dispatch.send(Purpose::Selection, command)
         } else {
-            self.send(command, cx)
+            self.send(Purpose::Selection, command, cx)
         };
         self.navigation.deferred_selection = !sent && destination.is_none();
         let traversal = destination.map(|index| Traversal {

@@ -338,7 +338,7 @@ impl Desktop {
                 match event {
                     CheckoutEvent::Switching | CheckoutEvent::Close => {}
                     CheckoutEvent::Choose(command, branch) => {
-                        if this.send(command.as_ref().clone(), cx)
+                        if this.send(Purpose::WorkSettings, command.as_ref().clone(), cx)
                             && let Some(request) = branch
                         {
                             this.configuration

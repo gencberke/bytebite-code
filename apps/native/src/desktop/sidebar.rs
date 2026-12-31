@@ -590,7 +590,7 @@ impl Desktop {
                 value: setting.clone(),
             },
         };
-        if self.send(command, cx) {
+        if self.send(Purpose::SidebarSetting { preferences: false }, command, cx) {
             self.sidebar_submitted(token, setting, cx);
         }
     }

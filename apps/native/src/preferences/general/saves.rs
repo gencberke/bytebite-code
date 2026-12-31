@@ -363,7 +363,9 @@ impl Preferences {
             .disabled(form.locked())
             .on_change(cx.listener(move |this, enabled: &bool, _, cx| {
                 let form = &mut this.general_state.saves.unattended[field as usize];
-                form.choose(*enabled, |command| this.dispatch.send(command));
+                form.choose(*enabled, |command| {
+                    this.dispatch.send(Purpose::Preferences, command)
+                });
                 cx.notify();
             }));
         let row = self.row(title, detail, toggle);
@@ -409,7 +411,9 @@ impl Preferences {
                 if let Some(token) = form.retry_read() {
                     this.refresh_preference(token, cx);
                 } else {
-                    form.submit(true, |command| this.dispatch.send(command));
+                    form.submit(true, |command| {
+                        this.dispatch.send(Purpose::Preferences, command)
+                    });
                     cx.notify();
                 }
             });
@@ -469,7 +473,9 @@ impl Preferences {
         self.general_state
             .saves
             .transcript
-            .submit(retry, |command| self.dispatch.send(command));
+            .submit(retry, |command| {
+                self.dispatch.send(Purpose::Preferences, command)
+            });
         cx.notify();
     }
 
@@ -482,7 +488,9 @@ impl Preferences {
         self.general_state
             .saves
             .title
-            .replace_title(expected, next, |command| self.dispatch.send(command));
+            .replace_title(expected, next, |command| {
+                self.dispatch.send(Purpose::Preferences, command)
+            });
         cx.notify();
     }
 
@@ -539,7 +547,9 @@ impl Preferences {
             saves.transcript.finish(token, outcome);
             self.submit_transcript(false, cx);
         } else if let Some(form) = saves.choices.iter_mut().find(|f| f.sending(token)) {
-            form.finish_choice(token, outcome, |command| self.dispatch.send(command));
+            form.finish_choice(token, outcome, |command| {
+                self.dispatch.send(Purpose::Preferences, command)
+            });
             cx.notify();
         } else if let Some(form) = saves.unattended.iter_mut().find(|f| f.sending(token)) {
             // Only the selected switch can initiate its next write.

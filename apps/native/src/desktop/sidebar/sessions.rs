@@ -211,9 +211,9 @@ impl Desktop {
                     &edit.session,
                     reviewed,
                 );
-            self.send_observed(command, Some(observed), cx)
+            self.send_observed(Purpose::SessionAction, command, Some(observed), cx)
         } else {
-            self.send(command, cx)
+            self.send(Purpose::Other, command, cx)
         };
         if sent {
             if archive {
@@ -234,12 +234,12 @@ impl Desktop {
         result: &Result<CommandReceipt, String>,
         window: &mut Window,
         cx: &mut Cx,
-    ) -> bool {
+    ) {
         let Some(edit) = self.sidebar_state.session_edit.as_mut() else {
-            return false;
+            return self.shared_receipt(result, cx);
         };
         if !edit.resolve(token, result) {
-            return false;
+            return self.shared_receipt(result, cx);
         }
         if edit.error.is_none()
             && result.as_ref().is_ok_and(|r| r.accepted)
@@ -249,7 +249,6 @@ impl Desktop {
             self.focus_editor(window, cx);
         }
         cx.notify();
-        true
     }
 
     fn session_dialog(&self, edit: &Edit, p: Palette, cx: &Cx) -> Div {
@@ -568,6 +567,7 @@ impl Desktop {
                 cx,
                 move |this, _, cx| {
                     this.send(
+                        Purpose::Other,
                         Command::PinSession {
                             command_id: id(),
                             session_id: target.clone(),
@@ -595,6 +595,7 @@ impl Desktop {
                 cx,
                 move |this, _, cx| {
                     this.send(
+                        Purpose::Other,
                         Command::MarkSession {
                             command_id: id(),
                             session_id: target.clone(),
@@ -656,6 +657,7 @@ impl Desktop {
                             .is_some_and(|s| s.project_id.is_none() && s.workspace == folder)
                         {
                             this.send(
+                                Purpose::Other,
                                 Command::PromoteFolder {
                                     command_id: id(),
                                     folder: folder.clone(),

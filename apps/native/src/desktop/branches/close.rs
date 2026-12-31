@@ -218,6 +218,7 @@ impl Desktop {
             let command_id = id();
             job.waiting.insert(command_id.clone());
             if !self.send(
+                Purpose::StopAllTasks,
                 Command::StopAllBackgroundTasks {
                     command_id,
                     session_id: job.chat.clone(),
@@ -249,6 +250,7 @@ impl Desktop {
         }
         let command_id = id();
         if !self.send(
+            Purpose::SideChat,
             Command::SetSideChatClosed {
                 command_id: command_id.clone(),
                 session_id: chat.into(),
@@ -306,20 +308,20 @@ impl Desktop {
         cx.notify();
     }
 
-    pub(super) fn close_receipt(
+    pub(in crate::desktop) fn close_receipt(
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
         window: &mut Window,
         cx: &mut Cx,
-    ) -> bool {
+    ) {
         let Some(job) = self
             .branches
             .closing
             .values_mut()
             .find(|job| job.waiting.contains(token))
         else {
-            return false;
+            return self.shared_receipt(result, cx);
         };
         job.waiting.remove(token);
         if matches!(result,Ok(r) if r.command_id==token && r.accepted) {
@@ -338,7 +340,6 @@ impl Desktop {
             );
         }
         cx.notify();
-        true
     }
 
     pub(super) fn sync_close(&mut self, window: &mut Window, cx: &mut Cx) {
@@ -396,6 +397,7 @@ impl Desktop {
                     let command_id = id();
                     job.waiting.insert(command_id.clone());
                     if !self.send(
+                        Purpose::SideChat,
                         Command::SetSideChatClosed {
                             command_id,
                             session_id: job.chat.clone(),

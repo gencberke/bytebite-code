@@ -301,7 +301,7 @@ impl Desktop {
             cx.notify();
             return false;
         };
-        if self.send_observed(command, Some(target), cx) {
+        if self.send_observed(Purpose::SessionAction, command, Some(target), cx) {
             true
         } else {
             self.sidebar_state.undo.archive = None;
@@ -399,7 +399,7 @@ impl Desktop {
             undo.begin_restore(expected, &self.model.snapshot.epoch, now)
         {
             let token = command.id().to_owned();
-            let sent = self.send_observed(command, Some(target), cx);
+            let sent = self.send_observed(Purpose::UndoArchive, command, Some(target), cx);
             if sent {
                 self.release_undo_focus(window, cx);
                 self.archive.update(cx, |archive, cx| {

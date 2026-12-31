@@ -22,10 +22,13 @@ impl Desktop {
         for provider_instance in self.focus_checks.due(Instant::now(), snapshot) {
             // These checks are passive. Do not queue retries or replace a user's
             // notice if the ordinary lane is already full.
-            if !self.dispatch.send(Command::RecheckProvider {
-                command_id: id(),
-                provider_instance,
-            }) {
+            if !self.dispatch.send(
+                Purpose::Other,
+                Command::RecheckProvider {
+                    command_id: id(),
+                    provider_instance,
+                },
+            ) {
                 break;
             }
         }
@@ -85,7 +88,10 @@ impl Desktop {
             command_id: token.clone(),
             provider_instance: selection.provider_instance.clone(),
         };
-        if self.try_submit(command, None).is_ok() {
+        if self
+            .try_submit(Purpose::InitialProvider, command, None)
+            .is_ok()
+        {
             self.initial_provider.submitted(token, selection);
             cx.notify();
         } else {
@@ -169,6 +175,7 @@ impl Desktop {
                         if let Some(path) = paths.first().and_then(|p| p.to_str()) {
                             if project {
                                 this.send(
+                                    Purpose::WorkSettings,
                                     Command::AddProject {
                                         command_id: id(),
                                         folder: path.into(),

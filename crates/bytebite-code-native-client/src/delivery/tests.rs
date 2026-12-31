@@ -131,7 +131,7 @@ fn open(path: &Path, peer: &Peer) -> (Engine, Model, Composers, Receipts) {
 }
 
 async fn result(results: &Receipts, expected: &str) -> Result<CommandOutcome, String> {
-    let (token, outcome) = timeout(LIMIT, results.recv()).await.unwrap().unwrap();
+    let (token, _, outcome) = timeout(LIMIT, results.recv()).await.unwrap().unwrap();
     assert_eq!(token, expected);
     outcome
 }
@@ -233,10 +233,13 @@ fn recover(delete: bool, edit: &str) {
         let token = token.token;
         assert_ne!(token, "presentation");
         assert!(
-            !client.actions().send(Command::SelectSession {
-                command_id: token.clone(),
-                session_id: None,
-            }),
+            !client.actions().send(
+                crate::dispatch::Purpose::Other,
+                Command::SelectSession {
+                    command_id: token.clone(),
+                    session_id: None,
+                }
+            ),
             "other actions cannot claim a message receipt"
         );
         // The peer cannot run before commit. Leave the genuine result in the
@@ -269,11 +272,14 @@ fn recover(delete: bool, edit: &str) {
             (!replaced).then_some(token.as_str())
         );
         if delete {
-            assert!(client.actions().send(Command::DeleteSession {
-                command_id: "delete".into(),
-                session_id: session.into(),
-                remove_worktree: false,
-            }));
+            assert!(client.actions().send(
+                crate::dispatch::Purpose::Other,
+                Command::DeleteSession {
+                    command_id: "delete".into(),
+                    session_id: session.into(),
+                    remove_worktree: false,
+                }
+            ));
             let deleted = result(&results, "delete").await.unwrap();
             assert!(deleted.receipt().accepted, "{:?}", deleted.receipt());
         }
@@ -569,7 +575,11 @@ fn held_first_receipt_keeps_the_later_edit_after_delete_or_archive() {
                     session_id: id.clone(),
                 }
             };
-            assert!(client.actions().send(action));
+            assert!(
+                client
+                    .actions()
+                    .send(crate::dispatch::Purpose::Other, action)
+            );
             let removed = result(&results, "remove").await.unwrap();
             assert!(removed.receipt().accepted, "{:?}", removed.receipt());
             // Even before the UI sees the removal, never merge into that destination.

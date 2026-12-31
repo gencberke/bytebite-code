@@ -2044,7 +2044,7 @@ impl Plan {
                         };
                         let folder = folder.to_str().context("workspace name")?.to_owned();
                         let sent = desktop.update(cx, |d, cx| {
-                            d.send(
+                            d.send(super::Purpose::WorkSettings,
                                 super::Command::AddProject {
                                     command_id: super::id(),
                                     folder,

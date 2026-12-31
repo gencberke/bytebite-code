@@ -245,20 +245,17 @@ impl Desktop {
         outcome: Option<&CommandOutcome>,
         window: &mut Window,
         cx: &mut Cx,
-    ) -> bool {
-        if self.close_receipt(token, result, window, cx) {
-            return true;
-        }
+    ) {
         let Some(op) = self
             .branches
             .launches()
             .iter()
             .find(|op| op.token() == token)
         else {
-            return false;
+            return self.shared_receipt(result, cx);
         };
         if !op.sending() {
-            return true;
+            return;
         }
         let side = (!op.fork()).then(|| op.source().to_owned());
         // A retry after reopening may have no in-memory editor yet.
@@ -292,7 +289,6 @@ impl Desktop {
         }
         self.sync_branches(window, cx);
         cx.notify();
-        true
     }
 
     pub(super) fn sync_branches(&mut self, window: &mut Window, cx: &mut Cx) {

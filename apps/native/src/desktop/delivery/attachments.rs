@@ -95,7 +95,7 @@ impl Desktop {
                         // matching the separate check request above.
                         let delivery = receipt.receipt().command_id.clone();
                         tab.sending = Some(delivery.clone());
-                        this.received(&delivery, Ok(receipt), window, cx)
+                        this.received(Purpose::Message, &delivery, Ok(receipt), window, cx)
                     }
                     Ok(edits::CheckStatus::Unclaimed { remaining }) => {
                         tab.sending = None;

@@ -13,7 +13,7 @@ mod switch;
 mod work;
 
 use crate::archive::LocalArchive;
-use crate::dispatch::{Dispatch, StatusRequests};
+use crate::dispatch::{Dispatch, Purpose, StatusRequests};
 use crate::{
     connection::Model,
     remote::Remote,
@@ -487,7 +487,12 @@ impl Preferences {
             }
             _ => None,
         };
-        let submitted = self.dispatch.submit(command, target);
+        let purpose = if sidebar.is_some() {
+            Purpose::SidebarSetting { preferences: true }
+        } else {
+            Purpose::Preferences
+        };
+        let submitted = self.dispatch.submit(purpose, command, target);
         self.notice = if submitted {
             if let Some(event) = sidebar {
                 cx.emit(event);

@@ -60,14 +60,21 @@ impl StatusAction {
 
     fn enqueue(&self, dispatch: &Dispatch, command_id: String) -> bool {
         match self {
-            Self::RefreshUsage => dispatch.send(Command::RefreshUsageLimits {
-                command_id,
-                provider_instance: None,
-            }),
-            Self::RefreshUpdates => dispatch.send(Command::RefreshProviderUpdates { command_id }),
+            Self::RefreshUsage => dispatch.send(
+                super::Purpose::Status,
+                Command::RefreshUsageLimits {
+                    command_id,
+                    provider_instance: None,
+                },
+            ),
+            Self::RefreshUpdates => dispatch.send(
+                super::Purpose::Status,
+                Command::RefreshProviderUpdates { command_id },
+            ),
             Self::Update {
                 instance, target, ..
             } => dispatch.submit(
+                super::Purpose::Status,
                 Command::UpdateProviders {
                     command_id,
                     provider_instance: Some(instance.clone()),
@@ -75,6 +82,7 @@ impl StatusAction {
                 Some(target.clone()),
             ),
             Self::All(target) => dispatch.submit(
+                super::Purpose::Status,
                 Command::UpdateProviders {
                     command_id,
                     provider_instance: None,
@@ -82,6 +90,7 @@ impl StatusAction {
                 Some(target.clone()),
             ),
             Self::Dismiss { instance, target } => dispatch.submit(
+                super::Purpose::Status,
                 Command::DismissProviderUpdate {
                     command_id,
                     provider_instance: instance.clone(),

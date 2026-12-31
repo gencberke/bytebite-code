@@ -18,7 +18,32 @@ pub(crate) fn delivery_id() -> String {
 mod status;
 pub use status::{StatusAction, StatusReceipt, StatusRequests};
 
-pub type ResultMessage = (String, Result<CommandOutcome, String>);
+/// The caller owns routing. The token still identifies the exact pending action.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Message,
+    Branch,
+    SideChat,
+    Stop,
+    StopTask,
+    StopAllTasks,
+    Selection,
+    InitialProvider,
+    WorkSettings,
+    SidebarSetting { preferences: bool },
+    Status,
+    Preferences,
+    ArchiveTrayRestore,
+    TranscriptRestore,
+    UndoArchive,
+    SessionAction,
+    Queue,
+    Answer,
+    Restart,
+    Other,
+}
+
+pub type ResultMessage = (String, Purpose, Result<CommandOutcome, String>);
 
 // Keep a single FIFO, but ordinary results cannot consume the space
 // reserved for one full control inbox. Return the slot at dequeue.
@@ -96,6 +121,7 @@ impl DeliveryCheck {
 // to process later messages. Dropping this value simulates lost delivery.
 #[cfg(feature = "driver")]
 pub struct HeldReceipt {
+    purpose: Purpose,
     token: String,
     outcome: CommandOutcome,
     results: Sender<QueuedResult>,
@@ -110,7 +136,7 @@ impl HeldReceipt {
 
     pub fn release(self) -> bool {
         self.results
-            .try_send(((self.token, Ok(self.outcome)), self.slot))
+            .try_send(((self.token, self.purpose, Ok(self.outcome)), self.slot))
             .is_ok()
     }
 }
@@ -127,7 +153,7 @@ enum Submission {
     ),
     #[cfg(feature = "driver")]
     Hold(tokio::sync::oneshot::Receiver<()>),
-    Deliver(Command, Operation),
+    Deliver(Command, Operation, Purpose),
     CheckPending(Vec<Command>, tokio::sync::oneshot::Sender<PendingResult>),
 }
 
@@ -198,7 +224,7 @@ impl Dispatch {
                                 tokio::time::timeout(std::time::Duration::from_secs(30), release)
                                     .await;
                         }
-                        Submission::Deliver(command, target) => {
+                        Submission::Deliver(command, target, purpose) => {
                             let token = command.id().to_owned();
                             #[cfg(feature = "driver")]
                             let held = hold.as_ref().is_some_and(|(matches, _)| matches(&command));
@@ -240,7 +266,8 @@ impl Dispatch {
                                     answer = Some((events, Some(command)));
                                     let error =
                                         Err("Answer delivery could not be confirmed.".to_owned());
-                                    if results.send(((token, error), None)).await.is_err() {
+                                    if results.send(((token, purpose, error), None)).await.is_err()
+                                    {
                                         break;
                                     }
                                     continue;
@@ -297,6 +324,7 @@ impl Dispatch {
                                 {
                                     if let Some((_, reply)) = hold.take() {
                                         let _ = reply.send(HeldReceipt {
+                                            purpose,
                                             token,
                                             outcome,
                                             results: results.clone(),
@@ -308,7 +336,11 @@ impl Dispatch {
                                 }
                                 other => other,
                             };
-                            if results.send(((token, result), slot)).await.is_err() {
+                            if results
+                                .send(((token, purpose, result), slot))
+                                .await
+                                .is_err()
+                            {
                                 break;
                             }
                         }
@@ -416,11 +448,11 @@ impl Dispatch {
         self.ordinary.is_full()
     }
 
-    pub fn send(&self, command: Command) -> bool {
-        self.submit(command, None)
+    pub fn send(&self, purpose: Purpose, command: Command) -> bool {
+        self.submit(purpose, command, None)
     }
 
-    pub fn submit(&self, command: Command, target: Option<LocalTarget>) -> bool {
+    pub fn submit(&self, purpose: Purpose, command: Command, target: Option<LocalTarget>) -> bool {
         if (target.is_some() && matches!(command, Command::DeleteSession { .. }))
             || target.as_ref() == Some(&LocalTarget::receipt_only())
             || command.id().starts_with(DELIVERY_PREFIX)
@@ -432,18 +464,22 @@ impl Dispatch {
         {
             return false;
         }
-        self.enqueue(command, target)
+        self.enqueue(purpose, command, target)
     }
 
     pub(crate) fn submit_message(&self, command: Command, target: Option<LocalTarget>) -> bool {
-        command.message_scope().is_some() && self.enqueue(command, target)
+        command.message_scope().is_some() && self.enqueue(Purpose::Message, command, target)
     }
 
     pub(crate) fn check_message(&self, command: Command) -> bool {
         command.message_scope().is_some()
             && self
                 .ordinary
-                .try_send(Submission::Deliver(command, Operation::CheckMessage))
+                .try_send(Submission::Deliver(
+                    command,
+                    Operation::CheckMessage,
+                    Purpose::Message,
+                ))
                 .is_ok()
     }
 
@@ -451,18 +487,26 @@ impl Dispatch {
         matches!(
             command,
             Command::CreateFork { .. } | Command::StartSideChat { .. }
-        ) && self.enqueue(command, None)
+        ) && self.enqueue(Purpose::Branch, command, None)
     }
 
     pub(crate) fn check_branch(&self, command: Command) -> bool {
         self.ordinary
-            .try_send(Submission::Deliver(command, Operation::CheckBranch))
+            .try_send(Submission::Deliver(
+                command,
+                Operation::CheckBranch,
+                Purpose::Branch,
+            ))
             .is_ok()
     }
 
-    fn enqueue(&self, command: Command, target: Option<LocalTarget>) -> bool {
+    fn enqueue(&self, purpose: Purpose, command: Command, target: Option<LocalTarget>) -> bool {
         self.lane(&command)
-            .try_send(Submission::Deliver(command, Operation::Admit(target)))
+            .try_send(Submission::Deliver(
+                command,
+                Operation::Admit(target),
+                purpose,
+            ))
             .is_ok()
     }
 
@@ -482,6 +526,66 @@ mod tests {
     use super::*;
     use std::time::Duration;
     #[tokio::test]
+    async fn both_lanes_return_the_submitted_purpose_in_publication_order() {
+        let (dispatch, replies) = Dispatch::with(
+            |command, _| async move {
+                if command.id() == "lost" {
+                    return Err("lost receipt".into());
+                }
+                Ok(CommandOutcome {
+                    receipt: serde_json::from_value(serde_json::json!({
+                        "commandId": command.id(), "accepted": command.id() == "accepted"
+                    }))
+                    .unwrap(),
+                    through: 0,
+                    destination_unavailable: false,
+                    message_key: None,
+                    branch: None,
+                    fork: None,
+                })
+            },
+            |_| Ok(None),
+        );
+        // The lanes race. Establish publication order without draining the FIFO.
+        let select = |id: &str| Command::SelectSession {
+            command_id: id.into(),
+            session_id: None,
+        };
+        let published = async |count| {
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while replies.inbox.len() < count {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        assert!(dispatch.send(Purpose::Selection, select("refused")));
+        published(1).await;
+        assert!(dispatch.send(
+            Purpose::Stop,
+            Command::Interrupt {
+                command_id: "accepted".into(),
+                session_id: "one".into(),
+                turn_id: "turn".into(),
+            }
+        ));
+        published(2).await;
+        assert!(dispatch.send(Purpose::Other, select("lost")));
+        drop(dispatch);
+        let (token, purpose, result) = replies.recv().await.unwrap();
+        assert_eq!((token.as_str(), purpose), ("refused", Purpose::Selection));
+        assert!(!result.unwrap().receipt().accepted);
+        let (token, purpose, result) = replies.recv().await.unwrap();
+        assert_eq!((token.as_str(), purpose), ("accepted", Purpose::Stop));
+        assert!(result.unwrap().receipt().accepted);
+        let (token, purpose, result) = replies.recv().await.unwrap();
+        assert_eq!((token.as_str(), purpose), ("lost", Purpose::Other));
+        assert_eq!(result.err().as_deref(), Some("lost receipt"));
+        assert!(replies.recv().await.is_err());
+    }
+
+    #[tokio::test]
     async fn a_target_cannot_reroute_session_deletion_through_ordinary_dispatch() {
         let (dispatch, _replies) = Dispatch::with(
             |_, _| async { Err("unexpected dispatch".into()) },
@@ -492,8 +596,8 @@ mod tests {
             session_id: "one".into(),
             remove_worktree: false,
         };
-        assert!(!dispatch.submit(delete(), Some(LocalTarget::stop("epoch"))));
-        assert!(dispatch.send(delete()));
+        assert!(!dispatch.submit(Purpose::Other, delete(), Some(LocalTarget::stop("epoch"))));
+        assert!(dispatch.send(Purpose::Other, delete()));
     }
 
     #[tokio::test]
@@ -524,10 +628,13 @@ mod tests {
         requests.submit(click("personal"));
         requests.submit(StatusAction::RefreshUpdates);
         // A FIFO barrier proves how many requests reached the engine.
-        assert!(dispatch.send(Command::RefreshProviderUpdates {
-            command_id: "end".into()
-        }));
-        let (first, result) = replies.recv().await.unwrap();
+        assert!(dispatch.send(
+            Purpose::Other,
+            Command::RefreshProviderUpdates {
+                command_id: "end".into()
+            }
+        ));
+        let (first, _, result) = replies.recv().await.unwrap();
         assert_eq!(replies.recv().await.unwrap().0, "end");
         assert_eq!(seen.try_recv(), Ok(Some("work".into())));
         assert!(
@@ -564,7 +671,7 @@ mod tests {
         }))
         .unwrap();
         assert!(requests.submit(StatusAction::RefreshUpdates));
-        let (first, result) = replies.recv().await.unwrap();
+        let (first, _, result) = replies.recv().await.unwrap();
         requests.receipt(&first, &result.map(|r| r.receipt().clone()), None);
         let before = requests.update_error().unwrap().to_owned();
         let dismiss =
@@ -572,7 +679,7 @@ mod tests {
         assert!(dismiss(&mut requests));
         assert!(!dismiss(&mut requests));
         assert_eq!(requests.update_error(), Some(before.as_str()));
-        let (second, result) = replies.recv().await.unwrap();
+        let (second, _, result) = replies.recv().await.unwrap();
         assert_eq!(
             requests.receipt(&second, &result.map(|r| r.receipt().clone()), None),
             StatusReceipt::RetryNotice
@@ -601,10 +708,13 @@ mod tests {
         // Seeing its admission proves all previous receipts were published.
         for n in 0..=64 {
             let token = format!("ordinary-{n}");
-            assert!(dispatch.send(Command::SelectSession {
-                command_id: token.clone(),
-                session_id: None,
-            }));
+            assert!(dispatch.send(
+                Purpose::Other,
+                Command::SelectSession {
+                    command_id: token.clone(),
+                    session_id: None,
+                }
+            ));
             let observed = tokio::time::timeout(Duration::from_secs(2), seen.recv())
                 .await
                 .expect("ordinary admission stopped before its result budget filled")
@@ -637,6 +747,7 @@ mod tests {
         for session in ["a", "b"] {
             let token = format!("stop-{session}");
             assert!(dispatch.submit(
+                Purpose::Other,
                 Command::Interrupt {
                     command_id: token.clone(),
                     session_id: session.into(),
@@ -656,7 +767,7 @@ mod tests {
 
         drop(dispatch);
         let mut receipts = Vec::new();
-        while let Ok((token, result)) = replies.recv().await {
+        while let Ok((token, _, result)) = replies.recv().await {
             assert_eq!(result.err().as_deref(), Some("recorded"));
             receipts.push(token);
         }
@@ -697,10 +808,13 @@ mod tests {
                 Ok(None)
             },
         );
-        assert!(dispatch.send(Command::AddProject {
-            command_id: "folder".into(),
-            folder: "/blocked".into()
-        }));
+        assert!(dispatch.send(
+            Purpose::Other,
+            Command::AddProject {
+                command_id: "folder".into(),
+                folder: "/blocked".into()
+            }
+        ));
         started.recv().await.unwrap();
         let request = |id: &str| {
             dispatch
@@ -723,6 +837,7 @@ mod tests {
         );
         let check = request("earlier");
         assert!(dispatch.submit(
+            Purpose::Other,
             Command::Interrupt {
                 command_id: "stop".into(),
                 session_id: "b".into(),
@@ -730,7 +845,7 @@ mod tests {
             },
             Some(LocalTarget::stop("engine"))
         ));
-        let (first, _) = tokio::time::timeout(Duration::from_secs(1), replies.recv())
+        let (first, _, _) = tokio::time::timeout(Duration::from_secs(1), replies.recv())
             .await
             .unwrap()
             .unwrap();

@@ -45,7 +45,7 @@ impl Desktop {
         if !self.project_current(project) {
             self.notice = Some("The project changed. Reopen its menu and try again.".into());
             self.dismiss(cx);
-        } else if self.send(command, cx) {
+        } else if self.send(Purpose::Other, command, cx) {
             self.dismiss(cx);
         }
         cx.notify();

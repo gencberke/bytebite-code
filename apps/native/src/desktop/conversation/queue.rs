@@ -222,7 +222,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        if self.send_observed(command.clone(), Some(observed.clone()), cx) {
+        if self.send_observed(Purpose::Queue, command.clone(), Some(observed.clone()), cx) {
             self.tabs.get_mut(&key).unwrap().conversation.queue.pending = Some(command);
             cx.notify();
         }
@@ -234,7 +234,7 @@ impl Desktop {
         result: &Result<CommandReceipt, String>,
         window: &mut Window,
         cx: &mut Cx,
-    ) -> bool {
+    ) {
         let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, tab)| {
             tab.conversation
                 .queue
@@ -242,7 +242,7 @@ impl Desktop {
                 .as_ref()
                 .is_some_and(|cmd| cmd.id() == token)
         }) else {
-            return false;
+            return self.shared_receipt(result, cx);
         };
         let tray = &mut tab.conversation.queue;
         let command = tray.pending.take();
@@ -312,7 +312,6 @@ impl Desktop {
             self.reconcile_queue(key, window, cx);
         }
         cx.notify();
-        true
     }
 
     fn start_queue_edit(&mut self, key: TabId, message: &str, window: &mut Window, cx: &mut Cx) {

@@ -3,6 +3,7 @@
 #[cfg(feature = "driver")]
 #[path = "acceptance.rs"]
 pub(crate) mod acceptance;
+use bytebite_code_native_client::dispatch::Purpose;
 mod app_updates;
 mod appearance;
 mod branches;
@@ -413,10 +414,10 @@ impl Desktop {
             .detach();
         }
         cx.spawn_in(window, async move |this, cx| {
-            while let Ok((token, result)) = results.recv().await {
+            while let Ok((token, purpose, result)) = results.recv().await {
                 if this
                     .update_in(cx, |this, window, cx| {
-                        this.received(&token, result, window, cx);
+                        this.received(purpose, &token, result, window, cx);
                         this.flush_selection(cx);
                     })
                     .is_err()
@@ -740,7 +741,7 @@ impl Desktop {
                                     == Some(id)
                                     && this.model.session(id).is_some_and(|s| s.archive.is_none())
                             });
-                        if !allowed || !this.send(command.clone(), cx) {
+                        if !allowed || !this.send(Purpose::StopTask, command.clone(), cx) {
                             this.inspector.update(cx, |view, cx| {
                                 view.task_receipt(
                                     command.id(),
@@ -1378,17 +1379,18 @@ impl Desktop {
         cx.notify();
     }
 
-    fn send(&mut self, command: Command, cx: &mut Cx) -> bool {
+    fn send(&mut self, purpose: Purpose, command: Command, cx: &mut Cx) -> bool {
         let target = matches!(&command, Command::Interrupt { .. }).then(|| {
             bytebite_code_native_client::workspace_access::LocalTarget::stop(
                 &self.model.snapshot.epoch,
             )
         });
-        self.send_observed(command, target, cx)
+        self.send_observed(purpose, command, target, cx)
     }
 
     fn send_observed(
         &mut self,
+        purpose: Purpose,
         command: Command,
         target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
         cx: &mut Cx,
@@ -1403,7 +1405,7 @@ impl Desktop {
         {
             return false;
         }
-        let result = self.try_submit(command, target);
+        let result = self.try_submit(purpose, command, target);
         if let Err(message) = result {
             self.task_stops.refused(&token);
             self.configuration.rejected(&token);
@@ -1417,6 +1419,7 @@ impl Desktop {
     // The caller rolls back a refused automatic choice without blocking input.
     fn try_submit(
         &mut self,
+        purpose: Purpose,
         command: Command,
         target: Option<bytebite_code_native_client::workspace_access::LocalTarget>,
     ) -> Result<(), &'static str> {
@@ -1436,7 +1439,10 @@ impl Desktop {
         // A broken event subscription must not strand a running provider.
         // The in-process engine still validates the runtime and epoch.
         let stop = target.is_some() && matches!(&command, Command::Interrupt { .. });
-        if (!self.online && !stop) || self.closing() || !self.dispatch.submit(command, target) {
+        if (!self.online && !stop)
+            || self.closing()
+            || !self.dispatch.submit(purpose, command, target)
+        {
             Err("The engine is busy or disconnected. Nothing was sent.")
         } else {
             Ok(())
@@ -1445,6 +1451,7 @@ impl Desktop {
 
     fn save_setting(&mut self, key: &str, value: serde_json::Value, cx: &mut Cx) {
         self.send(
+            Purpose::Other,
             Command::SaveSetting {
                 command_id: id(),
                 setting: Setting {

@@ -80,6 +80,7 @@ impl Target {
             return;
         }
         let sent = desktop.send(
+            Purpose::WorkSettings,
             Command::ConfigureWorkModes {
                 command_id: id(),
                 session_id: self.session.clone(),

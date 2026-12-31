@@ -188,6 +188,7 @@ impl Desktop {
             self.initial_provider.picked();
             self.configuration.stage(Step::Selected(target));
             self.send(
+                Purpose::WorkSettings,
                 Command::SelectProvider {
                     command_id: id(),
                     provider_instance: instance,
@@ -202,6 +203,7 @@ impl Desktop {
     fn apply_workspace(&mut self, target: Target, cx: &mut Cx) {
         self.configuration.stage(Step::Configured(target.clone()));
         self.send(
+            Purpose::WorkSettings,
             Command::Configure {
                 command_id: id(),
                 workspace: target.workspace,

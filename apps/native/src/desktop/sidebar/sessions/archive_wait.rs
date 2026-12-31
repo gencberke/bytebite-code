@@ -118,6 +118,7 @@ impl Desktop {
                 return;
             }
             this.send_observed(
+                Purpose::Other,
                 Command::CancelArchiveWait {
                     command_id: id(),
                     session_id: session_id.clone(),

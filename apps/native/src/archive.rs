@@ -207,8 +207,6 @@ pub struct LocalArchive {
 }
 
 pub enum RestoreReceipt {
-    // Other commands, including transcript and Undo, keep their own handling.
-    Forward,
     Handled,
     // A replaced, hidden or paged-out row cannot carry this refusal.
     Unshown(String),
@@ -309,7 +307,11 @@ impl LocalArchive {
             command_id: token.clone(),
             session_id: session.to_owned(),
         };
-        if !self.dispatch.submit(command, Some(row.restore_target())) {
+        if !self.dispatch.submit(
+            crate::dispatch::Purpose::ArchiveTrayRestore,
+            command,
+            Some(row.restore_target()),
+        ) {
             archive.restore_result(
                 session,
                 stamp,
@@ -343,14 +345,10 @@ impl LocalArchive {
         token: &str,
         result: &Result<CommandReceipt, String>,
         cx: &mut Context<Self>,
-    ) -> RestoreReceipt {
-        let Some(restore) = self.pending.remove(token) else {
-            return RestoreReceipt::Forward;
-        };
+    ) -> Option<RestoreReceipt> {
+        let restore = self.pending.remove(token)?;
         cx.notify();
-        let Some(stamp) = restore.row else {
-            return RestoreReceipt::Forward;
-        };
+        let stamp = restore.row?;
         let error = match result {
             Ok(r) if r.command_id == token && r.accepted => None,
             Ok(r) if r.command_id == token => Some(format!(
@@ -366,9 +364,9 @@ impl LocalArchive {
             .restore_result(&restore.session, &stamp, error.as_deref())
             && let Some(error) = error
         {
-            return RestoreReceipt::Unshown(error);
+            return Some(RestoreReceipt::Unshown(error));
         }
-        RestoreReceipt::Handled
+        Some(RestoreReceipt::Handled)
     }
 
     #[cfg(feature = "driver")]

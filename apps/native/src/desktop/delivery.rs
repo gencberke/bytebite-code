@@ -311,6 +311,7 @@ impl Desktop {
 
     pub(super) fn received(
         &mut self,
+        purpose: Purpose,
         token: &str,
         outcome: Result<crate::connection::CommandOutcome, String>,
         window: &mut Window,
@@ -332,128 +333,195 @@ impl Desktop {
             .as_ref()
             .map(|r| r.receipt().clone())
             .map_err(Clone::clone);
-        self.task_stops
-            .receipt(token, &result, through, self.model.snapshot.sequence);
-        if self.initial_provider.declined_initial(token, &result) {
-            self.configuration.cancel_initial(token);
-            self.sync_configuration(cx);
-            cx.notify();
-            return;
-        }
-        self.sidebar_receipt(token, &result, through, cx);
-        self.configuration.receipt(token, &result, through);
-        self.sync_configuration(cx);
-        self.selection_receipt(token, &result, window, cx);
-        self.restarts.receipt(token, &result);
-        self.inspector
-            .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
-        if let Some(other) = &self.other_panel {
-            other
-                .view
-                .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
-        }
+        use Purpose::*;
         let waiting = (through > self.model.snapshot.sequence).then_some(through);
-        use bytebite_code_native_client::dispatch::StatusReceipt;
-        let status = self.status_requests.update(cx, |requests, cx| {
-            let status = requests.receipt(token, &result, waiting);
-            if status != StatusReceipt::Unrelated {
-                cx.notify();
-            }
-            status
-        });
-        if status != StatusReceipt::Unrelated {
-            if status == StatusReceipt::RetryNotice {
-                self.usage_watch.updated.retry();
-                self.sync_updated_notice(window, cx);
-            }
-            return;
-        }
-        use bytebite_code_native::archive::RestoreReceipt;
-        match self
-            .archive
-            .update(cx, |archive, cx| archive.receipt(token, &result, cx))
-        {
-            RestoreReceipt::Handled => return,
-            RestoreReceipt::Unshown(error) if self.settings || self.onboarding() => {
-                self.preferences
-                    .update(cx, |prefs, cx| prefs.show_archive_error(error, cx));
+        // Reconcile every result, after any configuration/sidebar changes
+        // and before selection or other consumers can submit follow-up work.
+        match purpose {
+            Message => {
+                self.sync_configuration(cx);
+                let Some((&key, tab)) = self
+                    .tabs
+                    .iter_mut()
+                    .find(|(_, tab)| tab.sending.as_deref() == Some(token))
+                else {
+                    return self.shared_receipt(&result, cx);
+                };
+                if tab.retry_receipt(token, outcome.as_ref().ok()) {
+                    cx.notify();
+                    return;
+                }
+                match outcome {
+                    Ok(proof) if proof.awaiting_fork() => {
+                        self.wait_for_fork(key, token, proof, window, cx)
+                    }
+                    result => self.finish_delivery(key, token, result, window, cx),
+                }
                 return;
             }
-            RestoreReceipt::Unshown(_) | RestoreReceipt::Forward => {}
-        }
-        if self.preferences.update(cx, |prefs, cx| {
-            prefs.receipt(token, &result, waiting, self.model.settings.sequence, cx)
-        }) {
-            cx.notify();
-            return;
-        }
-        if let Some(tab) = self
-            .tabs
-            .values_mut()
-            .find(|t| t.archive_restore.as_deref() == Some(token))
-        {
-            tab.archive_restore = None;
-            if !matches!(&result,Ok(receipt) if receipt.command_id==token && receipt.accepted) {
-                tab.fault = Some(
-                    result
-                        .as_ref()
-                        .ok()
-                        .and_then(|r| r.error.clone())
-                        .unwrap_or_else(|| {
-                            "Could not confirm the restore. Check Archived sessions.".into()
-                        }),
-                );
+            Branch => {
+                self.sync_configuration(cx);
+                return self.branch_receipt(token, &result, outcome.as_ref().ok(), window, cx);
             }
-            cx.notify();
-            return;
-        }
-        if self.stops.receipt(token, &result) {
-            cx.notify();
-        }
-        if self.branch_receipt(token, &result, outcome.as_ref().ok(), window, cx) {
-            return;
-        }
-        if self.queue_receipt(token, &result, window, cx) {
-            return;
-        }
-        if self.sidebar_state.undo.receipt(token, &result) {
-            self.settle_archive_undo(window, cx);
-        }
-        if self.session_action_receipt(token, &result, window, cx) {
-            return;
-        }
-        if self.responses.receipt(token, &result) {
-            cx.notify();
-            return;
-        }
-        let key = self
-            .tabs
-            .iter()
-            .find_map(|(&k, t)| (t.sending.as_deref() == Some(token)).then_some(k));
-        let Some(key) = key else {
-            match result {
-                Err(error) => self.notice = Some(error),
-                Ok(r) if !r.accepted => {
-                    self.notice = Some(r.error.unwrap_or_else(|| "The action was declined.".into()))
+            Stop | StopAllTasks | SideChat => {
+                self.sync_configuration(cx);
+                if purpose == Stop && self.stops.receipt(token, &result) {
+                    cx.notify();
                 }
-                Ok(_) => {}
+                return self.close_receipt(token, &result, window, cx);
             }
-            cx.notify();
-            return;
-        };
-        if self
-            .tabs
-            .get_mut(&key)
-            .unwrap()
-            .retry_receipt(token, outcome.as_ref().ok())
-        {
-            cx.notify();
-            return;
+            StopTask => {
+                self.task_stops
+                    .receipt(token, &result, through, self.model.snapshot.sequence);
+                self.sync_configuration(cx);
+                self.inspector
+                    .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
+                if let Some(other) = &self.other_panel {
+                    other
+                        .view
+                        .update(cx, |view, cx| view.task_receipt(token, &result, window, cx));
+                }
+            }
+            Selection => {
+                self.sync_configuration(cx);
+                self.selection_receipt(token, &result, window, cx);
+            }
+            InitialProvider | WorkSettings => {
+                if purpose == InitialProvider
+                    && self.initial_provider.declined_initial(token, &result)
+                {
+                    self.configuration.cancel_initial(token);
+                    self.sync_configuration(cx);
+                    cx.notify();
+                    return;
+                }
+                self.configuration.receipt(token, &result, through);
+                self.sync_configuration(cx);
+            }
+            SidebarSetting { .. } | Preferences => {
+                if purpose != Preferences {
+                    self.sidebar_receipt(token, &result, through, cx);
+                }
+                self.sync_configuration(cx);
+                if !matches!(purpose, SidebarSetting { preferences: false })
+                    && self.preferences.update(cx, |prefs, cx| {
+                        prefs.receipt(token, &result, waiting, self.model.settings.sequence, cx)
+                    })
+                {
+                    cx.notify();
+                    return;
+                }
+            }
+            Status => {
+                self.sync_configuration(cx);
+                use bytebite_code_native_client::dispatch::StatusReceipt;
+                let status = self.status_requests.update(cx, |requests, cx| {
+                    let status = requests.receipt(token, &result, waiting);
+                    if status != StatusReceipt::Unrelated {
+                        cx.notify();
+                    }
+                    status
+                });
+                if status != StatusReceipt::Unrelated {
+                    if status == StatusReceipt::RetryNotice {
+                        self.usage_watch.updated.retry();
+                        self.sync_updated_notice(window, cx);
+                    }
+                    return;
+                }
+            }
+            ArchiveTrayRestore => {
+                self.sync_configuration(cx);
+                use bytebite_code_native::archive::RestoreReceipt;
+                match self
+                    .archive
+                    .update(cx, |archive, cx| archive.receipt(token, &result, cx))
+                {
+                    Some(RestoreReceipt::Handled) => return,
+                    Some(RestoreReceipt::Unshown(error)) if self.settings || self.onboarding() => {
+                        self.preferences
+                            .update(cx, |prefs, cx| prefs.show_archive_error(error, cx));
+                        return;
+                    }
+                    Some(RestoreReceipt::Unshown(_)) | None => {}
+                }
+            }
+            TranscriptRestore => {
+                self.sync_configuration(cx);
+                self.archive
+                    .update(cx, |archive, cx| archive.receipt(token, &result, cx));
+                if let Some(tab) = self
+                    .tabs
+                    .values_mut()
+                    .find(|t| t.archive_restore.as_deref() == Some(token))
+                {
+                    tab.archive_restore = None;
+                    if !result
+                        .as_ref()
+                        .is_ok_and(|receipt| receipt.command_id == token && receipt.accepted)
+                    {
+                        tab.fault = Some(
+                            result
+                                .as_ref()
+                                .ok()
+                                .and_then(|r| r.error.clone())
+                                .unwrap_or_else(|| {
+                                    "Could not confirm the restore. Check Archived sessions.".into()
+                                }),
+                        );
+                    }
+                    cx.notify();
+                    return;
+                }
+            }
+            UndoArchive | SessionAction => {
+                self.sync_configuration(cx);
+                if purpose == UndoArchive {
+                    self.archive
+                        .update(cx, |archive, cx| archive.receipt(token, &result, cx));
+                }
+                // An archive can belong to both Undo and the still-open dialog.
+                if self.sidebar_state.undo.receipt(token, &result) {
+                    self.settle_archive_undo(window, cx);
+                }
+                if purpose == SessionAction {
+                    return self.session_action_receipt(token, &result, window, cx);
+                }
+            }
+            Queue => {
+                self.sync_configuration(cx);
+                return self.queue_receipt(token, &result, window, cx);
+            }
+            Answer => {
+                self.sync_configuration(cx);
+                // Only an actionable, unconfirmed question has its own retry.
+                if self.responses.receipt(token, &result) {
+                    cx.notify();
+                    return;
+                }
+            }
+            Restart => {
+                self.sync_configuration(cx);
+                self.restarts.receipt(token, &result);
+            }
+            Other => self.sync_configuration(cx),
         }
-        match outcome {
-            Ok(proof) if proof.awaiting_fork() => self.wait_for_fork(key, token, proof, window, cx),
-            result => self.finish_delivery(key, token, result, window, cx),
+        self.shared_receipt(&result, cx);
+    }
+
+    pub(super) fn shared_receipt(&mut self, result: &Result<CommandReceipt, String>, cx: &mut Cx) {
+        match result {
+            Err(error) => self.notice = Some(error.clone()),
+            Ok(r) if !r.accepted => {
+                self.notice = Some(
+                    r.error
+                        .clone()
+                        .unwrap_or_else(|| "The action was declined.".into()),
+                )
+            }
+            Ok(_) => {}
         }
+        cx.notify();
     }
 
     fn resume_delivery(&mut self, key: TabId, window: &mut Window, cx: &mut Cx) {
@@ -681,6 +749,7 @@ impl Desktop {
             return None;
         }
         if !self.send(
+            Purpose::Stop,
             Command::Interrupt {
                 command_id: command_id.clone(),
                 session_id,

@@ -136,6 +136,7 @@ impl Desktop {
             return;
         }
         if self.send(
+            Purpose::WorkSettings,
             Command::SelectProvider {
                 command_id: id(),
                 provider_instance: instance.into(),

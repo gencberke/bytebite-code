@@ -178,7 +178,7 @@ impl Desktop {
     }
 
     fn submit_response(&mut self, command: Command, expected: &Target, cx: &mut Cx) {
-        if self.send(command.clone(), cx)
+        if self.send(Purpose::Answer, command.clone(), cx)
             && let Some(form) = self.responses.forms.get_mut(&expected.key)
         {
             form.cancel_advance();

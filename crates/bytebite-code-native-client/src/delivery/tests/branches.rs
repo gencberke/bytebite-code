@@ -170,11 +170,14 @@ fn a_deleted_fork_releases_its_verified_opening_without_recreating_it() {
         let outcome = result(&results, &token).await.unwrap();
         assert!(outcome.receipt().accepted, "{:?}", outcome.receipt());
         let fork = outcome.receipt().session_id.clone().unwrap();
-        assert!(client.actions().send(Command::DeleteSession {
-            command_id: "delete-fork".into(),
-            session_id: fork,
-            remove_worktree: false,
-        }));
+        assert!(client.actions().send(
+            crate::dispatch::Purpose::Other,
+            Command::DeleteSession {
+                command_id: "delete-fork".into(),
+                session_id: fork,
+                remove_worktree: false,
+            }
+        ));
         let deleted = result(&results, "delete-fork").await.unwrap();
         assert!(deleted.receipt().accepted, "{:?}", deleted.receipt());
         // Simulate losing the acceptance before the journal was settled.
@@ -354,11 +357,14 @@ fn interrupted_local_removal_forgets_only_the_matching_draft_after_reopen() {
             if reopen != OlderInsert {
                 lock.execute_batch("BEGIN IMMEDIATE").unwrap();
             }
-            assert!(client.actions().send(Command::DeleteSession {
-                command_id: "forget".into(),
-                session_id: id.clone(),
-                remove_worktree: false,
-            }));
+            assert!(client.actions().send(
+                crate::dispatch::Purpose::Other,
+                Command::DeleteSession {
+                    command_id: "forget".into(),
+                    session_id: id.clone(),
+                    remove_worktree: false,
+                }
+            ));
             assert!(result(&results, "forget").await.unwrap().receipt().accepted);
             if reopen == OlderInsert {
                 client.session_removed(&id).unwrap();

@@ -278,7 +278,7 @@ impl Desktop {
                 return;
             };
             let token = command.id().to_owned();
-            if this.send(command, cx) {
+            if this.send(Purpose::Restart, command, cx) {
                 this.restarts.pending.insert(token, target.clone());
             }
         })

@@ -74,7 +74,7 @@ impl Desktop {
             command_id: token.clone(),
             session_id: close.session.clone(),
         };
-        if self.send(command, cx) {
+        if self.send(Purpose::Selection, command, cx) {
             let nav = &mut self.navigation;
             let displaced = nav.deferred_selection || nav.pending.is_some();
             nav.deferred_selection = false;
