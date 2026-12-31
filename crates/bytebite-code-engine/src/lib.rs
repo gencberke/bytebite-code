@@ -78,6 +78,7 @@ mod session_fork;
 mod session_live;
 mod session_preview;
 mod session_search;
+mod session_start;
 mod session_state;
 mod session_title;
 mod session_wake;
@@ -95,7 +96,7 @@ mod usage_pricing;
 mod workspace_changes;
 mod workspace_files;
 mod workspace_readers;
-use admission::{AdmissionPath, AdmissionVerdict, CheckedStart, DraftChanges, Obstacle};
+use admission::{AdmissionPath, Obstacle};
 pub use agent_credentials::AcceptedCredential;
 use bytebite_code_contracts::*;
 #[cfg(test)]
@@ -104,7 +105,7 @@ use bytebite_code_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeGeneration, RuntimeLaunch,
     RuntimeRegistry, TurnRequest,
 };
-use command_decision::{AfterCommit, Decision, Refused};
+use command_decision::{Claim, Decision, Given, Refused};
 use history_store::HistoryStore;
 pub use local_branch::{LocalBranchReceipt, LocalForkOpening, LocalForkProgress};
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
@@ -125,7 +126,6 @@ use tokio::{
     sync::{broadcast, mpsc, watch},
     task::JoinHandle,
 };
-use turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use uuid::Uuid;
 
 const SUBSCRIPTION_CAPACITY: usize = 256;
@@ -2459,8 +2459,6 @@ impl Engine {
         restart_ticket: Option<String>,
         inputs: CommandReads<'_>,
     ) -> CommandReceipt {
-        let reads = &inputs.folders;
-        let images = &inputs.images;
         #[cfg(test)]
         if self
             .0
@@ -2573,1120 +2571,136 @@ impl Engine {
             receipt.error = Some("History is unavailable; no command was accepted".into());
             return receipt;
         }
-        let mut changes = vec![];
-        let mut effect = None;
-        let mut tasks = vec![];
-        let mut opening = None;
-        let mut after = AfterCommit::default();
-        // A new worktree a first message or a retry waits for (GEN-74).
-        let mut provision: Option<session_worktrees::ProvisionPlan> = None;
         let prepared_attachments = if state.closing {
             Err("Application is shutting down".into())
         } else if let Some((target, ids, text)) = attached
             && !ids.is_empty()
         {
-            self.load_message_attachments(&state, target, ids, text, images)
+            self.load_message_attachments(&state, target, ids, text, &inputs.images)
                 .map(Some)
         } else {
             Ok(None)
         };
-        // Skills ride only with an attached message; a hidden command typed by
-        // hand is refused here, with the draft kept (GEN-75).
-        let archived_refusal = state.archived_refusal(operation.as_ref()).or_else(|| {
-            if operation
-                .session_id()
-                .is_some_and(|id| state.is_side_chat(id))
-                && !matches!(
-                    operation.as_ref(),
-                    Command::SendMessage { .. }
-                        | Command::SetSideChatClosed { .. }
-                        | Command::Interrupt { .. }
-                        | Command::DeleteSession { .. }
-                        | Command::StopBackgroundTask { .. }
-                        | Command::StopAllBackgroundTasks { .. }
-                        | Command::AnswerRequest { .. }
-                        | Command::AnswerQuestion { .. }
-                )
-            {
-                return Some("This action is unavailable in Side chat.".into());
-            }
-            None
-        });
+        let attached =
+            matches!(&prepared_attachments, Ok(Some(files)) if !files.metadata.is_empty());
+        let unavailable = state
+            .archived_refusal(operation.as_ref())
+            .or_else(|| state.side_chat_refusal(operation.as_ref()));
         // A message refused for another reason (shutdown, attachments, an
         // archived Session) starts no catalog read; that refusal is the answer.
-        let may_read = prepared_attachments.is_ok() && archived_refusal.is_none();
+        let may_read = prepared_attachments.is_ok() && unavailable.is_none();
+        // Skills ride only with an attached message; a hidden command typed by
+        // hand is refused here, with the draft kept (GEN-75).
         let message_skills = self.check_message(&mut state, &command, operation.as_ref(), may_read);
-        let queued_attachment_summaries = prepared_attachments
-            .as_ref()
-            .ok()
-            .and_then(Option::as_ref)
-            .and_then(attachments::LoadAttachments::summaries);
         let settings = state.followed_settings();
-        let mut decided: Option<Result<Decision, Refused>> = None;
-        match prepared_attachments {
-            Err(error) => receipt.error = Some(error),
-            // Checked again after any provider check, so a Send that raced an
-            // archive is refused rather than starting hidden work. It comes
+        let ticket = restart_ticket.as_deref();
+        let decided = match (prepared_attachments, unavailable, message_skills) {
+            // The archive is checked again after any provider check, so a Send
+            // that raced one is refused rather than starting hidden work. It comes
             // before the message's own checks: restore first, then send.
-            Ok(_) if archived_refusal.is_some() => receipt.error = archived_refusal,
-            Ok(_) if message_skills.is_err() => receipt.error = message_skills.clone().err(),
-            Ok(prepared_attachments) => match operation.as_ref().clone() {
-                Command::SubmitAttachedMessage { .. } => {
-                    receipt.error = Some("Attached message was not prepared".into());
-                }
-                Command::OpenUsageLimits { .. } => {
-                    decided = Some(self.refresh_usage_limits(
-                        &mut state,
-                        None,
-                        bytebite_code_provider::diagnostics::Operation::LimitsOpen,
-                    ));
-                }
-                Command::RefreshUsageLimits {
-                    provider_instance, ..
-                } => {
-                    decided = Some(self.refresh_usage_limits(
-                        &mut state,
-                        provider_instance,
-                        bytebite_code_provider::diagnostics::Operation::LimitsManual,
-                    ));
-                }
-                Command::WatchUsageLimits { watching, .. } => {
-                    self.watch_usage_limits(&mut state, watching);
-                    receipt.accepted = true;
-                }
-                Command::WatchResourceUsage { watching, .. } => {
-                    self.watch_resource_usage(&mut state, watching);
-                    receipt.accepted = true;
-                }
-                Command::RecheckProvider {
-                    provider_instance, ..
-                } => {
-                    decided = Some(self.recheck_provider(&mut state, provider_instance, reads));
-                }
-                Command::InstallProvider {
-                    provider_instance, ..
-                } => {
-                    let action = provider_setup::Setup::Install;
-                    decided = Some(self.accept_setup(&state, provider_instance, action, reads));
-                }
-                Command::SignInProvider {
-                    provider_instance,
-                    email,
-                    ..
-                } => {
-                    let action = provider_setup::Setup::SignIn(email);
-                    decided = Some(self.accept_setup(&state, provider_instance, action, reads));
-                }
-                Command::CancelProviderSignIn {
-                    provider_instance, ..
-                } => decided = Some(Ok(self.cancel_setup(&mut state, &provider_instance, false))),
-                Command::CancelProviderInstall {
-                    provider_instance, ..
-                } => decided = Some(Ok(self.cancel_setup(&mut state, &provider_instance, true))),
-                Command::RefreshProviderUpdates { .. } => {
-                    receipt.accepted = true;
-                    effect = Some(Effect::RefreshProviderUpdates);
-                }
-                Command::UpdateProviders {
-                    provider_instance, ..
-                } => decided = Some(self.accept_updates(&state, provider_instance.as_deref())),
-                Command::DismissProviderUpdate {
-                    provider_instance, ..
-                } => decided = Some(self.accept_dismissal(&state, provider_instance)),
-                Command::SetProviderUpdateChecks { enabled, .. } => {
-                    decided = Some(Ok(self.set_update_checks(&state, enabled)));
-                }
-                Command::AddProviderProfile { config, .. } => {
-                    let change = provider_profiles::ProfileChange::Add(config);
-                    decided = Some(self.change_provider_profile(&state, change, reads));
-                }
-                Command::EditProviderProfile {
-                    profile_id,
-                    expected_revision,
-                    config,
-                    ..
-                } => {
-                    let change = provider_profiles::ProfileChange::Edit {
-                        profile_id,
-                        expected_revision,
-                        config,
-                    };
-                    decided = Some(self.change_provider_profile(&state, change, reads));
-                }
-                Command::RemoveProviderProfile {
-                    profile_id,
-                    expected_revision,
-                    ..
-                } => {
-                    let change = provider_profiles::ProfileChange::Remove {
-                        profile_id,
-                        expected_revision,
-                    };
-                    decided = Some(self.change_provider_profile(&state, change, reads));
-                }
-                Command::RemoveProvider {
-                    provider_instance, ..
-                } => decided = Some(self.remove_provider(&state, provider_instance)),
-                Command::RestoreProvider {
-                    provider_instance, ..
-                } => decided = Some(self.restore_provider(&state, provider_instance)),
-                Command::SaveSetting { setting, .. } => decided = Some(state.save_setting(setting)),
-                Command::ClearSetting { key, .. } => decided = Some(state.clear_setting(key)),
-                Command::SelectProvider {
-                    provider_instance, ..
-                } => decided = Some(self.select_provider(&mut state, provider_instance, reads)),
-                Command::ConfigureSessionModel {
-                    session_id,
-                    expected_provider_instance,
-                    expected_catalog_revision,
-                    model_selection,
-                    ..
-                } => {
-                    decided = Some(self.configure_session_model(
-                        &state,
-                        &session_id,
-                        &expected_provider_instance,
-                        &expected_catalog_revision,
-                        model_selection,
-                    ));
-                }
-                Command::ConfigureWorkModes {
-                    session_id,
-                    modes,
-                    expected_provider_instance,
-                    expected_draft_revision,
-                    ..
-                } => {
-                    decided = Some(self.configure_work_modes(
-                        &state,
-                        session_id,
-                        modes,
-                        &expected_provider_instance,
-                        expected_draft_revision.as_deref(),
-                    ));
-                }
-                Command::ChooseDraftWorkspace {
-                    choice,
-                    expected_draft_revision,
-                    ..
-                } => {
-                    decided = Some(self.choose_draft_workspace(
-                        &state,
-                        reads,
-                        choice,
-                        &expected_draft_revision,
-                    ));
-                }
-                Command::Configure {
-                    workspace,
-                    model,
-                    effort,
-                    project_id,
-                    ..
-                } => {
-                    let target = draft::DraftTarget {
-                        workspace,
-                        project_id,
-                        reads,
-                    };
-                    decided = Some(self.configure(&mut state, target, model, effort));
-                }
-                Command::AddProject { folder, .. } => {
-                    decided = Some(self.add_project(&state, folder, false, reads));
-                }
-                Command::PromoteFolder { folder, .. } => {
-                    decided = Some(self.add_project(&state, folder, true, reads));
-                }
-                Command::RenameProject {
-                    project_id, name, ..
-                } => {
-                    let change = organization::ProjectChange::Rename(name);
-                    decided = Some(self.change_project(&state, project_id, change));
-                }
-                Command::PinProject {
-                    project_id, pinned, ..
-                } => {
-                    let change = organization::ProjectChange::Pin(pinned);
-                    decided = Some(self.change_project(&state, project_id, change));
-                }
-                Command::MoveProject {
-                    project_id,
-                    position,
-                    ..
-                } => {
-                    let change = organization::ProjectChange::Move(position);
-                    decided = Some(self.change_project(&state, project_id, change));
-                }
-                Command::RemoveProject { project_id, .. } => {
-                    decided = Some(self.remove_project(&state, project_id));
-                }
-                Command::CreateFork {
-                    session_id,
-                    turn_id,
-                    ..
-                } => {
-                    let turn_id = turn_id.as_deref();
-                    decided = Some(state.create_fork(&session_id, turn_id, inputs.keep_selection));
-                }
-                Command::RenameSession {
-                    session_id, title, ..
-                } => {
-                    let change = organization::SessionChange::Rename(title);
-                    decided = Some(self.change_session(&state, session_id, change));
-                }
-                Command::PinSession {
-                    session_id, pinned, ..
-                } => {
-                    let change = organization::SessionChange::Pin(pinned);
-                    decided = Some(self.change_session(&state, session_id, change));
-                }
-                Command::MarkSession {
-                    session_id, unread, ..
-                } => {
-                    let change = organization::SessionChange::Unread(unread);
-                    decided = Some(self.change_session(&state, session_id, change));
-                }
-                Command::DeleteSession {
-                    session_id,
-                    remove_worktree,
-                    ..
-                } => decided = Some(self.delete_session(&state, session_id, remove_worktree)),
-                Command::ArchiveSession { session_id, .. } => {
-                    decided =
-                        Some(self.archive_session(&state, &session_id, ArchiveReason::Manual));
-                }
-                Command::ArchiveWithDelegatedTasks {
-                    session_id, tasks, ..
-                } => {
-                    decided =
-                        Some(self.archive_with_delegated_tasks(&mut state, &session_id, tasks));
-                }
-                Command::CancelArchiveWait { session_id, .. } => {
-                    decided = Some(self.cancel_archive_wait(&mut state, &session_id));
-                }
-                Command::RestoreSession { session_id, .. } => {
-                    decided = Some(self.restore_session(&state, &session_id));
-                }
-                Command::SetInactivityArchive { days, .. } => {
-                    decided = Some(self.set_inactivity_archive(&state, days));
-                }
-                Command::SelectSession { session_id, .. } => {
-                    decided = Some(self.select_session(&state, session_id));
-                }
-                Command::ContinueInterruptedTurn {
-                    session_id,
-                    turn_id,
-                    ..
-                } => {
-                    effect = self.prepare_restart(
-                        &mut state,
-                        &mut receipt,
-                        &mut changes,
-                        restart_continuation::Attempt {
-                            session_id: &session_id,
-                            turn_id: &turn_id,
-                            ticket: restart_ticket.as_deref(),
-                            prepared: prepared.is_some(),
-                        },
-                    );
-                }
-                Command::ResumeLimitedTurn {
-                    session_id,
-                    turn_id,
-                    ..
-                } => {
-                    // The ticket marks the arm's own wake; the user's Resume has none.
-                    effect = self.claim_limit(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        (&session_id, &turn_id),
-                        restart_ticket.as_deref(),
-                    );
-                }
-                Command::CompactIdleSession {
-                    session_id,
-                    turn_id,
-                    ..
-                } => {
-                    effect = self.compact_idle_session(
-                        &mut state,
-                        &mut receipt,
-                        &mut changes,
-                        (&session_id, &turn_id),
-                        restart_ticket.as_deref(),
-                        prepared.is_some(),
-                    );
-                }
-                Command::SetLimitAutoResume {
-                    session_id,
-                    turn_id,
-                    enabled,
-                    ..
-                } => self.set_limit_auto_resume(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    (&session_id, &turn_id),
-                    enabled,
-                ),
-                Command::CancelRestartContinuation {
-                    session_id,
-                    turn_id,
-                    ..
-                } => {
-                    if self.can_cancel_restart(&state, &session_id, &turn_id) {
-                        receipt.accepted = true;
-                        receipt.turn_id = Some(turn_id);
-                    } else {
-                        receipt.error = Some("No continuation is scheduled for this turn.".into());
-                    }
-                }
-                Command::SteerTurn {
-                    command_id,
-                    session_id,
-                    expected_turn_id,
-                    expected_provider_instance,
-                    text,
-                    ..
-                } => {
-                    let target = steering::SteerTarget {
-                        session_id,
-                        turn_id: expected_turn_id,
-                        provider_instance: expected_provider_instance,
-                    };
-                    let skills = message_skills.clone().unwrap_or_default();
-                    let input = steering::SteerInput::Draft(text, prepared_attachments, skills);
-                    decided = Some(self.steer(&state, command_id, target, input));
-                }
-                Command::SteerQueuedMessage {
-                    command_id,
-                    session_id,
-                    expected_turn_id,
-                    expected_provider_instance,
-                    message_id,
-                } => {
-                    let target = steering::SteerTarget {
-                        session_id,
-                        turn_id: expected_turn_id,
-                        provider_instance: expected_provider_instance,
-                    };
-                    let input = steering::SteerInput::Queued(message_id, images);
-                    decided = Some(self.steer(&state, command_id, target, input));
-                }
-                Command::SendMessage {
-                    session_id, text, ..
-                } => {
-                    if state
-                        .sessions
-                        .get(&session_id)
-                        .is_some_and(|s| s.summary.external_origin.is_some())
-                        && prepared.is_some()
-                        && reads.reviewed_transcript.is_none()
-                    {
-                        return Self::refused(
-                            command.id().into(),
-                            "Review the imported conversation before sending.",
-                        );
-                    }
-                    effect = self.send_message(
-                        &state,
-                        &mut receipt,
-                        &mut changes,
-                        session_id.clone(),
-                        text,
-                        prepared_attachments.as_ref(),
-                        message_skills.clone().unwrap_or_default(),
-                    );
-                    if let Some(Effect::Start { launch, .. }) = effect.as_mut()
-                        && let Some(summary) =
-                            state.sessions.get(&session_id).map(|s| s.summary.clone())
-                    {
-                        launch.reviewed_transcript = reads.reviewed_transcript.clone();
-                        match self.retry_target(&state, reads, &summary) {
-                            Ok(None) => {}
-                            Ok(Some(target)) => {
-                                launch.workspace = PathBuf::from(&target.admission_workspace);
-                                for change in &mut changes {
-                                    if let EntityUpdate::SessionChanged { session } = change
-                                        && session.id == session_id
-                                    {
-                                        session.workspace = target.session_workspace.clone();
-                                        session.worktree = target.binding.clone().map(Box::new);
-                                    }
-                                }
-                                provision = target.provision;
-                            }
-                            Err(error) => {
-                                changes.clear();
-                                effect = None;
-                                receipt.accepted = false;
-                                receipt.turn_id = None;
-                                receipt.error = Some(error);
-                            }
-                        }
-                    }
-                    if effect.is_some() && prepared.is_none() {
-                        self.disarm_restart(&mut state, &session_id);
-                    }
-                }
-                Command::AnswerRequest {
-                    session_id,
-                    request_id,
-                    option_id,
-                    ..
-                } => decided = Some(self.answer(&state, session_id, request_id, option_id)),
-                Command::AnswerQuestion {
-                    session_id,
-                    request_id,
-                    answers,
-                    ..
-                } => {
-                    decided = Some(self.answer_question(&state, session_id, request_id, answers));
-                }
-                Command::QueueMessage {
-                    stopping_turn_id,
-                    session_id,
-                    text,
-                    model_selection,
-                    ..
-                } => {
-                    let message = bytebite_code_queue::Command::Enqueue {
-                        stopping_turn_id,
-                        attachments: prepared_attachments
-                            .as_ref()
-                            .and_then(attachments::LoadAttachments::summaries),
-                        skills: message_skills.clone().unwrap_or_default(),
-                        entry_id: id(),
-                        text,
-                        selection: model_selection,
-                        timestamp: now(),
-                    };
-                    decided = Some(self.queue_message(&state, session_id, message));
-                }
-                Command::RemoveQueuedMessage {
-                    session_id,
-                    message_id,
-                    ..
-                } => {
-                    let command = bytebite_code_queue::Command::Remove {
-                        entry_id: message_id,
-                        timestamp: now(),
-                    };
-                    decided = Some(self.decide_queue_command(&state, session_id, command));
-                }
-                Command::EditQueuedMessage {
-                    session_id,
-                    message_id,
-                    text,
-                    attachment_ids,
-                    skills,
-                    ..
-                } => {
-                    decided = Some(
-                        attachments::edited(&state, &session_id, &message_id, &attachment_ids)
-                            .map_err(Refused::from)
-                            .and_then(|attachments| {
-                                let command = bytebite_code_queue::Command::Edit {
-                                    entry_id: message_id,
-                                    text,
-                                    attachments,
-                                    skills,
-                                    timestamp: now(),
-                                };
-                                self.decide_queue_command(&state, session_id, command)
-                            }),
-                    );
-                }
-                Command::PauseQueue { session_id, .. } => {
-                    let command = bytebite_code_queue::Command::Pause;
-                    decided = Some(self.decide_queue_command(&state, session_id, command));
-                }
-                Command::ResumeQueue { session_id, .. } => {
-                    let command = bytebite_code_queue::Command::Resume;
-                    decided = Some(self.decide_queue_command(&state, session_id, command));
-                }
-                Command::StartSideChat {
-                    session_id, text, ..
-                } => {
-                    let checked = prepared.is_some();
-                    decided = Some(self.start_side_chat(&state, &session_id, text, checked));
-                }
-                Command::SetSideChatClosed {
-                    session_id, closed, ..
-                } => decided = Some(state.set_side_chat_closed(&session_id, closed)),
-                Command::StartSession {
-                    text,
-                    expected_draft_revision,
-                    ..
-                } => {
-                    let provider_instance = state.draft.as_ref().map_or_else(
-                        || state.providers.primary_id(),
-                        |draft| draft.provider_instance.as_str(),
-                    );
-                    // A retried first message must not start in a target or provider the
-                    // renderer never saw; the saved receipt above still answers repeats.
-                    if expected_draft_revision.as_deref().is_some_and(|expected| {
-                        state
-                            .draft
-                            .as_ref()
-                            .is_none_or(|draft| draft.work_mode_revision != expected)
-                    }) {
-                        receipt.error = Some(
-                            "The draft changed before this message was sent. Send it again from the current draft."
-                                .into(),
-                        );
-                    } else if let Err(message) = state.admit_while_updating(provider_instance) {
-                        receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
-                    } else if let Some(error) = &state.runtime_recovery_error {
-                        receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
-                    } else if text.trim().is_empty()
-                        && prepared_attachments.is_none()
-                        && message_skills.as_ref().is_ok_and(Vec::is_empty)
-                    {
-                        receipt.error = Some("Enter a message".into());
-                    } else {
-                        let workspace = match self
-                            .first_session_workspace(&state, &text, managed_workspace, reads)
-                            .and_then(|workspace| {
-                                state.admit_during_branch_switch(&workspace)?;
-                                Ok(workspace)
-                            }) {
-                            Ok(workspace) => Some(workspace),
-                            Err(error) => {
-                                receipt.error = Some(error);
-                                None
-                            }
-                        };
-                        if let Some(workspace) = workspace {
-                            let provider_instance = state
-                                .draft
-                                .as_ref()
-                                .map(|s| s.provider_instance.clone())
-                                .unwrap_or_else(|| state.providers.primary_id().to_string());
-                            let Some(descriptor) = state.providers.descriptor(&provider_instance)
-                            else {
-                                receipt.error = Some(format!(
-                                    "Provider instance '{provider_instance}' is unavailable"
-                                ));
-                                return receipt;
-                            };
-                            let provider_config_home = match reads
-                                .configuration_directory(std::path::Path::new(&workspace))
-                            {
-                                Ok(directory) => directory,
-                                // The first pass never commits: it starts the provider
-                                // check, and the pass after it reads beside a managed
-                                // folder claimed here.
-                                Err(_) if prepared.is_none() => None,
-                                Err(error) => {
-                                    receipt.error = Some(error);
-                                    return receipt;
-                                }
-                            };
-                            let selection = state
-                                .draft
-                                .as_ref()
-                                .and_then(|s| s.selection.clone())
-                                .unwrap_or(ModelSelection {
-                                    provider: descriptor.name.clone(),
-                                    model: "Scripted peer".into(),
-                                    effort: None,
-                                });
-                            let session_id = managed_workspace
-                                .as_ref()
-                                .map(|workspace| workspace.session_id.clone())
-                                .unwrap_or_else(id);
-                            let target =
-                                match self.launch_target(&state, reads, &workspace, &session_id) {
-                                    Ok(target) => target,
-                                    Err(error) => {
-                                        receipt.error = Some(error);
-                                        return receipt;
-                                    }
-                                };
-                            let skills = match self.skills_in_launch_folder(
-                                &mut state,
-                                &provider_instance,
-                                &descriptor.name,
-                                &target,
-                                message_skills.clone().unwrap_or_default(),
-                            ) {
-                                Ok(skills) => skills,
-                                Err(error) => {
-                                    receipt.error = Some(error);
-                                    return receipt;
-                                }
-                            };
-                            let workspace = target.session_workspace;
-                            provision = target.provision;
-                            let timestamp = now();
-                            let title = if text.trim().is_empty()
-                                && let Some(skill) = skills.first()
-                            {
-                                session_title::fallback(&format!("/{}", skill.name))
-                            } else if text.trim().is_empty() {
-                                prepared_attachments
-                                    .as_ref()
-                                    .and_then(|attachments| attachments.metadata.first())
-                                    .map(|attachment| session_title::fallback(&attachment.name))
-                                    .unwrap_or_else(|| "Attachments".into())
-                            } else {
-                                session_title::fallback(&text)
-                            };
-                            let StartedTurn {
-                                turn,
-                                item,
-                                effect: start,
-                                ..
-                            } = self.start_turn(
-                                &state,
-                                NewTurn {
-                                    child_request: None,
-                                    compaction: None,
-                                    context_before: None,
-                                    delegated_task_ids: None,
-                                    background_task_id: None,
-                                    opening_notice: None,
-                                    session_id: session_id.clone(),
-                                    turn_position: 0,
-                                    item_position: 0,
-                                    model_selection: selection.clone(),
-                                    work_modes: state
-                                        .draft
-                                        .as_ref()
-                                        .and_then(|s| s.work_modes.clone()),
-                                    runtime_mode: RuntimeModeLabel::FromWorkModes {
-                                        fallback: descriptor.runtime_mode,
-                                    },
-                                    provider_instance: provider_instance.clone(),
-                                    workspace: PathBuf::from(&target.admission_workspace),
-                                    text,
-                                    attachment_summaries: prepared_attachments
-                                        .as_ref()
-                                        .and_then(attachments::LoadAttachments::summaries),
-                                    attachment_input: prepared_attachments
-                                        .map(|attachments| attachments.input)
-                                        .unwrap_or_default(),
-                                    skills,
-                                    conversation_reference: None,
-                                    timestamp,
-                                    sender_session_id: None,
-                                },
-                            );
-                            let summary = SessionSummary {
-                                side_chat_parent_id: None,
-                                side_chat_expires_at_ms: None,
-
-                                remote_fork: None,
-                                fork: None,
-                                fork_markers: None,
-                                earlier_fork_point: None,
-                                external_origin: None,
-                                provider_config_home,
-                                next_model_selection: None,
-                                steerable_turn_id: None,
-                                steering_unavailable: None,
-                                latest_steer: None,
-                                next_work_modes: turn.work_modes.clone(),
-                                queue: MessageQueue::default(),
-                                project_id: state.draft.as_ref().and_then(|s| s.project_id.clone()),
-                                pinned: false,
-                                unread: false,
-                                id: session_id.clone(),
-                                title,
-                                workspace,
-                                provider: descriptor.name,
-                                provider_instance,
-                                provider_conversation_reference: None,
-                                continuation_unavailable_reason: Some(
-                                    "This Session cannot be continued because its provider \
-                                     conversation was not confirmed"
-                                        .into(),
-                                ),
-                                created_at_ms: timestamp,
-                                last_activity_at_ms: timestamp,
-                                latest_turn_status: TurnStatus::Working,
-                                latest_turn_started_at_ms: Some(timestamp),
-                                latest_turn_compaction: None,
-                                latest_turn_preview: None,
-                                latest_model_selection: selection,
-                                pending_requests: 0,
-                                pending_questions: 0,
-                                archive: None,
-                                restored_at_ms: None,
-                                limit: None,
-                                worktree: target.binding.map(Box::new),
-                                created_by_session_id: None,
-                                delegated_by: None,
-                                child_requests: None,
-                                archive_wait: None,
-                                running_delegated_tasks: None,
-                            };
-                            let turn_id = turn.id.clone();
-                            changes.extend([
-                                EntityUpdate::SessionChanged { session: summary },
-                                EntityUpdate::TurnChanged {
-                                    session_id: session_id.clone(),
-                                    turn,
-                                },
-                                EntityUpdate::ItemChanged {
-                                    session_id: session_id.clone(),
-                                    item,
-                                },
-                            ]);
-                            receipt.accepted = true;
-                            receipt.session_id = Some(session_id.clone());
-                            receipt.turn_id = Some(turn_id);
-                            after.selection = Some(Some(session_id));
-                            effect = Some(start);
-                        }
-                    }
-                }
-                Command::StopBackgroundTask {
-                    session_id,
-                    task_id,
-                    ..
-                } => {
-                    decided = Some(self.decide_background_stop(&state, session_id, Some(&task_id)));
-                }
-                Command::StopAllBackgroundTasks { session_id, .. } => {
-                    decided = Some(self.decide_background_stop(&state, session_id, None));
-                }
-                Command::Interrupt {
-                    session_id,
-                    turn_id,
-                    ..
-                } => decided = Some(self.interrupt(&mut state, session_id, turn_id)),
-            },
-        }
-        match decided {
-            None => {}
-            Some(Ok(decision)) => {
-                receipt.accepted = true;
-                receipt.project_id = decision.project_id;
-                receipt.turn_id = decision.turn_id;
-                if decision.session_id.is_some() {
-                    receipt.session_id = decision.session_id;
-                }
-                receipt.provider_profile_id = decision.provider_profile_id;
-                changes = decision.changes;
-                tasks = decision.tasks;
-                effect = decision.effect;
-                opening = decision.opening;
-                after = decision.after;
+            (Err(error), _, _) | (_, Some(error), _) | (_, _, Err(error)) => {
+                Err(Refused::from(error))
             }
-            Some(Err(Refused::Recorded {
+            (Ok(attachments), None, Ok(skills)) => self.decide(
+                &mut state,
+                operation.into_owned(),
+                Given {
+                    reads: &inputs.folders,
+                    images: &inputs.images,
+                    attachments,
+                    skills,
+                    checked: prepared.is_some(),
+                    ticket,
+                    keep_selection: inputs.keep_selection,
+                    managed_workspace: &mut *managed_workspace,
+                },
+            ),
+        };
+        let mut observed_version = None;
+        let decided = match (decided, &prepared) {
+            (Ok(decision), None) if decision.start.is_some() => {
+                return self.dispatch_after_check(
+                    state,
+                    command,
+                    receipt,
+                    decision,
+                    managed_workspace,
+                    restart_ticket,
+                    inputs,
+                );
+            }
+            (Ok(decision), Some(checked)) => {
+                if let Some(Effect::Start { launch, .. }) = &decision.effect
+                    && checked.provider_instance == launch.provider_instance
+                    && let AdmissionResult::Completed(Ok(Some(version))) = &checked.result
+                {
+                    observed_version = Some((
+                        checked.provider_instance.clone(),
+                        checked.fences.check_generation,
+                        version.version.clone(),
+                    ));
+                }
+                if decision.start == Some(AdmissionPath::AgentStart) {
+                    // A Side chat refused here names no Session: it opened none.
+                    receipt.session_id = None;
+                }
+                self.admit_checked(&state, decision, checked, attached)
+            }
+            (decided, _) => decided,
+        };
+        let mut decision = match decided {
+            Ok(decision) => {
+                receipt.accepted = true;
+                decision
+            }
+            Err(Refused::Recorded {
                 error,
                 archive_blocker,
-                changes: refused,
-            })) => {
+                changes,
+            }) => {
                 receipt.error = Some(error);
                 receipt.archive_blocker = archive_blocker;
-                changes = refused;
+                Decision {
+                    changes,
+                    ..Default::default()
+                }
             }
-            Some(Err(Refused::AtOnce { error, session_id })) => {
+            Err(Refused::AtOnce { error, session_id }) => {
                 receipt.error = Some(error);
                 receipt.session_id = session_id;
                 return receipt;
             }
-        }
-        let start = match &effect {
-            Some(Effect::Start {
-                launch, request, ..
-            }) => Some((
-                launch.provider_instance.clone(),
-                launch.workspace.clone(),
-                launch.runtime_registry.clone(),
-                request.work_modes.clone(),
-                request.model_selection.clone(),
-                !request.attachments.is_empty() || queued_attachment_summaries.is_some(),
-            )),
-            _ => None,
         };
-        let mut observed_version = None;
-        if let Some((
-            provider_instance,
-            workspace,
-            registry,
-            work_modes,
-            model_selection,
-            has_attachments,
-        )) = start
-        {
-            let Some(preflight) = prepared.as_ref() else {
-                let Some(provider) = state.providers.adapter(&provider_instance) else {
-                    receipt.accepted = false;
-                    receipt.turn_id = None;
-                    receipt.error = Some(format!(
-                        "Provider instance '{provider_instance}' is unavailable"
-                    ));
-                    return receipt;
-                };
-                let provider = provider.for_turn();
-                let fences = AdmissionFences::capture(&state, &provider_instance);
-                #[cfg(feature = "measure")]
-                measurement::record_event(
-                    "send.versionProbe.start",
-                    Some(command.id()),
-                    receipt.session_id.as_deref(),
-                    None,
-                    None,
-                );
-                let admission = Self::begin_admission(
-                    &mut state,
-                    Arc::downgrade(&self.0),
-                    provider.clone(),
-                    workspace.clone(),
-                    registry,
-                    operation.session_id(),
-                    None,
-                );
-                // Revalidation rebuilds the effect. Release its registry before
-                // waiting so cleanup failure is published before admission ends.
-                let generate_title = !matches!(operation.as_ref(), Command::StartSideChat { .. })
-                    && !operation
-                        .session_id()
-                        .is_some_and(|id| state.is_side_chat(id));
-                drop(effect);
-                drop(state);
-                let (guard, result) = match admission {
-                    Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
-                    Err(error) => (None, AdmissionResult::Unavailable(error)),
-                };
-                #[cfg(feature = "measure")]
-                measurement::record_event(
-                    "send.versionProbe.end",
-                    Some(command.id()),
-                    receipt.session_id.as_deref(),
-                    None,
-                    Some(serde_json::json!({ "result": result.measured_label() })),
-                );
-                // Revalidate the command and its receipt after provider I/O. Other
-                // Sessions, selection and shutdown remain responsive while it waits.
-                // The worktree choice resolved before the check is only rechecked.
-                let receipt = self.dispatch_reading(
-                    command,
-                    Some(PreparedVersion {
-                        workspace,
-                        model_selection: Some(model_selection),
-                        work_modes,
-                        provider,
-                        provider_instance,
-                        fences,
-                        result,
-                        generate_title,
-                    }),
-                    managed_workspace.take(),
-                    restart_ticket,
-                    reads.resolved_launch(),
-                    CommandReads {
-                        images: inputs.images,
-                        remote: inputs.remote,
-                        local: inputs.local,
-                        ..Default::default()
-                    },
-                );
-                drop(guard);
-                return receipt;
-            };
-            let path = match operation.as_ref() {
-                Command::StartSideChat { .. } => AdmissionPath::AgentStart,
-                Command::SendMessage { .. } => AdmissionPath::FollowUp,
-                Command::ContinueInterruptedTurn { .. } => AdmissionPath::RestartContinuation,
-                Command::ResumeLimitedTurn { .. } => AdmissionPath::LimitContinuation,
-                Command::CompactIdleSession { .. } => AdmissionPath::IdleCompaction,
-                _ => AdmissionPath::FirstMessage,
-            };
-            let obstacle = (path != AdmissionPath::FirstMessage
-                && workspace != preflight.workspace)
-                .then(|| {
-                    Obstacle::SavedTargetUnavailable(format!(
-                        "The session workspace no longer exists or has changed: {}",
-                        workspace.display()
-                    ))
-                })
-                .or_else(|| {
-                    state.obstacle_after_check(&CheckedStart {
-                        path,
-                        fences: &preflight.fences,
-                        checked_instance: &preflight.provider_instance,
-                        provider_instance: &provider_instance,
-                        result: &preflight.result,
-                        draft: DraftChanges {
-                            work_modes: preflight.work_modes != work_modes,
-                            model_selection: preflight.model_selection.as_ref()
-                                != Some(&model_selection),
-                            attachments_unsupported: has_attachments
-                                && !preflight.provider.descriptor().capabilities.attachments,
-                        },
-                    })
-                });
-            let mut refusal = None;
-            match obstacle
-                .map(|obstacle| self.decide_admission(path, obstacle, &model_selection.provider))
-            {
-                None => {}
-                Some(AdmissionVerdict::Refuse(error) | AdmissionVerdict::Pause(error)) => {
-                    refusal = Some(error)
-                }
-                Some(AdmissionVerdict::FailTurn(error)) => {
-                    // Accepted as a failed Turn: the message stays, no provider work starts.
-                    let timestamp = now();
-                    let started = match &effect {
-                        Some(Effect::Start {
-                            session_id,
-                            turn_id,
-                            ..
-                        }) => Some((session_id.clone(), turn_id.clone())),
-                        _ => None,
-                    };
-                    let failed = started.is_some_and(|(session_id, turn_id)| {
-                        let turn = changes.iter_mut().find_map(|change| match change {
-                            EntityUpdate::TurnChanged { turn, .. } if turn.id == turn_id => {
-                                Some(turn)
-                            }
-                            _ => None,
-                        });
-                        let Some(turn) = turn else {
-                            return false;
-                        };
-                        turn.status = TurnStatus::Failed;
-                        turn.error = Some(error.clone());
-                        turn.settled_at_ms = Some(timestamp);
-                        let summary = changes.iter_mut().find_map(|change| match change {
-                            EntityUpdate::SessionChanged { session }
-                                if session.id == session_id =>
-                            {
-                                Some(session)
-                            }
-                            _ => None,
-                        });
-                        let Some(summary) = summary else {
-                            return false;
-                        };
-                        summary.latest_turn_status = TurnStatus::Failed;
-                        summary.last_activity_at_ms = timestamp;
-                        summary.queue = bytebite_code_queue::hold_waiting(
-                            &summary.queue,
-                            "The previous turn did not complete normally",
-                        );
-                        if state.selected_session.as_deref() != Some(session_id.as_str()) {
-                            summary.unread = true;
-                        }
-                        true
-                    });
-                    if failed {
-                        effect = None;
-                    } else if let AdmissionResult::Completed(Err(error)) = &preflight.result {
-                        // The follow-up always prepares both; without them, refuse.
-                        refusal = Some(Obstacle::CheckFailed(error.clone()).sentence());
-                    }
-                }
-                Some(AdmissionVerdict::Wait) => {
-                    refusal = Some("The provider is not ready. Send the message again.".into())
-                }
-            }
-            // Preserve the runtime that still owns live tasks or their final output.
-            // Both manual and automatic claims go through the normal refusal path.
-            if refusal.is_none()
-                && path == AdmissionPath::LimitContinuation
-                && let Some(Effect::Start {
-                    session_id, launch, ..
-                }) = &effect
-                && self.must_wait_for_background(&state, session_id, launch, preflight)
-            {
-                refusal = Some(limit_recovery::BACKGROUND_WAIT.into());
-            }
-            if let Some(error) = refusal {
-                changes.clear();
-                effect = None;
-                opening = None;
-                after = AfterCommit::default();
-                receipt.accepted = false;
-                receipt.turn_id = None;
-                receipt.session_id = match operation.as_ref() {
-                    Command::SendMessage { session_id, .. }
-                    | Command::ContinueInterruptedTurn { session_id, .. }
-                    | Command::ResumeLimitedTurn { session_id, .. }
-                    | Command::CompactIdleSession { session_id, .. } => Some(session_id.clone()),
-                    _ => None,
-                };
-                receipt.error = Some(error);
-            }
-            if preflight.provider_instance == provider_instance
-                && let AdmissionResult::Completed(Ok(Some(version))) = &preflight.result
-            {
-                observed_version = Some((
-                    provider_instance,
-                    preflight.fences.check_generation,
-                    version.version.clone(),
-                ));
-            }
-        }
-        if let (
-            Some(preflight),
-            Some(Effect::Start {
-                session_id,
-                launch,
-                request,
-                ..
-            }),
-            Command::SendMessage { text, .. },
-        ) = (prepared.as_ref(), effect.as_ref(), operation.as_ref())
-            && self.must_wait_for_background(&state, session_id, launch, preflight)
-        {
-            if state.is_side_chat(session_id) {
-                return Self::refused(
-                    command.id().into(),
-                    "Wait for background work or stop it before sending.",
-                );
-            }
-            let session_id = session_id.clone();
-            let selection = request.model_selection.clone();
-            changes.clear();
-            receipt.accepted = false;
-            receipt.turn_id = None;
-            effect = None;
-            match self.decide_queue_command(
-                &state,
-                session_id.clone(),
-                bytebite_code_queue::Command::Enqueue {
-                    stopping_turn_id: None,
-                    attachments: queued_attachment_summaries,
-                    skills: message_skills.unwrap_or_default(),
-                    entry_id: id(),
-                    text: text.clone(),
-                    selection,
-                    timestamp: now(),
-                },
-            ) {
-                Ok(decision) => {
-                    receipt.accepted = true;
-                    changes = decision.changes;
-                    effect = Some(Effect::HoldQueueForTasks { session_id });
-                }
-                Err(refused) => receipt.error = Some(refused.error()),
-            }
-        }
-        let records = (!tasks.is_empty()).then_some(history_store::AgentRecords {
+        receipt.project_id = decision.project_id;
+        receipt.provider_profile_id = decision.provider_profile_id;
+        receipt.session_id = decision.session_id.or(receipt.session_id);
+        receipt.turn_id = decision.turn_id;
+        decision.after.claim = Claim::of(&command);
+        let records = (!decision.tasks.is_empty()).then_some(history_store::AgentRecords {
             request: None,
-            tasks,
+            tasks: decision.tasks,
         });
         // The new chat has no delegated children. Save its original context
         // atomically with the first Send until a provider thread takes over.
-        let committed = if let (Some(prefix), Some(session_id)) = (&opening, &receipt.session_id) {
-            self.commit_transition(
-                &mut state,
-                changes,
-                Some(&receipt),
-                true,
-                records.as_ref(),
-                Some((session_id, prefix)),
-            )
-        } else {
-            self.transition_recording(&mut state, changes, Some(&receipt), true, records.as_ref())
-        };
+        let committed =
+            if let (Some(prefix), Some(session_id)) = (&decision.opening, &receipt.session_id) {
+                self.commit_transition(
+                    &mut state,
+                    decision.changes,
+                    Some(&receipt),
+                    true,
+                    records.as_ref(),
+                    Some((session_id, prefix)),
+                )
+            } else {
+                self.transition_recording(
+                    &mut state,
+                    decision.changes,
+                    Some(&receipt),
+                    true,
+                    records.as_ref(),
+                )
+            };
         if !committed {
             receipt.accepted = false;
             receipt.provider_profile_id = None;
@@ -3713,27 +2727,8 @@ impl Engine {
         {
             workspace.keep();
         }
-        self.after_commit(&mut state, after, &settings);
-        if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
-            self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
-        }
-        if let Command::ResumeLimitedTurn { session_id, .. } = &command {
-            self.finish_limit_claim(&mut state, session_id, &receipt, restart_ticket.as_deref());
-        }
-        if receipt.accepted {
-            match operation.as_ref() {
-                Command::SendMessage { session_id, .. } => {
-                    self.remove_restart(&mut state, session_id);
-                    // New work in the Session ends a request to archive it.
-                    self.end_archive_request(&mut state, session_id);
-                }
-                Command::CancelRestartContinuation { session_id, .. } => {
-                    self.disarm_restart(&mut state, session_id)
-                }
-                _ => {}
-            }
-        }
-        match (effect, provision.filter(|_| receipt.accepted)) {
+        self.after_commit(&mut state, decision.after, &settings, &receipt, ticket);
+        match (decision.effect, decision.worktree) {
             (Some(effect @ Effect::Start { .. }), Some(plan)) => {
                 self.begin_worktree_launch(&mut state, plan, effect, prepared)
             }
@@ -3746,6 +2741,107 @@ impl Engine {
         if let Some((instance, generation, version)) = observed_version {
             self.observe_provider_version(&mut state, &instance, generation, &version);
         }
+        receipt
+    }
+    /// Run the provider's version check with the lock released, then decide the
+    /// command again: state read before the check is stale after it. Other
+    /// Sessions, selection and shutdown remain responsive while it waits.
+    #[allow(clippy::too_many_arguments)]
+    fn dispatch_after_check(
+        &self,
+        mut state: impl std::ops::DerefMut<Target = State>,
+        command: Command,
+        mut receipt: CommandReceipt,
+        decision: Decision,
+        managed_workspace: &mut Option<ManagedWorkspace>,
+        restart_ticket: Option<String>,
+        inputs: CommandReads<'_>,
+    ) -> CommandReceipt {
+        // The Session the command names, before the one it would open.
+        let session_id = receipt.session_id.take();
+        receipt.session_id = decision.session_id.or_else(|| session_id.clone());
+        let Some(Effect::Start {
+            launch, request, ..
+        }) = decision.effect
+        else {
+            return receipt;
+        };
+        let Some(provider) = state.providers.adapter(&launch.provider_instance) else {
+            receipt.error = Some(format!(
+                "Provider instance '{}' is unavailable",
+                launch.provider_instance
+            ));
+            return receipt;
+        };
+        let provider = provider.for_turn();
+        let fences = AdmissionFences::capture(&state, &launch.provider_instance);
+        #[cfg(feature = "measure")]
+        measurement::record_event(
+            "send.versionProbe.start",
+            Some(command.id()),
+            receipt.session_id.as_deref(),
+            None,
+            None,
+        );
+        let admission = Self::begin_admission(
+            &mut state,
+            Arc::downgrade(&self.0),
+            provider.clone(),
+            launch.workspace.clone(),
+            launch.runtime_registry.clone(),
+            session_id.as_deref(),
+            None,
+        );
+        let generate_title = decision.start != Some(AdmissionPath::AgentStart)
+            && !session_id.is_some_and(|id| state.is_side_chat(&id));
+        // Revalidation rebuilds the start. Release its registry before
+        // waiting so cleanup failure is published before admission ends.
+        let (workspace, provider_instance, model_selection, work_modes) = {
+            let (launch, request) = (*launch, request);
+            (
+                launch.workspace,
+                launch.provider_instance,
+                request.model_selection,
+                request.work_modes,
+            )
+        };
+        drop(state);
+        let (guard, result) = match admission {
+            Ok((guard, worker)) => (Some(guard), Self::finish_admission(worker)),
+            Err(error) => (None, AdmissionResult::Unavailable(error)),
+        };
+        #[cfg(feature = "measure")]
+        measurement::record_event(
+            "send.versionProbe.end",
+            Some(command.id()),
+            receipt.session_id.as_deref(),
+            None,
+            Some(serde_json::json!({ "result": result.measured_label() })),
+        );
+        // The worktree choice resolved before the check is only rechecked.
+        let receipt = self.dispatch_reading(
+            command,
+            Some(PreparedVersion {
+                workspace,
+                model_selection: Some(model_selection),
+                work_modes,
+                provider,
+                provider_instance,
+                fences,
+                result,
+                generate_title,
+            }),
+            managed_workspace.take(),
+            restart_ticket,
+            inputs.folders.resolved_launch(),
+            CommandReads {
+                images: inputs.images,
+                remote: inputs.remote,
+                local: inputs.local,
+                ..Default::default()
+            },
+        );
+        drop(guard);
         receipt
     }
     fn execute(&self, state: &mut State, effect: Effect, prepared: Option<PreparedVersion>) {

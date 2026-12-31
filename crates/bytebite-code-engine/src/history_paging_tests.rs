@@ -3832,27 +3832,17 @@ fn b2_cold_positions_continue_after_restart_without_hydrating_items() {
         )
         .unwrap();
         state.sessions.get_mut(&session).unwrap().turn(latest);
-        let mut receipt = CommandReceipt {
-            provider_profile_id: None,
-            command_id: "probe".into(),
-            accepted: false,
-            project_id: None,
-            session_id: None,
-            turn_id: None,
-            error: None,
-            archive_blocker: None,
-        };
-        let mut changes = Vec::new();
-        let effect = engine.send_message(
+        let changes = match engine.send_follow_up(
             &state,
-            &mut receipt,
-            &mut changes,
             session.clone(),
             "next".into(),
             None,
             Vec::new(),
-        );
-        assert!(effect.is_some() && receipt.accepted, "{receipt:?}");
+            continuation::FollowUp::UserMessage,
+        ) {
+            Ok(decision) => decision.changes,
+            Err(refused) => panic!("{}", refused.error()),
+        };
         let found_turn = changes
             .iter()
             .find_map(|change| match change {

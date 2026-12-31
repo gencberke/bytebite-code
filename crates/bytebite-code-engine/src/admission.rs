@@ -2,8 +2,12 @@
 //! head of the queue name the same obstacles with the same words; only what
 //! each path does with an obstacle differs, and that is decided here.
 
+use super::command_decision::{Decision, Refused};
 use super::local_errors::{ErrorProvider, LocalError};
-use super::{AdmissionFences, AdmissionResult, Engine, State};
+use super::{
+    AdmissionFences, AdmissionResult, Effect, Engine, PreparedVersion, State, limit_recovery, now,
+};
+use bytebite_code_contracts::{EntityUpdate, TurnStatus};
 
 /// Where new work comes from.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -243,5 +247,124 @@ impl Engine {
             )));
         }
         path.decide(obstacle)
+    }
+    /// Hold a decided start against its finished version check: it starts, is
+    /// refused, is kept as a failed Turn, or joins the queue behind background
+    /// work that pins a runtime it cannot reuse.
+    pub(super) fn admit_checked(
+        &self,
+        state: &State,
+        mut decision: Decision,
+        checked: &PreparedVersion,
+        attachments: bool,
+    ) -> Result<Decision, Refused> {
+        let (
+            Some(path),
+            Some(Effect::Start {
+                session_id,
+                turn_id,
+                launch,
+                request,
+            }),
+        ) = (decision.start, &decision.effect)
+        else {
+            return Ok(decision);
+        };
+        let obstacle = (path != AdmissionPath::FirstMessage
+            && launch.workspace != checked.workspace)
+            .then(|| {
+                Obstacle::SavedTargetUnavailable(format!(
+                    "The session workspace no longer exists or has changed: {}",
+                    launch.workspace.display()
+                ))
+            })
+            .or_else(|| {
+                state.obstacle_after_check(&CheckedStart {
+                    path,
+                    fences: &checked.fences,
+                    checked_instance: &checked.provider_instance,
+                    provider_instance: &launch.provider_instance,
+                    result: &checked.result,
+                    draft: DraftChanges {
+                        work_modes: checked.work_modes != request.work_modes,
+                        model_selection: checked.model_selection.as_ref()
+                            != Some(&request.model_selection),
+                        attachments_unsupported: (attachments || !request.attachments.is_empty())
+                            && !checked.provider.descriptor().capabilities.attachments,
+                    },
+                })
+            });
+        match obstacle.map(|obstacle| {
+            self.decide_admission(path, obstacle, &request.model_selection.provider)
+        }) {
+            None => {}
+            Some(AdmissionVerdict::Refuse(error) | AdmissionVerdict::Pause(error)) => {
+                return Err(error.into());
+            }
+            // Accepted as a failed Turn: the message stays, no provider work starts.
+            Some(AdmissionVerdict::FailTurn(error)) => {
+                state.fail_start(&mut decision.changes, session_id, turn_id, &error);
+                decision.effect = None;
+                return Ok(decision);
+            }
+            Some(AdmissionVerdict::Wait) => {
+                return Err("The provider is not ready. Send the message again.".into());
+            }
+        }
+        if !matches!(
+            path,
+            AdmissionPath::FollowUp | AdmissionPath::LimitContinuation
+        ) || !self.must_wait_for_background(state, session_id, launch, checked)
+        {
+            return Ok(decision);
+        }
+        // Preserve the runtime that still owns live tasks or their final output.
+        // Both manual and automatic claims go through the normal refusal path.
+        let Some(message) = decision.queue_instead.take() else {
+            return Err(limit_recovery::BACKGROUND_WAIT.into());
+        };
+        if state.is_side_chat(session_id) {
+            return Err(Refused::AtOnce {
+                error: "Wait for background work or stop it before sending.".into(),
+                session_id: None,
+            });
+        }
+        let session_id = session_id.clone();
+        let mut queued = self.queue_message(state, session_id.clone(), message)?;
+        queued.effect = Some(Effect::HoldQueueForTasks { session_id });
+        Ok(queued)
+    }
+}
+
+impl State {
+    /// Turn a decided follow-up, which always carries its Turn and its Session,
+    /// into one that failed before its provider ran.
+    fn fail_start(
+        &self,
+        changes: &mut [EntityUpdate],
+        session_id: &str,
+        turn_id: &str,
+        error: &str,
+    ) {
+        let timestamp = now();
+        for change in changes {
+            match change {
+                EntityUpdate::TurnChanged { turn, .. } if turn.id == turn_id => {
+                    turn.status = TurnStatus::Failed;
+                    turn.error = Some(error.into());
+                    turn.settled_at_ms = Some(timestamp);
+                }
+                EntityUpdate::SessionChanged { session } if session.id == session_id => {
+                    session.latest_turn_status = TurnStatus::Failed;
+                    session.last_activity_at_ms = timestamp;
+                    session.queue = bytebite_code_queue::hold_waiting(
+                        &session.queue,
+                        "The previous turn did not complete normally",
+                    );
+                    session.unread |= self.selected_session.as_deref() != Some(session_id);
+                }
+                _ => {}
+            }
+        }
     }
 }

@@ -1,6 +1,9 @@
+use super::admission::AdmissionPath;
+use super::command_decision::{AfterCommit, Decision, Refused};
+use super::continuation::FollowUp;
 use super::provider_registry::ProviderRegistry;
 use super::session_state::SessionState;
-use super::{Effect, Engine, State, id, now};
+use super::{Engine, State, id, now};
 use bytebite_code_contracts::{
     Command, CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, RestartContinuation,
     TurnStatus,
@@ -27,6 +30,7 @@ impl Drop for Countdown {
 }
 
 pub(super) struct Attempt<'a> {
+    pub command_id: &'a str,
     pub session_id: &'a str,
     pub turn_id: &'a str,
     pub ticket: Option<&'a str>,
@@ -225,25 +229,33 @@ impl Engine {
         }
     }
 
-    pub(super) fn can_cancel_restart(
+    pub(super) fn cancel_restart(
         &self,
         state: &State,
-        session_id: &str,
-        turn_id: &str,
-    ) -> bool {
+        session_id: String,
+        turn_id: String,
+    ) -> Result<Decision, Refused> {
         state
-            .restart_offer(session_id)
-            .is_some_and(|offer| offer.turn_id == turn_id && offer.countdown.is_some())
+            .restart_offer(&session_id)
+            .filter(|offer| offer.turn_id == turn_id && offer.countdown.is_some())
+            .ok_or("No continuation is scheduled for this turn.")?;
+        Ok(Decision {
+            turn_id: Some(turn_id),
+            after: AfterCommit {
+                disarm_restart: Some(session_id),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 
     pub(super) fn prepare_restart(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         attempt: Attempt<'_>,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         let Attempt {
+            command_id,
             session_id,
             turn_id,
             ticket,
@@ -252,7 +264,7 @@ impl Engine {
         let candidate = state.restart_offer(session_id).filter(|offer| {
             offer.turn_id == turn_id
                 && if prepared {
-                    offer.attempt.as_deref() == Some(receipt.command_id.as_str())
+                    offer.attempt.as_deref() == Some(command_id)
                 } else {
                     offer.attempt.is_none()
                 }
@@ -266,8 +278,7 @@ impl Engine {
                         })
                 })
         }) else {
-            receipt.error = Some("Continuation is no longer available.".into());
-            return None;
+            return Err("Continuation is no longer available.".into());
         };
         let chain = if let Some(ticket) = ticket {
             let timestamp = now();
@@ -279,8 +290,7 @@ impl Engine {
                     .is_none_or(|timer| timer.ticket != ticket)
                 || chain.len() >= MAX_ATTEMPTS
             {
-                receipt.error = Some("Automatic continuation is no longer scheduled.".into());
-                return None;
+                return Err("Automatic continuation is no longer scheduled.".into());
             }
             chain.push(timestamp);
             Some(chain)
@@ -288,35 +298,33 @@ impl Engine {
             None
         };
 
-        let effect = self.send_message(
+        let mut decision = self.send_follow_up(
             state,
-            receipt,
-            changes,
             session_id.into(),
             PROMPT.into(),
             None,
             Vec::new(),
-        );
-        if effect.is_some() {
-            if prepared {
-                for change in changes {
-                    if let EntityUpdate::TurnChanged { turn, .. } = change {
-                        turn.automatic_restart_chain = chain;
-                        break;
-                    }
+            FollowUp::UserMessage,
+        )?;
+        if prepared {
+            for change in &mut decision.changes {
+                if let EntityUpdate::TurnChanged { turn, .. } = change {
+                    turn.automatic_restart_chain = chain;
+                    break;
                 }
-            } else {
-                if let Some(offer) = state.restart_offer_mut(session_id) {
-                    offer.attempt = Some(receipt.command_id.clone());
-                    if ticket.is_none() {
-                        offer.countdown = None;
-                        offer.skip_automatic = true;
-                    }
-                }
-                self.publish_restart(state, session_id);
             }
+        } else {
+            if let Some(offer) = state.restart_offer_mut(session_id) {
+                offer.attempt = Some(command_id.into());
+                if ticket.is_none() {
+                    offer.countdown = None;
+                    offer.skip_automatic = true;
+                }
+            }
+            self.publish_restart(state, session_id);
         }
-        effect
+        decision.start = Some(AdmissionPath::RestartContinuation);
+        Ok(decision)
     }
 
     pub(super) fn finish_restart(

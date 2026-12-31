@@ -32,8 +32,8 @@ use bytebite_code_contracts::agent_calls::{
     AgentStart, SendMessageCall,
 };
 use bytebite_code_contracts::{
-    CommandReceipt, EngineEvent, EngineUpdate, EntityUpdate, InteractionMode, ModelSelection,
-    SteerStatus, TurnStatus, WorkModes,
+    EngineEvent, EngineUpdate, EntityUpdate, InteractionMode, ModelSelection, SteerStatus,
+    TurnStatus, WorkModes,
 };
 use bytebite_code_provider::{AGENT_SERVER, Provider};
 use sha2::{Digest, Sha256};
@@ -799,32 +799,28 @@ impl Engine {
         if let Some(refusal) = self.cannot_run(state, &send.session_id) {
             return Err(refusal);
         }
-        let mut receipt = command_receipt(&send.session_id);
-        let mut changes = vec![];
-        let effect = self.send_follow_up(
+        let decided = self.send_follow_up(
             state,
-            &mut receipt,
-            &mut changes,
             send.session_id.clone(),
             send.message.clone(),
             None,
             vec![],
             FollowUp::AgentMessage,
         );
-        let Some(mut effect) = effect.filter(|_| receipt.accepted) else {
-            let error = receipt.error.unwrap_or_default();
+        let refused = |error: String| {
             let obstacle = match state.admit_while_updating(&admission.provider_instance) {
                 Err(message) => Obstacle::ProviderUpdating(message),
                 Ok(()) => match state.admit_during_branch_switch(&session.summary.workspace) {
                     Err(message) => Obstacle::SavedTargetUnavailable(message),
                     // The target's next model or work mode is no longer offered.
-                    Ok(()) => {
-                        return Err(not_admitted(error, AgentAdmissionReason::ProviderChanged));
-                    }
+                    Ok(()) => return not_admitted(error, AgentAdmissionReason::ProviderChanged),
                 },
             };
-            return Err(self.refusal(obstacle, &provider));
+            self.refusal(obstacle, &provider)
         };
+        let decision = decided.map_err(|error| refused(error.error()))?;
+        let mut changes = decision.changes;
+        let mut effect = decision.effect.ok_or_else(endpoint_error)?;
         let Effect::Start {
             launch, request, ..
         } = &effect
@@ -1240,20 +1236,6 @@ fn attribute_item(changes: &mut [EntityUpdate], sender: &str) -> Result<String, 
             _ => None,
         })
         .ok_or_else(endpoint_error)
-}
-
-/// A receipt the engine's own commands fill; it is not saved.
-fn command_receipt(session_id: &str) -> CommandReceipt {
-    CommandReceipt {
-        provider_profile_id: None,
-        project_id: None,
-        command_id: format!("agent-message-{}", id()),
-        accepted: false,
-        session_id: Some(session_id.to_string()),
-        turn_id: None,
-        error: None,
-        archive_blocker: None,
-    }
 }
 
 fn not_admitted(message: String, reason: AgentAdmissionReason) -> AgentCallFailure {

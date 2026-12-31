@@ -3,12 +3,14 @@
 //! While you're away, which starts one before an idle Session's prompt cache expires, and
 //! When you return, which places one before the user's message to a stale Session.
 //! Every rule here reads state the engine already holds; nothing reads history.
+use super::admission::AdmissionPath;
+use super::command_decision::{Decision, Refused};
 use super::session_state::SessionState;
-use super::{Effect, Engine, State, continuation::FollowUp, id, now};
+use super::{Engine, State, continuation::FollowUp, id, now};
 use bytebite_code_contracts::{
-    COMPACTION_FLOOR_TOKENS, Command, CommandReceipt, Compaction, CompactionState,
-    CompactionTrigger, EntityUpdate, IDLE_COMPACTION_SETTING_KEY, IdleCompaction, Item, ItemKind,
-    QueuedMessage, SkillSelection, Turn, TurnStatus,
+    COMPACTION_FLOOR_TOKENS, Command, Compaction, CompactionState, CompactionTrigger, EntityUpdate,
+    IDLE_COMPACTION_SETTING_KEY, IdleCompaction, Item, ItemKind, QueuedMessage, SkillSelection,
+    Turn, TurnStatus,
 };
 
 /// The message an automatic compaction sends.
@@ -349,16 +351,13 @@ impl Engine {
     /// While you're away: start the compaction its wake asks for, if the
     /// Session is still idle and its cache still lives. A refusal skips this
     /// idle spell; the wake stays spent until another Turn completes.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn compact_idle_session(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         target: (&str, &str),
         ticket: Option<&str>,
         admitted: bool,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         let (session_id, turn_id) = target;
         let now_ms = now();
         let ticket_matched = state
@@ -397,30 +396,28 @@ impl Engine {
             if ticket_matched {
                 state.update_live(session_id, |live| live.compaction_wake = None);
             }
-            receipt.error = Some(NOT_IDLE.into());
-            return None;
+            return Err(NOT_IDLE.into());
         }
-        self.send_follow_up(
+        let mut decision = self.send_follow_up(
             state,
-            receipt,
-            changes,
             session_id.into(),
             COMMAND.into(),
             None,
             Vec::new(),
             FollowUp::IdleCompaction,
-        )
+        )?;
+        decision.start = Some(AdmissionPath::IdleCompaction);
+        Ok(decision)
     }
 
     /// An automatic compaction Turn starts. When you return, the user's
     /// message waits as the first queued entry behind it, in one transition.
     pub(super) fn start_automatic_compaction(
         &self,
-        changes: &mut Vec<EntityUpdate>,
         session: &SessionState,
         mut started: super::turn_start::StartedTurn,
         waiting: Option<QueuedMessage>,
-    ) -> (String, Effect) {
+    ) -> Decision {
         let mut summary = session.summary.clone();
         bytebite_code_queue::clear_stale_pause(&mut summary.queue);
         if let Some(entry) = waiting {
@@ -432,7 +429,7 @@ impl Engine {
         summary.limit = None;
         let turn_id = started.turn.id.clone();
         let session_id = summary.id.clone();
-        changes.extend([
+        let mut changes = vec![
             EntityUpdate::TurnChanged {
                 session_id: session_id.clone(),
                 turn: started.turn,
@@ -442,11 +439,16 @@ impl Engine {
                 item: started.item,
             },
             EntityUpdate::SessionChanged { session: summary },
-        ]);
+        ];
         if let Some(item) = started.compaction.take() {
             changes.push(EntityUpdate::ItemChanged { session_id, item });
         }
-        (turn_id, started.effect)
+        Decision {
+            turn_id: Some(turn_id),
+            changes,
+            effect: Some(started.effect),
+            ..Default::default()
+        }
     }
 }
 

@@ -1,10 +1,10 @@
-use super::admission::Obstacle;
-use super::command_decision::{Decision, Refused};
+use super::admission::{AdmissionPath, Obstacle};
+use super::command_decision::{Decision, Given, Refused};
 use super::turn_start::{NewTurn, RuntimeModeLabel, StartedTurn};
 use super::{Effect, Engine, State, attachments, draft, id, model_memory, now, provider_checks};
 use bytebite_code_contracts::{
-    CommandReceipt, CompactionTrigger, EntityUpdate, InteractionMode, ModelSelection,
-    PermissionLevel, TurnStatus, WorkModes,
+    CompactionTrigger, EntityUpdate, InteractionMode, ModelSelection, PermissionLevel, TurnStatus,
+    WorkModes,
 };
 use std::path::PathBuf;
 
@@ -131,53 +131,90 @@ impl Engine {
         })
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// The user's message to an existing Session, a retry of one whose new
+    /// worktree was not created included.
     pub(super) fn send_message(
         &self,
-        state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
+        state: &mut State,
         session_id: String,
         text: String,
-        attachments: Option<&attachments::LoadAttachments>,
-        skills: Vec<bytebite_code_contracts::SkillSelection>,
-    ) -> Option<Effect> {
-        self.send_follow_up(
+        given: Given<'_>,
+    ) -> Result<Decision, Refused> {
+        let reads = given.reads;
+        if given.checked
+            && reads.reviewed_transcript.is_none()
+            && state
+                .sessions
+                .get(&session_id)
+                .is_some_and(|s| s.summary.external_origin.is_some())
+        {
+            return Err(Refused::AtOnce {
+                error: "Review the imported conversation before sending.".into(),
+                session_id: None,
+            });
+        }
+        let attachments = given.attachments.as_ref();
+        let mut decision = self.send_follow_up(
             state,
-            receipt,
-            changes,
-            session_id,
-            text,
+            session_id.clone(),
+            text.clone(),
             attachments,
-            skills,
+            given.skills.clone(),
             FollowUp::UserMessage,
-        )
+        )?;
+        if let Some(Effect::Start {
+            launch, request, ..
+        }) = &mut decision.effect
+        {
+            launch.reviewed_transcript = reads.reviewed_transcript.clone();
+            let summary = &state.sessions[&session_id].summary;
+            if let Some(target) = self.retry_target(state, reads, summary)? {
+                launch.workspace = PathBuf::from(&target.admission_workspace);
+                for change in &mut decision.changes {
+                    if let EntityUpdate::SessionChanged { session } = change
+                        && session.id == session_id
+                    {
+                        session.workspace = target.session_workspace.clone();
+                        session.worktree = target.binding.clone().map(Box::new);
+                    }
+                }
+                decision.worktree = target.provision;
+            }
+            decision.queue_instead = Some(bytebite_code_queue::Command::Enqueue {
+                stopping_turn_id: None,
+                attachments: attachments.and_then(attachments::LoadAttachments::summaries),
+                skills: given.skills,
+                entry_id: id(),
+                text,
+                selection: request.model_selection.clone(),
+                timestamp: now(),
+            });
+        }
+        if !given.checked {
+            self.disarm_restart(state, &session_id);
+        }
+        decision.start = Some(AdmissionPath::FollowUp);
+        decision.after.new_work = Some(session_id);
+        Ok(decision)
     }
 
     #[allow(clippy::too_many_arguments)]
     pub(super) fn send_follow_up(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: String,
         mut text: String,
         mut attachments: Option<&attachments::LoadAttachments>,
         mut skills: Vec<bytebite_code_contracts::SkillSelection>,
         kind: FollowUp<'_>,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         if let Some(error) = &state.runtime_recovery_error {
-            receipt.error = Some(Obstacle::RecoveryFailed(error.to_string()).refusal());
-            return None;
+            return Err(Obstacle::RecoveryFailed(error.to_string()).refusal().into());
         }
         if text.trim().is_empty() && attachments.is_none() && skills.is_empty() {
-            receipt.error = Some("Enter a message".into());
-            return None;
+            return Err("Enter a message".into());
         }
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
+        let session = state.sessions.get(&session_id).ok_or("Session not found")?;
         if let Some(parent) = &session.summary.side_chat_parent_id
             && (session.summary.side_chat_expires_at_ms.is_some()
                 || state.sessions.get(parent).is_none_or(|p| {
@@ -188,31 +225,22 @@ impl Engine {
                             .is_none_or(|(_, modes)| modes != session.summary.next_work_modes)
                 }))
         {
-            receipt.error =
-                Some("Side chat closed or permissions changed. Open a new Side chat.".into());
-            return None;
+            return Err("Side chat closed or permissions changed. Open a new Side chat.".into());
         }
         if let Err(message) = state.admit_while_updating(&session.summary.provider_instance) {
-            receipt.error = Some(Obstacle::ProviderUpdating(message).refusal());
-            return None;
+            return Err(Obstacle::ProviderUpdating(message).refusal().into());
         }
         // Startup is still removing the worktree a stopped launch left; once
         // it ends, the binding is `notCreated` and the message makes it again.
         // Asked first: that cleanup also holds the folder against other work.
         if state.recovering_worktrees.contains(&session_id) {
-            receipt.error = Some(STILL_WORKING.into());
-            return None;
+            return Err(STILL_WORKING.into());
         }
-        if let Err(message) = state.admit_during_branch_switch(&session.summary.workspace) {
-            receipt.error = Some(message);
-            return None;
-        }
+        state.admit_during_branch_switch(&session.summary.workspace)?;
         if matches!(kind, FollowUp::UserMessage | FollowUp::AgentMessage)
             && !session.summary.queue.entries.is_empty()
         {
-            receipt.error =
-                Some("Resume or remove queued messages before sending another message".into());
-            return None;
+            return Err("Resume or remove queued messages before sending another message".into());
         }
         // A new worktree that was not created never reached the provider: its
         // retry opens the provider conversation afresh (GEN-74).
@@ -234,10 +262,7 @@ impl Engine {
             }
             None if matches!(kind, FollowUp::UserMessage) && session.summary.fork.is_some() => {
                 let fork = session.summary.fork.as_ref().expect("fork lineage");
-                if let Err(reason) = state.validate_fork(fork, &session.summary.provider_instance) {
-                    receipt.error = Some(reason);
-                    return None;
-                }
+                state.validate_fork(fork, &session.summary.provider_instance)?;
                 None
             }
             None if session.summary.side_chat_parent_id.is_some() => {
@@ -253,17 +278,16 @@ impl Engine {
                         .ok()
                 });
                 if prefix.is_none() {
-                    receipt.error =
-                        Some("Could not restore Side chat context. Start a new Side chat.".into());
-                    return None;
+                    return Err(
+                        "Could not restore Side chat context. Start a new Side chat.".into(),
+                    );
                 }
                 side_opening = prefix;
                 None
             }
             None if Self::not_created(&session.summary).is_some() => None,
             None => {
-                receipt.error = Some("This session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
-                return None;
+                return Err("This session cannot be continued because its provider conversation was not confirmed. Start a new session.".into());
             }
         };
         if state
@@ -271,8 +295,7 @@ impl Engine {
             .adapter(&session.summary.provider_instance)
             .is_none()
         {
-            receipt.error = Some(Obstacle::ProviderInstanceUnavailable.refusal());
-            return None;
+            return Err(Obstacle::ProviderInstanceUnavailable.refusal().into());
         }
         if session
             .detail
@@ -281,22 +304,19 @@ impl Engine {
             .is_some_and(|t| t.status.is_active())
             || state.deleting_sessions.contains(&session_id)
         {
-            receipt.error = Some(STILL_WORKING.into());
-            return None;
+            return Err(STILL_WORKING.into());
         }
         if !Self::valid_work_modes(
             state,
             &session.summary.provider_instance,
             session.summary.next_work_modes.as_ref(),
         ) {
-            receipt.error = Some("The selected work mode is no longer supported".into());
-            return None;
+            return Err("The selected work mode is no longer supported".into());
         }
         let workspace = PathBuf::from(&session.summary.workspace);
         let previous = session.detail.turns.last();
         if previous.is_none() && session.summary.fork.is_none() {
-            receipt.error = Some("This session has no turn to continue.".into());
-            return None;
+            return Err("This session has no turn to continue.".into());
         };
         let selection = session
             .summary
@@ -316,23 +336,19 @@ impl Engine {
             && provider_checks::session_catalog(state, &session.summary)
                 .is_none_or(|(availability, _)| !selection.matches_catalog(&availability.models))
         {
-            receipt.error = Some("Choose an available model before continuing this import".into());
-            return None;
+            return Err("Choose an available model before continuing this import".into());
         }
         if session.summary.next_model_selection.is_some()
             && provider_checks::session_catalog(state, &session.summary)
                 .is_some_and(|(availability, _)| !selection.matches_catalog(&availability.models))
         {
-            receipt.error =
-                Some("The selected model or reasoning effort is no longer supported".into());
-            return None;
+            return Err("The selected model or reasoning effort is no longer supported".into());
         }
         let (Ok(turn_position), Ok(item_position)) = (
             u32::try_from(session.next_turn),
             u32::try_from(session.next_item),
         ) else {
-            receipt.error = Some("History position limit reached".into());
-            return None;
+            return Err("History position limit reached".into());
         };
         let timestamp = now();
         let only_text = attachments.is_none() && skills.is_empty();
@@ -416,12 +432,7 @@ impl Engine {
             request.text.insert_str(0, opening);
         }
         if compaction.is_some() {
-            let (turn_id, effect) =
-                self.start_automatic_compaction(changes, session, started, waiting);
-            receipt.accepted = true;
-            receipt.session_id = Some(session_id);
-            receipt.turn_id = Some(turn_id);
-            return Some(effect);
+            return Ok(self.start_automatic_compaction(session, started, waiting));
         }
         let StartedTurn {
             turn,
@@ -440,7 +451,7 @@ impl Engine {
         summary.last_activity_at_ms = timestamp;
         // A direct send passes no waiting entry, so an automatic pause left here holds nothing.
         bytebite_code_queue::clear_stale_pause(&mut summary.queue);
-        changes.extend([
+        let mut changes = vec![
             EntityUpdate::TurnChanged {
                 session_id: session_id.clone(),
                 turn,
@@ -450,16 +461,15 @@ impl Engine {
                 item,
             },
             EntityUpdate::SessionChanged { session: summary },
-        ]);
+        ];
         if let Some(item) = compaction {
-            changes.push(EntityUpdate::ItemChanged {
-                session_id: session_id.clone(),
-                item,
-            });
+            changes.push(EntityUpdate::ItemChanged { session_id, item });
         }
-        receipt.accepted = true;
-        receipt.session_id = Some(session_id);
-        receipt.turn_id = Some(turn_id);
-        Some(effect)
+        Ok(Decision {
+            turn_id: Some(turn_id),
+            changes,
+            effect: Some(effect),
+            ..Default::default()
+        })
     }
 }

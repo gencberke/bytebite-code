@@ -5,8 +5,13 @@
 //! summary after every committed change. A claim is one follow-up that is
 //! admitted only while the limited Turn is still the latest, so a wake, a
 //! click and a restart start at most one continuation.
+use super::command_decision::{Decision, Refused};
 use super::{
-    Effect, Engine, State, admission::Obstacle, continuation::FollowUp, now, session_wake::Wake,
+    Engine, State,
+    admission::{AdmissionPath, Obstacle},
+    continuation::FollowUp,
+    now,
+    session_wake::Wake,
 };
 use bytebite_code_contracts::{
     AUTO_RESUME_LIMITED_SETTING_KEY, Command, CommandReceipt, EntityUpdate, LimitContinuation,
@@ -159,16 +164,11 @@ impl Engine {
     pub(super) fn set_limit_auto_resume(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         target: (&str, &str),
         enabled: bool,
-    ) {
+    ) -> Result<Decision, Refused> {
         let (session_id, turn_id) = target;
-        let Some(session) = state.sessions.get(session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
-        };
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
         let (Some(limit), Some(latest)) = (
             session
                 .summary
@@ -181,30 +181,28 @@ impl Engine {
                 .last()
                 .filter(|turn| turn.id == turn_id),
         ) else {
-            receipt.error = Some("This turn is no longer stopped by a usage limit.".into());
-            return;
+            return Err("This turn is no longer stopped by a usage limit.".into());
         };
         let auto_resume_at_ms = if enabled {
             let settled = latest.settled_at_ms.unwrap_or(latest.started_at_ms);
             let Some(at) = armable(settled, limit.resets_at_ms, now()) else {
-                receipt.error = Some(
-                    if limit.resets_at_ms.is_some() {
-                        "The reported reset time cannot be used to resume automatically."
-                    } else {
-                        "The provider did not report when this limit resets."
-                    }
-                    .into(),
-                );
-                return;
+                return Err(if limit.resets_at_ms.is_some() {
+                    "The reported reset time cannot be used to resume automatically."
+                } else {
+                    "The provider did not report when this limit resets."
+                }
+                .into());
             };
             Some(at)
         } else {
             None
         };
-        receipt.accepted = true;
-        receipt.turn_id = Some(turn_id.into());
+        let mut decision = Decision {
+            turn_id: Some(turn_id.into()),
+            ..Default::default()
+        };
         if limit.auto_resume_at_ms == auto_resume_at_ms && limit.obstacle.is_none() {
-            return;
+            return Ok(decision);
         }
         let mut summary = session.summary.clone();
         summary.limit = Some(Box::new(SessionLimit {
@@ -212,7 +210,9 @@ impl Engine {
             obstacle: None,
             ..limit.as_ref().clone()
         }));
-        changes.push(EntityUpdate::SessionChanged { session: summary });
+        let change = EntityUpdate::SessionChanged { session: summary };
+        decision.changes.push(change);
+        Ok(decision)
     }
 
     /// Start the one continuation of a limited Turn: by the user's Resume, or by
@@ -220,19 +220,13 @@ impl Engine {
     pub(super) fn claim_limit(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         target: (&str, &str),
         ticket: Option<&str>,
-    ) -> Option<Effect> {
+    ) -> Result<Decision, Refused> {
         let (session_id, turn_id) = target;
-        let Some(session) = state.sessions.get(session_id) else {
-            receipt.error = Some("Session not found".into());
-            return None;
-        };
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
         if session.summary.side_chat_parent_id.is_some() {
-            receipt.error = Some("Send a new side question to continue.".into());
-            return None;
+            return Err("Send a new side question to continue.".into());
         }
         let limited = session
             .summary
@@ -244,27 +238,21 @@ impl Engine {
                     turn.id == turn_id && turn.status == TurnStatus::Failed && turn.limit.is_some()
                 })
             });
-        let Some(limit) = limited else {
-            receipt.error = Some("This turn is no longer stopped by a usage limit.".into());
-            return None;
-        };
+        let limit = limited.ok_or("This turn is no longer stopped by a usage limit.")?;
         if let Some(ticket) = ticket {
             let scheduled = state
                 .live(session_id)
                 .and_then(|live| live.limit_wake.as_ref())
                 .is_some_and(|wake| wake.ticket == ticket);
             if !scheduled || limit.auto_resume_at_ms.is_none() {
-                receipt.error = Some("Automatic resume is no longer scheduled.".into());
-                return None;
+                return Err("Automatic resume is no longer scheduled.".into());
             }
             if limit.auto_resume_at_ms.is_some_and(|at| at > now()) {
-                receipt.error = Some(NOT_DUE.into());
-                return None;
+                return Err(NOT_DUE.into());
             }
         }
         if session.summary.pending_requests > 0 || session.summary.pending_questions > 0 {
-            receipt.error = Some("Answer the waiting request first.".into());
-            return None;
+            return Err("Answer the waiting request first.".into());
         }
         // A limit before provider work left the original input owed.
         // Retry its exact input with the same child line in history.
@@ -277,34 +265,28 @@ impl Engine {
         let prompt = match attempt {
             Some(entry) => match &entry.delegated_task_ids {
                 Some(ids) => {
-                    match super::delegated_tasks::start_delivery(state, &entry.id, ids, true) {
-                        Ok((text, _)) => Some(text),
-                        Err(error) => {
-                            receipt.error = Some(error);
-                            return None;
-                        }
-                    }
+                    let delivery =
+                        super::delegated_tasks::start_delivery(state, &entry.id, ids, true)?;
+                    Some(delivery.0)
                 }
                 None => Some(entry.text.clone()),
             },
             None => None,
         };
-        let effect = self.send_follow_up(
+        let mut decision = self.send_follow_up(
             state,
-            receipt,
-            changes,
             session_id.into(),
             prompt.unwrap_or_else(|| PROMPT.into()),
             None,
             Vec::new(),
             FollowUp::LimitContinuation { retry: attempt },
         )?;
-        for change in changes.iter_mut() {
+        for change in &mut decision.changes {
             if let EntityUpdate::SessionChanged { session } = change
                 && attempt.is_some()
                 && let Some(entry) = session.queue.entries.first_mut()
             {
-                entry.delivery_turn_id.clone_from(&receipt.turn_id);
+                entry.delivery_turn_id.clone_from(&decision.turn_id);
             }
             match change {
                 EntityUpdate::TurnChanged { turn, .. } => {
@@ -326,7 +308,8 @@ impl Engine {
                 _ => {}
             }
         }
-        Some(effect)
+        decision.start = Some(AdmissionPath::LimitContinuation);
+        Ok(decision)
     }
 
     /// After an automatic claim was refused: keep the arm through shutdown,
