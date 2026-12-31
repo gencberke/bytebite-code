@@ -112,17 +112,17 @@ fn typed_answer_survives_navigation_and_stream_gap_only_for_the_same_prompt(
         }]})).unwrap());
         let mut responses=Responses::default();
         let target=responses.dock(&session).targets.remove(0);
-        responses.prepare(target.clone(),&session,window,cx);
+        responses.prepare(target.clone(),&session.session_id, session.sequence, window, cx);
         responses.forms[&target.key].editors[0].as_ref().unwrap().update(cx,|editor,cx|editor.set_value("topic",window,cx));
         let mut other=control("two",None);
         other.pending_requests=session.pending_requests.clone();
         let second=responses.dock(&other).targets.remove(0);
-        responses.prepare(second.clone(),&other,window,cx);
+        responses.prepare(second.clone(),&other.session_id, other.sequence, window, cx);
         assert_eq!(responses.forms[&second.key].answers(cx).unwrap()[0].text,"");
         responses.reconnect("engine");
         session.sequence+=1;
         responses.reconcile(&session);
-        responses.prepare(target.clone(),&session,window,cx);
+        responses.prepare(target.clone(),&session.session_id, session.sequence, window, cx);
         let answers=responses.forms[&target.key].answers(cx);
         assert!(matches!(target.command("cmd".into(),None,answers),Some(Command::AnswerQuestion{session_id,answers,..}) if session_id=="one" && answers[0].text=="topic"));
         let command=target.command("cmd".into(),None,responses.forms[&target.key].answers(cx)).unwrap();
@@ -137,7 +137,7 @@ fn typed_answer_survives_navigation_and_stream_gap_only_for_the_same_prompt(
         session.pending_requests[0].question.as_mut().unwrap().questions[0].prompt="Which directory?".into();
         responses.reconcile(&session);
         let revised=responses.dock(&session).targets.remove(0);
-        responses.prepare(revised.clone(),&session,window,cx);
+        responses.prepare(revised.clone(),&session.session_id, session.sequence, window, cx);
         assert_eq!(responses.forms[&revised.key].answers(cx).unwrap()[0].text,"");
         responses.reconnect("restarted");
         assert!(responses.forms.is_empty());
@@ -169,7 +169,13 @@ fn submitted_text_marks_unvisited_steps_by_question_id(cx: &mut gpui::TestAppCon
         );
         let mut responses = Responses::default();
         let target = responses.dock(&session).targets.remove(0);
-        responses.prepare(target.clone(), &session, window, cx);
+        responses.prepare(
+            target.clone(),
+            &session.session_id,
+            session.sequence,
+            window,
+            cx,
+        );
         let form = responses.forms.get_mut(&target.key).unwrap();
         assert!(!form.answered(0, cx));
         assert!(!form.answered(1, cx));
@@ -202,7 +208,13 @@ fn large_local_group_preserves_early_text_until_the_last_required_answer(
             Some(serde_json::from_value(json!({"questions":questions})).unwrap());
         let mut responses = Responses::default();
         let target = responses.dock(&session).targets.remove(0);
-        responses.prepare(target.clone(), &session, window, cx);
+        responses.prepare(
+            target.clone(),
+            &session.session_id,
+            session.sequence,
+            window,
+            cx,
+        );
         let form = responses.forms.get_mut(&target.key).unwrap();
         let text = "é".repeat(32_768) + "!";
         form.editors[0].as_ref().unwrap().update(cx, |editor, cx| {
