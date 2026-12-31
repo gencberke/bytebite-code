@@ -217,18 +217,21 @@ export function analyze(record) {
   const metrics = {}
   const missing = []
   const start = first(history ? 'scrollUp' : panes || preview ? 'setup' : 'toggle')
+  const lateStart = recovery.at + 30000
+  const lateEnd = recovery.at + 60000
   const phases = {
     ...previewPhases,
     idle: [samples.filter((s) => s.at < start.at)],
-    recovery: [samples.filter((s) => s.at >= recovery.at)]
+    recovery: [samples.filter((s) => s.at >= recovery.at)],
+    lateRecovery: [samples.filter((s) => s.at >= lateStart && s.at <= lateEnd)]
   }
   require(samples[0]?.at <= idle.at + 1000 && samples.at(-1)?.at >= after60.at - 1000, 'insufficient sample coverage')
   for (const { name, rows } of active) (phases[name] ??= []).push(rows)
   // A fixed point on the interrupted conversation, before navigation.
   // This is a short recovery observation, not proof of a settled plateau.
   const checkpoints = [
-    ['after30MiB', recovery.at + 30000],
-    ['after60MiB', recovery.at + 60000]
+    ['after30MiB', lateStart],
+    ['after60MiB', lateEnd]
   ]
   if (record.route && !history && !panes && !preview) {
     for (const mark of record.marks.filter((m) => m.name === 'interrupted' && m.round > 0)) {

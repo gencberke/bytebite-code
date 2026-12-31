@@ -75,7 +75,10 @@ receives a private database copy, using copy-on-write when available.
 Use the active samples for each screen and round. Exclude warm-up,
 setup, idle and recovery waits from active medians. The full run also
 reports idle, sampled peak and 30/60-second recovery after the final
-interaction. Compare like routes only. Keep the raw provider counts,
+interaction. On the stream route, `idle` measures the animated new session.
+`lateRecovery` measures seconds 30 through 60 after the last interruption,
+a subset of `recovery`. Other routes use the same interval after their own
+final interaction. Compare like routes only. Keep the raw provider counts,
 missing metrics and excluded pairs alongside differences and ranges.
 
 Read the timestamped folder under artifacts/native-rust/. The run manifest

@@ -112,6 +112,28 @@ test('active samples stay on their screen and round, with no setup or recovery i
   assert.deepEqual(summarize([{ number: 1, tauri: single, gpui: run }]).matched, [])
 })
 
+test('late recovery isolates seconds 30 to 60 from animated idle and early cleanup', () => {
+  const run = replay()
+  const start = run.marks.find((m) => m.name === 'interrupted').at
+  for (const sample of run.samples) {
+    const elapsed = sample.at - start
+    if (elapsed < 0) continue
+    const [host, helper, provider] = sample.rows
+    host.cpuMs = 5000 + Math.min(elapsed, 30000) + Math.max(0, elapsed - 30000) / 100
+    helper.cpuMs = 5000
+    provider.cpuMs = 5000 + elapsed / 10
+    if (elapsed < 30000) host.footprintBytes = 1000 * 1024 ** 2
+  }
+  analyze(run)
+  assert.equal(run.status, 'measured')
+  assert.equal(run.metrics['app.lateRecovery.cpuPercent'], 1)
+  assert.equal(run.metrics['app.lateRecovery.peakMiB'], 901)
+  assert.equal(run.metrics['app.recovery.cpuPercent'], 50.5)
+  assert.equal(run.metrics['app.idle.cpuPercent'], 20)
+  assert.equal(run.metrics['provider.lateRecovery.cpuPercent'], 10)
+  assert.equal(run.metrics['total.lateRecovery.cpuPercent'], 11)
+})
+
 test('a missing energy reading or a helper counter reset omits just the affected scores', () => {
   const run = replay()
   const [host, helper] = run.samples.find((s) => s.at === 8000).rows

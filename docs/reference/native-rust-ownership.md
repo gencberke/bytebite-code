@@ -466,6 +466,25 @@ This is a window latency improvement, not constant-time storage.
 A timed-out Side chat check left the original ID unresolved and the
 cursor in place. A subsequent explicit check retired it once.
 
+#### Animated idle and late recovery
+
+The pre-tuning driver `8965bd7e` and beta `8e353f04` have one matched
+pair in `artifacts/native-rust/2026-12-31T01-00-32.519Z`. The second
+pair was excluded. CPU below uses a single core as 100%.
+
+| Phase | Beta | Pre-tuning Rust |
+| --- | ---: | ---: |
+| Animated new session, app | 4.637% | 6.046% |
+| Stream, app | 25.290% | 15.619% |
+| Seconds 30–60 after Stop, app | 0.164% | 0.010% |
+| Same interval, app plus scripted provider | 0.487% | 0.313% |
+
+The desktop render count stayed at 667 between the two recovery marks.
+The scripted provider accounted for 0.303% CPU during this interval on
+Rust. The animated screen remains the idle optimization target. Use
+`lateRecovery` in new runs to report quiet conversations separately.
+These baseline readings do not qualify the subsequent driver `71271b71`.
+
 #### Rejected optimization
 
 A trial isolated the toolbar during an active Turn. The window received
