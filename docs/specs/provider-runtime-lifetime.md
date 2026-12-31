@@ -54,7 +54,9 @@ Background task states:
 
 The output tail keeps the most recent 256 KiB with a count of what was dropped,
 and says whether the provider reports output while the task runs or only at its
-end.
+end. Output added to a live task is saved beside its record, before it is shown,
+and joins the record after 64 KiB or 512 additions or when the record changes.
+An older build reads the tail without additions that have not joined it yet.
 
 ## States and transitions
 

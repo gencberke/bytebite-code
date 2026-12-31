@@ -1,5 +1,6 @@
 use super::attachment_content::{FILE_LIMIT, PREVIEW_LIMIT};
 use super::command_decision::Refused;
+use super::prepared_statements::PreparedStatements;
 use super::{Engine, State, attachment_content, id};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytebite_code_contracts::{
@@ -77,7 +78,9 @@ pub(super) fn collect_rows<P: Params>(
     sql: &str,
     params: P,
 ) -> Result<Vec<(String, String)>, String> {
-    let mut statement = connection.prepare(sql).map_err(|error| error.to_string())?;
+    let mut statement = connection
+        .prepare_cached(sql)
+        .map_err(|error| error.to_string())?;
     let rows = statement
         .query_map(params, |row| {
             Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
@@ -937,6 +940,18 @@ fn continued_steer_owner<'a>(
         .then_some(steer.item_id.as_str())
 }
 
+/// Whether any queued message of the Session holds a saved attachment. Most
+/// Session changes find none and leave the queue alone.
+fn queued_attachments_saved(tx: &rusqlite::Transaction<'_>, session: &str) -> Result<bool, String> {
+    tx.query_row_prepared(
+        "SELECT EXISTS(SELECT 1 FROM message_attachments
+         WHERE session_id=?1 AND item_id IS NULL AND queued_message_id IS NOT NULL)",
+        [session],
+        |row| row.get(0),
+    )
+    .map_err(|error| error.to_string())
+}
+
 pub(super) fn claim(
     tx: &rusqlite::Transaction<'_>,
     updates: &[EntityUpdate],
@@ -948,7 +963,7 @@ pub(super) fn claim(
         {
             let previous_owner = continued_steer_owner(updates, item);
             for attachment in attachments {
-                let count = tx.execute(
+                let count = tx.execute_prepared(
                     "UPDATE message_attachments SET session_id=?2, item_id=?3, queued_message_id=NULL
                      WHERE id=?1 AND metadata=?4 AND (session_id=?2 OR (session_id IS NULL AND ?5=0))
                      AND (item_id IS NULL OR item_id=?3 OR item_id=?6)",
@@ -961,10 +976,17 @@ pub(super) fn claim(
         }
     }
     for update in updates {
-        if let EntityUpdate::SessionChanged { session } = update {
+        if let EntityUpdate::SessionChanged { session } = update
+            && (queued_attachments_saved(tx, &session.id)?
+                || session
+                    .queue
+                    .entries
+                    .iter()
+                    .any(|entry| entry.attachments.iter().flatten().next().is_some()))
+        {
             for entry in &session.queue.entries {
                 for attachment in entry.attachments.iter().flatten() {
-                    let count = tx.execute(
+                    let count = tx.execute_prepared(
                         "UPDATE message_attachments SET queued_message_id=?2 WHERE id=?1 AND session_id=?3
                          AND metadata=?4 AND item_id IS NULL AND (queued_message_id IS NULL OR queued_message_id=?2)",
                         params![attachment.id, entry.id, session.id, encode(attachment)?],
@@ -989,7 +1011,7 @@ pub(super) fn claim(
                      AND id NOT IN (SELECT value FROM json_each(?3))",
                     params![session.id, entry.id, &kept],
                 )?);
-                tx.execute(
+                tx.execute_prepared(
                     "DELETE FROM message_attachments WHERE session_id=?1 AND queued_message_id=?2
                      AND id NOT IN (SELECT value FROM json_each(?3))",
                     params![session.id, entry.id, &kept],
@@ -1011,7 +1033,7 @@ pub(super) fn claim(
                  AND queued_message_id NOT IN (SELECT value FROM json_each(?2))",
                 params![session.id, &ids_json],
             )?);
-            tx.execute(
+            tx.execute_prepared(
                 "DELETE FROM message_attachments WHERE session_id=?1 AND queued_message_id IS NOT NULL
                  AND queued_message_id NOT IN (SELECT value FROM json_each(?2))",
                 params![session.id, &ids_json],

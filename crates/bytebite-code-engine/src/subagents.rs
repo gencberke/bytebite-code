@@ -415,6 +415,7 @@ impl Engine {
             event,
             true,
             Some(&item_id),
+            &mut None,
         );
     }
 

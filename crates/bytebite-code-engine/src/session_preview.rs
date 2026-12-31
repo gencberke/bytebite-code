@@ -1,3 +1,4 @@
+use super::prepared_statements::PreparedStatements;
 use bytebite_code_contracts::ApprovalRequest;
 use rusqlite::{Connection, OptionalExtension};
 
@@ -46,7 +47,7 @@ pub(super) fn request(request: &ApprovalRequest) -> String {
 
 pub(super) fn saved(db: &Connection, session_id: &str) -> Result<Option<String>, String> {
     let previews: Option<[Option<String>; 4]> = db
-        .query_row(
+        .query_row_prepared(
             "SELECT
               CASE WHEN turn.status='\"failed\"' AND length(CAST(error.preview AS BLOB))<=512 THEN error.preview END,
               CASE WHEN length(CAST(reply.preview AS BLOB))<=512 THEN reply.preview END,

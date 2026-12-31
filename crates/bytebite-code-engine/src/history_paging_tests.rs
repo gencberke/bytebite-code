@@ -3092,8 +3092,8 @@ fn sidebar_preview_streams_prioritizes_requests_and_reopens_saved_text() {
         },
     );
     assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
-        matches!(event.update, EngineUpdate::SessionChanged { session }
-            if session.latest_turn_preview.as_deref() == Some("First reply"))
+        matches!(event.update, EngineUpdate::SessionPreviewChanged { preview, .. }
+            if preview.as_deref() == Some("First reply"))
     }));
 
     engine.ingest(
@@ -5646,7 +5646,7 @@ fn live_output_prefix_survives_only_uninterrupted_appends() {
         .unwrap();
     assert!(prefix.text.starts_with("😀Z"));
     assert_eq!(prefix.total_bytes, trimmed.byte_length);
-    let replacement = |completed| ProviderEvent::ItemUpdated {
+    let replacement = |completed, output: &str| ProviderEvent::ItemUpdated {
         completed,
         reference: reference.into(),
         item_kind: ItemKind::CommandExecution,
@@ -5658,19 +5658,19 @@ fn live_output_prefix_survives_only_uninterrupted_appends() {
             } else {
                 WorkStatus::Running
             },
-            output: body.clone(),
+            output: output.into(),
             output_dropped_bytes: 0,
             changes: vec![],
             action: None,
         }),
     };
-    engine.ingest(&session, &turn, replacement(false));
+    engine.ingest(&session, &turn, replacement(false, &body));
     stale(trimmed.text_ref, window(0));
     let same_length = output().text_ref;
-    engine.ingest(&session, &turn, replacement(false));
+    engine.ingest(&session, &turn, replacement(false, &body.replace('Z', "Y")));
     stale(same_length, window(0));
     let live = output().text_ref;
-    engine.ingest(&session, &turn, replacement(true));
+    engine.ingest(&session, &turn, replacement(true, &body));
     stale(live, window(0));
     assert_eq!(
         engine
@@ -7246,6 +7246,42 @@ fn saved_search_bounds_results_and_recovers_from_a_failed_read() {
     assert_eq!(results.messages[0].session_id, "older-35");
     assert_eq!(results.messages[0].find_query, "İstanbul");
     assert!(search(&engine, "unmatched").messages.is_empty());
+
+    // A replaced query stops at once, answers nothing and leaves the Sessions
+    // it finished in the index, so the next query has less left to read.
+    let checks = |engine: &Engine, limit: usize| {
+        let checks = std::cell::Cell::new(0);
+        let results = engine.search_sessions_until_cancelled(
+            SessionSearchQuery {
+                query: "istanbul".into(),
+                active_session_id: Some("session-1".into()),
+                picked_session_id: None,
+            },
+            &|| {
+                checks.set(checks.get() + 1);
+                checks.get() > limit
+            },
+        );
+        (checks.get(), results)
+    };
+    drop(engine);
+    let engine = reopen(&dir);
+    let (cold, complete) = checks(&engine, usize::MAX);
+    drop(engine);
+    let engine = reopen(&dir);
+    let (stopped, replaced) = checks(&engine, 20);
+    assert_eq!(stopped, 21);
+    assert!(replaced.is_err());
+    let (resumed, results) = checks(&engine, usize::MAX);
+    assert_eq!(cold - resumed, 18);
+    let (complete, results) = (complete.unwrap(), results.unwrap());
+    assert_eq!(results.sessions, complete.sessions);
+    // Text revisions carry the epoch of the engine that answered.
+    let found = |results: &SessionSearchResults| {
+        let messages = results.messages.iter();
+        messages.map(|m| m.message_id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(found(&results), found(&complete));
 }
 
 #[test]
@@ -7277,6 +7313,24 @@ fn find_cycles_from_the_reading_position_and_tracks_streamed_matches() {
     assert_eq!(first.position.item_id, "item-0");
     let last = find("user", Some(first.position), -1).target.unwrap();
     assert_eq!(last.position.item_id, "item-4");
+    // A replaced Find reads no message. The next one still counts them all.
+    let replaced = SessionFindQuery {
+        session_id: session.clone(),
+        query: "🙂a".into(),
+        start: None,
+        offset: 0,
+        expected_text: None,
+    };
+    let reads = std::cell::Cell::new(0);
+    assert!(
+        engine
+            .find_in_session_until_cancelled(replaced, &|| {
+                reads.set(reads.get() + 1);
+                reads.get() > 2
+            })
+            .is_err()
+    );
+    assert_eq!(reads.get(), 3);
     assert_eq!(find("🙂a", None, 0).total_matches, 40_000);
     assert!(find("work", None, 0).target.is_none());
     let prose = "Café **test**. Café test.\n\nDifferent paragraph.";

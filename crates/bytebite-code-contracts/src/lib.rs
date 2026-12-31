@@ -1178,6 +1178,11 @@ pub enum EngineUpdate {
     SessionChanged {
         session: SessionSummary,
     },
+    /// A streaming reply moved only the summary's `latest_turn_preview`.
+    SessionPreviewChanged {
+        session_id: String,
+        preview: Option<String>,
+    },
     /// The Session left the active lists because its archive was committed.
     /// Its history stays readable; Restore returns it with `SessionChanged`.
     SessionArchived {

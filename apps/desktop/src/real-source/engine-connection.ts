@@ -53,7 +53,16 @@ export function connectEngine(
         restart()
         return
       }
-      const update = event.update
+      let update = event.update
+      if (update.kind === 'sessionPreviewChanged') {
+        // Every reader follows the summary, so give them the one this preview completes.
+        const { sessionId, preview } = update
+        const session = snapshot.sessions.find((session) => session.id === sessionId)
+        if (session) {
+          update = { kind: 'sessionChanged', session: { ...session, latestTurnPreview: preview } }
+          event = { ...event, update }
+        }
+      }
       snapshot = { ...snapshot, sequence: event.sequence }
       let summaryChanged = true
       // File trees, Changes and checkout watches follow membership and workspace identity only.

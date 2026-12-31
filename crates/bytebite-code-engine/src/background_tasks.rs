@@ -1,7 +1,7 @@
 //! Durable task records are independent of the history page and provider Turn.
 use super::background_task_store::{finish, live_records, native_record};
 use super::command_decision::{Decision, Refused};
-use super::{Effect, Engine, State, history_store::HistoryStore, id, now};
+use super::{Effect, Engine, EngineUpdate, State, history_store::HistoryStore, id, now};
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskEnd, BackgroundTaskKind, BackgroundTaskOutput,
     BackgroundTaskRecord, BackgroundTaskState, BackgroundTasksSnapshot, EntityUpdate,
@@ -335,6 +335,18 @@ impl Engine {
                 replace,
                 provider_dropped,
             } => {
+                if !replace
+                    && provider_dropped == 0
+                    && self.add_background_output(
+                        &mut state,
+                        session,
+                        &durable_generation,
+                        &id,
+                        &text,
+                    )
+                {
+                    return;
+                }
                 self.change_background_record(&state, session, &durable_generation, &id, |record| {
                     update_output(record, text, replace, provider_dropped);
                 })
@@ -350,6 +362,50 @@ impl Engine {
             updates
         });
         self.commit_background_updates(&mut state, session, result);
+    }
+
+    /// Save and publish more output of a live task without touching the rest of
+    /// its record. Returns whether the event is settled, saved or refused.
+    fn add_background_output(
+        &self,
+        state: &mut State,
+        session: &str,
+        generation: &str,
+        provider_id: &str,
+        text: &str,
+    ) -> bool {
+        if text.is_empty() {
+            return true;
+        }
+        // Without either, the ordinary commit reports why nothing is saved.
+        let (Some(store), Some(sequence)) = (&state.store, state.sequence.checked_add(1)) else {
+            return false;
+        };
+        let task = match store.append_background_output(
+            sequence,
+            session,
+            generation,
+            provider_id,
+            text,
+        ) {
+            Ok(Some(task)) => task,
+            Ok(None) => return false,
+            Err(error) => {
+                self.fail_storage(state, &error);
+                return true;
+            }
+        };
+        state.sequence = sequence;
+        let origin = task.turn_id.clone().unwrap_or_default();
+        self.broadcast_update(
+            state,
+            EngineUpdate::BackgroundTaskChanged {
+                session_id: session.into(),
+                task: Box::new(task),
+            },
+        );
+        self.background_writer_observed(state, session, &origin);
+        true
     }
 
     fn change_background_record(
@@ -919,7 +975,7 @@ fn observe(
     Ok(Some(updated(session, record)))
 }
 
-fn update_output(
+pub(super) fn update_output(
     record: &mut BackgroundTaskRecord,
     text: String,
     replace: bool,

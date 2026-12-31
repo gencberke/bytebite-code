@@ -91,6 +91,22 @@ mod recording {
                 Err(poisoned) => Err(PoisonError::new(wrap(poisoned.into_inner()))),
             }
         }
+
+        /// Only a taken lock is recorded; a busy one is the caller's `None`
+        /// with nothing waited or held.
+        #[track_caller]
+        pub(crate) fn try_lock(&self) -> Option<EngineGuard<'_, T>> {
+            let site = Location::caller();
+            let requested = Instant::now();
+            let guard = self.0.try_lock().ok()?;
+            let acquired = Instant::now();
+            Some(EngineGuard {
+                guard: ManuallyDrop::new(guard),
+                site,
+                wait: acquired - requested,
+                acquired,
+            })
+        }
     }
 
     impl<T> Deref for EngineGuard<'_, T> {

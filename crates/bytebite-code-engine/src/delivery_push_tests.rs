@@ -11,7 +11,8 @@ use crate::delegated_tasks::{DelegatedTask, DeliveryState};
 use bytebite_code_contracts::agent_calls::{
     AgentDelivery, AgentTaskDelivery, AgentTaskStatus, AgentTaskWait, DelegateCall, TaskWaitCall,
 };
-use bytebite_code_contracts::{QueuedMessage, SteerStatus};
+use bytebite_code_contracts::{ItemKind, QueuedMessage, SteerStatus, WorkItem, WorkStatus};
+use bytebite_code_provider::protocol::ProviderEvent;
 
 const LEAD: &str = "[ByteBite Code] A task you delegated has ended. This is not a message from the user. Go on with your work.";
 const REPEAT: &str = "[ByteBite Code] This may repeat a result you already received.";
@@ -571,6 +572,71 @@ async fn a_running_task_reports_its_childs_work_and_quiet_time() {
         "{status:?}"
     );
     let _ = parent;
+}
+
+/// Output of a tool at work is not saved, and still tells the parent that its
+/// child is not stuck, also when the provider only repeats it.
+#[tokio::test]
+async fn a_childs_growing_output_is_no_quiet_time() {
+    let (fixture, _store) = checked_fixture().await;
+    let (_parent, token) = fixture.session("hold:parent").await;
+    let task = fixture
+        .delegate(&token, titled("hold:building child", "Building child"))
+        .await
+        .unwrap();
+    fixture.received_all(&["hold:building child"]).await;
+    let child = &task.session_id;
+    let turn = {
+        let state = fixture.engine.0.state.lock().unwrap();
+        state.sessions[child]
+            .detail
+            .turns
+            .last()
+            .unwrap()
+            .id
+            .clone()
+    };
+    let build = |output: &str| {
+        fixture.engine.ingest(
+            child,
+            &turn,
+            ProviderEvent::ItemUpdated {
+                completed: false,
+                reference: "build".into(),
+                item_kind: ItemKind::Tool,
+                text: String::new(),
+                work: Some(WorkItem {
+                    title: "Build".into(),
+                    status: WorkStatus::Running,
+                    output: output.into(),
+                    output_dropped_bytes: 0,
+                    action: None,
+                    changes: vec![],
+                }),
+            },
+        );
+    };
+    build("");
+    for output in ["compiling", "compiling"] {
+        let long_ago = now() - 540_000.0;
+        fixture
+            .engine
+            .0
+            .state
+            .lock()
+            .unwrap()
+            .sessions
+            .get_mut(child)
+            .unwrap()
+            .summary
+            .last_activity_at_ms = long_ago;
+        build(output);
+        let status = fixture.task_status(&token, &task.task_id).await.unwrap();
+        assert!(
+            status.idle_seconds.is_some_and(|idle| idle < 60),
+            "{output}: {status:?}"
+        );
+    }
 }
 
 /// A provider that answers a push as unconfirmed while its Turn still

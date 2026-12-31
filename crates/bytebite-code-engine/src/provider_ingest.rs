@@ -1,11 +1,13 @@
 use super::local_errors::{ErrorProvider, LocalError};
 use super::session_preview;
 use super::session_state::SessionState;
-use super::{Engine, close_requests, has_proposed_response, id, now, question, revoke};
+use super::{
+    Engine, EngineUpdate, State, close_requests, has_proposed_response, id, now, question, revoke,
+};
 use bytebite_code_contracts::{
     ApprovalRequest, ContentField, EntityUpdate, HistoryItem, Item, ItemKind, QuestionRequest,
-    RequestStatus, SessionSummary, Turn, TurnOrigin, TurnProgress, TurnStatus, TurnTasks,
-    TurnUsageCoverage, WorkItem, WorkStatus,
+    RequestStatus, SessionSummary, Turn, TurnContextUsage, TurnOrigin, TurnProgress, TurnStatus,
+    TurnTasks, TurnUsage, TurnUsageCoverage, WorkItem, WorkStatus,
 };
 use bytebite_code_provider::agent_endpoint::AGENT_TOKEN_BODY_LEN;
 use bytebite_code_provider::protocol::{Outcome, ProviderEvent};
@@ -52,6 +54,39 @@ pub(super) fn task_update(session_id: &str, turn: &Turn, tasks: TurnTasks) -> Op
     })
 }
 
+/// What a provider reported about a running Turn's use of its model.
+pub(super) struct UsageReport {
+    pub usage: Option<TurnUsage>,
+    pub context: Option<TurnContextUsage>,
+}
+
+/// The usage a running Turn accepts. Its final figures come with its end.
+pub(super) fn accepted_usage(usage: Option<TurnUsage>) -> Option<TurnUsage> {
+    usage.filter(|usage| usage.coverage == TurnUsageCoverage::Partial && usage.is_valid())
+}
+
+pub(super) fn accepted_context(context: Option<TurnContextUsage>) -> Option<TurnContextUsage> {
+    context.filter(|context| context.max_tokens != Some(0))
+}
+
+fn usage_update(session_id: &str, turn: &Turn, report: &UsageReport) -> Option<EntityUpdate> {
+    let mut progress = turn.progress.clone().unwrap_or_default();
+    progress.usage = accepted_usage(report.usage).or(progress.usage);
+    progress.context = accepted_context(report.context).or(progress.context);
+    if turn.progress.as_ref().map_or_else(
+        || progress == TurnProgress::default(),
+        |previous| progress == *previous,
+    ) {
+        return None;
+    }
+    let mut turn = turn.clone();
+    turn.progress = Some(progress);
+    Some(EntityUpdate::TurnChanged {
+        session_id: session_id.into(),
+        turn,
+    })
+}
+
 impl Engine {
     #[cfg(test)]
     pub(super) fn ingest(&self, session_id: &str, turn_id: &str, event: ProviderEvent) {
@@ -75,6 +110,28 @@ impl Engine {
         generation: Option<RuntimeGeneration>,
         event: ProviderEvent,
         cessation_confirmed: bool,
+    ) {
+        self.ingest_reported(
+            session_id,
+            turn_id,
+            generation,
+            event,
+            cessation_confirmed,
+            &mut None,
+        );
+    }
+
+    /// One event with the usage reported beside it. The two share a commit
+    /// when the event is saved without changing its Turn, which takes `usage`;
+    /// otherwise the caller still holds it.
+    pub(super) fn ingest_reported(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        generation: Option<RuntimeGeneration>,
+        event: ProviderEvent,
+        cessation_confirmed: bool,
+        usage: &mut Option<UsageReport>,
     ) {
         if let ProviderEvent::BackgroundTask { event } = event {
             if let Some(generation) = generation {
@@ -118,12 +175,185 @@ impl Engine {
             event,
             cessation_confirmed,
             None,
+            usage,
         );
+    }
+
+    /// Show the leading text and output deltas of `events` and return the rest.
+    /// Such a delta changes memory alone, so the task that drives the Turn does
+    /// it in place. Whatever could read or write history, or find the engine
+    /// busy, is left for the caller's blocking path, in order.
+    pub(super) fn ingest_live(
+        &self,
+        session_id: &str,
+        turn_id: &str,
+        generation: RuntimeGeneration,
+        events: Vec<ProviderEvent>,
+    ) -> Vec<ProviderEvent> {
+        let shown = {
+            let Some(mut state) = self.0.try_lock_state() else {
+                return events;
+            };
+            events
+                .iter()
+                .take_while(|event| {
+                    self.show_delta(&mut state, session_id, turn_id, generation, event)
+                })
+                .count()
+        };
+        let mut events = events;
+        events.drain(..shown);
+        events
+    }
+
+    /// Append to an Item that is already live in this confirmed, running Turn.
+    /// Returns false, with nothing changed, for anything else.
+    fn show_delta(
+        &self,
+        state: &mut State,
+        session_id: &str,
+        turn_id: &str,
+        generation: RuntimeGeneration,
+        event: &ProviderEvent,
+    ) -> bool {
+        use super::provider_runtime::DeliveryWindow;
+        let (reference, kind, text, field, trim) = match event {
+            ProviderEvent::Text { text } => (
+                None,
+                ItemKind::AssistantMessage,
+                text,
+                ContentField::Text,
+                0,
+            ),
+            ProviderEvent::ItemDelta {
+                reference,
+                item_kind,
+                text,
+            } => (
+                Some(reference.as_str()),
+                *item_kind,
+                text,
+                ContentField::Text,
+                0,
+            ),
+            ProviderEvent::OutputDelta {
+                reference,
+                text,
+                trim_start_bytes,
+            } => (
+                Some(reference.as_str()),
+                ItemKind::CommandExecution,
+                text,
+                ContentField::Output,
+                *trim_start_bytes,
+            ),
+            _ => return false,
+        };
+        let confirmed = state.runtime(session_id).is_some_and(|runtime| {
+            runtime.generation == generation
+                && runtime.attachment.as_ref().is_some_and(|attachment| {
+                    matches!(attachment.delivery_window, DeliveryWindow::Open)
+                })
+                && runtime
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.id == turn_id && turn.started && turn.confirmed_work)
+        });
+        if !confirmed || state.closing || Self::storage_failed(state) {
+            return false;
+        }
+        let Some(session) = state.sessions.get(session_id) else {
+            return false;
+        };
+        let active = session
+            .turns
+            .get(turn_id)
+            .and_then(|index| session.detail.turns.get(*index))
+            .is_some_and(|turn| turn.status.is_active());
+        // A delivery this Turn took in still waits for its proof.
+        let unproven = session
+            .summary
+            .queue
+            .entries
+            .first()
+            .is_some_and(|entry| entry.delivery_turn_id.as_deref() == Some(turn_id));
+        if !active
+            || unproven
+            || existing_item(session, turn_id, reference).is_none_or(|item| item.completed)
+        {
+            return false;
+        }
+        let mut changes = vec![];
+        if !matches!(
+            append(
+                session,
+                turn_id,
+                (reference, None),
+                kind,
+                text,
+                (field, trim),
+                &mut changes,
+            ),
+            Ok(false)
+        ) {
+            return false;
+        }
+        if !changes.is_empty() {
+            self.show_live(state, session_id, changes);
+        }
+        true
+    }
+
+    /// Publish changes that memory alone holds, with the Session's preview line
+    /// when they moved it.
+    fn show_live(&self, state: &mut State, session_id: &str, changes: Vec<EntityUpdate>) {
+        let Some(session) = state.sessions.get(session_id) else {
+            return;
+        };
+        let reply = |item: &Item| {
+            item.kind == ItemKind::AssistantMessage
+                && !item.completed
+                && item.child_item_id.is_none()
+        };
+        let may_change = session.summary.pending_requests == 0
+            && changes.iter().any(|change| match change {
+                EntityUpdate::ItemChanged { item, .. } => reply(item),
+                // Appending beyond the preview's byte prefix cannot change it.
+                EntityUpdate::ContentAppended {
+                    item_id,
+                    field: ContentField::Text,
+                    ..
+                } => session
+                    .items
+                    .get(item_id)
+                    .and_then(|index| session.detail.items.get(*index))
+                    .is_some_and(|item| {
+                        reply(item) && item.text.len() < session_preview::PREFIX_BYTES
+                    }),
+                _ => false,
+            });
+        let previous = may_change.then(|| session.visible_preview());
+        if self.transition(state, changes, None, false)
+            && let Some(previous) = previous
+            && let Some(session) = state.sessions.get(session_id)
+        {
+            let preview = session.visible_preview();
+            if preview != previous {
+                self.publish_projection(
+                    state,
+                    EngineUpdate::SessionPreviewChanged {
+                        session_id: session_id.into(),
+                        preview,
+                    },
+                );
+            }
+        }
     }
 
     /// One event of a Turn. With `child`, the event is a subagent's own work, already renamed
     /// (see `subagents`): it reaches the child's Turn even after that Turn settled, and what it
     /// creates carries the child's Item id.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn ingest_turn_event(
         &self,
         session_id: &str,
@@ -132,6 +362,7 @@ impl Engine {
         event: ProviderEvent,
         cessation_confirmed: bool,
         child: Option<&str>,
+        reported: &mut Option<UsageReport>,
     ) {
         let Ok(mut state) = self.0.lock_state() else {
             return;
@@ -459,25 +690,11 @@ impl Engine {
             }
             ProviderEvent::UsageUpdated { usage, context } => {
                 let Some(turn) = turn else { return };
-                let mut turn = turn.clone();
-                let mut progress = turn.progress.take().unwrap_or_default();
-                let previous = progress.clone();
-                if let Some(usage) = usage.filter(|usage| {
-                    usage.coverage == TurnUsageCoverage::Partial && usage.is_valid()
-                }) {
-                    progress.usage = Some(usage);
-                }
-                if let Some(context) = context.filter(|context| context.max_tokens != Some(0)) {
-                    progress.context = Some(context);
-                }
-                if progress == previous {
+                let Some(change) = usage_update(session_id, turn, &UsageReport { usage, context })
+                else {
                     return;
-                }
-                turn.progress = Some(progress);
-                changes.push(EntityUpdate::TurnChanged {
-                    session_id: session_id.into(),
-                    turn,
-                });
+                };
+                changes.push(change);
             }
             ProviderEvent::ModelResolved { model } => {
                 let Some(turn) = turn else { return };
@@ -546,7 +763,7 @@ impl Engine {
                     turn_id,
                     (None, saved_item.as_ref()),
                     ItemKind::AssistantMessage,
-                    text,
+                    &text,
                     (ContentField::Text, 0),
                     &mut changes,
                 ) {
@@ -565,9 +782,9 @@ impl Engine {
                 durable = match append(
                     session,
                     turn_id,
-                    (Some(reference), saved_item.as_ref()),
+                    (Some(&reference), saved_item.as_ref()),
                     item_kind,
-                    text,
+                    &text,
                     (ContentField::Text, 0),
                     &mut changes,
                 ) {
@@ -586,9 +803,9 @@ impl Engine {
                 durable = match append(
                     session,
                     turn_id,
-                    (Some(reference), saved_item.as_ref()),
+                    (Some(&reference), saved_item.as_ref()),
                     ItemKind::CommandExecution,
-                    text,
+                    &text,
                     (ContentField::Output, trim_start_bytes),
                     &mut changes,
                 ) {
@@ -663,10 +880,33 @@ impl Engine {
                     work.output = without_credentials(std::mem::take(&mut work.output));
                     work
                 });
-                changes.push(EntityUpdate::ItemChanged {
-                    session_id: session_id.into(),
-                    item,
-                });
+                // An unfinished Item is saved without its text, output and
+                // diffs, so progress in those alone would commit the row it
+                // already has. A crash keeps exactly as much either way.
+                let mut active = None;
+                let mut repeated = false;
+                if !item.completed
+                    && let Some(live) = existing_item(session, turn_id, item.provider_reference.as_deref())
+                    && same_saved_form(live, &item)
+                {
+                    durable = false;
+                    repeated = same_live_body(session, live, &item);
+                    // It is still a sign of work, for the lists and for a
+                    // parent that reads how long its child has been quiet.
+                    let at = now();
+                    if !quiet && at - summary.last_activity_at_ms >= LIVE_ACTIVITY_STEP_MS {
+                        let mut session = session.summary.clone();
+                        session.last_activity_at_ms = at;
+                        active = Some(session);
+                    }
+                }
+                if !repeated {
+                    changes.push(EntityUpdate::ItemChanged {
+                        session_id: session_id.into(),
+                        item,
+                    });
+                }
+                changes.extend(active.map(|session| EntityUpdate::SessionChanged { session }));
             }
             ProviderEvent::Approval {
                 reference,
@@ -986,37 +1226,25 @@ impl Engine {
             });
             super::subagents::attribute_changes(&mut changes, child, title.as_deref());
         }
-        // Appending beyond the sidebar's byte prefix cannot change its preview.
-        let preview_may_change = !durable
-            && summary.pending_requests == 0
-            && changes.iter().any(|change| {
-                let EntityUpdate::ContentAppended {
-                    item_id,
-                    field: ContentField::Text,
-                    ..
-                } = change
-                else {
-                    return false;
-                };
-                session
-                    .items
-                    .get(item_id)
-                    .and_then(|index| session.detail.items.get(*index))
-                    .is_some_and(|item| {
-                        item.kind == ItemKind::AssistantMessage
-                            && item.child_item_id.is_none()
-                            && item.text.len() < session_preview::PREFIX_BYTES
-                    })
-            });
-        let previous_preview = preview_may_change.then(|| session.live_preview());
-        if durable {
-            let mut summary = summary.into_owned();
-            if !quiet {
-                summary.last_activity_at_ms = now();
-            }
-            changes.push(EntityUpdate::SessionChanged { session: summary });
+        if !durable {
+            self.show_live(&mut state, session_id, changes);
+            return;
         }
-        if self.transition(&mut state, changes, None, durable) {
+        if child.is_none()
+            && !changes
+                .iter()
+                .any(|change| matches!(change, EntityUpdate::TurnChanged { .. }))
+            && let Some(turn) = turn
+            && let Some(report) = reported.take()
+        {
+            changes.extend(usage_update(session_id, turn, &report));
+        }
+        let mut summary = summary.into_owned();
+        if !quiet {
+            summary.last_activity_at_ms = now();
+        }
+        changes.push(EntityUpdate::SessionChanged { session: summary });
+        if self.transition(&mut state, changes, None, true) {
             if verified_prompt
                 && let Some(turn) = state
                     .sessions
@@ -1028,16 +1256,6 @@ impl Engine {
                     .and_then(|runtime| runtime.attachment.as_mut())
             {
                 attachment.last_verified_turn = Some(turn);
-            }
-            if let Some(previous) = previous_preview
-                && let Some(session) = state.sessions.get(session_id)
-                && session.live_preview() != previous
-            {
-                let summary = session.summary.clone();
-                self.publish(
-                    &mut state,
-                    EntityUpdate::SessionChanged { session: summary },
-                );
             }
             if terminal {
                 super::subagents::forget_settled(&mut state, session_id, &settled_children);
@@ -1153,6 +1371,44 @@ fn existing_item<'a>(
         .get(&(turn_id.into(), reference.unwrap_or_default().into()))
         .and_then(|i| session.detail.items.get(*i))
 }
+/// Whether two versions of an unfinished Item are saved as the same row: see
+/// `history_store::saved_item` for what an unfinished one leaves out.
+fn same_saved_form(live: &Item, item: &Item) -> bool {
+    !live.completed
+        && live.kind == item.kind
+        && match (&live.work, &item.work) {
+            (None, None) => true,
+            (Some(live), Some(work)) => {
+                live.title == work.title
+                    && live.status == work.status
+                    && live.action == work.action
+                    && live.changes.len() == work.changes.len()
+                    && live
+                        .changes
+                        .iter()
+                        .zip(&work.changes)
+                        .all(|(live, change)| {
+                            live.path == change.path && live.change == change.change
+                        })
+            }
+            _ => false,
+        }
+}
+/// Whether the parts [`same_saved_form`] ignores are unchanged too.
+fn same_live_body(session: &SessionState, live: &Item, item: &Item) -> bool {
+    live.text == item.text
+        && match (&live.work, &item.work) {
+            (Some(live_work), Some(work)) => {
+                live_work.output_dropped_bytes == work.output_dropped_bytes
+                    && live_work.changes == work.changes
+                    && session.live_outputs.get(&live.id).map_or_else(
+                        || live_work.output == work.output,
+                        |tail| tail.equals_str(&work.output),
+                    )
+            }
+            _ => true,
+        }
+}
 fn referenced_item(
     session: &SessionState,
     turn_id: &str,
@@ -1219,6 +1475,10 @@ fn referenced_item(
         delegated_task_ids: saved.delegated_task_ids.clone().map(Vec::into_boxed_slice),
     }))
 }
+/// How far a Session's last activity may fall behind live progress. That
+/// progress can arrive many times a second, and ages are shown in minutes.
+const LIVE_ACTIVITY_STEP_MS: f64 = 5_000.0;
+
 /// The most of an Item's live content a credential completed by the next
 /// delta can start in: the prefix and all but one character of a body.
 const CREDENTIAL_SPAN: usize = AGENT_TOKEN_PREFIX.len() + AGENT_TOKEN_BODY_LEN - 1;
@@ -1246,21 +1506,36 @@ fn credential_window(length: usize, boundary: impl Fn(usize) -> bool) -> usize {
     start
 }
 
+/// Whether `more` ends an agent credential that starts in `text`. Neither part
+/// holds a whole one: adapters remove those from each provider frame.
+pub(super) fn completes_credential(text: &str, more: &str) -> bool {
+    let window = &text[credential_window(text.len(), |at| text.is_char_boundary(at))..];
+    let head = &more[..more.floor_char_boundary(CREDENTIAL_SPAN + 1)];
+    let mut joined = [0u8; BOUNDARY_BYTES];
+    let size = window.len() + head.len();
+    joined[..window.len()].copy_from_slice(window.as_bytes());
+    joined[window.len()..size].copy_from_slice(head.as_bytes());
+    matches!(
+        redact_agent_credential_bytes(&joined[..size]),
+        Cow::Owned(_)
+    )
+}
+
 /// Returns whether the changes must be committed: a new Item's metadata, or a
 /// live Item rewritten to remove a credential. Other deltas do no SQL.
 fn append(
     session: &SessionState,
     turn_id: &str,
-    (reference, saved): (Option<String>, Option<&HistoryItem>),
+    (reference, saved): (Option<&str>, Option<&HistoryItem>),
     kind: ItemKind,
-    fragment: String,
+    fragment: &str,
     (field, trim_start_bytes): (ContentField, u32),
     changes: &mut Vec<EntityUpdate>,
 ) -> Result<bool, String> {
     if fragment.is_empty() && trim_start_bytes == 0 {
         return Ok(false);
     }
-    let existing = existing_item(session, turn_id, reference.as_deref());
+    let existing = existing_item(session, turn_id, reference);
     if existing.is_some_and(|i| i.completed) {
         return Ok(false);
     }
@@ -1273,7 +1548,7 @@ fn append(
     }
     if field == ContentField::Output && trim_start_bytes > 0 {
         let valid = match existing.and_then(|item| session.live_outputs.get(&item.id)) {
-            Some(tail) => tail.valid_trim(&fragment, trim_start_bytes),
+            Some(tail) => tail.valid_trim(fragment, trim_start_bytes),
             None => {
                 let trim = trim_start_bytes as usize;
                 trim <= fragment.len() && fragment.is_char_boundary(trim)
@@ -1289,7 +1564,7 @@ fn append(
     // and only the fragment's head its end, so only those bytes are read,
     // copied to the stack; the rare delta that completes one rewrites the
     // live Item (GEN-300).
-    let mut fragment = fragment;
+    let mut fragment = fragment.to_owned();
     if let Some(item) = existing {
         let (start, window, length) = match field {
             ContentField::Text => {
@@ -1322,7 +1597,7 @@ fn append(
                     let rewritten = without_credential(
                         session,
                         turn_id,
-                        (reference.as_deref(), item),
+                        (reference, item),
                         (field, trim_start_bytes),
                         start,
                         &format!("{scrubbed}{rest}"),
@@ -1340,7 +1615,7 @@ fn append(
     let item_id = if let Some(item) = existing {
         item.id.clone()
     } else {
-        let mut item = new_item(session, turn_id, kind, reference)?;
+        let mut item = new_item(session, turn_id, kind, reference.map(str::to_owned))?;
         if field == ContentField::Output {
             item.work = Some(WorkItem {
                 title: "Command".into(),

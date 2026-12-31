@@ -250,8 +250,20 @@ impl SessionState {
             self.live_outputs.remove(&item.id);
             preserve_work.then(|| item.clone())
         } else {
-            self.live_revisions
-                .insert(item.id.clone(), LiveRevisions::new(item));
+            let mut revisions = LiveRevisions::new(item);
+            // A file list keeps its revision, and so stays loaded, until its
+            // own changes move.
+            if let Some(current) = self.live_revisions.get(&item.id)
+                && let Some(previous) = self
+                    .items
+                    .get(&item.id)
+                    .and_then(|index| self.detail.items.get(*index))
+                && previous.work.as_ref().map(|work| &work.changes)
+                    == item.work.as_ref().map(|work| &work.changes)
+            {
+                revisions.files = current.files.clone();
+            }
+            self.live_revisions.insert(item.id.clone(), revisions);
             let (copy, output) = LiveOutputTail::split_item(item);
             if let Some(output) = output {
                 self.live_outputs.insert(item.id.clone(), output);
@@ -307,6 +319,11 @@ impl SessionState {
     }
     pub fn visible_summary(&self) -> SessionSummary {
         let mut summary = self.summary.clone();
+        summary.latest_turn_preview = self.visible_preview();
+        summary
+    }
+    pub fn visible_preview(&self) -> Option<String> {
+        let summary = &self.summary;
         let request = if summary.pending_requests > summary.pending_questions {
             self.detail
                 .requests
@@ -318,13 +335,10 @@ impl SessionState {
                 .iter()
                 .find(|request| request.question.is_some())
         };
-        if let Some(preview) = request
+        request
             .map(session_preview::request)
             .or_else(|| self.live_preview())
-        {
-            summary.latest_turn_preview = Some(preview);
-        }
-        summary
+            .or_else(|| summary.latest_turn_preview.clone())
     }
     fn reindex_items(&mut self) {
         self.items.clear();

@@ -1,13 +1,19 @@
 //! The native event stream carries typed projections. No local IPC serialization,
 //! polling, or second source of provider/Turn state.
-use async_channel::{Receiver, Sender};
+use async_channel::{Receiver, SendError, Sender, TrySendError};
 use bytebite_code_contracts::*;
 use bytebite_code_engine::{Engine, LocalForkOpening, LocalTarget, Subscription};
-use std::{collections::HashMap, time::Duration};
-use tokio::{sync::broadcast::error::RecvError, task::JoinHandle};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Duration,
+};
+use tokio::{
+    sync::broadcast::error::{RecvError, TryRecvError},
+    task::JoinHandle,
+};
 
 mod changes;
-pub use changes::{Change, Changes};
+pub use changes::{Change, Changes, Drawn};
 
 pub const NOTIFICATION_SETTING_KEY: &str = "notifications";
 pub const STABLE_CONNECTION: Duration = Duration::from_secs(30);
@@ -113,60 +119,195 @@ fn subscribe(engine: &Engine) -> Result<(Model, Live), String> {
     ))
 }
 
+/// The most events one window update applies, even if a commit has more.
+const BATCH_EVENTS: usize = 24;
+/// How long streamed text waits for more of itself.
+const TEXT_WAIT: Duration = Duration::from_millis(8);
+/// Events held while the window takes none. Past either, a snapshot is cheaper.
+const BACKLOG_EVENTS: usize = 4096;
+const BACKLOG_BYTES: usize = 8 * 1024 * 1024;
+
+/// Nothing the window follows closely: these may wait to arrive together.
+fn streams(update: &EngineUpdate) -> bool {
+    matches!(
+        update,
+        EngineUpdate::ContentAppended { .. } | EngineUpdate::SessionPreviewChanged { .. }
+    )
+}
+
+/// The size of an event as one encoding of it, without building that.
+fn event_bytes(event: &EngineEvent) -> usize {
+    struct Counter(usize);
+    impl std::io::Write for Counter {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 += bytes.len();
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    let mut counter = Counter(0);
+    serde_json::to_writer(&mut counter, event).map_or(BACKLOG_BYTES, |()| counter.0)
+}
+
+/// The subscription can no longer continue the sequence the window has.
+struct Gap;
+
+/// The live subscription and the last event taken from it in order.
+struct Follower {
+    live: Live,
+    sequence: u32,
+    /// Taken while an earlier batch still waited for the window.
+    backlog: VecDeque<(EngineEvent, usize)>,
+    backlog_bytes: usize,
+}
+
+impl Follower {
+    fn new(live: Live, sequence: u32) -> Self {
+        Self {
+            live,
+            sequence,
+            backlog: VecDeque::new(),
+            backlog_bytes: 0,
+        }
+    }
+
+    fn follows(&mut self, event: &EngineEvent) -> Result<(), Gap> {
+        if self.sequence.checked_add(1) != Some(event.sequence) {
+            return Err(Gap);
+        }
+        self.sequence = event.sequence;
+        Ok(())
+    }
+
+    /// What reaches the window with `first`: a burst of text, the rest of the
+    /// commit an event belongs to, and whatever already waits.
+    async fn batch(
+        &mut self,
+        engine: &Engine,
+        first: EngineEvent,
+    ) -> Result<Vec<EngineEvent>, Gap> {
+        self.follows(&first)?;
+        let deadline = tokio::time::Instant::now() + TEXT_WAIT;
+        let mut text = streams(&first.update);
+        let mut batch = vec![first];
+        while batch.len() < BATCH_EVENTS {
+            // A commit publishes its events one by one, so the rest of it can
+            // be a moment behind. Nothing else holds a control change up.
+            let event = if text || self.sequence < engine.published_batch_end() {
+                match tokio::time::timeout_at(deadline, self.live.recv()).await {
+                    Ok(event) => event.map_err(|_| Gap)?,
+                    Err(_) => break,
+                }
+            } else {
+                match self.live.try_recv() {
+                    Ok(event) => event,
+                    Err(TryRecvError::Lagged(_)) => return Err(Gap),
+                    Err(TryRecvError::Empty | TryRecvError::Closed) => break,
+                }
+            };
+            self.follows(&event)?;
+            text &= streams(&event.update);
+            batch.push(event);
+        }
+        Ok(batch)
+    }
+
+    fn take_backlog(&mut self) -> Option<Vec<EngineEvent>> {
+        let count = self.backlog.len().min(BATCH_EVENTS);
+        if count == 0 {
+            return None;
+        }
+        let held = self.backlog.drain(..count);
+        Some(
+            held.map(|(event, bytes)| {
+                self.backlog_bytes -= bytes;
+                event
+            })
+            .collect(),
+        )
+    }
+
+    fn hold(&mut self, event: EngineEvent) -> Result<(), Gap> {
+        self.follows(&event)?;
+        let bytes = event_bytes(&event);
+        self.backlog_bytes += bytes;
+        self.backlog.push_back((event, bytes));
+        if self.backlog.len() > BACKLOG_EVENTS || self.backlog_bytes > BACKLOG_BYTES {
+            return Err(Gap);
+        }
+        Ok(())
+    }
+
+    /// Hand a batch to the window. While the window is busy, keep taking events
+    /// from the engine, whose own ring holds only a few hundred.
+    async fn deliver(
+        &mut self,
+        tx: &Sender<Delivery>,
+        batch: Vec<EngineEvent>,
+    ) -> Result<Result<(), Gap>, SendError<Delivery>> {
+        let batch = match tx.try_send(Delivery::Events(batch)) {
+            Ok(()) => return Ok(Ok(())),
+            Err(TrySendError::Closed(batch)) => return Err(SendError(batch)),
+            Err(TrySendError::Full(batch)) => batch,
+        };
+        let sending = tx.send(batch);
+        tokio::pin!(sending);
+        loop {
+            tokio::select! {
+                biased;
+                sent = &mut sending => return sent.map(Ok),
+                event = self.live.recv() => {
+                    let held = event.map_err(|_| Gap).and_then(|event| self.hold(event));
+                    if held.is_err() {
+                        // The snapshot that follows covers what waits here.
+                        self.backlog.clear();
+                        return sending.await.map(|()| Err(Gap));
+                    }
+                }
+            }
+        }
+    }
+}
+
 async fn forward(
     engine: Engine,
-    mut live: Live,
-    mut sequence: u32,
+    live: Live,
+    sequence: u32,
     tx: Sender<Delivery>,
     #[cfg(feature = "driver")] gaps: Receiver<()>,
 ) {
     let mut recoveries = 0;
     let mut subscribed = tokio::time::Instant::now();
+    let mut follower = Follower::new(live, sequence);
     loop {
-        #[cfg(not(feature = "driver"))]
-        let first = live.recv().await;
-        #[cfg(feature = "driver")]
-        let first = tokio::select! {
-            biased;
-            Ok(()) = gaps.recv() => Err(RecvError::Lagged(1)),
-            event = live.recv() => event,
-        };
-        match first {
-            Err(RecvError::Closed) => break,
-            Ok(event) if sequence.checked_add(1) == Some(event.sequence) => {
-                sequence = event.sequence;
-                let append = matches!(event.update, EngineUpdate::ContentAppended { .. });
-                let mut batch = vec![event];
-                // Coalesce a burst, but pass the first control change straight through.
-                if append {
-                    let deadline = tokio::time::Instant::now() + Duration::from_millis(8);
-                    while batch.len() < 24 {
-                        match tokio::time::timeout_at(deadline, live.recv()).await {
-                            Ok(Ok(event)) if sequence.checked_add(1) == Some(event.sequence) => {
-                                sequence = event.sequence;
-                                let control =
-                                    !matches!(event.update, EngineUpdate::ContentAppended { .. });
-                                batch.push(event);
-                                if control {
-                                    break;
-                                }
-                            }
-                            Err(_) => break,
-                            Ok(_) => {
-                                batch.clear();
-                                break;
-                            }
-                        }
-                    }
-                }
-                if !batch.is_empty() {
-                    if tx.send(Delivery::Events(batch)).await.is_err() {
-                        return;
-                    }
-                    continue;
-                }
+        let batch = if let Some(batch) = follower.take_backlog() {
+            Ok(batch)
+        } else {
+            #[cfg(not(feature = "driver"))]
+            let first = follower.live.recv().await;
+            #[cfg(feature = "driver")]
+            let first = tokio::select! {
+                biased;
+                Ok(()) = gaps.recv() => Err(RecvError::Lagged(1)),
+                event = follower.live.recv() => event,
+            };
+            match first {
+                Err(RecvError::Closed) => break,
+                Err(RecvError::Lagged(_)) => Err(Gap),
+                Ok(first) => follower.batch(&engine, first).await,
             }
-            _ => {}
+        };
+        // A window that fell too far behind reads a snapshot when it is ready
+        // for one. Its own pace says nothing about the connection.
+        let mut behind = false;
+        if let Ok(batch) = batch {
+            match follower.deliver(&tx, batch).await {
+                Err(_) => return,
+                Ok(Ok(())) => continue,
+                Ok(Err(Gap)) => behind = true,
+            }
         }
         // A replacement subscription is atomic with its snapshot. Never append a
         // fragment to the pre-gap revision or resubmit an uncertain command.
@@ -175,7 +316,7 @@ async fn forward(
         if subscribed.elapsed() >= STABLE_CONNECTION {
             recoveries = 0;
         }
-        recoveries += 1;
+        recoveries += u32::from(!behind);
         if recoveries > 2 {
             break;
         }
@@ -183,8 +324,7 @@ async fn forward(
         match tokio::task::spawn_blocking(move || subscribe(&source)).await {
             Ok(Ok((model, next))) => {
                 subscribed = tokio::time::Instant::now();
-                sequence = model.snapshot.sequence;
-                live = next;
+                follower = Follower::new(next, model.snapshot.sequence);
                 if tx
                     .send(Delivery::Reconnected(Box::new(model)))
                     .await
@@ -287,6 +427,14 @@ impl Model {
                     *row = session;
                 } else {
                     s.sessions.push(session);
+                }
+            }
+            SessionPreviewChanged {
+                session_id,
+                preview,
+            } => {
+                if let Some(row) = s.sessions.iter_mut().find(|row| row.id == session_id) {
+                    row.latest_turn_preview = preview;
                 }
             }
             SessionRemoved { session_id } | SessionArchived { session_id } => {
@@ -713,3 +861,6 @@ async fn task_stop_receipt_covers_the_transition_before_another_surface_can_retr
     assert!(!refused.receipt().accepted);
     assert_eq!(refused.through(), 0);
 }
+
+#[cfg(test)]
+mod tests;

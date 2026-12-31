@@ -113,6 +113,10 @@ memory claim for arbitrary active-work/control payloads.
 Live fragments leave the existing Session summary in place when its values stay
 the same. An append beyond the sidebar's 512-byte preview prefix cannot change
 that preview. Request previews still take priority while a Request is pending.
+A preview that does move is published alone, without the summary around it.
+Progress in only the text, output or diffs of an unfinished Item is live state:
+the saved row leaves those out until the Item ends, so nothing is committed.
+It moves the Session's last activity in memory, at most once every five seconds.
 
 ### Turn overviews
 
@@ -240,7 +244,9 @@ the parts of one saved body reuses its INSERT statement.
 The UI starts with a 16 MiB encoded-content cache budget and 1,000 historical
 entry limit, whichever is reached first. Evict complete offscreen ranges and
 content chunks, not the anchor or visible rows; render a bounded viewport with
-overscan. The global list, live control state and active-work storage are measured
+overscan. In the native app, the tabs out of view share one such budget and give
+up Turns above the reader's place, or above the last screen of a tab that follows
+its end. The global list, live control state and active-work storage are measured
 separately. Record retained encoded bytes, entry/node counts and actual RSS;
 serialized-byte budgets are not exact heap-size guarantees. Tuning these constants
 requires updated contract tests/evidence, not a new user-facing setting.

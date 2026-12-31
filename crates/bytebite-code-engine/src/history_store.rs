@@ -1,4 +1,5 @@
 //! One SQLite owner; current entity rows and command receipts commit together.
+use super::prepared_statements::{self, PreparedStatements};
 use bytebite_code_contracts::{
     CommandReceipt, EntityUpdate, FileChange, Item, ItemKind, Project, Session, SessionSummary,
     Setting, TurnStatus, WorkItem,
@@ -606,6 +607,8 @@ impl HistoryStore {
                ON paging_turns(json_extract(header,'$.settledAtMs'))
                WHERE json_valid(header)
                  AND json_extract(header,'$.modelProvider.preview') IN ('Antigravity','OpenCode');
+             -- UNIQUE(session_id,owner_id,field) already finds a Session's texts.
+             DROP INDEX IF EXISTS paging_texts_session;
              CREATE INDEX IF NOT EXISTS paging_texts_large_output
                ON paging_texts(session_id,owner_id) WHERE field='output' AND byte_length>4096;
              CREATE INDEX IF NOT EXISTS paging_items_own
@@ -627,6 +630,9 @@ impl HistoryStore {
                 "CREATE INDEX IF NOT EXISTS paging_items_messages
                    ON paging_items(session_id,position) WHERE {MESSAGE_ITEMS};"
             ))
+            .map_err(|error| error.to_string())?;
+        connection
+            .execute_batch(super::background_task_store::OUTPUT_PARTS)
             .map_err(|error| error.to_string())?;
         super::attachments::removal::initialize(&connection)?;
         // Switching journal modes changes the file header. Only do this after
@@ -654,6 +660,7 @@ impl HistoryStore {
         connection
             .pragma_update(None, "synchronous", "FULL")
             .map_err(|e| e.to_string())?;
+        prepared_statements::keep(&connection).map_err(|e| e.to_string())?;
         // A cut that fails leaves the entries as they were, for the read
         // that meets one to report; it never keeps the history from opening.
         let _ = super::delegated_tasks::cut_saved_entry_briefs(&connection);
@@ -1045,7 +1052,7 @@ impl HistoryStore {
                 .map_err(|e| e.to_string())?;
             }
         }
-        tx.execute("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
+        tx.execute_prepared("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
             .map_err(|e| e.to_string())?;
         let projected = project(self, updates).map_err(CommitError::Projection)?;
         tx.commit().map_err(|e| e.to_string())?;
@@ -1292,14 +1299,14 @@ fn write_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), Strin
             params![super::provider_removal::SETTING_KEY, json(&removed.iter().map(|entry| &entry.provider_instance).collect::<Vec<_>>())?],
         ),
         EntityUpdate::BackgroundTaskChanged { session_id, record } => return super::background_task_store::write_task(tx, session_id, record),
-        EntityUpdate::SettingChanged { setting } => tx.execute("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![setting.key, json(&setting.value)?]),
-        EntityUpdate::SettingRemoved { key } => tx.execute("DELETE FROM settings WHERE key=?1", [key]),
-        EntityUpdate::ProjectChanged { project } => tx.execute("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),
-        EntityUpdate::ProjectRemoved { project_id } => tx.execute("DELETE FROM projects WHERE id=?1", [project_id]),
-        EntityUpdate::SessionChanged { session } => tx.execute("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(&saved_summary(session))?]),
-        EntityUpdate::TurnChanged { session_id, turn } => tx.execute("INSERT INTO turns VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![turn.id, session_id, turn.position, json(turn)?]),
-        EntityUpdate::ItemChanged { session_id, item } => tx.execute("INSERT INTO items VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![item.id, session_id, item.turn_id, item.position, json(&saved_item(item))?]),
-        EntityUpdate::RequestChanged { session_id, request } => tx.execute("INSERT INTO requests VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![request.id, session_id, request.turn_id, json(request)?]),
+        EntityUpdate::SettingChanged { setting } => tx.execute_prepared("INSERT INTO settings VALUES (?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", params![setting.key, json(&setting.value)?]),
+        EntityUpdate::SettingRemoved { key } => tx.execute_prepared("DELETE FROM settings WHERE key=?1", [key]),
+        EntityUpdate::ProjectChanged { project } => tx.execute_prepared("INSERT INTO projects VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET root=excluded.root,position=excluded.position,payload=excluded.payload", params![project.id, project.root, project.position, json(project)?]),
+        EntityUpdate::ProjectRemoved { project_id } => tx.execute_prepared("DELETE FROM projects WHERE id=?1", [project_id]),
+        EntityUpdate::SessionChanged { session } => tx.execute_prepared("INSERT INTO sessions VALUES (?1,?2) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![session.id, json(&saved_summary(session))?]),
+        EntityUpdate::TurnChanged { session_id, turn } => tx.execute_prepared("INSERT INTO turns VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![turn.id, session_id, turn.position, json(turn)?]),
+        EntityUpdate::ItemChanged { session_id, item } => tx.execute_prepared("INSERT INTO items VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![item.id, session_id, item.turn_id, item.position, json(&saved_item(item))?]),
+        EntityUpdate::RequestChanged { session_id, request } => tx.execute_prepared("INSERT INTO requests VALUES (?1,?2,?3,?4) ON CONFLICT(id) DO UPDATE SET payload=excluded.payload", params![request.id, session_id, request.turn_id, json(request)?]),
         _ => return Ok(()),
     };
     result.map(|_| ()).map_err(|e| e.to_string())

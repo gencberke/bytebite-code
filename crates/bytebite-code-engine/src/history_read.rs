@@ -1,5 +1,6 @@
 //! Store-side keyset and bounded text reads. Runtime overlays are installed at cutover.
 #![allow(dead_code)]
+use super::prepared_statements::PreparedStatements;
 use super::{history_index::TurnHeader, history_store::HistoryStore, live_output::LiveOutputTail};
 use bytebite_code_contracts::{
     HistoryFileChange, HistoryItem, HistoryItemCollection, HistoryPage, HistoryQuestionAnswer,
@@ -32,7 +33,8 @@ pub(super) fn take_read_work() -> ReadWork {
 
 #[cfg(test)]
 fn count_page_steps(stmt: &rusqlite::Statement<'_>) {
-    let steps = stmt.get_status(rusqlite::StatementStatus::VmStep);
+    // The statement stays prepared, so its counter would span its runs.
+    let steps = stmt.reset_status(rusqlite::StatementStatus::VmStep);
     READ_WORK.with(|work| {
         let mut value = work.get();
         value.page_steps += usize::try_from(steps).unwrap_or(0);
@@ -679,7 +681,7 @@ impl HistoryStore {
         );
         let error =
             |cause| Self::sql_read_error(cause, Self::storage_error(session, collection.parent_id));
-        let mut stmt = self.connection.prepare(&sql).map_err(error)?;
+        let mut stmt = self.connection.prepare_cached(&sql).map_err(error)?;
         let found = stmt
             .query_row(
                 params![session, collection.parent_id.unwrap_or(""), position],
@@ -811,7 +813,7 @@ impl HistoryStore {
             collection.table,
             Self::query_filter(&collection)
         );
-        let mut stmt = self.connection.prepare(&sql).map_err(|error| {
+        let mut stmt = self.connection.prepare_cached(&sql).map_err(|error| {
             Self::sql_read_error(error, Self::storage_error(session, collection.parent_id))
         })?;
         let mut rows = stmt
@@ -1027,7 +1029,7 @@ impl HistoryStore {
         };
         let found: Option<(String, String, bool)> = self
             .connection
-            .query_row(sql, params![session, turn, argument], |row| {
+            .query_row_prepared(sql, params![session, turn, argument], |row| {
                 Ok((row.get(0)?, row.get(1)?, row.get(2)?))
             })
             .optional()
@@ -1045,7 +1047,7 @@ impl HistoryStore {
         turn: &str,
         reference: &str,
     ) -> Result<bool, HistoryReadError> {
-        let id: Option<String> = self.connection.query_row(
+        let id: Option<String> = self.connection.query_row_prepared(
             "SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_requests WHERE session_id=?1 AND turn_id=?2 AND provider_reference=?3 ORDER BY position DESC LIMIT 1",
             params![session, turn, reference], |row| row.get(0),
         ).optional().map_err(|error| Self::sql_read_error(error, Self::storage_error(session, Some(turn))))?;
@@ -1265,7 +1267,7 @@ impl HistoryStore {
         turn_id: &str,
     ) -> Result<TurnOverview, HistoryReadError> {
         let invalid = || Self::storage_error(session, Some(turn_id));
-        let (position,status,header):(u32,String,String)=self.connection.query_row(
+        let (position,status,header):(u32,String,String)=self.connection.query_row_prepared(
             "SELECT position,status,CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END FROM paging_turns WHERE session_id=?1 AND id=?2",
             params![session,turn_id], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;
@@ -1282,7 +1284,7 @@ impl HistoryStore {
     }
     pub(super) fn latest_turn(&self, session: &str) -> Result<TurnOverview, HistoryReadError> {
         self.require_session(session)?;
-        let id: String = self.connection.query_row(
+        let id: String = self.connection.query_row_prepared(
             "SELECT CASE WHEN length(CAST(id AS BLOB))<=4096 THEN id END FROM paging_turns WHERE session_id=?1 ORDER BY position DESC LIMIT 1",
             [session], |r| r.get(0),
         ).map_err(|error| Self::sql_read_error(error, Self::storage_error(session,None)))?;
@@ -1295,7 +1297,7 @@ impl HistoryStore {
         request: &str,
     ) -> Result<HistoryRequest, HistoryReadError> {
         let invalid = || Self::storage_error(session, Some(request));
-        let (position,status,header):(u32,String,String)=self.connection.query_row(
+        let (position,status,header):(u32,String,String)=self.connection.query_row_prepared(
             "SELECT position,status,CASE WHEN length(CAST(header AS BLOB))<=262144 THEN header END FROM paging_requests WHERE session_id=?1 AND turn_id=?2 AND id=?3",
             params![session,turn,request], |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?)),
         ).map_err(|error| HistoryStore::sql_read_error(error, invalid()))?;

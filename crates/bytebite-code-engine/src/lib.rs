@@ -56,8 +56,10 @@ mod measurement_store;
 mod message_input;
 mod model_memory;
 mod organization;
+mod prepared_statements;
 mod provider_checks;
 mod provider_continuation;
+mod provider_event_batch;
 mod provider_ingest;
 mod provider_log;
 mod provider_maintenance;
@@ -112,6 +114,7 @@ pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
 pub use local_sessions::{LocalSession, LocalSessions};
 pub use local_target::LocalTarget;
 use managed_workspace::ManagedWorkspace;
+use prepared_statements::PreparedStatements;
 pub use provider_registry::ProviderRegistry;
 use rusqlite::{OptionalExtension, params};
 pub use session_archive::{LocalArchiveEntry, LocalArchivePage};
@@ -119,7 +122,10 @@ use session_state::SessionState;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        Arc, Mutex, Weak,
+        atomic::{AtomicU32, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 use tokio::{
@@ -615,6 +621,12 @@ struct Inner {
     #[cfg(test)]
     panic_under_lock: std::sync::atomic::AtomicBool,
     updates: broadcast::Sender<EngineEvent>,
+    /// The updates of [`ends_waits`] alone, for the held agent calls: they
+    /// would otherwise wake for every streamed fragment of every Session.
+    waited: broadcast::Sender<EngineEvent>,
+    /// The last sequence of the change being published, so a subscriber can
+    /// tell that more of one commit follows.
+    batch_end: AtomicU32,
     recovery_worker: Mutex<Option<std::thread::JoinHandle<()>>>,
     fixture_workspace: PathBuf,
     managed_workspace_root: Option<PathBuf>,
@@ -631,6 +643,14 @@ impl Inner {
     #[track_caller]
     fn lock_state(&self) -> Result<impl std::ops::DerefMut<Target = State> + '_, String> {
         self.state.lock().map_err(|_| ENGINE_FAILED.to_string())
+    }
+    /// The same lock when it is free now, for work that can also wait elsewhere.
+    #[track_caller]
+    fn try_lock_state(&self) -> Option<impl std::ops::DerefMut<Target = State> + '_> {
+        #[cfg(feature = "measure")]
+        return self.state.try_lock();
+        #[cfg(not(feature = "measure"))]
+        return self.state.try_lock().ok();
     }
     fn failed(&self) -> bool {
         self.state.lock().is_err()
@@ -905,6 +925,20 @@ fn now() -> f64 {
         .as_millis() as f64
 }
 
+/// Whether an update can answer a held agent call: a wait for a Turn
+/// (`agent_calls`), for delegated tasks (`agent_task_wait`) or for the
+/// provider's answer to a steer (`agent_messages`).
+fn ends_waits(update: &EngineUpdate) -> bool {
+    matches!(
+        update,
+        EngineUpdate::SessionChanged { .. }
+            | EngineUpdate::SessionArchived { .. }
+            | EngineUpdate::SessionRemoved { .. }
+            | EngineUpdate::TurnChanged { .. }
+            | EngineUpdate::RequestChanged { .. }
+    )
+}
+
 impl Engine {
     /// Set by the desktop host before launching agents.
     pub fn set_page_previews(&self, enabled: bool) -> Result<(), String> {
@@ -1057,6 +1091,7 @@ impl Engine {
         let workspace_text: String = workspace.to_string_lossy().into();
         let draft = draft::starting(&providers, workspace_text.clone());
         let (updates, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
+        let (waited, _) = broadcast::channel(SUBSCRIPTION_CAPACITY);
         let epoch = store
             .as_ref()
             .map(|store| store.epoch.clone())
@@ -1235,6 +1270,8 @@ impl Engine {
             #[cfg(test)]
             panic_under_lock: std::sync::atomic::AtomicBool::new(false),
             updates,
+            waited,
+            batch_end: AtomicU32::new(0),
             recovery_worker: Mutex::new(None),
             fixture_workspace: workspace,
             // Resolved like the store's folder, so the folders Git reports match it.
@@ -1436,6 +1473,11 @@ impl Engine {
             events: self.0.updates.subscribe(),
         }
     }
+    /// One change can publish several events. Until a subscriber has the event
+    /// with this sequence, the rest of them follow at once.
+    pub fn published_batch_end(&self) -> u32 {
+        self.0.batch_end.load(Ordering::Acquire)
+    }
     fn record_local_error(&self, error: LocalError) {
         if let Some(log) = &self.0.error_log {
             log.record(error);
@@ -1531,7 +1573,13 @@ impl Engine {
         state
             .remote_updates
             .observe(sequence, &update, &state.sessions);
-        let _ = self.0.updates.send(EngineEvent { sequence, update });
+        let event = EngineEvent { sequence, update };
+        // A wait subscribes before its first read under the lock held here,
+        // so one that subscribes later reads this change itself.
+        if self.0.waited.receiver_count() > 0 && ends_waits(&event.update) {
+            let _ = self.0.waited.send(event.clone());
+        }
+        let _ = self.0.updates.send(event);
     }
     /// Publish an unsaved engine-wide projection: no entity row, no receipt.
     fn publish_projection(&self, state: &mut State, update: EngineUpdate) {
@@ -1874,7 +1922,7 @@ impl Engine {
                             None
                         }
                         EntityUpdate::ItemChanged { session_id, item } => {
-                            let previous: Option<(String,bool)> = store.connection.query_row(
+                            let previous: Option<(String,bool)> = store.connection.query_row_prepared(
                                 "SELECT kind,completed FROM paging_items WHERE session_id=?1 AND id=?2",
                                 params![session_id,item.id], |row|Ok((row.get(0)?,row.get(1)?)),
                             ).optional().map_err(|error|error.to_string())?;
@@ -1892,7 +1940,7 @@ impl Engine {
                         } => {
                             let exists: bool = store
                                 .connection
-                                .query_row(
+                                .query_row_prepared(
                                     "SELECT EXISTS(SELECT 1 FROM paging_requests WHERE id=?1)",
                                     [&request.id],
                                     |row| row.get(0),
@@ -1991,6 +2039,7 @@ impl Engine {
                     for session_id in &removed {
                         self.0.workspace_reads.forget(session_id);
                     }
+                    self.0.batch_end.store(sequence, Ordering::Release);
                     for event in events {
                         if let Err(error) = event.publish(self, state) {
                             self.fail_storage_read(state, &error);
@@ -2022,6 +2071,7 @@ impl Engine {
                 }
             }
         }
+        self.0.batch_end.store(sequence, Ordering::Release);
         for change in changes {
             match change {
                 EntityUpdate::ContentAppended {
@@ -2686,8 +2736,8 @@ impl Engine {
         });
         // The new chat has no delegated children. Save its original context
         // atomically with the first Send until a provider thread takes over.
-        let committed =
-            if let (Some(prefix), Some(session_id)) = (&decision.opening, &receipt.session_id) {
+        let committed = decision.unsaved
+            || if let (Some(prefix), Some(session_id)) = (&decision.opening, &receipt.session_id) {
                 self.commit_transition(
                     &mut state,
                     decision.changes,
@@ -3387,9 +3437,13 @@ mod agent_calls_tests;
 #[cfg(test)]
 mod agent_credentials_tests;
 #[cfg(test)]
+mod commit_meter;
+#[cfg(test)]
 mod compaction_tests;
 #[cfg(test)]
 mod continuation_tests;
+#[cfg(test)]
+mod delivery_cost_tests;
 #[cfg(test)]
 mod engine_failure_tests;
 #[cfg(test)]

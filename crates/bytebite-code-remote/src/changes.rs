@@ -30,6 +30,7 @@ impl LocalChats {
             }
             SessionRemoved { session_id } => self.0.remove(session_id),
             SessionArchived { session_id }
+            | SessionPreviewChanged { session_id, .. }
             | TurnChanged { session_id, .. }
             | ItemChanged { session_id, .. }
             | RequestChanged { session_id, .. }
@@ -99,6 +100,7 @@ impl Changes {
             SessionChanged { session } => self.session(&session.id),
             SessionRemoved { session_id }
             | SessionArchived { session_id }
+            | SessionPreviewChanged { session_id, .. }
             | TurnChanged { session_id, .. }
             | ItemChanged { session_id, .. }
             | RequestChanged { session_id, .. }

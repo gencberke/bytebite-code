@@ -1,4 +1,5 @@
 //! Indexed, bounded projections of the durable history records.
+use super::prepared_statements::PreparedStatements;
 use bytebite_code_contracts::{
     ApprovalRequest, EntityUpdate, HistoryFileChange, HistoryItem, HistoryQuestionAnswer,
     HistoryQuestionSelection, HistoryRequest, HistoryTextRef, HistoryTextValue, HistoryWorkItem,
@@ -87,7 +88,6 @@ CREATE TABLE paging_texts (
     field TEXT NOT NULL, revision TEXT NOT NULL, byte_length INTEGER NOT NULL,
     preview TEXT NOT NULL, UNIQUE(session_id,owner_id,field)
 );
-CREATE INDEX paging_texts_session ON paging_texts(session_id);
 CREATE TABLE paging_text_tombstones (id TEXT PRIMARY KEY, session_id TEXT NOT NULL);
 CREATE INDEX paging_text_tombstones_session ON paging_text_tombstones(session_id);
 CREATE TABLE paging_text_parts (
@@ -282,7 +282,7 @@ fn put_text_changed(
     value: &str,
 ) -> Result<(HistoryTextValue, bool), String> {
     let existing: Option<(String, String, i64, String)> = tx
-        .query_row(
+        .query_row_prepared(
             "SELECT id,revision,byte_length,CASE WHEN length(CAST(preview AS BLOB))<=512 THEN preview END FROM paging_texts WHERE session_id=?1 AND owner_id=?2 AND field=?3",
             params![session, owner, field],
             |r| Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)),
@@ -295,7 +295,12 @@ fn put_text_changed(
         if *old_length < 0 {
             return Err("Invalid saved text length".into());
         }
-        if *old_length == length && old_preview == preview && text_matches(tx, id, value)? {
+        // A preview that holds the whole value settles it. Only a longer one
+        // needs its saved parts.
+        if *old_length == length
+            && old_preview == preview
+            && (preview.len() == value.len() || text_matches(tx, id, value)?)
+        {
             return Ok((
                 HistoryTextValue {
                     preview: preview.into(),
@@ -310,18 +315,21 @@ fn put_text_changed(
             ));
         }
     }
+    let replaced = existing.is_some();
     let id = existing.map(|(id, _, _, _)| id).unwrap_or_else(identity);
     let revision = identity();
-    tx.execute(
+    tx.execute_prepared(
         "INSERT INTO paging_texts VALUES (?1,?2,?3,?4,?5,?6,?7) \
          ON CONFLICT(id) DO UPDATE SET revision=excluded.revision,byte_length=excluded.byte_length,preview=excluded.preview",
         params![id, session, owner, field, revision, length, preview],
     ).map_err(|e| e.to_string())?;
-    tx.execute("DELETE FROM paging_text_parts WHERE text_id=?1", [&id])
-        .map_err(|e| e.to_string())?;
+    if replaced {
+        tx.execute_prepared("DELETE FROM paging_text_parts WHERE text_id=?1", [&id])
+            .map_err(|e| e.to_string())?;
+    }
     if !value.is_empty() {
         let mut insert = tx
-            .prepare("INSERT INTO paging_text_parts VALUES (?1,?2,?3,?4)")
+            .prepare_cached("INSERT INTO paging_text_parts VALUES (?1,?2,?3,?4)")
             .map_err(|e| e.to_string())?;
         let mut start = 0;
         let mut position = 0_i64;
@@ -358,7 +366,7 @@ pub(super) fn compare_text_parts(
     saved_len: usize,
 ) -> Result<bool, String> {
     let mut matched = 0;
-    let mut statement=db.prepare("SELECT position,start_byte,length(CAST(content AS BLOB)),CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END FROM paging_text_parts WHERE text_id=?1 ORDER BY position").map_err(|e|e.to_string())?;
+    let mut statement=db.prepare_cached("SELECT position,start_byte,length(CAST(content AS BLOB)),CASE WHEN length(CAST(content AS BLOB))<=65536 THEN content END FROM paging_text_parts WHERE text_id=?1 ORDER BY position").map_err(|e|e.to_string())?;
     let mut rows = statement.query([id]).map_err(|e| e.to_string())?;
     let mut position = 0_i64;
     let mut offset = 0_usize;
@@ -412,12 +420,21 @@ fn retire_field(
     owner: &str,
     field: &str,
 ) -> Result<(), String> {
-    tx.execute("INSERT OR IGNORE INTO paging_text_tombstones SELECT id,session_id FROM paging_texts WHERE session_id=?1 AND owner_id=?2 AND field=?3",params![session,owner,field]).map_err(|e| e.to_string())?;
-    tx.execute(
-        "DELETE FROM paging_texts WHERE session_id=?1 AND owner_id=?2 AND field=?3",
-        params![session, owner, field],
-    )
-    .map_err(|e| e.to_string())?;
+    let retired: Option<String> = tx
+        .query_row_prepared(
+            "DELETE FROM paging_texts WHERE session_id=?1 AND owner_id=?2 AND field=?3 RETURNING id",
+            params![session, owner, field],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())?;
+    if let Some(id) = retired {
+        tx.execute_prepared(
+            "INSERT OR IGNORE INTO paging_text_tombstones VALUES (?1,?2)",
+            params![id, session],
+        )
+        .map_err(|e| e.to_string())?;
+    }
     Ok(())
 }
 
@@ -427,20 +444,20 @@ fn retire_files(
     item: &str,
     position: i64,
 ) -> Result<(), String> {
-    tx.execute(
+    tx.execute_prepared(
         "INSERT OR IGNORE INTO paging_text_tombstones
          SELECT id,session_id FROM paging_texts WHERE session_id=?1 AND owner_id IN
              (SELECT id FROM paging_files WHERE session_id=?1 AND item_id=?2 AND position>=?3)",
         params![session, item, position],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
+    tx.execute_prepared(
         "DELETE FROM paging_texts WHERE session_id=?1 AND owner_id IN
              (SELECT id FROM paging_files WHERE session_id=?1 AND item_id=?2 AND position>=?3)",
         params![session, item, position],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
+    tx.execute_prepared(
         "DELETE FROM paging_files WHERE session_id=?1 AND item_id=?2 AND position>=?3",
         params![session, item, position],
     )
@@ -454,20 +471,20 @@ fn retire_selections(
     question: &str,
     position: i64,
 ) -> Result<(), String> {
-    tx.execute(
+    tx.execute_prepared(
         "INSERT OR IGNORE INTO paging_text_tombstones
          SELECT id,session_id FROM paging_texts WHERE session_id=?1 AND owner_id IN
              (SELECT id FROM paging_selections WHERE session_id=?1 AND question_id=?2 AND position>=?3)",
         params![session, question, position],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
+    tx.execute_prepared(
         "DELETE FROM paging_texts WHERE session_id=?1 AND owner_id IN
              (SELECT id FROM paging_selections WHERE session_id=?1 AND question_id=?2 AND position>=?3)",
         params![session, question, position],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
+    tx.execute_prepared(
         "DELETE FROM paging_selections WHERE session_id=?1 AND question_id=?2 AND position>=?3",
         params![session, question, position],
     )
@@ -506,7 +523,7 @@ fn retire_questions(
         params![session, request, position],
     )
     .map_err(|e| e.to_string())?;
-    tx.execute(
+    tx.execute_prepared(
         "DELETE FROM paging_questions WHERE session_id=?1 AND request_id=?2 AND position>=?3",
         params![session, request, position],
     )
@@ -598,7 +615,7 @@ pub(super) fn migrate(tx: &Transaction<'_>) -> Result<(), String> {
 pub(super) fn index_update(tx: &Transaction<'_>, update: &EntityUpdate) -> Result<(), String> {
     match update {
         EntityUpdate::SessionChanged { session } => {
-            tx.execute(
+            tx.execute_prepared(
                 "INSERT OR IGNORE INTO paging_positions(session_id) VALUES (?1)",
                 [&session.id],
             )
@@ -687,7 +704,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
             .transpose()?,
     };
     let status = json(&turn.status)?;
-    let written = tx.execute(
+    let written = tx.execute_prepared(
         "INSERT INTO paging_turns(id,session_id,position,status,header) VALUES (?1,?2,?3,?4,?5) \
          ON CONFLICT(id) DO UPDATE SET status=excluded.status,header=excluded.header \
          WHERE paging_turns.session_id=excluded.session_id AND paging_turns.position=excluded.position",
@@ -697,7 +714,7 @@ fn index_turn(tx: &Transaction<'_>, turn: &Turn) -> Result<(), String> {
         return Err("Saved Turn identity or position changed".into());
     }
     let changed = tx
-        .execute(
+        .execute_prepared(
             "UPDATE paging_positions SET next_turn=MAX(next_turn,?2) WHERE session_id=?1",
             params![session, i64::from(turn.position) + 1],
         )
@@ -723,7 +740,7 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
     let session = &item.session_id;
     let owner = &item.id;
     let existing: Option<SavedItemRow> = tx
-        .query_row(
+        .query_row_prepared(
             "SELECT kind,completed,turn_id,position,session_id,changes_revision,child_item_id FROM paging_items WHERE id=?1",
             [owner],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
@@ -743,19 +760,22 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         .and_then(|(_, _, _, _, _, revision, _)| revision.clone());
     let (work, changes_revision) = if let Some(work) = &item.work {
         let change_count = count(work.changes.len())?;
-        let previous_count: i64 = tx
-            .query_row(
+        let previous_count: i64 = if existing.is_some() {
+            tx.query_row_prepared(
                 "SELECT count(*) FROM paging_files WHERE item_id=?1",
                 [owner],
                 |r| r.get(0),
             )
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| e.to_string())?
+        } else {
+            0
+        };
         let mut changes_changed =
             previous_revision.is_none() || previous_count != i64::from(change_count);
         for (position, change) in work.changes.iter().enumerate() {
             let position = count(position)?;
             let part: Option<String> = tx
-                .query_row(
+                .query_row_prepared(
                     "SELECT id FROM paging_files WHERE item_id=?1 AND position=?2",
                     params![owner, position],
                     |r| r.get(0),
@@ -777,10 +797,12 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
             };
             if is_new || path_changed || kind_changed || diff_changed {
                 changes_changed = true;
-                tx.execute("INSERT INTO paging_files VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header", params![part,session,owner,position,json(&file)?]).map_err(|e| e.to_string())?;
+                tx.execute_prepared("INSERT INTO paging_files VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header", params![part,session,owner,position,json(&file)?]).map_err(|e| e.to_string())?;
             }
         }
-        retire_files(tx, session, owner, i64::from(change_count))?;
+        if previous_count > i64::from(change_count) {
+            retire_files(tx, session, owner, i64::from(change_count))?;
+        }
         let revision = if changes_changed {
             Some(identity())
         } else {
@@ -800,9 +822,13 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
             revision,
         )
     } else {
-        retire_files(tx, session, owner, 0)?;
-        retire_field(tx, session, owner, "title")?;
-        retire_field(tx, session, owner, "output")?;
+        // Only a row that held work has a changes revision, and only that
+        // work left files, a title or an output behind.
+        if previous_revision.is_some() {
+            retire_files(tx, session, owner, 0)?;
+            retire_field(tx, session, owner, "title")?;
+            retire_field(tx, session, owner, "output")?;
+        }
         (None, None)
     };
     let header = HistoryItem {
@@ -832,13 +858,20 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
         delegated_task_ids: item.delegated_task_ids.as_deref().map(<[String]>::to_vec),
     };
     let kind = json(&item.kind)?;
-    tx.execute(
+    tx.execute_prepared(
         "INSERT INTO paging_items (id,session_id,turn_id,position,kind,completed,provider_reference,header,changes_revision,child_item_id) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10) \
          ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,completed=excluded.completed,provider_reference=excluded.provider_reference,header=excluded.header,changes_revision=excluded.changes_revision,child_item_id=excluded.child_item_id",
         params![owner,session,item.turn_id,item.position,kind,item.completed,item.provider_reference,json(&header)?,changes_revision,item.child_item_id],
     ).map_err(|e| e.to_string())?;
     // A Turn's counts describe its own collections, which hold no child's work (GEN-68).
     let own = i64::from(item.child_item_id.is_none());
+    // A child's work moves none of its Turn's counts and is neither its prompt
+    // nor its reply. Reading those again would step over the child's transcript.
+    let apart = |kind: &str, child: bool| child && kind != "\"userMessage\"";
+    let unlinked = apart(&kind, item.child_item_id.is_some())
+        && existing
+            .as_ref()
+            .is_none_or(|(kind, _, _, _, _, _, child)| apart(kind, child.is_some()));
     // The saved row is uncounted by what it was, not by what replaces it.
     let (old_items, old_notices, old_unfinished) = existing
         .map(|(kind, completed, _, _, _, _, child)| {
@@ -850,16 +883,26 @@ fn index_item(tx: &Transaction<'_>, item: &Item) -> Result<(), String> {
             )
         })
         .unwrap_or((0, 0, 0));
-    let changed = tx.execute(
+    let known = if unlinked {
+        tx.query_row_prepared(
+            "SELECT EXISTS(SELECT 1 FROM paging_turns WHERE id=?1 AND session_id=?2)",
+            params![item.turn_id, session],
+            |r| r.get(0),
+        )
+    } else {
+        tx.execute_prepared(
         "UPDATE paging_turns SET item_count=item_count+?2, notice_count=notice_count+?3, unfinished_count=unfinished_count+?4, \
          user_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"userMessage\"' ORDER BY position LIMIT 1), \
          final_item_id=(SELECT id FROM paging_items WHERE session_id=?5 AND turn_id=?1 AND kind='\"assistantMessage\"' AND completed=1 AND child_item_id IS NULL ORDER BY position DESC LIMIT 1) WHERE id=?1 AND session_id=?5",
         params![item.turn_id,own-old_items,own*i64::from(item.kind == ItemKind::Notice)-old_notices,own*i64::from(!item.completed)-old_unfinished,session],
-    ).map_err(|e| e.to_string())?;
-    if changed == 0 {
+    )
+        .map(|changed| changed > 0)
+    }
+    .map_err(|e| e.to_string())?;
+    if !known {
         return Err("Item belongs to a missing Turn".into());
     }
-    tx.execute(
+    tx.execute_prepared(
         "UPDATE paging_positions SET next_item=MAX(next_item,?2) WHERE session_id=?1",
         params![session, i64::from(item.position) + 1],
     )
@@ -873,7 +916,7 @@ fn index_request(
     request: &ApprovalRequest,
 ) -> Result<(), String> {
     let existing: Option<(u32, String, String)> = tx
-        .query_row(
+        .query_row_prepared(
             "SELECT position,turn_id,session_id FROM paging_requests WHERE id=?1",
             [&request.id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -891,7 +934,7 @@ fn index_request(
     let position = if let Some((position, _, _)) = &existing {
         *position
     } else {
-        tx.query_row("SELECT COALESCE(MAX(position)+1,0) FROM paging_requests WHERE session_id=?1 AND turn_id=?2", params![session,request.turn_id], |r| r.get(0)).map_err(|e| e.to_string())?
+        tx.query_row_prepared("SELECT COALESCE(MAX(position)+1,0) FROM paging_requests WHERE session_id=?1 AND turn_id=?2", params![session,request.turn_id], |r| r.get(0)).map_err(|e| e.to_string())?
     };
     let receipt_questions = request.question.as_ref().filter(|question| {
         request.status == RequestStatus::Resolved
@@ -904,7 +947,7 @@ fn index_request(
         for (position, q) in question.questions.iter().enumerate() {
             let position = count(position)?;
             let part: Option<String> = tx
-                .query_row(
+                .query_row_prepared(
                     "SELECT id FROM paging_questions WHERE request_id=?1 AND position=?2",
                     params![request.id, position],
                     |r| r.get(0),
@@ -922,7 +965,7 @@ fn index_request(
             for (selection_position, option_id) in selections.iter().enumerate() {
                 let selection_position = count(selection_position)?;
                 let selected: Option<String> = tx
-                    .query_row(
+                    .query_row_prepared(
                         "SELECT id FROM paging_selections WHERE question_id=?1 AND position=?2",
                         params![part, selection_position],
                         |r| r.get(0),
@@ -941,7 +984,7 @@ fn index_request(
                     position: selection_position,
                     label: put_text(tx, session, &selected, "label", label)?,
                 };
-                tx.execute("INSERT INTO paging_selections VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header WHERE paging_selections.header<>excluded.header", params![selected,session,part,selection_position,json(&header)?]).map_err(|e| e.to_string())?;
+                tx.execute_prepared("INSERT INTO paging_selections VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header WHERE paging_selections.header<>excluded.header", params![selected,session,part,selection_position,json(&header)?]).map_err(|e| e.to_string())?;
             }
             retire_selections(tx, session, &part, selections.len() as i64)?;
             if q.header.is_none() {
@@ -965,7 +1008,7 @@ fn index_request(
                 skipped: answer.is_none_or(|a| a.option_ids.is_empty() && a.text.is_empty()),
                 selection_count: count(selections.len())?,
             };
-            tx.execute("INSERT INTO paging_questions VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header WHERE paging_questions.header<>excluded.header", params![part,session,request.id,position,json(&header)?]).map_err(|e| e.to_string())?;
+            tx.execute_prepared("INSERT INTO paging_questions VALUES (?1,?2,?3,?4,?5) ON CONFLICT(id) DO UPDATE SET header=excluded.header WHERE paging_questions.header<>excluded.header", params![part,session,request.id,position,json(&header)?]).map_err(|e| e.to_string())?;
         }
     }
     retire_questions(
@@ -1013,9 +1056,9 @@ fn index_request(
         child_item_id: request.child_item_id.clone(),
         child_title: request.child_title.clone(),
     };
-    tx.execute("INSERT INTO paging_requests VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET status=excluded.status,header=excluded.header", params![request.id,session,request.turn_id,position,json(&request.status)?,request.provider_reference,json(&header)?]).map_err(|e| e.to_string())?;
+    tx.execute_prepared("INSERT INTO paging_requests VALUES (?1,?2,?3,?4,?5,?6,?7) ON CONFLICT(id) DO UPDATE SET status=excluded.status,header=excluded.header", params![request.id,session,request.turn_id,position,json(&request.status)?,request.provider_reference,json(&header)?]).map_err(|e| e.to_string())?;
     if existing.is_none() {
-        let changed = tx.execute("UPDATE paging_turns SET request_count=request_count+1 WHERE id=?1 AND session_id=?2", params![request.turn_id,session]).map_err(|e| e.to_string())?;
+        let changed = tx.execute_prepared("UPDATE paging_turns SET request_count=request_count+1 WHERE id=?1 AND session_id=?2", params![request.turn_id,session]).map_err(|e| e.to_string())?;
         if changed == 0 {
             return Err("Request belongs to a missing Turn".into());
         }

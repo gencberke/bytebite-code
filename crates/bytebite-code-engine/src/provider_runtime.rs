@@ -1,6 +1,8 @@
 //! Session attachment admission, idle eviction and generation-fenced cleanup.
 
 use super::background_tasks::RuntimeTasks;
+use super::provider_event_batch;
+use super::provider_ingest::UsageReport;
 use super::{
     AdmissionResult, Engine, Inner, PreparedVersion, Runtime, RuntimeTurn, State, close_requests,
     revoke,
@@ -30,6 +32,20 @@ pub(super) const QUIET_LIMIT: Duration = Duration::from_secs(30 * 60);
 pub(super) const PROFILE_CHANGED_WHILE_WAITING: &str =
     "The session's provider profile changed while this turn was waiting. Send the message again.";
 const QUIET_CAP: usize = 5;
+
+/// `first` with what else already waits: one bounded batch, without waiting.
+fn batch(
+    first: ProviderEvent,
+    receiver: &mut mpsc::UnboundedReceiver<ProviderEvent>,
+) -> Vec<ProviderEvent> {
+    let mut batch = vec![first];
+    while batch.len() < 32
+        && let Ok(event) = receiver.try_recv()
+    {
+        batch.push(event);
+    }
+    batch
+}
 
 /// Everything the next generation needs if the attached runtime cannot take
 /// the Turn. Admission has already committed the Turn and its opening Item.
@@ -497,39 +513,19 @@ impl Engine {
             }
         };
         runtime.set_background_channel(BackgroundChannel::new(task_controls, sender.clone()));
-        let ingest_idle = |event| {
-            let Some(inner) = engine.upgrade() else {
-                return;
-            };
-            match event {
-                ProviderEvent::BackgroundTask { event } => {
-                    Self(inner).ingest_background_task(&session_id, None, generation, event);
+        // A background command can print as fast between Turns as in one, so
+        // its events are batched and leave SQLite off this task there too.
+        let ingest_idle = async |batch: Vec<ProviderEvent>| {
+            let target = (engine.clone(), session_id.clone());
+            tokio::task::spawn_blocking(move || {
+                let (engine, session) = target;
+                for event in provider_event_batch::merged(batch) {
+                    let Some(inner) = engine.upgrade() else { break };
+                    Self(inner).ingest_between_turns(&session, generation, event);
                 }
-                // A list read while a Turn ran can arrive after it ended.
-                ProviderEvent::CommandsChanged { entries } => {
-                    Self(inner).ingest_idle_commands(&session_id, Some(generation), entries);
-                }
-                // A background child keeps reporting between Turns (D-64).
-                event @ (ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }) => {
-                    Self(inner).ingest_subagent(&session_id, None, Some(generation), event);
-                }
-                // Model options concern the instance, whenever they arrive.
-                ProviderEvent::ModelOptionsReported {
-                    model,
-                    efforts,
-                    default_effort,
-                    labels,
-                } => {
-                    let report = super::reported_model_options::Report {
-                        model,
-                        efforts,
-                        default_effort,
-                        labels,
-                    };
-                    Self(inner).ingest_model_options(&session_id, Some(generation), report);
-                }
-                _ => {}
-            }
+            })
+            .await
+            .expect("provider event ingestion failed");
         };
         let mut turn = (
             first.id,
@@ -570,9 +566,19 @@ impl Engine {
                 for event in &batch {
                     observer.observe(event);
                 }
+                let mut batch = provider_event_batch::merged(batch);
+                if let Some(inner) = engine.upgrade() {
+                    batch = Self(inner).ingest_live(&session_id, &target.2, generation, batch);
+                }
+                if batch.is_empty() {
+                    return;
+                }
                 let mut cursor = target.clone();
                 target = tokio::task::spawn_blocking(move || {
-                    for event in batch {
+                    let mut batch = batch.into_iter().peekable();
+                    while let Some(event) = batch.next() {
+                        let (event, mut usage) =
+                            provider_event_batch::with_usage(event, &mut batch);
                         let (engine, session, turn) = cursor.as_ref();
                         let Some(inner) = engine.upgrade() else { break };
                         let engine = Self(inner);
@@ -593,28 +599,30 @@ impl Engine {
                                 Arc::make_mut(&mut cursor).2 = next;
                             }
                         } else {
-                            engine.ingest_runtime_event(
+                            engine.ingest_reported(
                                 session,
                                 turn,
                                 Some(generation),
                                 event,
                                 confirmed,
+                                &mut usage,
                             );
+                            // Nothing was saved that it could join.
+                            if let Some(UsageReport { usage, context }) = usage {
+                                engine.ingest_runtime_event(
+                                    session,
+                                    turn,
+                                    Some(generation),
+                                    ProviderEvent::UsageUpdated { usage, context },
+                                    confirmed,
+                                );
+                            }
                         }
                     }
                     cursor
                 })
                 .await
                 .expect("provider event ingestion failed");
-            };
-            let batch = |first, receiver: &mut mpsc::UnboundedReceiver<ProviderEvent>| {
-                let mut batch = vec![first];
-                while batch.len() < 32
-                    && let Ok(event) = receiver.try_recv()
-                {
-                    batch.push(event);
-                }
-                batch
             };
             let (end, reusable) = {
                 let drive = drive_runtime_turn(
@@ -706,7 +714,7 @@ impl Engine {
                     _ = &mut close => break 'turns,
                     _ = wake.notified() => {
                         while let Ok(event) = receiver.try_recv() {
-                            ingest_idle(event);
+                            ingest_idle(batch(event, &mut receiver)).await;
                         }
                         let next = engine.upgrade().and_then(|inner| {
                             let mut state = inner.lock_state().ok()?;
@@ -795,10 +803,10 @@ impl Engine {
                             }
                         }
                     }
-                    Some(event) = receiver.recv() => ingest_idle(event),
+                    Some(event) = receiver.recv() => ingest_idle(batch(event, &mut receiver)).await,
                     activity = runtime.wait_for_activity() => {
                         while let Ok(event) = receiver.try_recv() {
-                            ingest_idle(event);
+                            ingest_idle(batch(event, &mut receiver)).await;
                         }
                         let Some(inner) = engine.upgrade() else { break 'turns };
                         let engine = Self(inner);
@@ -836,6 +844,43 @@ impl Engine {
             lease.release().await;
         }
         result
+    }
+
+    fn ingest_between_turns(
+        &self,
+        session_id: &str,
+        generation: RuntimeGeneration,
+        event: ProviderEvent,
+    ) {
+        match event {
+            ProviderEvent::BackgroundTask { event } => {
+                self.ingest_background_task(session_id, None, generation, event);
+            }
+            // A list read while a Turn ran can arrive after it ended.
+            ProviderEvent::CommandsChanged { entries } => {
+                self.ingest_idle_commands(session_id, Some(generation), entries);
+            }
+            // A background child keeps reporting between Turns (D-64).
+            event @ (ProviderEvent::Subagent { .. } | ProviderEvent::Child { .. }) => {
+                self.ingest_subagent(session_id, None, Some(generation), event);
+            }
+            // Model options concern the instance, whenever they arrive.
+            ProviderEvent::ModelOptionsReported {
+                model,
+                efforts,
+                default_effort,
+                labels,
+            } => {
+                let report = super::reported_model_options::Report {
+                    model,
+                    efforts,
+                    default_effort,
+                    labels,
+                };
+                self.ingest_model_options(session_id, Some(generation), report);
+            }
+            _ => {}
+        }
     }
 
     fn attachment_prompt_readiness(

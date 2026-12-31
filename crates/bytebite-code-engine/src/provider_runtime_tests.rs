@@ -166,6 +166,34 @@ impl ProviderRuntime for Connection {
                     .unwrap();
             }
         }
+        if request.text == "chatty job" {
+            use bytebite_code_provider::background_task::{BackgroundEvent, DescribedTask};
+            let report = |event| {
+                events
+                    .send(ProviderEvent::BackgroundTask { event })
+                    .unwrap()
+            };
+            report(BackgroundEvent::Observed(DescribedTask {
+                id: "job".into(),
+                item_reference: None,
+                kind: bytebite_code_contracts::BackgroundTaskKind::Command,
+                label: "job".into(),
+                output_while_running: false,
+            }));
+            let (events, script) = (events.clone(), self.script.clone());
+            tokio::spawn(async move {
+                script.finish_task_turn.notified().await;
+                for n in 0..320 {
+                    let event = BackgroundEvent::Output {
+                        id: "job".into(),
+                        text: format!("line {n}\n"),
+                        replace: false,
+                        provider_dropped: 0,
+                    };
+                    let _ = events.send(ProviderEvent::BackgroundTask { event });
+                }
+            });
+        }
         let task_turn = request.text == "task controls";
         let busy = request.text == "busy";
         self.script
@@ -906,6 +934,10 @@ mod background_stop {
     impl Jobs {
         async fn start_at(path: &Path) -> Self {
             let (engine, script) = fixture(path);
+            Self::start_with(engine, script).await
+        }
+
+        async fn start_with(engine: Engine, script: Arc<Script>) -> Self {
             let session = start(&engine, "task controls");
             until(|| {
                 script
@@ -1112,5 +1144,190 @@ mod background_stop {
             );
             jobs.engine.shutdown().await;
         }
+    }
+
+    #[tokio::test]
+    async fn added_output_leaves_the_saved_tail_in_place_and_reads_as_one_record() {
+        let root = tempfile::tempdir().unwrap();
+        let script = Arc::new(Script::default());
+        let provider = || Arc::new(Peer(script.clone()));
+        let store = root.path().join("store");
+        let engine = Engine::open(root.path().into(), provider(), store.clone());
+        let jobs = Jobs::start_with(engine, script.clone()).await;
+        let task = jobs.observe("server");
+        let output = |text: String, replace| {
+            jobs.report(BackgroundEvent::Output {
+                id: "server".into(),
+                text,
+                replace,
+                provider_dropped: 0,
+            });
+        };
+        let read = |engine: &Engine| {
+            engine
+                .read_background_task_output(&jobs.session, &task)
+                .unwrap()
+        };
+        let revision = |engine: &Engine| {
+            engine
+                .read_background_tasks(&jobs.session)
+                .unwrap()
+                .tasks
+                .remove(0)
+                .output_revision
+        };
+        let limit = bytebite_code_provider::background_task::OUTPUT_TAIL_BYTES;
+        let mut printed = "é".repeat(limit / 2);
+        output(printed.clone(), false);
+        let meter = super::super::super::commit_meter::CommitMeter::start(&jobs.engine);
+        for n in 0..1000 {
+            let line = format!("{n:079}\n");
+            printed.push_str(&line);
+            output(line, false);
+        }
+        let work = meter.take();
+        println!("1000 lines of output {work:?}");
+        assert_eq!(
+            work.commits, 1000,
+            "each line is durable before it is shown"
+        );
+        // 70,000 pages when each line wrote the whole tail again.
+        assert!(work.pages < 9_000, "{work:?}");
+        drop(meter);
+
+        let kept = &printed[printed.ceil_char_boundary(printed.len() - limit)..];
+        let saved = read(&jobs.engine);
+        assert!(saved.tail == kept, "the tail is what one record would hold");
+        assert_eq!(
+            saved.dropped_bytes,
+            (printed.len() - kept.len()).to_string()
+        );
+        assert_eq!(saved.revision, revision(&jobs.engine));
+
+        // A lost process keeps every line it showed, in a store that restarts.
+        let copy = root.path().join("copy");
+        std::fs::create_dir(&copy).unwrap();
+        rusqlite::Connection::open(store.join("history.sqlite3"))
+            .unwrap()
+            .execute(
+                "VACUUM INTO ?1",
+                [copy.join("history.sqlite3").to_str().unwrap()],
+            )
+            .unwrap();
+        let reopened = Engine::open(root.path().into(), provider(), copy);
+        assert!(read(&reopened) == saved);
+        reopened.shutdown().await;
+
+        output("replaced".into(), true);
+        output(" and added".into(), false);
+        let last = read(&jobs.engine);
+        assert_eq!(last.tail, "replaced and added");
+        assert_eq!(last.revision, revision(&jobs.engine));
+        jobs.report(BackgroundEvent::Ended {
+            id: "server".into(),
+            exit_code: Some(0),
+            stopped: false,
+            request_continuation: false,
+        });
+        output(" late".into(), false);
+        assert_eq!(read(&jobs.engine).tail, "replaced and added late");
+        jobs.engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_live_fragment_is_shown_without_the_blocking_path() {
+        use bytebite_code_contracts::ItemKind;
+        use bytebite_code_provider::agent_endpoint::AGENT_TOKEN_BODY_LEN;
+        let root = tempfile::tempdir().unwrap();
+        let jobs = Jobs::start_at(root.path()).await;
+        let turn = jobs
+            .engine
+            .read_session_control(&jobs.session)
+            .unwrap()
+            .latest_turn
+            .unwrap()
+            .id;
+        let text = |text: &str| ProviderEvent::Text { text: text.into() };
+        let live = |events| {
+            jobs.engine
+                .ingest_live(&jobs.session, &turn, jobs.generation, events)
+        };
+        let slow = |events: Vec<ProviderEvent>| {
+            for event in events {
+                jobs.engine
+                    .ingest_for_runtime(&jobs.session, &turn, Some(jobs.generation), event);
+            }
+        };
+        let shown = || {
+            let state = jobs.engine.0.lock_state().unwrap();
+            state.sessions[&jobs.session]
+                .detail
+                .items
+                .iter()
+                .find(|item| item.kind == ItemKind::AssistantMessage)
+                .map(|item| item.text.clone())
+        };
+        // The first fragment creates its Item, which is history.
+        let rest = live(vec![text("One")]);
+        assert_eq!(rest.len(), 1);
+        slow(rest);
+        assert!(live(vec![text(" two"), text(" three")]).is_empty());
+        assert_eq!(shown().unwrap(), "One two three");
+
+        // Whatever is not live text stops it there, in order.
+        let secret = format!(
+            "{}{}",
+            bytebite_code_provider::AGENT_TOKEN_PREFIX,
+            "k".repeat(AGENT_TOKEN_BODY_LEN)
+        );
+        let (head, tail) = secret.split_at(12);
+        let rest = live(vec![text(head), text(tail), text(" end")]);
+        assert_eq!(rest.len(), 2, "removing a credential rewrites the Item");
+        slow(rest);
+        let reply = shown().unwrap();
+        assert!(
+            reply.starts_with("One two three") && reply.ends_with(" end"),
+            "{reply}"
+        );
+        assert!(!reply.contains(tail), "{reply}");
+        {
+            let _busy = jobs.engine.0.lock_state().unwrap();
+            assert_eq!(live(vec![text("busy")]).len(), 1);
+        }
+        jobs.settle().await;
+        assert_eq!(live(vec![text("late")]).len(), 1);
+        jobs.engine.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_burst_between_turns_is_saved_in_batches_and_in_order() {
+        let root = tempfile::tempdir().unwrap();
+        let (engine, script) = fixture(root.path());
+        let session = start(&engine, "chatty job");
+        completed(&engine, &session, 0).await;
+        let task = engine
+            .read_background_tasks(&session)
+            .unwrap()
+            .tasks
+            .remove(0);
+        let mut events = engine.subscribe().events;
+        script.finish_task_turn.notify_one();
+        let expected: String = (0..320).map(|n| format!("line {n}\n")).collect();
+        until(|| {
+            engine
+                .read_background_task_output(&session, &task.id)
+                .unwrap()
+                .tail
+                .len()
+                == expected.len()
+        })
+        .await;
+        let saved = engine
+            .read_background_task_output(&session, &task.id)
+            .unwrap();
+        assert_eq!(saved.tail, expected);
+        let commits = std::iter::from_fn(|| events.try_recv().ok()).count();
+        assert_eq!(commits, 10, "one for each batch of 32 lines");
+        engine.shutdown().await;
     }
 }

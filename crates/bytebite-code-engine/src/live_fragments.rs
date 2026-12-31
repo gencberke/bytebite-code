@@ -1,7 +1,7 @@
 //! Live text fragments: one appended fragment is published as pieces of at most
 //! 64 KiB, each ending on a character boundary.
 
-const PIECE_BYTES: usize = 64 * 1024;
+pub(super) const PIECE_BYTES: usize = 64 * 1024;
 
 /// The pieces of one appended fragment with the trim each piece carries. An
 /// empty fragment is one empty piece; only the last piece carries the trim.

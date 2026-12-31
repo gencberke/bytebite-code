@@ -1,8 +1,9 @@
 //! SQLite persistence and reads for Session-owned background tasks.
 use super::{
     State,
-    background_tasks::{ended, updated},
+    background_tasks::{ended, update_output, updated},
     history_store::HistoryStore,
+    prepared_statements::PreparedStatements,
 };
 use bytebite_code_contracts::{
     BackgroundTask, BackgroundTaskEnd, BackgroundTaskOutput, BackgroundTaskRecord,
@@ -27,6 +28,117 @@ CREATE INDEX background_tasks_roster ON background_tasks(session_id, ended_at DE
 CREATE INDEX background_tasks_item ON background_tasks(session_id, item_id) WHERE item_id IS NOT NULL;
 PRAGMA user_version=10;";
 
+/// Output added to a live task since its record was last written. A record
+/// holds a tail of up to 256 KiB, too much to write again for each line.
+///
+/// The record keeps the revision it was written with, and its parts name that
+/// revision. So whoever writes the whole record retires them, including an
+/// older build, which reads the tail without them.
+pub(super) const OUTPUT_PARTS: &str = "
+CREATE TABLE IF NOT EXISTS background_task_output_parts (
+    session_id TEXT NOT NULL,
+    task_id TEXT NOT NULL,
+    base_revision TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    revision TEXT NOT NULL,
+    added_bytes INTEGER NOT NULL,
+    content TEXT NOT NULL,
+    PRIMARY KEY(session_id, task_id, base_revision, position),
+    FOREIGN KEY(session_id, task_id) REFERENCES background_tasks(session_id, id) ON DELETE CASCADE
+);";
+
+/// The record is written again, and its parts dropped, past either limit.
+const MAX_ADDED_BYTES: usize = 64 * 1024;
+const MAX_PARTS: i64 = 512;
+
+/// Save `text` as the next part of a live task's output. Returns its header
+/// with the new revision, or nothing when the whole record has to be written.
+fn add_output(
+    tx: &Transaction<'_>,
+    session: &str,
+    generation: &str,
+    provider_id: &str,
+    text: &str,
+) -> Result<Option<BackgroundTask>, String> {
+    let Some(mut task) = tx
+        .query_row_prepared(
+            "SELECT header FROM background_tasks
+             WHERE session_id=?1 AND generation=?2 AND provider_id=?3 AND ended_at IS NULL",
+            params![session, generation, provider_id],
+            |row| decode_json::<BackgroundTask>(row, 0),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(None);
+    };
+    let (position, before): (i64, i64) = tx
+        .query_row_prepared(
+            "SELECT position+1,added_bytes FROM background_task_output_parts
+             WHERE session_id=?1 AND task_id=?2 AND base_revision=?3
+             ORDER BY position DESC LIMIT 1",
+            params![session, task.id, task.output_revision],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
+        .map_err(|error| error.to_string())?
+        .unwrap_or_default();
+    let added = usize::try_from(before).map_err(|error| error.to_string())? + text.len();
+    if position >= MAX_PARTS || added > MAX_ADDED_BYTES {
+        return Ok(None);
+    }
+    let revision = super::id();
+    tx.execute_prepared(
+        "INSERT INTO background_task_output_parts VALUES (?1,?2,?3,?4,?5,?6,?7)",
+        params![
+            session,
+            task.id,
+            task.output_revision,
+            position,
+            revision,
+            added as i64,
+            text
+        ],
+    )
+    .map_err(|error| error.to_string())?;
+    task.output_revision = revision;
+    Ok(Some(task))
+}
+
+/// Complete a stored record with the output saved after it.
+fn with_added_output(
+    db: &Connection,
+    session: &str,
+    mut record: BackgroundTaskRecord,
+) -> rusqlite::Result<BackgroundTaskRecord> {
+    let mut statement = db.prepare_cached(
+        "SELECT position,revision,content FROM background_task_output_parts
+         WHERE session_id=?1 AND task_id=?2 AND base_revision=?3 ORDER BY position",
+    )?;
+    let mut rows = statement.query(params![
+        session,
+        record.task.id,
+        record.task.output_revision
+    ])?;
+    let mut added = String::new();
+    let mut revision = None;
+    let mut expected = 0_i64;
+    while let Some(row) = rows.next()? {
+        if row.get::<_, i64>(0)? != expected {
+            return Err(rusqlite::Error::InvalidQuery);
+        }
+        expected += 1;
+        revision = Some(row.get::<_, String>(1)?);
+        added.push_str(row.get_ref(2)?.as_str()?);
+    }
+    if let Some(revision) = revision {
+        update_output(&mut record, added, false, 0);
+        record.output.revision.clone_from(&revision);
+        record.task.output_revision = revision;
+    }
+    Ok(record)
+}
+
 pub(super) fn write_task(
     tx: &Transaction<'_>,
     session: &str,
@@ -36,7 +148,12 @@ pub(super) fn write_task(
         BackgroundTaskState::Ended { at_ms, .. } => Some(at_ms as i64),
         _ => None,
     };
-    tx.execute(
+    tx.execute_prepared(
+        "DELETE FROM background_task_output_parts WHERE session_id=?1 AND task_id=?2",
+        params![session, record.task.id],
+    )
+    .map_err(|error| error.to_string())?;
+    tx.execute_prepared(
         "INSERT INTO background_tasks VALUES (?1,?2,?3,?4,?5,?6,?7,?8)
          ON CONFLICT(session_id,id) DO UPDATE SET ended_at=excluded.ended_at,
              item_id=excluded.item_id,header=excluded.header,output=excluded.output",
@@ -99,7 +216,11 @@ pub(super) fn live_records(
     statement
         .query_map(
             rusqlite::params_from_iter(args.into_iter().flatten()),
-            |row| Ok((row.get(4)?, decode(row)?)),
+            |row| {
+                let session: String = row.get(4)?;
+                let record = with_added_output(db, &session, decode(row)?)?;
+                Ok((session, record))
+            },
         )
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
@@ -180,38 +301,87 @@ pub(super) fn native_record(
     generation: &str,
     provider_id: &str,
 ) -> Result<Option<BackgroundTaskRecord>, String> {
-    store.connection.query_row(
+    store.connection.query_row_prepared(
         "SELECT generation,provider_id,header,output FROM background_tasks WHERE session_id=?1 AND generation=?2 AND provider_id=?3",
-        params![session, generation, provider_id], decode,
+        params![session, generation, provider_id],
+        |row| with_added_output(&store.connection, session, decode(row)?),
     ).optional().map_err(|e| e.to_string())
 }
 
+/// A task's header with the revision of its latest output.
+macro_rules! select_header {
+    ($rest:literal) => {
+        concat!(
+            "SELECT t.header,(SELECT p.revision FROM background_task_output_parts p
+               WHERE p.session_id=t.session_id AND p.task_id=t.id
+                 AND p.base_revision=json_extract(t.header,'$.outputRevision')
+               ORDER BY p.position DESC LIMIT 1)
+             FROM background_tasks t WHERE t.session_id=?1 ",
+            $rest
+        )
+    };
+}
+
+fn decode_header(row: &rusqlite::Row<'_>) -> rusqlite::Result<BackgroundTask> {
+    let mut task: BackgroundTask = decode_json(row, 0)?;
+    if let Some(revision) = row.get(1)? {
+        task.output_revision = revision;
+    }
+    Ok(task)
+}
+
 impl HistoryStore {
+    /// Commit `text` as more output of a live task, with the history sequence
+    /// its event takes. Nothing is written when this returns no header.
+    pub(super) fn append_background_output(
+        &self,
+        sequence: u32,
+        session: &str,
+        generation: &str,
+        provider_id: &str,
+        text: &str,
+    ) -> Result<Option<BackgroundTask>, String> {
+        #[cfg(feature = "measure")]
+        let _timer = super::measurement::CommitTimer::start();
+        let _wait = self.write_wait()?;
+        let tx = self
+            .connection
+            .unchecked_transaction()
+            .map_err(|error| error.to_string())?;
+        let Some(task) = add_output(&tx, session, generation, provider_id, text)? else {
+            return Ok(None);
+        };
+        tx.execute_prepared("UPDATE metadata SET sequence=?1 WHERE id=1", [sequence])
+            .map_err(|error| error.to_string())?;
+        tx.commit().map_err(|error| error.to_string())?;
+        Ok(Some(task))
+    }
+
     pub(super) fn background_task_headers(
         &self,
         session_id: &str,
         item_id: Option<&str>,
     ) -> rusqlite::Result<Vec<BackgroundTask>> {
         if let Some(item_id) = item_id {
-            let mut statement = self.connection.prepare(
-                "SELECT header FROM background_tasks WHERE session_id=?1 AND item_id=?2 ORDER BY ended_at DESC, id DESC",
-            )?;
+            let mut statement = self.connection.prepare(select_header!(
+                "AND t.item_id=?2 ORDER BY t.ended_at DESC, t.id DESC"
+            ))?;
             return statement
-                .query_map(params![session_id, item_id], |row| decode_json(row, 0))?
+                .query_map(params![session_id, item_id], decode_header)?
                 .collect();
         }
-        let mut live = self.connection.prepare(
-            "SELECT header FROM background_tasks WHERE session_id=?1 AND ended_at IS NULL ORDER BY id",
-        )?;
+        let mut live = self
+            .connection
+            .prepare(select_header!("AND t.ended_at IS NULL ORDER BY t.id"))?;
         let mut tasks = live
-            .query_map([session_id], |row| decode_json(row, 0))?
+            .query_map([session_id], decode_header)?
             .collect::<Result<Vec<_>, _>>()?;
-        let mut ended = self.connection.prepare(
-            "SELECT header FROM background_tasks WHERE session_id=?1 AND ended_at IS NOT NULL ORDER BY ended_at DESC, id DESC LIMIT 20",
-        )?;
+        let mut ended = self.connection.prepare(select_header!(
+            "AND t.ended_at IS NOT NULL ORDER BY t.ended_at DESC, t.id DESC LIMIT 20"
+        ))?;
         tasks.extend(
             ended
-                .query_map([session_id], |row| decode_json(row, 0))?
+                .query_map([session_id], decode_header)?
                 .collect::<Result<Vec<_>, _>>()?,
         );
         Ok(tasks)
@@ -224,7 +394,8 @@ impl HistoryStore {
     ) -> rusqlite::Result<Option<BackgroundTaskRecord>> {
         self.connection.query_row(
             "SELECT generation,provider_id,header,output FROM background_tasks WHERE session_id=?1 AND id=?2",
-            params![session_id, task_id], decode,
+            params![session_id, task_id],
+            |row| with_added_output(&self.connection, session_id, decode(row)?),
         ).optional()
     }
 
