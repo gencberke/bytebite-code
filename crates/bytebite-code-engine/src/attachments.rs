@@ -1,4 +1,5 @@
 use super::attachment_content::{FILE_LIMIT, PREVIEW_LIMIT};
+use super::command_decision::Refused;
 use super::{Engine, State, attachment_content, id};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use bytebite_code_contracts::{
@@ -857,7 +858,7 @@ pub(super) fn edited(
     session_id: &str,
     message_id: &str,
     ids: &[String],
-) -> Result<Option<Vec<MessageAttachment>>, String> {
+) -> Result<Option<Vec<MessageAttachment>>, Refused> {
     let session = state.sessions.get(session_id).ok_or("Session not found")?;
     let entry = session
         .summary

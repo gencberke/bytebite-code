@@ -3,8 +3,9 @@ use super::command_catalog::SkillResolution;
 use super::command_decision::{Decision, Refused};
 use super::{Effect, Engine, State, history_canonical, id, now};
 use bytebite_code_contracts::{
-    EntityUpdate, Item, ItemKind, RequestStatus, SessionSummary, SkillSelection, SteerReceipt,
-    SteerStatus, Turn, TurnChangesUnavailableReason, TurnOrigin, TurnStatus, TurnUsage,
+    CommandRefusal, EntityUpdate, Item, ItemKind, RequestStatus, SessionSummary, SkillSelection,
+    SteerReceipt, SteerStatus, Turn, TurnChangesUnavailableReason, TurnOrigin, TurnStatus,
+    TurnUsage,
 };
 use bytebite_code_provider::protocol::SteerResult;
 use bytebite_code_provider::{ProviderControl, RuntimeGeneration, SteerOrigin, SteerPermit};
@@ -123,11 +124,19 @@ impl Engine {
             || session.summary.latest_turn_status != TurnStatus::Working
             || session.summary.steerable_turn_id.as_deref() != Some(&turn_id)
         {
-            return Err("This turn no longer accepts steering".into());
+            return Err((
+                Some(CommandRefusal::SteeringClosed),
+                "This turn no longer accepts steering",
+            )
+                .into());
         }
         state.admit_while_updating(&provider_instance)?;
         if pending(&session.summary, &turn_id).is_some() {
-            return Err("Wait for the current steering request to settle".into());
+            return Err((
+                Some(CommandRefusal::SteerSettling),
+                "Wait for the current steering request to settle",
+            )
+                .into());
         }
         // A pushed delivery shows its entry's notice and gives the provider
         // the results, and a pushed Request notice shows who asked and gives
@@ -160,7 +169,11 @@ impl Engine {
                     .find(|entry| entry.id == entry_id && entry.child_request_id.is_some())
                     .and_then(|entry| Some((entry, entry.child_request.clone()?)))
                 else {
-                    return Err("Queued message not found or already dispatched".into());
+                    return Err((
+                        Some(CommandRefusal::MessageNotQueued),
+                        "Queued message not found or already dispatched",
+                    )
+                        .into());
                 };
                 pushed = Some((text, None));
                 let line = super::child_request_notices::visible_line(&notice);
@@ -180,7 +193,11 @@ impl Engine {
                     .iter()
                     .find(|entry| entry.id == entry_id && entry.delegated_task_ids.is_some())
                 else {
-                    return Err("Queued message not found or already dispatched".into());
+                    return Err((
+                        Some(CommandRefusal::MessageNotQueued),
+                        "Queued message not found or already dispatched",
+                    )
+                        .into());
                 };
                 pushed = Some((
                     text,
@@ -196,7 +213,11 @@ impl Engine {
                     .iter()
                     .find(|entry| entry.id == message_id)
                 else {
-                    return Err("Queued message not found or already dispatched".into());
+                    return Err((
+                        Some(CommandRefusal::MessageNotQueued),
+                        "Queued message not found or already dispatched",
+                    )
+                        .into());
                 };
                 if state.is_compaction(
                     &provider_instance,
@@ -263,10 +284,14 @@ impl Engine {
             }
         };
         if text.trim().is_empty() && skills.is_empty() && attached.is_none() {
-            return Err("Enter a message".into());
+            return Err((Some(CommandRefusal::EmptyMessage), "Enter a message").into());
         }
         let Ok(position) = u32::try_from(session.next_item) else {
-            return Err("History position limit reached".into());
+            return Err((
+                Some(CommandRefusal::HistoryLimitReached),
+                "History position limit reached",
+            )
+                .into());
         };
         let mut summary = session.summary.clone();
         let item_id = id();

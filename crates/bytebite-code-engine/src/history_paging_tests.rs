@@ -898,6 +898,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
         error: None,
         project_id: None,
         archive_blocker: None,
+        refusal: None,
     };
     store.commit(2, &[], Some(&first)).unwrap();
     assert_eq!(store.receipt("prior").unwrap(), Some(first));
@@ -911,6 +912,7 @@ fn receipt_lookup_and_deletion_keep_the_deletion_receipt() {
         error: None,
         project_id: None,
         archive_blocker: None,
+        refusal: None,
     };
     store
         .commit(

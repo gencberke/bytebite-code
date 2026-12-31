@@ -82,6 +82,7 @@ mod tests {
             accepted: true,
             error: None,
             archive_blocker: None,
+            refusal: None,
         };
         stops.receipt("first", &Ok(receipt), 12, 10);
         stops.observed(11);

@@ -1,6 +1,6 @@
 use bytebite_code_contracts::{
-    AttachedMessageTarget, Command, ConnectionEvent, EngineUpdate, ProviderCapabilities,
-    ProviderUpdates, SettingsSnapshot, Snapshot,
+    AttachedMessageTarget, Command, CommandReceipt, CommandRefusal, ConnectionEvent, EngineUpdate,
+    ProviderCapabilities, ProviderUpdates, SettingsSnapshot, Snapshot,
 };
 use serde_json::json;
 
@@ -197,4 +197,19 @@ fn title_model_setting_round_trips_without_provider_credentials_or_extra_fields(
     assert!(serde_json::from_value::<TitleModelSelection>(
         json!({"providerInstance":"claude-work","model":"haiku","effort":"high","configDirectory":"/private"})
     ).is_err());
+}
+
+#[test]
+fn a_receipt_an_older_build_saved_has_no_refusal_type_and_untyped_ones_keep_its_bytes() {
+    let saved = r#"{"projectId":null,"commandId":"c1","accepted":false,"sessionId":"s1","turnId":null,"error":"Queued message is no longer queued"}"#;
+    let mut receipt: CommandReceipt = serde_json::from_str(saved).unwrap();
+    assert_eq!(receipt.refusal, None);
+    assert_eq!(serde_json::to_string(&receipt).unwrap(), saved);
+    receipt.refusal = Some(CommandRefusal::MessageNotQueued);
+    let typed = serde_json::to_value(&receipt).unwrap();
+    assert_eq!(typed["refusal"], "messageNotQueued");
+    assert_eq!(
+        serde_json::from_value::<CommandReceipt>(typed).unwrap(),
+        receipt
+    );
 }

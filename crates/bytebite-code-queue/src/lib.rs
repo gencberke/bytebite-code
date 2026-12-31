@@ -5,7 +5,7 @@ extern crate alloc;
 
 use alloc::{boxed::Box, string::String, vec::Vec};
 use bytebite_code_contracts::{
-    MessageQueue, ModelInfo, ModelSelection, QueuedMessage, TurnStatus, WorkModes,
+    CommandRefusal, MessageQueue, ModelInfo, ModelSelection, QueuedMessage, TurnStatus, WorkModes,
 };
 
 pub struct Input<'a> {
@@ -50,14 +50,18 @@ pub enum Effect {
     Kick,
 }
 
-/// An accepted receipt outcome and its queue-only changes; Err is a refused receipt outcome.
+/// An accepted receipt outcome and its queue-only changes; Err is a refused receipt outcome,
+/// typed when a caller acts on it.
 pub struct Proposal {
     pub queue: MessageQueue,
     pub last_activity_at_ms: Option<f64>,
     pub effect: Option<Effect>,
 }
 
-pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static str> {
+pub fn decide(
+    input: Input<'_>,
+    command: Command,
+) -> Result<Proposal, (Option<CommandRefusal>, &'static str)> {
     let mut queue = input.queue.clone();
     let mut last_activity_at_ms = None;
     let effect = match command {
@@ -74,15 +78,15 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 && attachments.as_ref().is_none_or(Vec::is_empty)
                 && skills.is_empty()
             {
-                return Err("Enter a message");
+                return Err((Some(CommandRefusal::EmptyMessage), "Enter a message"));
             }
             if selection.provider != input.provider || selection.model.trim().is_empty() {
-                return Err("Choose a model for the Session's provider");
+                return Err((None, "Choose a model for the Session's provider"));
             }
             if let Some(models) = input.models
                 && !selection.matches_catalog(models)
             {
-                return Err("Choose a supported model and reasoning effort");
+                return Err((None, "Choose a supported model and reasoning effort"));
             }
             clear_stale_pause(&mut queue);
             queue.entries.push(QueuedMessage {
@@ -117,7 +121,10 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
             timestamp,
         } => {
             let Some(index) = queue.entries.iter().position(|entry| entry.id == entry_id) else {
-                return Err("Queued message not found or already dispatched");
+                return Err((
+                    Some(CommandRefusal::MessageNotQueued),
+                    "Queued message not found or already dispatched",
+                ));
             };
             queue.entries.remove(index);
             last_activity_at_ms = Some(timestamp);
@@ -137,7 +144,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 || entry.delegated_task_ids.is_some()
                 || entry.child_request_id.is_some()
             {
-                return Err("A task follow-up cannot be edited");
+                return Err((None, "A task follow-up cannot be edited"));
             }
             if let Some(skills) = skills {
                 entry.skills = (!skills.is_empty()).then_some(skills);
@@ -146,7 +153,7 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
                 && attachments.as_ref().is_none_or(Vec::is_empty)
                 && entry.skills.is_none()
             {
-                return Err("Enter a message");
+                return Err((Some(CommandRefusal::EmptyMessage), "Enter a message"));
             }
             entry.text = text;
             entry.attachments = attachments.filter(|attachments| !attachments.is_empty());
@@ -161,7 +168,10 @@ pub fn decide(input: Input<'_>, command: Command) -> Result<Proposal, &'static s
         }
         Command::Resume => {
             if input.latest_status == Some(TurnStatus::Stopping) {
-                return Err("Wait for Stop to settle before resuming the queue");
+                return Err((
+                    Some(CommandRefusal::StopSettling),
+                    "Wait for Stop to settle before resuming the queue",
+                ));
             }
             queue.paused = false;
             queue.pause_reason = None;
@@ -211,7 +221,10 @@ pub fn paused(queue: &MessageQueue, reason: String) -> MessageQueue {
 }
 
 /// The refusal of an edit whose entry has started or been removed.
-pub const NO_LONGER_QUEUED: &str = "Queued message is no longer queued";
+pub const NO_LONGER_QUEUED: (Option<CommandRefusal>, &str) = (
+    Some(CommandRefusal::MessageNotQueued),
+    "Queued message is no longer queued",
+);
 
 /// The reason the programmatic `PauseQueue` command records. It is the only
 /// pause that holds work the user has not yet queued.

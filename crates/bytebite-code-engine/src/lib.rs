@@ -2232,6 +2232,7 @@ impl Engine {
             turn_id: None,
             error: Some(error.into()),
             archive_blocker: None,
+            refusal: None,
         }
     }
     /// Reads the command's folders with the lock released, then runs it under the
@@ -2505,6 +2506,7 @@ impl Engine {
             turn_id: None,
             error: None,
             archive_blocker: None,
+            refusal: None,
         };
         // Work modes name their Session only in an accepted receipt.
         receipt.session_id = match operation.as_ref() {
@@ -2598,9 +2600,9 @@ impl Engine {
             // The archive is checked again after any provider check, so a Send
             // that raced one is refused rather than starting hidden work. It comes
             // before the message's own checks: restore first, then send.
-            (Err(error), _, _) | (_, Some(error), _) | (_, _, Err(error)) => {
-                Err(Refused::from(error))
-            }
+            (Err(error), _, _) => Err(error.into()),
+            (_, Some(refused), _) => Err(refused),
+            (_, _, Err(error)) => Err(error.into()),
             (Ok(attachments), None, Ok(skills)) => self.decide(
                 &mut state,
                 operation.into_owned(),
@@ -2655,10 +2657,12 @@ impl Engine {
             }
             Err(Refused::Recorded {
                 error,
+                refusal,
                 archive_blocker,
                 changes,
             }) => {
                 receipt.error = Some(error);
+                receipt.refusal = refusal;
                 receipt.archive_blocker = archive_blocker;
                 Decision {
                     changes,
@@ -2707,6 +2711,7 @@ impl Engine {
             receipt.session_id = None;
             receipt.turn_id = None;
             receipt.archive_blocker = None;
+            receipt.refusal = None;
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
         }

@@ -28,6 +28,7 @@ fn accepted(intent: &str, session: &str) -> CommandReceipt {
         project_id: None,
         provider_profile_id: None,
         archive_blocker: None,
+        refusal: None,
         turn_id: None,
     }
 }
@@ -43,7 +44,7 @@ fn finish(
             receipt: Box::new(lifecycle::sanitize(receipt, session, intent)),
         }),
         _ if receipt.accepted => Ok(Reply::Accepted),
-        Call::QueueAction { .. } => Err(queue::refusal(receipt.error.as_deref())),
+        Call::QueueAction { .. } => Err(queue::refusal(receipt.refusal)),
         _ => Err(models::MODEL_REFUSED.into()),
     }
 }

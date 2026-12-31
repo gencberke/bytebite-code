@@ -220,6 +220,7 @@ impl Engine {
             provider_profile_id: None,
             error: None,
             archive_blocker: None,
+            refusal: None,
         };
         let changes = vec![
             EntityUpdate::SessionChanged { session },

@@ -329,6 +329,7 @@ mod tests {
                 project_id: None,
                 error: None,
                 archive_blocker: None,
+                refusal: None,
             };
             assert!(matches!(new.receipt(previous), ResultState::Unknown));
         }
@@ -393,6 +394,7 @@ mod tests {
             project_id: None,
             error: None,
             archive_blocker: None,
+            refusal: None,
         };
         assert!(matches!(
             request.receipt(receipt.clone()),

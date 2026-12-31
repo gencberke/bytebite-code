@@ -5,7 +5,7 @@ use super::{
     AdmissionFences, AdmissionResult, Effect, Engine, Inner, PreparedVersion, State,
     StoreRuntimeRegistry, attachments, now, provider_checks, steering,
 };
-use bytebite_code_contracts::{EntityUpdate, SessionWorktreeState, TurnStatus};
+use bytebite_code_contracts::{CommandRefusal, EntityUpdate, SessionWorktreeState, TurnStatus};
 use bytebite_code_provider::RuntimeRegistry;
 use std::path::PathBuf;
 use std::sync::{Arc, Weak};
@@ -102,12 +102,20 @@ impl Engine {
     ) -> Result<Decision, Refused> {
         let session = state.sessions.get(&session_id).ok_or("Session not found")?;
         if state.deleting_sessions.contains(&session_id) {
-            return Err("This session is being deleted".into());
+            return Err((
+                Some(CommandRefusal::SessionDeleting),
+                "This session is being deleted",
+            )
+                .into());
         }
         if session.summary.fork.is_some()
             && session.summary.provider_conversation_reference.is_none()
         {
-            return Err("Wait until the fork has started to queue a message.".into());
+            return Err((
+                Some(CommandRefusal::ForkNotStarted),
+                "Wait until the fork has started to queue a message.",
+            )
+                .into());
         }
         if session.summary.external_origin.is_some() {
             return Err("This import has no confirmed provider connection for queued work".into());
@@ -136,13 +144,21 @@ impl Engine {
                 bytebite_code_queue::Command::Enqueue { .. } | bytebite_code_queue::Command::Resume
             )
         {
-            return Err("The original provider instance is unavailable".into());
+            return Err((
+                Some(CommandRefusal::ProviderInstanceUnavailable),
+                "The original provider instance is unavailable",
+            )
+                .into());
         }
         if let bytebite_code_queue::Command::Remove { entry_id, .. }
         | bytebite_code_queue::Command::Edit { entry_id, .. } = &command
             && steering::pending_queue_message(&session.summary, entry_id)
         {
-            return Err("Wait for the steering request for this message to settle".into());
+            return Err((
+                Some(CommandRefusal::SteerSettling),
+                "Wait for the steering request for this message to settle",
+            )
+                .into());
         }
         let latest = session.detail.turns.last();
         if let bytebite_code_queue::Command::Remove { entry_id, .. } = &command
@@ -151,7 +167,11 @@ impl Engine {
                 &entry.id == entry_id && entry.delivery_turn_id.as_ref() == Some(&turn.id)
             })
         {
-            return Err("This delivery is already starting".into());
+            return Err((
+                Some(CommandRefusal::DeliveryStarting),
+                "This delivery is already starting",
+            )
+                .into());
         }
         if let bytebite_code_queue::Command::Enqueue {
             stopping_turn_id: Some(expected),

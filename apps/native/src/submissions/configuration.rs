@@ -380,6 +380,7 @@ mod tests {
             turn_id: None,
             error: None,
             archive_blocker: None,
+            refusal: None,
         })
     }
     fn choose(id: &str) -> Command {

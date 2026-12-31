@@ -205,6 +205,7 @@ mod tests {
                 accepted,
                 error: None,
                 archive_blocker: None,
+                refusal: None,
             })
         };
         actions.pending.insert("cancel".into(), shown.clone());

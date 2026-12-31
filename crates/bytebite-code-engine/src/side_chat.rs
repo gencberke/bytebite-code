@@ -34,7 +34,7 @@ impl State {
     }
 
     /// The refusal for a command a Side chat does not take.
-    pub(super) fn side_chat_refusal(&self, command: &Command) -> Option<String> {
+    pub(super) fn side_chat_refusal(&self, command: &Command) -> Option<Refused> {
         if !command.session_id().is_some_and(|id| self.is_side_chat(id))
             || matches!(
                 command,

@@ -802,6 +802,7 @@ mod tests {
                         started_at_ms: 0.,
                     }],
                 }),
+                refusal: None,
             })
         };
         assert!(!edit.resolve("old", &receipt("parent")));

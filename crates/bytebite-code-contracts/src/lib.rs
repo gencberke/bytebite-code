@@ -1821,6 +1821,33 @@ pub struct CommandReceipt {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub archive_blocker: Option<ArchiveBlocker>,
+    /// Which refusal this is, when a caller acts on it; `error` words it.
+    /// A receipt an older build saved has none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refusal: Option<CommandRefusal>,
+}
+
+/// The refusals a caller acts on, set by the queue and steering commands and
+/// for an archived Session. Every other refusal is only shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum CommandRefusal {
+    /// The queue cannot resume while a Stop still settles.
+    StopSettling,
+    /// An earlier steering request has not settled.
+    SteerSettling,
+    /// The queued message is already starting its Turn.
+    DeliveryStarting,
+    /// The queued message has started or was removed.
+    MessageNotQueued,
+    EmptyMessage,
+    ProviderInstanceUnavailable,
+    SessionDeleting,
+    SessionArchived,
+    ForkNotStarted,
+    SteeringClosed,
+    HistoryLimitReached,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, TS)]
@@ -2429,6 +2456,7 @@ pub fn typescript() -> String {
         ConnectionEvent::decl(&config),
         Command::decl(&config),
         CommandReceipt::decl(&config),
+        CommandRefusal::decl(&config),
         ArchiveReason::decl(&config),
         SessionArchive::decl(&config),
         ArchiveDelegatedTasks::decl(&config),

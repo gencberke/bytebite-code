@@ -11,8 +11,9 @@ use super::{Engine, State, now};
 use bytebite_code_contracts::{
     ARCHIVE_RETENTION_SETTING_KEY, ArchiveBlocker, ArchiveDelegatedTasks, ArchiveReason,
     ArchiveWait, ArchiveWaitState, ArchivedSession, ArchivedSessionPage, ArchivedSessionQuery,
-    Command, EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS, INACTIVITY_ARCHIVE_MIN_DAYS,
-    INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary, Setting,
+    Command, CommandRefusal, EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS,
+    INACTIVITY_ARCHIVE_MIN_DAYS, INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary,
+    Setting,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -315,19 +316,19 @@ impl State {
 
     /// The refusal for a command naming an archived Session. Reading, selecting,
     /// deleting, archiving again and restoring stay available.
-    pub(super) fn archived_refusal(&self, command: &Command) -> Option<String> {
+    pub(super) fn archived_refusal(&self, command: &Command) -> Option<Refused> {
         let session_id = command.session_id()?;
         if !self.archived(session_id) {
             return None;
         }
-        match command {
+        let sentence = match command {
             Command::SelectSession { .. }
             | Command::CreateFork { .. }
             | Command::DeleteSession { .. }
             | Command::ArchiveSession { .. }
             | Command::ArchiveWithDelegatedTasks { .. }
             | Command::CancelArchiveWait { .. }
-            | Command::RestoreSession { .. } => None,
+            | Command::RestoreSession { .. } => return None,
             Command::SendMessage { .. }
             | Command::QueueMessage { .. }
             | Command::SteerTurn { .. }
@@ -335,9 +336,10 @@ impl State {
             | Command::ResumeQueue { .. }
             | Command::ContinueInterruptedTurn { .. }
             | Command::ResumeLimitedTurn { .. }
-            | Command::CompactIdleSession { .. } => Some(ARCHIVED_SEND.into()),
-            _ => Some(ARCHIVED_CHANGE.into()),
-        }
+            | Command::CompactIdleSession { .. } => ARCHIVED_SEND,
+            _ => ARCHIVED_CHANGE,
+        };
+        Some((Some(CommandRefusal::SessionArchived), sentence).into())
     }
 
     /// The wire form of a committed Session change: an archived Session leaves
@@ -428,6 +430,7 @@ impl Engine {
         if let Some((error, archive_blocker)) = state.archive_refusal(session_id, true) {
             return Err(Refused::Recorded {
                 error,
+                refusal: None,
                 archive_blocker,
                 changes: vec![],
             });

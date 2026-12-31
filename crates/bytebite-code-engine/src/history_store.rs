@@ -1989,6 +1989,7 @@ mod tests {
             turn_id: Some("turn".into()),
             error: None,
             archive_blocker: None,
+            refusal: None,
         };
         store.commit(1, &updates, Some(&receipt)).unwrap();
         store

@@ -36,6 +36,7 @@ pub(super) fn refusal(session_id: &str, intent: &str, error: &str) -> Reply {
             turn_id: None,
             error: Some(error.into()),
             archive_blocker: None,
+            refusal: None,
         }),
     }
 }
@@ -54,6 +55,8 @@ pub(super) fn sanitize(
     receipt.provider_profile_id = None;
     receipt.project_id = None;
     receipt.turn_id = None;
+    // The Remote contract carries only the sentence.
+    receipt.refusal = None;
     if let Some(error) = receipt.error.take() {
         receipt.error = Some(truncate(&error, ERROR_LIMIT));
     }

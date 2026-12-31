@@ -236,6 +236,7 @@ impl Engine {
                     let changes = self.invalid_target(state, target, project_id, error.clone());
                     return Err(Refused::Recorded {
                         error,
+                        refusal: None,
                         archive_blocker: None,
                         changes,
                     });
@@ -312,6 +313,7 @@ impl Engine {
                 }),
                 Some(error) => Err(Refused::Recorded {
                     error,
+                    refusal: None,
                     archive_blocker: None,
                     changes,
                 }),

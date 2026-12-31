@@ -4,7 +4,7 @@
 //! The host supplies principal, grant and Session authority; the wire only
 //! supplies a session id, its current revision, a deduplication id and action.
 use super::*;
-use bytebite_code_contracts::RemoteQueueAction;
+use bytebite_code_contracts::{CommandRefusal, RemoteQueueAction};
 
 const MAX_TEXT: usize = 65_536;
 /// The remote queue projection shows at most this many characters.
@@ -16,36 +16,28 @@ const NOT_PLAIN: &str = "This queued message has extra content or host work and 
 const STALE_ENTRY: &str =
     "This queued message changed or is too long to manage remotely. Refresh the queue.";
 const REFUSED: &str = "The host refused this queue action. Refresh the queue before trying again.";
-pub(super) fn refusal(error: Option<&str>) -> String {
-    match error {
-        Some("Wait for Stop to settle before resuming the queue") => {
-            "Wait for Stop to settle before resuming the queue.".into()
+pub(super) fn refusal(refusal: Option<CommandRefusal>) -> String {
+    match refusal {
+        Some(CommandRefusal::StopSettling) => "Wait for Stop to settle before resuming the queue.",
+        Some(CommandRefusal::SteerSettling) => {
+            "Wait for steering to settle before changing this message."
         }
-        Some("Wait for the steering request for this message to settle")
-        | Some("Wait for the current steering request to settle") => {
-            "Wait for steering to settle before changing this message.".into()
+        Some(CommandRefusal::DeliveryStarting) => "This delivery is already starting.",
+        Some(CommandRefusal::ProviderInstanceUnavailable) => {
+            "The original provider instance is unavailable."
         }
-        Some("This delivery is already starting") => "This delivery is already starting.".into(),
-        Some("The original provider instance is unavailable") => {
-            "The original provider instance is unavailable.".into()
+        Some(CommandRefusal::SessionDeleting) => "This session is being deleted.",
+        Some(CommandRefusal::SessionArchived) => {
+            "This session is archived. Restore it before changing its queue."
         }
-        Some("This session is being deleted") => "This session is being deleted.".into(),
-        Some("This session is archived. Restore it first.")
-        | Some("This session is archived. Restore it before sending.") => {
-            "This session is archived. Restore it before changing its queue.".into()
-        }
-        Some("Wait until the fork has started to queue a message.") => {
-            "Wait until the fork has started.".into()
-        }
-        Some("This turn no longer accepts steering") => {
-            "This turn no longer accepts steering.".into()
-        }
-        Some("History position limit reached") => "History position limit reached.".into(),
-        Some("Enter a message") => EMPTY_TEXT.into(),
-        Some("Queued message is no longer queued")
-        | Some("Queued message not found or already dispatched") => NO_LONGER_QUEUED.into(),
-        Some(_) | None => REFUSED.into(),
+        Some(CommandRefusal::ForkNotStarted) => "Wait until the fork has started.",
+        Some(CommandRefusal::SteeringClosed) => "This turn no longer accepts steering.",
+        Some(CommandRefusal::HistoryLimitReached) => "History position limit reached.",
+        Some(CommandRefusal::EmptyMessage) => EMPTY_TEXT,
+        Some(CommandRefusal::MessageNotQueued) => NO_LONGER_QUEUED,
+        None => REFUSED,
     }
+    .into()
 }
 
 fn validate_entry(entry_id: &str, expected_text: &str) -> Result<(), String> {

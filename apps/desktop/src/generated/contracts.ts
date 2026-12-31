@@ -826,7 +826,14 @@ export type CommandReceipt = { providerProfileId?: string, projectId: string | n
  * A refused archive's blocker, typed where the refusal offers a way
  * past it (GEN-69); `error` words it.
  */
-archiveBlocker?: ArchiveBlocker, };
+archiveBlocker?: ArchiveBlocker,
+/**
+ * Which refusal this is, when a caller acts on it; `error` words it.
+ * A receipt an older build saved has none.
+ */
+refusal?: CommandRefusal, };
+
+export type CommandRefusal = "stopSettling" | "steerSettling" | "deliveryStarting" | "messageNotQueued" | "emptyMessage" | "providerInstanceUnavailable" | "sessionDeleting" | "sessionArchived" | "forkNotStarted" | "steeringClosed" | "historyLimitReached";
 
 export type ArchiveReason = "manual" | "inactivity";
 

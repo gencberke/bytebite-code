@@ -577,6 +577,7 @@ impl Engine {
                 error: None,
                 provider_profile_id: None,
                 archive_blocker: None,
+                refusal: None,
             };
             if cancelled()
                 || review.is_some_and(|r| !(r.allow_create)(&state) || !(r.current)(&state))

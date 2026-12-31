@@ -291,6 +291,7 @@ impl Fixture {
                 turn_id: Some(self.turn.clone()),
                 error: None,
                 archive_blocker: None,
+                refusal: None,
             }
         );
         assert_eq!(self.engine.dispatch(command), receipt);

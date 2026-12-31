@@ -15,8 +15,8 @@ use super::session_worktrees::ProvisionPlan;
 use super::steering::{SteerInput, SteerTarget};
 use super::{Effect, Engine, State, id, now};
 use bytebite_code_contracts::{
-    ArchiveBlocker, ArchiveReason, Command, CommandReceipt, EntityUpdate, IdleCompaction,
-    SessionWorktree, SkillSelection,
+    ArchiveBlocker, ArchiveReason, Command, CommandReceipt, CommandRefusal, EntityUpdate,
+    IdleCompaction, SessionWorktree, SkillSelection,
 };
 use bytebite_code_provider::diagnostics::Operation;
 use bytebite_code_queue::Command as QueueCommand;
@@ -121,6 +121,7 @@ pub(super) enum Refused {
     /// The receipt is saved, and the refusal settles what the command had claimed.
     Recorded {
         error: String,
+        refusal: Option<CommandRefusal>,
         archive_blocker: Option<ArchiveBlocker>,
         /// What the refusal itself changed, such as a draft whose folder is gone.
         changes: Vec<EntityUpdate>,
@@ -143,6 +144,18 @@ impl From<String> for Refused {
     fn from(error: String) -> Self {
         Self::Recorded {
             error,
+            refusal: None,
+            archive_blocker: None,
+            changes: vec![],
+        }
+    }
+}
+/// A refusal a caller acts on, with its sentence.
+impl From<(Option<CommandRefusal>, &str)> for Refused {
+    fn from((refusal, error): (Option<CommandRefusal>, &str)) -> Self {
+        Self::Recorded {
+            error: error.into(),
+            refusal,
             archive_blocker: None,
             changes: vec![],
         }
@@ -150,7 +163,7 @@ impl From<String> for Refused {
 }
 impl From<&str> for Refused {
     fn from(error: &str) -> Self {
-        Self::from(error.to_owned())
+        Self::from((None, error))
     }
 }
 

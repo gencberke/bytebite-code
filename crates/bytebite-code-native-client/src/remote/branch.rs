@@ -202,6 +202,7 @@ mod tests {
             turn_id: None,
             error: None,
             archive_blocker: None,
+            refusal: None,
         };
         let recover = |r: &bytebite_code_contracts::CommandReceipt| {
             Recovery::accepted(&point, ticket.clone(), r)
