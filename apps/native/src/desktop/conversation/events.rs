@@ -251,6 +251,7 @@ impl Desktop {
             Passage(token, choice) => self.quote_passage(key, token, choice, w, cx),
             Submit => self.submit(key, false, w, cx),
             Stopped => {
+                self.escape = None;
                 if self.state(cx).active == key
                     && !self.tab(key, cx).is_some_and(|t| t.editing_queue())
                 {

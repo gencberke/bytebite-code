@@ -886,6 +886,10 @@ impl Desktop {
 
     pub(super) fn remove_tab(&mut self, key: TabId, cx: &mut App) -> Option<Entity<Conversation>> {
         let tab = self.tabs.remove(&key)?;
+        // The picker holds its conversation, which must not outlive its tab.
+        if self.state(cx).popover == Some(Popover::Model(key)) {
+            self.model_picker = None;
+        }
         tab.update(cx, |tab, cx| tab.set_archive(None, &self.submissions, cx));
         Some(tab)
     }

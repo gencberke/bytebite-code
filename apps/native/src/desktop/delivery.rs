@@ -4,6 +4,16 @@ use super::*;
 pub(super) use edits::Mode;
 
 impl Desktop {
+    /// Stop one Turn. A Stop already sent needs no second Escape.
+    pub(crate) fn stop_turn(&mut self, key: TabId, turn: &str, cx: &mut Cx) -> Option<String> {
+        let sent = self
+            .tabs
+            .get(&key)?
+            .update(cx, |tab, cx| tab.interrupt(turn, cx))?;
+        self.escape = None;
+        Some(sent)
+    }
+
     /// Send this conversation's draft if nothing in the window objects.
     pub(super) fn submit(&mut self, key: TabId, alternate: bool, window: &mut Window, cx: &mut Cx) {
         let Some(view) = self.tabs.get(&key).cloned() else {

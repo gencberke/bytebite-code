@@ -291,7 +291,7 @@ impl Desktop {
                             .and_then(|tab| tab.side_stop_turn(cx))
                             .is_some_and(|current| current.id == turn)
                     {
-                        this.tabs[&key].update(cx, |tab, cx| tab.interrupt(&turn, cx));
+                        this.stop_turn(key, &turn, cx);
                     }
                 },
             ));

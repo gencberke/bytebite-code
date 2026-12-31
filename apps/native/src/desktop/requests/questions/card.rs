@@ -429,7 +429,7 @@ impl Conversation {
                     offset.y += if key == "pageup" { page } else { -page };
                     header_scroll.set_offset(offset);
                     cx.stop_propagation();
-                    cx.notify();
+                    d.changed(cx);
                     return;
                 }
                 if locked || event.is_held {

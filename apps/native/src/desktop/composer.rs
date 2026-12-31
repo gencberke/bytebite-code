@@ -515,7 +515,7 @@ impl Conversation {
         });
         #[cfg(feature = "driver")]
         let stop = stop.relative().child(acceptance::stop_target(key));
-        let stop = stop.when(
+        stop.when(
             !stopping && self.has_message() && !self.composer_read_only(cx),
             |el| {
                 let hint = if let Some(reason) = blocked {
@@ -543,8 +543,7 @@ impl Conversation {
                     gpui_component::tooltip::Tooltip::new(hint.clone()).build(window, cx)
                 })
             },
-        );
-        stop
+        )
     }
 
     fn send_button(&self, p: Palette, cx: &ViewCx) -> Stateful<Div> {
@@ -579,7 +578,7 @@ impl Conversation {
         } else {
             disabled_ink(p, cx)
         };
-        let send = action(
+        action(
             format!("send-{key}"),
             label,
             primary(p, ready),
@@ -603,8 +602,7 @@ impl Conversation {
             el.bg(p.accent.opacity(0.5))
                 .cursor_default()
                 .tab_stop(false)
-        });
-        send
+        })
     }
 
     /// What keeps this draft from being sent, and the last delivery's state.

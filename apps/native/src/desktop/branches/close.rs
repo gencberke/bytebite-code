@@ -228,9 +228,7 @@ impl Desktop {
                 return;
             }
             let expected = turn.id.clone();
-            let Some(command_id) =
-                self.tabs[&key].update(cx, |tab, cx| tab.interrupt(&expected, cx))
-            else {
+            let Some(command_id) = self.stop_turn(key, &expected, cx) else {
                 return;
             };
             job.waiting.insert(command_id);
