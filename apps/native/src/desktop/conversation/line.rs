@@ -120,7 +120,11 @@ impl Clock {
         } else if self.timer.is_none() {
             self.timer = Some(cx.spawn_in(window, async move |clock, cx| {
                 loop {
-                    cx.background_executor().timer(Duration::from_secs(1)).await;
+                    // Every clock ticks on the same second, so several live
+                    // rows and panes share one frame and none drifts.
+                    let past = chrono::Utc::now().timestamp_subsec_millis().min(999);
+                    let next = Duration::from_millis(u64::from(1000 - past));
+                    cx.background_executor().timer(next).await;
                     if clock.update_in(cx, |_, _, cx| cx.notify()).is_err() {
                         break;
                     }
