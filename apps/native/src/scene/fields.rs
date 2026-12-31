@@ -170,6 +170,11 @@ pub(super) fn field_sample(
 /// Stars that twinkle slowly. The Milky Way is only more and fainter stars, never a tint.
 fn stars(px: f32, py: f32, cell: [f32; 2], aspect: f32, time: f32) -> f32 {
     let pick = hash(cell[0], cell[1]);
+    // Dust is at most one. Most cells can never reach the visibility
+    // threshold, regardless of the moving noise field.
+    if (0.2..=0.9945).contains(&pick) {
+        return 0.0;
+    }
     let size = hash(cell[0] + 71.0, cell[1] + 71.0);
     if pick > 0.9945 {
         let twinkle = 0.5 + 0.5 * (time * (0.3 + size) + size * 60.0).sin();

@@ -91,6 +91,7 @@ struct Cache {
     paints_ns: u64,
     last: Option<([f64; 5], Rc<PrepaintedScene>)>,
     land: Option<worm_road::Land>,
+    grid: Option<frame::Grid>,
 }
 type FrameCache = Rc<RefCell<Cache>>;
 
@@ -691,6 +692,7 @@ fn prepaint_scene(
     );
     let cells = match &snapshot.picture {
         Picture::BuiltIn(id) => frame::render_cells(
+            &mut cache.grid,
             definition::scene_definition(*id),
             shapes::shapes_for(*id),
             snapshot.time,
@@ -698,6 +700,7 @@ fn prepaint_scene(
             quiet.as_ref(),
         ),
         Picture::Custom(d) => frame::render_cells(
+            &mut cache.grid,
             &d.definition,
             d.sheet.get()?,
             snapshot.time,

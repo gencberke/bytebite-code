@@ -36,7 +36,7 @@ pub struct QuietRect {
 }
 
 /// The quiet zone in the shader's scene units (scene heights).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SceneQuiet {
     pub x: f32,
     pub y: f32,
@@ -48,7 +48,7 @@ pub struct SceneQuiet {
 /// How far past the quiet element the quiet reaches on every side, in CSS pixels.
 pub const QUIET_MARGIN: f32 = 52.0;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CellMetrics {
     pub cell_w: f32,
     pub cell_h: f32,
@@ -201,8 +201,48 @@ fn cell(glyph: f32, ink: f32, tone: f32) -> Cell {
     }
 }
 
+/// One layout per backdrop. A tick changes the cast and field, never the
+/// pixel grid or the fade around the editor. Drop the old mask on resize.
+pub(super) struct Grid {
+    metrics: CellMetrics,
+    zone: Option<SceneQuiet>,
+    xs: Vec<f32>,
+    quiet: Option<Vec<f32>>,
+}
+
+impl Grid {
+    fn for_frame(slot: &mut Option<Self>, metrics: CellMetrics, zone: Option<SceneQuiet>) -> &Self {
+        if slot
+            .as_ref()
+            .is_some_and(|g| g.metrics == metrics && g.zone == zone)
+        {
+            return slot.as_ref().unwrap();
+        }
+        let rows = metrics.rows as f32;
+        let aspect = metrics.cell_w / metrics.cell_h;
+        let xs: Vec<_> = (0..metrics.cols)
+            .map(|col| (col as f32 + 0.5) * aspect / rows)
+            .collect();
+        let quiet = zone.map(|zone| {
+            let mut mask = Vec::with_capacity(metrics.rows * metrics.cols);
+            for row in 0..metrics.rows {
+                let y = (row as f32 + 0.5) / rows;
+                mask.extend(xs.iter().map(|&x| quiet_factor(Some(&zone), x, y)));
+            }
+            mask
+        });
+        slot.insert(Self {
+            metrics,
+            zone,
+            xs,
+            quiet,
+        })
+    }
+}
+
 /// Draws one frame of a computed scene into `cols * rows` character cells.
-pub fn render_cells(
+pub(super) fn render_cells(
+    grid: &mut Option<Grid>,
     definition: &SceneDefinition,
     sheet: &ShapeSheet,
     time: f64,
@@ -220,9 +260,8 @@ pub fn render_cells(
     let time_f = time as f32;
     let drops = (definition.field == Field::Ripples).then(|| super::fields::drops(aspect, time_f));
     let figures = place_figures(&definition.cast, time, aspect);
-    let xs: Vec<_> = (0..cols)
-        .map(|col| (col as f32 + 0.5) * cell_aspect / rows_f)
-        .collect();
+    let grid = Grid::for_frame(grid, *metrics, quiet.copied());
+    let xs = &grid.xs;
     let water = (definition.field == Field::Water).then(|| {
         xs.iter()
             .map(|&x| WaterColumn::new(x, aspect, time_f))
@@ -262,10 +301,8 @@ pub fn render_cells(
     for row in 0..rows {
         let py = (row as f32 + 0.5) / rows_f;
         let line = &mut cells[row * cols..(row + 1) * cols];
-        if quiet.is_some() {
-            for (factor, &x) in remaining.iter_mut().zip(&xs) {
-                *factor = quiet_factor(quiet, x, py);
-            }
+        if let Some(mask) = &grid.quiet {
+            remaining.copy_from_slice(&mask[row * cols..(row + 1) * cols]);
         } else {
             remaining.fill(1.0);
         }
