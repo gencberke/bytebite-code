@@ -9,7 +9,7 @@ use gpui_component::{
     input::Input,
 };
 
-pub(super) const PAGE: usize = 24;
+const PAGE: usize = 24;
 
 pub(super) fn button(
     id: impl Into<ElementId>,
@@ -65,26 +65,41 @@ impl Extensions {
         self.search.read(cx).value().trim().to_lowercase()
     }
 
+    /// The list can lose entries while a later page is open. Show its last
+    /// page then, never an empty one.
+    fn shown_page(&self, count: usize) -> usize {
+        self.page.min(count.saturating_sub(1) / PAGE)
+    }
+
+    pub(super) fn on_page<I: Iterator>(
+        &self,
+        count: usize,
+        entries: I,
+    ) -> impl Iterator<Item = I::Item> + use<I> {
+        entries.skip(self.shown_page(count) * PAGE).take(PAGE)
+    }
+
     pub(super) fn pager(&self, count: usize, cx: &Context<Self>) -> Div {
         let mut bar = row();
-        if count > PAGE || self.page > 0 {
-            if self.page > 0 {
-                bar = bar.child(button("previous", "Previous", cx, |v, _, cx| {
-                    v.page = v.page.saturating_sub(1);
+        let page = self.shown_page(count);
+        if count > PAGE {
+            if page > 0 {
+                bar = bar.child(button("previous", "Previous", cx, move |v, _, cx| {
+                    v.page = page - 1;
                     cx.notify();
                 }));
             }
             bar = bar.child(self.note(
                 format!(
                     "{}–{} of {count}",
-                    self.page * PAGE + 1,
-                    ((self.page + 1) * PAGE).min(count)
+                    page * PAGE + 1,
+                    ((page + 1) * PAGE).min(count)
                 ),
                 cx,
             ));
-            if (self.page + 1) * PAGE < count {
-                bar = bar.child(button("next", "Next", cx, |v, _, cx| {
-                    v.page += 1;
+            if (page + 1) * PAGE < count {
+                bar = bar.child(button("next", "Next", cx, move |v, _, cx| {
+                    v.page = page + 1;
                     cx.notify();
                 }));
             }
@@ -343,31 +358,34 @@ impl Extensions {
         tabs
     }
 
+    fn matches(&self, product: &Product, (file, entry): (usize, usize), query: &str) -> bool {
+        self.filter.matches(
+            &self.inventory.files[file],
+            entry,
+            product,
+            query,
+            &self.search_files[file],
+        )
+    }
+
+    /// The products that Installed lists, by index.
+    pub(super) fn listed(&self, query: &str) -> Vec<usize> {
+        let products = self.products.iter().enumerate();
+        products
+            .filter(|(_, p)| p.entries.iter().any(|&entry| self.matches(p, entry, query)))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
     fn installed(&self, cx: &Context<Self>) -> Div {
         let search = self.installed_search.read(cx).value();
         let query = search.trim().to_lowercase();
         let mut body = column().child(self.filters(cx)).child(self.note("Local declarations show what a harness can read. They do not establish a live connection.", cx));
-        let matches = |p: &Product, (f, e): (usize, usize)| {
-            self.filter.matches(
-                &self.inventory.files[f],
-                e,
-                p,
-                &query,
-                &self.search_files[f],
-            )
-        };
-        let mut products = Vec::with_capacity(PAGE);
+        let listed = self.listed(&query);
+        let count = listed.len();
         let mut totals = [0usize; 3];
-        let mut count = 0;
-        let start = self.page * PAGE;
-        for (index, product) in self.products.iter().enumerate() {
-            if product.entries.iter().any(|&entry| matches(product, entry)) {
-                totals[library::kind_order(product.kind)] += 1;
-                if count >= start && products.len() < PAGE {
-                    products.push((index, product));
-                }
-                count += 1;
-            }
+        for &index in &listed {
+            totals[library::kind_order(self.products[index].kind)] += 1;
         }
         if let Some(opening) = &self.opening {
             let same_project = self.filter.project.as_ref() == Some(&opening.project);
@@ -387,7 +405,8 @@ impl Extensions {
             }
         }
         let mut last = None;
-        for (i, p) in products {
+        for i in self.on_page(count, listed.into_iter()) {
+            let p = &self.products[i];
             if last != Some(p.kind) {
                 let total = totals[library::kind_order(p.kind)];
                 body = body.child(title(format!("{}s  {total}", kind_name(p.kind))).mt_3());
@@ -396,7 +415,7 @@ impl Extensions {
             let readers = p
                 .entries
                 .iter()
-                .filter(|&&entry| matches(p, entry))
+                .filter(|&&entry| self.matches(p, entry, &query))
                 .flat_map(|&(f, _)| &self.inventory.files[f].instances)
                 .filter(|id| {
                     self.filter
@@ -480,12 +499,7 @@ impl Extensions {
             .child(self.note("Review each change before it affects native settings. Project rules apply to all profiles reading the Project file.", cx));
         let rows = self.access(product);
         let count = rows.len();
-        for (index, entry) in rows
-            .into_iter()
-            .enumerate()
-            .skip(self.page * PAGE)
-            .take(PAGE)
-        {
+        for (index, entry) in self.on_page(count, rows.into_iter().enumerate()) {
             let mut actions = row();
             for (n, (action, review)) in entry.choices.into_iter().enumerate() {
                 actions = actions.child(button(
@@ -516,7 +530,7 @@ impl Extensions {
             .collect::<Vec<_>>();
         records.sort_by_key(|r| (!r.newer, &r.name));
         let count = records.len();
-        for record in records.into_iter().skip(self.page * PAGE).take(PAGE) {
+        for record in self.on_page(count, records.into_iter()) {
             let scope = record
                 .project_id
                 .as_ref()
@@ -566,12 +580,7 @@ impl Extensions {
             .filter(|f| accepts_servers(f))
             .collect::<Vec<_>>();
         let count = targets.len();
-        for (index, file) in targets
-            .into_iter()
-            .enumerate()
-            .skip(self.page * PAGE)
-            .take(PAGE)
-        {
+        for (index, file) in self.on_page(count, targets.into_iter().enumerate()) {
             let id = file.id.clone();
             let mut item = row().child(div().flex_1().child(self.target(file)));
             if file.entries.iter().any(|entry| entry.endpoint == key) {

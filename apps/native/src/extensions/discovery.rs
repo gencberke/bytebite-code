@@ -1,4 +1,4 @@
-use super::render::{PAGE, button, column, row, title};
+use super::render::{button, column, row, title};
 use super::*;
 use bytebite_code_provider::marketplace;
 use gpui::{Div, PathPromptOptions, div};
@@ -186,13 +186,8 @@ impl Extensions {
         match &self.results {
             Some(Results::Registry(found)) => {
                 body = body.child(title(format!("{} servers · {} unsupported", found.servers.len(), found.unsupported))).child(self.note("The registry checked these publisher namespaces. ByteBite has not reviewed the servers.", cx));
-                for (index, server) in found
-                    .servers
-                    .iter()
-                    .enumerate()
-                    .skip(self.page * PAGE)
-                    .take(PAGE)
-                {
+                let count = found.servers.len();
+                for (index, server) in self.on_page(count, found.servers.iter().enumerate()) {
                     let url = server.url.clone();
                     let id = server
                         .name
@@ -219,7 +214,7 @@ impl Extensions {
                                 )),
                         );
                 }
-                body = body.child(self.pager(found.servers.len(), cx));
+                body = body.child(self.pager(count, cx));
             }
             Some(Results::Skills(found)) => {
                 body = body
@@ -229,13 +224,8 @@ impl Extensions {
                         found.repository
                     )))
                     .child(self.note(found.commit.clone(), cx));
-                for (index, skill) in found
-                    .skills
-                    .iter()
-                    .enumerate()
-                    .skip(self.page * PAGE)
-                    .take(PAGE)
-                {
+                let count = found.skills.len();
+                for (index, skill) in self.on_page(count, found.skills.iter().enumerate()) {
                     let review = Review {
                         title: format!("Add {} to the library?", skill.name),
                         note: format!(
@@ -266,7 +256,7 @@ impl Extensions {
                         ),
                     );
                 }
-                body = body.child(self.pager(found.skills.len(), cx));
+                body = body.child(self.pager(count, cx));
             }
             _ => (),
         }
@@ -392,7 +382,7 @@ impl Extensions {
             .filter(|(_, p)| p.selector.to_lowercase().contains(&query))
             .collect::<Vec<_>>();
         let count = matches.len();
-        for (index, item) in matches.into_iter().skip(self.page * PAGE).take(PAGE) {
+        for (index, item) in self.on_page(count, matches.into_iter()) {
             let info = format!(
                 "{} · {} · {}",
                 item.origin,

@@ -39,6 +39,15 @@ impl Operation {
         }
     }
 
+    /// The configuration files this change was reviewed against.
+    pub fn files(&self) -> impl Iterator<Item = &String> {
+        let changes = match self {
+            Self::Edit(changes, _) | Self::SharedSkill { changes, .. } => changes.as_slice(),
+            _ => &[],
+        };
+        changes.iter().map(|change| &change.id)
+    }
+
     async fn run(
         self,
         engine: LocalWorkspace,
@@ -266,15 +275,19 @@ impl Extensions {
             let _ = this.update_in(cx, |view, window, cx| {
                 view.writing = false;
                 if !view.visible {
+                    view.missed = result.err();
                     return;
                 }
+                let same_page = generation == view.generation;
                 view.reload(window, cx);
-                if generation + 1 == view.generation {
+                // The report belongs to the page it started on. The outcome
+                // does not: nothing else tells whether the write worked.
+                if same_page {
                     view.results = report.map(Results::Servers);
-                    match result {
-                        Ok(message) => view.notice = Some(message),
-                        Err(error) => view.error = Some(error),
-                    }
+                }
+                match result {
+                    Ok(message) => view.notice = Some(message),
+                    Err(error) => view.error = Some(error),
                 }
                 cx.notify();
             });

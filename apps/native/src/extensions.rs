@@ -52,6 +52,27 @@ struct Scope {
     removed: Vec<String>,
 }
 
+impl Scope {
+    /// Built-in providers have no profile and are listed once removed.
+    fn loses(&self, id: &str, next: &Self) -> bool {
+        let profile = |scope: &Self| scope.profiles.iter().any(|p| p.provider_instance == id);
+        let removed = |scope: &Self| scope.removed.iter().any(|removed| removed == id);
+        (profile(self) && !profile(next)) || (!removed(self) && removed(next))
+    }
+
+    /// Order and pins of the sidebar do not reach a configuration file.
+    fn reads_as(&self, next: &Self) -> bool {
+        let project = |p: &Project| (p.id.clone(), p.name.clone(), p.root.clone());
+        self.profiles == next.profiles
+            && self.removed == next.removed
+            && self.projects.len() == next.projects.len()
+            && self
+                .projects
+                .iter()
+                .all(|p| next.projects.iter().any(|n| project(n) == project(p)))
+    }
+}
+
 enum Results {
     Servers(setup::Report),
     Registry(RegistrySearch),
@@ -102,6 +123,8 @@ pub struct Extensions {
     lookup: Option<Task<()>>,
     waiting: Option<&'static str>,
     writing: bool,
+    /// A write that failed after the page was left. The next visit shows it.
+    missed: Option<String>,
 }
 
 impl Extensions {
@@ -157,6 +180,7 @@ impl Extensions {
             lookup: None,
             waiting: None,
             writing: false,
+            missed: None,
         }
     }
 
@@ -193,8 +217,7 @@ impl Extensions {
         {
             return;
         }
-        self.visible = true;
-        self.scope = Scope {
+        let scope = Scope {
             epoch: s.epoch.clone(),
             session: session.map(str::to_owned),
             projects: s.projects.clone(),
@@ -205,6 +228,32 @@ impl Extensions {
                 .map(|p| p.provider_instance.clone())
                 .collect(),
         };
+        self.follow(scope, window, cx);
+    }
+
+    fn follow(&mut self, scope: Scope, window: &mut Window, cx: &mut Context<Self>) {
+        let same_page =
+            self.visible && self.scope.session == scope.session && self.scope.epoch == scope.epoch;
+        let reads_as_before = self.scope.reads_as(&scope);
+        // A removed profile cannot stay selected. An unknown one can: the
+        // command menu opens its page to say that nothing was found.
+        if let Some(id) = &self.filter.harness
+            && self.scope.loses(id, &scope)
+        {
+            self.filter.harness = None;
+        }
+        self.scope = scope;
+        if same_page {
+            // Someone changed a project or profile elsewhere. Keep the open
+            // form, review and position, and only read the sources again. A
+            // running write reads them itself once it ends.
+            if !reads_as_before && !self.writing {
+                self.read_inventory(window, cx);
+            }
+            cx.notify();
+            return;
+        }
+        self.visible = true;
         self.tab = Tab::Discover;
         self.filter = LibraryFilter::default();
         self.opening = None;
@@ -220,6 +269,7 @@ impl Extensions {
             field.update(cx, |input, cx| input.set_value("", window, cx));
         }
         self.reload(window, cx);
+        self.error = self.missed.take();
     }
 
     pub fn show_commands(
@@ -374,6 +424,11 @@ impl Extensions {
         self.inventory = ExtensionInventory::default();
         self.products.clear();
         self.search_files.clear();
+        self.read_inventory(window, cx);
+        cx.notify();
+    }
+
+    fn read_inventory(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let engine = self.engine.clone();
         let session = self.scope.session.clone();
         let proposal_generation = self.proposal_generation;
@@ -398,27 +453,16 @@ impl Extensions {
                 if !view.visible {
                     return;
                 }
-                view.loading = false;
+                // An open page follows its proposal through events alone.
+                let opened = std::mem::take(&mut view.loading);
                 match result {
                     Ok((proposal, inventory)) => {
-                        if proposal_generation == view.proposal_generation {
+                        if opened && proposal_generation == view.proposal_generation {
                             view.proposal = proposal;
                         }
                         match inventory {
                             Ok((inventory, products)) => {
-                                view.search_files = inventory
-                                    .files
-                                    .iter()
-                                    .map(|file| {
-                                        library::SearchFile::new(
-                                            file,
-                                            view.project_label(file),
-                                            file.instances.iter().map(|id| view.profile(id)),
-                                        )
-                                    })
-                                    .collect();
-                                view.inventory = inventory;
-                                view.products = products;
+                                view.replace_inventory(inventory, products);
                             }
                             Err(error) => view.error = Some(error),
                         }
@@ -428,7 +472,47 @@ impl Extensions {
                 cx.notify();
             });
         }));
-        cx.notify();
+    }
+
+    fn replace_inventory(&mut self, inventory: ExtensionInventory, products: Vec<Product>) {
+        self.search_files = inventory
+            .files
+            .iter()
+            .map(|file| {
+                library::SearchFile::new(
+                    file,
+                    self.project_label(file),
+                    file.instances.iter().map(|id| self.profile(id)),
+                )
+            })
+            .collect();
+        // The open product is an index into the list that goes away.
+        if let Some(old) = self.detail.and_then(|i| self.products.get(i)) {
+            self.detail = access::position(old, &self.inventory, &products, &inventory);
+            if self.detail.is_none() {
+                self.page = std::mem::take(&mut self.installed_return_page);
+            }
+        }
+        let known = |id: &String| inventory.files.iter().any(|file| &file.id == id);
+        if self
+            .review
+            .as_ref()
+            .is_some_and(|review| !review.operation.files().all(known))
+        {
+            self.review = None;
+            self.error = Some("A project or profile in this change is no longer available.".into());
+        }
+        if let Some(setup) = &mut self.setup {
+            setup.selected.retain(known);
+        }
+        if let Some(project) = &self.filter.project
+            && !project.is_empty()
+            && !self.scope.projects.iter().any(|p| &p.id == project)
+        {
+            self.filter.project = None;
+        }
+        self.inventory = inventory;
+        self.products = products;
     }
 
     fn project_label(&self, file: &ExtensionFile) -> &str {
@@ -479,6 +563,214 @@ impl Extensions {
             format!("{scope} · {}", file.source)
         } else {
             format!("{scope} · {readers} · {}", file.source)
+        }
+    }
+}
+
+#[cfg(all(test, feature = "driver"))]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    fn scope(session: &str, projects: &[(&str, bool)]) -> Scope {
+        Scope {
+            epoch: "engine".into(),
+            session: Some(session.into()),
+            projects: projects
+                .iter()
+                .map(|&(id, pinned)| Project {
+                    id: id.into(),
+                    name: id.into(),
+                    root: format!("/{id}"),
+                    pinned,
+                    position: 0,
+                })
+                .collect(),
+            ..Scope::default()
+        }
+    }
+
+    fn inventory(files: &[&str]) -> ExtensionInventory {
+        let file = |id: &&str| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "instances": ["default"], "source": "config.toml", "writer": "codex",
+                "revision": "1", "owners": [], "library": false, "entries": [{
+                    "kind": "mcpServer", "name": "docs", "endpoint": "same", "plain": true
+                }]
+            }))
+            .unwrap()
+        };
+        ExtensionInventory {
+            files: files.iter().map(file).collect(),
+            ..Default::default()
+        }
+    }
+
+    fn open<'a>(
+        folder: &std::path::Path,
+        cx: &'a mut TestAppContext,
+    ) -> (Entity<Extensions>, &'a mut VisualTestContext) {
+        cx.update(gpui_component::init);
+        let engine = LocalWorkspace::fixture(folder);
+        // Only its state matters here, not the page it draws.
+        let cx = cx.add_empty_window();
+        let view = cx.update(|window, cx| cx.new(|cx| Extensions::new(engine, window, cx)));
+        view.update_in(cx, |view, window, cx| {
+            view.follow(scope("one", &[("app", false)]), window, cx);
+            view.reading = None;
+            view.loading = false;
+            let files = inventory(&["profile", "project"]);
+            let products = access::group(&files);
+            view.replace_inventory(files, products);
+        });
+        (view, cx)
+    }
+
+    #[gpui::test]
+    fn an_unrelated_project_change_keeps_the_open_review(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The worker's answer arrives from another thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), cx);
+        view.update_in(cx, |view, window, cx| {
+            view.tab = Tab::Installed;
+            view.detail = Some(0);
+            view.source
+                .update(cx, |input, cx| input.set_value("typed", window, cx));
+            let edit = ExtensionEdit::RemoveServer {
+                name: "docs".into(),
+            };
+            let change = operations::change(&view.inventory.files[1], edit);
+            view.prepare(
+                Review {
+                    title: "Remove".into(),
+                    note: String::new(),
+                    operation: Operation::Edit(vec![change], None),
+                },
+                cx,
+            );
+            view.follow(scope("one", &[("app", true)]), window, cx);
+            assert!(view.reading.is_none(), "a pin reaches no configuration");
+            view.follow(scope("one", &[("app", true), ("new", false)]), window, cx);
+            assert!(view.reading.take().is_some());
+            assert!(view.review.is_some() && view.tab == Tab::Installed);
+            assert_eq!(view.source.read(cx).value(), "typed");
+
+            // The same product keeps its page, and the review its file.
+            let files = inventory(&["other", "project"]);
+            let products = access::group(&files);
+            view.replace_inventory(files, products);
+            assert!(view.review.is_some() && view.detail == Some(0));
+            let files = inventory(&["unrelated"]);
+            let products = access::group(&files);
+            view.replace_inventory(files, products);
+            assert!(view.review.is_none() && view.detail.is_none());
+            assert!(view.error.is_some());
+        });
+    }
+
+    #[gpui::test]
+    fn a_shorter_list_keeps_a_page_and_drops_a_removed_profile(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The worker's answer arrives from another thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), cx);
+        let products = |count: usize| {
+            let mut files = inventory(&["profile"]);
+            files.files[0].entries = (0..count)
+                .map(|n| {
+                    serde_json::from_value(serde_json::json!({
+                        "kind": "mcpServer", "name": format!("server-{n}"),
+                        "endpoint": format!("address-{n}"), "plain": true
+                    }))
+                    .unwrap()
+                })
+                .collect();
+            let products = access::group(&files);
+            (files, products)
+        };
+        view.update_in(cx, |view, window, cx| {
+            let shown = |view: &Extensions| {
+                let listed = view.listed("");
+                view.on_page(listed.len(), listed.into_iter()).count()
+            };
+            let (files, grouped) = products(30);
+            view.replace_inventory(files, grouped);
+            view.page = 1;
+            assert_eq!(shown(view), 6);
+            let (files, grouped) = products(10);
+            view.replace_inventory(files, grouped);
+            assert_eq!(shown(view), 10);
+
+            let with = |id: Option<&str>| {
+                let profile = |id| {
+                    serde_json::from_value(serde_json::json!({
+                        "id": id, "revision": "1", "providerInstance": id, "driver": "codex",
+                        "displayName": "Work", "configHome": "/work", "executablePath": null
+                    }))
+                    .unwrap()
+                };
+                Scope {
+                    profiles: id.map(profile).into_iter().collect(),
+                    ..scope("one", &[("app", false)])
+                }
+            };
+            view.follow(with(Some("work")), window, cx);
+            view.filter.harness = Some("work".into());
+            view.follow(with(None), window, cx);
+            assert!(view.filter.harness.is_none());
+            view.filter.harness = Some("codex".into());
+            view.follow(with(Some("work")), window, cx);
+            assert!(view.filter.harness.is_some());
+            let mut removed = with(Some("work"));
+            removed.removed.push("codex".into());
+            view.follow(removed, window, cx);
+            assert!(view.filter.harness.is_none());
+            view.reading = None;
+        });
+    }
+
+    #[gpui::test]
+    fn a_failed_write_is_reported_after_the_page_changed(cx: &mut TestAppContext) {
+        let runtime = tokio::runtime::Runtime::new().unwrap();
+        let _guard = runtime.enter();
+        // The worker's answer arrives from another thread.
+        cx.executor().allow_parking();
+        let folder = tempfile::tempdir().unwrap();
+        let (view, cx) = open(folder.path(), cx);
+        for leave in [false, true] {
+            view.update_in(cx, |view, window, cx| {
+                view.reading = None;
+                view.review = Some(Review {
+                    title: "Link".into(),
+                    note: String::new(),
+                    operation: Operation::Folder(folder.path().join("missing")),
+                });
+                view.confirm(window, cx);
+                assert!(view.writing);
+                if leave {
+                    view.hide(cx);
+                } else {
+                    view.follow(scope("two", &[("app", false)]), window, cx);
+                }
+            });
+            for _ in 0..400 {
+                cx.run_until_parked();
+                if !view.read_with(cx, |view, _| view.writing) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
+            view.update_in(cx, |view, window, cx| {
+                if leave {
+                    view.follow(scope("two", &[("app", false)]), window, cx);
+                }
+                assert!(!view.writing && view.error.is_some());
+            });
         }
     }
 }

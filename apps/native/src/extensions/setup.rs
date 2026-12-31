@@ -1,6 +1,6 @@
 //! A completed setup is a receipt. A retry is a new review against the latest inventory.
 use super::operations::{accepts_servers, change};
-use super::render::{PAGE, button, column, title};
+use super::render::{button, column, title};
 use super::*;
 use bytebite_code_provider::extensions::endpoint;
 use gpui::Div;
@@ -140,13 +140,8 @@ impl Report {
 impl Extensions {
     pub(super) fn server_results(&self, report: &Report, cx: &Context<Self>) -> Div {
         let mut body = column().child(title(format!("Setup results for {}", report.setup.name)));
-        for (index, dest) in report
-            .destinations
-            .iter()
-            .enumerate()
-            .skip(self.page * PAGE)
-            .take(PAGE)
-        {
+        let count = report.destinations.len();
+        for (index, dest) in self.on_page(count, report.destinations.iter().enumerate()) {
             let mut card = self.card(cx).child(title(dest.label.clone()));
             card = match &dest.result {
                 Some(Ok(())) => card.child(self.note("Added", cx)),
@@ -187,15 +182,14 @@ impl Extensions {
             };
             body = body.child(card);
         }
-        body.child(self.pager(report.destinations.len(), cx))
-            .child(button(
-                "server-results-done",
-                "Done",
-                cx,
-                |v, window, cx| {
-                    v.back(window, cx);
-                },
-            ))
+        body.child(self.pager(count, cx)).child(button(
+            "server-results-done",
+            "Done",
+            cx,
+            |v, window, cx| {
+                v.back(window, cx);
+            },
+        ))
     }
 }
 

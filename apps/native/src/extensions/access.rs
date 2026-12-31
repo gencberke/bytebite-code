@@ -65,6 +65,28 @@ pub(super) fn group(inventory: &ExtensionInventory) -> Vec<Product> {
     products
 }
 
+/// Where the same product stands in a newer list, by any declaration it keeps.
+pub(super) fn position(
+    product: &Product,
+    inventory: &ExtensionInventory,
+    products: &[Product],
+    next: &ExtensionInventory,
+) -> Option<usize> {
+    let declarations = |product: &Product, inventory: &ExtensionInventory| {
+        let entries = product.entries.iter();
+        entries
+            .map(|&(f, e)| {
+                let file = &inventory.files[f];
+                (file.id.clone(), file.entries[e].name.clone())
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    let old = declarations(product, inventory);
+    products.iter().position(|candidate| {
+        candidate.kind == product.kind && !declarations(candidate, next).is_disjoint(&old)
+    })
+}
+
 pub(super) struct Access {
     pub target: String,
     pub status: String,
