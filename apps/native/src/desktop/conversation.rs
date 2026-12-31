@@ -1462,11 +1462,16 @@ impl Conversation {
 
     fn fold(&mut self, id: &str, cx: &mut ViewCx) {
         self.yield_find(cx);
-        if !self.expanded.remove(id) {
-            self.expanded.insert(id.to_owned());
-        }
         if id.starts_with("turn-work-") {
             cx.emit(Event::Prune);
+        }
+        self.toggle_row(id, cx);
+    }
+
+    // A background task is no Find hit, so its details leave the match lit.
+    fn toggle_row(&mut self, id: &str, cx: &mut ViewCx) {
+        if !self.expanded.remove(id) {
+            self.expanded.insert(id.to_owned());
         }
         cx.notify();
     }

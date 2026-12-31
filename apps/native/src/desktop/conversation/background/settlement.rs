@@ -100,7 +100,7 @@ impl Conversation {
             format!("{label} {what} {after}")
         };
         let disclosure = action(fold.clone(), spoken, p, cx, move |s, _, cx| {
-            s.fold(&fold, cx);
+            s.toggle_row(&fold, cx);
         })
         .aria_expanded(open)
         .w_full()

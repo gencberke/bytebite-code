@@ -389,7 +389,7 @@ impl Conversation {
             p,
             cx,
             move |this, _, cx| {
-                this.fold(&fold, cx);
+                this.toggle_row(&fold, cx);
             },
         )
         .aria_expanded(open)

@@ -388,7 +388,15 @@ impl Conversation {
         let epoch = history.control.epoch.clone();
         let session = history.control.session_id.clone();
         let intent = copy.then(|| {
-            crate::clipboard::CopyIntent::begin_mounted(state, cx, Conversation::copy_cancelled)
+            // Closing the tab releases it before its rows. The notice still owes an answer.
+            self.services.notices.clone().update(cx, |_, cx| {
+                crate::clipboard::CopyIntent::begin_mounted(state, cx, |notices, cx| {
+                    if notices.text.is_none() {
+                        notices.text = Some("Copy cancelled. Try again.".into());
+                        cx.notify();
+                    }
+                })
+            })
         });
         let lease = Arc::downgrade(&state.read(cx).lease);
         let weak = state.downgrade();
