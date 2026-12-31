@@ -103,7 +103,7 @@ use bytebite_code_provider::{
     Provider, ProviderControl, ProviderVersion, ResponsePermit, RuntimeGeneration, RuntimeLaunch,
     RuntimeRegistry, TurnRequest,
 };
-use command_decision::{Decision, Refused};
+use command_decision::{AfterCommit, Decision, Refused};
 use history_store::HistoryStore;
 pub use local_branch::{LocalBranchReceipt, LocalForkOpening, LocalForkProgress};
 pub use local_errors::{ErrorLog, ErrorProvider, LocalError};
@@ -2574,20 +2574,13 @@ impl Engine {
         }
         let mut changes = vec![];
         let mut effect = None;
-        let mut next_selection = None;
+        let mut tasks = vec![];
+        let mut after = AfterCommit::default();
         // A new worktree a first message or a retry waits for (GEN-74).
         let mut provision: Option<session_worktrees::ProvisionPlan> = None;
-        let mut removal: Option<(String, bytebite_code_contracts::SessionWorktree)> = None;
         // A Session whose working Turn this command stops: its Stop reaches
         // the tasks it delegated (GEN-69).
         let mut stopped_parent: Option<String> = None;
-        // The delegated tasks an archive commits with it (GEN-69).
-        let mut archived_tasks = session_archive::ArchivedTasks::default();
-        // A request to archive once the tasks end that this command dropped.
-        let mut archive_wait_cancelled = false;
-        let was_auto_continue = state.auto_continue();
-        let was_idle_compaction = state.idle_compaction();
-        let were_update_checks_enabled = state.update_checks_enabled();
         let prepared_attachments = if state.closing {
             Err("Application is shutting down".into())
         } else if let Some((target, ids, text)) = attached
@@ -2629,9 +2622,7 @@ impl Engine {
             .ok()
             .and_then(Option::as_ref)
             .and_then(attachments::LoadAttachments::summaries);
-        let was_inactivity_archive = state.inactivity_archive_days();
-        let was_retention = state.archive_retention_days();
-        let was_output = state.output_days();
+        let settings = state.followed_settings();
         let mut decided: Option<Result<Decision, Refused>> = None;
         match prepared_attachments {
             Err(error) => receipt.error = Some(error),
@@ -2839,96 +2830,55 @@ impl Engine {
                         receipt.accepted = true;
                         receipt.session_id = Some(fork.clone());
                         if !inputs.keep_selection {
-                            next_selection = Some(Some(fork));
+                            after.selection = Some(Some(fork));
                         }
                     }
                     Err(error) => receipt.error = Some(error),
                 },
                 Command::RenameSession {
                     session_id, title, ..
-                } => self.change_session(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    session_id,
-                    organization::SessionChange::Rename(title),
-                ),
+                } => {
+                    let change = organization::SessionChange::Rename(title);
+                    decided = Some(self.change_session(&state, session_id, change));
+                }
                 Command::PinSession {
                     session_id, pinned, ..
-                } => self.change_session(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    session_id,
-                    organization::SessionChange::Pin(pinned),
-                ),
+                } => {
+                    let change = organization::SessionChange::Pin(pinned);
+                    decided = Some(self.change_session(&state, session_id, change));
+                }
                 Command::MarkSession {
                     session_id, unread, ..
-                } => self.change_session(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    session_id,
-                    organization::SessionChange::Unread(unread),
-                ),
+                } => {
+                    let change = organization::SessionChange::Unread(unread);
+                    decided = Some(self.change_session(&state, session_id, change));
+                }
                 Command::DeleteSession {
                     session_id,
                     remove_worktree,
                     ..
-                } => {
-                    if remove_worktree {
-                        removal = state.sessions.get(&session_id).and_then(|session| {
-                            Some((session_id.clone(), *session.summary.worktree.clone()?))
-                        });
-                    }
-                    self.delete_session(&state, &mut receipt, &mut changes, session_id)
+                } => decided = Some(self.delete_session(&state, session_id, remove_worktree)),
+                Command::ArchiveSession { session_id, .. } => {
+                    decided =
+                        Some(self.archive_session(&state, &session_id, ArchiveReason::Manual));
                 }
-                Command::ArchiveSession { session_id, .. } => self.archive_session(
-                    &state,
-                    &mut receipt,
-                    &mut changes,
-                    &session_id,
-                    ArchiveReason::Manual,
-                ),
                 Command::ArchiveWithDelegatedTasks {
                     session_id, tasks, ..
-                } => self.archive_with_delegated_tasks(
-                    &mut state,
-                    &mut receipt,
-                    &mut changes,
-                    &mut archived_tasks,
-                    &session_id,
-                    tasks,
-                ),
+                } => {
+                    decided =
+                        Some(self.archive_with_delegated_tasks(&mut state, &session_id, tasks));
+                }
                 Command::CancelArchiveWait { session_id, .. } => {
-                    archive_wait_cancelled = self.cancel_archive_wait(
-                        &mut state,
-                        &mut receipt,
-                        &mut changes,
-                        &session_id,
-                    );
+                    decided = Some(self.cancel_archive_wait(&mut state, &session_id));
                 }
                 Command::RestoreSession { session_id, .. } => {
-                    self.restore_session(&state, &mut receipt, &mut changes, &session_id)
+                    decided = Some(self.restore_session(&state, &session_id));
                 }
                 Command::SetInactivityArchive { days, .. } => {
-                    self.set_inactivity_archive(&state, &mut receipt, &mut changes, days)
+                    decided = Some(self.set_inactivity_archive(&state, days));
                 }
                 Command::SelectSession { session_id, .. } => {
-                    if let Some(id) = &session_id {
-                        self.change_session(
-                            &state,
-                            &mut receipt,
-                            &mut changes,
-                            id.clone(),
-                            organization::SessionChange::Unread(false),
-                        );
-                    } else {
-                        receipt.accepted = true;
-                    }
-                    if receipt.accepted {
-                        next_selection = Some(session_id);
-                    }
+                    decided = Some(self.select_session(&state, session_id));
                 }
                 Command::ContinueInterruptedTurn {
                     session_id,
@@ -3458,7 +3408,7 @@ impl Engine {
                             receipt.accepted = true;
                             receipt.session_id = Some(session_id.clone());
                             receipt.turn_id = Some(turn_id);
-                            next_selection = Some(Some(session_id));
+                            after.selection = Some(Some(session_id));
                             effect = Some(start);
                         }
                     }
@@ -3593,13 +3543,17 @@ impl Engine {
                 }
                 receipt.provider_profile_id = decision.provider_profile_id;
                 changes = decision.changes;
+                tasks = decision.tasks;
                 effect = decision.effect;
+                after = decision.after;
             }
             Some(Err(Refused::Recorded {
                 error,
+                archive_blocker,
                 changes: refused,
             })) => {
                 receipt.error = Some(error);
+                receipt.archive_blocker = archive_blocker;
                 changes = refused;
             }
         }
@@ -3813,7 +3767,7 @@ impl Engine {
             if let Some(error) = refusal {
                 changes.clear();
                 effect = None;
-                next_selection = None;
+                after = AfterCommit::default();
                 receipt.accepted = false;
                 receipt.turn_id = None;
                 receipt.session_id = match operation.as_ref() {
@@ -3877,17 +3831,9 @@ impl Engine {
                 effect = Some(Effect::HoldQueueForTasks { session_id });
             }
         }
-        // Archiving an archived Session is accepted without a change and keeps its selection;
-        // a request to archive once the tasks end changes the Session without archiving it.
-        let archive_changed = matches!(
-            operation.as_ref(),
-            Command::ArchiveSession { .. } | Command::ArchiveWithDelegatedTasks { .. }
-        ) && changes.iter().any(|change| {
-            matches!(change, EntityUpdate::SessionChanged { session } if session.archive.is_some())
-        });
-        let records = (!archived_tasks.records.is_empty()).then(|| history_store::AgentRecords {
+        let records = (!tasks.is_empty()).then_some(history_store::AgentRecords {
             request: None,
-            tasks: std::mem::take(&mut archived_tasks.records),
+            tasks,
         });
         // The new chat has no delegated children. Save its original context
         // atomically with the first Send until a provider thread takes over.
@@ -3922,16 +3868,6 @@ impl Engine {
             receipt.error = Some("History write failed; command was not accepted".into());
             return receipt;
         }
-        if receipt.accepted
-            && let Command::MarkSession {
-                session_id,
-                unread: true,
-                ..
-            } = operation.as_ref()
-            && let Some(session) = state.sessions.get_mut(session_id)
-        {
-            session.unread_generation = session.unread_generation.wrapping_add(1);
-        }
         // The receipt is committed: the engine's durable acceptance or refusal.
         #[cfg(feature = "measure")]
         measurement::record_event(
@@ -3959,49 +3895,7 @@ impl Engine {
         {
             self.expire_side_chat(&session.summary);
         }
-        if let Some(selected) = next_selection {
-            if selected != state.selected_session
-                && let Some(id) = selected.as_deref()
-            {
-                state.search.opened(id);
-            }
-            state.selected_session = selected;
-        }
-        if state.idle_compaction() != was_idle_compaction {
-            self.sync_all_compaction_wakes(&mut state);
-        }
-        if state.auto_continue() != was_auto_continue {
-            self.restart_setting_changed(&mut state);
-        }
-        if state.update_checks_enabled() != were_update_checks_enabled {
-            self.update_checks_changed(&mut state);
-        }
-        if receipt.accepted
-            && archive_changed
-            && let Some(session_id) = operation.session_id()
-        {
-            // An archive fulfils a request to archive once the tasks end.
-            state.archive_after_tasks.remove(session_id);
-            for child in std::mem::take(&mut archived_tasks.stopping) {
-                self.stop_child(&mut state, &child);
-            }
-            self.after_archive(&mut state, session_id);
-        }
-        if archive_wait_cancelled
-            && receipt.accepted
-            && let Some(session_id) = operation.session_id()
-        {
-            self.queue_owed_deliveries(&mut state, session_id);
-        }
-        if state.output_days() != was_output {
-            self.schedule_output_cleanup(&mut state);
-        }
-        if state.inactivity_archive_days() != was_inactivity_archive
-            || state.archive_retention_days() != was_retention
-            || (receipt.accepted && matches!(operation.as_ref(), Command::RestoreSession { .. }))
-        {
-            self.sweep_inactive(&mut state);
-        }
+        self.after_commit(&mut state, after, &settings);
         if let Command::ContinueInterruptedTurn { session_id, .. } = &command {
             self.finish_restart(&mut state, session_id, &receipt, restart_ticket.as_deref());
         }
@@ -4023,9 +3917,6 @@ impl Engine {
                 _ => {}
             }
             match operation.as_ref() {
-                Command::RenameSession { session_id, .. } => {
-                    state.cancel_title(session_id);
-                }
                 Command::PauseQueue { session_id, .. } => {
                     Self::cancel_queued_admissions(&state, session_id, None);
                 }
@@ -4056,11 +3947,6 @@ impl Engine {
             && let Some(parent) = stopped_parent
         {
             self.stop_delegated_tasks(&mut state, &parent);
-        }
-        if receipt.accepted
-            && let Some((session_id, binding)) = removal
-        {
-            self.remove_deleted_worktree(&mut state, &session_id, binding);
         }
         match (effect, provision.filter(|_| receipt.accepted)) {
             (Some(effect @ Effect::Start { .. }), Some(plan)) => {

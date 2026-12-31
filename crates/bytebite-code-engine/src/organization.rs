@@ -1,4 +1,4 @@
-use super::command_decision::{Decision, Refused};
+use super::command_decision::{AfterCommit, Decision, Refused};
 use super::{Effect, Engine, State, id};
 use bytebite_code_contracts::{Command, CommandReceipt, EntityUpdate, Project};
 
@@ -273,32 +273,48 @@ impl Engine {
     pub(super) fn change_session(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: String,
         change: SessionChange,
-    ) {
-        receipt.session_id = Some(session_id.clone());
-        let Some(session) = state.sessions.get(&session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
-        };
+    ) -> Result<Decision, Refused> {
+        let session = state.sessions.get(&session_id).ok_or("Session not found")?;
         let mut summary = session.summary.clone();
+        let mut after = AfterCommit::default();
         match change {
             SessionChange::Rename(title) => {
                 if title.trim().is_empty() {
-                    receipt.error = Some("Enter a session title".into());
-                    return;
+                    return Err("Enter a session title".into());
                 }
                 summary.title = title;
+                after.cancel_title = Some(session_id);
             }
             SessionChange::Pin(pinned) => summary.pinned = pinned,
-            SessionChange::Unread(unread) => summary.unread = unread,
+            SessionChange::Unread(unread) => {
+                summary.unread = unread;
+                after.marked_unread = unread.then_some(session_id);
+            }
         }
+        let mut changes = vec![];
         if summary != session.summary {
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
-        receipt.accepted = true;
+        Ok(Decision {
+            changes,
+            after,
+            ..Default::default()
+        })
+    }
+
+    pub(super) fn select_session(
+        &self,
+        state: &State,
+        session_id: Option<String>,
+    ) -> Result<Decision, Refused> {
+        let mut decision = match &session_id {
+            Some(id) => self.change_session(state, id.clone(), SessionChange::Unread(false))?,
+            None => Decision::default(),
+        };
+        decision.after.selection = Some(session_id);
+        Ok(decision)
     }
 
     /// Close an idle attachment before committing the deletion and its receipt.
@@ -366,28 +382,31 @@ impl Engine {
     pub(super) fn delete_session(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: String,
-    ) {
-        receipt.session_id = Some(session_id.clone());
-        let ids = match state.deletion_tree(&session_id) {
-            Ok(ids) => ids,
-            Err(error) => {
-                receipt.error = Some(error);
-                return;
-            }
-        };
+        remove_worktree: bool,
+    ) -> Result<Decision, Refused> {
+        let ids = state.deletion_tree(&session_id)?;
         if ids.iter().any(|id| state.has_runtime(id)) {
-            receipt.error = Some(
+            return Err(
                 "Stop the active turn and wait for cleanup before deleting this session".into(),
             );
-            return;
         }
-        changes.extend(
-            ids.into_iter()
-                .map(|session_id| EntityUpdate::SessionRemoved { session_id }),
-        );
-        receipt.accepted = true;
+        let worktree = state.sessions[&session_id]
+            .summary
+            .worktree
+            .as_deref()
+            .cloned()
+            .filter(|_| remove_worktree);
+        Ok(Decision {
+            changes: ids
+                .into_iter()
+                .map(|session_id| EntityUpdate::SessionRemoved { session_id })
+                .collect(),
+            after: AfterCommit {
+                remove_worktree: worktree.map(|worktree| (session_id, worktree)),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 }

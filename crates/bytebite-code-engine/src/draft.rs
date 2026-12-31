@@ -234,7 +234,11 @@ impl Engine {
                 None => {
                     let error = format!("Choose an existing workspace directory: {target}");
                     let changes = self.invalid_target(state, target, project_id, error.clone());
-                    return Err(Refused::Recorded { error, changes });
+                    return Err(Refused::Recorded {
+                        error,
+                        archive_blocker: None,
+                        changes,
+                    });
                 }
             }
         };
@@ -306,7 +310,11 @@ impl Engine {
                     changes,
                     ..Default::default()
                 }),
-                Some(error) => Err(Refused::Recorded { error, changes }),
+                Some(error) => Err(Refused::Recorded {
+                    error,
+                    archive_blocker: None,
+                    changes,
+                }),
             };
         }
 

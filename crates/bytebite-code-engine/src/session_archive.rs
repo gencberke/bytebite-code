@@ -4,15 +4,15 @@
 //! the same transaction and receipt as any Session change. Archived Sessions
 //! stay in engine memory so their history remains readable; active lists and
 //! their events leave them out.
+use super::command_decision::{AfterCommit, Decision, Refused};
 use super::delegated_tasks::{self, DelegatedTask, DeliveryState};
 use super::history_store::AgentRecords;
 use super::{Engine, State, now};
 use bytebite_code_contracts::{
     ARCHIVE_RETENTION_SETTING_KEY, ArchiveBlocker, ArchiveDelegatedTasks, ArchiveReason,
     ArchiveWait, ArchiveWaitState, ArchivedSession, ArchivedSessionPage, ArchivedSessionQuery,
-    Command, CommandReceipt, EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS,
-    INACTIVITY_ARCHIVE_MIN_DAYS, INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary,
-    Setting,
+    Command, EngineUpdate, EntityUpdate, INACTIVITY_ARCHIVE_MAX_DAYS, INACTIVITY_ARCHIVE_MIN_DAYS,
+    INACTIVITY_ARCHIVE_SETTING_KEY, SessionArchive, SessionSummary, Setting,
 };
 use std::{sync::Arc, time::Duration};
 use tokio::task::JoinHandle;
@@ -48,15 +48,6 @@ const MAX_PAGE: usize = 200;
 pub(super) const ARCHIVED_SEND: &str = "This session is archived. Restore it before sending.";
 const ARCHIVED_CHANGE: &str = "This session is archived. Restore it first.";
 const TASKS_UNREADABLE: &str = "This session's delegated tasks could not be read.";
-
-/// What `ArchiveWithDelegatedTasks` commits with the archive besides the
-/// Session: the tasks it cancels and the results it disposes, and the
-/// children to stop once that commit stands.
-#[derive(Default)]
-pub(super) struct ArchivedTasks {
-    pub(super) records: Vec<DelegatedTask>,
-    pub(super) stopping: Vec<String>,
-}
 
 /// The Sessions waiting to be archived once their delegated tasks end that
 /// a change gives new work: a Turn that starts in one, or a message that
@@ -427,35 +418,38 @@ impl Engine {
     pub(super) fn archive_session(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: &str,
         reason: ArchiveReason,
-    ) {
-        receipt.session_id = Some(session_id.into());
-        let Some(session) = state.sessions.get(session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
-        };
-        if session.summary.archive.is_none() {
-            if let Some((text, blocker)) = state.archive_refusal(session_id, true) {
-                receipt.error = Some(text);
-                receipt.archive_blocker = blocker;
-                return;
-            }
-            let mut summary = session.summary.clone();
-            summary.archive = Some(SessionArchive {
-                archived_at_ms: state.archive_now(),
-                reason,
-            });
-            summary.archive_wait = None;
-            summary
-                .queue
-                .entries
-                .retain(|entry| entry.child_request_id.is_none());
-            changes.push(EntityUpdate::SessionChanged { session: summary });
+    ) -> Result<Decision, Refused> {
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
+        if session.summary.archive.is_some() {
+            return Ok(Decision::default());
         }
-        receipt.accepted = true;
+        if let Some((error, archive_blocker)) = state.archive_refusal(session_id, true) {
+            return Err(Refused::Recorded {
+                error,
+                archive_blocker,
+                changes: vec![],
+            });
+        }
+        let mut summary = session.summary.clone();
+        summary.archive = Some(SessionArchive {
+            archived_at_ms: state.archive_now(),
+            reason,
+        });
+        summary.archive_wait = None;
+        summary
+            .queue
+            .entries
+            .retain(|entry| entry.child_request_id.is_none());
+        Ok(Decision {
+            changes: vec![EntityUpdate::SessionChanged { session: summary }],
+            after: AfterCommit {
+                archived: Some(session_id.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 
     /// `ArchiveWithDelegatedTasks` (GEN-69, the owner's answer of 2026-12-07
@@ -465,30 +459,21 @@ impl Engine {
     /// running it archives now. Stopping them and archiving is one commit
     /// with the receipt: each running task cancelled, each result still
     /// owed disposed, and the archive, so a commit that fails leaves every
-    /// task as it was; `archived_tasks.stopping` names the children to stop
-    /// once it has committed. It fulfils a request to archive after they
+    /// task as it was; `AfterCommit::stop_children` names the children to
+    /// stop once it has committed. It fulfils a request to archive after they
     /// end that still stands.
     pub(super) fn archive_with_delegated_tasks(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
-        archived_tasks: &mut ArchivedTasks,
         session_id: &str,
         tasks: ArchiveDelegatedTasks,
-    ) {
-        receipt.session_id = Some(session_id.into());
-        let Some(session) = state.sessions.get(session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
-        };
+    ) -> Result<Decision, Refused> {
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
         if session.summary.archive.is_some() {
-            receipt.accepted = true;
-            return;
+            return Ok(Decision::default());
         }
         if let Some(blocker) = state.archive_blocker_with(session_id, false) {
-            receipt.error = Some(blocker);
-            return;
+            return Err(blocker.into());
         }
         let running = state.running_tasks.of_parent(session_id);
         let read = state.store.as_ref().map(|store| {
@@ -504,15 +489,14 @@ impl Engine {
             Some(Ok(read)) => read,
             Some(Err(error)) => {
                 self.fail_storage_read(state, &error);
-                receipt.error = Some(TASKS_UNREADABLE.into());
-                return;
+                return Err(TASKS_UNREADABLE.into());
             }
             None => {
-                receipt.error = Some("History is unavailable".into());
-                return;
+                return Err("History is unavailable".into());
             }
         };
         if matches!(tasks, ArchiveDelegatedTasks::AfterTheyEnd) && !running.is_empty() {
+            let mut decision = Decision::default();
             // Asking again while it waits changes nothing.
             if state.archive_after_tasks.insert(session_id.into()) {
                 let mut summary = state.sessions[session_id].summary.clone();
@@ -520,33 +504,31 @@ impl Engine {
                     turn_id: state.latest_turn_id(session_id),
                     state: ArchiveWaitState::Waiting,
                 }));
-                changes.push(EntityUpdate::SessionChanged { session: summary });
+                let change = EntityUpdate::SessionChanged { session: summary };
+                decision.changes.push(change);
             }
-            receipt.accepted = true;
-            return;
+            return Ok(decision);
         }
-        let mut cancelled = ArchivedTasks::default();
-        let mut entries = vec![];
+        let mut stop_children = vec![];
+        let mut records = vec![];
+        let mut changes = vec![];
         for task in running {
             match self.cancelled(state, task) {
                 Ok((task, entry)) => {
-                    cancelled.stopping.push(task.child_session_id.clone());
-                    cancelled.records.push(task);
-                    entries.extend(entry);
+                    stop_children.push(task.child_session_id.clone());
+                    records.push(task);
+                    changes.extend(entry);
                 }
                 Err(error) => {
                     self.fail_storage_read(state, &error);
-                    receipt.error = Some(TASKS_UNREADABLE.into());
-                    return;
+                    return Err(TASKS_UNREADABLE.into());
                 }
             }
         }
-        cancelled
-            .records
-            .extend(owed.into_iter().map(|task| DelegatedTask {
-                delivery: DeliveryState::Disposed,
-                ..task
-            }));
+        records.extend(owed.into_iter().map(|task| DelegatedTask {
+            delivery: DeliveryState::Disposed,
+            ..task
+        }));
         let mut summary = state.sessions[session_id].summary.clone();
         summary.archive = Some(SessionArchive {
             archived_at_ms: state.archive_now(),
@@ -559,14 +541,21 @@ impl Engine {
             .retain(|entry| entry.child_request_id.is_none());
         // No task of its runs once this commits: its live counts go with
         // the archive rather than in a second announcement of it.
-        if !cancelled.stopping.is_empty() {
+        if !stop_children.is_empty() {
             summary.running_delegated_tasks = None;
             summary.child_requests = None;
         }
-        changes.extend(entries);
         changes.push(EntityUpdate::SessionChanged { session: summary });
-        *archived_tasks = cancelled;
-        receipt.accepted = true;
+        Ok(Decision {
+            changes,
+            tasks: records,
+            after: AfterCommit {
+                archived: Some(session_id.into()),
+                stop_children,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 
     /// A Session the user asked to archive once its delegated tasks end is
@@ -582,31 +571,15 @@ impl Engine {
             return;
         }
         state.archive_after_tasks.remove(session_id);
-        let mut receipt = CommandReceipt {
-            provider_profile_id: None,
-            project_id: None,
-            command_id: String::new(),
-            accepted: false,
-            session_id: None,
-            turn_id: None,
-            error: None,
-            archive_blocker: None,
-        };
-        let mut changes = Vec::new();
-        self.archive_session(
-            state,
-            &mut receipt,
-            &mut changes,
-            session_id,
-            ArchiveReason::Manual,
-        );
-        if !receipt.accepted {
-            if let Some(reason) = receipt.error {
+        let changes = match self.archive_session(state, session_id, ArchiveReason::Manual) {
+            Ok(decision) => decision.changes,
+            Err(refused) => {
+                let reason = refused.error();
                 self.show_archive_wait_end(state, session_id, ArchiveWaitState::Blocked { reason });
+                self.queue_owed_deliveries(state, session_id);
+                return;
             }
-            self.queue_owed_deliveries(state, session_id);
-            return;
-        }
+        };
         let owed = match state
             .store
             .as_ref()
@@ -651,28 +624,26 @@ impl Engine {
 
     /// `CancelArchiveWait` (GEN-69): the user drops the request, so the
     /// Session shows nothing of it. Without a request it changes nothing.
-    /// The caller queues the owed results once this has committed.
     pub(super) fn cancel_archive_wait(
         &self,
         state: &mut State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: &str,
-    ) -> bool {
-        receipt.session_id = Some(session_id.into());
-        let Some(session) = state.sessions.get(session_id) else {
-            receipt.error = Some("Session not found".into());
-            return false;
-        };
-        receipt.accepted = true;
+    ) -> Result<Decision, Refused> {
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
         if !state.archive_after_tasks.contains(session_id) {
-            return false;
+            return Ok(Decision::default());
         }
         let mut summary = session.summary.clone();
         summary.archive_wait = None;
-        changes.push(EntityUpdate::SessionChanged { session: summary });
         state.archive_after_tasks.remove(session_id);
-        true
+        Ok(Decision {
+            changes: vec![EntityUpdate::SessionChanged { session: summary }],
+            after: AfterCommit {
+                archive_wait_cancelled: Some(session_id.into()),
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 
     /// A request that ended without an archive stays after the Turn it was
@@ -706,31 +677,32 @@ impl Engine {
     pub(super) fn restore_session(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         session_id: &str,
-    ) {
-        receipt.session_id = Some(session_id.into());
-        let Some(session) = state.sessions.get(session_id) else {
-            receipt.error = Some("Session not found".into());
-            return;
-        };
+    ) -> Result<Decision, Refused> {
+        let session = state.sessions.get(session_id).ok_or("Session not found")?;
+        let mut changes = vec![];
         if session.summary.archive.is_some() {
             let mut summary = session.summary.clone();
             summary.archive = None;
             summary.restored_at_ms = Some(state.archive_now());
             changes.push(EntityUpdate::SessionChanged { session: summary });
         }
-        receipt.accepted = true;
+        Ok(Decision {
+            changes,
+            after: AfterCommit {
+                restored: true,
+                ..Default::default()
+            },
+            ..Default::default()
+        })
     }
 
     pub(super) fn set_inactivity_archive(
         &self,
         state: &State,
-        receipt: &mut CommandReceipt,
-        changes: &mut Vec<EntityUpdate>,
         days: Option<u32>,
-    ) {
+    ) -> Result<Decision, Refused> {
+        let mut changes = vec![];
         let saved = state.settings.get(INACTIVITY_ARCHIVE_SETTING_KEY);
         match days {
             None => {
@@ -745,16 +717,16 @@ impl Engine {
                     key: INACTIVITY_ARCHIVE_SETTING_KEY.into(),
                     value: days.into(),
                 };
-                if let Err(error) = validate_archive_setting(&setting) {
-                    receipt.error = Some(error);
-                    return;
-                }
+                validate_archive_setting(&setting)?;
                 if saved != Some(&setting) {
                     changes.push(EntityUpdate::SettingChanged { setting });
                 }
             }
         }
-        receipt.accepted = true;
+        Ok(Decision {
+            changes,
+            ..Default::default()
+        })
     }
 
     /// After an archive commits: nothing hidden keeps running. The quiet
@@ -811,19 +783,8 @@ impl Engine {
             if state.archive_blocker(&id).is_some() {
                 continue;
             }
-            let mut receipt = CommandReceipt {
-                provider_profile_id: None,
-                project_id: None,
-                command_id: String::new(),
-                accepted: false,
-                session_id: None,
-                turn_id: None,
-                error: None,
-                archive_blocker: None,
-            };
-            let mut changes = Vec::new();
             let deleting = state.archived(&id);
-            if deleting {
+            let changes = if deleting {
                 let Ok(tree) = state.deletion_tree(&id) else {
                     continue;
                 };
@@ -848,19 +809,13 @@ impl Engine {
                     }
                     continue;
                 }
-                changes.extend(
-                    tree.into_iter()
-                        .map(|session_id| EntityUpdate::SessionRemoved { session_id }),
-                );
+                tree.into_iter()
+                    .map(|session_id| EntityUpdate::SessionRemoved { session_id })
+                    .collect()
             } else {
-                self.archive_session(
-                    state,
-                    &mut receipt,
-                    &mut changes,
-                    &id,
-                    ArchiveReason::Inactivity,
-                );
-            }
+                self.archive_session(state, &id, ArchiveReason::Inactivity)
+                    .map_or_else(|_| vec![], |decision| decision.changes)
+            };
             if changes.is_empty() {
                 continue;
             }
