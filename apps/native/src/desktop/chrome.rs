@@ -1576,6 +1576,35 @@ fn frame_action<A: gpui::Action>(
     })
 }
 
+impl Desktop {
+    /// Closes what the coming frame may no longer show. These read the frame's
+    /// own facts: window visibility and width, an active drag, a dialog, focus.
+    /// Most of them change without an event, and a cover that misses one leaves
+    /// a page or a viewer over the wrong Session.
+    fn settle_frame(&mut self, window: &mut Window, cx: &mut Cx) {
+        self.start_when_visible(window, cx);
+        self.sync_attachments(window, cx);
+        self.sync_file_drag(window, cx);
+        self.settle_side_width(window, cx);
+        self.sync_selection(cx);
+        if self.state(cx).peeking()
+            && !self
+                .sidebar
+                .update(cx, |rail, cx| rail.can_peek(window, cx))
+        {
+            self.sidebar
+                .update(cx, |rail, cx| rail.retire_sidebar_peek(window, cx));
+        }
+        if self.pages.read(cx).active() && self.pages_covered(window, cx) {
+            self.pages.update(cx, |pages, _| pages.cover());
+        }
+        self.pages.update(cx, |pages, cx| {
+            pages.retain_current(&self.tabs, self.model.read(cx), cx)
+        });
+        self.prune_file_pages(cx);
+    }
+}
+
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         #[cfg(feature = "driver")]
@@ -1599,26 +1628,7 @@ impl Render for Desktop {
                 .justify_center()
                 .child(concat!("Closing ", native_app_name!(), "…"));
         }
-        self.start_when_visible(window, cx);
-        self.sync_attachments(window, cx);
-        self.sync_file_drag(window, cx);
-        self.settle_side_width(window, cx);
-        self.sync_selection(cx);
-        if self.state(cx).peeking()
-            && !self
-                .sidebar
-                .update(cx, |rail, cx| rail.can_peek(window, cx))
-        {
-            self.sidebar
-                .update(cx, |rail, cx| rail.retire_sidebar_peek(window, cx));
-        }
-        if self.pages.read(cx).active() && self.pages_covered(window, cx) {
-            self.pages.update(cx, |pages, _| pages.cover());
-        }
-        self.pages.update(cx, |pages, cx| {
-            pages.retain_current(&self.tabs, self.model.read(cx), cx)
-        });
-        self.prune_file_pages(cx);
+        self.settle_frame(window, cx);
         let p = Palette::current(cx);
         let mut root =
             crate::clipboard::capture_editor_copies(column())

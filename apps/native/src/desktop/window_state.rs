@@ -8,22 +8,9 @@ pub(super) struct WindowState {
     pub sidebar: bool,
     pub sidebar_width: f32,
     pub peek: sidebar::Peek,
-    // The shown Side chat, wherever it is mounted.
-    pub side_focus: Option<FocusHandle>,
     pub switching_peer: bool,
-    pub session: Option<String>,
-    pub draft: bool,
-    pub archive: Option<ArchiveSelection>,
-    pub peer_selection: Option<(crate::remote::Peer, crate::peer::Destination)>,
-    pub reader: Option<WeakEntity<PeerView>>,
     pub navigation_revision: u64,
-    pub find: bool,
-    pub visible: Vec<TabId>,
-    pub active_views: Vec<TabId>,
     pub checkout: bool,
-    pub attachment: bool,
-    pub gallery: bool,
-    pub expanded: bool,
     pub remote: Option<TabId>,
     pub library: bool,
     pub settings: bool,
@@ -34,6 +21,22 @@ pub(super) struct WindowState {
     pub menu_anchor: Bounds<Pixels>,
     pub menu_trigger: Option<SharedString>,
     pub menu_return: Option<FocusHandle>,
+
+    // What the tabs, readers and panels currently show. Only
+    // `Desktop::sync_selection` writes these, before anything can read them.
+    // The shown Side chat, wherever it is mounted.
+    pub side_focus: Option<FocusHandle>,
+    pub session: Option<String>,
+    pub draft: bool,
+    pub archive: Option<ArchiveSelection>,
+    pub peer_selection: Option<(crate::remote::Peer, crate::peer::Destination)>,
+    pub reader: Option<WeakEntity<PeerView>>,
+    pub find: bool,
+    pub visible: Vec<TabId>,
+    pub active_views: Vec<TabId>,
+    pub attachment: bool,
+    pub gallery: bool,
+    pub expanded: bool,
 }
 
 impl Desktop {

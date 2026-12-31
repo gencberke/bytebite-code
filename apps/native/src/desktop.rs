@@ -373,53 +373,8 @@ impl Desktop {
         #[cfg(target_os = "windows")]
         notifications.bind_taskbar(window, cx);
         cx.set_global(notifications.clone());
-        // A parked composer has no reader of its own. Observe the existing
-        // status reads from the environment picker and Settings without polling.
-        let mut grants = remote.grant_changes();
-        cx.spawn_in(window, async move |this, cx| {
-            while grants.changed().await.is_ok() {
-                // Closing a reader can call back into the directory. Release
-                // the watch borrow before touching any view.
-                let directory = grants.borrow_and_update().clone();
-                if this
-                    .update_in(cx, |this, window, cx| {
-                        this.sidebar.update(cx, |s, cx| {
-                            activity::preview::check_grant(s, directory.as_ref(), cx)
-                        });
-                        this.sidebar.update(cx, |rail, cx| {
-                            rail.check_archive_grants(directory.as_ref(), cx)
-                        });
-                        if let Some(directory) = directory.as_ref() {
-                            this.remote_drafts.reconcile(directory);
-                            for view in this.mounted_readers() {
-                                view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
-                            }
-                            this.sidebar
-                                .update(cx, |rail, cx| rail.check_activity_grants(directory, cx));
-                            this.retire_readers(Some(directory), window, cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Self::watch_grants(&remote, window, cx);
         let cleanup = notifications.clone();
-        if let Some(requests) = host.reopen.clone() {
-            cx.spawn_in(window, async move |this, cx| {
-                while requests.recv().await.is_ok() {
-                    if this
-                        .update_in(cx, |this, window, cx| this.reopen(window, cx))
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
         gpui::App::on_app_quit(cx, move |_| {
             let cleanup = cleanup.clone();
             async move {
@@ -427,20 +382,7 @@ impl Desktop {
             }
         })
         .detach();
-        cx.spawn_in(window, async move |this, cx| {
-            while let Ok(session) = clicks.recv().await {
-                if this
-                    .update_in(cx, |this, window, cx| {
-                        this.reopen(window, cx);
-                        this.open_notification(session, window, cx);
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Self::watch_reopen(&host, clicks, window, cx);
         let scene = cx.new(|cx| Scene::new(host.scene_folder(), cx));
         let dispatch = composers.actions();
         let awake = Awake::new(&model.settings, &model.snapshot);
@@ -456,27 +398,7 @@ impl Desktop {
             })
             .detach();
         }
-        cx.spawn_in(window, async move |this, cx| {
-            while let Ok((token, purpose, result)) = results.recv().await {
-                if this
-                    .update_in(cx, |this, window, cx| {
-                        #[cfg(feature = "driver")]
-                        {
-                            let accepted = result.as_ref().is_ok_and(|r| r.receipt().accepted);
-                            if !this.receipt_log.contains(&(purpose, accepted)) {
-                                this.receipt_log.push((purpose, accepted));
-                            }
-                        }
-                        this.received(purpose, &token, result, window, cx);
-                        this.flush_selection(cx);
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        })
-        .detach();
+        Self::watch_results(results, window, cx);
         let receive = Self::listen(events, window, cx);
         let extensions = cx.new(|cx| Extensions::new(host.workspace.clone(), window, cx));
         cx.subscribe_in(
@@ -539,46 +461,7 @@ impl Desktop {
             &preferences,
             window,
             |this, _, event: &PreferencesEvent, window, cx| {
-                if let PreferencesEvent::ReviewRemoval(request) = event {
-                    this.preferences.update(cx, |prefs, cx| {
-                        prefs.review_removal(request, &this.model, window, cx)
-                    });
-                    return;
-                }
-                if let PreferencesEvent::SidebarSubmitted { token, value } = event {
-                    this.sidebar.update(cx, |rail, cx| {
-                        rail.sidebar_submitted(token.clone(), value.clone(), cx)
-                    });
-                    return;
-                }
-                if matches!(event, PreferencesEvent::SigningOut) {
-                    for view in this.mounted_readers() {
-                        view.update(cx, |v, _| v.clear_read_marks(None));
-                    }
-                    this.sidebar
-                        .update(cx, |rail, cx| rail.suspend_activity_for_sign_out(cx));
-                    this.remote_drafts = Default::default();
-                    this.retire_readers(None, window, cx);
-                    return;
-                }
-                if let PreferencesEvent::OpenPeer(peer, label) = event {
-                    this.open_peer(peer.clone(), label.clone(), window, cx);
-                    return;
-                }
-                if let PreferencesEvent::OpenArchive(entry) = event {
-                    this.open_archived(entry.clone(), window, cx);
-                    return;
-                }
-                this.supersede_traversal();
-                this.window_state
-                    .update(cx, |state, _| state.settings = false);
-                if matches!(event, PreferencesEvent::Close) {
-                    this.window_state
-                        .update(cx, |state, _| state.layout.settings_slot = None);
-                }
-                this.preferences.update(cx, |prefs, cx| prefs.hide(cx));
-                this.sync_surface(window, cx);
-                this.focus_editor(window, cx);
+                this.preferences_event(event, window, cx)
             },
         )
         .detach();
@@ -640,20 +523,7 @@ impl Desktop {
         })
         .detach();
         cx.observe(&rail, |_, _, cx| cx.notify()).detach();
-        // The clock, navigation and engine changes can all affect the cached
-        // list. Text-only changes notify the transcript alone.
-        let rows = rail.read(cx).session_rows.entity_id();
-        cx.observe(&cx.entity(), move |this, _, cx| {
-            // A second click can arrive before the frame that shows the first.
-            this.sync_selection(cx);
-            for main in this.state(cx).visible_tabs(&this.tabs) {
-                for key in std::iter::once(main).chain(this.side_of(main, cx)) {
-                    App::notify(cx, this.tabs[&key].entity_id());
-                }
-            }
-            App::notify(cx, rows);
-        })
-        .detach();
+        Self::watch_paint(rail.read(cx).session_rows.entity_id(), cx);
         let mut this = Self {
             external: None,
             responses,
@@ -743,6 +613,127 @@ impl Desktop {
         this.restore_project(true, cx);
         this.sync_initial_provider(cx);
         this.sync_branches(window, cx);
+        Self::watch_window(window, cx);
+        this
+    }
+
+    fn watch_grants(remote: &Remote, window: &Window, cx: &mut Cx) {
+        // A parked composer has no reader of its own. Observe the existing
+        // status reads from the environment picker and Settings without polling.
+        let mut grants = remote.grant_changes();
+        cx.spawn_in(window, async move |this, cx| {
+            while grants.changed().await.is_ok() {
+                // Closing a reader can call back into the directory. Release
+                // the watch borrow before touching any view.
+                let directory = grants.borrow_and_update().clone();
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        this.sidebar.update(cx, |s, cx| {
+                            activity::preview::check_grant(s, directory.as_ref(), cx)
+                        });
+                        this.sidebar.update(cx, |rail, cx| {
+                            rail.check_archive_grants(directory.as_ref(), cx)
+                        });
+                        if let Some(directory) = directory.as_ref() {
+                            this.remote_drafts.reconcile(directory);
+                            for view in this.mounted_readers() {
+                                view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
+                            }
+                            this.sidebar
+                                .update(cx, |rail, cx| rail.check_activity_grants(directory, cx));
+                            this.retire_readers(Some(directory), window, cx);
+                        }
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn watch_reopen(
+        host: &Host,
+        clicks: async_channel::Receiver<String>,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        if let Some(requests) = host.reopen.clone() {
+            cx.spawn_in(window, async move |this, cx| {
+                while requests.recv().await.is_ok() {
+                    if this
+                        .update_in(cx, |this, window, cx| this.reopen(window, cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            })
+            .detach();
+        }
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok(session) = clicks.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        this.reopen(window, cx);
+                        this.open_notification(session, window, cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    fn watch_results(
+        results: bytebite_code_native_client::dispatch::Receipts,
+        window: &Window,
+        cx: &mut Cx,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            while let Ok((token, purpose, result)) = results.recv().await {
+                if this
+                    .update_in(cx, |this, window, cx| {
+                        #[cfg(feature = "driver")]
+                        {
+                            let accepted = result.as_ref().is_ok_and(|r| r.receipt().accepted);
+                            if !this.receipt_log.contains(&(purpose, accepted)) {
+                                this.receipt_log.push((purpose, accepted));
+                            }
+                        }
+                        this.received(purpose, &token, result, window, cx);
+                        this.flush_selection(cx);
+                    })
+                    .is_err()
+                {
+                    break;
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Every repaint of the window first refreshes what its views read from it.
+    fn watch_paint(rows: gpui::EntityId, cx: &mut Cx) {
+        // The clock, navigation and engine changes can all affect the cached
+        // list. Text-only changes notify the transcript alone.
+        cx.observe(&cx.entity(), move |this, _, cx| {
+            // A second click can arrive before the frame that shows the first.
+            this.sync_selection(cx);
+            for main in this.state(cx).visible_tabs(&this.tabs) {
+                for key in std::iter::once(main).chain(this.side_of(main, cx)) {
+                    App::notify(cx, this.tabs[&key].entity_id());
+                }
+            }
+            App::notify(cx, rows);
+        })
+        .detach();
+    }
+
+    fn watch_window(window: &mut Window, cx: &mut Cx) {
         cx.observe_window_bounds(window, |this, window, cx| this.schedule_layout(window, cx))
             .detach();
         cx.observe_window_appearance(window, |this, window, cx| this.sync_surface(window, cx))
@@ -796,7 +787,49 @@ impl Desktop {
             this.sync_surface(window, cx);
         })
         .detach();
-        this
+    }
+
+    fn preferences_event(&mut self, event: &PreferencesEvent, window: &mut Window, cx: &mut Cx) {
+        if let PreferencesEvent::ReviewRemoval(request) = event {
+            self.preferences.update(cx, |prefs, cx| {
+                prefs.review_removal(request, &self.model, window, cx)
+            });
+            return;
+        }
+        if let PreferencesEvent::SidebarSubmitted { token, value } = event {
+            self.sidebar.update(cx, |rail, cx| {
+                rail.sidebar_submitted(token.clone(), value.clone(), cx)
+            });
+            return;
+        }
+        if matches!(event, PreferencesEvent::SigningOut) {
+            for view in self.mounted_readers() {
+                view.update(cx, |v, _| v.clear_read_marks(None));
+            }
+            self.sidebar
+                .update(cx, |rail, cx| rail.suspend_activity_for_sign_out(cx));
+            self.remote_drafts = Default::default();
+            self.retire_readers(None, window, cx);
+            return;
+        }
+        if let PreferencesEvent::OpenPeer(peer, label) = event {
+            self.open_peer(peer.clone(), label.clone(), window, cx);
+            return;
+        }
+        if let PreferencesEvent::OpenArchive(entry) = event {
+            self.open_archived(entry.clone(), window, cx);
+            return;
+        }
+        self.supersede_traversal();
+        self.window_state
+            .update(cx, |state, _| state.settings = false);
+        if matches!(event, PreferencesEvent::Close) {
+            self.window_state
+                .update(cx, |state, _| state.layout.settings_slot = None);
+        }
+        self.preferences.update(cx, |prefs, cx| prefs.hide(cx));
+        self.sync_surface(window, cx);
+        self.focus_editor(window, cx);
     }
 
     fn make_inspector(host: &Host, window: &mut Window, cx: &mut Cx) -> Entity<Inspector> {
@@ -1309,7 +1342,70 @@ impl Desktop {
         }
     }
 
+    /// Starts what became visible and stops what did not. Media, the scene, the
+    /// catalog and the inspector read or animate only while they are shown, and
+    /// a tab, page, pane, setting or side chat can each change that.
     fn sync_surface(&mut self, window: &mut Window, cx: &mut Cx) {
+        let dark_changed = self.sync_appearance(window, cx);
+        let finished_setup = self.finish_setup(cx);
+        self.sync_local_selection(cx);
+        let onboarding = self.state(cx).onboarding();
+        let covered = self.state(cx).covered();
+        if !covered {
+            self.sync_panel_owner(window, cx);
+            self.resume_initial_provider(cx);
+        }
+        self.retain_inherited(cx);
+        self.drop_stale_branches(cx);
+        let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
+            || self
+                .state(cx)
+                .visible_tabs(&self.tabs)
+                .any(|k| self.tab(k, cx).is_some_and(|t| t.session.is_none()));
+        if covered {
+            self.pages.update(cx, |pages, _| pages.cover());
+        }
+        self.sync_media(cx);
+        if self.state(cx).settings || onboarding {
+            self.preferences.update(cx, |prefs, cx| {
+                prefs.sync(&self.model, dark_changed, onboarding, window, cx)
+            });
+        } else {
+            self.preferences.update(cx, |prefs, cx| {
+                prefs.hide(cx);
+            });
+            self.scene.update(cx, |scene, cx| {
+                scene.configure_resolved(
+                    bytebite_code_native::scene::theme::resolve(
+                        &self.model.read(cx).settings,
+                        Palette::current(cx).dark,
+                    ),
+                    new_session && !covered,
+                    cx,
+                )
+            });
+        }
+        let session = self
+            .tab(self.state(cx).active, cx)
+            .and_then(|t| t.session.clone());
+        let session = session.as_deref();
+        if self.state(cx).library {
+            self.extensions
+                .update(cx, |view, cx| view.sync(&self.model, session, window, cx));
+        } else {
+            self.extensions.update(cx, |view, cx| view.hide(cx));
+        }
+        self.sync_inspector(session, window, cx);
+        self.sync_usage_watch(cx);
+        self.sync_other_panel(covered, window, cx);
+        if finished_setup {
+            self.focus_editor(window, cx);
+        }
+        self.suggest(window, cx);
+        cx.notify();
+    }
+
+    fn sync_appearance(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
         let palette = Palette::from_settings(&self.model.read(cx).settings, dark(window));
         let dark_changed = Palette::current(cx).dark != palette.dark;
         if dark_changed {
@@ -1325,6 +1421,10 @@ impl Desktop {
         }
         let preferences = theme::appearance_from_settings(&self.model.read(cx).settings);
         cx.update_global::<Appearance, _>(|style, cx| style.sync(preferences, palette, window, cx));
+        dark_changed
+    }
+
+    fn finish_setup(&mut self, cx: &mut Cx) -> bool {
         let finished_setup = self.state(cx).setup_pending
             && self
                 .model
@@ -1344,14 +1444,11 @@ impl Desktop {
             self.window_state
                 .update(cx, |state, _| state.setup_pending = false);
         }
-        self.sync_local_selection(cx);
-        let onboarding = self.state(cx).onboarding();
-        let covered = self.state(cx).covered();
-        if !covered {
-            self.sync_panel_owner(window, cx);
-            self.resume_initial_provider(cx);
-        }
-        self.retain_inherited(cx);
+        finished_setup
+    }
+
+    // A branch request belongs to the new Session draft it was checked against.
+    fn drop_stale_branches(&mut self, cx: &mut Cx) {
         let revision = self
             .model
             .read(cx)
@@ -1369,14 +1466,10 @@ impl Desktop {
                 tab.pending_branch = None;
             }
         }
-        let new_session = cx.global::<Appearance>().preferences.scene_in_sessions
-            || self
-                .state(cx)
-                .visible_tabs(&self.tabs)
-                .any(|k| self.tab(k, cx).is_some_and(|t| t.session.is_none()));
-        if covered {
-            self.pages.update(cx, |pages, _| pages.cover());
-        }
+    }
+
+    fn sync_media(&mut self, cx: &mut Cx) {
+        let covered = self.state(cx).covered();
         for (&key, view) in &self.tabs {
             let tab = view.read(cx);
             let session = if !covered && self.state(cx).visible_tabs(&self.tabs).any(|k| k == key) {
@@ -1395,35 +1488,10 @@ impl Desktop {
                 }
             });
         }
-        if self.state(cx).settings || onboarding {
-            self.preferences.update(cx, |prefs, cx| {
-                prefs.sync(&self.model, dark_changed, onboarding, window, cx)
-            });
-        } else {
-            self.preferences.update(cx, |prefs, cx| {
-                prefs.hide(cx);
-            });
-            self.scene.update(cx, |scene, cx| {
-                scene.configure_resolved(
-                    bytebite_code_native::scene::theme::resolve(
-                        &self.model.read(cx).settings,
-                        palette.dark,
-                    ),
-                    new_session && !covered,
-                    cx,
-                )
-            });
-        }
-        let session = self
-            .tab(self.state(cx).active, cx)
-            .and_then(|t| t.session.clone());
-        let session = session.as_deref();
-        if self.state(cx).library {
-            self.extensions
-                .update(cx, |view, cx| view.sync(&self.model, session, window, cx));
-        } else {
-            self.extensions.update(cx, |view, cx| view.hide(cx));
-        }
+    }
+
+    fn sync_inspector(&mut self, session: Option<&str>, window: &mut Window, cx: &mut Cx) {
+        let covered = self.state(cx).covered();
         if (self.show_inspector || self.side_shown(self.state(cx).active, cx)) && !covered {
             let side = self.side_shown(self.state(cx).active, cx)
                 || self.side_tool_available(self.state(cx).active, cx);
@@ -1446,13 +1514,6 @@ impl Desktop {
         } else {
             self.inspector.update(cx, |view, cx| view.hide(cx));
         }
-        self.sync_usage_watch(cx);
-        self.sync_other_panel(covered, window, cx);
-        if finished_setup {
-            self.focus_editor(window, cx);
-        }
-        self.suggest(window, cx);
-        cx.notify();
     }
 
     fn save_setting(&mut self, key: &str, value: serde_json::Value, cx: &mut Cx) {
