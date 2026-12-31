@@ -104,7 +104,11 @@ impl Desktop {
                 })
             }
             Some(Place::Reader(r)) => {
-                self.remote.readable(&r.peer) && self.reader_history_current(&r.peer, &r.target)
+                self.remote.readable(&r.peer)
+                    && self
+                        .sidebar
+                        .read(cx)
+                        .reader_history_current(&r.peer, &r.target)
             }
             None => false,
         }

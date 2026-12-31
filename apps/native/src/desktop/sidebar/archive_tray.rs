@@ -146,7 +146,7 @@ struct Card<'a> {
     error: Option<&'a str>,
 }
 
-impl Desktop {
+impl Sidebar {
     fn archive_card(&self, card: Card<'_>, p: Palette, cx: &Cx) -> Div {
         let Card {
             entry,
@@ -203,11 +203,11 @@ impl Desktop {
             label.clone(),
             p,
             cx,
-            move |this, w, cx| match &open_target {
-                ArchiveTarget::Local(id, stamp) => this.read_from_tray(id, stamp, w, cx),
-                ArchiveTarget::Peer(row) if readable => this.read_peer_archive(row, w, cx),
-                _ => {
-                    this.notices.show(
+            move |this, _, cx| {
+                if readable || matches!(&open_target, ArchiveTarget::Local(..)) {
+                    cx.emit(SidebarEvent::Tray(open_target.clone(), false));
+                } else {
+                    this.services.notices.show(
                         "Reconnect this computer to open archived sessions.".into(),
                         cx,
                     );
@@ -236,14 +236,9 @@ impl Desktop {
                 "rotate-ccw",
                 p,
                 cx,
-                move |this, w, cx| {
+                move |_, _, cx| {
                     if !restoring {
-                        match &restore_target {
-                            ArchiveTarget::Local(id, stamp) => {
-                                this.restore_from_tray(id, stamp, w, cx)
-                            }
-                            ArchiveTarget::Peer(row) => this.restore_peer_archive(row, w, cx),
-                        }
+                        cx.emit(SidebarEvent::Tray(restore_target.clone(), true));
                     }
                 },
             )
@@ -277,7 +272,8 @@ impl Desktop {
                 cx.listener(move |this, _, w, cx| {
                     cx.stop_propagation();
                     if !readable {
-                        this.notices
+                        this.services
+                            .notices
                             .show("Reconnect this computer to copy session IDs.".into(), cx);
                         cx.notify();
                     } else if this.tray_details(&target, cx).is_some() {
@@ -300,18 +296,7 @@ impl Desktop {
     }
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn toggle_sidebar(&mut self, window: &Window, cx: &mut Cx) {
-        self.sidebar_state.peek = Default::default();
-        self.sidebar = !self.sidebar;
-        self.schedule_layout(window, cx);
-        if !self.sidebar {
-            self.archive
-                .update(cx, |archive, cx| archive.set_tray(false, cx));
-        }
-        cx.notify();
-    }
-
+impl Sidebar {
     pub(super) fn archive_tray(&self, p: Palette, window: &mut Window, cx: &mut Cx) -> Div {
         let archive = self.archive.read(cx);
         let open = archive.tray().is_some();
@@ -332,12 +317,8 @@ impl Desktop {
             .map(|(n, more)| format!("{n}{}", if more { "+" } else { "" }));
         let undo = self.archive_undo_row(p, cx);
         let top = if undo.is_some() { 64. } else { 36. };
-        let header = action("archive", "Archived", p, cx, |this, _, cx| {
-            if this.dismiss(cx) {
-                this.archive.update(cx, |archive, cx| {
-                    archive.set_tray(archive.tray().is_none(), cx)
-                });
-            }
+        let header = action("archive", "Archived", p, cx, |_, _, cx| {
+            cx.emit(SidebarEvent::ToggleArchive);
         })
         .track_focus(&self.archive_heading)
         .aria_expanded(open)
@@ -489,8 +470,10 @@ impl Desktop {
                     } else {
                         "desktop"
                     };
-                    let offline =
-                        computer.map_or(!self.submissions.read(cx).online, |c| c.live().is_none());
+                    let offline = computer
+                        .map_or(!self.services.submissions.read(cx).online, |c| {
+                            c.live().is_none()
+                        });
                     return row()
                         .h(px(30.))
                         .gap(px(6.))
@@ -530,16 +513,12 @@ impl Desktop {
                         return div();
                     };
                     let selected = !self.state(cx).covered()
-                        && self
-                            .tabs
-                            .get(&self.state(cx).active)
-                            .and_then(|t| t.archive.as_ref())
-                            .is_some_and(|a| {
-                                a.details.session_id == row.details.session_id
-                                    && a.epoch == row.epoch
-                                    && a.observed >= row.observed
-                                    && a.details.archived_at_ms == row.details.archived_at_ms
-                            });
+                        && self.state(cx).archive.as_ref().is_some_and(|a| {
+                            self.state(cx).session.as_ref() == Some(&row.details.session_id)
+                                && a.epoch == row.epoch
+                                && a.observed >= row.observed
+                                && a.archived_at_ms == row.details.archived_at_ms
+                        });
                     Card {
                         entry: &row.details,
                         target: ArchiveTarget::Local(
@@ -549,7 +528,7 @@ impl Desktop {
                         computer: (groups.len() > 1).then_some(name),
                         selected,
                         readable: true,
-                        writable: !self.closing() && !page.loading,
+                        writable: !self.services.submissions.read(cx).closing() && !page.loading,
                         restoring: archive.restoring(&row.details.session_id),
                         error: page.restore_error(row),
                     }
@@ -580,9 +559,9 @@ impl Desktop {
     ) -> Option<&'a LocalArchiveEntry> {
         let archive = self.archive.read(cx);
         let page = archive.tray()?;
-        if !(self.sidebar || self.sidebar_peeking())
-            || self.closing()
-            || self.model.read(cx).session(session).is_some()
+        if !(self.state(cx).sidebar || self.sidebar_peeking())
+            || self.services.submissions.read(cx).closing()
+            || self.services.model.read(cx).session(session).is_some()
             || page.loading
         {
             return None;
@@ -592,27 +571,29 @@ impl Desktop {
             .find(|row| row.details.session_id == session && stamp.matches(row))
     }
 
-    fn read_from_tray(&mut self, session: &str, stamp: &ArchiveStamp, w: &mut Window, cx: &mut Cx) {
-        if !self.submissions.read(cx).online
-            || !self.can_select_tab(cx)
-            || self.archive.read(cx).restoring(session)
-        {
+    pub(in crate::desktop) fn read_from_tray(
+        &mut self,
+        session: &str,
+        stamp: &ArchiveStamp,
+        _: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !self.services.submissions.read(cx).online || self.archive.read(cx).restoring(session) {
             return;
         }
         if let Some(row) = self.tray_entry(session, stamp, cx).cloned() {
-            self.open_archived(row, w, cx);
+            cx.emit(SidebarEvent::ReadArchive(row));
         }
     }
 
-    fn restore_from_tray(
+    pub(in crate::desktop) fn restore_from_tray(
         &mut self,
         session: &str,
         stamp: &ArchiveStamp,
         w: &mut Window,
         cx: &mut Cx,
     ) {
-        if self.can_select_tab(cx)
-            && self.tray_entry(session, stamp, cx).is_some()
+        if self.tray_entry(session, stamp, cx).is_some()
             && self
                 .archive
                 .update(cx, |archive, cx| archive.restore(session, stamp, cx))
@@ -679,7 +660,9 @@ impl Desktop {
                     .write(value.clone(), cx)
                     .is_err()
                 {
-                    this.notices.show(format!("Could not copy. {value}"), cx);
+                    this.services
+                        .notices
+                        .show(format!("Could not copy. {value}"), cx);
                 }
             }));
         }

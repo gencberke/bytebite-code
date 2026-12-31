@@ -137,7 +137,7 @@ impl State {
     }
 }
 
-impl Desktop {
+impl Sidebar {
     pub(in crate::desktop) fn sync_activity_computers(&mut self, visible: bool, cx: &mut Cx) {
         self.watch_activity_checkouts(visible && self.activity, cx);
         let prefs = self.preferences.read(cx);
@@ -174,9 +174,6 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn suspend_activity_for_sign_out(&mut self, cx: &mut Cx) {
-        for view in self.mounted_readers() {
-            view.update(cx, |v, _| v.clear_read_marks(None));
-        }
         let computers = &mut self.sidebar_state.computers;
         self.sidebar_state.peer_archives = None;
         computers.returning.clear();
@@ -330,9 +327,6 @@ impl Desktop {
         directory: &crate::remote::Directory,
         cx: &mut Cx,
     ) {
-        for view in self.mounted_readers() {
-            view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
-        }
         self.sidebar_state.project_starts.reconcile(directory);
         let computers = &mut self.sidebar_state.computers;
         let now = chrono::Utc::now().timestamp_millis();
@@ -442,7 +436,8 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         let Some(owner) = self.project_owner(peer, epoch, project) else {
-            self.notices
+            self.services
+                .notices
                 .show("This remote project is no longer available.".into(), cx);
             cx.notify();
             return;
@@ -450,7 +445,7 @@ impl Desktop {
         let start = match self.sidebar_state.project_starts.target(owner, project) {
             Ok(start) => start,
             Err(message) => {
-                self.notices.show(message.into(), cx);
+                self.services.notices.show(message.into(), cx);
                 cx.notify();
                 return;
             }
@@ -473,7 +468,8 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if !self.listed_peer(peer, epoch, session, cx) {
-            self.notices
+            self.services
+                .notices
                 .show("This remote session is no longer available.".into(), cx);
             cx.notify();
             return;

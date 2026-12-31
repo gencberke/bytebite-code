@@ -116,7 +116,11 @@ impl Desktop {
             .view
             .as_ref()
             .and_then(|v| v.read(cx).tab_title())
-            .or_else(|| self.listed_reader_title(&tab.peer, &tab.destination));
+            .or_else(|| {
+                self.sidebar
+                    .read(cx)
+                    .listed_reader_title(&tab.peer, &tab.destination)
+            });
         Some(match title {
             Some(title) => format!("{} · {title}", tab.label),
             None if tab.destination.starting => format!("{} · New session", tab.label),
@@ -236,8 +240,10 @@ impl Desktop {
             && let Some(view) = tab.view.take()
         {
             tab.destination = target;
-            self.sidebar_state
-                .return_reads(view.update(cx, |v, _| v.take_reads()));
+            self.sidebar.update(cx, |s, cx| {
+                s.sidebar_state
+                    .return_reads(view.update(cx, |v, _| v.take_reads()))
+            });
         }
     }
 
@@ -389,11 +395,13 @@ impl Desktop {
         self.window_state
             .update(cx, |state, _| state.remote = Some(key));
         self.record_reader_place(cx);
-        self.sidebar_state.visiting_archive = self
-            .reader_for(key)
-            .is_some_and(|v| v.read(cx).destination().archived);
+        self.sidebar.update(cx, |s, cx| {
+            s.sidebar_state.visiting_archive = self
+                .reader_for(key)
+                .is_some_and(|v| v.read(cx).destination().archived)
+        });
         self.rebuild_sidebar(cx);
-        let rows = self.session_rows.entity_id();
+        let rows = self.sidebar.read(cx).session_rows.entity_id();
         cx.defer(move |cx| cx.notify(rows));
         self.focus.focus(w, cx);
         self.sync_surface(w, cx);

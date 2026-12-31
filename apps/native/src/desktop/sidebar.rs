@@ -13,24 +13,102 @@ use bytebite_code_native_client::session_preview::Request as PreviewRequest;
 mod peek;
 pub(super) use peek::StatusPosition;
 mod projects;
-mod sessions;
+pub(super) mod sessions;
 use super::*;
+type Cx<'a> = Context<'a, Sidebar>;
+pub(super) struct Sidebar {
+    pub(super) services: Services,
+    pub(super) host: Arc<Host>,
+    pub(super) remote: Remote,
+    pub(super) archive: Entity<LocalArchive>,
+    pub(super) preferences: Entity<Preferences>,
+    pub(super) sidebar_toggle: FocusHandle,
+    pub(super) focus: FocusHandle,
+    pub(super) activity: bool,
+    pub(super) collapsed: HashSet<String>,
+    pub(super) show_counts: HashMap<String, usize>,
+    pub(super) sidebar_state: State,
+    pub(super) sidebar_rows: Vec<Row>,
+    pub(super) sidebar_clock: Option<(i64, Task<()>)>,
+    pub(super) sidebar_list: ListState,
+    pub(super) session_rows: Entity<SessionRows>,
+    pub(super) peek_focus: FocusHandle,
+    pub(super) session_menu_rename: FocusHandle,
+    pub(super) archive_heading: FocusHandle,
+}
+
+pub(super) enum SidebarEvent {
+    Dismiss,
+    FocusEditor,
+    CoverPages,
+    SaveLayout,
+    ToggleArchive,
+    Activity(bool),
+    ActivityOptions,
+    AddProject,
+    Search,
+    Extensions,
+    New,
+    StartIn(Option<String>),
+    Select(String),
+    Open(String, bool),
+    QuickArchive(String),
+    Fork(branches::fork::MenuFork),
+    Peer(crate::remote::Peer, String, Option<surfaces::Listed>),
+    Tray(ArchiveTarget, bool),
+    ReadArchive(bytebite_code_native_client::workspace_access::LocalArchiveEntry),
+    CancelWait(std::rc::Rc<archive_wait::CancelWait>),
+    Toggle(Popover),
+    SessionMenu(Popover),
+    Anchor(Bounds<Pixels>, SharedString),
+    MenuAction(MenuAction<Sidebar>),
+}
+impl EventEmitter<SidebarEvent> for Sidebar {}
+impl Sidebar {
+    fn state<'a>(&self, cx: &'a App) -> &'a WindowState {
+        self.services.window_state.read(cx)
+    }
+    fn toggle(&self, which: Popover, _: &mut Window, cx: &mut Cx) {
+        cx.emit(SidebarEvent::Toggle(which));
+    }
+    fn open_peer_at(
+        &self,
+        peer: crate::remote::Peer,
+        label: String,
+        target: Option<surfaces::Listed>,
+        _: &mut Window,
+        cx: &mut Cx,
+    ) {
+        cx.emit(SidebarEvent::Peer(peer, label, target));
+    }
+}
+impl MenuHost for Sidebar {
+    fn menu_state(&self) -> &Entity<WindowState> {
+        &self.services.window_state
+    }
+    fn anchor(&mut self, bounds: Bounds<Pixels>, name: SharedString, cx: &mut Cx) {
+        cx.emit(SidebarEvent::Anchor(bounds, name));
+    }
+    fn run_menu(&mut self, action: MenuAction<Self>, _: &mut Window, cx: &mut Cx) {
+        cx.emit(SidebarEvent::MenuAction(action));
+    }
+}
 
 /// The list has a fixed viewport. Reuse its layout and paint between scene
-/// ticks, while keeping selection, engine changes and clocks on the desktop.
+/// ticks, while keeping selection, engine changes and clocks on the sidebar.
 pub(super) struct SessionRows {
-    desktop: WeakEntity<Desktop>,
-    _updates: Subscription,
+    sidebar: WeakEntity<Sidebar>,
+
     #[cfg(feature = "driver")]
     pub(super) renders: u64,
 }
 
 impl SessionRows {
     pub(super) fn new(cx: &mut Cx) -> Entity<Self> {
-        let desktop = cx.entity();
-        cx.new(|cx| Self {
-            desktop: desktop.downgrade(),
-            _updates: cx.observe(&desktop, |_, _, cx| cx.notify()),
+        let sidebar = cx.entity();
+        cx.new(|_| Self {
+            sidebar: sidebar.downgrade(),
+
             #[cfg(feature = "driver")]
             renders: 0,
         })
@@ -43,8 +121,8 @@ impl Render for SessionRows {
         {
             self.renders += 1;
         }
-        let desktop = self.desktop.clone();
-        let Ok(state) = desktop.read_with(cx, |view, _| {
+        let sidebar = self.sidebar.clone();
+        let Ok(state) = sidebar.read_with(cx, |view, _| {
             // A reused frame must retain the next deadline of its visible rows.
             view.sidebar_state.row_refresh.set(i64::MAX);
             view.sidebar_list.clone()
@@ -52,7 +130,7 @@ impl Render for SessionRows {
             return div().into_any_element();
         };
         list(state, move |index, window, cx| {
-            desktop
+            sidebar
                 .update(cx, |view, cx| view.sidebar_row(index, window, cx))
                 .unwrap_or_else(|_| div().into_any_element())
         })
@@ -112,7 +190,7 @@ impl State {
 }
 
 use activity::state::{SessionState, session_state};
-use bytebite_code_contracts::{KeepAwakeState, ProviderUpdateState};
+
 use serde_json::{Value, json};
 
 use activity::SIDEBAR_SETTING_KEY as SIDEBAR;
@@ -273,7 +351,7 @@ fn list_rows(
     rows
 }
 
-fn sidebar_palette(mut p: Palette) -> Palette {
+pub(super) fn sidebar_palette(mut p: Palette) -> Palette {
     p.hover = p.foreground.opacity(if p.dark { 0.05 } else { 0.04 });
     p
 }
@@ -290,7 +368,7 @@ fn adjacent<T: Clone + PartialEq>(ids: &[T], selected: Option<&T>, direction: i8
     (current != Some(index)).then(|| ids[index].clone())
 }
 
-impl Desktop {
+impl Sidebar {
     #[cfg(feature = "driver")]
     pub(super) fn driver_sibling_row(&self, id: &str, cx: &App) -> Option<String> {
         let owner = self.sidebar_state.computers.source(1)?;
@@ -373,8 +451,8 @@ impl Desktop {
             .map(|s| s.title.as_str())
     }
 
-    fn selected_sidebar_entry(&self, cx: &App) -> Option<(usize, &str)> {
-        if let Some((peer, target)) = self.readers.selected(self.state(cx).remote) {
+    fn selected_sidebar_entry<'a>(&self, cx: &'a App) -> Option<(usize, &'a str)> {
+        if let Some((peer, target)) = self.state(cx).peer_selection.as_ref() {
             if target.starting || target.archived {
                 return None;
             }
@@ -383,23 +461,20 @@ impl Desktop {
             })?;
             return Some((index + 1, target.session.as_deref()?));
         }
-        Some((
-            0,
-            self.tabs.get(&self.state(cx).active)?.ordinary_session()?,
-        ))
+        Some((0, self.state(cx).ordinary_session()?))
     }
 
     pub(super) fn rebuild_sidebar(&mut self, cx: &App) {
         self.activity = self
             .sidebar_state
-            .preference(self.model.read(cx))
+            .preference(self.services.model.read(cx))
             .is_some_and(|s| s["view"] == "activity");
         self.sidebar_state.provider_colors =
-            theme::appearance_from_settings(&self.model.read(cx).settings).provider_colors;
+            theme::appearance_from_settings(&self.services.model.read(cx).settings).provider_colors;
         let layout = if self.activity {
             match self
                 .sidebar_state
-                .preference(self.model.read(cx))
+                .preference(self.services.model.read(cx))
                 .and_then(|s| s["cards"]["layout"].as_str())
             {
                 Some("compact") => "compact",
@@ -415,7 +490,7 @@ impl Desktop {
             .map(|(source, id)| (source, id.to_owned()));
         let selected = selected.as_ref().map(|(source, id)| (*source, id.as_str()));
         let sections = self.sidebar_state.grouped(
-            self.model.read(cx),
+            self.services.model.read(cx),
             self.activity,
             selected.filter(|s| s.0 == 0).map(|s| s.1),
         );
@@ -448,8 +523,8 @@ impl Desktop {
         self.sidebar_rows = rows;
     }
 
-    fn unfold_session(&mut self, id: &str, window: &Window, cx: &mut Cx) {
-        if let Some(session) = self.model.read(cx).session(id)
+    fn unfold_session(&mut self, id: &str, _: &Window, cx: &mut Cx) {
+        if let Some(session) = self.services.model.read(cx).session(id)
             && !self.activity
         {
             let group = if session.pinned {
@@ -458,16 +533,13 @@ impl Desktop {
                 session.project_id.as_deref().unwrap_or("recents")
             };
             if self.collapsed.remove(&format!("projects:{group}")) {
-                self.schedule_layout(window, cx);
+                cx.emit(SidebarEvent::SaveLayout);
             }
         }
     }
 
     pub(super) fn reveal_sidebar_selection(&mut self, window: &Window, cx: &mut Cx) {
-        let selected = self
-            .tabs
-            .get(&self.state(cx).active)
-            .and_then(|t| t.session.clone());
+        let selected = self.state(cx).session.clone();
         if let Some(id) = selected.as_deref() {
             self.unfold_session(id, window, cx);
         }
@@ -499,7 +571,7 @@ impl Desktop {
             return;
         };
         if source == 0 {
-            self.open(Some(session), false, window, cx);
+            cx.emit(SidebarEvent::Open(session, false));
         } else if let Some(owner) = self.sidebar_state.computers.source(source) {
             let peer = owner.peer.clone();
             let epoch = owner.snapshot.epoch.clone();
@@ -515,7 +587,11 @@ impl Desktop {
     ) -> Option<(usize, String)> {
         let selected = self.selected_sidebar_entry(cx).map(|(source, id)| {
             let session = if source == 0 {
-                self.selection_target(Some(id.to_owned()), cx)
+                self.services
+                    .model
+                    .read(cx)
+                    .session(id)
+                    .and_then(|row| row.side_chat_parent_id.clone())
                     .unwrap_or_else(|| id.to_owned())
             } else {
                 id.to_owned()
@@ -526,11 +602,11 @@ impl Desktop {
         let mut ids: Vec<(usize, String)> = if !self.activity && direction != 0 {
             self.sidebar_state
                 .computers
-                .inputs(self.model.read(cx))
+                .inputs(self.services.model.read(cx))
                 .enumerate()
                 .take_while(|(source, _)| !local_only || *source == 0)
                 .flat_map(|(source, (_, snapshot, _))| {
-                    activity::groups(snapshot, &self.model.read(cx).settings, false, now)
+                    activity::groups(snapshot, &self.services.model.read(cx).settings, false, now)
                         .into_iter()
                         .flat_map(|group| group.sessions)
                         .map(move |id| (source, id))
@@ -545,7 +621,7 @@ impl Desktop {
                 .map(|id| ("local", id));
             let all = activity::ActivityFilters::default();
             activity::merged_with_checkouts(
-                state.computers.inputs(self.model.read(cx)),
+                state.computers.inputs(self.services.model.read(cx)),
                 activity::ActivityGrouping::default(),
                 now,
                 if self.activity { &state.filters } else { &all },
@@ -584,7 +660,7 @@ impl Desktop {
     ) {
         let mut setting = self
             .sidebar_state
-            .preference(self.model.read(cx))
+            .preference(self.services.model.read(cx))
             .filter(|s| s.is_object())
             .cloned()
             .unwrap_or_else(|| json!({}));
@@ -601,10 +677,11 @@ impl Desktop {
                 value: setting.clone(),
             },
         };
-        if self
-            .submissions
-            .send(Purpose::SidebarSetting { preferences: false }, command, cx)
-        {
+        if self.services.submissions.send(
+            Purpose::SidebarSetting { preferences: false },
+            command,
+            cx,
+        ) {
             self.sidebar_submitted(token, setting, cx);
         }
     }
@@ -708,22 +785,16 @@ impl Desktop {
                     .rounded(px(8.))
                     .hover(move |d| d.bg(p.hover))
                     .child(
-                        action(
-                            format!("fold-{key}"),
-                            label,
-                            p,
-                            cx,
-                            move |this, window, cx| {
-                                if !this.collapsed.remove(&group) {
-                                    this.collapsed.insert(group.clone());
-                                }
-                                if group.starts_with("projects:") {
-                                    this.schedule_layout(window, cx);
-                                }
-                                this.rebuild_sidebar(cx);
-                                cx.notify();
-                            },
-                        )
+                        action(format!("fold-{key}"), label, p, cx, move |this, _, cx| {
+                            if !this.collapsed.remove(&group) {
+                                this.collapsed.insert(group.clone());
+                            }
+                            if group.starts_with("projects:") {
+                                cx.emit(SidebarEvent::SaveLayout);
+                            }
+                            this.rebuild_sidebar(cx);
+                            cx.notify();
+                        })
                         .flex_1()
                         .h(px(24.))
                         .pl(px(8.))
@@ -785,27 +856,8 @@ impl Desktop {
                             "plus",
                             p,
                             cx,
-                            move |this, w, cx| {
-                                if !this.dismiss(cx) {
-                                    return;
-                                }
-                                let Some(root) = this
-                                    .model
-                                    .read(cx)
-                                    .snapshot
-                                    .projects
-                                    .iter()
-                                    .find(|v| v.id == project)
-                                    .map(|v| v.root.clone())
-                                else {
-                                    return;
-                                };
-                                this.open(None, false, w, cx);
-                                if this.tabs.get(&this.state(cx).active).is_some_and(|t| {
-                                    t.session.is_none() && t.sending.is_none() && !t.intake.busy()
-                                }) {
-                                    this.configure_workspace(root, Some(project.clone()), cx);
-                                }
+                            move |_, _, cx| {
+                                cx.emit(SidebarEvent::StartIn(Some(project.clone())));
                             },
                         )
                         .size(px(24.)),
@@ -841,16 +893,8 @@ impl Desktop {
                             "plus",
                             p,
                             cx,
-                            |this, w, cx| {
-                                if !this.dismiss(cx) {
-                                    return;
-                                }
-                                this.open(None, false, w, cx);
-                                if this.tabs.get(&this.state(cx).active).is_some_and(|t| {
-                                    t.session.is_none() && t.sending.is_none() && !t.intake.busy()
-                                }) {
-                                    this.configure_workspace(String::new(), None, cx);
-                                }
+                            |_, _, cx| {
+                                cx.emit(SidebarEvent::StartIn(None));
                             },
                         )
                         .size(px(24.)),
@@ -872,7 +916,7 @@ impl Desktop {
             }) => {
                 let owner = self.sidebar_state.computers.source(*source);
                 let snapshot = match (source, owner) {
-                    (0, _) => &self.model.read(cx).snapshot,
+                    (0, _) => &self.services.model.read(cx).snapshot,
                     (_, Some(owner)) => &owner.snapshot,
                     _ => return div().into_any_element(),
                 };
@@ -892,7 +936,7 @@ impl Desktop {
                         slot: slot.into(),
                         session: session.clone(),
                         epoch: owner
-                            .map_or(&self.model.read(cx).snapshot, |o| &o.snapshot)
+                            .map_or(&self.services.model.read(cx).snapshot, |o| &o.snapshot)
                             .epoch
                             .clone(),
                         peer: owner.map(|o| o.peer.clone()),
@@ -901,7 +945,8 @@ impl Desktop {
                     window,
                     cx,
                 );
-                let snapshot = owner.map_or(&self.model.read(cx).snapshot, |o| &o.snapshot);
+                let snapshot =
+                    owner.map_or(&self.services.model.read(cx).snapshot, |o| &o.snapshot);
                 let Some(s) = snapshot.sessions.get(*index).filter(|s| s.id == *session) else {
                     return div().into_any_element();
                 };
@@ -985,29 +1030,32 @@ impl Desktop {
         let p = sidebar_palette(Palette::current(cx));
         let selected = !self.state(cx).library
             && match owner {
-                Some(computer) => self.focused_peer(cx).is_some_and(|v| {
-                    v.read(cx)
-                        .showing(&computer.peer, &computer.snapshot.epoch, &s.id)
-                }),
+                Some(computer) => self
+                    .state(cx)
+                    .reader
+                    .as_ref()
+                    .and_then(WeakEntity::upgrade)
+                    .is_some_and(|v| {
+                        v.read(cx)
+                            .showing(&computer.peer, &computer.snapshot.epoch, &s.id)
+                    }),
                 None => {
-                    self.tabs
-                        .get(&self.state(cx).focused_tab())
-                        .and_then(|t| t.session.as_ref())
-                        == Some(&s.id)
+                    !self.state(cx).on_remote_tab()
+                        && self.state(cx).session.as_ref() == Some(&s.id)
                 }
             };
         let now = chrono::Utc::now().timestamp_millis();
         let (age, next_age) = activity::age_with_deadline(s.last_activity_at_ms, now);
         let cards = self
             .sidebar_state
-            .preference(self.model.read(cx))
+            .preference(self.services.model.read(cx))
             .map(|setting| &setting["cards"])
             .unwrap_or(&Value::Null);
         let compact = layout == "compact";
         use SessionState::*;
-        let reads = owner.map_or(&self.model.read(cx).reads, |o| &o.reads);
+        let reads = owner.map_or(&self.services.model.read(cx).reads, |o| &o.reads);
         let status = Indicator::for_session(s, background, now, reads, p);
-        let snapshot = owner.map_or(&self.model.read(cx).snapshot, |o| &o.snapshot);
+        let snapshot = owner.map_or(&self.services.model.read(cx).snapshot, |o| &o.snapshot);
         let project = s
             .project_id
             .as_ref()
@@ -1194,8 +1242,8 @@ impl Desktop {
         let mut control = action(control_id, label, p, cx, move |this, w, cx| {
             if let Some((peer, epoch)) = &remote {
                 this.open_listed_peer(peer, epoch, &target, w, cx);
-            } else if this.dismiss(cx) {
-                this.open(Some(target.clone()), false, w, cx);
+            } else {
+                cx.emit(SidebarEvent::Select(target.clone()));
             }
         })
         .when(owner.is_none(), |d| {
@@ -1300,7 +1348,7 @@ impl Desktop {
         let archive = quick_archive.then(|| {
             let target = s.id.clone();
             let title = s.title.clone();
-            let epoch = self.model.read(cx).snapshot.epoch.clone();
+            let epoch = self.services.model.read(cx).snapshot.epoch.clone();
             let button = icon(
                 format!("session-archive-{target}"),
                 format!("Archive {title}"),
@@ -1311,10 +1359,11 @@ impl Desktop {
                     // A first tap must not activate an action that was hidden at rest.
                     if (w.last_input_was_touch() && !touch)
                         || !this.activity
-                        || this.closing()
+                        || this.services.submissions.read(cx).closing()
                         || this.state(cx).popover.is_some()
-                        || this.model.read(cx).snapshot.epoch != epoch
+                        || this.services.model.read(cx).snapshot.epoch != epoch
                         || !this
+                            .services
                             .model
                             .read(cx)
                             .session(&target)
@@ -1322,8 +1371,7 @@ impl Desktop {
                     {
                         return;
                     }
-                    this.toggle(Popover::Session(target.clone()), w, cx);
-                    this.request_session_archive(&target, w, cx);
+                    cx.emit(SidebarEvent::QuickArchive(target.clone()));
                 },
             );
             position(button, 32.)
@@ -1335,7 +1383,7 @@ impl Desktop {
             "ellipsis",
             p,
             cx,
-            move |this, w, cx| this.toggle_session_actions(&target, w, cx),
+            move |_, _, cx| cx.emit(SidebarEvent::SessionMenu(Popover::Session(target.clone()))),
         );
         let target = s.id.clone();
         row()
@@ -1356,161 +1404,24 @@ impl Desktop {
             .children(archive)
             .child(position(menu, 8.))
     }
-
-    fn status_controls(&self, position: StatusPosition, cx: &Cx) -> Div {
-        let p = if position == StatusPosition::Sidebar {
-            sidebar_palette(Palette::current(cx))
-        } else {
-            Palette::current(cx)
-        };
-        let p = Palette {
-            muted: p.sidebar_secondary,
-            ..p
-        };
-        let mut footer = match position {
-            StatusPosition::Rail => column().items_center().pb(px(12.)).w(px(40.)),
-            StatusPosition::Bottom => row().h(px(36.)).absolute().left_0().bottom(px(8.)),
-            StatusPosition::Sidebar => row().h(px(36.)),
-        }
+}
+pub(super) fn frame(sidebar: Entity<Sidebar>, footer: Div, cx: &App) -> Div {
+    let p = sidebar_palette(Palette::current(cx));
+    column()
+        .size_full()
+        .min_h_0()
         .flex_shrink_0()
-        .gap(px(2.))
-        .px(px(8.))
-        .child(
-            action("settings", "Settings", p, cx, |this, w, cx| {
-                if this.dismiss(cx) {
-                    this.show_settings(false, w, cx);
-                }
-            })
-            .size(px(24.))
-            .justify_center()
-            .child(mark("settings", 14., p.sidebar_secondary))
-            .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new("Settings").build(w, cx)),
-        );
-        for (which, popover, glyph) in [
-            (usage::Panel::Updates, Popover::Updates, "circle-arrow-up"),
-            (usage::Panel::Usage, Popover::Usage, "chart-column"),
-            (usage::Panel::Resources, Popover::Resources, "gauge"),
-        ] {
-            if which == usage::Panel::Usage && position == StatusPosition::Sidebar {
-                footer = footer.child(fill());
-            }
-            let highlight = which == usage::Panel::Updates
-                && self
-                    .model
-                    .read(cx)
-                    .snapshot
-                    .provider_updates
-                    .entries
-                    .iter()
-                    .any(|e| {
-                        matches!(
-                            e.state,
-                            ProviderUpdateState::Available | ProviderUpdateState::Failed
-                        )
-                    });
-            let popup = popover.clone();
-            let mut ink = p;
-            let glyph = if which == usage::Panel::Updates && self.usage_watch.updated.showing() {
-                ink.muted = p.success;
-                "check-circle"
-            } else {
-                glyph
-            };
-            let mut label =
-                usage::label(which, self.model.read(cx), self.usage_watch.awaiting_sample);
-            if which == usage::Panel::Usage
-                && let Some((hint, critical)) = &self.usage_watch.closest
-            {
-                label.push_str(" · ");
-                label.push_str(hint);
-                if *critical {
-                    ink.muted = p.danger;
-                }
-            }
-            let label = SharedString::from(label);
-            let owner = cx.weak_entity();
-            footer = footer.child(
-                menu_action(
-                    format!("sidebar-{which:?}"),
-                    label.clone(),
-                    p,
-                    cx,
-                    move |this, w, cx| this.toggle(popover.clone(), w, cx),
-                )
-                .justify_center()
-                .child(mark(glyph, 14., ink.muted))
-                .tooltip(move |window, cx| {
-                    if which == usage::Panel::Resources {
-                        Self::resource_tooltip(owner.clone(), cx)
-                    } else {
-                        gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
-                    }
-                })
-                .size(px(24.))
-                .when(
-                    highlight || self.state(cx).popover.as_ref() == Some(&popup),
-                    |d| d.bg(p.selected),
-                ),
-            );
-        }
-        let awake = self.awake.status();
-        let label = format!("Keep computer awake, {}", menus::awake_status(&awake));
-        let open = self.state(cx).popover == Some(Popover::Awake);
-        let ink = if open || awake.state == KeepAwakeState::Held {
-            p.foreground
-        } else {
-            p.sidebar_secondary
-        };
-        let cup = div()
-            .relative()
-            .size(px(14.))
-            .child(mark("coffee", 14., ink));
-        let cup = match awake.state {
-            KeepAwakeState::Held => cup.child(
-                div()
-                    .absolute()
-                    .top(px(-2.))
-                    .right(px(-2.))
-                    .size(px(6.))
-                    .rounded_full()
-                    .bg(p.foreground),
-            ),
-            KeepAwakeState::Failed => cup.child(
-                div()
-                    .absolute()
-                    .top(px(-4.))
-                    .right(px(-4.))
-                    .size(px(10.))
-                    .rounded(px(2.))
-                    .bg(p.sidebar)
-                    .child(mark("warning", 10., p.warning)),
-            ),
-            KeepAwakeState::Inactive => cup,
-        };
-        footer = footer.child(
-            menu_action("keep-awake", label.clone(), p, cx, |this, w, cx| {
-                this.toggle(Popover::Awake, w, cx)
-            })
-            .size(px(24.))
-            .justify_center()
-            .aria_expanded(open)
-            .when(open, |d| d.bg(p.hover))
-            .child(cup)
-            .tooltip(move |w, cx| {
-                gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
-            }),
-        );
-        footer
-    }
-
-    pub(super) fn sidebar_view(&self, window: &mut Window, cx: &mut Cx) -> Div {
+        .bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
+        .text_color(p.foreground)
+        .text_size(px(p.ui_size))
+        .child(sidebar)
+        .child(footer)
+}
+impl Render for Sidebar {
+    fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let p = sidebar_palette(Palette::current(cx));
-        let new_session = !self.state(cx).library
-            && !self.state(cx).on_remote_tab()
-            && self
-                .tabs
-                .get(&self.state(cx).active)
-                .is_some_and(|t| t.session.is_none());
+        let new_session =
+            !self.state(cx).library && !self.state(cx).on_remote_tab() && self.state(cx).draft;
         let title = row()
             .h(px(36.))
             .pl(px(16.))
@@ -1533,10 +1444,8 @@ impl Desktop {
                     ..p
                 },
                 cx,
-                |this, w, cx| {
-                    if this.dismiss(cx) {
-                        this.show_search(false, w, cx);
-                    }
+                |_, _, cx| {
+                    cx.emit(SidebarEvent::Search);
                 },
             ));
         let top = column()
@@ -1546,10 +1455,8 @@ impl Desktop {
             .gap(px(2.))
             .flex_shrink_0()
             .child(
-                action("new-session", "New session", p, cx, |this, w, cx| {
-                    if this.dismiss(cx) {
-                        this.open(None, false, w, cx);
-                    }
+                action("new-session", "New session", p, cx, |_, _, cx| {
+                    cx.emit(SidebarEvent::New);
                 })
                 .w_full()
                 .px(px(8.))
@@ -1562,10 +1469,8 @@ impl Desktop {
                 .child(caption(shortcut("N"), p).text_color(p.sidebar_secondary)),
             )
             .child(
-                action("extensions", "Extensions", p, cx, |this, w, cx| {
-                    if this.dismiss(cx) {
-                        this.show_extensions(None, w, cx);
-                    }
+                action("extensions", "Extensions", p, cx, |_, _, cx| {
+                    cx.emit(SidebarEvent::Extensions);
                 })
                 .w_full()
                 .px(px(8.))
@@ -1595,23 +1500,18 @@ impl Desktop {
                     tab_palette,
                     cx,
                     move |this, _, cx| {
-                        if this.activity != activity && this.dismiss(cx) {
-                            this.sidebar_setting(activity, None, cx);
+                        if this.activity != activity {
+                            cx.emit(SidebarEvent::Activity(activity));
                         }
                     },
                 )
                 .when(activity && self.activity, |tab| {
                     tab.on_mouse_down(
                         MouseButton::Right,
-                        cx.listener(|this, _, w, cx| {
+                        cx.listener(|this, _, _, cx| {
                             cx.stop_propagation();
                             if this.activity && this.state(cx).popover.is_none() {
-                                this.toggle(Popover::Activity, w, cx);
-                                if this.state(cx).popover == Some(Popover::Activity) {
-                                    this.window_state.update(cx, |state, _| {
-                                        state.menu_trigger = Some("activity-options".into())
-                                    });
-                                }
+                                cx.emit(SidebarEvent::ActivityOptions);
                             }
                         }),
                     )
@@ -1655,18 +1555,9 @@ impl Desktop {
                 )
         } else {
             switch.child(
-                icon(
-                    "add-project",
-                    "Add project",
-                    "plus",
-                    p,
-                    cx,
-                    |this, w, cx| {
-                        if this.dismiss(cx) {
-                            this.choose_folder(true, w, cx);
-                        }
-                    },
-                )
+                icon("add-project", "Add project", "plus", p, cx, |_, _, cx| {
+                    cx.emit(SidebarEvent::AddProject);
+                })
                 .size(px(24.)),
             )
         };
@@ -1674,16 +1565,12 @@ impl Desktop {
             .session_rows
             .clone()
             .cached(StyleRefinement::default().size_full());
-        let footer = self.status_controls(StatusPosition::Sidebar, cx);
+
         let archive = self.archive_tray(p, window, cx);
         column()
-            .w(px(self.sidebar_width))
-            .h_full()
+            .w_full()
+            .flex_1()
             .min_h_0()
-            .flex_shrink_0()
-            .bg(p.sidebar.opacity(cx.global::<Appearance>().sidebar_opacity))
-            .text_color(p.foreground)
-            .text_size(px(p.ui_size))
             .child(title)
             .child(top)
             .child(switch)
@@ -1704,11 +1591,10 @@ impl Desktop {
                 },
             )
             .child(archive)
-            .child(footer)
     }
 }
 
-impl tip::List for Desktop {
+impl tip::List for Sidebar {
     fn preview(&mut self) -> &mut Option<tip::Preview> {
         &mut self.sidebar_state.preview
     }
@@ -1716,25 +1602,29 @@ impl tip::List for Desktop {
     fn row<'a>(&'a self, key: &tip::Key, w: &mut Window, cx: &'a mut Cx) -> Option<tip::Row<'a>> {
         if self.activity != key.activity
             || (self.state(cx).covered() && !self.state(cx).on_remote_tab())
-            || self.search.is_some()
-            || self.closing()
+            || self.state(cx).searching
+            || self.services.submissions.read(cx).closing()
             || self.state(cx).popover.is_some()
             || self.sidebar_state.session_edit.is_some()
-            || self.attachment_open(cx)
-            || self.expanded_preview(cx)
-            || (!self.sidebar && self.sidebar_state.peek != peek::Peek::Open)
-            || self.modal_blocks_input(w, cx)
-            || self.state(cx).visible_tabs(&self.tabs).any(|id| {
-                self.tabs
-                    .get(&id)
-                    .is_some_and(|t| t.media.read(cx).gallery_open())
-            })
+            || self.state(cx).attachment
+            || self.state(cx).expanded
+            || (!self.state(cx).sidebar && self.sidebar_state.peek != peek::Peek::Open)
+            || window_state::modal_blocks_input(
+                &self.services.window_state,
+                self.state(cx).expanded,
+                self.state(cx).gallery,
+                w,
+                cx,
+            )
+            || self.state(cx).gallery
         {
             return None;
         }
         let (computer, snapshot) =
             match &key.peer {
-                None if self.submissions.read(cx).online => (0, &self.model.read(cx).snapshot),
+                None if self.services.submissions.read(cx).online => {
+                    (0, &self.services.model.read(cx).snapshot)
+                }
                 Some(peer) => {
                     let (slot, owner) =
                         self.sidebar_state.computers.items.iter().enumerate().find(
@@ -1784,7 +1674,7 @@ impl tip::List for Desktop {
     }
 }
 
-impl Desktop {
+impl Sidebar {
     pub(super) fn dismiss_session_preview(&mut self, cx: &mut Cx) -> bool {
         tip::dismiss(self, cx)
     }
@@ -1849,5 +1739,10 @@ mod tests {
                 ..
             })
         ));
+    }
+}
+impl Sidebar {
+    pub(super) fn reset_peek(&mut self) {
+        self.sidebar_state.peek = Default::default();
     }
 }

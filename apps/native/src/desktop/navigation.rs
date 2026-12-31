@@ -624,7 +624,8 @@ impl Desktop {
             .window_state
             .update(cx, |state, _| state.remote.take())
             .is_some();
-        self.sidebar_state.visiting_archive = false;
+        self.sidebar
+            .update(cx, |s, _| s.sidebar_state.visiting_archive = false);
         self.window_state.update(cx, |state, _| state.layout = next);
         self.pages.collapse();
         self.focus_panel(slot, window, cx);
@@ -644,7 +645,8 @@ impl Desktop {
             self.navigation.revision += 1;
             let returning = self.state(cx).active != 0;
             self.window_state.update(cx, |state, _| state.active = key);
-            self.reveal_sidebar_selection(window, cx);
+            self.sidebar
+                .update(cx, |rail, cx| rail.reveal_sidebar_selection(window, cx));
             self.escape = None;
             if session_id.is_some() {
                 self.remember_session_project(cx);

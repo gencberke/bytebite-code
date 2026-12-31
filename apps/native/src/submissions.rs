@@ -54,6 +54,10 @@ impl Submissions {
         }
     }
 
+    pub fn closing(&self) -> bool {
+        self.dispatch.closing()
+    }
+
     pub fn set_closing(&self, closing: bool) {
         self.dispatch.set_closing(closing);
     }

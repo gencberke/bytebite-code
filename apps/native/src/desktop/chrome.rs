@@ -359,7 +359,7 @@ impl Desktop {
                 let label = format!("Session actions: {title}");
                 tab = tab.child(
                     menu_icon(trigger, label, "ellipsis", p, cx, move |this, w, cx| {
-                        this.toggle_session_actions(&target, w, cx);
+                        this.session_actions(Popover::Session(target.clone()), w, cx);
                     })
                     .size(px(20.))
                     .mr(px(-4.))
@@ -866,8 +866,8 @@ impl Desktop {
         } else {
             MIN_CHAT
         };
-        if self.sidebar && (!single_panel || total >= 220. + min) {
-            self.sidebar_width.min(total - min).max(0.)
+        if self.state(cx).sidebar && (!single_panel || total >= 220. + min) {
+            self.state(cx).sidebar_width.min(total - min).max(0.)
         } else {
             0.
         }
@@ -919,21 +919,26 @@ impl Desktop {
         let stacked = split && self.state(cx).layout.vertical;
         let sidebar = self.sidebar_extent(total, sessions, split, cx);
         let collapsed = sidebar == 0.;
-        let listing = sidebar > 0. || self.sidebar_peeking();
+        let listing = sidebar > 0. || self.sidebar.read(cx).sidebar_peeking();
         let observe = listing && self.usage_watch.visible && window.is_visible();
         let refresh = std::cell::Cell::new(i64::MAX);
         if !listing {
-            self.sidebar_state.row_refresh.set(i64::MAX);
+            self.sidebar
+                .read(cx)
+                .sidebar_state
+                .row_refresh
+                .set(i64::MAX);
         }
-        if listing && self.activity {
-            if self.sidebar_state.refresh <= chrono::Utc::now().timestamp_millis() {
+        if listing && self.sidebar.read(cx).activity {
+            if self.sidebar.read(cx).sidebar_state.refresh <= chrono::Utc::now().timestamp_millis()
+            {
                 self.rebuild_sidebar(cx);
                 // A scene tick may reach the grouping deadline before the
                 // clock notifies the desktop. Refresh those rows as well.
-                let rows = self.session_rows.entity_id();
+                let rows = self.sidebar.read(cx).session_rows.entity_id();
                 cx.defer(move |cx| cx.notify(rows));
             }
-            refresh.set(self.sidebar_state.refresh);
+            refresh.set(self.sidebar.read(cx).sidebar_state.refresh);
         }
         let surface = p
             .background
@@ -951,12 +956,11 @@ impl Desktop {
                     .h_full()
                     .flex_shrink_0()
                     .child(self.navigation_bar(sidebar, cx))
-                    .child(
-                        div()
-                            .min_h_0()
-                            .flex_1()
-                            .child(self.sidebar_view(window, cx).w(px(sidebar))),
-                    ),
+                    .child(div().min_h_0().flex_1().child(sidebar::frame(
+                        self.sidebar.clone(),
+                        self.status_controls(sidebar::StatusPosition::Sidebar, cx),
+                        cx,
+                    ))),
             );
         }
         let frame_width = total - sidebar;
@@ -1083,13 +1087,20 @@ impl Desktop {
         // The virtual list builds its rows during layout. Collect their
         // deadlines before arming one wakeup for rows, tabs and grouping.
         cx.defer_in(window, move |this, window, cx| {
-            this.sync_activity_computers(observe && !this.closing(), cx);
+            this.sidebar.update(cx, |rail, cx| {
+                rail.sync_activity_computers(observe && !this.closing(), cx)
+            });
             if !listing {
-                activity::preview::dismiss(this, cx);
+                this.sidebar
+                    .update(cx, |s, cx| activity::preview::dismiss(s, cx));
             }
-            let deadline = refresh.get().min(this.sidebar_state.row_refresh.get());
+            let deadline = refresh
+                .get()
+                .min(this.sidebar.read(cx).sidebar_state.row_refresh.get());
             let visible = this.usage_watch.visible && window.is_visible();
-            activity::sync_clock(this, |view| &mut view.sidebar_clock, visible, deadline, cx);
+            this.sidebar.update(cx, |s, cx| {
+                activity::sync_clock(s, |view| &mut view.sidebar_clock, visible, deadline, cx)
+            });
         });
         let mut area = column()
             .size_full()
@@ -1167,11 +1178,17 @@ impl Desktop {
                     ),
             );
         }
-        if collapsed && !self.sidebar {
-            area = self.sidebar_edge(area, window, cx);
+        if collapsed && !self.state(cx).sidebar {
+            let footer = self.status_controls(sidebar::StatusPosition::Sidebar, cx);
+            area = self
+                .sidebar
+                .update(cx, |s, cx| s.sidebar_edge(area, footer, window, cx));
         }
         if listing {
-            area = area.children(activity::preview::overlay(self, window, cx));
+            area = area.children(
+                self.sidebar
+                    .update(cx, |s, cx| activity::preview::overlay(s, window, cx)),
+            );
         }
         if let Some(search) = &self.search {
             if search.read(cx).is_find() {
@@ -1296,7 +1313,8 @@ impl Desktop {
         if event.keystroke.key == "escape" && cx.stop_active_drag(window) {
             self.window_state
                 .update(cx, |state, _| state.layout.preview = None);
-            self.close_sidebar_peek(window, cx);
+            self.sidebar
+                .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
             cx.stop_propagation();
             return;
         }
@@ -1315,14 +1333,20 @@ impl Desktop {
         }
         if key == "escape"
             && !event.keystroke.modifiers.modified()
-            && self.dismiss_session_preview(cx)
+            && self
+                .sidebar
+                .update(cx, |rail, cx| rail.dismiss_session_preview(cx))
         {
             window.prevent_default();
             cx.stop_propagation();
             return;
         }
-        if key == "escape" && self.sidebar_peeking() && self.state(cx).popover.is_none() {
-            self.close_sidebar_peek(window, cx);
+        if key == "escape"
+            && self.sidebar.read(cx).sidebar_peeking()
+            && self.state(cx).popover.is_none()
+        {
+            self.sidebar
+                .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
             window.prevent_default();
             cx.stop_propagation();
             return;
@@ -1425,7 +1449,8 @@ impl Desktop {
             return;
         }
         if self.can_select_tab(cx) {
-            self.step_sidebar(direction, w, cx);
+            self.sidebar
+                .update(cx, |rail, cx| rail.step_sidebar(direction, w, cx));
         }
     }
 
@@ -1543,14 +1568,16 @@ fn frame_action<A: gpui::Action>(
 
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
+        self.sync_selection(cx);
         #[cfg(feature = "driver")]
         {
             self.render_count += 1;
             acceptance::visible::start_frame(window, cx);
         }
         if self.close_phase.finishing() {
-            self.sidebar_clock = None;
-            self.sync_activity_computers(false, cx);
+            self.sidebar.update(cx, |s, _| s.sidebar_clock = None);
+            self.sidebar
+                .update(cx, |rail, cx| rail.sync_activity_computers(false, cx));
             // Unmount interactive descendants, including the platform input
             // handler. An overlay alone leaves focused editors accepting paste.
             let p = Palette::current(cx);
@@ -1566,8 +1593,13 @@ impl Render for Desktop {
         self.start_when_visible(window, cx);
         self.sync_attachments(window, cx);
         self.sync_file_drag(window, cx);
-        if self.sidebar_peeking() && !self.can_peek(window, cx) {
-            self.retire_sidebar_peek(window, cx);
+        if self.sidebar.read(cx).sidebar_peeking()
+            && !self
+                .sidebar
+                .update(cx, |rail, cx| rail.can_peek(window, cx))
+        {
+            self.sidebar
+                .update(cx, |rail, cx| rail.retire_sidebar_peek(window, cx));
         }
         if self.pages.active() && self.pages_covered(window, cx) {
             self.pages.cover();
@@ -1626,12 +1658,14 @@ impl Render for Desktop {
                 }))
                 .on_action(frame_action(cx, |s, _: &ProjectsView, _, cx| {
                     if s.can_select_tab(cx) {
-                        s.sidebar_setting(false, None, cx);
+                        s.sidebar
+                            .update(cx, |rail, cx| rail.sidebar_setting(false, None, cx));
                     }
                 }))
                 .on_action(frame_action(cx, |s, _: &ActivityView, _, cx| {
                     if s.can_select_tab(cx) {
-                        s.sidebar_setting(true, None, cx);
+                        s.sidebar
+                            .update(cx, |rail, cx| rail.sidebar_setting(true, None, cx));
                     }
                 }))
                 .on_action(frame_action(cx, |s, _: &CloseTab, w, cx| {
@@ -1709,7 +1743,9 @@ impl Render for Desktop {
                     if let Some(drag) = s.drag {
                         let x = event.position.x.as_f32();
                         match drag {
-                            Resize::Sidebar => s.sidebar_width = x.clamp(220., 500.),
+                            Resize::Sidebar => s
+                                .window_state
+                                .update(cx, |state, _| state.sidebar_width = x.clamp(220., 500.)),
                             Resize::Panel { slot, start, width } => {
                                 if s.state(cx).layout.split() {
                                     s.window_state.update(cx, |state, _| {
@@ -1759,8 +1795,9 @@ impl Render for Desktop {
         self.sync_updated_notice(window, cx);
         if let Some(view) = standalone {
             // No hidden input or command target participates in focus traversal.
-            self.sidebar_clock = None;
-            self.sync_activity_computers(false, cx);
+            self.sidebar.update(cx, |s, _| s.sidebar_clock = None);
+            self.sidebar
+                .update(cx, |rail, cx| rail.sync_activity_computers(false, cx));
             root = root.bg(p.background);
             if !self.submissions.read(cx).online {
                 root = root

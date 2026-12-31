@@ -149,13 +149,15 @@ impl Desktop {
         });
     }
 
-    fn layout_write(&mut self) -> impl FnOnce() -> bool + Send + 'static + use<> {
+    fn layout_write(&mut self, cx: &App) -> impl FnOnce() -> bool + Send + 'static + use<> {
         let layout = SavedLayout {
             frame: self.window_layout.frame,
-            sidebar: self.sidebar,
-            sidebar_width: self.sidebar_width,
+            sidebar: self.state(cx).sidebar,
+            sidebar_width: self.state(cx).sidebar_width,
             panel_width: self.panel_width,
             collapsed: self
+                .sidebar
+                .read(cx)
                 .collapsed
                 .iter()
                 .filter(|key| key.starts_with("projects:"))
@@ -188,16 +190,16 @@ impl Desktop {
                 .await;
             if let Ok(write) = this.update_in(cx, |this, window, cx| {
                 this.capture_frame(window, cx);
-                this.layout_write()
+                this.layout_write(cx)
             }) {
                 let _ = tokio::task::spawn_blocking(write).await;
             }
         }));
     }
 
-    pub(super) fn flush_layout(&mut self) -> bool {
+    pub(super) fn flush_layout(&mut self, cx: &App) -> bool {
         self.window_layout.pending = None;
-        self.layout_write()()
+        self.layout_write(cx)()
     }
 }
 

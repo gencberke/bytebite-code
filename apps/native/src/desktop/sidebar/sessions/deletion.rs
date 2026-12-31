@@ -156,9 +156,9 @@ impl Deletion {
     }
 }
 
-impl Desktop {
+impl Sidebar {
     pub(super) fn begin_deletion(&mut self, session: &str, window: &mut Window, cx: &mut Cx) {
-        let Some(s) = self.model.read(cx).session(session) else {
+        let Some(s) = self.services.model.read(cx).session(session) else {
             return;
         };
         let deletion = Deletion::new(s.worktree.as_ref().map(|w| w.path.clone()));

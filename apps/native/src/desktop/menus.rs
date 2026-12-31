@@ -166,11 +166,13 @@ impl Desktop {
             }
             Popover::PeerSession(row) => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 4.));
-                self.peer_session_menu(row, p, window, cx)
+                self.sidebar
+                    .update(cx, |rail, cx| rail.peer_session_menu(row, p, window, cx))
             }
             Popover::ArchiveIds(target) => {
                 attachment = Some((Anchor::TopLeft, Anchor::TopLeft, 0.));
-                self.archived_ids_menu(target, p, cx)
+                self.sidebar
+                    .update(cx, |rail, cx| rail.archived_ids_menu(target, p, cx))
             }
             Popover::Awake => {
                 attachment = Some((Anchor::TopRight, Anchor::BottomRight, -6.));
@@ -178,9 +180,10 @@ impl Desktop {
             }
             Popover::Activity => {
                 attachment = Some((Anchor::BottomRight, Anchor::TopRight, 6.));
-                self.activity_menu(p, cx)
+                self.sidebar
+                    .update(cx, |rail, cx| rail.activity_menu(p, cx))
             }
-            Popover::Session(target) if self.editing_session() => {
+            Popover::Session(target) if self.sidebar.read(cx).editing_session() => {
                 let top = ((height - 360.) / 2.).max(40.);
                 slot = slot.left(px(((width - 420.) / 2.).max(8.))).top(px(top));
                 column().child(
@@ -212,7 +215,8 @@ impl Desktop {
                         (height - if is_project { 426. } else { 360. }).max(40.),
                     )));
                 if is_project {
-                    self.project_menu(target, p, cx)
+                    self.sidebar
+                        .update(cx, |rail, cx| rail.project_menu(target, p, cx))
                 } else {
                     self.session_menu(target, p, window, cx)
                 }

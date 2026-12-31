@@ -5,7 +5,6 @@ use bytebite_code_contracts::{
 use bytebite_code_native::submissions::Submit as _;
 use gpui_component::input::{Input, InputState};
 
-mod archive_wait;
 mod deletion;
 mod keys;
 use deletion::Deletion;
@@ -94,13 +93,13 @@ impl Edit {
     }
 }
 
-fn waiting(s: &SessionSummary) -> bool {
+pub(in crate::desktop) fn waiting(s: &SessionSummary) -> bool {
     s.archive_wait
         .as_ref()
         .is_some_and(|w| w.state == ArchiveWaitState::Waiting)
 }
 
-impl Desktop {
+impl Sidebar {
     #[cfg(feature = "driver")]
     pub(in crate::desktop) fn archive_refused(&self) -> bool {
         self.sidebar_state
@@ -119,6 +118,7 @@ impl Desktop {
 
     fn begin_session_action(&mut self, session: &str, action: SessionAction, cx: &mut Cx) {
         let Some(s) = self
+            .services
             .model
             .read(cx)
             .session(session)
@@ -132,7 +132,7 @@ impl Desktop {
         self.sidebar_state.session_edit = Some(Edit {
             session: s.id.clone(),
             title: s.title.clone(),
-            epoch: self.model.read(cx).snapshot.epoch.clone(),
+            epoch: self.services.model.read(cx).snapshot.epoch.clone(),
             action,
             pending: None,
             error: None,
@@ -152,7 +152,7 @@ impl Desktop {
             return;
         };
         if edit.pending.is_some()
-            || !edit.current(self.model.read(cx))
+            || !edit.current(self.services.model.read(cx))
             || !matches!(&self.state(cx).popover,Some(Popover::Session(id)) if id==&edit.session)
         {
             return;
@@ -169,7 +169,7 @@ impl Desktop {
                     return;
                 }
                 if title == edit.title {
-                    self.dismiss(cx);
+                    cx.emit(SidebarEvent::Dismiss);
                     return;
                 }
                 Command::RenameSession {
@@ -217,10 +217,14 @@ impl Desktop {
                     &edit.session,
                     reviewed,
                 );
-            self.submissions
-                .send_observed(Purpose::SessionAction, command, Some(observed), cx)
+            self.services.submissions.send_observed(
+                Purpose::SessionAction,
+                command,
+                Some(observed),
+                cx,
+            )
         } else {
-            self.submissions.send(Purpose::Other, command, cx)
+            self.services.submissions.send(Purpose::Other, command, cx)
         };
         if sent {
             if archive {
@@ -228,10 +232,10 @@ impl Desktop {
                 edit.pending = Some(token);
                 edit.error = None;
             } else {
-                self.dismiss(cx);
+                cx.emit(SidebarEvent::Dismiss);
             }
         } else if let Some(edit) = &mut self.sidebar_state.session_edit {
-            edit.error = self.notices.read(cx).text.clone();
+            edit.error = self.services.notices.read(cx).text.clone();
         }
     }
 
@@ -239,23 +243,17 @@ impl Desktop {
         &mut self,
         token: &str,
         result: &Result<CommandReceipt, String>,
-        window: &mut Window,
         cx: &mut Cx,
-    ) {
+    ) -> Option<bool> {
         let Some(edit) = self.sidebar_state.session_edit.as_mut() else {
-            return self.shared_receipt(result, cx);
+            return None;
         };
         if !edit.resolve(token, result) {
-            return self.shared_receipt(result, cx);
+            return None;
         }
-        if edit.error.is_none()
-            && result.as_ref().is_ok_and(|r| r.accepted)
-            && self.dismiss(cx)
-            && self.focus.is_focused(window)
-        {
-            self.focus_editor(window, cx);
-        }
+        let dismiss = edit.error.is_none() && result.as_ref().is_ok_and(|r| r.accepted);
         cx.notify();
+        Some(dismiss)
     }
 
     fn session_dialog(&self, edit: &Edit, p: Palette, cx: &Cx) -> Div {
@@ -269,12 +267,12 @@ impl Desktop {
             },
             p,
             cx,
-            |this, w, cx| {
-                this.dismiss(cx);
-                this.focus_editor(w, cx);
+            |_, _, cx| {
+                cx.emit(SidebarEvent::Dismiss);
+                cx.emit(SidebarEvent::FocusEditor);
             },
         );
-        if !edit.current(self.model.read(cx)) {
+        if !edit.current(self.services.model.read(cx)) {
             return body
                 .child("The session changed. Reopen the menu to review it.")
                 .child(cancel);
@@ -338,6 +336,7 @@ impl Desktop {
                         format!("This session has {} delegated tasks running.", tasks.len())
                     });
                     if self
+                        .services
                         .model
                         .read(cx)
                         .session(&edit.session)
@@ -414,7 +413,7 @@ impl Desktop {
         body.child(footer)
     }
     fn rename_session_input(&mut self, target: &str, w: &mut Window, cx: &mut Cx) {
-        let Some(s) = self.model.read(cx).session(target) else {
+        let Some(s) = self.services.model.read(cx).session(target) else {
             return;
         };
         let title = s.title.clone();
@@ -440,7 +439,12 @@ impl Desktop {
         );
     }
 
-    pub(super) fn request_session_archive(&mut self, session: &str, w: &mut Window, cx: &mut Cx) {
+    pub(in crate::desktop) fn request_session_archive(
+        &mut self,
+        session: &str,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
         if self.editing_session()
             || !matches!(&self.state(cx).popover, Some(Popover::Session(id)) if id == session)
         {
@@ -466,35 +470,13 @@ impl Desktop {
             _ => {}
         }
     }
-    pub(in crate::desktop) fn toggle_session_actions(
-        &mut self,
-        target: &str,
-        w: &mut Window,
-        cx: &mut Cx,
-    ) {
-        let focus = w.focused(cx);
-        self.toggle(Popover::Session(target.to_owned()), w, cx);
-        if w.last_input_was_keyboard()
-            && matches!(&self.state(cx).popover, Some(Popover::Session(id)) if id == target)
-        {
-            self.window_state
-                .update(cx, |state, _| state.menu_return = focus);
-            self.session_menu_rename.focus(w, cx);
-        }
-    }
 
     pub(super) fn toggle_peer_actions(&mut self, row: &tip::PeerRow, w: &mut Window, cx: &mut Cx) {
         let which = Popover::PeerSession(row.clone());
         if self.state(cx).popover.as_ref() != Some(&which) && !row.current(self, w, cx) {
             return;
         }
-        let focus = w.focused(cx);
-        self.toggle(which.clone(), w, cx);
-        if w.last_input_was_keyboard() && self.state(cx).popover.as_ref() == Some(&which) {
-            self.window_state
-                .update(cx, |state, _| state.menu_return = focus);
-            self.session_menu_rename.focus(w, cx);
-        }
+        cx.emit(SidebarEvent::SessionMenu(which));
     }
 
     pub(in crate::desktop) fn peer_session_menu(
@@ -514,11 +496,11 @@ impl Desktop {
             p,
             cx,
             move |this, w, cx| {
-                if !this.switching_peer
+                if !this.state(cx).switching_peer
                     && !this.preferences.read(cx).signing_out()
                     && let Err(message) = row.copy_id(this, w, cx)
                 {
-                    this.notices.show(message, cx);
+                    this.services.notices.show(message, cx);
                 }
             },
         )
@@ -535,6 +517,7 @@ impl Desktop {
     pub(in crate::desktop) fn session_menu(
         &self,
         session: &str,
+        fork: Option<branches::fork::MenuFork>,
         p: Palette,
         window: &mut Window,
         cx: &mut Cx,
@@ -557,20 +540,32 @@ impl Desktop {
             .gap_0()
             .p(px(4.))
             .font_weight(FontWeight::NORMAL);
-        let Some(s) = self.model.read(cx).session(session) else {
+        let Some(s) = self.services.model.read(cx).session(session) else {
             return menu.child(caption("Session unavailable", p));
         };
         let pinned = s.pinned;
         let unread = s.unread;
-        let fork = self.menu_fork_target(s, cx);
+
         let folder = s.project_id.is_none().then(|| s.workspace.clone());
         let thread = s.provider_conversation_reference.clone();
         let cancel = self
+            .services
             .model
             .read(cx)
             .archive_wait_observed(session)
             .filter(|_| waiting(s))
-            .map(|sequence| (sequence, self.cancel_wait(s, sequence, None, cx)));
+            .map(|sequence| {
+                (sequence, {
+                    let request = std::rc::Rc::new(archive_wait::CancelWait::new(
+                        s,
+                        sequence,
+                        self.services.model.read(cx),
+                    ));
+                    move |_: &mut Sidebar, _: &mut Window, cx: &mut Cx| {
+                        cx.emit(SidebarEvent::CancelWait(request.clone()))
+                    }
+                })
+            });
         let target = session.to_owned();
         let rename = action("session-rename", "Rename", p, cx, move |this, w, cx| {
             this.rename_session_input(&target, w, cx);
@@ -593,7 +588,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    this.submissions.send(
+                    this.services.submissions.send(
                         Purpose::Other,
                         Command::PinSession {
                             command_id: id(),
@@ -621,7 +616,7 @@ impl Desktop {
                 p,
                 cx,
                 move |this, _, cx| {
-                    this.submissions.send(
+                    this.services.submissions.send(
                         Purpose::Other,
                         Command::MarkSession {
                             command_id: id(),
@@ -644,7 +639,7 @@ impl Desktop {
                     "branch-alt",
                     p,
                     cx,
-                    move |this, w, cx| this.fork_from_menu(&target, w, cx),
+                    move |_, _, cx| cx.emit(SidebarEvent::Fork(target.clone())),
                 )
                 .h(px(28.))
                 .map(|button| keys.item(button, "fork", None, cx)),
@@ -659,8 +654,8 @@ impl Desktop {
                     "panels-top-left",
                     p,
                     cx,
-                    move |this, w, cx| {
-                        this.open(Some(target.clone()), true, w, cx);
+                    move |_, _, cx| {
+                        cx.emit(SidebarEvent::Open(target.clone(), true));
                     },
                 )
                 .h(px(28.))
@@ -679,12 +674,13 @@ impl Desktop {
                     cx,
                     move |this, _, cx| {
                         if this
+                            .services
                             .model
                             .read(cx)
                             .session(&target)
                             .is_some_and(|s| s.project_id.is_none() && s.workspace == folder)
                         {
-                            this.submissions.send(
+                            this.services.submissions.send(
                                 Purpose::Other,
                                 Command::PromoteFolder {
                                     command_id: id(),
@@ -693,7 +689,8 @@ impl Desktop {
                                 cx,
                             );
                         } else {
-                            this.notices
+                            this.services
+                                .notices
                                 .show("The session’s project changed. Reopen its menu.".into(), cx);
                         }
                     },
@@ -723,7 +720,7 @@ impl Desktop {
                 menu_item(
                     format!(
                         "cancel-archive-menu-{}-{}-{sequence}",
-                        self.model.read(cx).snapshot.epoch,
+                        self.services.model.read(cx).snapshot.epoch,
                         session
                     ),
                     "Cancel archive",

@@ -24,12 +24,12 @@ pub(super) fn caption(text: impl Into<SharedString>, p: Palette) -> Div {
         .child(text.into())
 }
 
-pub(super) fn action(
+pub(super) fn action<V: 'static>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let name: SharedString = name.into();
     #[cfg(feature = "driver")]
@@ -81,26 +81,21 @@ pub(super) fn action(
 
 /// Anchor menus to the painted control, including when invoked by keyboard.
 /// Only controls that actually open a menu carry this measurement.
-pub(super) fn menu_action(
+pub(super) fn menu_action<V: MenuHost>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let name = name.into();
     let trigger = name.clone();
     let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
     let current = bounds.clone();
     let weak = cx.weak_entity();
-    let open = std::rc::Rc::new(move |this: &mut Desktop, w: &mut Window, cx: &mut Cx| {
+    let open = std::rc::Rc::new(move |this: &mut V, w: &mut Window, cx: &mut Context<V>| {
         handler(this, w, cx);
-        if this.state(cx).popover.is_some() {
-            this.window_state
-                .update(cx, |state, _| state.menu_anchor = current.get());
-            this.window_state
-                .update(cx, |state, _| state.menu_trigger = Some(trigger.clone()));
-        }
+        this.anchor(current.get(), trigger.clone(), cx);
     });
     let click = open.clone();
     action(name.clone(), label, p, cx, move |this, w, cx| {
@@ -129,17 +124,17 @@ pub(super) fn menu_action(
                 bounds.set(area);
                 if weak
                     .read_with(cx, |this, _| {
-                        this.state(cx).menu_trigger.as_ref() == Some(&name)
-                            && this.state(cx).menu_anchor != area
+                        this.menu_state().read(cx).menu_trigger.as_ref() == Some(&name)
+                            && this.menu_state().read(cx).menu_anchor != area
                     })
                     .unwrap_or(false)
                 {
                     window.defer(cx, move |_, cx| {
                         let _ = weak.update(cx, |this, cx| {
-                            if this.state(cx).menu_trigger.as_ref() == Some(&name)
-                                && this.state(cx).menu_anchor != area
+                            if this.menu_state().read(cx).menu_trigger.as_ref() == Some(&name)
+                                && this.menu_state().read(cx).menu_anchor != area
                             {
-                                this.window_state
+                                this.menu_state()
                                     .update(cx, |state, _| state.menu_anchor = area);
                                 cx.notify();
                             }
@@ -154,13 +149,13 @@ pub(super) fn menu_action(
     )
 }
 
-pub(super) fn menu_icon(
+pub(super) fn menu_icon<V: MenuHost>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     glyph: &'static str,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
     menu_glyph(name, label.clone(), glyph, p, cx, handler).tooltip(move |window, cx| {
@@ -168,13 +163,13 @@ pub(super) fn menu_icon(
     })
 }
 
-pub(super) fn menu_glyph(
+pub(super) fn menu_glyph<V: MenuHost>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     glyph: &'static str,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     menu_action(name, label, p, cx, handler)
         .w(px(28.))
@@ -183,13 +178,13 @@ pub(super) fn menu_glyph(
         .child(mark(glyph, 16., p.muted))
 }
 
-pub(super) fn icon(
+pub(super) fn icon<V: 'static>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     glyph: &'static str,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
     action(name, label.clone(), p, cx, handler)
@@ -201,12 +196,12 @@ pub(super) fn icon(
             gpui_component::tooltip::Tooltip::new(label.clone()).build(window, cx)
         })
 }
-pub(super) fn button(
+pub(super) fn button<V: 'static>(
     name: impl Into<SharedString>,
     label: impl Into<SharedString>,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let text = label.into();
     action(name, text.clone(), p, cx, handler)
@@ -228,25 +223,18 @@ pub(super) fn panel(p: Palette) -> Div {
         .text_size(px(p.ui_size))
 }
 
-pub(super) fn menu_item(
+pub(super) fn menu_item<V: MenuHost>(
     key: impl Into<SharedString>,
     label: impl Into<SharedString>,
     glyph: &'static str,
     p: Palette,
-    cx: &Cx,
-    handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+    cx: &Context<V>,
+    handler: impl Fn(&mut V, &mut Window, &mut Context<V>) + 'static,
 ) -> Stateful<Div> {
     let label = label.into();
+    let handler: MenuAction<V> = std::rc::Rc::new(handler);
     action(key, label.clone(), p, cx, move |this, window, cx| {
-        let restore = this.state(cx).menu_return.clone();
-        if !this.dismiss(cx) {
-            return;
-        }
-        if let Some(focus) = restore.filter(|handle| handle.is_rendered(window)) {
-            focus.focus(window, cx);
-        }
-        handler(this, window, cx);
-        cx.notify();
+        this.run_menu(handler.clone(), window, cx)
     })
     .w_full()
     .px(px(8.))
@@ -284,5 +272,43 @@ pub(super) fn provider_label(provider: &str) -> &str {
         "opencode" => "OpenCode",
         "antigravity" => "Antigravity",
         _ => provider,
+    }
+}
+
+pub(super) type MenuAction<V> = std::rc::Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
+pub(super) trait MenuHost: Sized + 'static {
+    fn menu_state(&self) -> &Entity<WindowState>;
+    fn anchor(&mut self, bounds: Bounds<Pixels>, name: SharedString, cx: &mut Context<Self>);
+    fn run_menu(&mut self, action: MenuAction<Self>, window: &mut Window, cx: &mut Context<Self>);
+}
+impl MenuHost for Desktop {
+    fn menu_state(&self) -> &Entity<WindowState> {
+        &self.window_state
+    }
+    fn anchor(&mut self, bounds: Bounds<Pixels>, name: SharedString, cx: &mut Cx) {
+        if self.state(cx).popover.is_some() {
+            self.window_state.update(cx, |s, _| {
+                s.menu_anchor = bounds;
+                s.menu_trigger = Some(name);
+            });
+        }
+    }
+    fn run_menu(&mut self, action: MenuAction<Self>, window: &mut Window, cx: &mut Cx) {
+        if self.dismiss_action(window, cx) {
+            action(self, window, cx);
+            cx.notify();
+        }
+    }
+}
+impl Desktop {
+    pub(super) fn dismiss_action(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
+        let restore = self.state(cx).menu_return.clone();
+        if !self.dismiss(cx) {
+            return false;
+        }
+        if let Some(focus) = restore.filter(|h| h.is_rendered(window)) {
+            focus.focus(window, cx);
+        }
+        true
     }
 }

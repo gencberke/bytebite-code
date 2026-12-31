@@ -70,7 +70,7 @@ impl Desktop {
             return false;
         }
         self.dismiss_attachment(cx);
-        self.sidebar_state.dismiss();
+        self.sidebar.update(cx, |s, _| s.sidebar_state.dismiss());
         self.preparing = None;
         self.checkout = None;
         match self.window_state.update(cx, |state, _| state.close_menu()) {
@@ -94,7 +94,7 @@ impl Desktop {
             .state(cx)
             .menu_return
             .clone()
-            .filter(|_| !self.editing_session());
+            .filter(|_| !self.sidebar.read(cx).editing_session());
         if self.dismiss(cx) {
             if let Some(focus) = opener.filter(|focus| focus.is_rendered(window)) {
                 focus.focus(window, cx);

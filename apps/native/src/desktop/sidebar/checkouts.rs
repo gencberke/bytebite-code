@@ -11,7 +11,7 @@ pub(super) struct Checkouts {
     pending: bool,
 }
 
-impl Desktop {
+impl Sidebar {
     pub(super) fn watch_activity_checkouts(&mut self, visible: bool, cx: &mut Cx) {
         let state = &mut self.sidebar_state.checkouts;
         if state.active == visible {
@@ -29,6 +29,7 @@ impl Desktop {
         self.sidebar_state.checkouts.active
             && !workspace.is_empty()
             && !self
+                .services
                 .model
                 .read(cx)
                 .snapshot

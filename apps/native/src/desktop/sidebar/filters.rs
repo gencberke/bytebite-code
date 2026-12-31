@@ -167,7 +167,7 @@ impl State {
     }
 }
 
-impl Desktop {
+impl Sidebar {
     fn apply_filters(&mut self, cx: &mut Cx) {
         let state = &mut self.sidebar_state;
         state.opened = None;
@@ -177,7 +177,7 @@ impl Desktop {
             .save_filters(&state.filters)
             .is_err()
         {
-            self.notices.show(
+            self.services.notices.show(
                 "Filters changed for this window, but could not be saved on this computer.".into(),
                 cx,
             );
@@ -225,7 +225,7 @@ impl Desktop {
                 .max_h(px(344.))
                 .overflow_y_scroll();
             let selected = field.values(&state.filters);
-            let mut options = field.options(self.model.read(cx), &state.computers);
+            let mut options = field.options(self.services.model.read(cx), &state.computers);
             for key in selected {
                 if !options.iter().any(|(id, _)| id == key) {
                     options.push((key.clone(), "Unavailable".into()));
@@ -297,7 +297,7 @@ impl Desktop {
         menu = menu
             .child(separator(p))
             .child(caption("Group by", p).px_2().py_1());
-        let grouping = self.sidebar_state.grouping(self.model.read(cx));
+        let grouping = self.sidebar_state.grouping(self.services.model.read(cx));
         for (attention, label, enabled) in [
             (true, "Attention", grouping.attention),
             (false, "Last activity", grouping.last_activity),
@@ -309,7 +309,7 @@ impl Desktop {
                     p,
                     cx,
                     move |this, _, cx| {
-                        let mut next = this.sidebar_state.grouping(this.model.read(cx));
+                        let mut next = this.sidebar_state.grouping(this.services.model.read(cx));
                         if attention {
                             next.attention = !enabled;
                         } else {
@@ -388,7 +388,7 @@ impl Desktop {
                 action("all-computers", "All computers", p, cx, |this, _, cx| {
                     this.sidebar_state.filters.environment.clear();
                     this.apply_filters(cx);
-                    this.dismiss(cx);
+                    cx.emit(SidebarEvent::Dismiss);
                 })
                 .px_2()
                 .w_full()
@@ -400,7 +400,11 @@ impl Desktop {
                 .child("All computers"),
             )
             .child(separator(p));
-        for (i, (id, _, _)) in state.computers.inputs(self.model.read(cx)).enumerate() {
+        for (i, (id, _, _)) in state
+            .computers
+            .inputs(self.services.model.read(cx))
+            .enumerate()
+        {
             let item = state.computers.source(i);
             let label = item
                 .map_or("This computer", |c| c.label.as_str())

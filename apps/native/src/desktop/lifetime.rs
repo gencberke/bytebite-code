@@ -52,8 +52,9 @@ impl Desktop {
             self.resume_detail_tasks(self.state(cx).active, cx);
             cx.notify();
         } else {
-            self.sidebar_clock = None;
-            self.sync_activity_computers(false, cx);
+            self.sidebar.update(cx, |s, _| s.sidebar_clock = None);
+            self.sidebar
+                .update(cx, |rail, cx| rail.sync_activity_computers(false, cx));
             self.pages.cover();
         }
     }
@@ -300,7 +301,7 @@ impl Desktop {
                         this.capture_frame(w, cx);
                         if !this.panel_store.unsaved()
                             && !this.restart_blocked(cx)
-                            && this.flush_layout()
+                            && this.flush_layout(cx)
                             && let Some(reserved) = host.reserve_restart(intent)
                         {
                             this.awake.end();

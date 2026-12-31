@@ -30,10 +30,11 @@ fn neighbor<'a>(projects: &'a [Project], current: &Project, up: bool) -> Option<
     }
 }
 
-impl Desktop {
+impl Sidebar {
     fn project_current(&self, project: &Project, cx: &App) -> bool {
         self.state(cx).popover.as_ref() == Some(&Popover::Project(project.id.clone()))
             && self
+                .services
                 .model
                 .read(cx)
                 .snapshot
@@ -44,13 +45,13 @@ impl Desktop {
 
     fn apply_project(&mut self, project: &Project, command: Command, cx: &mut Cx) {
         if !self.project_current(project, cx) {
-            self.notices.show(
+            self.services.notices.show(
                 "The project changed. Reopen its menu and try again.".into(),
                 cx,
             );
-            self.dismiss(cx);
-        } else if self.submissions.send(Purpose::Other, command, cx) {
-            self.dismiss(cx);
+            cx.emit(SidebarEvent::Dismiss);
+        } else if self.services.submissions.send(Purpose::Other, command, cx) {
+            cx.emit(SidebarEvent::Dismiss);
         }
         cx.notify();
     }
@@ -61,12 +62,14 @@ impl Desktop {
         };
         let name = field.read(cx).value().trim().to_owned();
         if name.is_empty() {
-            self.notices.show("Enter a project name.".into(), cx);
+            self.services
+                .notices
+                .show("Enter a project name.".into(), cx);
             cx.notify();
             return;
         }
         if name == project.name {
-            self.dismiss(cx);
+            cx.emit(SidebarEvent::Dismiss);
             return;
         }
         let project = project.clone();
@@ -88,7 +91,7 @@ impl Desktop {
         glyph: &'static str,
         p: Palette,
         cx: &Cx,
-        handler: impl Fn(&mut Desktop, &mut Window, &mut Cx) + 'static,
+        handler: impl Fn(&mut Sidebar, &mut Window, &mut Cx) + 'static,
     ) -> Stateful<Div> {
         action(key, label, p, cx, handler)
             .w_full()
@@ -101,6 +104,7 @@ impl Desktop {
     pub(in crate::desktop) fn project_menu(&self, project_id: &str, p: Palette, cx: &Cx) -> Div {
         let menu = panel(p).w(px(292.)).max_h(px(410.));
         let Some(item) = self
+            .services
             .model
             .read(cx)
             .snapshot
@@ -110,8 +114,8 @@ impl Desktop {
         else {
             return menu.child(caption("Project unavailable", p));
         };
-        let cancel = button("cancel-project", "Cancel", p, cx, |this, _, cx| {
-            this.dismiss(cx);
+        let cancel = button("cancel-project", "Cancel", p, cx, |_, _, cx| {
+            cx.emit(SidebarEvent::Dismiss);
         });
         if let Some(edit) = &self.sidebar_state.edit {
             let reviewed = match edit {
@@ -143,6 +147,7 @@ impl Desktop {
                 }
                 Edit::Remove { project } => {
                     let active = self
+                        .services
                         .model
                         .read(cx)
                         .snapshot
@@ -154,6 +159,7 @@ impl Desktop {
                                     || s.running_delegated_tasks.unwrap_or(0) > 0
                                     || !s.queue.entries.is_empty()
                                     || self
+                                        .services
                                         .model
                                         .read(cx)
                                         .snapshot
@@ -243,7 +249,8 @@ impl Desktop {
             (true, "Move up", "arrow-up"),
             (false, "Move down", "arrow-down"),
         ] {
-            let Some(other) = neighbor(&self.model.read(cx).snapshot.projects, item, up).cloned()
+            let Some(other) =
+                neighbor(&self.services.model.read(cx).snapshot.projects, item, up).cloned()
             else {
                 continue;
             };
@@ -251,12 +258,16 @@ impl Desktop {
             menu =
                 menu.child(
                     self.project_action(glyph, label, glyph, p, cx, move |this, _, cx| {
-                        if neighbor(&this.model.read(cx).snapshot.projects, &project, up)
-                            != Some(&other)
+                        if neighbor(
+                            &this.services.model.read(cx).snapshot.projects,
+                            &project,
+                            up,
+                        ) != Some(&other)
                         {
-                            this.notices
+                            this.services
+                                .notices
                                 .show("Project order changed. Please choose again.".into(), cx);
-                            this.dismiss(cx);
+                            cx.emit(SidebarEvent::Dismiss);
                             return;
                         }
                         this.apply_project(

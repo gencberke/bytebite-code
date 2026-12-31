@@ -1990,7 +1990,7 @@ impl Plan {
                         desktop.read_with(cx, |d, cx| {
                             let mounted = if matches!(phase, desktop_pair::Phase::RevokeSibling)
                                 && d.remote_tab_count() == 2
-                                && matches!((sibling_rows(d), sibling_editors(d, cx)),
+                                && matches!((sibling_rows(d,cx), sibling_editors(d, cx)),
                                     (Some([a, b]), Some([left, right])) if [left, right] == [b, a])
                             {
                                 d.readers.selected(d.state(cx).remote).map(|(peer, _)| peer.clone())
@@ -2469,17 +2469,27 @@ fn snapshot(desktop: &WeakEntity<Desktop>, w: &mut Window, cx: &mut App) -> Resu
 
 // Projects exposes both fixtures under one computer. Pick by stable ID so
 // read acknowledgements or reordering cannot change the requested sibling.
-fn sibling_rows(d: &Desktop) -> Option<[&str; 2]> {
+fn sibling_rows<'a>(d: &Desktop, cx: &'a App) -> Option<[&'a str; 2]> {
     use super::sidebar::Row;
-    if d.activity || !matches!(d.sidebar_rows.first(), Some(Row::Computer { source: 0 })) {
+    if d.sidebar.read(cx).activity
+        || !matches!(
+            d.sidebar.read(cx).sidebar_rows.first(),
+            Some(Row::Computer { source: 0 })
+        )
+    {
         return None;
     }
-    let mut rows = d.sidebar_rows.iter().filter_map(|row| match row {
-        Row::Session {
-            source: 1, session, ..
-        } => Some(session.as_str()),
-        _ => None,
-    });
+    let mut rows = d
+        .sidebar
+        .read(cx)
+        .sidebar_rows
+        .iter()
+        .filter_map(|row| match row {
+            Row::Session {
+                source: 1, session, ..
+            } => Some(session.as_str()),
+            _ => None,
+        });
     let mut ids = [rows.next()?, rows.next()?];
     ids.sort_unstable();
     (rows.next().is_none() && ids[0] != ids[1]).then_some(ids)
@@ -2511,9 +2521,9 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         })
     });
     let session = turn.and_then(|t| d.model.read(cx).session(&t.session_id));
-    let undo = &d.sidebar_state.undo;
-    let offer = d.driver_offer();
-    let active_peer = d.driver_activity_archive(None, cx);
+    let undo = &d.sidebar.read(cx).sidebar_state.undo;
+    let offer = d.sidebar.read(cx).driver_offer();
+    let active_peer = d.sidebar.read(cx).driver_activity_archive(None, cx);
     let replies = history.zip(turn).and_then(|(h, t)| h.items.get(&t.id));
     let text_bytes: usize = replies
         .into_iter()
@@ -2522,7 +2532,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         .map(|item| item.text.preview.len())
         .sum();
     let viewport = w.viewport_size();
-    let peer_group = d.driver_archive_group();
+    let peer_group = d.sidebar.read(cx).driver_archive_group();
     let peer_edit = d
         .focused_peer(cx)
         .and_then(|peer| peer.read(cx).driver_composer(cx));
@@ -2535,15 +2545,15 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
     let mut state = json!({
         "visible":w.is_visible(),"active_window":w.is_window_active(),"scale":w.scale_factor(),"dark":super::Palette::current(cx).dark,
         "reduce_motion":crate::theme::motion_reduced_from_settings(&d.model.read(cx).settings,cx.reduce_motion()),
-        "renders":d.render_count, "sidebar_list_renders":d.session_rows.read(cx).renders,
+        "renders":d.render_count, "sidebar_list_renders":d.sidebar.read(cx).session_rows.read(cx).renders,
         "reading_resources":d.usage_watch.reading_resources,
         "resource_sample":d.model.read(cx).resources.as_ref().filter(|_| !d.usage_watch.awaiting_sample).map(|s| json!({
             "generation":s.generation,"sequence":s.sequence,"rows":s.rows.len(),
             "cpu":s.total.as_ref().is_some_and(|total| total.cpu_percent.is_some())
         })),
         "text_sizes":[super::Palette::current(cx).ui_size as u8, super::Palette::current(cx).chat_size as u8, super::Palette::current(cx).code_size as u8],
-        "scene":d.scene.read(cx).measurements(), "activity":d.activity,
-        "sidebar_rows":d.sidebar_rows.len(),"pages":d.pages.evidence(),
+        "scene":d.scene.read(cx).measurements(), "activity":d.sidebar.read(cx).activity,
+        "sidebar_rows":d.sidebar.read(cx).sidebar_rows.len(),"pages":d.pages.evidence(),
         "page_starts":d.pages.driver_starts,
         "panel_covers_editor":d.panel_covers_editor(w, cx),
         "focus_rendered":w.focused(cx).is_some_and(|focus| focus.is_rendered(w)),
@@ -2598,8 +2608,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("pin_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverPin")))),
             ("delete_focused".into(), json!(w.context_stack().iter().any(|c| c.contains("DriverDelete")))),
             ("session_pinned".into(), json!(session.map(|s| s.pinned))),
-            ("session_editing".into(), json!(d.editing_session())),
-            ("archive_refused".into(), json!(d.archive_refused())),
+            ("session_editing".into(), json!(d.sidebar.read(cx).editing_session())),
+            ("archive_refused".into(), json!(d.sidebar.read(cx).archive_refused())),
             (
                 "selected_suggestion".into(),
                 json!(d.suggestions.read(cx).driver_selected_suggestion()),
@@ -2664,11 +2674,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("peer_undo".into(),json!(offer.is_some_and(|(_,_,peer)|peer))),
             ("archive_undo_id".into(), json!(offer.map(|(session, _,_)| session))),
             ("archive_open".into(), json!(d.archive.read(cx).tray().is_some())),
-            ("archive_heading_focused".into(), json!(d.archive_heading.is_focused(w))),
+            ("archive_heading_focused".into(), json!(d.sidebar.read(cx).archive_heading.is_focused(w))),
             ("tray_restoring".into(), json!(d.archive.read(cx).tray().is_some_and(|page| page.rows.iter().any(|row| d.archive.read(cx).restoring(&row.details.session_id))))),
             ("peer_active_id".into(),json!(active_peer.as_ref().map(|(_,id)|*id))),
             ("both_hosts".into(), json!([desktop_pair::HOST, desktop_pair::OTHER]
-                .iter().all(|label| d.driver_activity_archive(Some(label), cx).is_some()))),
+                .iter().all(|label| d.sidebar.read(cx).driver_activity_archive(Some(label), cx).is_some()))),
             ("peer_active".into(),json!(active_peer.is_some())),
             ("peer_view".into(), json!(d.state(cx).on_remote_tab())),
             ("selecting".into(), json!(d.navigation.selecting())),
@@ -2677,7 +2687,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("only_session_unread".into(), json!(match d.model.read(cx).snapshot.sessions.as_slice() {
                 [row] => Some(row.unread), _ => None
             })),
-            ("host_a_project_unread".into(), json!(d.driver_project_heading(desktop_pair::HOST).map(|(_, unread)| unread))),
+            ("host_a_project_unread".into(), json!(d.sidebar.read(cx).driver_project_heading(desktop_pair::HOST).map(|(_, unread)| unread))),
             ("peer_edit_starting".into(), json!(peer_edit.as_ref().map(|c| c.project_template.is_some()))),
             ("peer_source_unread".into(), json!(peer_edit.as_ref().map(|c| c.source_unread))),
             ("peer_template_sha256".into(), json!(peer_edit.as_ref().and_then(|c| c.project_template.as_deref()))),
@@ -2705,11 +2715,11 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             ("archived_rows".into(), json!(d.archive.read(cx).tray().filter(|page| !page.loading).map(|page| page.rows.len()))),
             ("archived_id".into(), json!(d.archive.read(cx).tray().and_then(|page| page.rows.first()).map(|row| &row.details.session_id))),
             ("session_read".into(), json!(session.map(|s| !s.unread))),
-            ("idle_only".into(), json!(d.sidebar_state.driver_idle_only())),
-            ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar_state.driver_kept(&s.id)))),
+            ("idle_only".into(), json!(d.sidebar.read(cx).sidebar_state.driver_idle_only())),
+            ("activity_kept".into(), json!(session.is_some_and(|s| d.sidebar.read(cx).sidebar_state.driver_kept(&s.id)))),
             (
                 "activity_current".into(),
-                json!(d.activity && session.is_some_and(|s| d.sidebar_rows.iter().any(|row| {
+                json!(d.sidebar.read(cx).activity && session.is_some_and(|s| d.sidebar.read(cx).sidebar_rows.iter().any(|row| {
                     matches!(row, super::sidebar::Row::Session { source: 0, session, .. } if session == &s.id)
                 }))),
             ),
@@ -2919,7 +2929,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         "inspector":d.show_inspector,"side_chat":d.side_shown(d.state(cx).active, cx),
         "side_loaded":side.is_some(),"side_focus":d.side_focused(w,cx),"extensions":d.state(cx).library,
         "extension_page":d.state(cx).library.then(|| d.extensions.read(cx).driver_page()),
-        "search":d.search.is_some(),"sidebar":d.sidebar,"editor":editor_focused(d,w,cx),
+        "search":d.search.is_some(),"sidebar":d.state(cx).sidebar,"editor":editor_focused(d,w,cx),
         "sessions":d.model.read(cx).snapshot.sessions.len(),"tabs":d.tabs.len(),"panes":d.state(cx).layout.panes.len(),
         "active":d.state(cx).active,"session":tab.is_some_and(|t| t.session.is_some()),
         "draft_bytes":tab.map(|t| t.draft.text.len()),
@@ -3085,25 +3095,27 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         state["task_focused"] = json!(true);
         state["focused_task_id"] = json!(id);
     }
-    if d.sidebar && sibling_rows(d).is_some() {
+    if d.state(cx).sidebar && sibling_rows(d, cx).is_some() {
         state["sibling_rows"] = json!(true);
     }
     // Local editor bookkeeping omits remote tabs. Read the actual strip and
     // current pane keys, including parked tabs without a mounted reader.
     let remote_tabs = d.remote_tab_count();
     if remote_tabs == 0
-        && d.sidebar
-        && !d.activity
+        && d.state(cx).sidebar
+        && !d.sidebar.read(cx).activity
         && d.tabs.len() == 1
         && d.model.read(cx).snapshot.sessions.len() == 1
     {
         use super::sidebar::Row;
         if matches!(d.state(cx).layout.panes.as_slice(),
             [p] if p.current == d.state(cx).active && p.tabs.as_slice() == [d.state(cx).active])
-            && d.sidebar_rows
+            && d.sidebar
+                .read(cx)
+                .sidebar_rows
                 .iter()
                 .any(|row| matches!(row, Row::Session { source: 0, .. }))
-            && !d.sidebar_rows.iter().any(|row| {
+            && !d.sidebar.read(cx).sidebar_rows.iter().any(|row| {
                 matches!(
                     row,
                     Row::Computer { .. }
@@ -3168,7 +3180,7 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
             .iter()
             .any(|c| c.contains("DriverOtherSession"))
     );
-    state["session_preview"] = match d.sidebar_state.driver_preview() {
+    state["session_preview"] = match d.sidebar.read(cx).sidebar_state.driver_preview() {
         None => Value::Null,
         Some(card) => match card.painted_excerpt() {
             None => json!("pending"),
@@ -3193,16 +3205,18 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         primary != modified
     }));
     visible::inspect(d, w, cx, &mut state);
-    let shown = d.sidebar_state.grouping(d.model.read(cx));
+    let shown = d.sidebar.read(cx).sidebar_state.grouping(d.model.read(cx));
     let saved = crate::activity::sidebar_grouping(&d.model.read(cx).settings);
     state["activity_groups"] = json!([shown.attention, shown.last_activity]);
     state["dragging"] = json!(cx.has_active_drag());
-    state["sidebar_peek"] = json!(d.sidebar_peeking() && d.sidebar_state.peek_visible.get());
+    state["sidebar_peek"] = json!(
+        d.sidebar.read(cx).sidebar_peeking() && d.sidebar.read(cx).sidebar_state.peek_visible.get()
+    );
     state["saved_activity"] = json!(super::sidebar::activity_view(d.model.read(cx)));
     state["saved_groups"] = json!([saved.attention, saved.last_activity]);
     state["activity_worktree"] = json!(
         d.summary(d.state(cx).active, cx)
-            .and_then(|session| d.activity_worktree(&session.workspace))
+            .and_then(|session| d.sidebar.read(cx).activity_worktree(&session.workspace))
     );
     state
 }
@@ -3743,7 +3757,7 @@ impl Control {
         };
         use SidebarControl::*;
         if matches!(control, OpenSiblingA | OpenSiblingB) {
-            if !d.sidebar
+            if !d.state(cx).sidebar
                 || !d.submissions.read(cx).online
                 || d.closing()
                 || d.state(cx).popover.is_some()
@@ -3755,8 +3769,11 @@ impl Control {
             {
                 return None;
             }
-            let sessions = sibling_rows(d)?;
-            return d.driver_sibling_row(sessions[usize::from(control == OpenSiblingB)], cx);
+            let sessions = sibling_rows(d, cx)?;
+            return d
+                .sidebar
+                .read(cx)
+                .driver_sibling_row(sessions[usize::from(control == OpenSiblingB)], cx);
         }
         if control == LocalDrafts {
             let reader = d.focused_peer(cx)?;
@@ -3770,7 +3787,7 @@ impl Control {
             return (reader.read(cx).can_close(cx) && !d.closing())
                 .then(|| format!("return-local-{}", reader.entity_id()));
         }
-        if !d.sidebar
+        if !d.state(cx).sidebar
             || (d.state(cx).covered() && !d.visible_find(cx))
             || !d.submissions.read(cx).online
             || d.closing()
@@ -3780,7 +3797,9 @@ impl Control {
         let tab = d.tabs.get(&d.state(cx).active)?;
         let rows = &d.model.read(cx).snapshot.sessions;
         match control {
-            Activity | HoverActivity if !d.activity && d.state(cx).popover.is_none() => {
+            Activity | HoverActivity
+                if !d.sidebar.read(cx).activity && d.state(cx).popover.is_none() =>
+            {
                 Some("sidebar-Activity".into())
             }
             HoverCurrent | HoverOther if d.state(cx).popover.is_none() => {
@@ -3791,7 +3810,7 @@ impl Control {
                 let id = &matching.next()?.id;
                 matching.next().is_none().then(|| format!("session-{id}"))
             }
-            Settings if d.activity && d.state(cx).popover.is_none() => {
+            Settings if d.sidebar.read(cx).activity && d.state(cx).popover.is_none() => {
                 Some("sidebar-Activity".into())
             }
             Attention | LastActivity
@@ -3816,15 +3835,17 @@ impl Control {
             Archived if d.state(cx).popover.is_none() && rows.is_empty() => Some("archive".into()),
             Undo if d.state(cx).popover.is_none()
                 && rows.is_empty()
-                && !d.sidebar_state.undo.driver_pending() =>
+                && !d.sidebar.read(cx).sidebar_state.undo.driver_pending() =>
             {
-                let (_, token, _) = d.driver_offer()?;
+                let (_, token, _) = d.sidebar.read(cx).driver_offer()?;
                 Some(format!("undo-archive-{token}"))
             }
-            QuickPeerArchive if d.activity && d.state(cx).popover.is_none() => {
-                Some(d.driver_activity_archive(None, cx)?.0)
+            QuickPeerArchive if d.sidebar.read(cx).activity && d.state(cx).popover.is_none() => {
+                Some(d.sidebar.read(cx).driver_activity_archive(None, cx)?.0)
             }
-            SourceMenu | MarkSourceUnread if d.activity && tab.session.is_none() => {
+            SourceMenu | MarkSourceUnread
+                if d.sidebar.read(cx).activity && tab.session.is_none() =>
+            {
                 let [row] = rows.as_slice() else { return None };
                 if row.unread || row.project_id.is_none() {
                     return None;
@@ -3838,7 +3859,10 @@ impl Control {
                 }
             }
             NewInHostA if d.state(cx).popover.is_none() => {
-                let (key, _) = d.driver_project_heading(desktop_pair::HOST)?;
+                let (key, _) = d
+                    .sidebar
+                    .read(cx)
+                    .driver_project_heading(desktop_pair::HOST)?;
                 Some(format!("new-in-{key}"))
             }
             OpenHostA | OpenHostB | HostAIds | HostBMenu if d.state(cx).popover.is_none() => {
@@ -3847,7 +3871,11 @@ impl Control {
                 } else {
                     desktop_pair::OTHER
                 };
-                let row = d.driver_activity_archive(Some(label), cx)?.0;
+                let row = d
+                    .sidebar
+                    .read(cx)
+                    .driver_activity_archive(Some(label), cx)?
+                    .0;
                 if control == HostBMenu {
                     Some(format!(
                         "session-menu-peer-{}",
@@ -3864,7 +3892,7 @@ impl Control {
                 Some("copy-archive-session".into())
             }
             ReadPeerArchive | PeerArchiveIds | RestorePeer if d.state(cx).popover.is_none() => {
-                let (_, _, _, row) = d.driver_archive_group()?;
+                let (_, _, _, row) = d.sidebar.read(cx).driver_archive_group()?;
                 let action = if control == RestorePeer {
                     "restore"
                 } else {
@@ -3885,7 +3913,7 @@ impl Control {
                 Some(format!("{action}-{}", entry.details.session_id))
             }
             Hover | QuickArchive | SessionMenu | Open
-                if d.activity && d.state(cx).popover.is_none() =>
+                if d.sidebar.read(cx).activity && d.state(cx).popover.is_none() =>
             {
                 let [row] = rows.as_slice() else { return None };
                 if control == SessionMenu && tab.session.as_ref() != Some(&row.id) {
@@ -3948,7 +3976,7 @@ impl Control {
                         s.archive.is_none() && s.running_delegated_tasks == Some(2)
                     })
                     && if self != Self::Archive(ArchiveControl::CancelWait) {
-                        d.editing_session()
+                        d.sidebar.read(cx).editing_session()
                             && matches!(&d.state(cx).popover, Some(super::Popover::Session(id)) if tab.session.as_ref() == Some(id))
                     } else {
                         d.state(cx).popover.is_none() && self.action_id(d, cx).is_some()

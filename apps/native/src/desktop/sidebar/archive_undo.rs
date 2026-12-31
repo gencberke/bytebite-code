@@ -247,7 +247,7 @@ struct Visible<'a> {
     peer: Option<&'a crate::remote::archive::Archived>,
 }
 
-impl Desktop {
+impl Sidebar {
     fn latest_archive(&self) -> Option<Visible<'_>> {
         let now = Instant::now();
         let undo = &self.sidebar_state.undo;
@@ -286,25 +286,26 @@ impl Desktop {
     }
 
     pub(super) fn send_archive(&mut self, command: Command, title: String, cx: &mut Cx) -> bool {
-        let selected = (!self.state(cx).covered() || self.visible_find(cx))
-            && self.tabs.get(&self.state(cx).active).is_some_and(|t| {
-                t.session.is_some() && t.session.as_deref() == command.session_id()
-            });
+        let selected = (!self.state(cx).covered() || self.state(cx).find)
+            && self.state(cx).session.is_some()
+            && self.state(cx).session.as_deref() == command.session_id();
         let Some(target) = self.sidebar_state.undo.begin_archive(
             &command,
-            &self.model.read(cx).snapshot.epoch,
-            self.model.read(cx).snapshot.sequence,
+            &self.services.model.read(cx).snapshot.epoch,
+            self.services.model.read(cx).snapshot.sequence,
             title,
-            selected.then_some((self.state(cx).active, self.navigation.revision)),
+            selected.then_some((self.state(cx).active, self.state(cx).navigation_revision)),
         ) else {
-            self.notices.show(BUSY.into(), cx);
+            self.services.notices.show(BUSY.into(), cx);
             cx.notify();
             return false;
         };
-        if self
-            .submissions
-            .send_observed(Purpose::SessionAction, command, Some(target), cx)
-        {
+        if self.services.submissions.send_observed(
+            Purpose::SessionAction,
+            command,
+            Some(target),
+            cx,
+        ) {
             true
         } else {
             self.sidebar_state.undo.archive = None;
@@ -315,14 +316,19 @@ impl Desktop {
     pub(in crate::desktop) fn release_undo_focus(&mut self, window: &mut Window, cx: &mut Cx) {
         if let Some(focus) = self.sidebar_state.undo.focus.take()
             && focus.is_focused(window)
-            && (self.sidebar || self.sidebar_peeking())
+            && (self.state(cx).sidebar || self.sidebar_peeking())
             && !self.state(cx).on_remote_tab()
         {
             self.archive_heading.focus(window, cx);
         }
     }
 
-    pub(in crate::desktop) fn settle_archive_undo(&mut self, window: &mut Window, cx: &mut Cx) {
+    pub(in crate::desktop) fn publish_undo(
+        &mut self,
+        revision: u64,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) -> Option<String> {
         let published = self.sidebar_state.undo.publish(Instant::now());
         if published || self.sidebar_state.undo.offer.is_none() {
             self.release_undo_focus(window, cx);
@@ -348,26 +354,14 @@ impl Desktop {
             }));
             cx.notify();
         }
-        if let Some(session) = undo.reopen(self.navigation.revision)
-            && self.submissions.read(cx).online
-            && !self.closing()
-            && !self.state(cx).covered()
-            && self.state(cx).popover.is_none()
-            && !self.pages.is_expanded()
-            && self.can_select_tab(cx)
-            && self
-                .model
-                .read(cx)
-                .session(&session)
-                .is_some_and(|s| s.archive.is_none() && s.side_chat_parent_id.is_none())
-        {
-            // Keep the fallback tab and its draft intact.
-            self.open(Some(session), true, window, cx);
-        }
+        undo.reopen(revision)
     }
 
     fn undo_archive(&mut self, expected: &str, window: &mut Window, cx: &mut Cx) {
-        if self.closing() || self.state(cx).popover.is_some() || self.state(cx).on_remote_tab() {
+        if self.services.submissions.read(cx).closing()
+            || self.state(cx).popover.is_some()
+            || self.state(cx).on_remote_tab()
+        {
             return;
         }
         let Some(offer) = self.latest_archive().filter(|p| p.token == expected) else {
@@ -380,7 +374,7 @@ impl Desktop {
             }
             return;
         }
-        if !self.submissions.read(cx).online {
+        if !self.services.submissions.read(cx).online {
             return;
         }
         let undo = &mut self.sidebar_state.undo;
@@ -388,24 +382,32 @@ impl Desktop {
         let Some(offer) = undo.offered(now).filter(|p| p.token == expected) else {
             return;
         };
-        if self.model.read(cx).session(&offer.session).is_some()
+        if self
+            .services
+            .model
+            .read(cx)
+            .session(&offer.session)
+            .is_some()
             || self.archive.read(cx).restoring(&offer.session)
         {
             return;
         }
         if undo.busy() {
-            self.notices.show(BUSY.into(), cx);
+            self.services.notices.show(BUSY.into(), cx);
             cx.notify();
             return;
         }
         let session = offer.session.clone();
         if let Some((command, target)) =
-            undo.begin_restore(expected, &self.model.read(cx).snapshot.epoch, now)
+            undo.begin_restore(expected, &self.services.model.read(cx).snapshot.epoch, now)
         {
             let token = command.id().to_owned();
-            let sent =
-                self.submissions
-                    .send_observed(Purpose::UndoArchive, command, Some(target), cx);
+            let sent = self.services.submissions.send_observed(
+                Purpose::UndoArchive,
+                command,
+                Some(target),
+                cx,
+            );
             if sent {
                 self.release_undo_focus(window, cx);
                 self.archive.update(cx, |archive, cx| {

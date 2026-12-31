@@ -12,7 +12,7 @@ mod binding;
 mod close;
 mod control;
 pub(super) use control::matches_control;
-mod fork;
+pub(super) mod fork;
 mod inherited;
 mod relatives;
 mod side;

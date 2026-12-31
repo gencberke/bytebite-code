@@ -42,59 +42,29 @@ pub(super) enum Peek {
     Withdrawn,
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn status_body(
-        &self,
-        content: impl IntoElement,
-        position: Option<StatusPosition>,
-        cx: &Cx,
-    ) -> AnyElement {
-        let Some(position) = position else {
-            return content.into_any_element();
-        };
-        let mut body = row()
-            .relative()
-            .flex_1()
-            .min_h_0()
-            .items_stretch()
-            .overflow_hidden();
-        let show = !self.sidebar_peeking();
-        if position == StatusPosition::Rail {
-            body = body.child(
-                column()
-                    .flex_shrink_0()
-                    .w(px(RAIL))
-                    .justify_end()
-                    .when(show, |d| d.child(self.status_controls(position, cx))),
-            );
-        }
-        body.child(column().flex_1().min_h_0().child(content))
-            .when(show && position == StatusPosition::Bottom, |d| {
-                d.child(self.status_controls(position, cx))
-            })
-            .into_any_element()
-    }
-
+impl Sidebar {
     pub(in crate::desktop) fn sidebar_peeking(&self) -> bool {
         matches!(self.sidebar_state.peek, Peek::Open | Peek::Withdrawn)
     }
 
     pub(in crate::desktop) fn can_peek(&self, w: &mut Window, cx: &mut Cx) -> bool {
-        !self.sidebar
-            && !self.closing()
-            && self.external.is_none()
+        !self.state(cx).sidebar
+            && !self.services.submissions.read(cx).closing()
+            && !self.state(cx).importing
             && !self.state(cx).onboarding()
-            && self.search.is_none()
+            && !self.state(cx).searching
             && self.state(cx).popover != Some(Popover::Shortcuts)
             && w.is_visible()
             && w.is_window_active()
-            && !self.attachment_open(cx)
-            && !self.modal_blocks_input(w, cx)
-            && !self.state(cx).visible_tabs(&self.tabs).any(|key| {
-                self.tabs
-                    .get(&key)
-                    .is_some_and(|tab| tab.media.read(cx).gallery_open())
-            })
+            && !self.state(cx).attachment
+            && !window_state::modal_blocks_input(
+                &self.services.window_state,
+                self.state(cx).expanded,
+                self.state(cx).gallery,
+                w,
+                cx,
+            )
+            && !self.state(cx).gallery
     }
 
     // Cover transitions can be discovered during layout. Only change the
@@ -102,7 +72,7 @@ impl Desktop {
     pub(in crate::desktop) fn retire_sidebar_peek(&mut self, w: &mut Window, cx: &mut Cx) {
         self.sidebar_state.peek = Peek::Closed;
         cx.defer_in(w, |this, _, cx| {
-            if !this.sidebar && !this.sidebar_peeking() {
+            if !this.state(cx).sidebar && !this.sidebar_peeking() {
                 this.archive.update(cx, |v, cx| v.set_tray(false, cx));
             }
         });
@@ -121,7 +91,7 @@ impl Desktop {
         self.sidebar_state.peek = if w.mouse_position().x >= px(0.)
             && w.mouse_position().x.as_f32() < EDGE
             && w.mouse_position().y.as_f32()
-                >= if self.submissions.read(cx).online {
+                >= if self.services.submissions.read(cx).online {
                     chrome::BAR
                 } else {
                     2. * chrome::BAR
@@ -211,14 +181,16 @@ impl Desktop {
     pub(in crate::desktop) fn sidebar_edge(
         &self,
         area: Div,
+        footer: Div,
         window: &mut Window,
         cx: &mut Cx,
     ) -> Div {
         if !self.can_peek(window, cx) {
             return area;
         }
-        let width = (self.sidebar_width + EDGE).min(window.viewport_size().width.as_f32());
-        let top = if self.submissions.read(cx).online {
+        let width =
+            (self.state(cx).sidebar_width + EDGE).min(window.viewport_size().width.as_f32());
+        let top = if self.services.submissions.read(cx).online {
             chrome::BAR
         } else {
             2. * chrome::BAR
@@ -272,7 +244,7 @@ impl Desktop {
                             && this.state(cx).popover.is_none()
                             && this.can_peek(w, cx)
                         {
-                            this.pages.cover();
+                            cx.emit(SidebarEvent::CoverPages);
                             this.sidebar_state.peek = Peek::Open;
                             cx.notify();
                         }
@@ -300,7 +272,7 @@ impl Desktop {
                         .size_full()
                         .overflow_hidden()
                         .bg(Palette::current(cx).sidebar)
-                        .child(self.sidebar_view(window, cx).w_full()),
+                        .child(frame(cx.entity(), footer, cx)),
                 ),
         )
     }

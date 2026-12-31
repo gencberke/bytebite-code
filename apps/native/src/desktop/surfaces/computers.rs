@@ -42,9 +42,14 @@ impl Listed {
 
     fn current(&self, desktop: &Desktop, peer: &crate::remote::Peer, cx: &Cx) -> bool {
         match self {
-            Self::Active { epoch, session } => desktop.listed_peer(peer, epoch, session, cx),
-            Self::Project(start) => desktop.listed_project(peer, start),
-            Self::Archived(row) => &row.peer == peer && desktop.listed_archive(row, cx),
+            Self::Active { epoch, session } => desktop
+                .sidebar
+                .read(cx)
+                .listed_peer(peer, epoch, session, cx),
+            Self::Project(start) => desktop.sidebar.read(cx).listed_project(peer, start),
+            Self::Archived(row) => {
+                &row.peer == peer && desktop.sidebar.read(cx).listed_archive(row, cx)
+            }
             Self::Search(hit) => {
                 &hit.peer == peer
                     && desktop
@@ -191,9 +196,9 @@ impl Desktop {
                     self.open_related_reader(peer.clone(), label, destination, window, cx)
                 {
                     match target {
-                        Some(Listed::Project(start)) => {
-                            self.sidebar_state.project_starts.remember(&peer, start)
-                        }
+                        Some(Listed::Project(start)) => self.sidebar.update(cx, |s, _| {
+                            s.sidebar_state.project_starts.remember(&peer, start)
+                        }),
                         Some(Listed::Search(choice)) => {
                             self.search_picks.remember_peer(
                                 &choice.grant,
@@ -392,15 +397,19 @@ impl Desktop {
             self.next_tab += 1;
         }
         if let Some(Listed::Project(start)) = &target {
-            self.sidebar_state
-                .project_starts
-                .remember(&peer, start.clone());
+            self.sidebar.update(cx, |s, _| {
+                s.sidebar_state
+                    .project_starts
+                    .remember(&peer, start.clone())
+            });
         }
         if let Some(Listed::Search(choice)) = &target {
             self.search_picks
                 .remember_peer(&choice.grant, &choice.query, &choice.session);
         }
-        self.sidebar_state.visiting_archive = destination.archived;
+        self.sidebar.update(cx, |s, _| {
+            s.sidebar_state.visiting_archive = destination.archived
+        });
         self.mount_reader(
             key,
             peer,
@@ -447,7 +456,9 @@ impl Desktop {
             );
             seed(&mut view);
             if sibling.is_none() {
-                self.sidebar_state.transfer_to_reader(&peer, &mut view);
+                self.sidebar.update(cx, |s, _| {
+                    s.sidebar_state.transfer_to_reader(&peer, &mut view)
+                });
             }
             view.set_window_visible(self.usage_watch.visible, cx);
             view
@@ -484,11 +495,13 @@ impl Desktop {
                 if this.reader_for(key) != Some(source) {
                     return;
                 }
-                let archive = this.sidebar_state.visiting_archive
-                    && this.sidebar
+                let archive = this.sidebar.read(cx).sidebar_state.visiting_archive
+                    && this.state(cx).sidebar
                     && this.archive.read(cx).tray().is_some();
                 match event {
-                    PeerEvent::Archived(row) => this.confirm_peer_archive(row.clone(), window, cx),
+                    PeerEvent::Archived(row) => this.sidebar.update(cx, |rail, cx| {
+                        rail.confirm_peer_archive(row.clone(), window, cx)
+                    }),
                     _ if this.state(cx).focused_tab() != key => return,
                     PeerEvent::Edited => {
                         this.navigation.revision += 1;
@@ -498,7 +511,11 @@ impl Desktop {
                     PeerEvent::Close => {
                         this.sync_surface(window, cx);
                         if archive {
-                            this.archive_heading.focus(window, cx);
+                            this.sidebar
+                                .read(cx)
+                                .archive_heading
+                                .clone()
+                                .focus(window, cx);
                         } else {
                             this.focus_editor(window, cx);
                         }

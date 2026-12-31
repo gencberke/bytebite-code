@@ -81,7 +81,8 @@ impl Desktop {
                         Delivery::Events(events) => this.apply(events, window, cx),
                         Delivery::Offline => {
                             this.submissions.update(cx, |sub, _| sub.online = false);
-                            this.sidebar_state.undo.disconnect();
+                            this.sidebar
+                                .update(cx, |s, _| s.sidebar_state.undo.disconnect());
                             this.responses.cancel_question_advances();
                             let mut interrupted = false;
                             for tab in this.tabs.values_mut() {
@@ -214,8 +215,10 @@ impl Desktop {
             || self.model.read(cx).snapshot.sequence != model.snapshot.sequence;
         // An unchanged subscription cannot hide a different archive occurrence.
         if reload_history {
-            self.release_undo_focus(window, cx);
-            self.sidebar_state.undo = Default::default();
+            self.sidebar
+                .update(cx, |rail, cx| rail.release_undo_focus(window, cx));
+            self.sidebar
+                .update(cx, |s, _| s.sidebar_state.undo = Default::default());
         }
         let new_epoch = self.model.read(cx).snapshot.epoch != model.snapshot.epoch;
         self.model.update(cx, |current, _| *current = model);
@@ -229,8 +232,11 @@ impl Desktop {
             sub.task_stops
                 .observed(self.model.read(cx).snapshot.sequence)
         });
-        let sidebar_changed = self.observe_sidebar_choices(new_epoch, cx);
-        self.refresh_activity_checkouts(cx);
+        let sidebar_changed = self
+            .sidebar
+            .update(cx, |rail, cx| rail.observe_sidebar_choices(new_epoch, cx));
+        self.sidebar
+            .update(cx, |rail, cx| rail.refresh_activity_checkouts(cx));
         self.awake
             .sync(&self.model.read(cx).settings, &self.model.read(cx).snapshot);
         self.reconcile_panels(!new_epoch, cx);

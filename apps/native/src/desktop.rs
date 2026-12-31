@@ -19,12 +19,23 @@ mod lifetime;
 mod menus;
 mod navigation;
 use bytebite_code_native::notices::{NoticeSink, Notices};
+mod archive_wait;
 mod pages;
 mod primitives;
 mod readers;
 mod recovery;
 mod requests;
 mod sidebar;
+mod sidebar_events;
+mod status;
+use sidebar::{Sidebar, SidebarEvent};
+#[derive(Clone)]
+struct Services {
+    model: Entity<Model>,
+    window_state: Entity<WindowState>,
+    submissions: Entity<Submissions>,
+    notices: Entity<Notices>,
+}
 mod surfaces;
 use bytebite_code_native::submissions::{Submissions, Submit};
 mod usage_watch;
@@ -257,19 +268,10 @@ pub struct Desktop {
     next_tab: TabId,
     navigation: navigation::Navigation,
     window_layout: window_layout::Store,
-    sidebar: bool,
-    sidebar_width: f32,
+    sidebar: Entity<Sidebar>,
     panel_width: f32,
     drag: Option<chrome::Resize>,
     file_drag: Option<intake::Drag>,
-    activity: bool,
-    collapsed: HashSet<String>,
-    show_counts: HashMap<String, usize>,
-    sidebar_state: sidebar::State,
-    sidebar_rows: Vec<sidebar::Row>,
-    sidebar_clock: Option<(i64, Task<()>)>,
-    sidebar_list: ListState,
-    session_rows: Entity<sidebar::SessionRows>,
     #[cfg(feature = "driver")]
     render_count: u64,
     #[cfg(feature = "driver")]
@@ -280,8 +282,6 @@ pub struct Desktop {
     composer_renders: std::cell::Cell<u64>,
     details: Option<details::State>,
     sidebar_toggle: FocusHandle,
-    peek_focus: FocusHandle,
-    session_menu_rename: FocusHandle,
     escape_press: chrome::EscapePress,
     _stop_keys: gpui::Subscription,
     escape: Option<chrome::StopConfirmation>,
@@ -297,7 +297,6 @@ pub struct Desktop {
     search: Option<Entity<SearchView>>,
     search_picks: crate::search::Picks,
     pages: pages::Cards,
-    archive_heading: FocusHandle,
     focus: FocusHandle,
 }
 
@@ -308,7 +307,7 @@ impl Desktop {
             return;
         }
         self.flush_drafts(cx);
-        self.flush_layout();
+        self.flush_layout(cx);
         self.pages.clear();
         self.awake.end();
     }
@@ -359,11 +358,19 @@ impl Desktop {
                 let directory = grants.borrow_and_update().clone();
                 if this
                     .update_in(cx, |this, window, cx| {
-                        activity::preview::check_grant(this, directory.as_ref(), cx);
-                        this.check_archive_grants(directory.as_ref(), cx);
+                        this.sidebar.update(cx, |s, cx| {
+                            activity::preview::check_grant(s, directory.as_ref(), cx)
+                        });
+                        this.sidebar.update(cx, |rail, cx| {
+                            rail.check_archive_grants(directory.as_ref(), cx)
+                        });
                         if let Some(directory) = directory.as_ref() {
                             this.remote_drafts.reconcile(directory);
-                            this.check_activity_grants(directory, cx);
+                            for view in this.mounted_readers() {
+                                view.update(cx, |v, _| v.clear_read_marks(Some(directory)));
+                            }
+                            this.sidebar
+                                .update(cx, |rail, cx| rail.check_activity_grants(directory, cx));
                             this.retire_readers(Some(directory), window, cx);
                         }
                     })
@@ -511,11 +518,17 @@ impl Desktop {
                     return;
                 }
                 if let PreferencesEvent::SidebarSubmitted { token, value } = event {
-                    this.sidebar_submitted(token.clone(), value.clone(), cx);
+                    this.sidebar.update(cx, |rail, cx| {
+                        rail.sidebar_submitted(token.clone(), value.clone(), cx)
+                    });
                     return;
                 }
                 if matches!(event, PreferencesEvent::SigningOut) {
-                    this.suspend_activity_for_sign_out(cx);
+                    for view in this.mounted_readers() {
+                        view.update(cx, |v, _| v.clear_read_marks(None));
+                    }
+                    this.sidebar
+                        .update(cx, |rail, cx| rail.suspend_activity_for_sign_out(cx));
                     this.remote_drafts = Default::default();
                     this.retire_readers(None, window, cx);
                     return;
@@ -560,6 +573,52 @@ impl Desktop {
                 .setting("firstRun.completed")
                 .and_then(|v| v.as_bool())
                 != Some(true);
+        let model = cx.new(|_| model);
+        let window_state = cx.new(|_| WindowState {
+            setup_pending,
+            sidebar: layout.saved.sidebar,
+            sidebar_width: layout.saved.sidebar_width,
+            ..Default::default()
+        });
+        let services = Services {
+            model: model.clone(),
+            window_state: window_state.clone(),
+            submissions: submissions.clone(),
+            notices: notices.clone(),
+        };
+        let sidebar_toggle = cx.focus_handle().tab_stop(true);
+        let rail = cx.new(|cx| Sidebar {
+            services,
+            host: host.clone(),
+            remote: remote.clone(),
+            archive: archive.clone(),
+            preferences: preferences.clone(),
+            sidebar_toggle: sidebar_toggle.clone(),
+            focus: focus.clone(),
+            activity,
+            collapsed: layout.saved.collapsed,
+            show_counts: HashMap::new(),
+            sidebar_rows: vec![],
+            sidebar_clock: None,
+            sidebar_state: sidebar::State::new(layout.filters),
+            sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
+            session_rows: sidebar::SessionRows::new(cx),
+            peek_focus: cx.focus_handle(),
+            session_menu_rename: cx.focus_handle().tab_stop(true),
+            archive_heading: cx.focus_handle().tab_stop(true),
+        });
+        cx.subscribe_in(&rail, window, |this, _, event: &SidebarEvent, w, cx| {
+            this.sidebar_event(event, w, cx)
+        })
+        .detach();
+        cx.observe(&rail, |_, _, cx| cx.notify()).detach();
+        // The clock, navigation and engine changes can all affect the cached
+        // list. Text-only changes notify the transcript alone.
+        let rows = rail.read(cx).session_rows.entity_id();
+        cx.observe(&cx.entity(), move |_, _, cx| {
+            App::notify(cx, rows);
+        })
+        .detach();
         let mut this = Self {
             external: None,
             responses: Default::default(),
@@ -578,13 +637,15 @@ impl Desktop {
             ),
             app_updates: host.app_updates(
                 bytebite_code_native_client::app_updates::Channel::saved(
-                    model.setting(bytebite_code_native_client::app_updates::CHANNEL),
+                    model
+                        .read(cx)
+                        .setting(bytebite_code_native_client::app_updates::CHANNEL),
                 ),
             ),
             upgrade_notice: host.show_upgrade_notice(),
             host,
             composers,
-            model: cx.new(|_| model),
+            model,
             _connection: connection,
             _receive: receive,
             submissions,
@@ -611,19 +672,10 @@ impl Desktop {
             next_tab: 1,
             navigation: navigation::Navigation::default(),
             window_layout: window_layout::Store::new(layout.saved.frame),
-            sidebar: layout.saved.sidebar,
-            sidebar_width: layout.saved.sidebar_width,
+            sidebar: rail,
             panel_width: layout.saved.panel_width,
             drag: None,
             file_drag: None,
-            activity,
-            collapsed: layout.saved.collapsed,
-            show_counts: HashMap::new(),
-            sidebar_rows: vec![],
-            sidebar_clock: None,
-            sidebar_state: sidebar::State::new(layout.filters),
-            sidebar_list: ListState::new(0, ListAlignment::Top, px(240.)),
-            session_rows: sidebar::SessionRows::new(cx),
             #[cfg(feature = "driver")]
             render_count: 0,
             #[cfg(feature = "driver")]
@@ -633,19 +685,14 @@ impl Desktop {
             #[cfg(feature = "driver")]
             composer_renders: Default::default(),
             details: None,
-            sidebar_toggle: cx.focus_handle().tab_stop(true),
-            peek_focus: cx.focus_handle(),
-            session_menu_rename: cx.focus_handle().tab_stop(true),
+            sidebar_toggle,
             escape_press: chrome::EscapePress::Up,
             _stop_keys: Self::watch_stop_keys(window, cx),
             escape: None,
             scene,
             archive,
             preferences,
-            window_state: cx.new(|_| WindowState {
-                setup_pending,
-                ..Default::default()
-            }),
+            window_state,
             inspector,
             show_inspector: false,
             panel_store: Default::default(),
@@ -655,7 +702,6 @@ impl Desktop {
             search: None,
             search_picks: Default::default(),
             pages,
-            archive_heading: cx.focus_handle().tab_stop(true),
             focus,
         };
         this.rebuild_sidebar(cx);
@@ -673,8 +719,10 @@ impl Desktop {
             this.sync_attachments(window, cx);
             let visible = visibility == WindowVisibility::Visible;
             if !visible {
-                this.dismiss_session_preview(cx);
-                this.close_sidebar_peek(window, cx);
+                this.sidebar
+                    .update(cx, |rail, cx| rail.dismiss_session_preview(cx));
+                this.sidebar
+                    .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
             }
             this.sync_window_reads(visible, cx);
             this.notifications
@@ -688,8 +736,10 @@ impl Desktop {
                 .foreground(window.is_window_active() && window.is_visible());
             if !window.is_window_active() {
                 this.pause_updated_notice();
-                this.dismiss_session_preview(cx);
-                this.close_sidebar_peek(window, cx);
+                this.sidebar
+                    .update(cx, |rail, cx| rail.dismiss_session_preview(cx));
+                this.sidebar
+                    .update(cx, |rail, cx| rail.close_sidebar_peek(window, cx));
                 this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
@@ -700,7 +750,8 @@ impl Desktop {
             if window.is_window_active() {
                 this.refresh_detail_changes(true, cx);
                 this.check_accounts_on_focus(cx);
-                this.refresh_activity_checkouts(cx);
+                this.sidebar
+                    .update(cx, |rail, cx| rail.refresh_activity_checkouts(cx));
             }
             if window.is_window_active() && !cfg!(feature = "acceptance") {
                 this.preferences
@@ -937,7 +988,8 @@ impl Desktop {
         for event in events {
             let change = self.model.read(cx).change(&event);
             self.observe_request_change(&event, window, cx);
-            self.sidebar_state.undo.observe(&event);
+            self.sidebar
+                .update(cx, |s, _| s.sidebar_state.undo.observe(&event));
             use EngineUpdate::*;
             match &event.update {
                 CheckoutSwitched { .. } => self.before_checkout(cx),
@@ -986,8 +1038,10 @@ impl Desktop {
             }
             if let Some(session) = change.active_summary {
                 if change.appeared || change.restored || change.moved {
-                    batch.new_activity_workspace |=
-                        self.new_activity_workspace(&session.workspace, cx);
+                    batch.new_activity_workspace |= self
+                        .sidebar
+                        .read(cx)
+                        .new_activity_workspace(&session.workspace, cx);
                 }
                 if let Some((&key, tab)) = self.tabs.iter_mut().find(|(_, t)| {
                     t.archive
@@ -1114,7 +1168,10 @@ impl Desktop {
                 cx,
             );
         }
-        let sidebar = self.observe_sidebar_choices(false, cx) || changes.summaries;
+        let sidebar = self
+            .sidebar
+            .update(cx, |rail, cx| rail.observe_sidebar_choices(false, cx))
+            || changes.summaries;
         if changes.archive {
             self.archive.update(cx, |archive, cx| archive.refresh(cx));
         }
@@ -1150,9 +1207,11 @@ impl Desktop {
             for k in gone {
                 let before = self.navigation.revision;
                 self.retire_tab(k, window, cx);
-                self.sidebar_state
-                    .undo
-                    .follow_close(k, before, self.navigation.revision);
+                self.sidebar.update(cx, |s, _| {
+                    s.sidebar_state
+                        .undo
+                        .follow_close(k, before, self.navigation.revision)
+                });
             }
             self.settle_archive_undo(window, cx);
         }
@@ -1162,7 +1221,8 @@ impl Desktop {
         });
         self.observe_status_requests(false, cx);
         if changes.checkout_or_terminal_turn || new_activity_workspace {
-            self.refresh_activity_checkouts(cx);
+            self.sidebar
+                .update(cx, |rail, cx| rail.refresh_activity_checkouts(cx));
         }
         if sidebar {
             self.sync_branches(window, cx);

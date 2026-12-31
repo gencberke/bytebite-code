@@ -5,6 +5,19 @@ use super::*;
 pub(super) struct WindowState {
     pub layout: navigation::Layout,
     pub active: TabId,
+    pub sidebar: bool,
+    pub sidebar_width: f32,
+    pub switching_peer: bool,
+    pub session: Option<String>,
+    pub draft: bool,
+    pub archive: Option<ArchiveSelection>,
+    pub peer_selection: Option<(crate::remote::Peer, crate::peer::Destination)>,
+    pub reader: Option<WeakEntity<PeerView>>,
+    pub navigation_revision: u64,
+    pub find: bool,
+    pub attachment: bool,
+    pub gallery: bool,
+    pub expanded: bool,
     pub remote: Option<TabId>,
     pub library: bool,
     pub settings: bool,
@@ -24,6 +37,9 @@ impl Desktop {
 }
 
 impl WindowState {
+    pub fn ordinary_session(&self) -> Option<&str> {
+        self.session.as_deref().filter(|_| self.archive.is_none())
+    }
     pub fn close_menu(&mut self) -> Option<Popover> {
         self.menu_trigger = None;
         self.menu_return = None;
@@ -101,4 +117,10 @@ pub(super) fn modal_blocks_input(
         || (!state.conversation_replaced() && expanded)
         || (!state.covered() && state.popover.is_none() && gallery)
         || (window.root::<gpui_component::Root>().is_some() && window.has_active_dialog(cx))
+}
+
+pub(super) struct ArchiveSelection {
+    pub epoch: String,
+    pub observed: u32,
+    pub archived_at_ms: f64,
 }

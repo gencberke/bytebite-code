@@ -52,7 +52,7 @@ impl State {
     }
 }
 
-impl Desktop {
+impl Sidebar {
     fn show_sidebar_choice(&mut self, cx: &mut Cx) {
         let choice = self.sidebar_state.choices.latest();
         self.preferences
@@ -88,7 +88,7 @@ impl Desktop {
         if self.sidebar_state.choices.receipt(
             token,
             accepted.then_some(through),
-            self.model.read(cx).snapshot.sequence,
+            self.services.model.read(cx).snapshot.sequence,
         ) {
             self.show_sidebar_choice(cx);
         }
@@ -101,7 +101,7 @@ impl Desktop {
         let changed = if reset {
             !std::mem::take(&mut choices.pending).is_empty()
         } else {
-            choices.observe(self.model.read(cx).snapshot.sequence)
+            choices.observe(self.services.model.read(cx).snapshot.sequence)
         };
         if changed {
             self.preferences

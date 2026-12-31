@@ -420,7 +420,9 @@ impl Desktop {
             }
             SidebarSetting { .. } | Preferences => {
                 if purpose != Preferences {
-                    self.sidebar_receipt(token, &result, through, cx);
+                    self.sidebar.update(cx, |rail, cx| {
+                        rail.sidebar_receipt(token, &result, through, cx)
+                    });
                 }
                 self.sync_configuration(cx);
                 if !matches!(purpose, SidebarSetting { preferences: false })
@@ -509,11 +511,22 @@ impl Desktop {
                         .update(cx, |archive, cx| archive.receipt(token, &result, cx));
                 }
                 // An archive can belong to both Undo and the still-open dialog.
-                if self.sidebar_state.undo.receipt(token, &result) {
+                if self
+                    .sidebar
+                    .update(cx, |s, _| s.sidebar_state.undo.receipt(token, &result))
+                {
                     self.settle_archive_undo(window, cx);
                 }
                 if purpose == SessionAction {
-                    return self.session_action_receipt(token, &result, window, cx);
+                    if let Some(dismiss) = self
+                        .sidebar
+                        .update(cx, |s, cx| s.session_action_receipt(token, &result, cx))
+                    {
+                        if dismiss && self.dismiss(cx) && self.focus.is_focused(window) {
+                            self.focus_editor(window, cx);
+                        }
+                        return;
+                    }
                 }
             }
             Queue => {

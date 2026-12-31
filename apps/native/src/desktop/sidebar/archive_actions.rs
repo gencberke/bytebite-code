@@ -26,7 +26,7 @@ pub(super) struct Offer {
     _expiry: Task<()>,
 }
 
-impl Desktop {
+impl Sidebar {
     pub(super) fn archive_peer_activity(
         &mut self,
         candidate: &ArchiveCandidate,
@@ -36,7 +36,7 @@ impl Desktop {
         let peer = &candidate.peer;
         let session = &candidate.session;
         if !self.activity
-            || self.closing()
+            || self.services.submissions.read(cx).closing()
             || self.state(cx).popover.is_some()
             || !peer.manage()
             || !self.listed_peer(peer, &candidate.epoch, session, cx)
@@ -80,7 +80,7 @@ impl Desktop {
                     ResultState::Unknown => "Archive could not be confirmed. Check the remote computer before trying again.",
                     ResultState::Stale => "The session or its access changed. Check Activity and try again.",
                 };
-                this.notices.show(message.into(), cx);
+                this.services.notices.show(message.into(), cx);
                 cx.notify();
             });
         }).detach();
@@ -111,7 +111,7 @@ impl Desktop {
                 let Some(left) = until.checked_duration_since(Instant::now()) else {
                     return;
                 };
-                if this.closing()
+                if this.services.submissions.read(cx).closing()
                     || !this.remote.readable(&row.peer)
                     || this.restoring_peer(&row)
                     || this.archive_superseded(&row, observed)
@@ -181,7 +181,7 @@ impl Desktop {
             let offer = offers.remove(index);
             if offer.focus.is_focused(window)
                 && !self.state(cx).on_remote_tab()
-                && (self.sidebar || self.sidebar_peeking())
+                && (self.state(cx).sidebar || self.sidebar_peeking())
             {
                 self.archive_heading.focus(window, cx);
             }

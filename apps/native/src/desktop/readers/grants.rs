@@ -89,10 +89,12 @@ impl Desktop {
             let remote = focus.filter(|&key| self.readers.contains(key));
             self.window_state
                 .update(cx, |state, _| state.remote = remote);
-            self.sidebar_state.visiting_archive = self
-                .readers
-                .selected(self.state(cx).remote)
-                .is_some_and(|(_, t)| t.archived);
+            self.sidebar.update(cx, |s, cx| {
+                s.sidebar_state.visiting_archive = self
+                    .readers
+                    .selected(self.state(cx).remote)
+                    .is_some_and(|(_, t)| t.archived)
+            });
             if !self.state(cx).on_remote_tab() {
                 self.window_state
                     .update(cx, |state, _| state.active = focus.unwrap_or_default());

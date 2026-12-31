@@ -72,7 +72,7 @@ pub(super) enum Load {
     Retry,
 }
 
-impl Desktop {
+impl Sidebar {
     pub(in crate::desktop) fn check_archive_grants(
         &mut self,
         directory: Option<&Directory>,
@@ -293,7 +293,10 @@ impl Desktop {
     }
 
     pub(super) fn load_peer_archive(&mut self, peer: &Peer, load: Load, cx: &mut Cx) {
-        if self.closing() || self.archive.read(cx).tray().is_none() || !self.remote.readable(peer) {
+        if self.services.submissions.read(cx).closing()
+            || self.archive.read(cx).tray().is_none()
+            || !self.remote.readable(peer)
+        {
             return;
         }
         let remote = self.remote.clone();
@@ -362,10 +365,10 @@ impl Desktop {
     }
 }
 
-impl Desktop {
-    pub(in crate::desktop) fn listed_archive(&self, row: &Archived, cx: &Cx) -> bool {
-        !self.closing()
-            && (self.sidebar || self.sidebar_peeking())
+impl Sidebar {
+    pub(in crate::desktop) fn listed_archive(&self, row: &Archived, cx: &App) -> bool {
+        !self.services.submissions.read(cx).closing()
+            && (self.state(cx).sidebar || self.sidebar_peeking())
             && self.archive.read(cx).tray().is_some()
             && self.remote.readable(&row.peer)
             && self
@@ -373,8 +376,13 @@ impl Desktop {
                 .is_some_and(|s| s.page.actionable() && s.page.find(row).is_some())
     }
 
-    pub(super) fn read_peer_archive(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
-        if !self.listed_archive(row, cx) || self.restoring_peer(row) || !self.can_select_tab(cx) {
+    pub(in crate::desktop) fn read_peer_archive(
+        &mut self,
+        row: &Archived,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !self.listed_archive(row, cx) || self.restoring_peer(row) {
             return;
         }
         if let Some(section) = self.archive_section(&row.peer) {
@@ -395,12 +403,13 @@ impl Desktop {
             .any(|p| p.belongs_to(&row.peer) && p.epoch == row.epoch && p.session == row.session)
     }
 
-    pub(super) fn restore_peer_archive(&mut self, row: &Archived, w: &mut Window, cx: &mut Cx) {
-        if !self.listed_archive(row, cx)
-            || self.restoring_peer(row)
-            || !row.peer.manage()
-            || !self.can_select_tab(cx)
-        {
+    pub(in crate::desktop) fn restore_peer_archive(
+        &mut self,
+        row: &Archived,
+        w: &mut Window,
+        cx: &mut Cx,
+    ) {
+        if !self.listed_archive(row, cx) || self.restoring_peer(row) || !row.peer.manage() {
             return;
         }
         self.submit_peer_restore(row, w, cx);
@@ -473,7 +482,7 @@ impl Desktop {
         if let Some(message) = message
             && (!inline || refresh)
         {
-            self.notices.show(message.into(), cx);
+            self.services.notices.show(message.into(), cx);
         }
         if refresh
             && let Some(section) = self

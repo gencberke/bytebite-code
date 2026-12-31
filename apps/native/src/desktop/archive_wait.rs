@@ -1,4 +1,6 @@
 use super::*;
+use bytebite_code_contracts::ArchiveWaitState;
+use sidebar::sessions::waiting;
 
 impl Desktop {
     /// Only a pending request follows the end of a partial timeline. Its
@@ -70,7 +72,13 @@ impl Desktop {
                     "Cancel archive",
                     p,
                     cx,
-                    self.cancel_wait(session, sequence, Some((key, tab.generation)), cx),
+                    {
+                        let request = CancelWait::new(session, sequence, self.model.read(cx));
+                        let generation = tab.generation;
+                        move |this, w, cx| {
+                            this.cancel_wait(&request, Some((key, generation)), w, cx)
+                        }
+                    },
                 )
                 .h(px(24.))
                 .px_1()
@@ -80,60 +88,80 @@ impl Desktop {
         }
         Some(line)
     }
-
-    pub(super) fn cancel_wait(
-        &self,
-        session: &SessionSummary,
-        sequence: u32,
-        pane: Option<(TabId, u64)>,
-        cx: &App,
-    ) -> impl Fn(&mut Desktop, &mut Window, &mut Cx) + use<> {
+}
+pub(super) struct CancelWait {
+    session_id: String,
+    epoch: String,
+    sequence: u32,
+    turn: Option<String>,
+}
+impl CancelWait {
+    pub(super) fn new(session: &SessionSummary, sequence: u32, model: &Model) -> Self {
         let session_id = session.id.clone();
-        let epoch = self.model.read(cx).snapshot.epoch.clone();
+        let epoch = model.snapshot.epoch.clone();
         let turn = session
             .archive_wait
             .as_ref()
             .and_then(|wait| wait.turn_id.clone());
-        move |this, window, cx| {
-            // The engine compares the wait observed here with the one it
-            // still owns at admission, even across a same-Turn rearm.
-            if this.modal_blocks_input(window, cx)
-                || this.model.read(cx).snapshot.epoch != epoch
-                || this.model.read(cx).archive_wait_observed(&session_id) != Some(sequence)
-                || !this.model.read(cx).session(&session_id).is_some_and(|s| {
-                    s.archive.is_none()
-                        && s.archive_wait.as_ref().is_some_and(|wait| {
-                            wait.state == ArchiveWaitState::Waiting && wait.turn_id == turn
-                        })
-                })
-                || pane.is_some_and(|(key, generation)| {
-                    !this.visible_conversation(key, cx)
-                        || (this.state(cx).covered() && !this.visible_find(cx))
-                        || this.tabs.get(&key).is_none_or(|tab| {
-                            tab.generation != generation
-                                || tab.opening.is_some()
-                                || tab.archive.is_some()
-                                || tab.session.as_ref() != Some(&session_id)
-                        })
-                })
-            {
-                return;
-            }
-            this.submissions.send_observed(
-                Purpose::Other,
-                Command::CancelArchiveWait {
-                    command_id: id(),
-                    session_id: session_id.clone(),
-                },
-                Some(
-                    bytebite_code_native_client::workspace_access::LocalTarget::cancel_archive_wait(
-                        &epoch,
-                        &session_id,
-                        sequence,
-                    ),
-                ),
-                cx,
-            );
+        Self {
+            session_id,
+            epoch,
+            sequence,
+            turn,
         }
+    }
+}
+impl Desktop {
+    pub(super) fn cancel_wait(
+        &mut self,
+        request: &CancelWait,
+        pane: Option<(TabId, u64)>,
+        window: &mut Window,
+        cx: &mut Cx,
+    ) {
+        let CancelWait {
+            session_id,
+            epoch,
+            sequence,
+            turn,
+        } = request;
+        let sequence = *sequence;
+        // The engine compares the wait observed here with the one it
+        // still owns at admission, even across a same-Turn rearm.
+        if self.modal_blocks_input(window, cx)
+            || self.model.read(cx).snapshot.epoch != *epoch
+            || self.model.read(cx).archive_wait_observed(session_id) != Some(sequence)
+            || !self.model.read(cx).session(session_id).is_some_and(|s| {
+                s.archive.is_none()
+                    && s.archive_wait.as_ref().is_some_and(|wait| {
+                        wait.state == ArchiveWaitState::Waiting && wait.turn_id == *turn
+                    })
+            })
+            || pane.is_some_and(|(key, generation)| {
+                !self.visible_conversation(key, cx)
+                    || (self.state(cx).covered() && !self.visible_find(cx))
+                    || self.tabs.get(&key).is_none_or(|tab| {
+                        tab.generation != generation
+                            || tab.opening.is_some()
+                            || tab.archive.is_some()
+                            || tab.session.as_ref() != Some(session_id)
+                    })
+            })
+        {
+            return;
+        }
+        self.submissions.send_observed(
+            Purpose::Other,
+            Command::CancelArchiveWait {
+                command_id: id(),
+                session_id: session_id.clone(),
+            },
+            Some(
+                bytebite_code_native_client::workspace_access::LocalTarget::cancel_archive_wait(
+                    epoch, session_id, sequence,
+                ),
+            ),
+            cx,
+        );
     }
 }

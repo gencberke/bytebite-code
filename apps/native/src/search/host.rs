@@ -71,7 +71,7 @@ impl Desktop {
         let mut context = SearchContext::new(
             self.model.read(cx),
             active.clone(),
-            local.and_then(|_| self.adjacent_session(0, cx)),
+            local.and_then(|_| self.sidebar.read(cx).adjacent_session(0, cx)),
             turn,
             local.and_then(|_| self.fork_point(origin, None, cx)),
             sidebar::provider_mark,
@@ -266,7 +266,7 @@ impl Desktop {
         use PaletteAction::*;
         match action {
             Waiting(session) => {
-                if self.adjacent_session(0, cx).as_ref() == Some(session) {
+                if self.sidebar.read(cx).adjacent_session(0, cx).as_ref() == Some(session) {
                     self.open(Some(session.clone()), false, window, cx);
                 }
             }
@@ -317,7 +317,9 @@ impl Desktop {
                 cx.notify();
             }
             ToggleSidebar => self.toggle_sidebar(window, cx),
-            Sidebar(activity) => self.sidebar_setting(*activity, None, cx),
+            Sidebar(activity) => self
+                .sidebar
+                .update(cx, |rail, cx| rail.sidebar_setting(*activity, None, cx)),
             Shortcuts => self.toggle(Popover::Shortcuts, window, cx),
             _ => {
                 let Some(s) = self
@@ -381,7 +383,9 @@ impl Desktop {
                     }
                     Rename | Delete | Archive => {
                         self.toggle(Popover::Session(session_id.clone()), window, cx);
-                        self.palette_session_dialog(&session_id, action, window, cx);
+                        self.sidebar.update(cx, |rail, cx| {
+                            rail.palette_session_dialog(&session_id, action, window, cx)
+                        });
                     }
                     _ => {}
                 }
