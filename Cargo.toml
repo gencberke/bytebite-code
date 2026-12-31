@@ -27,3 +27,11 @@ gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
 # runners. Split its code generation without lowering release optimization.
 [profile.release.package.bytebite-code-desktop]
 codegen-units = 64
+
+# The native Rust app, its helpers and its measured driver. Tauri keeps the
+# plain release profile. Unwinding stays on: the engine, document and media
+# workers rely on catch_unwind. Symbol names stay for crash reports.
+[profile.native-release]
+inherits = "release"
+lto = "thin"
+codegen-units = 1

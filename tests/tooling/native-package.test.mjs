@@ -286,14 +286,21 @@ test('each Cargo role pins its target and rejects a same-name output from anothe
       const option = (key) => build.args[build.args.indexOf(key) + 1]
       assert.equal(option('--target'), triple)
       assert.equal(option('--bin'), name)
+      assert.equal(option('--profile'), 'native-release')
+      assert.ok(!build.args.includes('--release'))
       const filename = platform === 'win32' ? `${name}.exe` : name
-      const path = join(option('--target-dir'), triple, 'release', filename)
+      const path = join(option('--target-dir'), triple, 'native-release', filename)
       const matched = artifact(name, path)
       const other = artifact('another-binary', path)
       assert.equal(cargoExecutable(`${other}\n${matched}\n`, build), path)
       assert.throws(() => cargoExecutable(other, build), /exactly one executable/)
       assert.throws(() => cargoExecutable(`${matched}\n${matched}`, build), /exactly one executable/)
-      for (const directory of ['release', 'x86_64-unknown-linux-musl/release', `${triple}/debug`]) {
+      for (const directory of [
+        'native-release',
+        `${triple}/release`,
+        'x86_64-unknown-linux-musl/release',
+        `${triple}/debug`
+      ]) {
         const wrong = artifact(name, join(option('--target-dir'), directory, filename))
         assert.throws(() => cargoExecutable(wrong, build), /Unexpected Cargo output/)
       }

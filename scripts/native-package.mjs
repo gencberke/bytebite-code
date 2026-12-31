@@ -7,10 +7,10 @@
 // installs, never signs with a developer identity and never enables automatic updates.
 //
 //   node scripts/native-package.mjs
-//   node scripts/native-package.mjs --built target/release/bytebite-code-native
-//   node scripts/native-package.mjs --built target/release/bytebite-code-native \
-//     --built-launcher target/release/bytebite-code-launcher \
-//     --built-page target/release/bytebite-code-native-page
+//   node scripts/native-package.mjs --built target/native-release/bytebite-code-native
+//   node scripts/native-package.mjs --built target/native-release/bytebite-code-native \
+//     --built-launcher target/native-release/bytebite-code-launcher \
+//     --built-page target/native-release/bytebite-code-native-page
 //   node scripts/native-package.mjs --format deb        (Linux; deb, arch or all)
 //   node scripts/native-package.mjs --makensis <path>   (Windows; default PATH / Tauri cache)
 //
@@ -983,17 +983,21 @@ export function packageSource(buildMode, before, after) {
   return { packagingSource: before, source: buildMode === 'cargo' ? before : null }
 }
 
+// The app, launcher and page helper share one profile in Cargo.toml.
+export const NATIVE_PROFILE = 'native-release'
+
 // Pin every role to the same host target even when Cargo has a configured
-// build.target. Explicit targets use a separate release output directory.
+// build.target. Explicit targets use a separate output directory.
 export function nativeCargoBuild(name, selection, platform = process.platform) {
   const { triple } = TARGETS[platform]
   return {
     name,
-    executable: at('target', triple, 'release', platform === 'win32' ? `${name}.exe` : name),
+    executable: at('target', triple, NATIVE_PROFILE, platform === 'win32' ? `${name}.exe` : name),
     args: [
       'build',
       '--locked',
-      '--release',
+      '--profile',
+      NATIVE_PROFILE,
       '--message-format=json-render-diagnostics',
       ...selection,
       '--bin',
