@@ -29,9 +29,8 @@ struct Fit {
     measured: Cell<bool>,
 }
 
-/// The part of a region that moves the window. A reused frame has no window
-/// controls, so the region only says where the part is, and the window mounts
-/// it beside the region in every frame.
+/// The part of a region that moves the window. The region says where the part
+/// is, and the window mounts it beside the region.
 #[derive(Default)]
 pub(super) struct DragArea(std::rc::Rc<Cell<Option<Bounds<Pixels>>>>);
 
@@ -67,12 +66,9 @@ pub(super) fn show<V: Render>(
     view: &Entity<V>,
     style: StyleRefinement,
     keep: bool,
-    window: &Window,
+    _: &Window,
 ) -> AnyElement {
-    // A reused frame has no accessibility nodes, and a screen reader would lose
-    // everything in it. This is not only a screen reader: on macOS any program
-    // that asks for an element turns it on until the window closes.
-    if keep && !window.is_a11y_active() {
+    if keep {
         return view.clone().cached(style).into_any_element();
     }
     let mut place = div().flex().flex_col();
@@ -221,24 +217,25 @@ mod kept {
     #[gpui::test]
     fn a_screen_reader_keeps_what_is_in_a_region(cx: &mut TestAppContext) {
         let (view, cx) = cx.add_window_view(|_, cx| Owner(cx.new(|_| Label(0))));
-        let next = |cx: &mut gpui::VisualTestContext| {
-            view.update(cx, |_, cx| cx.notify());
-            cx.run_until_parked();
-        };
-        let renders =
-            |cx: &gpui::VisualTestContext| view.read_with(cx, |view, cx| view.0.read(cx).0);
-        next(cx);
-        let kept = renders(cx);
-        next(cx);
-        assert_eq!(renders(cx), kept);
-
         cx.simulate_accessibility_activation();
+        let mut next = |refresh: bool| {
+            view.update_in(cx, |_, window, cx| {
+                if refresh {
+                    window.refresh();
+                }
+                cx.notify();
+            });
+            cx.run_until_parked();
+            let tree = cx.update(|window, _| window.debug_a11y_tree_json().unwrap());
+            let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+            let renders = view.read_with(cx, |view, cx| view.0.read(cx).0);
+            (tree["nodes"].clone(), renders)
+        };
+        let (full, renders) = next(true);
+        assert!(full.to_string().contains("Kept label"), "{full}");
         for _ in 0..3 {
-            next(cx);
-            let tree = cx
-                .update(|window, _| window.debug_a11y_tree_json())
-                .unwrap();
-            assert!(tree.contains("Kept label"), "{tree}");
+            assert_eq!(next(false), (full.clone(), renders));
         }
+        assert_eq!(next(true), (full, renders + 1));
     }
 }

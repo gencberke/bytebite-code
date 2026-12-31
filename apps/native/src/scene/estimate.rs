@@ -44,18 +44,17 @@ pub(super) fn negative_exp(x: f32) -> f32 {
     series * f32::from_bits(127u32.wrapping_sub(halvings) << 23)
 }
 
-/// `x.powf(0.6)` within 2e-5 from zero to 2.
+/// `x.powf(0.6)` within 7e-5 from zero to 2: a polynomial in the fourth root of `x`, which bends
+/// far less than the power itself.
 #[inline(always)]
 pub(super) fn bulge(x: f32) -> f32 {
-    let x = x.max(1e-9);
-    // x = whole * 2^power with `whole` from about 0.7 to 1.4.
-    let bits = x.to_bits().wrapping_sub(0x3f35_0000);
-    let power = (bits as i32 >> 23) as f32;
-    let whole = f32::from_bits((bits & 0x007f_ffff) + 0x3f35_0000);
-    let ratio = (whole - 1.0) / (whole + 1.0);
-    let square = ratio * ratio;
-    let log = 2.0 * ratio * (1.0 + square * (1.0 / 3.0 + square * (0.2 + square / 7.0)));
-    negative_exp(-0.6 * (log + power * std::f32::consts::LN_2))
+    let root = x.sqrt().sqrt();
+    root * (-0.006_655_681
+        + root
+            * (0.361_459_46
+                + root
+                    * (1.145_711_7
+                        + root * (-0.859_624_56 + root * (0.468_514_3 - root * 0.109_437_87)))))
 }
 
 #[cfg(test)]
@@ -75,7 +74,7 @@ mod tests {
             let x = at as f32 * 0.001;
             assert!((negative_exp(x) - (-x).exp()).abs() < 1e-6, "exp {x}");
             let x = at as f32 / 100_000.0;
-            assert!((bulge(x) - x.powf(0.6)).abs() < 2e-5, "bulge {x}");
+            assert!((bulge(x) - x.powf(0.6)).abs() < 7e-5, "bulge {x}");
         }
     }
 }

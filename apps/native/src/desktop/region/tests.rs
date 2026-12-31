@@ -151,7 +151,11 @@ impl Shown {
     fn event(&mut self, update: serde_json::Value) {
         let update: EngineUpdate = serde_json::from_value(update).unwrap();
         self.act(|this, window, cx| {
-            let sequence = this.model.read(cx).snapshot.sequence + 1;
+            // The engine can send its first snapshot again, which is older
+            // than the events of a test.
+            let tab = this.tabs[&this.state(cx).active].read(cx);
+            let read = tab.history.as_ref().map_or(0, |h| h.control.sequence);
+            let sequence = this.model.read(cx).snapshot.sequence.max(read) + 1;
             this.apply(vec![EngineEvent { sequence, update }], window, cx);
         });
     }
@@ -319,7 +323,7 @@ fn streamed_text_draws_only_the_transcript() {
         }
         let (after, streamed) = shown.renders();
         assert_eq!(before, after);
-        assert!(streamed >= transcript + 30);
+        assert!(streamed >= transcript + 30, "{streamed} after {transcript}");
         assert!(shown.read(|this, _| this.render_count) >= frames + 30);
         shown.matches_a_full_frame("streamed text");
     });

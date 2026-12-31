@@ -84,21 +84,31 @@ published crate, retain both guards until upstream enforces them, review the
 
 ### Live layers and Apple Metal tuning in GPUI
 
-*Approved by the owner for GEN-410.* Cargo uses the published GPUI 0.3.0 from
-`vendor/gpui` with one small [patch](../vendor/gpui-live-layer.patch), because
-GPUI can only show a new picture by drawing the whole window again. A live
-layer is a flat list of glyphs that the window replaces in its last frame and
+*Approved by the owner on 1 January 2027 (GEN-410).* Cargo uses the published
+GPUI 0.3.0 from `vendor/gpui` with one [patch](../vendor/gpui-live-layer.patch),
+because GPUI can only show a new picture by drawing the whole window again. A
+live layer is a flat list of glyphs that the window replaces in its last frame and
 presents without drawing a view. The New session scene moves this way, eight
 times a second. Any other drawing paints or replays the newest list, so both
 ways show the same picture. When the window cannot take the list, the scene
 notifies its view as before.
 
+The same patch closes two gaps of `ViewElement::cached`. A view that keeps its
+last frame now also keeps its accessibility nodes, actions and focus, and its
+window control hitboxes, so a screen reader or window manager does not turn
+kept frames off. `Scene::backdrop` names the color that most of a frame ends
+up in and the quads that only paint it over itself.
+
 Cargo also uses the published `gpui_platform_apple` 0.3.0 from
 `vendor/gpui_platform_apple` with [patch](../vendor/gpui-platform-apple.patch).
-It caps `CAMetalLayer` at two drawables (saving one full-window framebuffer),
-reuses path scratch buffers, discards clipped monochrome sprite fragments and
-omits the opaque depth prepass and depth attachment on translucent windows
-where the full-frame surfaces have alpha below 1.
+It clears a frame to its backdrop instead of painting those quads. On an Apple
+GPU an opaque backdrop is cleared in an empty pass of its own, so the frame
+loads and stores only the tiles it draws in. The patch also reuses path scratch
+buffers and omits the opaque depth prepass and depth attachment on translucent
+windows, where the full-frame surfaces have alpha below 1. The layer keeps
+three drawables. With two, the main thread waited up to a display refresh for
+one in a tenth of the frames, and lowering the count on a layer in use returned
+no memory in our test.
 
 When upgrading, start from the published crates, replay both patches, review
 the [notices](../THIRD_PARTY_NOTICES.md) and run the scene and region tests.

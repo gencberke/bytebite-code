@@ -34,9 +34,9 @@ SOFTWARE.
 ## GPUI
 
 - Source: [gpui 0.3.0](https://crates.io/crates/gpui/0.3.0), Copyright 2022 - 2025 Zed Industries, Inc., Apache License 2.0.
-- `vendor/gpui` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/scene.rs` and `src/window.rs` and added `src/scene/live_layer.rs` and `src/window/live_layer.rs`. `vendor/gpui-live-layer.patch` holds every change.
+- `vendor/gpui` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/scene.rs`, `src/window.rs`, `src/window/a11y.rs` and `src/window/a11y/debug.rs` and added `src/scene/backdrop.rs`, `src/scene/live_layer.rs`, `src/window/live_layer.rs` and `src/window/a11y/replay.rs`. `vendor/gpui-live-layer.patch` holds every change.
 - Source: [gpui_platform_apple 0.3.0](https://crates.io/crates/gpui_platform_apple/0.3.0), Copyright 2022 - 2025 Zed Industries, Inc., Apache License 2.0.
-- `vendor/gpui_platform_apple` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/metal_renderer.rs` and `src/shaders.metal` to keep two Metal drawables, reuse path scratch buffers, discard clipped monochrome sprite fragments and omit the depth prepass on translucent frames. `vendor/gpui-platform-apple.patch` holds every change.
+- `vendor/gpui_platform_apple` is the published crate with its license, [Apache-2.0](https://www.apache.org/licenses/LICENSE-2.0). We changed `src/metal_renderer.rs` and `src/shaders.metal` to clear a frame to its backdrop, reuse path scratch buffers and omit the depth prepass on translucent frames, and to count waits for a drawable in test builds. `vendor/gpui-platform-apple.patch` holds every change.
 
 ## Orca
 

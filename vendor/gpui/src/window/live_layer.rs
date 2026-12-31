@@ -1,8 +1,8 @@
 use super::round_half_toward_zero;
 use crate::{
-    AtlasTile, Bounds, ContentMask, DevicePixels, DrawOrder, FontId, GlyphId, Hsla,
-    MonochromeSprite, Pixels, Point, RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X,
-    SUBPIXEL_VARIANTS_Y, ScaledPixels, SubpixelSprite, TransformationMatrix, Window,
+    Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
+    RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Size,
+    SubpixelSprite, TransformationMatrix, Window,
     scene::{LiveGlyphs, SpriteAnimationId},
 };
 use std::rc::Rc;
@@ -98,12 +98,13 @@ impl Window {
         paint: impl FnOnce(&mut GlyphPainter),
     ) -> LiveGlyphs {
         let mut painter = GlyphPainter {
+            scale_factor: self.scale_factor(),
             window: self,
             content_mask: ContentMask {
                 bounds: layer.bounds(),
             },
-            opacity: layer.0.opacity,
-            tiles: [const { None }; TILES],
+            opacity: layer.0.opacity.clamp(0., 1.),
+            looks: [const { (None, None) }; LOOKS],
             dilation: None,
             glyphs,
         };
@@ -112,24 +113,50 @@ impl Window {
     }
 }
 
-const TILES: usize = 32;
+const LOOKS: usize = 64;
 
 /// Paints the glyphs of a [`LiveLayer`]. A moving picture consists of a few
 /// glyphs shown thousands of times, so what was found out for one is kept.
 pub struct GlyphPainter<'a> {
     window: &'a mut Window,
+    scale_factor: f32,
     content_mask: ContentMask<ScaledPixels>,
     opacity: f32,
-    /// The tile last used for a glyph, by the low bits of the glyph's id.
-    tiles: [Option<(RenderGlyphParams, Option<(Bounds<DevicePixels>, AtlasTile)>)>; TILES],
+    /// How a glyph looked last, by the low bits of its id.
+    /// The raster is `None` for a glyph without ink.
+    looks: [(Option<GlyphLook>, Option<Raster>); LOOKS],
     /// The dilation of the last color. It follows how light a color is and
     /// not its alpha, in which most neighboring glyphs differ.
     dilation: Option<([f32; 3], u8)>,
     glyphs: LiveGlyphs,
 }
 
+/// What decides how a glyph is rasterized in one layer.
+#[derive(Clone, Copy, PartialEq)]
+struct GlyphLook {
+    font_id: FontId,
+    glyph_id: GlyphId,
+    font_size: Pixels,
+    subpixel_variant: Point<u8>,
+    dilation: u8,
+}
+
+struct Raster {
+    /// From the whole pixel of a glyph's origin to its sprite.
+    offset: Point<ScaledPixels>,
+    size: Size<ScaledPixels>,
+    /// What all sprites that show the glyph share.
+    sprite: Sprite,
+}
+
+enum Sprite {
+    Monochrome(MonochromeSprite),
+    Subpixel(SubpixelSprite),
+}
+
 impl GlyphPainter<'_> {
     /// Paints a monochrome glyph exactly as [`Window::paint_glyph`] does.
+    #[inline]
     pub fn paint_glyph(
         &mut self,
         origin: Point<Pixels>,
@@ -138,23 +165,18 @@ impl GlyphPainter<'_> {
         font_size: Pixels,
         color: Hsla,
     ) -> Result<()> {
-        let window = &mut *self.window;
-        let scale_factor = window.scale_factor();
-        let glyph_origin = origin.scale(scale_factor);
+        let glyph_origin = origin.scale(self.scale_factor);
         let quantized_origin = Point::new(
             round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
                 / SUBPIXEL_VARIANTS_X as f32,
             round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
                 / SUBPIXEL_VARIANTS_Y as f32,
         );
-        let subpixel_rendering = window.should_use_subpixel_rendering(font_id, font_size);
-        let shade = [color.h, color.s, color.l];
         let dilation = match self.dilation {
-            Some((known, dilation)) if known == shade => dilation,
-            _ => window.text_system().glyph_dilation_for_color(color),
+            Some((known, dilation)) if known == [color.h, color.s, color.l] => dilation,
+            _ => self.find_dilation(color),
         };
-        self.dilation = Some((shade, dilation));
-        let params = RenderGlyphParams {
+        let glyph = GlyphLook {
             font_id,
             glyph_id,
             font_size,
@@ -162,58 +184,102 @@ impl GlyphPainter<'_> {
                 (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
                 (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
             ),
-            scale_factor,
-            is_emoji: false,
-            subpixel_rendering,
             dilation,
         };
-        let kept = &mut self.tiles[glyph_id.0 as usize % TILES];
-        let tile = match kept {
-            Some((known, tile)) if *known == params => *tile,
-            _ => {
-                let (raster_bounds, tile) = window.glyph_cache.resolve_glyph(
-                    params.clone(),
-                    &window.text_system,
-                    &window.sprite_atlas,
-                )?;
-                let tile = tile.map(|tile| (raster_bounds, tile));
-                *kept = Some((params, tile));
-                tile
-            }
-        };
-        let Some((raster_bounds, tile)) = tile else {
+        let slot = glyph_id.0 as usize % LOOKS;
+        if self.looks[slot].0 != Some(glyph) {
+            self.looks[slot] = (Some(glyph), self.rasterize(glyph)?);
+        }
+        let Some(raster) = &self.looks[slot].1 else {
             return Ok(());
         };
         let bounds = Bounds {
-            origin: quantized_origin.map(|c| ScaledPixels(c.trunc()))
-                + raster_bounds.origin.map(Into::into),
-            size: tile.bounds.size.map(Into::into),
+            origin: quantized_origin.map(|c| ScaledPixels(c.trunc())) + raster.offset,
+            size: raster.size,
         };
-        if bounds.intersect(&self.content_mask.bounds).is_empty() {
+        let clip = &self.content_mask.bounds;
+        if bounds.origin.x.0 >= clip.origin.x.0 + clip.size.width.0
+            || bounds.origin.y.0 >= clip.origin.y.0 + clip.size.height.0
+            || bounds.origin.x.0 + bounds.size.width.0 <= clip.origin.x.0
+            || bounds.origin.y.0 + bounds.size.height.0 <= clip.origin.y.0
+        {
             return Ok(());
         }
-        // The scene fills in the order and the layer.
-        if subpixel_rendering {
-            self.glyphs.subpixel.push(SubpixelSprite {
-                order: DrawOrder::default(),
-                pad: 0,
-                bounds,
-                content_mask: self.content_mask,
-                color: color.opacity(self.opacity),
-                tile,
-                transformation: TransformationMatrix::unit(),
-            });
-        } else {
-            self.glyphs.monochrome.push(MonochromeSprite {
-                order: DrawOrder::default(),
-                animation: SpriteAnimationId::NONE,
-                bounds,
-                content_mask: self.content_mask,
-                color: color.opacity(self.opacity),
-                tile,
-                transformation: TransformationMatrix::unit(),
-            });
+        let color = Hsla {
+            a: color.a * self.opacity,
+            ..color
+        };
+        match &raster.sprite {
+            Sprite::Monochrome(sprite) => self.glyphs.monochrome.push(sprite, bounds, color),
+            Sprite::Subpixel(sprite) => self.glyphs.subpixel.push(sprite, bounds, color),
         }
         Ok(())
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn find_dilation(&mut self, color: Hsla) -> u8 {
+        let dilation = self.window.text_system().glyph_dilation_for_color(color);
+        self.dilation = Some(([color.h, color.s, color.l], dilation));
+        dilation
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn rasterize(&mut self, glyph: GlyphLook) -> Result<Option<Raster>> {
+        let GlyphLook {
+            font_id,
+            glyph_id,
+            font_size,
+            subpixel_variant,
+            dilation,
+        } = glyph;
+        let subpixel_rendering = self
+            .window
+            .should_use_subpixel_rendering(font_id, font_size);
+        let (raster_bounds, tile) = self.window.glyph_cache.resolve_glyph(
+            RenderGlyphParams {
+                font_id,
+                glyph_id,
+                font_size,
+                subpixel_variant,
+                scale_factor: self.scale_factor,
+                is_emoji: false,
+                subpixel_rendering,
+                dilation,
+            },
+            &self.window.text_system,
+            &self.window.sprite_atlas,
+        )?;
+        // Where a sprite is and its color are filled in when it is shown, and
+        // its order and its layer by the scene.
+        let (bounds, color) = (Bounds::default(), Hsla::default());
+        let content_mask = self.content_mask;
+        let transformation = TransformationMatrix::unit();
+        Ok(tile.map(|tile| Raster {
+            offset: raster_bounds.origin.map(Into::into),
+            size: tile.bounds.size.map(Into::into),
+            sprite: if subpixel_rendering {
+                Sprite::Subpixel(SubpixelSprite {
+                    order: DrawOrder::default(),
+                    pad: 0,
+                    bounds,
+                    content_mask,
+                    color,
+                    tile,
+                    transformation,
+                })
+            } else {
+                Sprite::Monochrome(MonochromeSprite {
+                    order: DrawOrder::default(),
+                    animation: SpriteAnimationId::NONE,
+                    bounds,
+                    content_mask,
+                    color,
+                    tile,
+                    transformation,
+                })
+            },
+        }))
     }
 }

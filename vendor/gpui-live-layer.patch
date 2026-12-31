@@ -1,20 +1,172 @@
 Our change to gpui 0.3.0. `vendor/gpui` is the published crate with this patch
 applied. `Window::paint_live_layer` paints glyphs as one flat layer, and
 `Window::repaint_live_layer` replaces them in the last frame and presents it
-again without drawing a view. To upgrade, unpack the new crate over
+again without drawing a view. `Scene::backdrop` names the color a renderer can
+clear a frame to and the quads that then need no painting. A cached view that
+keeps its last frame also keeps its accessibility nodes, actions and focus and
+its window control hitboxes. To upgrade, unpack the new crate over
 `vendor/gpui`, run `patch -p1 < ../gpui-live-layer.patch` there and write the
 result back here with `diff -ruN a b | sed 's/^ $//'`, as our whitespace check
 refuses the space that marks an empty line.
 
+diff -ruN a/src/scene/backdrop.rs b/src/scene/backdrop.rs
+--- a/src/scene/backdrop.rs
++++ b/src/scene/backdrop.rs
+@@ -0,0 +1,145 @@
++use super::{PrimitiveKind, Quad, Scene};
++use crate::{Bounds, Corners, DevicePixels, Edges, Rgba, ScaledPixels, Size, TransformationMatrix};
++use smallvec::SmallVec;
++
++/// The color most of a frame ends up in, which a renderer can clear its target
++/// to. A tile that a frame leaves cleared costs a tiled GPU almost nothing,
++/// while every quad over the whole window is shaded pixel by pixel.
++#[derive(Clone, Debug, PartialEq)]
++pub struct Backdrop {
++    /// Red, green, blue and alpha, as an 8-bit target holds them.
++    pub color: [u8; 4],
++    /// The quads that would only paint this color over itself, in ascending
++    /// order. A frame that is cleared to the color looks the same without them.
++    pub quads: SmallVec<[usize; 4]>,
++}
++
++/// Smaller quads are not worth looking for what lies beneath them.
++const MIN_PART_OF_TARGET: f32 = 1. / 32.;
++
++impl Scene {
++    /// Finds the backdrop of a finished scene, or `None` when the scene does
++    /// not begin with a plain quad over the whole target. A translucent quad
++    /// counts only on a `transparent` target, which it blends with nothing.
++    pub fn backdrop(&self, target: Size<DevicePixels>, transparent: bool) -> Option<Backdrop> {
++        let first = self.quads.first()?;
++        let color = plain_color(first)?;
++        let opaque = color[3] == u8::MAX;
++        if !opaque && !transparent {
++            return None;
++        }
++        let shown = first.bounds.intersect(&first.content_mask.bounds);
++        let target = target.map(|side| i32::from(side) as f32);
++        if shown.origin.x.0 > 0.
++            || shown.origin.y.0 > 0.
++            || shown.right().0 < target.width
++            || shown.bottom().0 < target.height
++            || self.is_drawn_beneath(0, &[])
++        {
++            return None;
++        }
++        let mut quads = SmallVec::from_slice(&[0]);
++        let enough = target.width * target.height * MIN_PART_OF_TARGET;
++        for (index, quad) in self.quads.iter().enumerate().skip(1) {
++            let shown = quad.bounds.intersect(&quad.content_mask.bounds).size;
++            if opaque
++                && shown.width.0 * shown.height.0 >= enough
++                && plain_color(quad) == Some(color)
++                && !self.is_drawn_beneath(index, &quads)
++            {
++                quads.push(index);
++            }
++        }
++        Some(Backdrop { color, quads })
++    }
++
++    /// Whether anything but the quads at `except` is drawn before a quad and
++    /// touches it.
++    fn is_drawn_beneath(&self, index: usize, except: &[usize]) -> bool {
++        let quad = &self.quads[index];
++        let shown = quad.bounds.intersect(&quad.content_mask.bounds);
++        let touches = |bounds: &Bounds<ScaledPixels>, mask: &Bounds<ScaledPixels>| {
++            !bounds.intersect(mask).intersect(&shown).is_empty()
++        };
++        let unit = TransformationMatrix::unit();
++        // The lists are sorted by order, and a frame draws the kinds of one
++        // order one after the other.
++        macro_rules! beneath {
++            ($list:expr, $kind:ident, |$item:ident| $touches:expr) => {
++                $list
++                    .iter()
++                    .take_while(|$item| {
++                        ($item.order, PrimitiveKind::$kind) < (quad.order, PrimitiveKind::Quad)
++                    })
++                    .any(|$item| $touches)
++            };
++        }
++        self.quads[..index].iter().enumerate().any(|(at, before)| {
++            !except.contains(&at) && touches(&before.bounds, &before.content_mask.bounds)
++        }) || beneath!(self.shadows, Shadow, |s| touches(
++            &s.bounds,
++            &s.content_mask.bounds
++        )) || beneath!(self.paths, Path, |p| touches(
++            &p.bounds,
++            &p.paint.content_mask.bounds
++        )) || beneath!(self.underlines, Underline, |u| touches(
++            &u.bounds,
++            &u.content_mask.bounds
++        )) || beneath!(self.monochrome_sprites, MonochromeSprite, |s| {
++            s.transformation != unit || touches(&s.bounds, &s.content_mask.bounds)
++        }) || beneath!(self.subpixel_sprites, SubpixelSprite, |s| {
++            s.transformation != unit || touches(&s.bounds, &s.content_mask.bounds)
++        }) || beneath!(self.polychrome_sprites, PolychromeSprite, |s| touches(
++            &s.bounds,
++            &s.content_mask.bounds
++        )) || beneath!(self.surfaces, Surface, |s| touches(
++            &s.bounds,
++            &s.content_mask.bounds
++        )) || beneath!(self.native_views, NativeView, |v| touches(
++            &v.bounds,
++            &v.content_mask.bounds
++        ))
++    }
++}
++
++/// What a quad that is a plain rectangle leaves in a cleared target, or `None`
++/// when a channel lies so close between two of the target's values that a
++/// shader's arithmetic could round it to the other one.
++fn plain_color(quad: &Quad) -> Option<[u8; 4]> {
++    let Corners {
++        top_left,
++        top_right,
++        bottom_right,
++        bottom_left,
++    } = quad.corner_radii;
++    let Edges {
++        top,
++        right,
++        bottom,
++        left,
++    } = quad.border_widths;
++    let shape = [
++        top_left,
++        top_right,
++        bottom_right,
++        bottom_left,
++        top,
++        right,
++        bottom,
++        left,
++    ];
++    if shape.iter().any(|length| length.0 != 0.) {
++        return None;
++    }
++    let Rgba { r, g, b, a } = quad.background.as_solid()?.into();
++    let mut stored = [0; 4];
++    for (stored, channel) in stored.iter_mut().zip([r * a, g * a, b * a, a]) {
++        let level = channel * 255.;
++        if (level.fract() - 0.5).abs() < 0.01 {
++            return None;
++        }
++        *stored = level.round() as u8;
++    }
++    // Only an alpha of one covers what is beneath the quad completely.
++    (a >= 1. || stored[3] < u8::MAX).then_some(stored)
++}
 diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 --- a/src/scene/live_layer.rs
 +++ b/src/scene/live_layer.rs
-@@ -0,0 +1,466 @@
+@@ -0,0 +1,487 @@
 +use super::{
 +    DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
 +    SubpixelSprite, sort_in_place,
 +};
-+use crate::LiveLayer;
++use crate::{Bounds, Hsla, LiveLayer, ScaledPixels};
 +use std::{mem, ops::Range};
 +
 +/// A live layer in a scene. Its sprites are only in the scene's sprite lists,
@@ -98,14 +250,26 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        replacing
 +    }
 +
-+    pub(crate) fn push(&mut self, mut sprite: T) {
-+        sprite.place(self.order, self.mark);
++    /// Adds `sprite` as it looks at `bounds` in `color`.
++    #[inline]
++    pub(crate) fn push(&mut self, sprite: &T, bounds: Bounds<ScaledPixels>, color: Hsla) {
 +        if self.texture != Some(sprite.texture()) {
 +            self.texture = None;
 +        }
-+        if let Some(index) = self.old.next() {
-+            self.list[index] = sprite;
-+        } else if self.old.end == self.list.len() {
++        // Written in place: a picture has thousands of these, many times a second.
++        if let Some(old) = self.old.next().and_then(|index| self.list.get_mut(index)) {
++            *old = *sprite;
++            old.place(self.order, self.mark, bounds, color);
++        } else {
++            self.push_new(sprite, bounds, color);
++        }
++    }
++
++    #[inline(never)]
++    fn push_new(&mut self, sprite: &T, bounds: Bounds<ScaledPixels>, color: Hsla) {
++        let mut sprite = *sprite;
++        sprite.place(self.order, self.mark, bounds, color);
++        if self.old.end == self.list.len() {
 +            self.list.push(sprite);
 +            self.old = self.list.len()..self.list.len();
 +        } else {
@@ -135,7 +299,7 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +/// A sprite that can be marked as part of a live layer.
 +pub(crate) trait LayerSprite: Copy {
 +    const UNMARKED: u32;
-+    fn place(&mut self, order: DrawOrder, mark: u32);
++    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla);
 +    fn mark(&self) -> u32;
 +    fn order(&self) -> DrawOrder;
 +    fn texture(&self) -> u32;
@@ -149,9 +313,12 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +
 +impl LayerSprite for MonochromeSprite {
 +    const UNMARKED: u32 = SpriteAnimationId::NONE.0;
-+    fn place(&mut self, order: DrawOrder, mark: u32) {
++    #[inline]
++    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
 +        self.order = order;
 +        self.animation = SpriteAnimationId(mark);
++        self.bounds = bounds;
++        self.color = color;
 +    }
 +    fn mark(&self) -> u32 {
 +        self.animation.0
@@ -166,9 +333,12 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +
 +impl LayerSprite for SubpixelSprite {
 +    const UNMARKED: u32 = 0;
-+    fn place(&mut self, order: DrawOrder, mark: u32) {
++    #[inline]
++    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
 +        self.order = order;
 +        self.pad = mark;
++        self.bounds = bounds;
++        self.color = color;
 +    }
 +    fn mark(&self) -> u32 {
 +        self.pad
@@ -234,8 +404,8 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        let monochrome = marked(&prev_scene.monochrome_sprites, *order, index);
 +        let subpixel = marked(&prev_scene.subpixel_sprites, *order, index);
 +        let mut glyphs = self.begin_live_layer(layer);
-+        monochrome.for_each(|sprite| glyphs.monochrome.push(sprite));
-+        subpixel.for_each(|sprite| glyphs.subpixel.push(sprite));
++        monochrome.for_each(|sprite| glyphs.monochrome.push(&sprite, sprite.bounds, sprite.color));
++        subpixel.for_each(|sprite| glyphs.subpixel.push(&sprite, sprite.bounds, sprite.color));
 +        self.end_live_layer(glyphs);
 +    }
 +
@@ -294,8 +464,8 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +mod tests {
 +    use super::*;
 +    use crate::{
-+        AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Hsla, PrimitiveBatch,
-+        Quad, ScaledPixels, TileId, TransformationMatrix, point, size,
++        AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, PrimitiveBatch, Quad, TileId,
++        TransformationMatrix, point, size,
 +    };
 +
 +    fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
@@ -359,8 +529,11 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 +        for index in 0..count {
 +            let bounds = area(x + index as f32, 5., 3., 3.);
 +            let texture = index as u32 % textures;
-+            glyphs.monochrome.push(monochrome(bounds, texture));
-+            glyphs.subpixel.push(subpixel(bounds, texture));
++            let color = Hsla::default();
++            let sprite = monochrome(bounds, texture);
++            glyphs.monochrome.push(&sprite, bounds, color);
++            let sprite = subpixel(bounds, texture);
++            glyphs.subpixel.push(&sprite, bounds, color);
 +        }
 +    }
 +
@@ -479,10 +652,11 @@ diff -ruN a/src/scene/live_layer.rs b/src/scene/live_layer.rs
 diff -ruN a/src/scene.rs b/src/scene.rs
 --- a/src/scene.rs
 +++ b/src/scene.rs
-@@ -9,11 +9,15 @@
+@@ -9,11 +9,17 @@
      NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
      bounds_tree::BoundsTree,
  };
++pub use backdrop::Backdrop;
 +pub(crate) use live_layer::LiveGlyphs;
 +use live_layer::PlacedLiveLayer;
  use smallvec::SmallVec;
@@ -490,12 +664,13 @@ diff -ruN a/src/scene.rs b/src/scene.rs
      collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
  };
 
++mod backdrop;
 +mod live_layer;
 +
  #[expect(missing_docs)]
  pub type DrawOrder = u32;
 
-@@ -65,6 +69,7 @@
+@@ -65,6 +71,7 @@
      pub surfaces: Vec<PaintSurface>,
      pub native_views: Vec<PaintNativeView>,
      animations: Vec<SpriteAnimation>,
@@ -503,7 +678,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
  }
 
  #[expect(missing_docs)]
-@@ -84,6 +89,7 @@
+@@ -84,6 +91,7 @@
          self.surfaces.clear();
          self.native_views.clear();
          self.animations.clear();
@@ -511,7 +686,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
      }
 
      /// Inserts a sprite that [`Self::advance_animations`] keeps moving. The
-@@ -299,6 +305,7 @@
+@@ -299,6 +307,7 @@
                  }
                  PaintOperation::StartLayer => self.push_layer(),
                  PaintOperation::EndLayer => self.pop_layer(),
@@ -519,7 +694,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
              }
          }
      }
-@@ -324,7 +331,11 @@
+@@ -324,7 +333,11 @@
              .sort_by_key(|native_view| native_view.order);
          self.keep_first_painted_native_views();
 
@@ -532,7 +707,7 @@ diff -ruN a/src/scene.rs b/src/scene.rs
          if !self.animations.is_empty() {
              for (index, sprite) in self.monochrome_sprites.iter().enumerate() {
                  if let Some(animation) = self.animations.get_mut(sprite.animation.0 as usize) {
-@@ -486,6 +497,8 @@
+@@ -486,6 +499,8 @@
      Primitive(Primitive),
      StartLayer,
      EndLayer,
@@ -541,15 +716,393 @@ diff -ruN a/src/scene.rs b/src/scene.rs
  }
 
  #[derive(Clone)]
+diff -ruN a/src/window/a11y/debug.rs b/src/window/a11y/debug.rs
+--- a/src/window/a11y/debug.rs
++++ b/src/window/a11y/debug.rs
+@@ -55,16 +55,16 @@
+
+ #[derive(Default)]
+ pub(crate) struct A11yDebug {
+-    last_tree_update: Option<TreeUpdate>,
++    pub(super) last_tree_update: Option<TreeUpdate>,
+     last_gpui_focus: Option<NodeId>,
+-    last_active_descendant: Option<NodeId>,
++    pub(super) last_active_descendant: Option<NodeId>,
+     /// Monotonic counter incremented on each captured frame, so a re-dump makes
+     /// it obvious whether the tree actually refreshed.
+     frame_number: u64,
+     /// Metadata about the most recently captured frame.
+     last_frame: Option<CapturedFrame>,
+     #[cfg(debug_assertions)]
+-    last_node_info: FxHashMap<NodeId, NodeDebugInfo>,
++    pub(super) last_node_info: FxHashMap<NodeId, NodeDebugInfo>,
+ }
+
+ impl A11yDebug {
+diff -ruN a/src/window/a11y/replay.rs b/src/window/a11y/replay.rs
+--- a/src/window/a11y/replay.rs
++++ b/src/window/a11y/replay.rs
+@@ -0,0 +1,276 @@
++//! The accessibility nodes of a view that is drawn again from the last frame.
++//!
++//! Such a view is not prepainted, so nothing builds its nodes. They are the
++//! ones that finished between the start and the end of its last prepaint, and
++//! are taken from the tree that the last frame sent.
++
++use super::{A11y, A11yActionListener};
++use crate::{Bounds, FocusId, Pixels, Window};
++use accesskit::{Action, NodeId};
++use gpui_util::collections::FxHashMap;
++use std::{mem, ops::Range};
++
++/// What the last frame knew about its nodes besides the tree it sent.
++#[derive(Default)]
++pub(super) struct LastFrame {
++    /// Whether the last frame built a tree. An older one shows other views.
++    built: bool,
++    depths: Vec<usize>,
++    bounds: FxHashMap<NodeId, Bounds<Pixels>>,
++    focus_ids: FxHashMap<NodeId, FocusId>,
++    listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
++}
++
++impl A11y {
++    /// Whether this frame needs nodes that the last frame did not build, so
++    /// that no view can be drawn again from it.
++    pub(crate) fn needs_full_frame(&self) -> bool {
++        self.is_active() && !self.last_frame.built
++    }
++
++    pub(super) fn keep_last_frame(&mut self) {
++        let last = &mut self.last_frame;
++        mem::swap(&mut last.bounds, &mut self.node_bounds);
++        mem::swap(&mut last.focus_ids, &mut self.focus_ids);
++        mem::swap(&mut last.listeners, &mut self.action_listeners);
++        mem::swap(&mut last.depths, &mut self.nodes.depths);
++    }
++
++    pub(crate) fn frame_ended(&mut self, built: bool) {
++        self.last_frame.built = built;
++    }
++
++    /// The position in the tree being built, for a view to know its nodes by.
++    pub(crate) fn node_index(&self) -> usize {
++        self.nodes.all_nodes.len()
++    }
++
++    /// Adds the nodes at `range` of the last tree to the node that is open.
++    fn replay(&mut self, range: Range<usize>) -> Option<Replayed> {
++        let last = &mut self.last_frame;
++        let nodes = self
++            .debug
++            .last_tree_update
++            .as_ref()?
++            .nodes
++            .get(range.clone())?;
++        let depths = last.depths.get(range)?;
++        // The outermost nodes hang off a node that is still open. What is
++        // inside them is complete.
++        let outermost = depths.iter().copied().min()?;
++        let open = self.nodes.ids_stack.len();
++        let mut replayed = Replayed {
++            focusable: Vec::new(),
++            active_descendant: None,
++        };
++        for ((id, node), depth) in nodes.iter().zip(depths) {
++            let id = *id;
++            if !self.nodes.can_push(id) {
++                continue;
++            }
++            if *depth == outermost
++                && let Some(parent) = self.nodes.nodes_stack.last_mut()
++            {
++                parent.push_child(id);
++            }
++            self.nodes.all_nodes.push((id, node.clone()));
++            self.nodes.depths.push(depth - outermost + open);
++            if let Some(bounds) = last.bounds.remove(&id) {
++                self.node_bounds.insert(id, bounds);
++            }
++            if let Some(focus) = last.focus_ids.remove(&id) {
++                replayed.focusable.push((id, focus));
++            }
++            if let Some(listeners) = last.listeners.remove(&id) {
++                self.action_listeners.insert(id, listeners);
++            }
++            if self.debug.last_active_descendant == Some(id) {
++                replayed.active_descendant = Some(id);
++            }
++            #[cfg(debug_assertions)]
++            if let Some(info) = self.debug.last_node_info.get(&id) {
++                self.nodes.node_info.insert(id, info.clone());
++            }
++        }
++        Some(replayed)
++    }
++}
++
++struct Replayed {
++    focusable: Vec<(NodeId, FocusId)>,
++    active_descendant: Option<NodeId>,
++}
++
++impl Window {
++    pub(crate) fn reuse_a11y_nodes(&mut self, range: Range<usize>) {
++        if range.is_empty() || !self.a11y.is_active() {
++            return;
++        }
++        let Some(replayed) = self.a11y.replay(range) else {
++            debug_assert!(false, "a view was reused from a frame without its nodes");
++            return;
++        };
++        for (node, focus) in replayed.focusable {
++            self.a11y.set_focusable(node, focus);
++            if focus.is_focused(self) {
++                self.a11y.set_focus(node);
++            }
++        }
++        // It was only claimed inside the focused node, and a frame after the
++        // focus moved reuses nothing.
++        if let Some(node) = replayed.active_descendant {
++            self.a11y.nodes.set_active_descendant(node);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use crate::{
++        self as gpui, AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _,
++        IntoElement, ParentElement as _, Render, StatefulInteractiveElement as _, StyleRefinement,
++        Styled as _, TestAppContext, VisualTestContext, Window, WindowControlArea, div, px,
++    };
++    use accesskit::{Action, ActionRequest, NodeId, Role, TreeId, TreeUpdate};
++
++    struct Kept {
++        focus: FocusHandle,
++        renders: usize,
++        increments: usize,
++    }
++
++    impl Render for Kept {
++        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
++            self.renders += 1;
++            let this = cx.weak_entity();
++            div()
++                .id("kept")
++                .role(Role::Group)
++                .child(
++                    div()
++                        .id("list")
++                        .role(Role::ListBox)
++                        .track_focus(&self.focus)
++                        .child(
++                            div()
++                                .id("item")
++                                .role(Role::ListBoxOption)
++                                .aria_label("Item")
++                                .aria_active_descendant(),
++                        ),
++                )
++                .child(
++                    div()
++                        .id("step")
++                        .role(Role::SpinButton)
++                        .size(px(20.))
++                        .window_control_area(WindowControlArea::Drag)
++                        .on_a11y_action(Action::Increment, move |_, _, cx| {
++                            this.update(cx, |this, _| this.increments += 1).unwrap();
++                        })
++                        .a11y_synthetic_children(|builder| {
++                            let id = builder.synthetic_node_id("run");
++                            builder.push_child(id, accesskit::Node::new(Role::TextRun));
++                        }),
++                )
++        }
++    }
++
++    /// What is around the kept view changes in every frame.
++    struct Around(Entity<Kept>, usize);
++
++    impl Render for Around {
++        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
++            let style = StyleRefinement::default().size(px(60.));
++            div()
++                .id("around")
++                .role(Role::Group)
++                .children((0..self.1).map(|index| div().id(index).role(Role::Label)))
++                .child(self.0.clone().cached(style))
++                .child(div().id("after").role(Role::Label))
++        }
++    }
++
++    /// Draws a frame and returns its tree, how many window controls it has and
++    /// how often the kept view was rendered.
++    fn frame(
++        view: &Entity<Around>,
++        before: usize,
++        refresh: bool,
++        cx: &mut VisualTestContext,
++    ) -> (Option<TreeUpdate>, usize, usize) {
++        view.update_in(cx, |view, window, cx| {
++            view.1 = before;
++            if refresh {
++                window.refresh();
++            }
++            cx.notify();
++        });
++        cx.run_until_parked();
++        let renders = view.read_with(cx, |view, cx| view.0.read(cx).renders);
++        cx.update(|window, _| {
++            let tree = window.a11y.debug.last_tree_update.clone();
++            let controls = window.rendered_frame.window_control_hitboxes.len();
++            (tree, controls, renders)
++        })
++    }
++
++    fn named(tree: &TreeUpdate, role: Role) -> NodeId {
++        let found = tree.nodes.iter().find(|(_, node)| node.role() == role);
++        found.unwrap().0
++    }
++
++    #[gpui::test]
++    fn a_view_drawn_again_from_the_last_frame_keeps_its_nodes(cx: &mut TestAppContext) {
++        let (view, cx) = cx.add_window_view(|window, cx| {
++            let focus = cx.focus_handle();
++            window.focus(&focus, cx);
++            Around(
++                cx.new(|_| Kept {
++                    focus,
++                    renders: 0,
++                    increments: 0,
++                }),
++                0,
++            )
++        });
++        // A view kept since before the tree was asked for has no nodes yet.
++        let (tree, _, renders) = frame(&view, 0, false, cx);
++        assert!(tree.is_none());
++        assert_eq!(frame(&view, 1, false, cx).2, renders);
++        cx.simulate_accessibility_activation();
++
++        for before in [1, 0, 2, 2] {
++            let (_, _, renders) = frame(&view, 0, false, cx);
++            let (replayed, controls, again) = frame(&view, before, false, cx);
++            assert_eq!(again, renders);
++            let kept = view.read_with(cx, |view, _| view.0.clone());
++            let increments = kept.read_with(cx, |kept, _| kept.increments);
++            let tree = replayed.clone().unwrap();
++            cx.update(|window, cx| {
++                let request = |action, role| ActionRequest {
++                    action,
++                    target_tree: TreeId::ROOT,
++                    target_node: named(&tree, role),
++                    data: None,
++                };
++                window.handle_a11y_action(request(Action::Increment, Role::SpinButton), cx);
++                let focused = window.focus;
++                window.blur(cx);
++                window.handle_a11y_action(request(Action::Focus, Role::ListBox), cx);
++                assert!(focused.is_some());
++                assert_eq!(window.focus, focused);
++            });
++            assert_eq!(
++                kept.read_with(cx, |kept, _| kept.increments),
++                increments + 1
++            );
++
++            let (full, full_controls, all) = frame(&view, before, true, cx);
++            assert!(all > again);
++            assert_eq!(replayed, full);
++            assert_eq!(tree.focus, named(&tree, Role::ListBoxOption));
++            assert_eq!((controls, full_controls), (1, 1));
++        }
++    }
++}
+diff -ruN a/src/window/a11y.rs b/src/window/a11y.rs
+--- a/src/window/a11y.rs
++++ b/src/window/a11y.rs
+@@ -103,6 +103,7 @@
+ use crate::*;
+
+ pub(crate) mod debug;
++mod replay;
+
+ use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
+ use accesskit::{Action, NodeId, TreeUpdate};
+@@ -160,6 +161,7 @@
+     /// Retains the last tree update (and, in debug builds, per-node provenance)
+     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
+     debug: debug::A11yDebug,
++    last_frame: replay::LastFrame,
+     /// Maps a view's [`EntityId`] to its `Render` type name
+     #[cfg(debug_assertions)]
+     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+@@ -182,6 +184,7 @@
+             window_title,
+             last_focus_without_node: None,
+             debug: debug::A11yDebug::default(),
++            last_frame: Default::default(),
+             #[cfg(debug_assertions)]
+             view_type_names: FxHashMap::default(),
+         }
+@@ -275,6 +278,7 @@
+
+     /// Clear per-frame state and push the root node to start a new frame.
+     pub(crate) fn begin_frame(&mut self) {
++        self.keep_last_frame();
+         self.focus_ids.clear();
+         self.node_bounds.clear();
+         self.action_listeners.clear();
+@@ -376,6 +380,8 @@
+     /// This is the exact type required by accesskit, so we can't just make it a
+     /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
+     all_nodes: Vec<(NodeId, accesskit::Node)>,
++    /// How many nodes were open around each of `all_nodes`.
++    depths: Vec<usize>,
+     seen_ids: FxHashSet<NodeId>,
+     /// The node that GPUI considers focused. Note that this may be different to
+     /// what is reported to accesskit - see [`Self::active_descendant`]
+@@ -395,6 +401,7 @@
+             ids_stack: SmallVec::new(),
+             nodes_stack: SmallVec::new(),
+             all_nodes: Vec::new(),
++            depths: Vec::new(),
+             seen_ids: FxHashSet::default(),
+             focus: None,
+             active_descendant: None,
+@@ -455,6 +462,7 @@
+             parent.push_child(id);
+         }
+         self.all_nodes.push((id, node));
++        self.depths.push(self.ids_stack.len());
+         true
+     }
+
+@@ -469,12 +477,14 @@
+
+         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
+             self.all_nodes.push((id, node));
++            self.depths.push(self.ids_stack.len());
+         }
+     }
+
+     /// Push the root node to start a new frame.
+     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
+         self.all_nodes.clear();
++        self.depths.clear();
+         self.ids_stack.clear();
+         self.nodes_stack.clear();
+         self.seen_ids.clear();
 diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 --- a/src/window/live_layer.rs
 +++ b/src/window/live_layer.rs
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,285 @@
 +use super::round_half_toward_zero;
 +use crate::{
-+    AtlasTile, Bounds, ContentMask, DevicePixels, DrawOrder, FontId, GlyphId, Hsla,
-+    MonochromeSprite, Pixels, Point, RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X,
-+    SUBPIXEL_VARIANTS_Y, ScaledPixels, SubpixelSprite, TransformationMatrix, Window,
++    Bounds, ContentMask, DrawOrder, FontId, GlyphId, Hsla, MonochromeSprite, Pixels, Point,
++    RenderGlyphParams, Result, SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Size,
++    SubpixelSprite, TransformationMatrix, Window,
 +    scene::{LiveGlyphs, SpriteAnimationId},
 +};
 +use std::rc::Rc;
@@ -645,12 +1198,13 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +        paint: impl FnOnce(&mut GlyphPainter),
 +    ) -> LiveGlyphs {
 +        let mut painter = GlyphPainter {
++            scale_factor: self.scale_factor(),
 +            window: self,
 +            content_mask: ContentMask {
 +                bounds: layer.bounds(),
 +            },
-+            opacity: layer.0.opacity,
-+            tiles: [const { None }; TILES],
++            opacity: layer.0.opacity.clamp(0., 1.),
++            looks: [const { (None, None) }; LOOKS],
 +            dilation: None,
 +            glyphs,
 +        };
@@ -659,24 +1213,50 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +    }
 +}
 +
-+const TILES: usize = 32;
++const LOOKS: usize = 64;
 +
 +/// Paints the glyphs of a [`LiveLayer`]. A moving picture consists of a few
 +/// glyphs shown thousands of times, so what was found out for one is kept.
 +pub struct GlyphPainter<'a> {
 +    window: &'a mut Window,
++    scale_factor: f32,
 +    content_mask: ContentMask<ScaledPixels>,
 +    opacity: f32,
-+    /// The tile last used for a glyph, by the low bits of the glyph's id.
-+    tiles: [Option<(RenderGlyphParams, Option<(Bounds<DevicePixels>, AtlasTile)>)>; TILES],
++    /// How a glyph looked last, by the low bits of its id.
++    /// The raster is `None` for a glyph without ink.
++    looks: [(Option<GlyphLook>, Option<Raster>); LOOKS],
 +    /// The dilation of the last color. It follows how light a color is and
 +    /// not its alpha, in which most neighboring glyphs differ.
 +    dilation: Option<([f32; 3], u8)>,
 +    glyphs: LiveGlyphs,
 +}
 +
++/// What decides how a glyph is rasterized in one layer.
++#[derive(Clone, Copy, PartialEq)]
++struct GlyphLook {
++    font_id: FontId,
++    glyph_id: GlyphId,
++    font_size: Pixels,
++    subpixel_variant: Point<u8>,
++    dilation: u8,
++}
++
++struct Raster {
++    /// From the whole pixel of a glyph's origin to its sprite.
++    offset: Point<ScaledPixels>,
++    size: Size<ScaledPixels>,
++    /// What all sprites that show the glyph share.
++    sprite: Sprite,
++}
++
++enum Sprite {
++    Monochrome(MonochromeSprite),
++    Subpixel(SubpixelSprite),
++}
++
 +impl GlyphPainter<'_> {
 +    /// Paints a monochrome glyph exactly as [`Window::paint_glyph`] does.
++    #[inline]
 +    pub fn paint_glyph(
 +        &mut self,
 +        origin: Point<Pixels>,
@@ -685,23 +1265,18 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +        font_size: Pixels,
 +        color: Hsla,
 +    ) -> Result<()> {
-+        let window = &mut *self.window;
-+        let scale_factor = window.scale_factor();
-+        let glyph_origin = origin.scale(scale_factor);
++        let glyph_origin = origin.scale(self.scale_factor);
 +        let quantized_origin = Point::new(
 +            round_half_toward_zero(glyph_origin.x.0 * SUBPIXEL_VARIANTS_X as f32)
 +                / SUBPIXEL_VARIANTS_X as f32,
 +            round_half_toward_zero(glyph_origin.y.0 * SUBPIXEL_VARIANTS_Y as f32)
 +                / SUBPIXEL_VARIANTS_Y as f32,
 +        );
-+        let subpixel_rendering = window.should_use_subpixel_rendering(font_id, font_size);
-+        let shade = [color.h, color.s, color.l];
 +        let dilation = match self.dilation {
-+            Some((known, dilation)) if known == shade => dilation,
-+            _ => window.text_system().glyph_dilation_for_color(color),
++            Some((known, dilation)) if known == [color.h, color.s, color.l] => dilation,
++            _ => self.find_dilation(color),
 +        };
-+        self.dilation = Some((shade, dilation));
-+        let params = RenderGlyphParams {
++        let glyph = GlyphLook {
 +            font_id,
 +            glyph_id,
 +            font_size,
@@ -709,59 +1284,103 @@ diff -ruN a/src/window/live_layer.rs b/src/window/live_layer.rs
 +                (quantized_origin.x.fract() * SUBPIXEL_VARIANTS_X as f32) as u8,
 +                (quantized_origin.y.fract() * SUBPIXEL_VARIANTS_Y as f32) as u8,
 +            ),
-+            scale_factor,
-+            is_emoji: false,
-+            subpixel_rendering,
 +            dilation,
 +        };
-+        let kept = &mut self.tiles[glyph_id.0 as usize % TILES];
-+        let tile = match kept {
-+            Some((known, tile)) if *known == params => *tile,
-+            _ => {
-+                let (raster_bounds, tile) = window.glyph_cache.resolve_glyph(
-+                    params.clone(),
-+                    &window.text_system,
-+                    &window.sprite_atlas,
-+                )?;
-+                let tile = tile.map(|tile| (raster_bounds, tile));
-+                *kept = Some((params, tile));
-+                tile
-+            }
-+        };
-+        let Some((raster_bounds, tile)) = tile else {
++        let slot = glyph_id.0 as usize % LOOKS;
++        if self.looks[slot].0 != Some(glyph) {
++            self.looks[slot] = (Some(glyph), self.rasterize(glyph)?);
++        }
++        let Some(raster) = &self.looks[slot].1 else {
 +            return Ok(());
 +        };
 +        let bounds = Bounds {
-+            origin: quantized_origin.map(|c| ScaledPixels(c.trunc()))
-+                + raster_bounds.origin.map(Into::into),
-+            size: tile.bounds.size.map(Into::into),
++            origin: quantized_origin.map(|c| ScaledPixels(c.trunc())) + raster.offset,
++            size: raster.size,
 +        };
-+        if bounds.intersect(&self.content_mask.bounds).is_empty() {
++        let clip = &self.content_mask.bounds;
++        if bounds.origin.x.0 >= clip.origin.x.0 + clip.size.width.0
++            || bounds.origin.y.0 >= clip.origin.y.0 + clip.size.height.0
++            || bounds.origin.x.0 + bounds.size.width.0 <= clip.origin.x.0
++            || bounds.origin.y.0 + bounds.size.height.0 <= clip.origin.y.0
++        {
 +            return Ok(());
 +        }
-+        // The scene fills in the order and the layer.
-+        if subpixel_rendering {
-+            self.glyphs.subpixel.push(SubpixelSprite {
-+                order: DrawOrder::default(),
-+                pad: 0,
-+                bounds,
-+                content_mask: self.content_mask,
-+                color: color.opacity(self.opacity),
-+                tile,
-+                transformation: TransformationMatrix::unit(),
-+            });
-+        } else {
-+            self.glyphs.monochrome.push(MonochromeSprite {
-+                order: DrawOrder::default(),
-+                animation: SpriteAnimationId::NONE,
-+                bounds,
-+                content_mask: self.content_mask,
-+                color: color.opacity(self.opacity),
-+                tile,
-+                transformation: TransformationMatrix::unit(),
-+            });
++        let color = Hsla {
++            a: color.a * self.opacity,
++            ..color
++        };
++        match &raster.sprite {
++            Sprite::Monochrome(sprite) => self.glyphs.monochrome.push(sprite, bounds, color),
++            Sprite::Subpixel(sprite) => self.glyphs.subpixel.push(sprite, bounds, color),
 +        }
 +        Ok(())
++    }
++
++    #[cold]
++    #[inline(never)]
++    fn find_dilation(&mut self, color: Hsla) -> u8 {
++        let dilation = self.window.text_system().glyph_dilation_for_color(color);
++        self.dilation = Some(([color.h, color.s, color.l], dilation));
++        dilation
++    }
++
++    #[cold]
++    #[inline(never)]
++    fn rasterize(&mut self, glyph: GlyphLook) -> Result<Option<Raster>> {
++        let GlyphLook {
++            font_id,
++            glyph_id,
++            font_size,
++            subpixel_variant,
++            dilation,
++        } = glyph;
++        let subpixel_rendering = self
++            .window
++            .should_use_subpixel_rendering(font_id, font_size);
++        let (raster_bounds, tile) = self.window.glyph_cache.resolve_glyph(
++            RenderGlyphParams {
++                font_id,
++                glyph_id,
++                font_size,
++                subpixel_variant,
++                scale_factor: self.scale_factor,
++                is_emoji: false,
++                subpixel_rendering,
++                dilation,
++            },
++            &self.window.text_system,
++            &self.window.sprite_atlas,
++        )?;
++        // Where a sprite is and its color are filled in when it is shown, and
++        // its order and its layer by the scene.
++        let (bounds, color) = (Bounds::default(), Hsla::default());
++        let content_mask = self.content_mask;
++        let transformation = TransformationMatrix::unit();
++        Ok(tile.map(|tile| Raster {
++            offset: raster_bounds.origin.map(Into::into),
++            size: tile.bounds.size.map(Into::into),
++            sprite: if subpixel_rendering {
++                Sprite::Subpixel(SubpixelSprite {
++                    order: DrawOrder::default(),
++                    pad: 0,
++                    bounds,
++                    content_mask,
++                    color,
++                    tile,
++                    transformation,
++                })
++            } else {
++                Sprite::Monochrome(MonochromeSprite {
++                    order: DrawOrder::default(),
++                    animation: SpriteAnimationId::NONE,
++                    bounds,
++                    content_mask,
++                    color,
++                    tile,
++                    transformation,
++                })
++            },
++        }))
 +    }
 +}
 diff -ruN a/src/window.rs b/src/window.rs
@@ -781,3 +1400,72 @@ diff -ruN a/src/window.rs b/src/window.rs
  pub use native_view::{NativeView, NativeViewId};
 
  use self::a11y::A11y;
+@@ -1078,6 +1080,7 @@
+
+ #[derive(Clone, Default)]
+ pub(crate) struct PrepaintStateIndex {
++    a11y_nodes_index: usize,
+     hitboxes_index: usize,
+     tooltips_index: usize,
+     deferred_draws_index: usize,
+@@ -1089,6 +1092,7 @@
+ #[derive(Clone, Default)]
+ pub(crate) struct PaintIndex {
+     scene_index: usize,
++    window_control_hitboxes_index: usize,
+     #[cfg(any(test, feature = "test-support"))]
+     debug_bounds_index: usize,
+     mouse_listeners_index: usize,
+@@ -4457,6 +4461,7 @@
+         self.tooltip_bounds.take();
+
+         self.a11y.sync_active_flag();
++        self.refreshing |= self.a11y.needs_full_frame();
+         if self.a11y.is_active() {
+             self.a11y.begin_frame();
+         }
+@@ -4561,6 +4566,7 @@
+         let a11y_active_end_of_frame = self.a11y.is_active();
+
+         let should_send_a11y_update = a11y_active_start_of_frame && a11y_active_end_of_frame;
++        self.a11y.frame_ended(a11y_active_start_of_frame);
+
+         if a11y_active_start_of_frame {
+             // Harvest frame metadata for the debug dump while the live window
+@@ -4787,6 +4793,7 @@
+
+     pub(crate) fn prepaint_index(&self) -> PrepaintStateIndex {
+         PrepaintStateIndex {
++            a11y_nodes_index: self.a11y.node_index(),
+             hitboxes_index: self.next_frame.hitboxes.len(),
+             tooltips_index: self.next_frame.tooltip_requests.len(),
+             deferred_draws_index: self.next_frame.deferred_draws.len(),
+@@ -4797,6 +4804,7 @@
+     }
+
+     pub(crate) fn reuse_prepaint(&mut self, range: Range<PrepaintStateIndex>) {
++        self.reuse_a11y_nodes(range.start.a11y_nodes_index..range.end.a11y_nodes_index);
+         self.next_frame.hitboxes.extend(
+             self.rendered_frame.hitboxes[range.start.hitboxes_index..range.end.hitboxes_index]
+                 .iter()
+@@ -4851,6 +4859,7 @@
+     pub(crate) fn paint_index(&self) -> PaintIndex {
+         PaintIndex {
+             scene_index: self.next_frame.scene.len(),
++            window_control_hitboxes_index: self.next_frame.window_control_hitboxes.len(),
+             #[cfg(any(test, feature = "test-support"))]
+             debug_bounds_index: self.next_frame.debug_bounds_records.len(),
+             mouse_listeners_index: self.next_frame.mouse_listeners.len(),
+@@ -4872,6 +4881,12 @@
+             self.next_frame
+                 .record_debug_bounds(selector.clone(), *bounds);
+         }
++        self.next_frame.window_control_hitboxes.extend(
++            self.rendered_frame.window_control_hitboxes[range.start.window_control_hitboxes_index
++                ..range.end.window_control_hitboxes_index]
++                .iter()
++                .cloned(),
++        );
+         self.next_frame.cursor_styles.extend(
+             self.rendered_frame.cursor_styles
+                 [range.start.cursor_styles_index..range.end.cursor_styles_index]

@@ -119,13 +119,73 @@ impl WaterRow {
             let qy = self.qy + column.dy;
             let wave =
                 sine(qx * 1.9 + t) + sine(qy * 2.3 - t * 1.3) + sine((qx + qy) * 1.4 + t * 0.7);
-            let ridge = 1.0 - wave.abs() / 3.0;
-            let square = ridge * ridge;
-            let fourth = square * square;
-            let eighth = fourth * fourth;
-            *out = (0.36 * (eighth * eighth) + 0.085 * fourth) * light * strength;
+            *out = lines(wave) * light * strength;
         }
     }
+}
+
+/// The sine and cosine of the part of each wave's phase that belongs to a column. A row adds its
+/// own part by the angle sum, so no cell needs a sine of its own.
+#[derive(Default)]
+struct Turns([[Vec<f32>; 2]; 3]);
+
+impl Turns {
+    fn fill(&mut self, columns: &[WaterColumn]) {
+        let phases: [fn(&WaterColumn) -> f32; 3] = [
+            |column| column.qx * 1.9,
+            |column| column.dy * 2.3,
+            |column| (column.qx + column.dy) * 1.4,
+        ];
+        for ([sines, cosines], phase) in self.0.iter_mut().zip(phases) {
+            sines.clear();
+            cosines.clear();
+            for column in columns {
+                let (sine, cosine) = phase(column).sin_cos();
+                sines.push(sine);
+                cosines.push(cosine);
+            }
+        }
+    }
+
+    /// The same as `WaterRow::estimate`, but the phases are not exact either: they are off by up
+    /// to `PHASE_ERROR` times the largest number in them.
+    fn estimate(
+        &self,
+        water: WaterRow,
+        range: std::ops::Range<usize>,
+        light: &[f32],
+        strength: f32,
+        out: &mut [f32],
+    ) {
+        let t = water.t;
+        let [(s0, c0), (s1, c1), (s2, c2)] = [
+            water.dx * 1.9 + t,
+            water.qy * 2.3 - t * 1.3,
+            (water.dx + water.qy) * 1.4 + t * 0.7,
+        ]
+        .map(f32::sin_cos);
+        let len = out.len();
+        let [[a0, b0], [a1, b1], [a2, b2]] = &self.0;
+        let [a0, b0, a1, b1, a2, b2] =
+            [a0, b0, a1, b1, a2, b2].map(|line| &line[range.clone()][..len]);
+        let light = &light[..len];
+        for at in 0..len {
+            let wave = (a0[at] * c0 + b0[at] * s0)
+                + (a1[at] * c1 + b1[at] * s1)
+                + (a2[at] * c2 + b2[at] * s2);
+            out[at] = lines(wave) * light[at] * strength;
+        }
+    }
+}
+
+/// `WaterRow::density` before the light falls on it, for the sum of the three waves.
+#[inline(always)]
+fn lines(wave: f32) -> f32 {
+    let ridge = 1.0 - wave.abs() * (1.0 / 3.0);
+    let square = ridge * ridge;
+    let fourth = square * square;
+    let eighth = fourth * fourth;
+    0.36 * (eighth * eighth) + 0.085 * fourth
 }
 
 /// Where a drop falls, its outer ring and how far it has faded are shared by the whole frame.
@@ -412,6 +472,9 @@ pub(super) struct Ground {
     rows: usize,
     kind: Kind,
     waves: Vec<WaterColumn>,
+    turns: Turns,
+    /// How far a ramp position estimated from `turns` may be from the exact one.
+    margin: f32,
     drops: Option<[Drop; 7]>,
     layers: Layers,
     density: Vec<f32>,
@@ -428,6 +491,11 @@ const UNSURE: u8 = 0xff;
 /// `negative_exp` are within 1e-6, a density moves at most 2.1 times as far as its three sines and
 /// a cell adds up to 21 rings; together that is below 3e-4 of a ramp step.
 const RAMP_MARGIN: f32 = 1e-3;
+/// An exact phase and one from an angle sum are both rounded a few times, by at most 2^-24 of the
+/// largest number in them each time. Together they differ by less than four such steps.
+const PHASE_ERROR: f32 = 4.0 / 16_777_216.0;
+/// With this margin about one cell in fifty is unsure. Later, the sines are worth it again.
+const LARGEST_MARGIN: f32 = 1e-2;
 /// Up to this phase `sine` keeps its accuracy: more than a week of scene time.
 const LARGEST_PHASE: f32 = 100_000.0;
 
@@ -521,6 +589,8 @@ impl Ground {
             rows,
             kind,
             waves: Vec::new(),
+            turns: Turns::default(),
+            margin: 0.0,
             drops: None,
             layers,
             density: Vec::new(),
@@ -543,6 +613,14 @@ impl Ground {
                 self.waves.extend(xs.map(|&x| {
                     WaterColumn::new(if ripples { beneath(x) } else { x }, self.aspect, time)
                 }));
+                let lowest = 8.0 * if ripples { beneath(1.0) } else { 1.0 };
+                let right = self.waves.last().map_or(0.0, |wave| wave.qx);
+                let largest = 2.3 * (right + lowest + 1.2) + 1.3 * (time * 0.1).abs();
+                // Three phases, 2.1 times their density, ten steps on the ramp.
+                self.margin = RAMP_MARGIN + 3.0 * 2.1 * 10.0 * PHASE_ERROR * largest;
+                if self.margin <= LARGEST_MARGIN {
+                    self.turns.fill(&self.waves);
+                }
             }
             Kind::Stars(_) => self.layers.columns(xs.map(|&x| x * 3.2 + time * 0.004)),
             Kind::Grass(_) => self.layers.columns(xs.map(|&x| x * 2.2 - time * 0.11)),
@@ -581,19 +659,24 @@ impl Ground {
                 self.codes.resize(range.len(), 0);
                 let reach = 1.3 * water.t.abs() + 20.0 * (self.aspect + 8.0);
                 if reach < LARGEST_PHASE {
-                    water.estimate(
-                        &self.waves[range.clone()],
-                        &light[range.clone()],
-                        if self.drops.is_some() { 0.55 } else { 1.0 },
-                        &mut self.density,
-                    );
+                    let light = &light[range.clone()];
+                    let strength = if self.drops.is_some() { 0.55 } else { 1.0 };
+                    let density = &mut self.density;
+                    let margin = if self.margin <= LARGEST_MARGIN {
+                        self.turns
+                            .estimate(water, range.clone(), light, strength, density);
+                        self.margin
+                    } else {
+                        water.estimate(&self.waves[range.clone()], light, strength, density);
+                        RAMP_MARGIN
+                    };
                     for drop in self.drops.iter().flatten() {
                         drop.estimate(&self.xs, py, range.start, &mut self.density);
                     }
                     for (code, &density) in self.codes.iter_mut().zip(&self.density) {
                         let place = density.min(1.0) * 10.0 + 0.5;
-                        let low = (place - RAMP_MARGIN) as i32;
-                        let high = (place + RAMP_MARGIN) as i32;
+                        let low = (place - margin) as i32;
+                        let high = (place + margin) as i32;
                         *code = if low == high { low as u8 } else { UNSURE };
                     }
                 } else {

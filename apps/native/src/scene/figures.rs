@@ -277,13 +277,13 @@ impl<'a> Figures<'a> {
             let fill = (base + 0.82 * bulge) * body.fill_strength;
             ramp(fill * tone * (255.0 / PLAIN_TONE as f32) + margin)
         };
-        // The estimate is within 5e-5 in density. Only a step of the ramp that close asks for
+        // The estimate is within 1.2e-4 in density. Only a step of the ramp that close asks for
         // `powf`.
         let mut fills = [0; LANES];
         for at in 0..LANES {
             let bulge = bulge((depth[at] / body.reach).max(0.0));
-            let low = fill(bulge, tone[at], -1e-4);
-            let high = fill(bulge, tone[at], 1e-4);
+            let low = fill(bulge, tone[at], -2e-4);
+            let high = fill(bulge, tone[at], 2e-4);
             fills[at] = low | (u32::from(low != high) * UNSURE);
         }
         let mut glyphs = [0; LANES];

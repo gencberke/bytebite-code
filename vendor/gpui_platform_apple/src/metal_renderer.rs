@@ -3,8 +3,8 @@ use anyhow::{Context as _, Result};
 use block2::RcBlock;
 use gpui::{
     AtlasTextureId, Bounds, ContentMask, DevicePixels, PaintSurface, PaintedPath, PathCurve,
-    PathPaint, PathTile, PrimitiveBatch, ScaledPixels, Scene, Size, quad_depth, quad_depth_scale,
-    size,
+    PathPaint, PathTile, PrimitiveBatch, Quad, ScaledPixels, Scene, Size, quad_depth,
+    quad_depth_scale, size,
 };
 #[cfg(any(test, feature = "bench-support", feature = "test-support"))]
 use image::RgbaImage;
@@ -221,6 +221,33 @@ impl BatchPipelines {
     }
 }
 
+/// How long the main thread waited for the layer to hand out a drawable.
+#[cfg(feature = "test-support")]
+pub mod drawable_waits {
+    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+    use std::time::Duration;
+
+    static DRAWABLES: AtomicU64 = AtomicU64::new(0);
+    static LONG: AtomicU64 = AtomicU64::new(0);
+    static LONGEST_US: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) fn record(wait: Duration) {
+        DRAWABLES.fetch_add(1, Relaxed);
+        LONG.fetch_add(u64::from(wait > Duration::from_millis(2)), Relaxed);
+        LONGEST_US.fetch_max(wait.as_micros() as u64, Relaxed);
+    }
+
+    /// The drawables asked for since the start of the process, how many of
+    /// them took more than two milliseconds, and the longest wait.
+    pub fn totals() -> (u64, u64, Duration) {
+        (
+            DRAWABLES.load(Relaxed),
+            LONG.load(Relaxed),
+            Duration::from_micros(LONGEST_US.load(Relaxed)),
+        )
+    }
+}
+
 #[derive(Default)]
 struct PathScratch {
     paints: Vec<PathPaint>,
@@ -302,7 +329,7 @@ impl MetalRenderer {
         // Support direct-to-display rendering if the window is not transparent
         // https://developer.apple.com/documentation/metal/managing-your-game-window-for-metal-in-macos
         layer.setOpaque(!transparent);
-        layer.setMaximumDrawableCount(2);
+        layer.setMaximumDrawableCount(3);
         // Allow texture reading for visual tests and UI automation screenshots
         // (captures without ScreenCaptureKit). Only debug builds pay the
         // presentation cost, even when `test-support` is compiled in.
@@ -506,7 +533,12 @@ impl MetalRenderer {
             self.shows_native_views = shows_native_views;
             layer.setOpaque(self.opaque && !shows_native_views);
         }
-        let Some(drawable) = layer.nextDrawable() else {
+        #[cfg(feature = "test-support")]
+        let asked = std::time::Instant::now();
+        let drawable = layer.nextDrawable();
+        #[cfg(feature = "test-support")]
+        drawable_waits::record(asked.elapsed());
+        let Some(drawable) = drawable else {
             log::error!(
                 "failed to retrieve next drawable, drawable size: {:?}",
                 layer.drawableSize()
@@ -550,8 +582,12 @@ impl MetalRenderer {
             &self.instance_buffer_pool,
             self.is_unified_memory,
         )?;
+        let backdrop = scene.backdrop(viewport_size, !self.opaque);
+        let cleared = backdrop
+            .as_ref()
+            .map_or(&[][..], |backdrop| &backdrop.quads);
         let instance_bindings =
-            write_instances(scene, &mut self.path_scratch, &mut writer).with_context(|| {
+            write_instances(scene, cleared, &mut self.path_scratch, &mut writer).with_context(|| {
             format!(
                 "writing instance data: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
                 scene.paths.len(),
@@ -566,6 +602,7 @@ impl MetalRenderer {
         let mut surface_textures = Vec::new();
         let command_buffer = self.draw_primitives_to_texture(
             scene,
+            backdrop.map(|backdrop| backdrop.color),
             &instance_bindings,
             texture,
             viewport_size,
@@ -738,6 +775,7 @@ impl MetalRenderer {
     fn draw_primitives_to_texture(
         &mut self,
         scene: &Scene,
+        backdrop: Option<[u8; 4]>,
         instance_bindings: &InstanceBindings,
         texture: &ProtocolObject<dyn MTLTexture>,
         viewport_size: Size<DevicePixels>,
@@ -747,7 +785,8 @@ impl MetalRenderer {
         let command_buffer = command_queue
             .commandBuffer()
             .context("creating command buffer")?;
-        let alpha = if self.opaque { 1. } else { 0. };
+        let clear_color = backdrop.unwrap_or(if self.opaque { [0, 0, 0, 255] } else { [0; 4] });
+        let [red, green, blue, alpha] = clear_color.map(|level| level as f64 / 255.);
         // A translucent window's full-frame surfaces have alpha < 1, so the
         // opaque depth prepass occludes nothing while costing tile depth SRAM,
         // a depth clear, an extra quad pass and per-batch viewport switches.
@@ -758,17 +797,23 @@ impl MetalRenderer {
             None
         };
 
+        // A pass writes out every tile it clears, but an empty pass clears an
+        // Apple GPU's compressed texture without touching its tiles. A frame
+        // over that loads and stores only the tiles it draws in. Blending over
+        // a translucent backdrop gains nothing from it.
+        let clear_first = self.is_apple_gpu && backdrop.is_some_and(|color| color[3] == u8::MAX);
         let command_encoder = new_command_encoder_for_texture(
             &command_buffer,
             texture,
             depth_texture.as_deref(),
             viewport_size,
             MTLClearColor {
-                red: 0.,
-                green: 0.,
-                blue: 0.,
+                red,
+                green,
+                blue,
                 alpha,
             },
+            clear_first,
         )?;
         let depth_scale = if use_depth {
             quad_depth_scale(scene.quads.len())
@@ -1351,6 +1396,7 @@ fn new_command_encoder_for_texture(
     depth_texture: Option<&ProtocolObject<dyn MTLTexture>>,
     viewport_size: Size<DevicePixels>,
     clear_color: MTLClearColor,
+    clear_first: bool,
 ) -> Result<Retained<ProtocolObject<dyn MTLRenderCommandEncoder>>> {
     let render_pass_descriptor = MTLRenderPassDescriptor::new();
     // SAFETY: Index zero is within the render pass's color attachment array.
@@ -1363,6 +1409,13 @@ fn new_command_encoder_for_texture(
     color_attachment.setStoreAction(MTLStoreAction::Store);
     color_attachment.setLoadAction(MTLLoadAction::Clear);
     color_attachment.setClearColor(clear_color);
+    if clear_first {
+        command_buffer
+            .renderCommandEncoderWithDescriptor(&render_pass_descriptor)
+            .context("creating clear command encoder")?
+            .endEncoding();
+        color_attachment.setLoadAction(MTLLoadAction::Load);
+    }
 
     if let Some(depth_texture) = depth_texture {
         let depth_attachment = render_pass_descriptor.depthAttachment();
@@ -1491,6 +1544,7 @@ struct InstanceBindings {
 
 fn write_instances(
     scene: &Scene,
+    cleared_quads: &[usize],
     scratch: &mut PathScratch,
     writer: &mut InstanceBufferWriter,
 ) -> Result<InstanceBindings> {
@@ -1501,7 +1555,7 @@ fn write_instances(
         path.append_to(&mut scratch.paints, &mut scratch.curves, &mut scratch.tiles);
     }
     Ok(InstanceBindings {
-        quads: writer.write(&scene.quads)?,
+        quads: writer.write_quads(&scene.quads, cleared_quads)?,
         path_tiles: writer.write(&scratch.tiles)?,
         path_curves: writer.write(&scratch.curves)?,
         path_paints: writer.write(&scratch.paints)?,
@@ -1584,6 +1638,27 @@ impl InstanceBufferWriter {
                 destination.as_mut_ptr().cast::<T>(),
                 values.len(),
             );
+        }
+        Ok(binding)
+    }
+
+    /// Writes the quads, those at `cleared` without an area. Each keeps its
+    /// index, which its depth follows from.
+    fn write_quads(&mut self, quads: &[Quad], cleared: &[usize]) -> Result<InstanceBinding> {
+        let (binding, destination) = self.allocate::<Quad>(quads.len())?;
+        // SAFETY: The disjoint source and destination hold the same number of quads.
+        unsafe {
+            ptr::copy_nonoverlapping(
+                quads.as_ptr(),
+                destination.as_mut_ptr().cast::<Quad>(),
+                quads.len(),
+            );
+        }
+        for &index in cleared {
+            destination[index].write(Quad {
+                bounds: Bounds::default(),
+                ..quads[index]
+            });
         }
         Ok(binding)
     }
@@ -2044,6 +2119,53 @@ mod tests {
         let flat_image = flat.render_scene_to_image(&scene, target)?;
 
         assert_eq!(flat_image, depth_image);
+        Ok(())
+    }
+
+    #[test]
+    fn clearing_to_the_backdrop_matches_painting_it() -> Result<()> {
+        let at = |x, y, width, height| Bounds {
+            origin: Point::new(ScaledPixels(x), ScaledPixels(y)),
+            size: size(ScaledPixels(width), ScaledPixels(height)),
+        };
+        let content_mask = ContentMask {
+            bounds: at(0., 0., 64., 64.),
+        };
+        let quad = |bounds, background: gpui::Hsla| Quad {
+            bounds,
+            content_mask,
+            background: background.into(),
+            ..Default::default()
+        };
+        let target = size(DevicePixels(64), DevicePixels(64));
+        // The second panel has the color of the window, but lies on another one.
+        for (alpha, opaque, cleared) in [(1., true, &[0, 1][..]), (0.6, false, &[0][..])] {
+            let window = gpui::hsla(0.58, 0.3, 0.31, alpha);
+            let paint = |scene: &mut Scene| {
+                scene.insert_primitive(quad(at(0., 0., 64., 64.), window));
+                scene.insert_primitive(quad(at(0., 0., 20., 64.), window));
+                scene.insert_primitive(quad(at(30., 8., 24., 24.), gpui::hsla(0.1, 0.8, 0.5, 0.7)));
+                scene.insert_primitive(quad(at(24., 16., 36., 40.), window));
+                scene.insert_primitive(quad(at(4., 4., 40., 6.), gpui::hsla(0.3, 0.8, 0.5, 1.)));
+                scene.finish();
+            };
+            let mut scene = Scene::default();
+            paint(&mut scene);
+            // Something unseen in front of the window's quad leaves no backdrop.
+            let mut painted = Scene::default();
+            painted.insert_primitive(quad(at(0., 0., 1., 1.), gpui::transparent_black()));
+            paint(&mut painted);
+
+            let backdrop = scene.backdrop(target, !opaque).unwrap();
+            assert_eq!(&backdrop.quads[..], cleared);
+            assert_eq!(painted.backdrop(target, !opaque), None);
+            let mut renderer = MetalRenderer::new_headless(Default::default())?;
+            renderer.opaque = opaque;
+            assert_eq!(
+                renderer.render_scene_to_image(&scene, target)?,
+                renderer.render_scene_to_image(&painted, target)?,
+            );
+        }
         Ok(())
     }
 }

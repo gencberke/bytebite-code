@@ -2,7 +2,7 @@ use super::{
     DrawOrder, MonochromeSprite, PaintOperation, PrimitiveKind, Scene, SpriteAnimationId,
     SubpixelSprite, sort_in_place,
 };
-use crate::LiveLayer;
+use crate::{Bounds, Hsla, LiveLayer, ScaledPixels};
 use std::{mem, ops::Range};
 
 /// A live layer in a scene. Its sprites are only in the scene's sprite lists,
@@ -86,14 +86,26 @@ impl<T: LayerSprite> LiveSprites<T> {
         replacing
     }
 
-    pub(crate) fn push(&mut self, mut sprite: T) {
-        sprite.place(self.order, self.mark);
+    /// Adds `sprite` as it looks at `bounds` in `color`.
+    #[inline]
+    pub(crate) fn push(&mut self, sprite: &T, bounds: Bounds<ScaledPixels>, color: Hsla) {
         if self.texture != Some(sprite.texture()) {
             self.texture = None;
         }
-        if let Some(index) = self.old.next() {
-            self.list[index] = sprite;
-        } else if self.old.end == self.list.len() {
+        // Written in place: a picture has thousands of these, many times a second.
+        if let Some(old) = self.old.next().and_then(|index| self.list.get_mut(index)) {
+            *old = *sprite;
+            old.place(self.order, self.mark, bounds, color);
+        } else {
+            self.push_new(sprite, bounds, color);
+        }
+    }
+
+    #[inline(never)]
+    fn push_new(&mut self, sprite: &T, bounds: Bounds<ScaledPixels>, color: Hsla) {
+        let mut sprite = *sprite;
+        sprite.place(self.order, self.mark, bounds, color);
+        if self.old.end == self.list.len() {
             self.list.push(sprite);
             self.old = self.list.len()..self.list.len();
         } else {
@@ -123,7 +135,7 @@ impl<T: LayerSprite> LiveSprites<T> {
 /// A sprite that can be marked as part of a live layer.
 pub(crate) trait LayerSprite: Copy {
     const UNMARKED: u32;
-    fn place(&mut self, order: DrawOrder, mark: u32);
+    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla);
     fn mark(&self) -> u32;
     fn order(&self) -> DrawOrder;
     fn texture(&self) -> u32;
@@ -137,9 +149,12 @@ fn mark(layer: usize) -> u32 {
 
 impl LayerSprite for MonochromeSprite {
     const UNMARKED: u32 = SpriteAnimationId::NONE.0;
-    fn place(&mut self, order: DrawOrder, mark: u32) {
+    #[inline]
+    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
         self.order = order;
         self.animation = SpriteAnimationId(mark);
+        self.bounds = bounds;
+        self.color = color;
     }
     fn mark(&self) -> u32 {
         self.animation.0
@@ -154,9 +169,12 @@ impl LayerSprite for MonochromeSprite {
 
 impl LayerSprite for SubpixelSprite {
     const UNMARKED: u32 = 0;
-    fn place(&mut self, order: DrawOrder, mark: u32) {
+    #[inline]
+    fn place(&mut self, order: DrawOrder, mark: u32, bounds: Bounds<ScaledPixels>, color: Hsla) {
         self.order = order;
         self.pad = mark;
+        self.bounds = bounds;
+        self.color = color;
     }
     fn mark(&self) -> u32 {
         self.pad
@@ -222,8 +240,8 @@ impl Scene {
         let monochrome = marked(&prev_scene.monochrome_sprites, *order, index);
         let subpixel = marked(&prev_scene.subpixel_sprites, *order, index);
         let mut glyphs = self.begin_live_layer(layer);
-        monochrome.for_each(|sprite| glyphs.monochrome.push(sprite));
-        subpixel.for_each(|sprite| glyphs.subpixel.push(sprite));
+        monochrome.for_each(|sprite| glyphs.monochrome.push(&sprite, sprite.bounds, sprite.color));
+        subpixel.for_each(|sprite| glyphs.subpixel.push(&sprite, sprite.bounds, sprite.color));
         self.end_live_layer(glyphs);
     }
 
@@ -282,8 +300,8 @@ fn marked<T: LayerSprite>(
 mod tests {
     use super::*;
     use crate::{
-        AtlasTextureId, AtlasTextureKind, AtlasTile, Bounds, ContentMask, Hsla, PrimitiveBatch,
-        Quad, ScaledPixels, TileId, TransformationMatrix, point, size,
+        AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, PrimitiveBatch, Quad, TileId,
+        TransformationMatrix, point, size,
     };
 
     fn area(x: f32, y: f32, width: f32, height: f32) -> Bounds<ScaledPixels> {
@@ -347,8 +365,11 @@ mod tests {
         for index in 0..count {
             let bounds = area(x + index as f32, 5., 3., 3.);
             let texture = index as u32 % textures;
-            glyphs.monochrome.push(monochrome(bounds, texture));
-            glyphs.subpixel.push(subpixel(bounds, texture));
+            let color = Hsla::default();
+            let sprite = monochrome(bounds, texture);
+            glyphs.monochrome.push(&sprite, bounds, color);
+            let sprite = subpixel(bounds, texture);
+            glyphs.subpixel.push(&sprite, bounds, color);
         }
     }
 

@@ -18,9 +18,9 @@ tokio = { version = "1", features = ["full"] }
 [patch.crates-io]
 # GEN-371: keep Tauri startup scripts out of untrusted WebView2 frames.
 wry = { path = "vendor/wry" }
-# GEN-410: show the next scene frame without drawing the window (vendor/gpui-live-layer.patch).
+# GEN-410: live layers, backdrops and accessibility in kept frames (vendor/gpui-live-layer.patch).
 gpui = { path = "vendor/gpui" }
-# GEN-410: two Metal drawables and skip depth prepass on translucent frames (vendor/gpui-platform-apple.patch).
+# GEN-410: clear frames to their backdrop, no depth prepass on translucent ones (vendor/gpui-platform-apple.patch).
 gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
 
 # The desktop command bridge dominates the last compiler job on hosted

@@ -55,16 +55,16 @@ pub(crate) struct NodeCreator {
 
 #[derive(Default)]
 pub(crate) struct A11yDebug {
-    last_tree_update: Option<TreeUpdate>,
+    pub(super) last_tree_update: Option<TreeUpdate>,
     last_gpui_focus: Option<NodeId>,
-    last_active_descendant: Option<NodeId>,
+    pub(super) last_active_descendant: Option<NodeId>,
     /// Monotonic counter incremented on each captured frame, so a re-dump makes
     /// it obvious whether the tree actually refreshed.
     frame_number: u64,
     /// Metadata about the most recently captured frame.
     last_frame: Option<CapturedFrame>,
     #[cfg(debug_assertions)]
-    last_node_info: FxHashMap<NodeId, NodeDebugInfo>,
+    pub(super) last_node_info: FxHashMap<NodeId, NodeDebugInfo>,
 }
 
 impl A11yDebug {

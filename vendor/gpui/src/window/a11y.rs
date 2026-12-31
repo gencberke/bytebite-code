@@ -103,6 +103,7 @@
 use crate::*;
 
 pub(crate) mod debug;
+mod replay;
 
 use crate::{App, Bounds, FocusId, Pixels, SharedString, Window};
 use accesskit::{Action, NodeId, TreeUpdate};
@@ -160,6 +161,7 @@ pub(crate) struct A11y {
     /// Retains the last tree update (and, in debug builds, per-node provenance)
     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
     debug: debug::A11yDebug,
+    last_frame: replay::LastFrame,
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
@@ -182,6 +184,7 @@ impl A11y {
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
+            last_frame: Default::default(),
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
         }
@@ -275,6 +278,7 @@ impl A11y {
 
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
+        self.keep_last_frame();
         self.focus_ids.clear();
         self.node_bounds.clear();
         self.action_listeners.clear();
@@ -376,6 +380,8 @@ pub(crate) struct A11yNodeBuilder {
     /// This is the exact type required by accesskit, so we can't just make it a
     /// `FxHashMap<NodeId, Node>` to remove the need for `seen_ids`
     all_nodes: Vec<(NodeId, accesskit::Node)>,
+    /// How many nodes were open around each of `all_nodes`.
+    depths: Vec<usize>,
     seen_ids: FxHashSet<NodeId>,
     /// The node that GPUI considers focused. Note that this may be different to
     /// what is reported to accesskit - see [`Self::active_descendant`]
@@ -395,6 +401,7 @@ impl A11yNodeBuilder {
             ids_stack: SmallVec::new(),
             nodes_stack: SmallVec::new(),
             all_nodes: Vec::new(),
+            depths: Vec::new(),
             seen_ids: FxHashSet::default(),
             focus: None,
             active_descendant: None,
@@ -455,6 +462,7 @@ impl A11yNodeBuilder {
             parent.push_child(id);
         }
         self.all_nodes.push((id, node));
+        self.depths.push(self.ids_stack.len());
         true
     }
 
@@ -469,12 +477,14 @@ impl A11yNodeBuilder {
 
         if let (Some(id), Some(node)) = (self.ids_stack.pop(), self.nodes_stack.pop()) {
             self.all_nodes.push((id, node));
+            self.depths.push(self.ids_stack.len());
         }
     }
 
     /// Push the root node to start a new frame.
     fn begin_frame(&mut self, window_title: Option<&SharedString>) {
         self.all_nodes.clear();
+        self.depths.clear();
         self.ids_stack.clear();
         self.nodes_stack.clear();
         self.seen_ids.clear();

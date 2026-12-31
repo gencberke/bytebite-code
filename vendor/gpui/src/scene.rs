@@ -9,6 +9,7 @@ use crate::{
     NativeViewId, Path, PathTiles, Pixels, Point, Radians, ScaledPixels, Size, TimedTransformation,
     bounds_tree::BoundsTree,
 };
+pub use backdrop::Backdrop;
 pub(crate) use live_layer::LiveGlyphs;
 use live_layer::PlacedLiveLayer;
 use smallvec::SmallVec;
@@ -16,6 +17,7 @@ use std::{
     collections::VecDeque, fmt::Debug, iter::Peekable, ops::Range, rc::Rc, slice, time::Duration,
 };
 
+mod backdrop;
 mod live_layer;
 
 #[expect(missing_docs)]

@@ -698,7 +698,7 @@ fragment float4 monochrome_sprite_fragment(
     constant MonochromeSprite *sprites [[buffer(SpriteInputIndex_Sprites)]],
     texture2d<float> atlas_texture [[texture(SpriteInputIndex_AtlasTexture)]]) {
   if (any(input.clip_distance < float4(0.0))) {
-    discard_fragment();
+    return float4(0.0);
   }
 
   constexpr sampler atlas_texture_sampler(mag_filter::linear,
