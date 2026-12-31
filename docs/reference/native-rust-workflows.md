@@ -18,8 +18,8 @@ earlier runs for unchanged paths.
 ### Where the time and state go
 
 1. The focused composer owns selection and uncommitted input. A committed
-   edit starts a 110 ms debounce. Submit flushes the edit before asking the
-   client to append an attempt. The client uses an immediate SQLite
+   edit starts a 110 ms debounce of at most one second. Submit flushes the
+   edit before asking the client to append an attempt. The client uses an immediate SQLite
    transaction and FULL synchronization. A failed write leaves the edit
    visible and cannot start work. [Writer contention](native-rust-comparison.md#stronger-recovery-checks)
    fell from 5,147 to 33 ms on the diagnostic build. Slow physical writes

@@ -6,12 +6,18 @@ use super::*;
 
 pub(super) const SAVE_FAILURE: &str = "Could not save draft changes. ";
 
+/// A pause saves. Typing without one, as key repeat and dictation do, still
+/// saves this long after the first unsaved change, so a crash loses little.
+const PAUSE: Duration = Duration::from_millis(110);
+const LONGEST_WAIT: Duration = Duration::from_secs(1);
+
 /// A completed debounce timer does not imply a successful write.
 #[derive(Default)]
 pub(super) enum DraftSave {
     #[default]
     Saved,
     Scheduled {
+        since: Instant,
         _timer: Task<()>,
     },
     Failed,
@@ -20,6 +26,40 @@ pub(super) enum DraftSave {
 impl DraftSave {
     pub(super) fn pending(&self) -> bool {
         !matches!(self, Self::Saved)
+    }
+
+    /// The first unsaved change and the wait before the next write. A failed
+    /// write starts a new wait, so a broken store is not retried on every key.
+    fn next(&self, now: Instant) -> (Instant, Duration) {
+        let since = match self {
+            Self::Scheduled { since, .. } => *since,
+            Self::Saved | Self::Failed => now,
+        };
+        let left = (since + LONGEST_WAIT).saturating_duration_since(now);
+        (since, left.min(PAUSE))
+    }
+
+    /// `save` leaves the view's state at `Saved` or `Failed`.
+    fn schedule<V: 'static>(
+        view: &mut V,
+        saving: fn(&mut V) -> &mut Self,
+        save: fn(&mut V, &mut Context<V>),
+        cx: &mut Context<V>,
+    ) {
+        let (since, wait) = saving(view).next(cx.background_executor().now());
+        if wait.is_zero() {
+            // Another timer could be replaced again before it runs.
+            save(view, cx);
+            return;
+        }
+        let timer = cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            let _ = this.update(cx, save);
+        });
+        *saving(view) = Self::Scheduled {
+            since,
+            _timer: timer,
+        };
     }
 }
 
@@ -75,24 +115,17 @@ impl Conversation {
     }
 
     fn schedule_save(&mut self, cx: &mut ViewCx) {
-        let timer = cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(Duration::from_millis(110))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                let warned = this.save_warned(cx);
-                if !this.persist(cx) || warned {
-                    this.changed(cx);
-                }
-                if this.session.is_none()
-                    && this.draft == Draft::default()
-                    && !this.saving.pending()
-                {
-                    cx.emit(Event::Emptied);
-                }
-            });
-        });
-        self.saving = DraftSave::Scheduled { _timer: timer };
+        DraftSave::schedule(self, |this| &mut this.saving, Self::save_scheduled, cx);
+    }
+
+    fn save_scheduled(&mut self, cx: &mut ViewCx) {
+        let warned = self.save_warned(cx);
+        if !self.persist(cx) || warned {
+            self.changed(cx);
+        }
+        if self.session.is_none() && self.draft == Draft::default() && !self.saving.pending() {
+            cx.emit(Event::Emptied);
+        }
     }
 
     fn save_warned(&self, cx: &App) -> bool {
@@ -225,5 +258,49 @@ impl Desktop {
         if !open {
             self.notices.clear(cx);
         }
+    }
+}
+
+#[cfg(all(test, feature = "driver"))]
+mod tests {
+    use super::*;
+    // `gpui::test` expands to this one, not to the glob import of itself.
+    use ::core::prelude::v1::test;
+
+    /// A draft without a window: the save state and what reached the store.
+    #[derive(Default)]
+    struct Typing {
+        saving: DraftSave,
+        keys: u32,
+        saves: Vec<u32>,
+    }
+
+    #[gpui::test]
+    fn typing_without_a_pause_still_saves_every_second(cx: &mut gpui::TestAppContext) {
+        let typing = cx.new(|_| Typing::default());
+        let save = |typing: &mut Typing, _: &mut Context<Typing>| {
+            typing.saves.push(typing.keys);
+            typing.saving = DraftSave::Saved;
+        };
+        for _ in 0..60 {
+            typing.update(cx, |typing, cx| {
+                typing.keys += 1;
+                DraftSave::schedule(typing, |typing| &mut typing.saving, save, cx);
+            });
+            cx.executor().advance_clock(Duration::from_millis(50));
+            cx.run_until_parked();
+        }
+        // No key waits longer than a second, at 20 keys a second.
+        let saves = typing.read_with(cx, |typing, _| typing.saves.clone());
+        assert_eq!(saves, [20, 40, 60]);
+        // A pause saves the rest, once.
+        typing.update(cx, |typing, cx| {
+            typing.keys += 1;
+            DraftSave::schedule(typing, |typing| &mut typing.saving, save, cx);
+        });
+        cx.executor().advance_clock(Duration::from_secs(5));
+        cx.run_until_parked();
+        let saves = typing.read_with(cx, |typing, _| typing.saves.clone());
+        assert_eq!(saves, [20, 40, 60, 61]);
     }
 }
