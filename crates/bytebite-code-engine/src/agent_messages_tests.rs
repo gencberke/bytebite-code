@@ -317,6 +317,9 @@ async fn identical_reciprocal_messages_stop_until_new_work_or_user_input() {
         .await
         .unwrap();
     assert!(replay.replayed);
+    // Releasing an idle provider must not reset the alternating-message limit.
+    let idle = fixture.engine.0.lock_state().unwrap().take_runtime(&target);
+    drop(idle);
     let refused = fixture
         .send(&caller_token, send(&target, outbound, "a-new-id"))
         .await;

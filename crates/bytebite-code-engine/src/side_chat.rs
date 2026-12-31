@@ -377,9 +377,9 @@ impl Engine {
         let Some(deadline) = session.side_chat_expires_at_ms else {
             return;
         };
-        if session.side_chat_parent_id.is_none() {
+        let Some(parent) = session.side_chat_parent_id.clone() else {
             return;
-        }
+        };
         let session_id = session.id.clone();
         let weak = std::sync::Arc::downgrade(&self.0);
         tokio::spawn(async move {
@@ -396,8 +396,18 @@ impl Engine {
                         .get(&session_id)
                         .is_some_and(|s| s.summary.side_chat_expires_at_ms == Some(deadline))
             });
-            if expired {
-                engine.dispatch_delete(id(), session_id, false).await;
+            // A closed Side chat may have been the final blocker for a
+            // retention deadline. Re-evaluate current policy after deletion.
+            if expired
+                && engine
+                    .dispatch_delete(id(), session_id, false)
+                    .await
+                    .accepted
+                && let Ok(mut state) = engine.0.lock_state()
+                && state.archived(&parent)
+                && state.archive_retention_days().is_some()
+            {
+                engine.sweep_inactive(&mut state);
             }
         });
     }

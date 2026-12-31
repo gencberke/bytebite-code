@@ -1643,10 +1643,19 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
     enum Gap {
         Failure,
         Stop,
+        LateReply,
+        LateSuccess,
         Crash,
         Limit,
     }
-    for gap in [Gap::Failure, Gap::Stop, Gap::Crash, Gap::Limit] {
+    for gap in [
+        Gap::Failure,
+        Gap::Stop,
+        Gap::Crash,
+        Gap::Limit,
+        Gap::LateReply,
+        Gap::LateSuccess,
+    ] {
         let store = tempfile::tempdir().unwrap();
         let workspace = tempfile::tempdir().unwrap();
         let fixture = fixture_in(workspace.path(), Some(store.path()));
@@ -1693,6 +1702,19 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
         } else {
             match gap {
                 Gap::Stop => fixture.stop_turn(&parent),
+                Gap::LateReply | Gap::LateSuccess => {
+                    fixture.stop_turn(&parent);
+                    let event = if matches!(gap, Gap::LateReply) {
+                        ProviderEvent::Text {
+                            text: "Already processed".into(),
+                        }
+                    } else {
+                        ProviderEvent::Terminal {
+                            outcome: Outcome::Completed,
+                        }
+                    };
+                    fixture.engine.ingest(&parent, &attempt, event);
+                }
                 Gap::Limit => fixture.script.limit_delivery.notify_one(),
                 Gap::Failure => fixture.script.fail_delivery.notify_one(),
                 Gap::Crash => unreachable!(),
@@ -1700,6 +1722,15 @@ async fn an_unconfirmed_delivery_survives_failure_stop_and_reopen() {
             fixture.settled(&parent, 1).await;
             relaunch(fixture, workspace.path(), store.path(), &RELAUNCHED).await
         };
+        if matches!(gap, Gap::LateReply | Gap::LateSuccess) {
+            assert_eq!(
+                fixture.task(&parent, &task.task_id).delivery,
+                DeliveryState::Delivered
+            );
+            assert!(fixture.queue_of(&parent).entries.is_empty());
+            assert!(fixture.delivery_prompts().is_empty());
+            continue;
+        }
         assert_eq!(
             fixture.task(&parent, &task.task_id).delivery,
             DeliveryState::Queued

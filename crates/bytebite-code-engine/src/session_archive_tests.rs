@@ -24,6 +24,8 @@ impl Provider for Peer {
             runtime_mode: "scripted".into(),
             capabilities: ProviderCapabilities {
                 attachments: true,
+                continuation: true,
+                interrupt: true,
                 ..Default::default()
             },
         }
@@ -1066,6 +1068,53 @@ fn retention(command_id: &str, days: u32) -> Command {
             value: days.into(),
         },
     }
+}
+
+#[tokio::test]
+async fn expired_archive_is_rechecked_after_its_closed_side_chat_expires() {
+    let fixture = Fixture::new();
+    let engine = fixture.open();
+    ready(&engine).await;
+    let (parent, _) = start(&engine, "parent", "question").await;
+    let opened = engine.dispatch(Command::StartSideChat {
+        command_id: "ask".into(),
+        session_id: parent.clone(),
+        text: "details".into(),
+    });
+    assert!(opened.accepted, "{opened:?}");
+    let child = opened.session_id.unwrap();
+    settled(&engine, &child).await;
+    assert!(
+        engine
+            .dispatch(Command::SetSideChatClosed {
+                command_id: "close".into(),
+                session_id: child.clone(),
+                closed: true,
+            })
+            .accepted
+    );
+    assert!(engine.dispatch(archive("archive", &parent)).accepted);
+    assert!(engine.dispatch(retention("three", 3)).accepted);
+    // Simulate a restart after both deadlines, without waiting for the
+    // ten-second undo timer or touching the persistent wall clock.
+    engine.shutdown().await;
+    drop(engine);
+    let engine = fixture.open();
+    age(&engine, 4.0 * DAY);
+    engine
+        .0
+        .state
+        .lock()
+        .unwrap()
+        .sessions
+        .get_mut(&child)
+        .unwrap()
+        .summary
+        .side_chat_expires_at_ms = Some(1.0);
+    ready(&engine).await;
+    wait_for(|| engine.detail(&child).is_err()).await;
+    wait_for(|| engine.detail(&parent).is_err()).await;
+    engine.shutdown().await;
 }
 
 #[tokio::test]

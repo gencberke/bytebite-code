@@ -110,12 +110,9 @@ fn repeats_reciprocal_cycle(
     {
         return false;
     }
-    let (Some(source_live), Some(target_live)) = (state.live(caller), state.live(target)) else {
-        return false;
-    };
-    let ([Some(a2), Some(a1)], [Some(b2), Some(b1)]) = (
-        &source_live.agent_message_starts,
-        &target_live.agent_message_starts,
+    let (Some([Some(a2), Some(a1)]), Some([Some(b2), Some(b1)])) = (
+        source.agent_message_starts.as_deref(),
+        destination.agent_message_starts.as_deref(),
     ) else {
         return false;
     };
@@ -939,10 +936,11 @@ impl Engine {
             task,
         };
         let reply = self.commit(state, scope, send, digest, started, Some(prepared))?;
-        state.update_live(&send.session_id, |live| {
-            live.agent_message_starts[1] = live.agent_message_starts[0].take();
-            live.agent_message_starts[0] = message_start;
-        });
+        if let Some(session) = state.sessions.get_mut(&send.session_id) {
+            let starts = session.agent_message_starts.get_or_insert_default();
+            starts[1] = starts[0].take();
+            starts[0] = message_start;
+        }
         Ok(reply)
     }
 

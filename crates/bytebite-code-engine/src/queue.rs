@@ -51,7 +51,9 @@ impl Engine {
         };
         let Some(entry) = session.summary.queue.entries.first().filter(|entry| {
             entry.delivery_turn_id.as_deref() == Some(turn_id)
-                && session.summary.latest_turn_status == TurnStatus::Working
+                // Stop holds subsequent inputs. Evidence for this exact
+                // delivery still retires the head while the Turn stops.
+                && session.summary.latest_turn_status.is_active()
                 && session
                     .detail
                     .turns

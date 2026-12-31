@@ -37,6 +37,9 @@ pub(super) struct SessionState {
     pub latest_stop_requested: bool,
     /// Successful id-less agent mutations, keyed by the normalized call digest.
     pub implicit_receipts: HashMap<String, String>,
+    /// Direct agent starts survive idle provider eviction until this Session
+    /// is removed. Ordinary Sessions pay only for an empty pointer.
+    pub agent_message_starts: Option<Box<[Option<super::agent_messages::AgentMessageStart>; 2]>>,
     /// First input from this Session in the Turn, including a pending steer.
     pub self_input_item: Option<Box<str>>,
     /// First Turn in a continuous chain of late steers on one control channel.
@@ -139,6 +142,7 @@ impl SessionState {
             next_item: 0,
             question_anchor: None,
             latest_stop_requested: false,
+            agent_message_starts: None,
             implicit_receipts: HashMap::new(),
             self_input_item: None,
             steer_chain_start: None,
