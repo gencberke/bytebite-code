@@ -288,7 +288,7 @@ impl Desktop {
                 if !self.state(cx).covered()
                     && self.visible_conversation(key, cx)
                     && !self.attachment_open(cx)
-                    && !self.pages.is_expanded() =>
+                    && !self.pages.read(cx).is_expanded() =>
             {
                 self.recovery_target(key, cx)
             }
@@ -467,7 +467,7 @@ impl Desktop {
                     cx,
                     move |this, w, cx| {
                         if this.can_select_tab(cx) && shown.current(this.model.read(cx)) {
-                            this.pages.collapse();
+                            this.pages.update(cx, |pages, _| pages.collapse());
                             this.open(Some(shown.session.clone()), true, w, cx);
                         }
                     },

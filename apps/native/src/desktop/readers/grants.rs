@@ -48,7 +48,7 @@ impl Desktop {
             if focus == Some(key) {
                 focus = next;
             }
-            self.pages.remove_tab(key);
+            self.pages.update(cx, |pages, _| pages.remove_tab(key));
         }
         // Never open a different computer as a side effect of revocation.
         // A surviving mounted pane can keep focus. A hidden remote-only

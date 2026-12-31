@@ -55,7 +55,7 @@ impl Desktop {
             self.sidebar.update(cx, |s, _| s.sidebar_clock = None);
             self.sidebar
                 .update(cx, |rail, cx| rail.sync_activity_computers(false, cx));
-            self.pages.cover();
+            self.pages.update(cx, |pages, _| pages.cover());
         }
     }
 
@@ -276,7 +276,7 @@ impl Desktop {
         let previous = window.focused(cx);
         self.set_close_phase(Phase::Finishing, window, cx);
         self.focus.focus(window, cx);
-        self.pages.clear();
+        self.pages.update(cx, |pages, _| pages.clear());
         let host = self.host.clone();
         self.save_panels(cx);
         let waiting = self.panel_store.saving().then(|| {

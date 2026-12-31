@@ -91,16 +91,17 @@ impl Drop for Card {
 }
 
 impl Cards {
-    pub(super) fn open(recovery: Recovery, cx: &mut App) -> Self {
-        Self {
-            recovery: cx.new(|_| recovery),
+    pub(super) fn open(recovery: Recovery, cx: &mut App) -> Entity<Self> {
+        let recovery = cx.new(|_| recovery);
+        cx.new(|_| Self {
+            recovery,
             entries: HashMap::new(),
             expanded: None,
             #[cfg(feature = "driver")]
             driver_starts: 0,
             #[cfg(feature = "driver")]
             observations: Default::default(),
-        }
+        })
     }
 
     pub(super) fn is_expanded(&self) -> bool {
@@ -197,6 +198,41 @@ impl Cards {
         self.entries.retain(|_, card| tabs.contains(&card.page.tab));
         self.validate();
     }
+    /// Close this conversation's pages that left its viewport.
+    fn prune(&mut self, tab: &Conversation) -> bool {
+        let before = self.entries.len();
+        let expanded = self.expanded.as_ref();
+        self.entries.retain(|id, card| {
+            if card.page.tab != tab.key {
+                return true;
+            }
+            if !card.page.current(tab, false) {
+                return false;
+            }
+            if expanded == Some(id) || card.error.is_some() {
+                return true;
+            }
+            let Origin::Reply { turn, .. } = &card.page.origin else {
+                return true;
+            };
+            let Some(index) = tab
+                .history
+                .as_ref()
+                .and_then(|h| h.turns.iter().position(|t| &t.id == turn))
+            else {
+                return false;
+            };
+            tab.list
+                .bounds_for_item(index)
+                .is_some_and(|b| !b.intersect(&tab.list.viewport_bounds()).is_empty())
+        });
+        self.validate();
+        self.entries.len() != before
+    }
+    fn remove(&mut self, key: &str) {
+        self.entries.remove(key);
+        self.validate();
+    }
     fn validate(&mut self) {
         if self
             .expanded
@@ -216,6 +252,10 @@ impl Cards {
             .values()
             .filter(|card| card.error.is_none())
             .count()
+    }
+
+    fn get(&self, key: &str, stamp: &str) -> Option<&Card> {
+        self.entries.get(key).filter(|card| card.stamp == stamp)
     }
 
     fn get_mut(&mut self, key: &str, stamp: &str) -> Option<&mut Card> {
@@ -252,7 +292,12 @@ impl Desktop {
                 .state(cx)
                 .visible_tabs(&self.tabs)
                 .any(|key| key == page.tab)
-            && self.pages.expanded.as_ref().is_none_or(|id| id == &page.id)
+            && self
+                .pages
+                .read(cx)
+                .expanded
+                .as_ref()
+                .is_none_or(|id| id == &page.id)
             && self.summary(page.tab, cx).is_some_and(|s| {
                 s.id == page.session && s.archive.is_none() && s.workspace == page.workspace
             })
@@ -262,38 +307,14 @@ impl Desktop {
     }
 
     pub(super) fn prune_pages(&mut self, key: TabId, cx: &mut Cx) {
-        let before = self.pages.entries.len();
-        let Some(tab) = self.tab(key, cx) else {
-            self.pages.remove_tab(key);
+        let Some(view) = self.tabs.get(&key) else {
+            self.pages.update(cx, |pages, _| pages.remove_tab(key));
             return;
         };
-        let expanded = self.pages.expanded.as_ref();
-        self.pages.entries.retain(|id, card| {
-            if card.page.tab != key {
-                return true;
-            }
-            if !card.page.current(tab, false) {
-                return false;
-            }
-            if expanded == Some(id) || card.error.is_some() {
-                return true;
-            }
-            let Origin::Reply { turn, .. } = &card.page.origin else {
-                return true;
-            };
-            let Some(index) = tab
-                .history
-                .as_ref()
-                .and_then(|h| h.turns.iter().position(|t| &t.id == turn))
-            else {
-                return false;
-            };
-            tab.list
-                .bounds_for_item(index)
-                .is_some_and(|b| !b.intersect(&tab.list.viewport_bounds()).is_empty())
-        });
-        self.pages.validate();
-        if self.pages.entries.len() != before {
+        let pruned = self
+            .pages
+            .update(cx, |pages, cx| pages.prune(view.read(cx)));
+        if pruned {
             cx.notify();
         }
     }
@@ -320,13 +341,17 @@ impl Desktop {
     ) {
         if visible {
             self.start_page(page, false, window, cx);
-        } else if self.pages.expanded.as_ref() != Some(&page.id)
+        } else if self.pages.read(cx).expanded.as_ref() != Some(&page.id)
             && self
                 .pages
+                .read(cx)
                 .entries
                 .get(&page.id)
                 .is_some_and(|card| card.error.is_none())
-            && self.pages.entries.remove(&page.id).is_some()
+            && self
+                .pages
+                .update(cx, |pages, _| pages.entries.remove(&page.id))
+                .is_some()
         {
             cx.notify();
         }
@@ -368,24 +393,31 @@ impl Conversation {
 }
 impl Desktop {
     pub(super) fn return_from_page(&mut self, window: &mut Window, cx: &mut Cx) -> bool {
-        let Some(id) = self.pages.expanded.take() else {
+        let Some(id) = self.pages.update(cx, |pages, _| pages.expanded.take()) else {
             return false;
         };
-        let card = self.pages.entries.get(&id).filter(|card| card.ready);
+        let card = self
+            .pages
+            .read(cx)
+            .entries
+            .get(&id)
+            .filter(|card| card.ready);
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         if let Some(host) = card.and_then(|card| card.host.as_ref()) {
             host.focus_parent();
         }
-        match card {
-            Some(card) if !card.page.is_file() => {
-                let key = card.page.tab;
+        let shown = card.map(|card| (card.page.tab, card.page.is_file()));
+        match shown {
+            Some((key, false)) => {
                 // The workbench was unmounted while expanded. Its next layout
                 // can replace this chat entirely, or omit the original Turn.
                 self.prune_pages(key, cx);
-                if let Some(card) = self.pages.entries.get(&id)
+                let expand = self.pages.read(cx).entries.get(&id);
+                let expand = expand.map(|card| card.expand.clone());
+                if let Some(expand) = expand
                     && !self.panel_covers_chat(key, window, cx)
                 {
-                    card.expand.focus(window, cx);
+                    expand.focus(window, cx);
                 } else {
                     self.focus.focus(window, cx);
                 }
@@ -406,22 +438,26 @@ impl Desktop {
         }
         if self
             .pages
+            .read(cx)
             .entries
             .get(&page.id)
             .is_some_and(|card| card.ready)
         {
-            self.pages
-                .entries
-                .retain(|id, card| id == &page.id || card.error.is_some());
+            self.pages.update(cx, |pages, _| {
+                pages
+                    .entries
+                    .retain(|id, card| id == &page.id || card.error.is_some());
+                pages.expanded = Some(page.id.clone());
+            });
             self.escape = None;
             self.focus.focus(window, cx);
-            self.pages.expanded = Some(page.id.clone());
             if matches!(&page.origin, Origin::File(file) if file.target.is_video())
                 && let Some(host) = self
                     .pages
+                    .read(cx)
                     .entries
                     .get(&page.id)
-                    .and_then(|card| card.host.as_ref())
+                    .and_then(|card| card.host.clone())
             {
                 #[cfg(any(target_os = "windows", target_os = "macos"))]
                 host.focus_video();
@@ -430,11 +466,12 @@ impl Desktop {
             }
         } else if !self
             .pages
+            .read(cx)
             .entries
             .get(&page.id)
             .is_some_and(|card| card.error.is_none())
         {
-            if self.pages.live() >= 2 {
+            if self.pages.read(cx).live() >= 2 {
                 self.notices.show(
                     "Two pages are already open. Scroll one out of view or open the source.".into(),
                     cx,
@@ -445,54 +482,11 @@ impl Desktop {
             // Run and Retry unmount immediately. Keep shortcuts on the
             // window without moving focus again when the async read ends.
             self.focus.focus(window, cx);
-            self.pages.entries.remove(&page.id);
+            self.pages
+                .update(cx, |pages, _| pages.entries.remove(&page.id));
             self.start_page(page.clone(), true, window, cx);
         }
         cx.notify();
-    }
-}
-struct ReplyCard {
-    expand: FocusHandle,
-    ready: bool,
-    error: Option<String>,
-    isolated: bool,
-    host: Option<std::rc::Weak<preview::PageHost>>,
-}
-pub(super) struct ReplyPages {
-    entries: HashMap<String, ReplyCard>,
-    available: bool,
-    recovery: Entity<Recovery>,
-}
-impl Cards {
-    pub(super) fn replies(&self, key: TabId) -> ReplyPages {
-        let entries = self
-            .entries
-            .iter()
-            .filter(|(_, c)| c.page.tab == key && !c.page.is_file())
-            .map(|(id, c)| {
-                (
-                    id.clone(),
-                    ReplyCard {
-                        expand: c.expand.clone(),
-                        ready: c.ready,
-                        error: c.error.clone(),
-                        isolated: c.isolated,
-                        // Initialization has exclusive access until the card is ready. A hidden
-                        // tab must never extend the lifetime of a platform webview.
-                        host: c
-                            .host
-                            .as_ref()
-                            .filter(|_| c.ready)
-                            .map(std::rc::Rc::downgrade),
-                    },
-                )
-            })
-            .collect();
-        ReplyPages {
-            entries,
-            available: self.live() < 2,
-            recovery: self.recovery.clone(),
-        }
     }
 }
 impl Conversation {
@@ -503,13 +497,14 @@ impl Conversation {
         cx: &conversation::ViewCx,
     ) -> AnyElement {
         let p = Palette::current(cx);
-        let card = self.pages.entries.get(&page.id);
+        let pages = self.pages.read(cx);
+        let card = pages.entries.get(&page.id);
 
         let id = page.id.clone();
-        let held = card.is_none() && self.pages.recovery.read(cx).held(&page.target());
+        let held = card.is_none() && pages.recovery.read(cx).held(&page.target());
         let ready = card.is_some_and(|card| card.ready);
         let error = card.and_then(|c| c.error.as_ref());
-        let available = preview::SUPPORTED && (card.is_some() || self.pages.available);
+        let available = preview::SUPPORTED && (card.is_some() || pages.live() < 2);
         let fallback = card.is_some_and(|c| c.error.is_some() && !c.isolated);
         let selected = page.clone();
         let source = page.clone();
@@ -606,11 +601,12 @@ impl Conversation {
             } else if !ready {
                 view = view.child(caption("Opening page…", p).p(px(12.)));
             }
-            if !self.state(cx).page_expanded
+            if !pages.is_expanded()
                 && self.state(cx).popover.is_none()
                 && let Some(host) = card
+                    // Initialization has exclusive access until the card is ready.
+                    .filter(|c| c.ready)
                     .and_then(|c| c.host.as_ref())
-                    .and_then(std::rc::Weak::upgrade)
             {
                 view = view.child(div().absolute().inset_0().size_full().child(host.element()));
             }
@@ -618,7 +614,7 @@ impl Conversation {
         }
         if !held
             && error.is_none()
-            && !self.state(cx).page_expanded
+            && !pages.is_expanded()
             && self.state(cx).popover.is_none()
             && available
         {
@@ -629,7 +625,8 @@ impl Conversation {
 }
 impl Desktop {
     pub(super) fn expanded_page(&self, cx: &Cx) -> Option<Div> {
-        let card = self.pages.entries.get(self.pages.expanded.as_ref()?)?;
+        let pages = self.pages.read(cx);
+        let card = pages.entries.get(pages.expanded.as_ref()?)?;
         let p = Palette::current(cx);
         let host = card.host.as_ref()?;
         let content = column()

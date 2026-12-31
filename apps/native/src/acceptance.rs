@@ -2552,8 +2552,8 @@ fn inspect(d: &Desktop, w: &Window, cx: &App, composing: bool) -> Value {
         })),
         "text_sizes":[super::Palette::current(cx).ui_size as u8, super::Palette::current(cx).chat_size as u8, super::Palette::current(cx).code_size as u8],
         "scene":d.scene.read(cx).measurements(), "activity":d.sidebar.read(cx).activity,
-        "sidebar_rows":d.sidebar.read(cx).sidebar_rows.len(),"pages":d.pages.evidence(),
-        "page_starts":d.pages.driver_starts,
+        "sidebar_rows":d.sidebar.read(cx).sidebar_rows.len(),"pages":d.pages.read(cx).evidence(),
+        "page_starts":d.pages.read(cx).driver_starts,
         "panel_covers_editor":d.panel_covers_editor(w, cx),
         "focus_rendered":w.focused(cx).is_some_and(|focus| focus.is_rendered(w)),
         "reply_expand_focused":w.context_stack().iter().any(|c| c.contains("DriverExpandReply")),
@@ -3535,7 +3535,7 @@ impl Control {
                 return Some(format!("recovery-{:?}-{session}-Resume", Some(key)));
             }
             Self::Output(OutputControl::PageRetry) => {
-                return d.pages.missing_reply_retry(d.state(cx).active);
+                return d.pages.read(cx).missing_reply_retry(d.state(cx).active);
             }
             Self::Output(OutputControl::TableExpand) => return Some("expand-table".into()),
             Self::Output(OutputControl::TableSort) => return Some("sort-table-first".into()),

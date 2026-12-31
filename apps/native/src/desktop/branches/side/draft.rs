@@ -142,7 +142,7 @@ impl Desktop {
         if self.state(cx).active != key
             || !self.side_shown(key, cx)
             || self.state(cx).popover.is_some()
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || self.quote_side_target(key, cx) != Some(None)
         {
             return;

@@ -65,7 +65,7 @@ impl Conversation {
 
     fn recall_source(&self, via: Recall, w: &mut Window, cx: &mut App) -> Option<&HistoryItem> {
         if !self.active_conversation(cx)
-            || self.state(cx).page_expanded
+            || self.pages.read(cx).is_expanded()
             || self.page_covered(w, cx)
             || !self.input.focus_handle(cx).is_focused(w)
         {

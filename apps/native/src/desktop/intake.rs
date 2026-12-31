@@ -91,7 +91,7 @@ impl Conversation {
             || self.composer_read_only(cx)
             || state.covered()
             || state.popover.is_some()
-            || state.page_expanded
+            || self.pages.read(cx).is_expanded()
             || state.attachment
             || state.side_focused(w, cx)
             || !self.active_conversation(cx)

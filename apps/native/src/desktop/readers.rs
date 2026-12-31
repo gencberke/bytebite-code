@@ -390,7 +390,7 @@ impl Desktop {
             state.library = false;
         });
         self.set_search(None, cx);
-        self.pages.collapse();
+        self.pages.update(cx, |pages, _| pages.collapse());
         self.escape = None;
         self.window_state
             .update(cx, |state, _| state.remote = Some(key));

@@ -109,7 +109,7 @@ impl Desktop {
             return;
         }
         self.suggestions.update(cx, |v, cx| v.hide(cx));
-        self.pages.cover();
+        self.pages.update(cx, |pages, _| pages.cover());
         let focus = cx.focus_handle();
         focus.focus(w, cx);
         self.window_state

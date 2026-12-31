@@ -41,7 +41,7 @@ impl Desktop {
     ) {
         if self.closing()
             || self.state(cx).covered()
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
             || !self.visible_conversation(key, cx)

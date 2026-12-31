@@ -8,7 +8,7 @@ impl Desktop {
                 self.dismiss(cx);
             }
             FocusEditor => self.focus_editor(w, cx),
-            CoverPages => self.pages.cover(),
+            CoverPages => self.pages.update(cx, |pages, _| pages.cover()),
             SaveLayout => self.schedule_layout(w, cx),
             ToggleArchive => {
                 if self.dismiss(cx) {
@@ -158,7 +158,7 @@ impl Desktop {
             && !self.closing()
             && !self.state(cx).covered()
             && self.state(cx).popover.is_none()
-            && !self.pages.is_expanded()
+            && !self.pages.read(cx).is_expanded()
             && self.can_select_tab(cx)
             && self
                 .model
@@ -215,7 +215,6 @@ impl Desktop {
             s.find = find;
             s.visible = visible;
             s.active_views = active_views;
-            s.page_expanded = self.pages.is_expanded();
             s.attachment = attachment;
             s.expanded = expanded;
             s.gallery = gallery;

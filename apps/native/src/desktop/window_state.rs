@@ -21,7 +21,6 @@ pub(super) struct WindowState {
     pub visible: Vec<TabId>,
     pub active_views: Vec<TabId>,
     pub checkout: bool,
-    pub page_expanded: bool,
     pub attachment: bool,
     pub gallery: bool,
     pub expanded: bool,

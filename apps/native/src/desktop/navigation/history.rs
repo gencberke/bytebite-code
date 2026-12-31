@@ -179,7 +179,7 @@ impl Desktop {
             && self.can_leave_page(cx)
             && self.search.is_none()
             && self.state(cx).popover.is_none()
-            && !self.pages.is_expanded()
+            && !self.pages.read(cx).is_expanded()
             && !self.modal_blocks_input(w, cx)
             && self.can_select_tab(cx)
             && self.available_place(index, cx)

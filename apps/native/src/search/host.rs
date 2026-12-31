@@ -206,7 +206,7 @@ impl Desktop {
         )
         .detach();
         self.set_search(Some(search), cx);
-        self.pages.clear();
+        self.pages.update(cx, |pages, _| pages.clear());
         self.sync_surface(window, cx);
     }
 

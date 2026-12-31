@@ -5,7 +5,7 @@ impl Conversation {
         let state = self.state(cx);
         !self.closing(cx)
             && !state.covered()
-            && !state.page_expanded
+            && !self.pages.read(cx).is_expanded()
             && !state.attachment
             && state.popover.is_none()
             && self.visible_conversation(cx)

@@ -190,7 +190,7 @@ impl Conversation {
                             || this.state(cx).covered()
                             || this.modal_blocks_input(w, cx)
                             || this.state(cx).attachment
-                            || this.state(cx).page_expanded
+                            || this.pages.read(cx).is_expanded()
                             || !this.visible_conversation(cx)
                         {
                             return;

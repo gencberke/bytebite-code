@@ -86,7 +86,7 @@ impl Desktop {
         self.submissions.read(cx).online
             && !self.closing()
             && !self.state(cx).onboarding()
-            && !self.pages.is_expanded()
+            && !self.pages.read(cx).is_expanded()
             && self.state(cx).popover != Some(Popover::Updates)
             && window.is_visible()
             && window.is_window_active()

@@ -108,7 +108,7 @@ impl Desktop {
             || snapshot.runtime_recovery_error.is_some()
             || self.tab(key, cx).is_some_and(|t| t.is_side(cx))
             || !self.active_conversation(key, cx)
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
             || self.state(cx).checkout

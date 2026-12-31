@@ -483,7 +483,6 @@ impl Desktop {
         let controls = self.paint_controls(key, cx);
         let settled = self.tabs[&key].update(cx, |tab, _| {
             tab.controls = controls;
-            tab.pages = self.pages.replies(key);
             let live = tab.active_turn().map(|t| t.id.clone());
             let settled =
                 tab.conversation.live_turn.is_some() && tab.conversation.live_turn != live;

@@ -117,7 +117,7 @@ impl Prompt {
         if !d.active_conversation(self.tab, cx)
             || !d.displayed_target(self.tab, &self.target, cx)
             || d.pages_covered(w, cx)
-            || d.pages.is_expanded()
+            || d.pages.read(cx).is_expanded()
         {
             return None;
         }
@@ -172,7 +172,7 @@ impl Prompt {
     fn retry(&self, id: &str, d: &mut Desktop, w: &mut Window, cx: &mut Cx) {
         if !d.active_conversation(self.tab, cx)
             || d.pages_covered(w, cx)
-            || d.pages.is_expanded()
+            || d.pages.read(cx).is_expanded()
             || !d.live_target(self.tab, &self.target, cx)
         {
             return;

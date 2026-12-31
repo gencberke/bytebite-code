@@ -110,7 +110,7 @@ impl Desktop {
             self.window_state
                 .update(cx, |state, _| state.menu_return = focus);
         }
-        self.pages.cover();
+        self.pages.update(cx, |pages, _| pages.cover());
         self.suggestions.update(cx, |v, cx| v.hide(cx));
         match which {
             Popover::Detail => self.read_details(cx),
@@ -408,7 +408,7 @@ impl Desktop {
             },
         )
         .detach();
-        self.pages.cover();
+        self.pages.update(cx, |pages, _| pages.cover());
         self.window_state
             .update(cx, |state, _| state.popover = Some(Popover::Checkout));
         self.set_checkout(Some(editor.clone()), cx);

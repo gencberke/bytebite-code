@@ -172,7 +172,7 @@ impl Desktop {
             Enter(alternate) => {
                 if self.active_conversation(key, cx)
                     && !self.state(cx).covered()
-                    && !self.pages.is_expanded()
+                    && !self.pages.read(cx).is_expanded()
                     && self.state(cx).popover.is_none()
                     && !self.suggestions.read(cx).is_open()
                 {

@@ -635,7 +635,7 @@ impl Desktop {
         let side = self.side_shown(key, cx);
         let replaces = Self::replaces_chat(width, split, panel.is_some(), side);
         if replaces {
-            self.pages.cover_replies(key);
+            self.pages.update(cx, |pages, _| pages.cover_replies(key));
         }
         let right = if panel.is_none() && !side {
             0.
@@ -1311,7 +1311,7 @@ impl Desktop {
             return;
         }
         #[cfg(target_os = "linux")]
-        if self.pages.receives_keys(window) {
+        if self.pages.read(cx).receives_keys(window) {
             self.escape = None;
             return;
         }
@@ -1609,11 +1609,12 @@ impl Render for Desktop {
             self.sidebar
                 .update(cx, |rail, cx| rail.retire_sidebar_peek(window, cx));
         }
-        if self.pages.active() && self.pages_covered(window, cx) {
-            self.pages.cover();
+        if self.pages.read(cx).active() && self.pages_covered(window, cx) {
+            self.pages.update(cx, |pages, _| pages.cover());
         }
-        self.pages
-            .retain_current(&self.tabs, self.model.read(cx), cx);
+        self.pages.update(cx, |pages, cx| {
+            pages.retain_current(&self.tabs, self.model.read(cx), cx)
+        });
         self.prune_file_pages(cx);
         let p = Palette::current(cx);
         let mut root =

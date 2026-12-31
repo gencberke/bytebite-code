@@ -250,7 +250,7 @@ impl Desktop {
             self.rebuild_sidebar(cx);
         }
         if reload_history {
-            self.pages.clear();
+            self.pages.update(cx, |pages, _| pages.clear());
             self.invalidate_detail_tasks(cx);
             for reader in
                 std::iter::once(&self.inspector).chain(self.other_panel.as_ref().map(|p| &p.view))

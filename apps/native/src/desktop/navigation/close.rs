@@ -136,7 +136,7 @@ impl Desktop {
             if id == self.state(cx).active {
                 self.window_state.update(cx, |state, _| state.active = 0);
             }
-            self.pages.remove_tab(id);
+            self.pages.update(cx, |pages, _| pages.remove_tab(id));
         }
     }
 

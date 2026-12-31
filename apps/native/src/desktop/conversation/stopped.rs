@@ -59,7 +59,7 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if self.pages_covered(window, cx)
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || !self.visible_conversation(key, cx)
         {
             return;

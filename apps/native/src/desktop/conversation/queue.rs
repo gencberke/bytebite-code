@@ -412,7 +412,7 @@ impl Desktop {
                 if matches!(event, InputEvent::PressEnter { shift: false, .. })
                     && !this.state(cx).covered()
                     && this.state(cx).popover.is_none()
-                    && !this.pages.is_expanded()
+                    && !this.pages.read(cx).is_expanded()
                     && !this.modal_blocks_input(window, cx)
                     && this.active_conversation(key, cx)
                     && this

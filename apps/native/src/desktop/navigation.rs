@@ -185,7 +185,7 @@ impl Desktop {
             suggestions: self.suggestions.clone(),
             #[cfg(feature = "driver")]
             composer_renders: self.composer_renders.clone(),
-            pages: self.pages.replies(key),
+            pages: self.pages.clone(),
             controls: Default::default(),
             local_archive: self.archive.clone(),
             key,
@@ -264,7 +264,7 @@ impl Desktop {
             }
             return;
         }
-        if self.state(cx).covered() || self.pages.is_expanded() {
+        if self.state(cx).covered() || self.pages.read(cx).is_expanded() {
             return;
         }
         if self.panel_covers_editor(window, cx) {
@@ -297,7 +297,7 @@ impl Desktop {
         }
         if replace {
             self.remove_tab(anchor, cx);
-            self.pages.remove_tab(anchor);
+            self.pages.update(cx, |pages, _| pages.remove_tab(anchor));
         }
         true
     }
@@ -537,10 +537,11 @@ impl Desktop {
         self.sidebar
             .update(cx, |s, _| s.sidebar_state.visiting_archive = false);
         self.window_state.update(cx, |state, _| state.layout = next);
-        self.pages.collapse();
+        self.pages.update(cx, |pages, _| pages.collapse());
         self.focus_panel(slot, window, cx);
+        let visible: Vec<_> = self.state(cx).visible_tabs(&self.tabs).collect();
         self.pages
-            .retain_tabs(&self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>());
+            .update(cx, |pages, _| pages.retain_tabs(&visible));
         if self.state(cx).active != key || from_reader {
             self.set_search(None, cx);
             if self
@@ -889,7 +890,7 @@ impl Desktop {
         if self.remove_tab(key, cx).is_none() {
             return;
         }
-        self.pages.remove_tab(key);
+        self.pages.update(cx, |pages, _| pages.remove_tab(key));
         if self.state(cx).layout.pane(key).is_none() {
             return;
         }
@@ -924,8 +925,9 @@ impl Desktop {
             }
             self.focus_editor(window, cx);
         } else {
+            let visible: Vec<_> = self.state(cx).visible_tabs(&self.tabs).collect();
             self.pages
-                .retain_tabs(&self.state(cx).visible_tabs(&self.tabs).collect::<Vec<_>>());
+                .update(cx, |pages, _| pages.retain_tabs(&visible));
             self.sync_surface(window, cx);
         }
     }

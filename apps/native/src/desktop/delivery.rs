@@ -52,7 +52,7 @@ impl Desktop {
         if !self.submissions.read(cx).online
             || self.tab(key, cx).is_none_or(|t| t.composer_read_only(cx))
             || self.closing()
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || self.modal_blocks_input(window, cx)
             || self.attachment_open(cx)
             || self.state(cx).covered()

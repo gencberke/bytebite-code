@@ -14,18 +14,18 @@ impl Desktop {
         cx: &mut Cx,
     ) {
         if !preview::SUPPORTED
-            || self.pages.entries.contains_key(&page.id)
-            || self.pages.live() >= 2
-            || self.pages.expanded.is_some()
+            || self.pages.read(cx).entries.contains_key(&page.id)
+            || self.pages.read(cx).live() >= 2
+            || self.pages.read(cx).expanded.is_some()
             || !self.page_wanted(&page, window, cx, true)
         {
             return;
         }
         let target = page.target();
-        if !manual && self.pages.recovery.read(cx).held(&target) {
+        if !manual && self.pages.read(cx).recovery.read(cx).held(&target) {
             return;
         }
-        let marker = self.pages.recovery.read(cx).prepare(&target);
+        let marker = self.pages.read(cx).recovery.read(cx).prepare(&target);
         let (escape, events) = async_channel::bounded(1);
         let (failure, failures) = async_channel::bounded(1);
         let start = Instant::now();
@@ -42,10 +42,11 @@ impl Desktop {
             reading: None,
             pending: None,
         };
-        self.pages.entries.insert(key.clone(), card);
+        self.pages
+            .update(cx, |pages, _| pages.entries.insert(key.clone(), card));
         #[cfg(feature = "driver")]
         {
-            self.pages.driver_starts += 1;
+            self.pages.update(cx, |pages, _| pages.driver_starts += 1);
         }
         cx.notify();
         let Ok(marker) = marker else { return };
@@ -56,8 +57,8 @@ impl Desktop {
             while events.recv().await.is_ok() {
                 if this
                     .update_in(cx, |this, window, cx| {
-                        if this.pages.get_mut(&escape_key, &ticket).is_some()
-                            && this.pages.expanded.as_ref() == Some(&escape_key)
+                        if this.pages.read(cx).get(&escape_key, &ticket).is_some()
+                            && this.pages.read(cx).expanded.as_ref() == Some(&escape_key)
                         {
                             this.return_from_page(window, cx);
                         }
@@ -76,11 +77,13 @@ impl Desktop {
         cx.spawn_in(window, async move |this, cx| {
             if failures.recv().await.is_ok() {
                 let _ = this.update_in(cx, |this, _, cx| {
-                    this.pages.fail(
-                        &failed_key,
-                        &ticket,
-                        "The isolated page stopped. Open the source or try again.".into(),
-                    );
+                    this.pages.update(cx, |pages, _| {
+                        pages.fail(
+                            &failed_key,
+                            &ticket,
+                            "The isolated page stopped. Open the source or try again.".into(),
+                        )
+                    });
                     cx.notify();
                 });
             }
@@ -93,7 +96,7 @@ impl Desktop {
                     .inspector
                     .update(cx, |panel, _| panel.watch_video(&file.target))
                 else {
-                    self.pages.entries.remove(&key);
+                    self.pages.update(cx, |pages, _| pages.entries.remove(&key));
                     return;
                 };
                 let player_key = key.clone();
@@ -101,9 +104,13 @@ impl Desktop {
                 cx.spawn_in(window, async move |this, cx| {
                     while pauses.recv().await.is_ok() {
                         if !matches!(
-                            this.update_in(cx, |this, _, _| {
-                                let host =
-                                    this.pages.get_mut(&player_key, &ticket)?.host.as_ref()?;
+                            this.update_in(cx, |this, _, cx| {
+                                let host = this
+                                    .pages
+                                    .read(cx)
+                                    .get(&player_key, &ticket)?
+                                    .host
+                                    .as_ref()?;
                                 host.pause_video();
                                 Some(())
                             }),
@@ -125,7 +132,8 @@ impl Desktop {
             let valid = |this: &mut Desktop, w: &mut Window, cx: &mut Cx| {
                 if !this
                     .pages
-                    .get_mut(&key, &stamp)
+                    .read(cx)
+                    .get(&key, &stamp)
                     .is_some_and(|card| card.error.is_none())
                 {
                     return false;
@@ -133,8 +141,7 @@ impl Desktop {
                 if this.page_wanted(&page, w, cx, true) {
                     return true;
                 }
-                this.pages.entries.remove(&key);
-                this.pages.validate();
+                this.pages.update(cx, |pages, _| pages.remove(&key));
                 cx.notify();
                 false
             };
@@ -152,19 +159,20 @@ impl Desktop {
                     Ok(host) => {
                         #[cfg(feature = "driver")]
                         this.pages
+                            .read(cx)
                             .observations
                             .borrow_mut()
                             .push(host.observe_child());
-                        this.pages
-                            .entries
-                            .get_mut(&key)
-                            .expect("verified attempt")
-                            .host = Some(std::rc::Rc::new(host));
+                        this.pages.update(cx, |pages, _| {
+                            pages.entries.get_mut(&key).expect("verified attempt").host =
+                                Some(std::rc::Rc::new(host));
+                        });
                         cx.notify();
                         true
                     }
                     Err(error) => {
-                        this.pages.fail(&key, &stamp, error);
+                        this.pages
+                            .update(cx, |pages, _| pages.fail(&key, &stamp, error));
                         cx.notify();
                         false
                     }
@@ -181,7 +189,7 @@ impl Desktop {
                     if !this.running(&page, &stamp, w, cx, false) {
                         return None;
                     }
-                    let host = this.pages.get_mut(&key, &stamp)?.host.as_ref()?;
+                    let host = this.pages.read(cx).get(&key, &stamp)?.host.as_ref()?;
                     Some(if offered {
                         host.loaded()
                     } else {
@@ -198,57 +206,60 @@ impl Desktop {
                             if !this.running(&page, &stamp, w, cx, true) {
                                 return None;
                             }
-                            let card = this.pages.get_mut(&key, &stamp)?;
-                            card.isolated = true;
-                            let resume = if let Some((playback, millis)) = &video {
-                                std::rc::Rc::get_mut(card.host.as_mut()?)?
-                                    .watch_video(playback.clone());
-                                Some(*millis)
-                            } else {
-                                None
-                            };
-                            let reader = engine.clone();
-                            let session = page.session.clone();
-                            let path = page.path.clone();
-                            let file = match &page.origin {
-                                Origin::File(selection) => Some(selection.target.clone()),
-                                Origin::Reply { .. } => None,
-                            };
-                            let marker = marker.clone();
-                            let read = tokio::spawn(async move {
-                                let remaining = TIMEOUT.saturating_sub(start.elapsed());
-                                tokio::time::timeout(remaining, async move {
-                                    if let Some(file) = &file {
-                                        file.verify_revision(&reader).await?;
-                                    }
-                                    let html = match (&file, resume) {
-                                        (Some(target), Some(millis)) => {
-                                            target.read_video(&reader, millis).await?
+                            this.pages.update(cx, |pages, _| {
+                                let card = pages.get_mut(&key, &stamp)?;
+                                card.isolated = true;
+                                let resume = if let Some((playback, millis)) = &video {
+                                    std::rc::Rc::get_mut(card.host.as_mut()?)?
+                                        .watch_video(playback.clone());
+                                    Some(*millis)
+                                } else {
+                                    None
+                                };
+                                let reader = engine.clone();
+                                let session = page.session.clone();
+                                let path = page.path.clone();
+                                let file = match &page.origin {
+                                    Origin::File(selection) => Some(selection.target.clone()),
+                                    Origin::Reply { .. } => None,
+                                };
+                                let marker = marker.clone();
+                                let read = tokio::spawn(async move {
+                                    let remaining = TIMEOUT.saturating_sub(start.elapsed());
+                                    tokio::time::timeout(remaining, async move {
+                                        if let Some(file) = &file {
+                                            file.verify_revision(&reader).await?;
                                         }
-                                        _ => {
-                                            let html =
-                                                preview::read_page(&reader, session, path).await?;
-                                            if let Some(target) = &file {
-                                                target.verify_content(&html)?;
+                                        let html = match (&file, resume) {
+                                            (Some(target), Some(millis)) => {
+                                                target.read_video(&reader, millis).await?
                                             }
-                                            html
+                                            _ => {
+                                                let html =
+                                                    preview::read_page(&reader, session, path)
+                                                        .await?;
+                                                if let Some(target) = &file {
+                                                    target.verify_content(&html)?;
+                                                }
+                                                html
+                                            }
+                                        };
+                                        if let Some(target) = &file {
+                                            target.verify_revision(&reader).await?;
                                         }
-                                    };
-                                    if let Some(target) = &file {
-                                        target.verify_revision(&reader).await?;
-                                    }
-                                    let note = tokio::task::spawn_blocking(move || {
-                                        Pending::record(marker)
+                                        let note = tokio::task::spawn_blocking(move || {
+                                            Pending::record(marker)
+                                        })
+                                        .await
+                                        .map_err(|_| "Could not protect this page on restart.")??;
+                                        Ok::<_, String>((html, note))
                                     })
                                     .await
-                                    .map_err(|_| "Could not protect this page on restart.")??;
-                                    Ok::<_, String>((html, note))
-                                })
-                                .await
-                                .unwrap_or_else(|_| Err(TIMEOUT_MESSAGE.into()))
-                            });
-                            card.reading = Some(read.abort_handle());
-                            Some(read)
+                                    .unwrap_or_else(|_| Err(TIMEOUT_MESSAGE.into()))
+                                });
+                                card.reading = Some(read.abort_handle());
+                                Some(read)
+                            })
                         }) else {
                             return;
                         };
@@ -261,15 +272,17 @@ impl Desktop {
                             if !this.running(&page, &stamp, w, cx, true) {
                                 return None;
                             }
-                            let card = this.pages.get_mut(&key, &stamp)?;
-                            card.reading = None;
-                            if start.elapsed() >= TIMEOUT {
-                                return Some(Err(TIMEOUT_MESSAGE.into()));
-                            }
-                            card.pending = Some(note);
-                            let result = std::rc::Rc::get_mut(card.host.as_mut()?)?.show(html);
+                            let shown = this.pages.update(cx, |pages, _| {
+                                let card = pages.get_mut(&key, &stamp)?;
+                                card.reading = None;
+                                if start.elapsed() >= TIMEOUT {
+                                    return Some(Err(TIMEOUT_MESSAGE.into()));
+                                }
+                                card.pending = Some(note);
+                                Some(std::rc::Rc::get_mut(card.host.as_mut()?)?.show(html))
+                            });
                             cx.notify();
-                            Some(result)
+                            shown
                         }) else {
                             return;
                         };
@@ -289,14 +302,17 @@ impl Desktop {
                     return false;
                 }
                 if let Err(error) = result {
-                    this.pages.fail(&key, &stamp, error);
+                    this.pages
+                        .update(cx, |pages, _| pages.fail(&key, &stamp, error));
                     cx.notify();
                     return false;
                 }
-                let Some(card) = this.pages.get_mut(&key, &stamp) else {
-                    return false;
-                };
-                card.ready = true;
+                // running() has just proved this attempt still owns its card.
+                this.pages.update(cx, |pages, _| {
+                    if let Some(card) = pages.get_mut(&key, &stamp) {
+                        card.ready = true;
+                    }
+                });
                 tokio::task::spawn_blocking(move || engine.set_page_previews(true));
                 cx.notify();
                 true
@@ -308,12 +324,12 @@ impl Desktop {
                 if !this.running(&page, &stamp, w, cx, false) {
                     return;
                 }
-                if let Some(note) = this
+                let note = this
                     .pages
-                    .get_mut(&key, &stamp)
-                    .and_then(|card| card.pending.take())
-                {
-                    this.pages.recovery.update(cx, |r, _| r.responsive(note));
+                    .update(cx, |pages, _| pages.get_mut(&key, &stamp)?.pending.take());
+                if let Some(note) = note {
+                    let recovery = this.pages.read(cx).recovery.clone();
+                    recovery.update(cx, |r, _| r.responsive(note));
                     cx.notify();
                 }
             });
@@ -331,7 +347,8 @@ impl Desktop {
     ) -> bool {
         if !self
             .pages
-            .get_mut(&page.id, stamp)
+            .read(cx)
+            .get(&page.id, stamp)
             .is_some_and(|card| card.host.is_some())
         {
             return false;
@@ -339,8 +356,7 @@ impl Desktop {
         if self.page_wanted(page, w, cx, verify) {
             return true;
         }
-        self.pages.entries.remove(&page.id);
-        self.pages.validate();
+        self.pages.update(cx, |pages, _| pages.remove(&page.id));
         cx.notify();
         false
     }

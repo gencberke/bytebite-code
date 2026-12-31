@@ -175,7 +175,7 @@ impl Desktop {
             || control.restart_continuation.is_some()
             || control.waiting_for_background_tasks == Some(true)
             || self.state(cx).covered()
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || self.attachment_open(cx)
             || self.state(cx).popover.is_some()
             || self.state(cx).checkout

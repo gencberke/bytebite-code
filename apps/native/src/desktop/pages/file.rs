@@ -68,12 +68,11 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn prune_file_pages(&mut self, cx: &mut Cx) {
-        let stale = self.pages.entries.iter().find_map(|(id, card)| {
+        let stale = self.pages.read(cx).entries.iter().find_map(|(id, card)| {
             (card.page.is_file() && !self.file_selected(&card.page, cx)).then(|| id.clone())
         });
         if let Some(id) = stale {
-            self.pages.entries.remove(&id);
-            self.pages.validate();
+            self.pages.update(cx, |pages, _| pages.remove(&id));
             cx.notify();
         }
     }
@@ -88,7 +87,7 @@ impl Desktop {
             || !self.show_inspector
             || !window.is_window_active()
             || self.pages_covered(window, cx)
-            || self.pages.is_expanded()
+            || self.pages.read(cx).is_expanded()
             || self.inspector.read(cx).html_target().as_ref() != Some(file)
         {
             return;
@@ -121,13 +120,14 @@ impl Desktop {
         // A double click must not replace a pending or running attempt.
         if self
             .pages
+            .read(cx)
             .entries
             .values()
             .any(|card| card.page.is_file() && card.error.is_none())
         {
             return;
         }
-        if self.pages.live() >= 2 {
+        if self.pages.read(cx).live() >= 2 {
             self.notices.show(
                 "Two pages are already open. Scroll one out of view first.".into(),
                 cx,
@@ -135,7 +135,7 @@ impl Desktop {
             cx.notify();
             return;
         }
-        self.pages.close_files();
+        self.pages.update(cx, |pages, _| pages.close_files());
         let weak = cx.weak_entity();
         let key = page.id.clone();
         self.inspector.update(cx, |panel, cx| {
@@ -143,7 +143,7 @@ impl Desktop {
                 key.clone(),
                 move |cx| {
                     let owner = weak.upgrade()?;
-                    let pages = &owner.read(cx).pages;
+                    let pages = owner.read(cx).pages.read(cx);
                     let card = pages.entries.get(&key)?;
                     Some(HtmlFrame {
                         ready: card.ready,
@@ -162,7 +162,7 @@ impl Desktop {
     }
 
     pub(in crate::desktop) fn expand_file(&mut self, key: &str, window: &mut Window, cx: &mut Cx) {
-        let Some(card) = self.pages.entries.get(key) else {
+        let Some(card) = self.pages.read(cx).entries.get(key) else {
             return;
         };
         if card.ready && card.page.is_file() {

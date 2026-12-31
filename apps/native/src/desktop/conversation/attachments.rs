@@ -238,7 +238,7 @@ impl Desktop {
         {
             return;
         }
-        self.pages.cover();
+        self.pages.update(cx, |pages, _| pages.cover());
         self.suggestions.update(cx, |v, cx| v.hide(cx));
         self.escape = None;
         let target = Target {

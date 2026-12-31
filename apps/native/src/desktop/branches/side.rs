@@ -436,7 +436,7 @@ impl Desktop {
         }
         if self.active_conversation(key, cx)
             && !self.state(cx).covered()
-            && !self.pages.is_expanded()
+            && !self.pages.read(cx).is_expanded()
             && let Some(tab) = self.tab(key, cx)
         {
             tab.input
@@ -483,7 +483,7 @@ impl Desktop {
         } else {
             self.branches.cards.bound.remove(&parent);
         }
-        self.pages.collapse();
+        self.pages.update(cx, |pages, _| pages.collapse());
         self.show_inspector = false;
         self.escape = None;
         self.branches.cards.reopen.remove(&parent);

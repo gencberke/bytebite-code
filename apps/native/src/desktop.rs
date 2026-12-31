@@ -106,7 +106,7 @@ struct RetainedStop {
 struct Conversation {
     composers: std::rc::Rc<Composers>,
     suggestions: Entity<Commands>,
-    pages: pages::ReplyPages,
+    pages: Entity<pages::Cards>,
     controls: conversation::Controls,
     local_archive: Entity<LocalArchive>,
     key: TabId,
@@ -309,7 +309,7 @@ pub struct Desktop {
     panel_drained: Option<Sender<()>>,
     search: Option<Entity<SearchView>>,
     search_picks: crate::search::Picks,
-    pages: pages::Cards,
+    pages: Entity<pages::Cards>,
     focus: FocusHandle,
 }
 
@@ -325,7 +325,7 @@ impl Desktop {
         }
         self.flush_drafts(cx);
         self.flush_layout(cx);
-        self.pages.clear();
+        self.pages.update(cx, |pages, _| pages.clear());
         self.awake.end();
     }
 
@@ -765,7 +765,7 @@ impl Desktop {
                 this.cancel_pending_copies(cx);
                 this.escape_press = chrome::EscapePress::Up;
                 let disarmed = this.escape.take().is_some();
-                if this.pages.close_files() || disarmed {
+                if this.pages.update(cx, |pages, _| pages.close_files()) || disarmed {
                     cx.notify();
                 }
             }
@@ -794,8 +794,8 @@ impl Desktop {
         cx.observe(&inspector, |this, source, cx| {
             this.prune_file_pages(cx);
             // A native browser child can draw over an ordinary GPUI overlay.
-            if this.pages.active() && source.read(cx).expanded_file() {
-                this.pages.cover();
+            if this.pages.read(cx).active() && source.read(cx).expanded_file() {
+                this.pages.update(cx, |pages, _| pages.cover());
                 cx.notify();
             }
             if (this.inspector == source && this.panel_side) || this.other_has_side(&source) {
@@ -1210,8 +1210,9 @@ impl Desktop {
         }
         self.observe_app_channel(window, cx);
         self.sync_configuration(cx);
-        self.pages
-            .retain_current(&self.tabs, self.model.read(cx), cx);
+        self.pages.update(cx, |pages, cx| {
+            pages.retain_current(&self.tabs, self.model.read(cx), cx)
+        });
         let redraw = !text_only || sidebar || !retry.is_empty() || !controls.is_empty();
         for key in retry {
             self.load(key, None, window, cx);
@@ -1364,7 +1365,7 @@ impl Desktop {
                 .visible_tabs(&self.tabs)
                 .any(|k| self.tab(k, cx).is_some_and(|t| t.session.is_none()));
         if covered {
-            self.pages.cover();
+            self.pages.update(cx, |pages, _| pages.cover());
         }
         for (&key, view) in &self.tabs {
             let tab = view.read(cx);
