@@ -1050,12 +1050,11 @@ impl Conversation {
     }
 
     fn reply_footer(&self, last: &HistoryItem, window: &mut Window, cx: &mut ViewCx) -> Div {
-        let key = self.key;
         let p = transcript(Palette::current(cx));
         let copy = self.message_copy(last, "Copy reply", String::new(), window, cx);
         #[cfg(feature = "driver")]
         let copy = copy.relative().child(acceptance::control_target(
-            key,
+            self.key,
             acceptance::Control::Output(acceptance::OutputControl::ReplyCopy),
         ));
         row()

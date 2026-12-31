@@ -203,8 +203,6 @@ impl Conversation {
         window: &mut Window,
         cx: &mut ViewCx,
     ) -> (Div, bool) {
-        let key = self.key;
-
         let Some(history) = self.history.as_ref() else {
             return (div(), false);
         };
@@ -282,7 +280,7 @@ impl Conversation {
                     && acceptance::measuring_output(cx),
                 |view| {
                     view.relative().child(acceptance::output_body(
-                        key,
+                        self.key,
                         index,
                         count,
                         &snapshot.text,

@@ -298,7 +298,6 @@ impl Conversation {
     }
 
     fn message_field(&self, p: Palette, cx: &ViewCx) -> Div {
-        let key = self.key;
         let read_only = self.composer_read_only(cx);
         let weak = cx.weak_entity();
         let reading = p.chat_size + 1.;
@@ -316,7 +315,7 @@ impl Conversation {
                 let body = body
                     .relative()
                     .child(acceptance::control_target(
-                        key,
+                        self.key,
                         acceptance::Control::Archive(acceptance::ArchiveControl::Composer),
                     ))
                     .children(acceptance::render::editor(self, cx));
