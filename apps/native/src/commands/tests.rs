@@ -126,3 +126,62 @@ fn references_only_parse_complete_trailing_paragraphs() {
         (literal, vec!["two", "three"])
     );
 }
+
+#[cfg(feature = "driver")]
+#[gpui::test]
+fn the_next_letter_keeps_the_file_rows_until_the_new_ones_arrive(cx: &mut gpui::TestAppContext) {
+    let runtime = tokio::runtime::Runtime::new().unwrap();
+    let _guard = runtime.enter();
+    // The worker's answer arrives from another thread.
+    cx.executor().allow_parking();
+    let folder = tempfile::tempdir().unwrap();
+    let engine = LocalWorkspace::fixture(folder.path());
+    let (view, cx) = cx.add_window_view(|window, cx| Commands::new(engine, window, cx));
+    let paths = |view: &Commands| {
+        let items = view.choices.items.iter();
+        items
+            .map(|item| match item {
+                Choice::File { path, .. } => path.clone(),
+                _ => panic!(),
+            })
+            .collect::<Vec<_>>()
+    };
+    let search =
+        |text: &str, view: &mut Commands, window: &mut Window, cx: &mut Context<Commands>| {
+            view.expected = text.into();
+            view.token = Token::at(text, text.len());
+            view.revision += 1;
+            view.match_files(window, cx);
+        };
+    let arrive = |cx: &mut gpui::VisualTestContext| {
+        for _ in 0..200 {
+            cx.run_until_parked();
+            if !view.read_with(cx, |view, _| view.filtering) {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        panic!("the search did not finish");
+    };
+    view.update_in(cx, |view, window, cx| {
+        view.files = Some(Arc::new(Files::new(WorkspaceMentionIndex {
+            files: vec!["ab".into(), "ac".into()],
+            folders: vec![],
+            partial: false,
+        })));
+        search("@a", view, window, cx);
+        assert!(view.status.is_some());
+    });
+    arrive(cx);
+    view.update_in(cx, |view, window, cx| {
+        assert_eq!(paths(view), ["ab", "ac"]);
+        search("@ac", view, window, cx);
+        assert_eq!(paths(view), ["ab", "ac"]);
+        assert_eq!(view.status, None);
+        // Enter must not insert a row of the previous query or send the draft.
+        assert!(view.key("enter", window, cx));
+        assert!(view.token.is_some());
+    });
+    arrive(cx);
+    view.read_with(cx, |view, _| assert_eq!(paths(view), ["ac"]));
+}

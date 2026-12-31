@@ -217,6 +217,9 @@ impl Commands {
 
     #[cfg(feature = "driver")]
     pub fn driver_selected_suggestion(&self) -> Option<&str> {
+        if self.filtering {
+            return None;
+        }
         match self.choices.items.get(self.choices.active?)? {
             Choice::Entry(entry) => Some(&entry.name),
             Choice::File { path, .. } => Some(path),
@@ -465,9 +468,14 @@ impl Commands {
             return;
         };
         let query = token.query.clone();
-        self.install(vec![], false);
-        self.status = Some("Finding workspace files…".into());
         self.filtering = true;
+        // The rows of the previous query stay in sight until the new ones
+        // replace them. Nothing can be chosen meanwhile.
+        if matches!(self.choices.items.first(), None | Some(Choice::Retry)) {
+            self.install(vec![], false);
+            self.status = Some("Finding workspace files…".into());
+            cx.notify();
+        }
         let revision = self.revision;
         self.filter = Some(cx.spawn_in(window, async move |this, cx| {
             let partial = files.partial;
@@ -496,10 +504,12 @@ impl Commands {
                 cx.notify();
             });
         }));
-        cx.notify();
     }
 
     fn choose(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.filtering {
+            return;
+        }
         let (Some(token), Some(item)) = (&self.token, self.choices.items.get(index)) else {
             return;
         };
@@ -569,12 +579,14 @@ impl Commands {
                 }
             }
             "enter" | "return" | "Enter" | "tab" | "Tab" => {
-                if self.manage_focus {
+                if self.filtering {
+                    return true;
+                } else if self.manage_focus {
                     self.manage(cx);
                 } else if let Some(index) = self.choices.active {
                     self.choose(index, window, cx);
                 } else if files {
-                    return self.filtering;
+                    return false;
                 } else if matches!(key, "tab" | "Tab") {
                     self.manage_focus = true;
                 }
